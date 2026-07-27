@@ -53,6 +53,7 @@ class ModelAdapter(ABC):
         temperature: float = 0.2,
         max_tokens: Optional[int] = None,
         tools: Optional[List[Dict[str, Any]]] = None,
+        timeout_seconds: float = 60.0,
     ) -> ModelResponse:
         """Execute async completion request."""
         pass

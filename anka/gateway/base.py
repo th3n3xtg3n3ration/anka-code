@@ -19,6 +19,9 @@ class GatewayRequest:
     max_tokens: int = 2048
     stop_sequences: List[str] = field(default_factory=list)
     tools: List[Dict[str, Any]] = field(default_factory=list)
+    timeout_seconds: float = 60.0
+    max_attempts: int = 3
+    allow_fallbacks: bool = True
 
 
 @dataclass

@@ -7,15 +7,7 @@ import os
 import shutil
 import subprocess
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
-
-try:
-    from prompt_toolkit import PromptSession
-    from prompt_toolkit.styles import Style
-
-    HAS_PROMPT_TOOLKIT = True
-except ImportError:
-    HAS_PROMPT_TOOLKIT = False
+from typing import Dict, List
 
 from rich.console import Console
 from rich.table import Table
@@ -24,7 +16,12 @@ from anka.cli.chat_engine import ChatEngine
 from anka.cli.config import ConfigManager
 from anka.cli.context import WorkspaceDetector
 from anka.cli.credentials import CredentialManager
-from anka.cli.ui import RichUIRenderer
+from anka.cli.ui import (
+    ComposerState,
+    InteractionMode,
+    RichUIRenderer,
+    TerminalComposer,
+)
 from anka.execution.autonomous import AutonomousExecutor
 from anka.gateway import AIGateway
 from anka.intent import IntentCategory, IntentRouter
@@ -36,48 +33,78 @@ class AnkaInteractiveShell:
 
     def __init__(self) -> None:
         self.console = Console()
-        if HAS_PROMPT_TOOLKIT:
-            style = Style.from_dict({"prompt": "ansicyan bold"})
-            self._prompt_session: Optional[PromptSession] = PromptSession(style=style)
-        else:
-            self._prompt_session = None
         self.config_mgr = ConfigManager()
         self.cfg = self.config_mgr.load_config()
         self.cred_mgr = CredentialManager()
         self.gateway = AIGateway(credential_manager=self.cred_mgr)
+        self.detector = WorkspaceDetector()
+        self.approval_mode = "Safe"
+        self.active_model_override = ""
+        workspace = self.detector.detect()
+        self.composer = TerminalComposer(
+            state=ComposerState(
+                workspace_name=workspace.root_path.name,
+                git_branch=workspace.git_branch,
+                model_name=self._resolve_active_model_name(),
+                max_budget_usd=self.cfg.budget.max_usd_per_task,
+                approval_mode=self.approval_mode,
+            ),
+            root_path=workspace.root_path,
+            console=self.console,
+            on_mode_change=self._on_interaction_mode_change,
+            on_approval_change=self._on_approval_mode_change,
+        )
+        self._prompt_session = self.composer.session
         self.intent_router = IntentRouter(gateway=self.gateway)
         self.autonomous_executor = AutonomousExecutor(
             console=self.console,
             gateway=self.gateway,
             input_reader=self._read_input_async,
         )
-        self.detector = WorkspaceDetector()
         self.ui = RichUIRenderer(self.console)
         self.chat_engine = ChatEngine(
             self.console,
             gateway=self.gateway,
             credential_manager=self.cred_mgr,
+            on_model_resolved=self.composer.set_model,
         )
         self.pm = ProcessManager()
-        self.approval_mode = "Safe"  # Interactive, Safe, Autonomous, Unrestricted
         self.event_journal: List[Dict[str, str]] = []
 
     def _read_input(self, prompt: str) -> str:
         """Read top-level shell input."""
+        if hasattr(self, "composer"):
+            return self.composer.read()
         if self._prompt_session is not None:
             return self._prompt_session.prompt(prompt)
         return input(prompt)
 
     async def _read_input_async(self, prompt: str) -> str:
         """Read nested task input without starting another event loop."""
+        if hasattr(self, "composer"):
+            return await self.composer.read_async(prompt)
         if self._prompt_session is not None:
             return await self._prompt_session.prompt_async(prompt)
         return await asyncio.to_thread(input, prompt)
 
+    def _on_interaction_mode_change(self, mode: InteractionMode) -> None:
+        if hasattr(self, "event_journal"):
+            self.log_event(f"Interaction mode changed to {mode.value}")
+
+    def _on_approval_mode_change(self, approval_mode: str) -> None:
+        self.approval_mode = approval_mode
+        if hasattr(self, "event_journal"):
+            self.log_event(f"Approval mode changed to {approval_mode}")
+
     def _resolve_active_model_name(self) -> str:
+        if self.active_model_override:
+            return self.active_model_override
+        configured_model = os.environ.get("ANKA_MODEL", "").strip()
+        if configured_model:
+            return configured_model
         creds = self.cred_mgr.load_credentials()
         if creds.openrouter_api_key:
-            return "openrouter/auto"
+            return "openrouter/free"
         elif creds.anthropic_api_key:
             return "claude-3-5-sonnet"
         elif creds.openai_api_key:
@@ -97,23 +124,9 @@ class AnkaInteractiveShell:
 
         self.log_event("Anka AIOS Kernel initialized")
         self.log_event("Workspace context indexed")
-
-        active_model = self._resolve_active_model_name()
-
-        self.ui.render_console_status_bar(
-            ctx=ws_ctx,
-            model_name=active_model,
-        )
-
-        self.console.print(
-            f"[{self.ui.theme_engine.palette.primary}]✦ Connected directly to Anka AI Operating System Console.[/{self.ui.theme_engine.palette.primary}]"
-        )
-        self.console.print(
-            "Type any prompt or task, or type [bold cyan]/help[/bold cyan] for OS console commands."
-        )
-        self.console.print(
-            "Type [bold cyan]/config[/bold cyan] to inspect all system settings or [bold cyan]/models[/bold cyan] for available LLMs.\n"
-        )
+        self.composer.state.git_branch = ws_ctx.git_branch
+        self.composer.state.model_name = self._resolve_active_model_name()
+        self.composer.render_welcome()
 
         while True:
             try:
@@ -128,10 +141,7 @@ class AnkaInteractiveShell:
 
                 elif user_input == "/clear":
                     os.system("clear" if os.name == "posix" else "cls")
-                    self.ui.render_console_status_bar(
-                        ctx=self.detector.detect(),
-                        model_name=self._resolve_active_model_name(),
-                    )
+                    self.composer.render_welcome()
                     continue
 
                 elif user_input in ("/status", "/info"):
@@ -169,6 +179,24 @@ class AnkaInteractiveShell:
                     self._run_doctor()
                     continue
 
+                elif user_input == "/plan":
+                    self.composer.set_interaction_mode(InteractionMode.PLAN)
+                    self.console.print(
+                        "[cyan]Plan mode[/cyan] [dim]No files will be changed.[/dim]\n"
+                    )
+                    continue
+
+                elif user_input == "/act":
+                    self.composer.set_interaction_mode(InteractionMode.ACT)
+                    self.console.print(
+                        f"[cyan]Act mode[/cyan] [dim]Approval policy: {self.approval_mode}.[/dim]\n"
+                    )
+                    continue
+
+                elif user_input.startswith("/model"):
+                    self._set_session_model(user_input)
+                    continue
+
                 elif user_input.startswith("/mode"):
                     parts = user_input.split()
                     if len(parts) > 1 and parts[1].capitalize() in (
@@ -178,6 +206,7 @@ class AnkaInteractiveShell:
                         "Unrestricted",
                     ):
                         self.approval_mode = parts[1].capitalize()
+                        self.composer.set_approval_mode(self.approval_mode)
                         self.console.print(
                             f"[bold green]✓ Approval Mode changed to: {self.approval_mode}[/bold green]\n"
                         )
@@ -200,9 +229,15 @@ class AnkaInteractiveShell:
 
         if decision.category == IntentCategory.CODING:
             # Autonomous execution mode for file/directory generation & coding tasks
+            approval_mode = (
+                "PlanOnly"
+                if self.composer.state.interaction_mode == InteractionMode.PLAN
+                else self.approval_mode
+            )
             asyncio.run(
                 self.autonomous_executor.execute_autonomous_task(
-                    user_input, approval_mode=self.approval_mode
+                    user_input,
+                    approval_mode=approval_mode,
                 )
             )
         else:
@@ -244,6 +279,26 @@ class AnkaInteractiveShell:
 
         self.console.print(table)
         self.console.print()
+
+    def _set_session_model(self, user_input: str) -> None:
+        parts = user_input.split(maxsplit=1)
+        if len(parts) == 1:
+            self.console.print(
+                f"[cyan]Active model:[/cyan] {self._resolve_active_model_name()}\n"
+                "[dim]Usage: /model <model-id>[/dim]\n"
+            )
+            return
+        model_name = parts[1].strip()
+        if model_name not in self.gateway.SUPPORTED_MODELS:
+            self.console.print(
+                f"[yellow]Unknown model:[/yellow] {model_name}\n"
+                "[dim]Use /models to inspect supported model IDs.[/dim]\n"
+            )
+            return
+        self.active_model_override = model_name
+        self.composer.set_model(model_name)
+        self.log_event(f"Session model changed to {model_name}")
+        self.console.print(f"[green]Session model changed:[/green] {model_name}\n")
 
     def _show_models(self) -> None:
         table = Table(title="🤖 Anka AI Gateway Model Registry", expand=True)
@@ -301,10 +356,17 @@ class AnkaInteractiveShell:
         self.console.print(
             "  [cyan]/mode[/cyan]      - Change approval mode (Interactive | Safe | Autonomous | Unrestricted)"
         )
+        self.console.print("  [cyan]/model[/cyan]     - Show or select the session model")
+        self.console.print("  [cyan]/plan[/cyan]      - Plan without writing files")
+        self.console.print("  [cyan]/act[/cyan]       - Enable approved workspace changes")
         self.console.print("  [cyan]/doctor[/cyan]    - Check system health & dependencies")
         self.console.print("  [cyan]/clear[/cyan]     - Clear screen and redraw console header")
         self.console.print("  [cyan]/help[/cyan]      - Show this help menu")
         self.console.print("  [cyan]/exit[/cyan]      - Disconnect from AIOS console\n")
+        self.console.print(
+            "  [dim]Tab Plan/Act · Shift+Tab approval · Ctrl+P commands · "
+            "@ files · Esc+Enter newline[/dim]\n"
+        )
 
     def _show_processes(self) -> None:
         procs = self.pm.list_processes(active_only=False)

@@ -57,3 +57,13 @@ def test_list_configured_providers(temp_config_dir):
     assert "anthropic" in configured
     assert "openai" in configured
     assert "ollama" not in configured
+
+
+def test_ollama_requires_explicit_configuration(temp_config_dir, monkeypatch):
+    cm = CredentialManager(config_dir=temp_config_dir)
+
+    assert cm.load_credentials().ollama_configured is False
+
+    monkeypatch.setenv("OLLAMA_HOST", "http://localhost:11434")
+    assert cm.load_credentials().ollama_configured is True
+    assert "ollama" in cm.list_configured_providers()

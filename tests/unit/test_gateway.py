@@ -74,5 +74,52 @@ async def test_ai_gateway_skips_unconfigured_provider_and_falls_back():
         max_retries=1,
     )
 
-    assert response.model_name == "openrouter/auto"
-    assert seen_models == ["openrouter/auto"]
+    assert response.model_name == "openrouter/free"
+    assert seen_models == ["openrouter/free"]
+
+
+@pytest.mark.asyncio
+async def test_fast_request_does_not_retry_or_fallback():
+    gateway = AIGateway(
+        credential_manager=StaticCredentialManager(Credentials(openrouter_api_key="test-key"))
+    )
+    seen_models = []
+
+    async def failing_invoke(request, _credentials):
+        seen_models.append(request.model_name)
+        raise RuntimeError("provider unavailable")
+
+    gateway._invoke_model_adapter = failing_invoke
+
+    with pytest.raises(RuntimeError, match="provider unavailable"):
+        await gateway.execute_request(
+            GatewayRequest(
+                prompt="hello",
+                model_name="openrouter/free",
+                max_attempts=1,
+                allow_fallbacks=False,
+            )
+        )
+
+    assert seen_models == ["openrouter/free"]
+
+
+@pytest.mark.asyncio
+async def test_default_ollama_endpoint_is_not_an_implicit_fallback():
+    gateway = AIGateway(
+        credential_manager=StaticCredentialManager(Credentials(openrouter_api_key="test-key"))
+    )
+    seen_models = []
+
+    async def fake_invoke(request, _credentials):
+        seen_models.append(request.model_name)
+        return GatewayResponse(text="fallback response", model_name=request.model_name)
+
+    gateway._invoke_model_adapter = fake_invoke
+    response = await gateway.execute_request(
+        GatewayRequest(prompt="hello", model_name="llama3.3:70b"),
+        max_retries=1,
+    )
+
+    assert response.model_name == "openrouter/free"
+    assert seen_models == ["openrouter/free"]

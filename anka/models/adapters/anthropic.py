@@ -57,6 +57,7 @@ class AnthropicAdapter(ModelAdapter):
         temperature: float = 0.2,
         max_tokens: Optional[int] = None,
         tools: Optional[List[Dict[str, Any]]] = None,
+        timeout_seconds: float = 60.0,
     ) -> ModelResponse:
         if not self.api_key:
             raise RuntimeError("Anthropic API key is not configured")
@@ -92,6 +93,7 @@ class AnthropicAdapter(ModelAdapter):
                 "anthropic-version": "2023-06-01",
             },
             payload,
+            timeout=timeout_seconds,
         )
         blocks = result.get("content", [])
         content = "".join(

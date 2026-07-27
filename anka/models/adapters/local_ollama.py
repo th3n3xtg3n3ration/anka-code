@@ -38,6 +38,7 @@ class OllamaAdapter(ModelAdapter):
         temperature: float = 0.2,
         max_tokens: Optional[int] = None,
         tools: Optional[List[Dict[str, Any]]] = None,
+        timeout_seconds: float = 60.0,
     ) -> ModelResponse:
         payload_messages: List[Dict[str, str]] = []
         if system_prompt:
@@ -63,6 +64,7 @@ class OllamaAdapter(ModelAdapter):
             f"{self.host.rstrip('/')}/api/chat",
             {},
             payload,
+            timeout=timeout_seconds,
         )
         content = result.get("message", {}).get("content", "")
         if not isinstance(content, str) or not content:

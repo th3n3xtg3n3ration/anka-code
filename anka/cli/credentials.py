@@ -38,6 +38,7 @@ class Credentials:
     gemini_api_key: Optional[str] = None
     deepseek_api_key: Optional[str] = None
     ollama_host: str = "http://localhost:11434"
+    ollama_configured: bool = False
 
     def is_provider_configured(self, provider_name: str) -> bool:
         """Check if a specific provider has a valid key configured."""
@@ -53,7 +54,7 @@ class Credentials:
         elif p == "deepseek":
             return bool(self.deepseek_api_key)
         elif p == "ollama":
-            return bool(self.ollama_host)
+            return self.ollama_configured
         return False
 
 
@@ -166,6 +167,9 @@ class CredentialManager:
         return self._load_credentials(file_data)
 
     def _load_credentials(self, file_data: Dict[str, str]) -> Credentials:
+        ollama_configured = bool(
+            os.environ.get("OLLAMA_HOST", "").strip() or file_data.get("ollama_host")
+        )
         return Credentials(
             anthropic_api_key=self._resolve_key("anthropic", file_data),
             openai_api_key=self._resolve_key("openai", file_data),
@@ -173,6 +177,7 @@ class CredentialManager:
             gemini_api_key=self._resolve_key("gemini", file_data),
             deepseek_api_key=self._resolve_key("deepseek", file_data),
             ollama_host=self._resolve_key("ollama", file_data) or "http://localhost:11434",
+            ollama_configured=ollama_configured,
         )
 
     def list_configured_providers(self) -> List[str]:

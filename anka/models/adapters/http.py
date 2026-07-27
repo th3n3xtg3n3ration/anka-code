@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import socket
 import urllib.error
 import urllib.request
 from typing import Any, Dict
@@ -34,6 +35,8 @@ async def post_json(
             raise RuntimeError(f"Provider HTTP {exc.code}: {detail}") from exc
         except urllib.error.URLError as exc:
             raise RuntimeError(f"Provider connection failed: {exc.reason}") from exc
+        except (TimeoutError, socket.timeout) as exc:
+            raise RuntimeError(f"Provider request timed out after {timeout:.0f}s") from exc
 
         try:
             result = json.loads(body)

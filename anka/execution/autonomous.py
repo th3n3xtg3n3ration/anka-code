@@ -59,7 +59,7 @@ class AutonomousExecutor:
         """Orchestrate autonomous task execution asynchronously via V2 Multi-Stage Pipeline."""
         # 1. Inspect the target workspace.
         self.ux.activity.start("Inspecting workspace")
-        ctx = self.context_builder.build_context()
+        ctx = self.context_builder.build_context(user_prompt)
 
         # 2. Plan, generate, and validate proposed changes.
         await asyncio.sleep(0.05)

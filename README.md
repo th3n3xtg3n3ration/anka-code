@@ -19,6 +19,10 @@ and applies the approved batch atomically.
   partially modified repository.
 - **Provider independent:** supports Anthropic, OpenAI, OpenRouter, DeepSeek,
   Gemini, and a local Ollama endpoint.
+- **Terminal-native workflow:** blinking cursor, multiline editing, command and
+  file completion, Plan/Act switching, and a live workspace status bar.
+- **Responsive chat path:** common greetings are local; remote chat uses a
+  short, single-attempt latency policy that cannot silently expand into minutes.
 - **Honest output:** reports what was planned and written without claiming that
   tests or commands ran when they did not.
 
@@ -83,8 +87,25 @@ existing target is labeled as an update; a new target is labeled as a create.
 | `anka status` | Show workspace and active-model status |
 | `anka doctor` | Check Python, Git, workspace, and provider readiness |
 
-Interactive commands include `/help`, `/models`, `/tools`, `/config`,
-`/status`, `/processes`, `/events`, `/mode`, `/clear`, and `/exit`.
+### Interactive composer
+
+The shell uses a terminal-native composer instead of a sequence of plain
+`input()` prompts:
+
+| Input | Action |
+| --- | --- |
+| `/` or `Ctrl+P` | Complete shell commands |
+| `@path` | Complete and prioritize a workspace file in task context |
+| `Tab` | Switch between Plan and Act modes |
+| `Shift+Tab` | Switch between Safe and Autonomous approval |
+| `Esc+Enter` or `Ctrl+J` | Insert a newline |
+| `Enter` | Submit the request |
+| `Ctrl+C` | Clear the draft; press again on an empty draft to interrupt |
+| `Ctrl+D` | Exit from an empty draft |
+
+Interactive commands include `/help`, `/model`, `/models`, `/plan`, `/act`,
+`/tools`, `/config`, `/status`, `/processes`, `/events`, `/mode`, `/clear`, and
+`/exit`.
 
 ### Approval modes
 
@@ -110,6 +131,17 @@ Provider environment variables take precedence over stored values:
 - `DEEPSEEK_API_KEY`
 - `GEMINI_API_KEY`
 - `OLLAMA_HOST`
+
+Set `ANKA_MODEL` to select a supported model for a new shell session, or use
+`/model <model-id>` for a session-only override. With OpenRouter credentials
+and no override, Anka uses `openrouter/free` and asks OpenRouter to prioritize
+provider throughput. Free capacity is shared and can still be slow or
+temporarily unavailable.
+
+Conversational requests use one provider attempt with a 25-second timeout.
+Repository generation keeps the gateway's retry and fallback policy because a
+partially planned code task benefits from resilience. Short greetings such as
+`selam` and `hello` are answered locally without a provider request.
 
 When available, Anka reads secrets from the operating-system keyring. Its
 fallback credential file is stored outside the repository with `0600`

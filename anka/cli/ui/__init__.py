@@ -4,6 +4,7 @@ Anka CLI Presentation & UX Package
 
 from anka.cli.ui.activity import ActivityManager
 from anka.cli.ui.approval import ApprovalManager
+from anka.cli.ui.composer import ComposerState, InteractionMode, TerminalComposer
 from anka.cli.ui.explain import ExplainRenderer
 from anka.cli.ui.plan import PlanRenderer
 from anka.cli.ui.renderer import UXRenderer
@@ -17,6 +18,9 @@ __all__ = [
     "PlanRenderer",
     "ExplainRenderer",
     "ApprovalManager",
+    "ComposerState",
+    "InteractionMode",
+    "TerminalComposer",
     "ResultRenderer",
     "RunGuidanceRenderer",
     "UXRenderer",

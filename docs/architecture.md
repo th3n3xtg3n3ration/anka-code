@@ -8,7 +8,7 @@ paths are intentionally kept out of the repository.
 
 | Package | Responsibility |
 | --- | --- |
-| `anka.cli` | Typer commands, interactive shell, prompts, and terminal rendering |
+| `anka.cli` | Typer commands, interactive shell, terminal composer, and rendering |
 | `anka.context` | Bounded, deterministic repository inspection |
 | `anka.intent` | Routes interactive input to chat or coding execution |
 | `anka.conversation` | Persists multi-turn chat sessions outside the workspace |
@@ -36,6 +36,23 @@ paths are intentionally kept out of the repository.
    approval.
 7. Approved files are written through temporary files and atomic replacement.
    If any write fails, the entire batch is restored.
+
+Task-mentioned `@path` files are moved to the front of the bounded context
+without allowing arbitrary path reads.
+
+## Interactive chat flow
+
+1. `TerminalComposer` owns multiline editing, history, completion, the blinking
+   cursor, keyboard modes, and the bottom status bar.
+2. `IntentRouter` classifies input locally as chat or coding work.
+3. Common greetings are answered locally.
+4. Other chat turns use a dedicated latency profile: one attempt, no provider
+   fallback, 25-second timeout, 512 output tokens, and bounded history.
+5. OpenRouter sessions default to `openrouter/free` with throughput-prioritized
+   provider selection. The selected model identity is recorded on the turn.
+
+The chat latency profile is deliberately separate from repository generation,
+which retains retries and configured-provider fallback.
 
 ## Trust boundaries
 
@@ -74,7 +91,9 @@ must never be committed to a repository.
 - Repository discovery is capped at 100 paths and four directory levels.
 - Source snippets are capped per file and across the full prompt.
 - Generated output is limited to five files per plan.
-- Model calls use bounded retries and exponential backoff.
+- Repository generation uses bounded retries and exponential backoff.
+- Chat calls use one provider attempt and a 25-second timeout.
+- Chat history is capped at six turns and 12,000 characters.
 - Credential file contents are loaded once per credential resolution pass.
 
 These limits protect CLI responsiveness and prevent unbounded prompt growth.
