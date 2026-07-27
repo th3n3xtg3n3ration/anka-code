@@ -1,6 +1,4 @@
-"""
-Anka Workspace Context Builder & Repository Indexer (Milestone 5)
-"""
+"""Bounded repository context collection for model requests."""
 
 from __future__ import annotations
 
@@ -28,7 +26,7 @@ class WorkspaceContextBuilder:
     """Indexes local repository, git status, tree structure, and languages safely."""
 
     def __init__(self, root_path: Optional[Path] = None) -> None:
-        self.root_path = root_path or Path.cwd()
+        self.root_path = (root_path or Path.cwd()).resolve()
 
     def build_context(self) -> RepositoryContext:
         """Scan workspace and construct RepositoryContext object."""
@@ -51,47 +49,106 @@ class WorkspaceContextBuilder:
 
     def _get_git_branch(self) -> str:
         try:
-            res = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, cwd=self.root_path, timeout=1)
-            return res.stdout.strip() or "main"
-        except Exception:
-            return "main"
+            result = subprocess.run(
+                ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+                capture_output=True,
+                text=True,
+                cwd=self.root_path,
+                timeout=2,
+                check=False,
+            )
+            if result.returncode == 0:
+                return result.stdout.strip() or "main"
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return "main"
 
     def _get_git_diff(self) -> str:
         try:
-            res = subprocess.run(["git", "diff", "--stat"], capture_output=True, text=True, cwd=self.root_path, timeout=1)
-            return res.stdout.strip()
-        except Exception:
-            return ""
+            result = subprocess.run(
+                ["git", "diff", "--stat"],
+                capture_output=True,
+                text=True,
+                cwd=self.root_path,
+                timeout=2,
+                check=False,
+            )
+            if result.returncode == 0:
+                return result.stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return ""
 
     def _index_files(self) -> List[str]:
-        file_list = []
-        ignore_dirs = {
-            ".git", ".pyenv", "__pycache__", "node_modules", ".venv", "venv",
-            "Library", "Downloads", "Desktop", "Documents", "Pictures", "Movies", ".Trash", ".gemini"
-        }
-        max_files = 100
+        """Return deterministic repository paths, preferring Git's own index."""
+        git_files = self._git_files()
+        if git_files is not None:
+            return git_files[:100]
 
+        ignored = {
+            ".git",
+            ".anka",
+            ".mypy_cache",
+            ".pytest_cache",
+            ".ruff_cache",
+            ".venv",
+            "__pycache__",
+            "build",
+            "dist",
+            "node_modules",
+            "venv",
+        }
+        file_list: List[str] = []
         try:
             for root, dirs, files in os.walk(self.root_path):
-                dirs[:] = [d for d in dirs if d not in ignore_dirs and not d.startswith(".")]
+                dirs[:] = sorted(
+                    directory
+                    for directory in dirs
+                    if directory not in ignored and not directory.startswith(".")
+                )
                 rel_root = Path(root).relative_to(self.root_path)
-
-                # Limit depth to 3 levels max
                 if len(rel_root.parts) > 3:
                     dirs.clear()
                     continue
 
-                for f in files:
-                    if f.startswith("."):
+                for filename in sorted(files):
+                    if filename.startswith("."):
                         continue
-                    rel_path = str(rel_root / f) if str(rel_root) != "." else f
-                    file_list.append(rel_path)
-                    if len(file_list) >= max_files:
+                    path = rel_root / filename if rel_root.parts else Path(filename)
+                    file_list.append(path.as_posix())
+                    if len(file_list) >= 100:
                         return file_list
-        except Exception:
-            pass
+        except OSError:
+            return file_list
 
         return file_list
+
+    def _git_files(self) -> Optional[List[str]]:
+        try:
+            result = subprocess.run(
+                ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+                capture_output=True,
+                cwd=self.root_path,
+                timeout=2,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if result.returncode != 0:
+            return None
+
+        paths = []
+        for raw_path in result.stdout.split(b"\0"):
+            if not raw_path:
+                continue
+            try:
+                path = raw_path.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            parts = Path(path).parts
+            if len(parts) <= 4 and not any(part.startswith(".") for part in parts):
+                paths.append(Path(path).as_posix())
+        return sorted(paths)
 
     def _detect_languages(self, files: List[str]) -> List[str]:
         langs = set()
@@ -124,8 +181,23 @@ class WorkspaceContextBuilder:
     def _read_file_snippets(self, files: List[str]) -> Dict[str, str]:
         """Read a bounded, text-only sample of repository files for generation context."""
         text_suffixes = {
-            ".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".cs",
-            ".html", ".css", ".scss", ".json", ".yaml", ".yml", ".toml", ".md",
+            ".py",
+            ".js",
+            ".jsx",
+            ".ts",
+            ".tsx",
+            ".go",
+            ".rs",
+            ".java",
+            ".cs",
+            ".html",
+            ".css",
+            ".scss",
+            ".json",
+            ".yaml",
+            ".yml",
+            ".toml",
+            ".md",
         }
         snippets: Dict[str, str] = {}
         total_chars = 0

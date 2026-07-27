@@ -2,12 +2,13 @@
 Anka Model Adapter - OpenRouter API (Access to 200+ Open & Closed LLMs)
 """
 
-import os
 import logging
+import os
 from typing import Any, Dict, List, Optional
+
+from anka.models.adapters.http import post_json
 from anka.models.base import ModelAdapter, ModelCapabilities, ModelResponse
 from anka.protocols.messages import AnkaMessage
-from anka.models.adapters.http import post_json
 
 logger = logging.getLogger("anka.models.adapters.openrouter")
 

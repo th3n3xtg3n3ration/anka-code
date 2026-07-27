@@ -41,11 +41,13 @@ def test_run_guidance_handles_single_python_file(tmp_path):
     renderer = RunGuidanceRenderer(console)
 
     renderer.render_guidance(
-        [{
-            "path": "hello.py",
-            "abs_path": str(hello_file),
-            "size_str": "15 B",
-        }]
+        [
+            {
+                "path": "hello.py",
+                "abs_path": str(hello_file),
+                "size_str": "15 B",
+            }
+        ]
     )
 
     output = stream.getvalue()
@@ -76,7 +78,9 @@ def test_approval_prompt_does_not_reuse_shell_prompt():
 
 
 def test_renderer_passes_one_input_reader_to_approval():
-    reader = lambda _prompt: "n"
+    def reader(_prompt):
+        return "n"
+
     console, _stream = recording_console()
 
     renderer = UXRenderer(console, input_reader=reader)

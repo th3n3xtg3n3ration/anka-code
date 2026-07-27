@@ -3,7 +3,7 @@ Anka CLI Theme Engine & Palette Definitions
 """
 
 from dataclasses import dataclass
-from typing import Dict, Any
+from typing import Dict
 
 
 @dataclass(frozen=True)
@@ -22,15 +22,15 @@ class ThemePalette:
 
 CYBER_THEME = ThemePalette(
     name="anka_cyber",
-    primary="#00F0FF",      # Cyan
-    secondary="#7000FF",    # Deep Purple
-    accent="#FF007A",       # Neon Pink
-    success="#00FF66",      # Emerald Green
-    warning="#FFB800",      # Amber
-    error="#FF003C",        # Crimson
-    background="#0B0E14",   # Deep Obsidian
-    surface="#1A1F2C",      # Dark Slate
-    text="#E2E8F0",         # Slate White
+    primary="#00F0FF",  # Cyan
+    secondary="#7000FF",  # Deep Purple
+    accent="#FF007A",  # Neon Pink
+    success="#00FF66",  # Emerald Green
+    warning="#FFB800",  # Amber
+    error="#FF003C",  # Crimson
+    background="#0B0E14",  # Deep Obsidian
+    surface="#1A1F2C",  # Dark Slate
+    text="#E2E8F0",  # Slate White
 )
 
 DARK_THEME = ThemePalette(

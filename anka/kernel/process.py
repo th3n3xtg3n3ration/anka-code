@@ -1,20 +1,18 @@
 """
 Anka AIOS Kernel - Process Lifecycle & PID Table Module.
 
-This module provides production-grade agent process lifecycle management,
-atomic PID allocation, state machine transitions, signal handling, and
-parent-child process tree tracking.
+This module provides atomic PID allocation, state transitions, signal handling,
+and parent-child process tree tracking.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum, auto
-import logging
-from typing import Any, Callable, Dict, List, Optional, Set, Protocol
-
+from typing import Any, Dict, List, Optional, Protocol, Set
 
 logger = logging.getLogger("anka.kernel.process")
 
@@ -45,7 +43,12 @@ VALID_TRANSITIONS: Dict[ProcessState, Set[ProcessState]] = {
     ProcessState.CREATED: {ProcessState.INITIALIZING, ProcessState.TERMINATED},
     ProcessState.INITIALIZING: {ProcessState.READY, ProcessState.TERMINATED},
     ProcessState.READY: {ProcessState.RUNNING, ProcessState.SUSPENDED, ProcessState.TERMINATED},
-    ProcessState.RUNNING: {ProcessState.READY, ProcessState.BLOCKED, ProcessState.SUSPENDED, ProcessState.TERMINATED},
+    ProcessState.RUNNING: {
+        ProcessState.READY,
+        ProcessState.BLOCKED,
+        ProcessState.SUSPENDED,
+        ProcessState.TERMINATED,
+    },
     ProcessState.BLOCKED: {ProcessState.READY, ProcessState.SUSPENDED, ProcessState.TERMINATED},
     ProcessState.SUSPENDED: {ProcessState.READY, ProcessState.TERMINATED},
     ProcessState.TERMINATED: {ProcessState.ZOMBIE},
@@ -56,10 +59,10 @@ VALID_TRANSITIONS: Dict[ProcessState, Set[ProcessState]] = {
 class Signal(Enum):
     """Kernel control signals sent to AgentProcess instances."""
 
-    SIGKILL = 9    # Force immediate termination
-    SIGCONT = 18   # Continue suspended execution
-    SIGSTOP = 19   # Suspend execution
-    SIGBUDGET = 30 # Budget warning threshold reached
+    SIGKILL = 9  # Force immediate termination
+    SIGCONT = 18  # Continue suspended execution
+    SIGSTOP = 19  # Suspend execution
+    SIGBUDGET = 30  # Budget warning threshold reached
 
 
 @dataclass(frozen=True)
@@ -98,8 +101,9 @@ class AgentProcess:
 class ProcessStateWatcher(Protocol):
     """Protocol for receiving process state transition callbacks."""
 
-    def on_state_change(self, pid: int, old_state: ProcessState, new_state: ProcessState) -> None:
-        ...
+    def on_state_change(
+        self, pid: int, _old_state: ProcessState, _new_state: ProcessState
+    ) -> None: ...
 
 
 class ProcessError(Exception):
@@ -129,7 +133,7 @@ class ProcessNotFoundError(ProcessError):
 
 
 class ProcessManager:
-    """Thread-safe, production-grade Manager for AgentProcess lifecycles."""
+    """Coordinate AgentProcess lifecycles behind an asynchronous lock."""
 
     def __init__(self, max_processes: int = 10_000) -> None:
         self._max_processes = max_processes
@@ -212,7 +216,9 @@ class ProcessManager:
                 raise InvalidStateTransitionError(pid, current_state, target_state)
 
             proc.state = target_state
-            logger.debug("PID %d state transition: %s -> %s", pid, current_state.name, target_state.name)
+            logger.debug(
+                "PID %d state transition: %s -> %s", pid, current_state.name, target_state.name
+            )
 
             for watcher in self._watchers:
                 try:

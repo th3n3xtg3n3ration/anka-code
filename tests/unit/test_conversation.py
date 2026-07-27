@@ -1,12 +1,16 @@
-"""
-Unit Tests for anka/conversation (Milestone 3)
-"""
+"""Conversation session and history tests."""
 
-import pytest
 import tempfile
 from pathlib import Path
 
-from anka.conversation import SessionManager, ConversationSession, ConversationTurn, ConversationEngine
+import pytest
+
+from anka.conversation import (
+    ConversationEngine,
+    ConversationSession,
+    ConversationTurn,
+    SessionManager,
+)
 from anka.gateway import GatewayResponse
 
 
@@ -77,16 +81,13 @@ async def test_conversation_engine_turn_execution():
         sm = SessionManager(storage_dir=tmp_path)
         engine = ConversationEngine(session_manager=sm, gateway=StubGateway())
 
-        chunks = []
-        async for chunk in engine.execute_turn(
+        turn = await engine.execute_turn(
             "What is Python?",
             session_id="test-session-engine",
             override_model="stub-model",
-        ):
-            chunks.append(chunk.text_delta)
+        )
 
-        assert len(chunks) > 0
-        assert len("".join(chunks)) > 0
+        assert turn.assistant_response == "Python is a programming language."
 
         # Verify turn was recorded
         sess = sm.get_or_create_session("test-session-engine")

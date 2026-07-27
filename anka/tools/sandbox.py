@@ -5,6 +5,7 @@ Anka Tool Subsystem - Sandbox Isolation & Security Policy Engine
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
+
 from anka.tools.base import BaseTool, ToolResult
 
 logger = logging.getLogger("anka.tools.sandbox")
@@ -25,8 +26,7 @@ class SecurityPolicyEngine:
         self.allow_git_write = allow_git_write
         configured_paths = allowed_paths or [Path.cwd()]
         self.allowed_paths = [
-            Path(path).expanduser().resolve(strict=False)
-            for path in configured_paths
+            Path(path).expanduser().resolve(strict=False) for path in configured_paths
         ]
 
     def evaluate(self, tool_name: str, arguments: Dict[str, Any]) -> Tuple[bool, str]:

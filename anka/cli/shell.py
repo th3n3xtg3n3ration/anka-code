@@ -2,33 +2,33 @@
 Interactive AI Operating System Console Shell Engine for Anka AIOS
 """
 
-import os
-import sys
-import time
 import asyncio
+import os
+import shutil
+import subprocess
 from datetime import datetime, timezone
-from typing import List, Dict, Any, Optional
+from typing import Dict, List, Optional
 
 try:
     from prompt_toolkit import PromptSession
     from prompt_toolkit.styles import Style
+
     HAS_PROMPT_TOOLKIT = True
 except ImportError:
     HAS_PROMPT_TOOLKIT = False
 
 from rich.console import Console
 from rich.table import Table
-from rich.panel import Panel
 
+from anka.cli.chat_engine import ChatEngine
 from anka.cli.config import ConfigManager
-from anka.cli.credentials import CredentialManager
 from anka.cli.context import WorkspaceDetector
+from anka.cli.credentials import CredentialManager
 from anka.cli.ui import RichUIRenderer
-from anka.cli.chat_engine import RealLLMStreamingEngine
-from anka.gateway import AIGateway
-from anka.intent import IntentRouter, IntentCategory
 from anka.execution.autonomous import AutonomousExecutor
-from anka.kernel import ProcessManager, ProcessState
+from anka.gateway import AIGateway
+from anka.intent import IntentCategory, IntentRouter
+from anka.kernel import ProcessManager
 
 
 class AnkaInteractiveShell:
@@ -53,9 +53,12 @@ class AnkaInteractiveShell:
         )
         self.detector = WorkspaceDetector()
         self.ui = RichUIRenderer(self.console)
-        self.streaming_engine = RealLLMStreamingEngine(self.console)
+        self.chat_engine = ChatEngine(
+            self.console,
+            gateway=self.gateway,
+            credential_manager=self.cred_mgr,
+        )
         self.pm = ProcessManager()
-        self.session_id = "session-main"
         self.approval_mode = "Safe"  # Interactive, Safe, Autonomous, Unrestricted
         self.event_journal: List[Dict[str, str]] = []
 
@@ -93,20 +96,18 @@ class AnkaInteractiveShell:
 
         self.ui.render_console_status_bar(
             ctx=ws_ctx,
-            session_id=self.session_id,
             model_name=active_model,
-            budget_remaining=self.cfg.budget.max_usd_per_task,
-            active_procs=len(self.pm.list_processes(active_only=True)),
-            active_agents=3,
-            tool_count=17,
-            approval_mode=self.approval_mode,
         )
 
         self.console.print(
             f"[{self.ui.theme_engine.palette.primary}]✦ Connected directly to Anka AI Operating System Console.[/{self.ui.theme_engine.palette.primary}]"
         )
-        self.console.print("Type any prompt or task, or type [bold cyan]/help[/bold cyan] for OS console commands.")
-        self.console.print("Type [bold cyan]/config[/bold cyan] to inspect all system settings or [bold cyan]/models[/bold cyan] for available LLMs.\n")
+        self.console.print(
+            "Type any prompt or task, or type [bold cyan]/help[/bold cyan] for OS console commands."
+        )
+        self.console.print(
+            "Type [bold cyan]/config[/bold cyan] to inspect all system settings or [bold cyan]/models[/bold cyan] for available LLMs.\n"
+        )
 
         while True:
             try:
@@ -123,26 +124,14 @@ class AnkaInteractiveShell:
                     os.system("clear" if os.name == "posix" else "cls")
                     self.ui.render_console_status_bar(
                         ctx=self.detector.detect(),
-                        session_id=self.session_id,
                         model_name=self._resolve_active_model_name(),
-                        budget_remaining=self.cfg.budget.max_usd_per_task,
-                        active_procs=len(self.pm.list_processes(active_only=True)),
-                        active_agents=3,
-                        tool_count=17,
-                        approval_mode=self.approval_mode,
                     )
                     continue
 
                 elif user_input in ("/status", "/info"):
                     self.ui.render_console_status_bar(
                         ctx=self.detector.detect(),
-                        session_id=self.session_id,
                         model_name=self._resolve_active_model_name(),
-                        budget_remaining=self.cfg.budget.max_usd_per_task,
-                        active_procs=len(self.pm.list_processes(active_only=True)),
-                        active_agents=3,
-                        tool_count=17,
-                        approval_mode=self.approval_mode,
                     )
                     continue
 
@@ -176,11 +165,20 @@ class AnkaInteractiveShell:
 
                 elif user_input.startswith("/mode"):
                     parts = user_input.split()
-                    if len(parts) > 1 and parts[1].capitalize() in ("Interactive", "Safe", "Autonomous", "Unrestricted"):
+                    if len(parts) > 1 and parts[1].capitalize() in (
+                        "Interactive",
+                        "Safe",
+                        "Autonomous",
+                        "Unrestricted",
+                    ):
                         self.approval_mode = parts[1].capitalize()
-                        self.console.print(f"[bold green]✓ Approval Mode changed to: {self.approval_mode}[/bold green]\n")
+                        self.console.print(
+                            f"[bold green]✓ Approval Mode changed to: {self.approval_mode}[/bold green]\n"
+                        )
                     else:
-                        self.console.print("[yellow]Modes: Interactive, Safe, Autonomous, Unrestricted[/yellow]\n")
+                        self.console.print(
+                            "[yellow]Modes: Interactive, Safe, Autonomous, Unrestricted[/yellow]\n"
+                        )
                     continue
 
                 # Process task / prompt through Intent Router & Execution Engine
@@ -196,10 +194,18 @@ class AnkaInteractiveShell:
 
         if decision.category == IntentCategory.CODING:
             # Autonomous execution mode for file/directory generation & coding tasks
-            asyncio.run(self.autonomous_executor.execute_autonomous_task(user_input, approval_mode=self.approval_mode))
+            asyncio.run(
+                self.autonomous_executor.execute_autonomous_task(
+                    user_input, approval_mode=self.approval_mode
+                )
+            )
         else:
-            # Direct chat response via Real LLM Engine
-            asyncio.run(self.streaming_engine.stream_chat_response(user_input, model_name=self._resolve_active_model_name()))
+            asyncio.run(
+                self.chat_engine.respond(
+                    user_input,
+                    model_name=self._resolve_active_model_name(),
+                )
+            )
             self.console.print()
 
     def _show_config(self) -> None:
@@ -217,9 +223,16 @@ class AnkaInteractiveShell:
         table.add_row("Default Model", self.cfg.models.default_model)
         table.add_row("Max USD Budget", f"${self.cfg.budget.max_usd_per_task:.2f}")
         table.add_row("Approval Mode", self.approval_mode)
-        table.add_row("Configured Providers", ", ".join(configured) if configured else "None (Run `anka login`)")
-        table.add_row("OpenRouter Key", "Configured (0600)" if creds.openrouter_api_key else "Not Set")
-        table.add_row("Anthropic Key", "Configured (0600)" if creds.anthropic_api_key else "Not Set")
+        table.add_row(
+            "Configured Providers",
+            ", ".join(configured) if configured else "None (Run `anka login`)",
+        )
+        table.add_row(
+            "OpenRouter Key", "Configured (0600)" if creds.openrouter_api_key else "Not Set"
+        )
+        table.add_row(
+            "Anthropic Key", "Configured (0600)" if creds.anthropic_api_key else "Not Set"
+        )
         table.add_row("OpenAI Key", "Configured (0600)" if creds.openai_api_key else "Not Set")
         table.add_row("Ollama Host", creds.ollama_host)
 
@@ -234,37 +247,28 @@ class AnkaInteractiveShell:
 
         configured = set(self.cred_mgr.list_configured_providers())
         for model_id, provider in self.gateway.SUPPORTED_MODELS.items():
-            is_ready = provider in configured or provider == "ollama"
-            status_str = "[bold green]✓ Ready[/bold green]" if is_ready else "[dim yellow]Requires `anka login`[/dim yellow]"
+            if provider in configured:
+                status_str = "[bold green]Configured[/bold green]"
+            elif provider == "ollama":
+                status_str = "[dim]Local endpoint not verified[/dim]"
+            else:
+                status_str = "[dim yellow]Requires `anka login`[/dim yellow]"
             table.add_row(model_id, provider, status_str)
 
         self.console.print(table)
         self.console.print()
 
     def _show_tools(self) -> None:
-        table = Table(title="🛠️ Registered AIOS Kernel Execution Tools (17 Active)", expand=True)
+        table = Table(title="Available tools", expand=True)
         table.add_column("Tool Name", style="cyan", no_wrap=True)
         table.add_column("Category", style="magenta")
-        table.add_column("Perimeter", style="bold green")
+        table.add_column("Default policy", style="bold green")
 
         tools_info = [
-            ("file_read", "Filesystem", "Read-Only Sandbox"),
-            ("file_write", "Filesystem", "Interactive Approval Required"),
-            ("file_list", "Filesystem", "Read-Only Sandbox"),
-            ("git_status", "Git Integration", "Read-Only Sandbox"),
-            ("git_diff", "Git Integration", "Read-Only Sandbox"),
-            ("git_commit", "Git Integration", "Interactive Approval Required"),
-            ("terminal_exec", "Process Execution", "Interactive Approval Required"),
-            ("pytest_runner", "Verification", "Isolated Test Runner"),
-            ("python_exec", "Interpreter", "Isolated Code Sandbox"),
-            ("docker_exec", "Container Sandbox", "Isolated Container Perimeter"),
-            ("mcp_gateway", "Protocol Gateway", "Secured MCP Gateway"),
-            ("ruff_lint", "Code Analysis", "Static Code Checker"),
-            ("black_format", "Code Formatting", "Code Formatter"),
-            ("github_issues", "Repository Cloud", "Cloud API Gateway"),
-            ("github_prs", "Repository Cloud", "Cloud API Gateway"),
-            ("memory_read", "Hybrid Memory", "Generational Memory Store"),
-            ("memory_write", "Hybrid Memory", "Generational Memory Store"),
+            ("filesystem", "Workspace", "Reads allowed; writes require task approval"),
+            ("git", "Version control", "Read-only; commits disabled"),
+            ("terminal", "Process", "Disabled until explicitly authorized"),
+            ("python_exec", "Interpreter", "Disabled until explicitly authorized"),
         ]
 
         for name, category, perm in tools_info:
@@ -276,13 +280,21 @@ class AnkaInteractiveShell:
     def _show_help(self) -> None:
         p = self.ui.theme_engine.palette
         self.console.print(f"\n[bold {p.primary}]AIOS Console Commands:[/bold {p.primary}]")
-        self.console.print("  [cyan]/config[/cyan]    - Display system settings, credentials & active providers")
-        self.console.print("  [cyan]/models[/cyan]    - List all supported LLM models & readiness status")
-        self.console.print("  [cyan]/tools[/cyan]     - List all 17 registered kernel execution tools")
-        self.console.print("  [cyan]/status[/cyan]    - Display persistent AIOS console status bar")
-        self.console.print("  [cyan]/processes[/cyan] - Inspect kernel process table")
-        self.console.print("  [cyan]/events[/cyan]    - View chronological kernel event log journal")
-        self.console.print("  [cyan]/mode[/cyan]      - Change approval mode (Interactive | Safe | Autonomous | Unrestricted)")
+        self.console.print(
+            "  [cyan]/config[/cyan]    - Display system settings, credentials & active providers"
+        )
+        self.console.print(
+            "  [cyan]/models[/cyan]    - List all supported LLM models & readiness status"
+        )
+        self.console.print(
+            "  [cyan]/tools[/cyan]     - List available tools and their default policy"
+        )
+        self.console.print("  [cyan]/status[/cyan]    - Display workspace and model status")
+        self.console.print("  [cyan]/processes[/cyan] - Inspect task processes")
+        self.console.print("  [cyan]/events[/cyan]    - View session events")
+        self.console.print(
+            "  [cyan]/mode[/cyan]      - Change approval mode (Interactive | Safe | Autonomous | Unrestricted)"
+        )
         self.console.print("  [cyan]/doctor[/cyan]    - Check system health & dependencies")
         self.console.print("  [cyan]/clear[/cyan]     - Clear screen and redraw console header")
         self.console.print("  [cyan]/help[/cyan]      - Show this help menu")
@@ -300,19 +312,43 @@ class AnkaInteractiveShell:
             }
             for p in procs
         ]
-        if not proc_list:
-            proc_list = [{"pid": 1, "ppid": 0, "agent_type": "Kernel", "state": "READY", "task": "Idle"}]
-        self.ui.render_process_monitor_table(proc_list)
+        if proc_list:
+            self.ui.render_process_monitor_table(proc_list)
+        else:
+            self.console.print("[dim]No task processes have been created in this session.[/dim]\n")
 
     def _run_doctor(self) -> None:
         cred_mgr = CredentialManager()
-        creds = cred_mgr.load_credentials()
-        self.console.print("[bold green]✓ Anka Kernel Daemon:[/bold green] Active")
-        self.console.print("[bold green]✓ Workspace Config (.anka.yaml):[/bold green] Valid")
-        self.console.print("[bold green]✓ Git Integration:[/bold green] Connected")
+        workspace = self.detector.detect().root_path
+        self.console.print(f"[bold green]✓ Workspace:[/bold green] {workspace}")
+
+        git_path = shutil.which("git")
+        in_repository = False
+        if git_path:
+            result = subprocess.run(
+                [git_path, "rev-parse", "--is-inside-work-tree"],
+                cwd=workspace,
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=False,
+            )
+            in_repository = result.returncode == 0
+        if in_repository:
+            self.console.print("[bold green]✓ Git repository:[/bold green] Detected")
+        elif git_path:
+            self.console.print("[yellow]! Git repository:[/yellow] Not detected")
+        else:
+            self.console.print("[yellow]! Git:[/yellow] Not installed")
+
         configured = cred_mgr.list_configured_providers()
         if configured:
-            self.console.print(f"[bold green]✓ Provider Credentials:[/bold green] Configured ({', '.join(configured)})")
+            self.console.print(
+                f"[bold green]✓ Model providers:[/bold green] {', '.join(sorted(configured))}"
+            )
         else:
-            self.console.print("[bold yellow]! Provider Credentials:[/bold yellow] Not set (Run `anka login`)")
+            self.console.print(
+                "[yellow]! Model providers:[/yellow] "
+                "Not configured (run `anka login --provider openrouter`)"
+            )
         self.console.print()

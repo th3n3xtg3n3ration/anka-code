@@ -3,15 +3,14 @@ Unit Tests for anka/kernel/process.py
 """
 
 import pytest
+
 from anka.kernel.process import (
-    AgentProcess,
-    ProcessState,
+    InvalidStateTransitionError,
     ProcessManager,
     ProcessNotFoundError,
-    InvalidStateTransitionError,
-    ProcessError,
-    Signal,
+    ProcessState,
     ProcessStateWatcher,
+    Signal,
 )
 
 

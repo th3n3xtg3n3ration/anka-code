@@ -6,6 +6,7 @@ import asyncio
 import time
 from pathlib import Path
 from typing import Any, Dict
+
 from anka.tools.base import BaseTool, ToolResult
 
 
@@ -30,7 +31,10 @@ class TerminalTool(BaseTool):
         return {
             "type": "object",
             "properties": {
-                "command": {"type": "string", "description": "The exact shell command line string to execute."}
+                "command": {
+                    "type": "string",
+                    "description": "The exact shell command line string to execute.",
+                }
             },
             "required": ["command"],
         }
@@ -76,7 +80,14 @@ class TerminalTool(BaseTool):
             if proc.returncode == 0:
                 return ToolResult(success=True, output=out_str, execution_time_ms=dt)
             else:
-                return ToolResult(success=False, output=out_str, error=err_str, execution_time_ms=dt)
+                return ToolResult(
+                    success=False, output=out_str, error=err_str, execution_time_ms=dt
+                )
 
         except Exception as e:
-            return ToolResult(success=False, output="", error=str(e), execution_time_ms=(time.time() - t0) * 1000.0)
+            return ToolResult(
+                success=False,
+                output="",
+                error=str(e),
+                execution_time_ms=(time.time() - t0) * 1000.0,
+            )

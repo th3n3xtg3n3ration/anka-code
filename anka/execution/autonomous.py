@@ -4,20 +4,21 @@ Pure Dynamic V2 Pipeline Autonomous Executor for Anka AIOS (Zero Hardcoding & Ze
 
 from __future__ import annotations
 
-import os
 import asyncio
+import os
 import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
+
 from rich.console import Console
 
-from anka.context.builder import WorkspaceContextBuilder, RepositoryContext
-from anka.gateway import AIGateway, GatewayRequest
 from anka.cli.credentials import CredentialManager
 from anka.cli.ui import UXRenderer
-from anka.generation.pipeline import V2ProjectPipeline, GeneratedPatch
+from anka.context.builder import WorkspaceContextBuilder
+from anka.gateway import AIGateway
+from anka.generation.pipeline import V2ProjectPipeline
 
 
 @dataclass
@@ -111,9 +112,7 @@ class AutonomousExecutor:
         approved = self.ux.approval.prompt_approval(patches, approval_mode=approval_mode)
 
         if not approved:
-            self.console.print(
-                "[yellow]Cancelled[/yellow] [dim]No files were changed.[/dim]\n"
-            )
+            self.console.print("[yellow]Cancelled[/yellow] [dim]No files were changed.[/dim]\n")
             return False
 
         # 5. Real Tool Execution & Compact Result Checkmarks
@@ -178,11 +177,13 @@ class AutonomousExecutor:
 
                 file_size = len(patch.content.encode("utf-8"))
                 size_str = f"{file_size / 1024:.1f} KB" if file_size >= 1024 else f"{file_size} B"
-                written_files.append({
-                    "path": target.relative_to(self.root_path).as_posix(),
-                    "abs_path": str(target),
-                    "size_str": size_str,
-                })
+                written_files.append(
+                    {
+                        "path": target.relative_to(self.root_path).as_posix(),
+                        "abs_path": str(target),
+                        "size_str": size_str,
+                    }
+                )
                 self.ux.result.render_file_result(
                     patch.file_path,
                     is_directory=False,
@@ -200,7 +201,9 @@ class AutonomousExecutor:
                             os.chmod(path, original_modes[path])
                 except OSError:
                     pass
-            for directory in sorted(set(created_dirs), key=lambda item: len(item.parts), reverse=True):
+            for directory in sorted(
+                set(created_dirs), key=lambda item: len(item.parts), reverse=True
+            ):
                 try:
                     directory.rmdir()
                 except OSError:

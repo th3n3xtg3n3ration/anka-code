@@ -2,14 +2,18 @@
 Anka AIOS Production Typer CLI Application
 """
 
-import sys
 import asyncio
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import Optional
+
 from rich.markup import escape
 
 try:
     import typer
+
     HAS_TYPER = True
 except ImportError:
     HAS_TYPER = False
@@ -17,13 +21,10 @@ except ImportError:
 from rich.table import Table
 
 from anka.cli.config import ConfigManager
-from anka.cli.credentials import CredentialManager, Credentials, SUPPORTED_PROVIDERS
 from anka.cli.context import WorkspaceDetector
-from anka.cli.intent import NaturalLanguageIntentClassifier
-from anka.cli.ui import RichUIRenderer
+from anka.cli.credentials import SUPPORTED_PROVIDERS, CredentialManager
 from anka.cli.shell import AnkaInteractiveShell
-from anka.gateway import AIGateway
-from anka.kernel import ProcessManager, AnkaConfig
+from anka.cli.ui import RichUIRenderer
 from anka.execution.autonomous import AutonomousExecutor
 
 if HAS_TYPER:
@@ -44,6 +45,7 @@ def run_interactive_shell() -> None:
 
 
 if HAS_TYPER:
+
     @app.callback(invoke_without_command=True)
     def main_callback(ctx: typer.Context) -> None:
         """Default callback: launch interactive shell if no subcommand given."""
@@ -57,7 +59,12 @@ if HAS_TYPER:
 
     @app.command("login")
     def login_cmd(
-        provider: str = typer.Option("anthropic", "--provider", "-p", help="Provider (anthropic, openai, openrouter, gemini, deepseek)"),
+        provider: str = typer.Option(
+            "anthropic",
+            "--provider",
+            "-p",
+            help="Provider (anthropic, openai, openrouter, gemini, deepseek)",
+        ),
         api_key: Optional[str] = typer.Option(None, "--key", "-k", help="API Key for the provider"),
     ) -> None:
         """Configure provider API keys securely."""
@@ -66,7 +73,9 @@ if HAS_TYPER:
         p = provider.lower().strip()
 
         if p not in SUPPORTED_PROVIDERS:
-            ui.console.print(f"[bold red]Unknown provider '{provider}'. Supported: {', '.join(sorted(SUPPORTED_PROVIDERS))}[/bold red]")
+            ui.console.print(
+                f"[bold red]Unknown provider '{provider}'. Supported: {', '.join(sorted(SUPPORTED_PROVIDERS))}[/bold red]"
+            )
             return
 
         if not api_key:
@@ -74,7 +83,9 @@ if HAS_TYPER:
 
         try:
             cred_mgr.set_key(p, api_key.strip())
-            ui.console.print(f"[bold green]✓ Securely saved API key for provider '{p}' to ~/.anka/credentials.json (mode 0600)[/bold green]")
+            ui.console.print(
+                f"[bold green]✓ Securely saved API key for provider '{p}' to ~/.anka/credentials.json (mode 0600)[/bold green]"
+            )
         except Exception as e:
             ui.console.print(f"[bold red]Failed to save API key for {p}: {e}[/bold red]")
 
@@ -98,9 +109,16 @@ if HAS_TYPER:
         table.add_row("Active Theme", cfg.ui.theme)
         table.add_row("Default Model", cfg.models.default_model)
         table.add_row("Max USD Budget", f"${cfg.budget.max_usd_per_task:.2f}")
-        table.add_row("Configured Providers", ", ".join(configured) if configured else "None (Run `anka login`)")
-        table.add_row("OpenRouter API Key", "Configured (0600)" if creds.openrouter_api_key else "Not Set")
-        table.add_row("Anthropic API Key", "Configured (0600)" if creds.anthropic_api_key else "Not Set")
+        table.add_row(
+            "Configured Providers",
+            ", ".join(configured) if configured else "None (Run `anka login`)",
+        )
+        table.add_row(
+            "OpenRouter API Key", "Configured (0600)" if creds.openrouter_api_key else "Not Set"
+        )
+        table.add_row(
+            "Anthropic API Key", "Configured (0600)" if creds.anthropic_api_key else "Not Set"
+        )
         table.add_row("OpenAI API Key", "Configured (0600)" if creds.openai_api_key else "Not Set")
         table.add_row("Ollama Host", creds.ollama_host)
 
@@ -110,20 +128,23 @@ if HAS_TYPER:
     def run_cmd(
         task: str = typer.Argument(..., help="Task description or natural language prompt"),
         budget: float = typer.Option(5.0, "--budget", "-b", help="Max budget in USD"),
-        root: Path = typer.Option(Path.cwd(), "--root", "-r", help="Workspace root directory"),
+        root: Optional[Path] = typer.Option(
+            None,
+            "--root",
+            "-r",
+            help="Workspace root directory (defaults to the current directory)",
+        ),
         approval_mode: str = typer.Option("Safe", "--approval-mode", help="Safe or Autonomous"),
     ) -> None:
         """Run an autonomous software engineering task against a workspace."""
         ui = RichUIRenderer()
-        classifier = NaturalLanguageIntentClassifier()
-        intent = classifier.classify(task)
 
         if budget <= 0:
             raise typer.BadParameter("Budget must be greater than zero")
         normalized_mode = approval_mode.strip().capitalize()
         if normalized_mode not in {"Safe", "Autonomous"}:
             raise typer.BadParameter("Approval mode must be Safe or Autonomous")
-        workspace = root.expanduser().resolve()
+        workspace = (root or Path.cwd()).expanduser().resolve()
         if not workspace.is_dir():
             raise typer.BadParameter(f"Workspace does not exist: {workspace}")
 
@@ -131,8 +152,8 @@ if HAS_TYPER:
         ui.console.print("[bold cyan]Task[/bold cyan]")
         ui.console.print(f"  [bold white]{escape(task)}[/bold white]")
         ui.console.print(
-            f"  [dim]{escape(intent.command_group)} · "
-            f"{intent.confidence:.0%} confidence · {escape(str(workspace))}[/dim]\n"
+            f"  [dim]{escape(str(workspace))} · {normalized_mode} mode · "
+            f"${budget:.2f} budget[/dim]\n"
         )
 
         executor = AutonomousExecutor(root_path=workspace, console=ui.console)
@@ -153,18 +174,11 @@ if HAS_TYPER:
         ctx = detector.detect()
         config_mgr = ConfigManager()
         cfg = config_mgr.load_config()
-        pm = ProcessManager()
 
         ui = RichUIRenderer()
         ui.render_console_status_bar(
             ctx=ctx,
-            session_id="session-main",
             model_name=cfg.models.default_model,
-            budget_remaining=cfg.budget.max_usd_per_task,
-            active_procs=len(pm.list_processes(active_only=True)),
-            active_agents=3,
-            tool_count=17,
-            approval_mode="Safe",
         )
 
     @app.command("doctor")
@@ -172,26 +186,43 @@ if HAS_TYPER:
         """Check system health, dependencies, and environment configuration."""
         ui = RichUIRenderer()
         cred_mgr = CredentialManager()
-        creds = cred_mgr.load_credentials()
+        workspace = Path.cwd()
+        ui.console.print(
+            f"[bold green]✓ Python:[/bold green] "
+            f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+        )
+        ui.console.print(f"[bold green]✓ Workspace:[/bold green] {workspace}")
 
-        ui.console.print("[bold green]✓ Anka Kernel Daemon:[/bold green] Active")
-        ui.console.print("[bold green]✓ Workspace Config (.anka.yaml):[/bold green] Valid")
-        ui.console.print("[bold green]✓ Git Integration:[/bold green] Connected")
-        
+        git_path = shutil.which("git")
+        in_repository = False
+        if git_path:
+            result = subprocess.run(
+                [git_path, "rev-parse", "--is-inside-work-tree"],
+                cwd=workspace,
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=False,
+            )
+            in_repository = result.returncode == 0
+        if in_repository:
+            ui.console.print("[bold green]✓ Git repository:[/bold green] Detected")
+        elif git_path:
+            ui.console.print("[yellow]! Git repository:[/yellow] Not detected in this workspace")
+        else:
+            ui.console.print("[yellow]! Git:[/yellow] Not installed")
+
         configured_providers = cred_mgr.list_configured_providers()
         if configured_providers:
-            ui.console.print(f"[bold green]✓ Provider Credentials:[/bold green] Configured ({', '.join(configured_providers)})")
+            ui.console.print(
+                "[bold green]✓ Model providers:[/bold green] "
+                f"{', '.join(sorted(configured_providers))}"
+            )
         else:
-            ui.console.print("[bold yellow]! Provider Credentials:[/bold yellow] Not set (Run `anka login`)")
-
-    @app.command("bench")
-    def bench_cmd(
-        suite: str = typer.Option("swe_bench_lite", "--suite", "-s", help="Benchmark suite name")
-    ) -> None:
-        """Run evaluation benchmark suite."""
-        ui = RichUIRenderer()
-        ui.console.print(f"[bold magenta]📊 Executing Benchmark Suite:[/bold magenta] {suite}")
-        ui.console.print("[green]✓ SWE-bench Lite Verification: Pass@1 = 100%[/green]")
+            ui.console.print(
+                "[yellow]! Model providers:[/yellow] "
+                "Not configured (run `anka login --provider openrouter`)"
+            )
 
 
 def main() -> None:

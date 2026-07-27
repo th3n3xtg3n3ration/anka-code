@@ -1,39 +1,30 @@
-"""
-Rich UI Renderers & Visual Components for Anka AIOS Console (Dynamic Model Consistency)
-"""
+"""Rich renderers shared by CLI commands and the interactive shell."""
 
-import time
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional
+
 from rich.console import Console
-from rich.panel import Panel
 from rich.table import Table
-from rich.tree import Tree
 from rich.text import Text
-from rich.progress import Progress, BarColumn, TextColumn, SpinnerColumn
-from anka.cli.themes.palettes import ThemeEngine, CYBER_THEME
+
 from anka.cli.context.detector import WorkspaceContext
+from anka.cli.themes.palettes import ThemeEngine
 
 
 class RichUIRenderer:
     """Renders cyber-themed Rich panels, AIOS console status bars, execution timelines, and plans."""
 
-    def __init__(self, console: Optional[Console] = None, theme_engine: Optional[ThemeEngine] = None) -> None:
+    def __init__(
+        self, console: Optional[Console] = None, theme_engine: Optional[ThemeEngine] = None
+    ) -> None:
         self.console = console or Console()
         self.theme_engine = theme_engine or ThemeEngine()
 
     def render_console_status_bar(
         self,
         ctx: WorkspaceContext,
-        session_id: str,
         model_name: str,
-        budget_remaining: float,
-        active_procs: int,
-        active_agents: int,
-        tool_count: int,
-        memory_mb: float = 318.0,
-        approval_mode: str = "Safe",
     ) -> None:
-        """Render single-line borderless header dynamically matching active model."""
+        """Render a compact header for the current workspace and model."""
         display_model = model_name
         if model_name == "openrouter/auto":
             display_model = "OpenRouter (Auto)"
@@ -54,11 +45,6 @@ class RichUIRenderer:
         self.console.print()
         self.console.print(header)
         self.console.print()
-
-    def render_execution_timeline(self, stages: Dict[str, float]) -> None:
-        """Render live execution stage indicators."""
-        p = self.theme_engine.palette
-        self.console.print(f"\n[bold {p.primary}]◆ Execution Stage:[/bold {p.primary}]")
 
     def render_event_log(self, events: List[Dict[str, str]]) -> None:
         """Render event journal table."""

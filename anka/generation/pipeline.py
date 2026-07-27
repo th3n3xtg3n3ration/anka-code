@@ -6,13 +6,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List, Dict, Any, Optional
+from typing import Callable, Dict, List, Optional
 
+from anka.context.builder import RepositoryContext
 from anka.gateway import AIGateway
-from anka.generation.spec import IntentAnalyzer, FileTreeGenerator, ProjectSpecification
 from anka.generation.queue import SingleFileCodeGenerator
 from anka.generation.reviewer import CodeReviewer
-from anka.context.builder import RepositoryContext
+from anka.generation.spec import FileTreeGenerator, IntentAnalyzer
 
 
 @dataclass
@@ -63,8 +63,7 @@ class V2ProjectPipeline:
             spent_usd += max(0.0, cost_usd)
             if max_budget_usd is not None and spent_usd > max_budget_usd:
                 raise RuntimeError(
-                    f"Task budget exceeded: spent ${spent_usd:.4f} "
-                    f"of ${max_budget_usd:.4f}"
+                    f"Task budget exceeded: spent ${spent_usd:.4f} of ${max_budget_usd:.4f}"
                 )
 
         context_text = self._format_repository_context(repository_context)
@@ -119,7 +118,9 @@ class V2ProjectPipeline:
                     validation_error=validation_error,
                 )
                 charge(self.code_generator.last_cost_usd)
-                is_valid, validation_error = self.reviewer.review_file_with_feedback(rel_path, content)
+                is_valid, validation_error = self.reviewer.review_file_with_feedback(
+                    rel_path, content
+                )
                 if not is_valid:
                     raise RuntimeError(
                         f"Generated file '{rel_path}' failed validation twice: {validation_error}"

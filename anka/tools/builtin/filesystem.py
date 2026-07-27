@@ -6,6 +6,7 @@ import os
 import tempfile
 from pathlib import Path
 from typing import Any, Dict
+
 from anka.tools.base import BaseTool, ToolResult
 
 
@@ -24,8 +25,14 @@ class FilesystemTool(BaseTool):
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": ["read", "write", "list"]},
-                "path": {"type": "string", "description": "Path inside the configured workspace root."},
-                "content": {"type": "string", "description": "Content to write (for write action)."},
+                "path": {
+                    "type": "string",
+                    "description": "Path inside the configured workspace root.",
+                },
+                "content": {
+                    "type": "string",
+                    "description": "Content to write (for write action).",
+                },
             },
             "required": ["action", "path"],
         }
@@ -39,7 +46,9 @@ class FilesystemTool(BaseTool):
             path = self._resolve_path(raw_path)
             if action == "read":
                 if not path.is_file():
-                    return ToolResult(success=False, output="", error=f"File '{raw_path}' does not exist")
+                    return ToolResult(
+                        success=False, output="", error=f"File '{raw_path}' does not exist"
+                    )
                 data = path.read_text(encoding="utf-8")
                 return ToolResult(success=True, output=data)
 
@@ -54,7 +63,9 @@ class FilesystemTool(BaseTool):
 
             elif action == "list":
                 if not path.is_dir():
-                    return ToolResult(success=False, output="", error=f"Directory '{raw_path}' does not exist")
+                    return ToolResult(
+                        success=False, output="", error=f"Directory '{raw_path}' does not exist"
+                    )
                 entries = sorted(entry.name for entry in path.iterdir())
                 return ToolResult(success=True, output="\n".join(entries))
 

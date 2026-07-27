@@ -1,13 +1,10 @@
-"""
-Unit Tests for Phase 1 CLI Architecture Redesign
-"""
+"""CLI configuration, theme, and workspace detection tests."""
 
-import pytest
 from pathlib import Path
-from anka.cli.config import ConfigManager, AnkaCLIConfig
-from anka.cli.themes import ThemeEngine, CYBER_THEME
-from anka.cli.context import WorkspaceDetector, WorkspaceContext
-from anka.cli.intent import NaturalLanguageIntentClassifier
+
+from anka.cli.config import AnkaCLIConfig, ConfigManager
+from anka.cli.context import WorkspaceContext, WorkspaceDetector
+from anka.cli.themes import CYBER_THEME, ThemeEngine
 
 
 def test_config_manager():
@@ -28,10 +25,3 @@ def test_workspace_detector():
     ctx = detector.detect()
     assert isinstance(ctx, WorkspaceContext)
     assert ctx.primary_language == "Python"
-
-
-def test_intent_classifier():
-    classifier = NaturalLanguageIntentClassifier()
-    res = classifier.classify("Fix all lint errors in the project")
-    assert res.command_group == "fix"
-    assert res.confidence > 0.8

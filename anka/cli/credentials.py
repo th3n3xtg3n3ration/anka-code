@@ -7,16 +7,17 @@ with a fallback to strict 0600-permission JSON file storage.
 
 from __future__ import annotations
 
-import os
 import json
-import stat
 import logging
+import os
+import stat
+from dataclasses import dataclass
 from pathlib import Path
-from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 try:
     import keyring
+
     HAS_KEYRING = True
 except ImportError:
     HAS_KEYRING = False
@@ -77,9 +78,7 @@ class CredentialManager:
         else:
             configured_dir = os.environ.get("ANKA_CONFIG_DIR")
             self.config_dir = (
-                Path(configured_dir).expanduser()
-                if configured_dir
-                else Path.home() / ".anka"
+                Path(configured_dir).expanduser() if configured_dir else Path.home() / ".anka"
             )
 
         self.credentials_file = self.config_dir / "credentials.json"
@@ -87,12 +86,21 @@ class CredentialManager:
     def get_key(self, provider: str) -> Optional[str]:
         """Fetch API key for a provider from Environment, Keyring, or File Storage."""
         p = provider.lower()
-        env_var = f"{p.upper()}_API_KEY"
+        return self._resolve_key(p, self._read_credentials_file())
+
+    def _resolve_key(
+        self,
+        provider: str,
+        file_data: Dict[str, str],
+    ) -> Optional[str]:
+        """Resolve one credential without rereading the credentials file."""
+        p = provider.lower()
+        env_var = "OLLAMA_HOST" if p == "ollama" else f"{p.upper()}_API_KEY"
         if env_var in os.environ and os.environ[env_var].strip():
             return os.environ[env_var].strip()
 
         # Try OS Keyring first
-        if HAS_KEYRING:
+        if HAS_KEYRING and p != "ollama":
             try:
                 secret = keyring.get_password(KEYRING_SERVICE_NAME, p)
                 if secret and secret.strip():
@@ -100,9 +108,8 @@ class CredentialManager:
             except Exception as e:
                 logger.debug("Keyring access failed for %s: %s", provider, e)
 
-        # Fallback to File Storage
-        creds_file_data = self._read_credentials_file()
-        return creds_file_data.get(f"{p}_api_key")
+        file_key = "ollama_host" if p == "ollama" else f"{p}_api_key"
+        return file_data.get(file_key)
 
     def set_key(self, provider: str, api_key: str) -> None:
         """Store API key for a provider in OS Keyring or File Storage."""
@@ -110,16 +117,19 @@ class CredentialManager:
         if p not in SUPPORTED_PROVIDERS:
             raise ValueError(f"Unsupported provider '{provider}'. Supported: {SUPPORTED_PROVIDERS}")
 
-        if HAS_KEYRING:
+        if HAS_KEYRING and p != "ollama":
             try:
                 keyring.set_password(KEYRING_SERVICE_NAME, p, api_key)
                 logger.info("Saved API key for provider '%s' to OS Keyring", p)
             except Exception as e:
-                logger.warning("Keyring save failed for %s: %s. Falling back to 0600 file.", provider, e)
+                logger.warning(
+                    "Keyring save failed for %s: %s. Falling back to 0600 file.", provider, e
+                )
 
         # Always save to 0600 file fallback as well
         data = self._read_credentials_file()
-        data[f"{p}_api_key"] = api_key
+        file_key = "ollama_host" if p == "ollama" else f"{p}_api_key"
+        data[file_key] = api_key
         self._write_credentials_file(data)
 
     def save_credentials(self, creds: Credentials) -> None:
@@ -138,32 +148,45 @@ class CredentialManager:
     def delete_key(self, provider: str) -> None:
         """Delete API key for a provider."""
         p = provider.lower()
-        if HAS_KEYRING:
+        if HAS_KEYRING and p != "ollama":
             try:
                 keyring.delete_password(KEYRING_SERVICE_NAME, p)
             except Exception:
                 pass
 
         data = self._read_credentials_file()
-        if f"{p}_api_key" in data:
-            del data[f"{p}_api_key"]
+        file_key = "ollama_host" if p == "ollama" else f"{p}_api_key"
+        if file_key in data:
+            del data[file_key]
             self._write_credentials_file(data)
 
     def load_credentials(self) -> Credentials:
         """Load resolved Credentials dataclass across all providers."""
+        file_data = self._read_credentials_file()
+        return self._load_credentials(file_data)
+
+    def _load_credentials(self, file_data: Dict[str, str]) -> Credentials:
         return Credentials(
-            anthropic_api_key=self.get_key("anthropic"),
-            openai_api_key=self.get_key("openai"),
-            openrouter_api_key=self.get_key("openrouter"),
-            gemini_api_key=self.get_key("gemini"),
-            deepseek_api_key=self.get_key("deepseek"),
-            ollama_host=self.get_key("ollama") or "http://localhost:11434",
+            anthropic_api_key=self._resolve_key("anthropic", file_data),
+            openai_api_key=self._resolve_key("openai", file_data),
+            openrouter_api_key=self._resolve_key("openrouter", file_data),
+            gemini_api_key=self._resolve_key("gemini", file_data),
+            deepseek_api_key=self._resolve_key("deepseek", file_data),
+            ollama_host=self._resolve_key("ollama", file_data) or "http://localhost:11434",
         )
 
     def list_configured_providers(self) -> List[str]:
         """Return list of provider names that have valid keys configured."""
-        creds = self.load_credentials()
-        return [p for p in SUPPORTED_PROVIDERS if creds.is_provider_configured(p)]
+        file_data = self._read_credentials_file()
+        creds = self._load_credentials(file_data)
+        providers = [
+            provider
+            for provider in SUPPORTED_PROVIDERS - {"ollama"}
+            if creds.is_provider_configured(provider)
+        ]
+        if os.environ.get("OLLAMA_HOST", "").strip() or file_data.get("ollama_host"):
+            providers.append("ollama")
+        return sorted(providers)
 
     def _read_credentials_file(self) -> Dict[str, str]:
         if not self.credentials_file.exists():

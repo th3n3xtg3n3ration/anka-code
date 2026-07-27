@@ -4,7 +4,7 @@ Anka Observability Subsystem - Prometheus Metrics Collector
 
 import logging
 from dataclasses import dataclass, field
-from typing import Dict, Any
+from typing import Dict
 
 logger = logging.getLogger("anka.observability.metrics")
 
@@ -33,7 +33,9 @@ class PrometheusMetricsCollector:
         self.metrics.total_tasks_completed += 1
         self.metrics.total_tokens_used += tokens
         self.metrics.total_cost_usd += cost_usd
-        self.metrics.model_request_counts[model_name] = self.metrics.model_request_counts.get(model_name, 0) + 1
+        self.metrics.model_request_counts[model_name] = (
+            self.metrics.model_request_counts.get(model_name, 0) + 1
+        )
 
     def record_task_failed(self) -> None:
         self.metrics.total_tasks_failed += 1
@@ -41,17 +43,17 @@ class PrometheusMetricsCollector:
     def export_prometheus_text(self) -> str:
         """Export metrics formatted for Prometheus scraping."""
         lines = [
-            f"# HELP anka_tasks_submitted_total Total tasks submitted",
-            f"# TYPE anka_tasks_submitted_total counter",
+            "# HELP anka_tasks_submitted_total Total tasks submitted",
+            "# TYPE anka_tasks_submitted_total counter",
             f"anka_tasks_submitted_total {self.metrics.total_tasks_submitted}",
-            f"# HELP anka_tasks_completed_total Total tasks completed",
-            f"# TYPE anka_tasks_completed_total counter",
+            "# HELP anka_tasks_completed_total Total tasks completed",
+            "# TYPE anka_tasks_completed_total counter",
             f"anka_tasks_completed_total {self.metrics.total_tasks_completed}",
-            f"# HELP anka_tokens_used_total Total tokens consumed",
-            f"# TYPE anka_tokens_used_total counter",
+            "# HELP anka_tokens_used_total Total tokens consumed",
+            "# TYPE anka_tokens_used_total counter",
             f"anka_tokens_used_total {self.metrics.total_tokens_used}",
-            f"# HELP anka_cost_usd_total Total cost in USD",
-            f"# TYPE anka_cost_usd_total counter",
+            "# HELP anka_cost_usd_total Total cost in USD",
+            "# TYPE anka_cost_usd_total counter",
             f"anka_cost_usd_total {self.metrics.total_cost_usd:.6f}",
         ]
         for model, count in self.metrics.model_request_counts.items():

@@ -1,13 +1,5 @@
-"""
-Anka Observability Subsystem Package
-"""
+"""Runtime metrics exported by the optional API."""
 
-from anka.observability.metrics import SystemMetrics, PrometheusMetricsCollector
-from anka.observability.tracing import TraceSpan, OpenTelemetryTracer
+from anka.observability.metrics import PrometheusMetricsCollector, SystemMetrics
 
-__all__ = [
-    "SystemMetrics",
-    "PrometheusMetricsCollector",
-    "TraceSpan",
-    "OpenTelemetryTracer",
-]
+__all__ = ["PrometheusMetricsCollector", "SystemMetrics"]
