@@ -153,7 +153,8 @@ CLI / API
 ```
 
 See [docs/architecture.md](docs/architecture.md) for component boundaries and
-data flow. See [SECURITY.md](SECURITY.md) for trust assumptions.
+data flow, [docs/technical-review.md](docs/technical-review.md) for prioritized
+engineering risks, and [SECURITY.md](SECURITY.md) for trust assumptions.
 
 ## Development
 
