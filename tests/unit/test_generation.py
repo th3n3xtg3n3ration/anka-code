@@ -3,8 +3,14 @@ Unit Tests for anka/generation (V2 Project Generation Architecture)
 """
 
 import pytest
+
 from anka.gateway import GatewayResponse
-from anka.generation import IntentAnalyzer, FileTreeGenerator, SingleFileCodeGenerator, CodeReviewer, V2ProjectPipeline
+from anka.generation import (
+    CodeReviewer,
+    FileTreeGenerator,
+    IntentAnalyzer,
+    V2ProjectPipeline,
+)
 
 
 class StubGateway:
@@ -57,11 +63,9 @@ async def test_file_tree_generator():
         """
     )
     analyzer = IntentAnalyzer(analyzer_gateway)
-    gateway = StubGateway(
-        '[{"path": "spotify_clone/app.py", "description": "Application"}]'
-    )
+    gateway = StubGateway('[{"path": "spotify_clone/app.py", "description": "Application"}]')
     tree_gen = FileTreeGenerator(gateway)
-    
+
     spec = await analyzer.analyze("Create a Spotify clone")
     tree = await tree_gen.generate_file_tree("Create a Spotify clone", spec)
     assert len(tree) > 0
@@ -72,7 +76,7 @@ def test_code_reviewer():
     reviewer = CodeReviewer()
     valid_python = "def main():\n    print('Hello World')\n"
     invalid_python = "def main():\n    print('Hello World"
-    
+
     assert reviewer.review_file("app.py", valid_python) is True
     assert reviewer.review_file("app.py", invalid_python) is False
 

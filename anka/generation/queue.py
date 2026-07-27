@@ -68,7 +68,9 @@ class SingleFileCodeGenerator:
             "3. No placeholders, no TODOs, no simulated code. Write complete, working code."
         )
 
-        req = GatewayRequest(prompt=prompt, model_name="openrouter/auto", max_tokens=4096, temperature=0.2)
+        req = GatewayRequest(
+            prompt=prompt, model_name="openrouter/auto", max_tokens=4096, temperature=0.2
+        )
 
         resp = await self.gateway.execute_request(req)
         self.last_cost_usd = resp.cost_usd

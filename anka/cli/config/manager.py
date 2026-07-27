@@ -6,7 +6,8 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
+
 from pydantic import BaseModel, Field
 
 
@@ -32,7 +33,6 @@ class UIConfig(BaseModel):
 
     theme: str = "anka_cyber"
     show_spinners: bool = True
-    streaming: bool = True
     rich_markdown: bool = True
 
 
@@ -52,11 +52,7 @@ class ConfigManager:
     def __init__(self, workspace_path: Optional[Path] = None) -> None:
         self.workspace_path = workspace_path or Path.cwd()
         configured_dir = os.environ.get("ANKA_CONFIG_DIR")
-        config_root = (
-            Path(configured_dir).expanduser()
-            if configured_dir
-            else Path.home() / ".anka"
-        )
+        config_root = Path(configured_dir).expanduser() if configured_dir else Path.home() / ".anka"
         self.global_config_path = config_root / "anka.yaml"
         self.workspace_config_path = self.workspace_path / ".anka.yaml"
         self._config: Optional[AnkaCLIConfig] = None
@@ -82,6 +78,7 @@ class ConfigManager:
     def _parse_yaml(self, path: Path) -> Dict[str, Any]:
         try:
             import yaml
+
             with open(path, "r", encoding="utf-8") as f:
                 return yaml.safe_load(f) or {}
         except Exception:

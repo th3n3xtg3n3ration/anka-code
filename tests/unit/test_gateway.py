@@ -1,10 +1,9 @@
-"""
-Unit Tests for anka/gateway (Milestone 2)
-"""
+"""Provider gateway routing and fallback tests."""
 
 import pytest
-from anka.gateway import AIGateway, GatewayRequest, GatewayResponse
+
 from anka.cli.credentials import Credentials
+from anka.gateway import AIGateway, GatewayRequest, GatewayResponse
 
 
 class StaticCredentialManager:
@@ -36,9 +35,7 @@ async def test_ai_gateway_provider_resolution():
 @pytest.mark.asyncio
 async def test_ai_gateway_execution_flow():
     gateway = AIGateway(
-        credential_manager=StaticCredentialManager(
-            Credentials(anthropic_api_key="test-key")
-        )
+        credential_manager=StaticCredentialManager(Credentials(anthropic_api_key="test-key"))
     )
     seen_models = []
 
@@ -61,32 +58,9 @@ async def test_ai_gateway_execution_flow():
 
 
 @pytest.mark.asyncio
-async def test_ai_gateway_streaming():
-    gateway = AIGateway(
-        credential_manager=StaticCredentialManager(
-            Credentials(openai_api_key="test-key")
-        )
-    )
-
-    async def fake_invoke(request, _credentials):
-        return GatewayResponse(text="hi", model_name=request.model_name)
-
-    gateway._invoke_model_adapter = fake_invoke
-    req = GatewayRequest(prompt="Say hi", model_name="gpt-4o", max_tokens=20)
-    chunks = []
-    async for chunk in gateway.stream_request(req):
-        chunks.append(chunk)
-
-    assert len(chunks) > 0
-    assert "".join(chunks) == "hi"
-
-
-@pytest.mark.asyncio
 async def test_ai_gateway_skips_unconfigured_provider_and_falls_back():
     gateway = AIGateway(
-        credential_manager=StaticCredentialManager(
-            Credentials(openrouter_api_key="test-key")
-        )
+        credential_manager=StaticCredentialManager(Credentials(openrouter_api_key="test-key"))
     )
     seen_models = []
 

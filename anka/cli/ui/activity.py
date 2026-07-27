@@ -5,6 +5,7 @@ Ephemeral Activity Manager for Anka AIOS CLI
 from __future__ import annotations
 
 from typing import Optional
+
 from rich.console import Console
 from rich.markup import escape
 from rich.status import Status

@@ -5,6 +5,7 @@ Compact File Result Renderer for Anka AIOS CLI
 from __future__ import annotations
 
 from typing import Optional
+
 from rich.console import Console
 
 

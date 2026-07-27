@@ -2,12 +2,13 @@
 Anka Model Adapter - Anthropic Claude
 """
 
-import os
 import logging
+import os
 from typing import Any, Dict, List, Optional
+
+from anka.models.adapters.http import post_json
 from anka.models.base import ModelAdapter, ModelCapabilities, ModelResponse
 from anka.protocols.messages import AnkaMessage
-from anka.models.adapters.http import post_json
 
 logger = logging.getLogger("anka.models.adapters.anthropic")
 
@@ -15,7 +16,9 @@ logger = logging.getLogger("anka.models.adapters.anthropic")
 class AnthropicAdapter(ModelAdapter):
     """Adapter for Anthropic Claude API (Claude 3.5 Sonnet, Claude Opus, Claude Haiku)."""
 
-    def __init__(self, model_name: str = "claude-3-5-sonnet-20241022", api_key: Optional[str] = None) -> None:
+    def __init__(
+        self, model_name: str = "claude-3-5-sonnet-20241022", api_key: Optional[str] = None
+    ) -> None:
         super().__init__(model_name, api_key or os.environ.get("ANTHROPIC_API_KEY"))
 
     def capabilities(self) -> ModelCapabilities:
@@ -68,9 +71,7 @@ class AnthropicAdapter(ModelAdapter):
             "messages": [
                 {
                     "role": (
-                        "assistant"
-                        if message.role.value in {"agent", "assistant"}
-                        else "user"
+                        "assistant" if message.role.value in {"agent", "assistant"} else "user"
                     ),
                     "content": message.content,
                 }

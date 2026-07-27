@@ -4,7 +4,8 @@ Minimalist Plan Renderer for Anka AIOS CLI
 
 from __future__ import annotations
 
-from typing import List, Any, Optional
+from typing import Any, List, Optional
+
 from rich.console import Console
 
 

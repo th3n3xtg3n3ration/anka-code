@@ -2,9 +2,8 @@
 Workspace Intelligence & Project Auto-Detector Subsystem
 """
 
-import os
-from pathlib import Path
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import List, Optional
 
 
@@ -63,7 +62,9 @@ class WorkspaceDetector:
             ctx.detected_frameworks.append("go modules")
 
         # 3. Infra Detection
-        if (self.target_dir / "Dockerfile").exists() or (self.target_dir / "docker-compose.yml").exists():
+        if (self.target_dir / "Dockerfile").exists() or (
+            self.target_dir / "docker-compose.yml"
+        ).exists():
             ctx.has_docker = True
         if (self.target_dir / "k8s").exists() or (self.target_dir / "helm").exists():
             ctx.has_kubernetes = True

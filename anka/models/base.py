@@ -4,8 +4,9 @@ Anka Model Subsystem - Base Adapters & Data Classes
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Dict, List, Optional
-from anka.protocols.messages import AnkaMessage, MessageRole
+from typing import Any, Dict, List, Optional
+
+from anka.protocols.messages import AnkaMessage
 
 
 @dataclass
@@ -14,7 +15,6 @@ class ModelCapabilities:
     max_output_tokens: int = 4096
     supports_tools: bool = True
     supports_vision: bool = False
-    supports_streaming: bool = True
     input_cost_per_1m: float = 3.0  # USD per 1M tokens
     output_cost_per_1m: float = 15.0  # USD per 1M tokens
     speed_tier: str = "medium"  # "fast" | "medium" | "slow"

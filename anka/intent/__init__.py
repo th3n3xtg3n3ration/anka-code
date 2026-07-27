@@ -2,7 +2,7 @@
 Anka Intent Subsystem Package
 """
 
-from anka.intent.router import IntentRouter, IntentCategory, IntentDecision
+from anka.intent.router import IntentCategory, IntentDecision, IntentRouter
 
 __all__ = [
     "IntentRouter",

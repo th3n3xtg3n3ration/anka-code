@@ -4,13 +4,14 @@ Unified UX Renderer Orchestrator for Anka AIOS CLI
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Optional
+from typing import Callable, Optional
+
 from rich.console import Console
 
 from anka.cli.ui.activity import ActivityManager
-from anka.cli.ui.plan import PlanRenderer
-from anka.cli.ui.explain import ExplainRenderer
 from anka.cli.ui.approval import ApprovalManager
+from anka.cli.ui.explain import ExplainRenderer
+from anka.cli.ui.plan import PlanRenderer
 from anka.cli.ui.result import ResultRenderer
 from anka.cli.ui.run import RunGuidanceRenderer
 

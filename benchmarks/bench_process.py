@@ -4,6 +4,7 @@ Performance Benchmarks for anka/kernel/process.py
 
 import asyncio
 import time
+
 from anka.kernel.process import ProcessManager, ProcessState
 
 
@@ -12,13 +13,15 @@ async def bench_process_creation(n_processes: int = 10_000):
     root = await pm.create_process("root")
 
     t0 = time.perf_counter()
-    for i in range(n_processes):
+    for _ in range(n_processes):
         await pm.create_process("worker", ppid=root.pid)
     dt = time.perf_counter() - t0
 
     rate = n_processes / dt
     latency_us = (dt / n_processes) * 1_000_000
-    print(f"[BENCHMARK] Process Creation: {n_processes} procs in {dt:.4f}s ({rate:.0f} ops/sec, {latency_us:.2f} µs/op)")
+    print(
+        f"[BENCHMARK] Process Creation: {n_processes} procs in {dt:.4f}s ({rate:.0f} ops/sec, {latency_us:.2f} µs/op)"
+    )
 
 
 async def bench_state_transitions(n_transitions: int = 10_000):
@@ -35,7 +38,9 @@ async def bench_state_transitions(n_transitions: int = 10_000):
 
     rate = n_transitions / dt
     latency_us = (dt / n_transitions) * 1_000_000
-    print(f"[BENCHMARK] State Transitions: {n_transitions} transitions in {dt:.4f}s ({rate:.0f} ops/sec, {latency_us:.2f} µs/op)")
+    print(
+        f"[BENCHMARK] State Transitions: {n_transitions} transitions in {dt:.4f}s ({rate:.0f} ops/sec, {latency_us:.2f} µs/op)"
+    )
 
 
 if __name__ == "__main__":

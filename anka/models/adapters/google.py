@@ -2,13 +2,14 @@
 Anka Model Adapter - Google Gemini
 """
 
-import os
 import logging
+import os
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
+
+from anka.models.adapters.http import post_json
 from anka.models.base import ModelAdapter, ModelCapabilities, ModelResponse
 from anka.protocols.messages import AnkaMessage
-from anka.models.adapters.http import post_json
 
 logger = logging.getLogger("anka.models.adapters.google")
 
@@ -75,11 +76,7 @@ class GoogleAdapter(ModelAdapter):
         if not candidates or not isinstance(candidates[0], dict):
             raise RuntimeError("Gemini returned no candidates")
         parts = candidates[0].get("content", {}).get("parts", [])
-        content = "".join(
-            part.get("text", "")
-            for part in parts
-            if isinstance(part, dict)
-        )
+        content = "".join(part.get("text", "") for part in parts if isinstance(part, dict))
         if not content:
             raise RuntimeError("Gemini returned no text content")
         usage = result.get("usageMetadata", {})

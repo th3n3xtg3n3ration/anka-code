@@ -6,8 +6,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Dict, List, Optional, Any
-from anka.gateway import AIGateway, GatewayRequest
+from typing import List, Optional
+
+from anka.gateway import AIGateway
 
 
 class IntentCategory(Enum):
@@ -48,8 +49,23 @@ class IntentRouter:
 
         # Coding & Autonomous Workspace Execution Keywords
         coding_triggers = [
-            "yap", "oluştur", "create", "build", "refactor", "fix", "dizin", "mkdir",
-            "yaz", "kod", "generate", "test", "ekle", "dosya", "file", "dir", "project"
+            "yap",
+            "oluştur",
+            "create",
+            "build",
+            "refactor",
+            "fix",
+            "dizin",
+            "mkdir",
+            "yaz",
+            "kod",
+            "generate",
+            "test",
+            "ekle",
+            "dosya",
+            "file",
+            "dir",
+            "project",
         ]
 
         for trigger in coding_triggers:

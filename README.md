@@ -1,34 +1,53 @@
 # Anka AI OS
 
-Anka AI OS is an autonomous software-engineering agent runtime with a CLI,
-REST API, multi-provider model gateway, repository-aware generation pipeline,
-kernel-style process management, and default-deny execution tools.
+Anka is a repository-aware coding agent with a terminal-first interface. It
+inspects a workspace, plans a bounded set of file changes, asks for approval,
+and applies the approved batch atomically.
 
-## Requirements
+> **Status:** Alpha. Anka is suitable for evaluation in version-controlled
+> workspaces. Review every proposed change before using it in production.
 
-- Python 3.9 or newer
-- At least one supported model provider, or a local Ollama server
+## Why Anka
 
-## Installation
+- **Repository aware:** sends a bounded file tree, Git summary, README excerpt,
+  and relevant source snippets to the model.
+- **Safe by default:** generated paths cannot escape the workspace; `.git` and
+  `.anka` are protected.
+- **Explicit approval:** Safe mode does not modify files until the user accepts
+  the proposed change set.
+- **Atomic writes:** a failed batch is rolled back instead of leaving a
+  partially modified repository.
+- **Provider independent:** supports Anthropic, OpenAI, OpenRouter, DeepSeek,
+  Gemini, and a local Ollama endpoint.
+- **Honest output:** reports what was planned and written without claiming that
+  tests or commands ran when they did not.
+
+## Quick start
+
+Anka requires Python 3.9 or newer.
 
 ```bash
-python -m venv .venv
+git clone https://github.com/th3n3xtg3n3ration/Anka-AI-OS.git
+cd Anka-AI-OS
+
+python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e ".[dev,api]"
+python -m pip install -e .
 ```
 
-Configure a provider without storing credentials in the repository:
+Configure a provider:
 
 ```bash
 anka login --provider openrouter
 ```
 
-Credentials are stored under `~/.anka` by default. Set `ANKA_CONFIG_DIR` to
-use a different configuration directory.
+Start the interactive shell:
 
-## CLI usage
+```bash
+anka
+```
 
-Run a task against the current workspace:
+Or run one task against a specific workspace:
 
 ```bash
 anka run "Fix the scheduler and update its tests" \
@@ -37,16 +56,71 @@ anka run "Fix the scheduler and update its tests" \
   --approval-mode Safe
 ```
 
-`Safe` mode requires an explicit `Y` before files are changed. Generated paths
-are restricted to the workspace, writes are atomic, and a failed patch batch is
-rolled back. Use `Autonomous` only in an isolated workspace where automatic
-application is intended.
+## Task lifecycle
 
-## REST API
+```mermaid
+flowchart TD
+    A["Inspect workspace"] --> B["Analyze request"]
+    B --> C["Plan file changes"]
+    C --> D["Generate and validate files"]
+    D --> E{"Approved?"}
+    E -->|Yes| F["Apply atomic batch"]
+    E -->|No| G["Leave workspace unchanged"]
+```
 
-Start the optional FastAPI service:
+Anka currently generates complete file contents, not line-oriented diffs. An
+existing target is labeled as an update; a new target is labeled as a create.
+
+## CLI
+
+| Command | Purpose |
+| --- | --- |
+| `anka` | Start the interactive shell |
+| `anka shell` | Start the interactive shell explicitly |
+| `anka run "<task>"` | Plan and execute one repository task |
+| `anka login --provider <name>` | Store provider configuration securely |
+| `anka config` | Inspect resolved configuration without revealing secrets |
+| `anka status` | Show workspace and active-model status |
+| `anka doctor` | Check Python, Git, workspace, and provider readiness |
+
+Interactive commands include `/help`, `/models`, `/tools`, `/config`,
+`/status`, `/processes`, `/events`, `/mode`, `/clear`, and `/exit`.
+
+### Approval modes
+
+- **Safe:** displays the plan and requires confirmation before writing.
+- **Autonomous:** applies a valid generated batch without confirmation. Use
+  only in an isolated, version-controlled workspace.
+- **PlanOnly:** used by the API when `auto_apply` is false; no files are
+  changed.
+
+## Configuration and credentials
+
+Configuration is resolved from:
+
+1. `~/.anka/anka.yaml`
+2. `<workspace>/.anka.yaml`
+
+Set `ANKA_CONFIG_DIR` to move global configuration and sessions elsewhere.
+Provider environment variables take precedence over stored values:
+
+- `ANTHROPIC_API_KEY`
+- `OPENAI_API_KEY`
+- `OPENROUTER_API_KEY`
+- `DEEPSEEK_API_KEY`
+- `GEMINI_API_KEY`
+- `OLLAMA_HOST`
+
+When available, Anka reads secrets from the operating-system keyring. Its
+fallback credential file is stored outside the repository with `0600`
+permissions on POSIX systems.
+
+## Optional REST API
+
+Install the API dependencies:
 
 ```bash
+python -m pip install -e ".[api]"
 uvicorn anka.api.server:app --host 127.0.0.1 --port 8000
 ```
 
@@ -55,25 +129,67 @@ Submit a plan-only task:
 ```bash
 curl -X POST http://127.0.0.1:8000/v1/tasks/submit \
   -H "Content-Type: application/json" \
-  -d '{"task_description":"Review the scheduler","budget_usd":5,"auto_apply":false}'
+  -d '{
+    "task_description": "Review the scheduler",
+    "budget_usd": 5,
+    "auto_apply": false
+  }'
 ```
 
-Set `auto_apply` to `true` only when the API process is running inside a
-controlled workspace.
+Do not expose the API publicly without adding authentication, authorization,
+rate limiting, and workspace isolation.
 
-## Tests
+## Architecture
+
+The production path is intentionally compact:
+
+```text
+CLI / API
+  ├── intent routing
+  ├── bounded repository context
+  ├── provider gateway
+  ├── generation and validation pipeline
+  └── transactional workspace writer
+```
+
+See [docs/architecture.md](docs/architecture.md) for component boundaries and
+data flow. See [SECURITY.md](SECURITY.md) for trust assumptions.
+
+## Development
 
 ```bash
-python run_tests.py
+python -m pip install -e ".[dev,api]"
+ruff check .
+ruff format --check .
+pytest
 ```
 
-The test suite does not require live provider credentials or network calls.
+The test suite uses deterministic provider stubs and does not require live API
+credentials or network access.
 
-## Security
+For a local process-manager microbenchmark:
 
-- Never commit `.anka/credentials.json`, `.env` files, private keys, or provider
-  tokens.
-- Terminal and Python execution tools are disabled by default and require
-  explicit authorization in both the tool instance and security policy.
-- Rotate any credential that has previously been included in an archive or
-  commit, even if that repository is private.
+```bash
+python benchmarks/bench_process.py
+```
+
+## Current boundaries
+
+- Model responses are retrieved as complete responses; provider-native token
+  streaming is not yet exposed by the gateway.
+- The default task path validates generated syntax but does not automatically
+  execute generated code or its test suite.
+- The REST API has no built-in authentication and should remain bound to a
+  trusted local interface.
+
+These constraints are deliberate and documented so the CLI never implies that
+an action occurred when it did not.
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a change. Security issues
+should follow [SECURITY.md](SECURITY.md).
+
+## License
+
+MIT

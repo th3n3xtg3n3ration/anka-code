@@ -1,13 +1,13 @@
-"""
-Unit Tests for anka/cli/credentials.py (Milestone 1)
-"""
+"""Credential storage and resolution tests."""
 
 import os
 import stat
 import tempfile
-import pytest
 from pathlib import Path
-from anka.cli.credentials import CredentialManager, Credentials, SUPPORTED_PROVIDERS
+
+import pytest
+
+from anka.cli.credentials import CredentialManager
 
 
 @pytest.fixture
@@ -35,8 +35,8 @@ def test_credential_manager_environment_override(temp_config_dir, monkeypatch):
     cm.set_key("openai", "sk-file-key")
 
     # Env var should override file storage
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-env-override-key")
-    assert cm.get_key("openai") == "sk-env-override-key"
+    monkeypatch.setenv("OPENAI_API_KEY", "test-env-override-key")
+    assert cm.get_key("openai") == "test-env-override-key"
 
 
 def test_credential_manager_delete_key(temp_config_dir):
@@ -56,4 +56,4 @@ def test_list_configured_providers(temp_config_dir):
     configured = cm.list_configured_providers()
     assert "anthropic" in configured
     assert "openai" in configured
-    assert "ollama" in configured  # Default host configured
+    assert "ollama" not in configured

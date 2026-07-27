@@ -45,9 +45,7 @@ def test_executor_rolls_back_batch_on_failure(tmp_path):
     )
 
     with pytest.raises(RuntimeError, match="Unsupported patch action"):
-        executor._apply_patches_transactionally(
-            [patch("existing.txt", "changed"), bad_patch]
-        )
+        executor._apply_patches_transactionally([patch("existing.txt", "changed"), bad_patch])
 
     assert target.read_text(encoding="utf-8") == "original"
     assert not (tmp_path / "later.txt").exists()

@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from typing import List, Dict, Any, Optional
+from typing import Dict, List
 
 from anka.gateway import AIGateway, GatewayRequest
 
@@ -23,7 +23,9 @@ class ProjectSpecification:
     database_stack: str
     realtime_stack: str
     change_mode: str = "create"
-    target_files: List[Dict[str, str]] = field(default_factory=list)  # [{"path": "...", "description": "..."}]
+    target_files: List[Dict[str, str]] = field(
+        default_factory=list
+    )  # [{"path": "...", "description": "..."}]
 
 
 class IntentAnalyzer:
@@ -141,10 +143,12 @@ class FileTreeGenerator:
             path = str(item.get("path") or "").strip()
             if not path:
                 raise RuntimeError("File tree entry is missing a path")
-            files.append({
-                "path": path,
-                "description": str(item.get("description") or "Generated module"),
-            })
+            files.append(
+                {
+                    "path": path,
+                    "description": str(item.get("description") or "Generated module"),
+                }
+            )
         return files
 
 

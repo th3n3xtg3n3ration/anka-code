@@ -5,29 +5,18 @@ Anka Conversation Engine - UI-Agnostic Core SDK Engine
 from __future__ import annotations
 
 import uuid
-import asyncio
-from typing import AsyncGenerator, Dict, List, Optional, Any
-from dataclasses import dataclass
+from typing import Optional
 
-from anka.conversation.session import SessionManager, ConversationSession, ConversationTurn
-from anka.gateway import AIGateway, GatewayRequest, GatewayResponse
 from anka.cli.credentials import CredentialManager
-
-
-@dataclass
-class TurnStreamChunk:
-    """A streaming text chunk produced during turn processing."""
-
-    text_delta: str
-    turn_id: str
-    is_final: bool = False
+from anka.conversation.session import ConversationTurn, SessionManager
+from anka.gateway import AIGateway, GatewayRequest
 
 
 class ConversationEngine:
     """UI-Agnostic Conversation Engine SDK.
 
     Coordinates session management, multi-turn history, AI Gateway invocation,
-    and structured streaming. Completely independent of any CLI/TUI/REST presentation framework.
+    and durable turn persistence independently from CLI or API presentation.
     """
 
     def __init__(
@@ -57,17 +46,17 @@ class ConversationEngine:
         user_prompt: str,
         session_id: Optional[str] = None,
         override_model: Optional[str] = None,
-    ) -> AsyncGenerator[TurnStreamChunk, None]:
-        """Execute a single conversation turn and yield streaming text chunks."""
+    ) -> ConversationTurn:
+        """Execute, persist, and return one conversation turn."""
         session = self.session_mgr.get_or_create_session(session_id)
         model_name = override_model or self._resolve_model()
         turn_id = f"turn-{uuid.uuid4().hex[:8]}"
 
         # Construct prompt with conversation history
         history_msgs = session.build_history_messages(max_turns=6)
-        formatted_history = ""
-        for m in history_msgs:
-            formatted_history += f"{m.role.value.capitalize()}: {m.content}\n"
+        formatted_history = "\n".join(
+            f"{message.role.value.capitalize()}: {message.content}" for message in history_msgs
+        )
 
         full_prompt = (
             f"{session.system_prompt}\n\n"
@@ -82,24 +71,19 @@ class ConversationEngine:
             temperature=0.2,
         )
 
-        accumulated_text = ""
         try:
             resp = await self.gateway.execute_request(req)
-            accumulated_text = resp.text
-            yield TurnStreamChunk(text_delta=accumulated_text, turn_id=turn_id, is_final=True)
-
-            # Record turn in session history
             turn = ConversationTurn(
                 turn_id=turn_id,
                 user_prompt=user_prompt,
-                assistant_response=accumulated_text,
+                assistant_response=resp.text,
                 intent_group="CHAT",
                 tokens_used=resp.prompt_tokens + resp.completion_tokens,
                 cost_usd=resp.cost_usd,
             )
             session.add_turn(turn)
             self.session_mgr.save_session(session)
+            return turn
 
-        except Exception as e:
-            err_text = f"❌ Error in ConversationEngine: {str(e)}"
-            yield TurnStreamChunk(text_delta=err_text, turn_id=turn_id, is_final=True)
+        except Exception as exc:
+            raise RuntimeError("Conversation request failed") from exc

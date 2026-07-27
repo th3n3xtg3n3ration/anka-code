@@ -12,7 +12,8 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Any
+from typing import List, Optional
+
 from anka.protocols.messages import AnkaMessage, MessageRole
 
 
@@ -56,7 +57,9 @@ class ConversationSession:
         for turn in recent_turns:
             messages.append(AnkaMessage(role=MessageRole.USER, content=turn.user_prompt))
             if turn.assistant_response:
-                messages.append(AnkaMessage(role=MessageRole.ASSISTANT, content=turn.assistant_response))
+                messages.append(
+                    AnkaMessage(role=MessageRole.ASSISTANT, content=turn.assistant_response)
+                )
         return messages
 
 
@@ -69,15 +72,15 @@ class SessionManager:
         else:
             configured_dir = os.environ.get("ANKA_CONFIG_DIR")
             config_root = (
-                Path(configured_dir).expanduser()
-                if configured_dir
-                else Path.home() / ".anka"
+                Path(configured_dir).expanduser() if configured_dir else Path.home() / ".anka"
             )
             self.storage_dir = config_root / "sessions"
         self._active_session: Optional[ConversationSession] = None
 
     def get_or_create_session(self, session_id: Optional[str] = None) -> ConversationSession:
-        if self._active_session and (not session_id or self._active_session.session_id == session_id):
+        if self._active_session and (
+            not session_id or self._active_session.session_id == session_id
+        ):
             return self._active_session
 
         sid = session_id or f"session-{uuid.uuid4().hex[:8]}"

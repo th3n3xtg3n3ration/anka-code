@@ -2,12 +2,13 @@
 Anka Model Adapter - OpenAI (GPT-4o, GPT-4o-mini, o3)
 """
 
-import os
 import logging
+import os
 from typing import Any, Dict, List, Optional
+
+from anka.models.adapters.http import post_json
 from anka.models.base import ModelAdapter, ModelCapabilities, ModelResponse
 from anka.protocols.messages import AnkaMessage
-from anka.models.adapters.http import post_json
 
 logger = logging.getLogger("anka.models.adapters.openai")
 
@@ -62,7 +63,9 @@ class OpenAIAdapter(ModelAdapter):
         if system_prompt:
             payload_messages.append({"role": "system", "content": system_prompt})
         for message in messages:
-            role = "assistant" if message.role.value in {"agent", "assistant"} else message.role.value
+            role = (
+                "assistant" if message.role.value in {"agent", "assistant"} else message.role.value
+            )
             payload_messages.append({"role": role, "content": message.content})
 
         payload: Dict[str, Any] = {

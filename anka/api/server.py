@@ -5,22 +5,28 @@ Anka AIOS REST API Endpoint Server & FastAPI ASGI Application
 import asyncio
 from pathlib import Path
 from typing import Any, Dict, Optional, Set, Type
+
 from pydantic import BaseModel, Field
 
 try:
-    from fastapi import FastAPI, HTTPException, Response
+    from fastapi import FastAPI, HTTPException
     from fastapi.responses import PlainTextResponse
+
     HAS_FASTAPI = True
 except ImportError:
     HAS_FASTAPI = False
 
-from anka.kernel import ProcessManager, AnkaConfig, ProcessState
-from anka.observability import PrometheusMetricsCollector
+from anka import __version__
+from anka.cli.config import ConfigManager
 from anka.execution.autonomous import AutonomousExecutor
+from anka.kernel import ProcessManager, ProcessState
+from anka.observability import PrometheusMetricsCollector
 
 
 class TaskSubmitRequest(BaseModel):
-    task_description: str = Field(..., description="Description or goal of the software engineering task")
+    task_description: str = Field(
+        ..., description="Description or goal of the software engineering task"
+    )
     budget_usd: float = Field(default=5.0, ge=0.1, description="Maximum budget allocation in USD")
     auto_apply: bool = Field(
         default=False,
@@ -38,8 +44,8 @@ class AnkaAPIServer:
     ) -> None:
         self.process_mgr = ProcessManager()
         self.metrics_collector = PrometheusMetricsCollector()
-        self.config = AnkaConfig.load_from_env()
         self.root_path = (root_path or Path.cwd()).resolve()
+        self.config = ConfigManager(workspace_path=self.root_path).load_config()
         self.executor_class = executor_class
         self._background_tasks: Set[asyncio.Task[Any]] = set()
 
@@ -146,12 +152,12 @@ if HAS_FASTAPI:
     app = FastAPI(
         title="Anka AIOS REST API",
         description="Autonomous Software Engineering Operating System REST Endpoint",
-        version="0.1.0",
+        version=__version__,
     )
 
     @app.get("/")
     async def root() -> Dict[str, str]:
-        return {"service": "Anka AIOS", "version": "0.1.0", "status": "running"}
+        return {"service": "Anka AIOS", "version": __version__, "status": "running"}
 
     @app.get("/v1/status")
     async def status() -> Dict[str, Any]:
@@ -178,15 +184,21 @@ if HAS_FASTAPI:
 
 else:
     # Fallback minimal ASGI application if FastAPI is not installed
-    async def app(scope: Dict[str, Any], receive: Any, send: Any) -> None:
+    async def app(scope: Dict[str, Any], _receive: Any, send: Any) -> None:
         if scope["type"] == "http":
-            response_body = b'{"service": "Anka AIOS", "message": "FastAPI required for full routing"}'
-            await send({
-                "type": "http.response.start",
-                "status": 200,
-                "headers": [(b"content-type", b"application/json")],
-            })
-            await send({
-                "type": "http.response.body",
-                "body": response_body,
-            })
+            response_body = (
+                b'{"service": "Anka AIOS", "message": "FastAPI required for full routing"}'
+            )
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 200,
+                    "headers": [(b"content-type", b"application/json")],
+                }
+            )
+            await send(
+                {
+                    "type": "http.response.body",
+                    "body": response_body,
+                }
+            )

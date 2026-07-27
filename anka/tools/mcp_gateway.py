@@ -4,6 +4,7 @@ Anka Tool Subsystem - Model Context Protocol (MCP) Gateway
 
 import logging
 from typing import Any, Dict, List, Optional
+
 from anka.tools.base import BaseTool, ToolResult
 from anka.tools.sandbox import SecurityPolicyEngine, ToolSandbox
 

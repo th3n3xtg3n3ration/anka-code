@@ -5,7 +5,8 @@ Run Guidance & Open URL Renderer for Anka AIOS CLI
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional
+
 from rich.console import Console
 
 

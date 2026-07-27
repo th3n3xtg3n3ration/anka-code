@@ -5,7 +5,9 @@ Minimalist Approval UI for Anka AIOS CLI
 from __future__ import annotations
 
 from typing import Any, Callable, List, Optional
+
 from rich.console import Console
+
 from anka.cli.ui.explain import ExplainRenderer
 
 
@@ -33,17 +35,18 @@ class ApprovalManager:
         count = len(patches)
         noun = "change" if count == 1 else "changes"
         self.console.print(f"Apply {count} proposed {noun}?")
-        self.console.print("  [bold cyan]Y[/bold cyan] Apply   "
-                           "[bold cyan]N[/bold cyan] Cancel   "
-                           "[bold cyan]E[/bold cyan] Review details")
+        self.console.print(
+            "  [bold cyan]Y[/bold cyan] Apply   "
+            "[bold cyan]N[/bold cyan] Cancel   "
+            "[bold cyan]E[/bold cyan] Review details"
+        )
         user_choice = self._read_choice("Choose [y/N/e]: ")
 
         if user_choice in ("e", "explain"):
             self.console.print()
             self.explain_renderer.render_explanation(patches)
             self.console.print(f"Apply {count} proposed {noun}?")
-            self.console.print("  [bold cyan]Y[/bold cyan] Apply   "
-                               "[bold cyan]N[/bold cyan] Cancel")
+            self.console.print("  [bold cyan]Y[/bold cyan] Apply   [bold cyan]N[/bold cyan] Cancel")
             user_choice = self._read_choice("Choose [y/N]: ")
 
         return user_choice in ("y", "yes")
