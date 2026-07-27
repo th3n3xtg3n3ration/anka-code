@@ -4,9 +4,9 @@ Ephemeral Activity Manager for Anka AIOS CLI
 
 from __future__ import annotations
 
-import time
 from typing import Optional
 from rich.console import Console
+from rich.markup import escape
 from rich.status import Status
 
 
@@ -20,13 +20,17 @@ class ActivityManager:
     def start(self, message: str) -> None:
         """Start an ephemeral activity status spinner."""
         self.stop()
-        self._status = Status(f"[dim cyan]{message}...[/dim cyan]", console=self.console, spinner="dots")
+        self._status = Status(
+            f"[dim]{escape(message)}[/dim]",
+            console=self.console,
+            spinner="dots",
+        )
         self._status.start()
 
     def update(self, message: str) -> None:
         """Update active ephemeral message."""
         if self._status:
-            self._status.update(f"[dim cyan]{message}...[/dim cyan]")
+            self._status.update(f"[dim]{escape(message)}[/dim]")
         else:
             self.start(message)
 

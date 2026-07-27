@@ -112,3 +112,38 @@ async def test_pipeline_stops_when_task_budget_is_exceeded(tmp_path):
 
     with pytest.raises(RuntimeError, match="budget exceeded"):
         await pipeline.run_pipeline("Create an app", max_budget_usd=1.0)
+
+
+@pytest.mark.asyncio
+async def test_pipeline_reports_clear_progress_and_updates_existing_file(tmp_path):
+    existing_file = tmp_path / "hello.py"
+    existing_file.write_text("print('old')\n", encoding="utf-8")
+    gateway = StubGateway(
+        """
+        {
+          "project_name": ".",
+          "project_type": "CLI Tool",
+          "frontend_stack": "None",
+          "backend_stack": "Python",
+          "database_stack": "None",
+          "realtime_stack": "None",
+          "change_mode": "modify"
+        }
+        """,
+        '[{"path": "hello.py", "description": "Application entry point"}]',
+        "print('hello')",
+    )
+    progress_messages = []
+    pipeline = V2ProjectPipeline(gateway, root_path=tmp_path)
+
+    patches = await pipeline.run_pipeline(
+        "Update hello",
+        progress_callback=progress_messages.append,
+    )
+
+    assert progress_messages == [
+        "Analyzing request",
+        "Planning changes",
+        "Generating hello.py (1/1)",
+    ]
+    assert patches[0].action_type == "PATCH_FILE"

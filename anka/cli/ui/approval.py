@@ -22,12 +22,15 @@ class ApprovalManager:
             return True
 
         count = len(patches)
-        self.console.print(f"Apply changes? ({count} files)")
-        user_choice = input("[Y] Yes    [N] No    [E] Explain\n\nAnka > ").strip().lower()
+        noun = "change" if count == 1 else "changes"
+        self.console.print(f"Apply {count} proposed {noun}?")
+        user_choice = input(
+            "[Y] Apply    [N] Cancel    [E] Review details\n\nAnka > "
+        ).strip().lower()
 
         if user_choice in ("e", "explain"):
             self.explain_renderer.render_explanation(patches)
-            self.console.print(f"Apply changes? ({count} files)")
-            user_choice = input("[Y] Yes    [N] No\n\nAnka > ").strip().lower()
+            self.console.print(f"Apply {count} proposed {noun}?")
+            user_choice = input("[Y] Apply    [N] Cancel\n\nAnka > ").strip().lower()
 
         return user_choice in ("y", "yes")
