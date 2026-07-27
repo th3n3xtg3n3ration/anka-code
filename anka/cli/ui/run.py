@@ -23,17 +23,35 @@ class RunGuidanceRenderer:
         target_dir_rel = Path(written_files[0]["path"]).parent
         target_dir_abs = Path(written_files[0]["abs_path"]).parent
         html_file = target_dir_abs / "index.html"
-
-        self.console.print("\n[bold cyan]Run[/bold cyan]")
-        
+        commands: List[str] = []
+        open_url: Optional[str] = None
         if (target_dir_abs / "server.py").exists():
-            self.console.print(f"  [bold white]$ cd {target_dir_rel}[/bold white]")
-            self.console.print("  [bold white]$ python3 server.py[/bold white]")
-            self.console.print("\n[bold cyan]Open[/bold cyan]")
-            self.console.print("  [cyan]http://localhost:8080[/cyan]\n")
+            if str(target_dir_rel) != ".":
+                commands.append(f"cd {target_dir_rel}")
+            commands.append("python3 server.py")
+            open_url = "http://localhost:8080"
         elif (target_dir_abs / "main.py").exists():
-            self.console.print(f"  [bold white]$ cd {target_dir_rel}[/bold white]")
-            self.console.print("  [bold white]$ python3 main.py[/bold white]\n")
+            if str(target_dir_rel) != ".":
+                commands.append(f"cd {target_dir_rel}")
+            commands.append("python3 main.py")
         elif html_file.exists():
+            open_url = "http://localhost:8080"
+        else:
+            python_files = [
+                Path(file_info["path"])
+                for file_info in written_files
+                if Path(file_info["path"]).suffix == ".py"
+                and "tests" not in Path(file_info["path"]).parts
+            ]
+            if len(python_files) == 1:
+                commands.append(f"python3 {python_files[0].as_posix()}")
+
+        if commands:
+            self.console.print("\n[bold cyan]Next step[/bold cyan]")
+            for command in commands:
+                self.console.print(f"  [bold white]{command}[/bold white]")
+        if open_url:
             self.console.print("\n[bold cyan]Open[/bold cyan]")
-            self.console.print(f"  [cyan]http://localhost:8080[/cyan]\n")
+            self.console.print(f"  [cyan]{open_url}[/cyan]")
+        if commands or open_url:
+            self.console.print()

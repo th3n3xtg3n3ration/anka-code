@@ -50,15 +50,12 @@ class AutonomousExecutor:
         max_budget_usd: Optional[float] = None,
     ) -> bool:
         """Orchestrate autonomous task execution asynchronously via V2 Multi-Stage Pipeline."""
-        # 1. Ephemeral Activity: Reading repository
-        self.ux.activity.start("Reading repository")
+        # 1. Inspect the target workspace.
+        self.ux.activity.start("Inspecting workspace")
         ctx = self.context_builder.build_context()
-        self.ux.activity.finish()
 
-        # 2. Ephemeral Activity: Multi-Stage Code Generation Pipeline
-        self.ux.activity.start("Analyzing intent & planning architecture")
+        # 2. Plan, generate, and validate proposed changes.
         await asyncio.sleep(0.05)
-        self.ux.activity.update("Generating code patches (one file per LLM step)")
 
         patches: List[ProposedPatch] = []
         try:
@@ -66,6 +63,7 @@ class AutonomousExecutor:
                 user_prompt,
                 repository_context=ctx,
                 max_budget_usd=max_budget_usd,
+                progress_callback=self.ux.activity.update,
             )
             for p in v2_patches:
                 patches.append(
@@ -79,38 +77,47 @@ class AutonomousExecutor:
                 )
         except Exception as e:
             self.ux.activity.finish()
-            self.console.print(f"\n[bold red]Generation failed.[/bold red]\n[dim red]Reason: {str(e)}[/dim red]\n")
+            self.console.print(
+                "\n[bold red]Task failed[/bold red]"
+                f"\n  [red]{str(e)}[/red]"
+                "\n  [dim]No files were changed.[/dim]\n"
+            )
             return False
 
         self.ux.activity.finish()
 
         if not patches:
-            self.console.print("\n[bold red]Generation failed.[/bold red]\n[dim red]Reason: LLM produced no valid patches.[/dim red]\n")
+            self.console.print(
+                "\n[bold red]Task failed[/bold red]"
+                "\n  [red]No valid file changes were produced.[/red]"
+                "\n  [dim]No files were changed.[/dim]\n"
+            )
             return False
 
         # 3. Render Minimal Plan
         self.ux.plan.render_plan(patches)
 
         if approval_mode.lower() in {"plan", "planonly", "plan-only"}:
-            self.console.print("  [bold cyan]Plan generated; no files were changed.[/bold cyan]\n")
+            self.console.print("  [dim]Plan complete. No files were changed.[/dim]\n")
             return True
 
         # 4. Minimal Approval
         approved = self.ux.approval.prompt_approval(patches, approval_mode=approval_mode)
 
         if not approved:
-            self.console.print("  [bold yellow]Cancelled by user.[/bold yellow]\n")
+            self.console.print("  [yellow]Cancelled. No files were changed.[/yellow]\n")
             return False
 
         # 5. Real Tool Execution & Compact Result Checkmarks
-        self.ux.activity.start("Applying changes")
+        self.ux.activity.start("Applying approved changes")
         try:
             written_files = self._apply_patches_transactionally(patches)
         except Exception as exc:
             self.ux.activity.finish()
             self.console.print(
-                "\n[bold red]Applying changes failed; all partial writes were rolled back.[/bold red]"
-                f"\n[dim red]Reason: {exc}[/dim red]\n"
+                "\n[bold red]Could not apply changes[/bold red]"
+                f"\n  [red]{exc}[/red]"
+                "\n  [dim]Partial writes were rolled back.[/dim]\n"
             )
             return False
 
@@ -172,6 +179,7 @@ class AutonomousExecutor:
                     patch.file_path,
                     is_directory=False,
                     file_size_str=size_str,
+                    action_type=patch.action_type,
                 )
         except Exception:
             for path, original in reversed(list(originals.items())):

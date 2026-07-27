@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import Callable, List, Dict, Any, Optional
 
 from anka.gateway import AIGateway
 from anka.generation.spec import IntentAnalyzer, FileTreeGenerator, ProjectSpecification
@@ -50,8 +50,10 @@ class V2ProjectPipeline:
         user_prompt: str,
         repository_context: Optional[RepositoryContext] = None,
         max_budget_usd: Optional[float] = None,
+        progress_callback: Optional[Callable[[str], None]] = None,
     ) -> List[GeneratedPatch]:
         """Execute multi-stage code generation pipeline sequentially."""
+        progress = progress_callback or (lambda _message: None)
         if max_budget_usd is not None and max_budget_usd <= 0:
             raise ValueError("max_budget_usd must be greater than zero")
         spent_usd = 0.0
@@ -69,10 +71,12 @@ class V2ProjectPipeline:
         repository_files = repository_context.file_snippets if repository_context else {}
 
         # Step 1 & 2: Intent Analysis & Architecture Specification
+        progress("Analyzing request")
         spec = await self.intent_analyzer.analyze(user_prompt, context_text)
         charge(self.intent_analyzer.last_cost_usd)
 
         # Step 3: File Tree Metadata Generation
+        progress("Planning changes")
         file_tree_info = await self.tree_generator.generate_file_tree(
             user_prompt,
             spec,
@@ -84,12 +88,13 @@ class V2ProjectPipeline:
         patches: List[GeneratedPatch] = []
         generated_files: Dict[str, str] = {}
 
-        for file_info in file_tree_info:
+        for index, file_info in enumerate(file_tree_info, start=1):
             rel_path = self._validate_relative_path(file_info.get("path", ""))
             if not rel_path or rel_path == spec.project_name:
                 continue
 
             # Query LLM for this SINGLE file
+            progress(f"Generating {rel_path} ({index}/{len(file_tree_info)})")
             content = await self.code_generator.generate_single_file(
                 user_prompt=user_prompt,
                 spec=spec,
@@ -103,6 +108,7 @@ class V2ProjectPipeline:
             is_valid, validation_error = self.reviewer.review_file_with_feedback(rel_path, content)
             if not is_valid:
                 # One-time retry with the exact validation failure and previous output.
+                progress(f"Refining {rel_path}")
                 content = await self.code_generator.generate_single_file(
                     user_prompt=user_prompt,
                     spec=spec,
@@ -122,10 +128,11 @@ class V2ProjectPipeline:
             generated_files[rel_path] = content
 
             target_path = self.root_path / rel_path
+            action_type = "PATCH_FILE" if target_path.is_file() else "CREATE_FILE"
             patches.append(
                 GeneratedPatch(
                     target_dir=target_path.parent,
-                    action_type="CREATE_FILE",
+                    action_type=action_type,
                     file_path=rel_path,
                     content=content,
                     description=file_info.get("description", "Generated module"),

@@ -6,6 +6,7 @@ import sys
 import asyncio
 from pathlib import Path
 from typing import Optional
+from rich.markup import escape
 
 try:
     import typer
@@ -117,9 +118,6 @@ if HAS_TYPER:
         classifier = NaturalLanguageIntentClassifier()
         intent = classifier.classify(task)
 
-        ui.console.print(f"[bold cyan]🚀 Executing task:[/bold cyan] '{task}'")
-        ui.console.print(f"[dim]Classified Intent: group={intent.command_group}, target={intent.target} (conf={intent.confidence:.2f})[/dim]\n")
-
         if budget <= 0:
             raise typer.BadParameter("Budget must be greater than zero")
         normalized_mode = approval_mode.strip().capitalize()
@@ -128,6 +126,14 @@ if HAS_TYPER:
         workspace = root.expanduser().resolve()
         if not workspace.is_dir():
             raise typer.BadParameter(f"Workspace does not exist: {workspace}")
+
+        ui.console.print()
+        ui.console.print("[bold cyan]Task[/bold cyan]")
+        ui.console.print(f"  [bold white]{escape(task)}[/bold white]")
+        ui.console.print(
+            f"  [dim]{escape(intent.command_group)} · "
+            f"{intent.confidence:.0%} confidence · {escape(str(workspace))}[/dim]\n"
+        )
 
         executor = AutonomousExecutor(root_path=workspace, console=ui.console)
         succeeded = asyncio.run(
