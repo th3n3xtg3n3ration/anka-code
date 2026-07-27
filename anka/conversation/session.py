@@ -24,6 +24,7 @@ class ConversationTurn:
     turn_id: str
     user_prompt: str
     assistant_response: str
+    model_name: str = ""
     intent_group: str = "CHAT"
     tokens_used: int = 0
     cost_usd: float = 0.0
@@ -35,7 +36,7 @@ class ConversationSession:
     """Represents a complete multi-turn conversation session."""
 
     session_id: str = field(default_factory=lambda: f"session-{uuid.uuid4().hex[:8]}")
-    model_name: str = "openrouter/auto"
+    model_name: str = "openrouter/free"
     turns: List[ConversationTurn] = field(default_factory=list)
     system_prompt: str = (
         "You are Anka AIOS, an autonomous software engineering operating system assistant. "
@@ -93,7 +94,7 @@ class SessionManager:
                     data = json.load(f)
                 session = ConversationSession(
                     session_id=data.get("session_id", sid),
-                    model_name=data.get("model_name", "openrouter/auto"),
+                    model_name=data.get("model_name", "openrouter/free"),
                     system_prompt=data.get("system_prompt", ""),
                     total_tokens=data.get("total_tokens", 0),
                     total_cost_usd=data.get("total_cost_usd", 0.0),
@@ -126,6 +127,7 @@ class SessionManager:
                     "turn_id": t.turn_id,
                     "user_prompt": t.user_prompt,
                     "assistant_response": t.assistant_response,
+                    "model_name": t.model_name,
                     "intent_group": t.intent_group,
                     "tokens_used": t.tokens_used,
                     "cost_usd": t.cost_usd,

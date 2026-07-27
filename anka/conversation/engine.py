@@ -32,7 +32,7 @@ class ConversationEngine:
     def _resolve_model(self) -> str:
         creds = self.cred_mgr.load_credentials()
         if creds.openrouter_api_key:
-            return "openrouter/auto"
+            return "openrouter/free"
         elif creds.anthropic_api_key:
             return "claude-3-5-sonnet"
         elif creds.openai_api_key:
@@ -52,23 +52,26 @@ class ConversationEngine:
         model_name = override_model or self._resolve_model()
         turn_id = f"turn-{uuid.uuid4().hex[:8]}"
 
-        # Construct prompt with conversation history
+        # Keep chat requests lean. Coding tasks have a separate context-rich path.
         history_msgs = session.build_history_messages(max_turns=6)
         formatted_history = "\n".join(
             f"{message.role.value.capitalize()}: {message.content}" for message in history_msgs
         )
-
-        full_prompt = (
-            f"{session.system_prompt}\n\n"
-            f"Conversation History:\n{formatted_history}\n"
-            f"User Prompt: {user_prompt}"
-        )
+        formatted_history = formatted_history[-12_000:]
+        prompt_parts = []
+        if formatted_history:
+            prompt_parts.append(f"Conversation history:\n{formatted_history}")
+        prompt_parts.append(f"User: {user_prompt}")
 
         req = GatewayRequest(
-            prompt=full_prompt,
+            prompt="\n\n".join(prompt_parts),
+            system_prompt=session.system_prompt,
             model_name=model_name,
-            max_tokens=2048,
+            max_tokens=512,
             temperature=0.2,
+            timeout_seconds=25.0,
+            max_attempts=1,
+            allow_fallbacks=False,
         )
 
         try:
@@ -77,13 +80,15 @@ class ConversationEngine:
                 turn_id=turn_id,
                 user_prompt=user_prompt,
                 assistant_response=resp.text,
+                model_name=resp.model_name,
                 intent_group="CHAT",
                 tokens_used=resp.prompt_tokens + resp.completion_tokens,
                 cost_usd=resp.cost_usd,
             )
+            session.model_name = resp.model_name
             session.add_turn(turn)
             self.session_mgr.save_session(session)
             return turn
 
         except Exception as exc:
-            raise RuntimeError("Conversation request failed") from exc
+            raise RuntimeError(f"Conversation request failed: {exc}") from exc

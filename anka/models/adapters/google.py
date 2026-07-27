@@ -47,6 +47,7 @@ class GoogleAdapter(ModelAdapter):
         temperature: float = 0.2,
         max_tokens: Optional[int] = None,
         tools: Optional[List[Dict[str, Any]]] = None,
+        timeout_seconds: float = 60.0,
     ) -> ModelResponse:
         if not self.api_key:
             raise RuntimeError("Gemini API key is not configured")
@@ -71,6 +72,7 @@ class GoogleAdapter(ModelAdapter):
             ),
             {},
             payload,
+            timeout=timeout_seconds,
         )
         candidates = result.get("candidates", [])
         if not candidates or not isinstance(candidates[0], dict):

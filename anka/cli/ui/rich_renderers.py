@@ -26,7 +26,9 @@ class RichUIRenderer:
     ) -> None:
         """Render a compact header for the current workspace and model."""
         display_model = model_name
-        if model_name == "openrouter/auto":
+        if model_name == "openrouter/free":
+            display_model = "OpenRouter (Free)"
+        elif model_name in {"openrouter/auto", "openrouter/auto-beta"}:
             display_model = "OpenRouter (Auto)"
         elif model_name == "claude-3-5-sonnet":
             display_model = "Claude 3.5 Sonnet"

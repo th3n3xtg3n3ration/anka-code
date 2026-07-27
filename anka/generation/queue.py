@@ -69,7 +69,7 @@ class SingleFileCodeGenerator:
         )
 
         req = GatewayRequest(
-            prompt=prompt, model_name="openrouter/auto", max_tokens=4096, temperature=0.2
+            prompt=prompt, model_name="openrouter/free", max_tokens=4096, temperature=0.2
         )
 
         resp = await self.gateway.execute_request(req)

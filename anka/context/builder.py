@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,11 +29,12 @@ class WorkspaceContextBuilder:
     def __init__(self, root_path: Optional[Path] = None) -> None:
         self.root_path = (root_path or Path.cwd()).resolve()
 
-    def build_context(self) -> RepositoryContext:
+    def build_context(self, user_prompt: Optional[str] = None) -> RepositoryContext:
         """Scan workspace and construct RepositoryContext object."""
         branch = self._get_git_branch()
         diff = self._get_git_diff()
         files = self._index_files()
+        files = self._prioritize_mentions(files, user_prompt)
         langs = self._detect_languages(files)
         readme = self._read_readme()
         snippets = self._read_file_snippets(files)
@@ -46,6 +48,12 @@ class WorkspaceContextBuilder:
             readme_snippet=readme,
             file_snippets=snippets,
         )
+
+    def list_files(self, limit: int = 100) -> List[str]:
+        """Return bounded workspace paths for UI completion and context selection."""
+        if limit < 1:
+            return []
+        return self._index_files()[:limit]
 
     def _get_git_branch(self) -> str:
         try:
@@ -223,3 +231,19 @@ class WorkspaceContextBuilder:
             if total_chars >= max_total_chars:
                 break
         return snippets
+
+    @staticmethod
+    def _prioritize_mentions(files: List[str], user_prompt: Optional[str]) -> List[str]:
+        """Move valid @file mentions to the front without expanding repository scope."""
+        if not user_prompt:
+            return files
+        available = set(files)
+        mentioned: List[str] = []
+        for raw_path in re.findall(r"(?<!\S)@([^\s]+)", user_prompt):
+            normalized = raw_path.rstrip(".,;:!?)]}").replace("\\", "/")
+            if normalized in available and normalized not in mentioned:
+                mentioned.append(normalized)
+        if not mentioned:
+            return files
+        mentioned_set = set(mentioned)
+        return mentioned + [path for path in files if path not in mentioned_set]

@@ -34,6 +34,8 @@ class AIGateway:
         "deepseek-r1": "deepseek",
         "gemini-2.5-pro": "gemini",
         "gemini-2.5-flash": "gemini",
+        "openrouter/free": "openrouter",
+        "openrouter/auto-beta": "openrouter",
         "openrouter/auto": "openrouter",
         "anthropic/claude-3.5-sonnet": "openrouter",
         "meta-llama/llama-3.3-70b-instruct": "openrouter",
@@ -44,7 +46,7 @@ class AIGateway:
     FALLBACK_CHAIN: List[str] = [
         "claude-3-5-sonnet",
         "gpt-4o",
-        "openrouter/auto",
+        "openrouter/free",
         "deepseek-v3",
         "gemini-2.5-flash",
         "llama3.3:70b",
@@ -69,28 +71,34 @@ class AIGateway:
     async def execute_request(
         self,
         request: GatewayRequest,
-        max_retries: int = 3,
+        max_retries: Optional[int] = None,
         backoff_base_s: float = 0.5,
     ) -> GatewayResponse:
         """Execute request with exponential backoff retries and model fallback."""
         creds = self.cred_mgr.load_credentials()
-        attempted_models = [request.model_name] + [
-            m for m in self.FALLBACK_CHAIN if m != request.model_name
-        ]
+        attempt_limit = request.max_attempts if max_retries is None else max_retries
+        if attempt_limit < 1:
+            raise ValueError("max_retries must be at least one")
+        attempted_models = [request.model_name]
+        if request.allow_fallbacks:
+            attempted_models.extend(m for m in self.FALLBACK_CHAIN if m != request.model_name)
         failures: List[str] = []
 
         for model in attempted_models:
             provider_name = self.resolve_provider_for_model(model)
             model_request = replace(request, model_name=model)
-            if provider_name != "ollama" and not creds.is_provider_configured(provider_name):
+            if not creds.is_provider_configured(provider_name):
                 failures.append(f"{model}: {provider_name} credentials are not configured")
                 logger.info("Skipping model '%s': provider credentials are not configured", model)
                 continue
 
-            for attempt in range(1, max_retries + 1):
+            for attempt in range(1, attempt_limit + 1):
                 try:
                     logger.info(
-                        "Gateway executing model '%s' (attempt %d/%d)", model, attempt, max_retries
+                        "Gateway executing model '%s' (attempt %d/%d)",
+                        model,
+                        attempt,
+                        attempt_limit,
                     )
                     response = await self._invoke_model_adapter(model_request, creds)
                     return response
@@ -100,11 +108,13 @@ class AIGateway:
                 except Exception as e:
                     failures.append(f"{model}: {e}")
                     logger.warning("Attempt %d failed for model '%s': %s", attempt, model, e)
-                    if attempt < max_retries:
+                    if attempt < attempt_limit:
                         await asyncio.sleep(backoff_base_s * (2 ** (attempt - 1)))
 
             logger.error(
-                "All %d retries failed for model '%s'. Trying fallback...", max_retries, model
+                "All %d attempts failed for model '%s'. Trying fallback...",
+                attempt_limit,
+                model,
             )
 
         detail = "; ".join(failures[-5:])
@@ -125,6 +135,7 @@ class AIGateway:
                 system_prompt=request.system_prompt,
                 max_tokens=request.max_tokens,
                 temperature=request.temperature,
+                timeout_seconds=request.timeout_seconds,
             )
         elif provider_name == "openai":
             key = creds.openai_api_key
@@ -134,6 +145,7 @@ class AIGateway:
                 system_prompt=request.system_prompt,
                 max_tokens=request.max_tokens,
                 temperature=request.temperature,
+                timeout_seconds=request.timeout_seconds,
             )
         elif provider_name == "openrouter":
             key = creds.openrouter_api_key
@@ -143,6 +155,7 @@ class AIGateway:
                 system_prompt=request.system_prompt,
                 max_tokens=request.max_tokens,
                 temperature=request.temperature,
+                timeout_seconds=request.timeout_seconds,
             )
         elif provider_name == "ollama":
             adapter = OllamaAdapter(model_name=request.model_name, host=creds.ollama_host)
@@ -151,6 +164,7 @@ class AIGateway:
                 system_prompt=request.system_prompt,
                 max_tokens=request.max_tokens,
                 temperature=request.temperature,
+                timeout_seconds=request.timeout_seconds,
             )
         elif provider_name == "gemini":
             adapter = GoogleAdapter(model_name=request.model_name, api_key=creds.gemini_api_key)
@@ -159,6 +173,7 @@ class AIGateway:
                 system_prompt=request.system_prompt,
                 max_tokens=request.max_tokens,
                 temperature=request.temperature,
+                timeout_seconds=request.timeout_seconds,
             )
         else:
             key = creds.deepseek_api_key
@@ -168,11 +183,12 @@ class AIGateway:
                 system_prompt=request.system_prompt,
                 max_tokens=request.max_tokens,
                 temperature=request.temperature,
+                timeout_seconds=request.timeout_seconds,
             )
 
         return GatewayResponse(
             text=res.content,
-            model_name=request.model_name,
+            model_name=res.model_name,
             prompt_tokens=res.tokens_input,
             completion_tokens=res.tokens_output,
             cost_usd=res.cost_usd,

@@ -46,6 +46,7 @@ class DeepSeekAdapter(ModelAdapter):
         temperature: float = 0.2,
         max_tokens: Optional[int] = None,
         tools: Optional[List[Dict[str, Any]]] = None,
+        timeout_seconds: float = 60.0,
     ) -> ModelResponse:
         if not self.api_key:
             raise RuntimeError("DeepSeek API key is not configured")
@@ -75,6 +76,7 @@ class DeepSeekAdapter(ModelAdapter):
             "https://api.deepseek.com/chat/completions",
             {"Authorization": f"Bearer {self.api_key}"},
             payload,
+            timeout=timeout_seconds,
         )
         choices = result.get("choices", [])
         if not choices or not isinstance(choices[0], dict):
