@@ -4,7 +4,7 @@ Unified UX Renderer Orchestrator for Anka AIOS CLI
 
 from __future__ import annotations
 
-from typing import Callable, Optional
+from typing import Awaitable, Callable, Optional
 
 from rich.console import Console
 
@@ -22,7 +22,7 @@ class UXRenderer:
     def __init__(
         self,
         console: Optional[Console] = None,
-        input_reader: Optional[Callable[[str], str]] = None,
+        input_reader: Optional[Callable[[str], Awaitable[str]]] = None,
     ) -> None:
         self.console = console or Console()
         self.activity = ActivityManager(self.console)
