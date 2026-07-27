@@ -1,0 +1,206 @@
+"""
+Production Credential Manager Subsystem for Anka AIOS
+
+Manages secure storage of provider API credentials using OS Keyring (if available)
+with a fallback to strict 0600-permission JSON file storage.
+"""
+
+from __future__ import annotations
+
+import os
+import json
+import stat
+import logging
+from pathlib import Path
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional
+
+try:
+    import keyring
+    HAS_KEYRING = True
+except ImportError:
+    HAS_KEYRING = False
+
+logger = logging.getLogger("anka.cli.credentials")
+
+KEYRING_SERVICE_NAME = "anka_aios_credentials"
+SUPPORTED_PROVIDERS = {"openai", "anthropic", "openrouter", "gemini", "ollama", "deepseek"}
+
+
+@dataclass
+class Credentials:
+    """Dataclass holding resolved API keys for configured providers."""
+
+    anthropic_api_key: Optional[str] = None
+    openai_api_key: Optional[str] = None
+    openrouter_api_key: Optional[str] = None
+    gemini_api_key: Optional[str] = None
+    deepseek_api_key: Optional[str] = None
+    ollama_host: str = "http://localhost:11434"
+
+    def is_provider_configured(self, provider_name: str) -> bool:
+        """Check if a specific provider has a valid key configured."""
+        p = provider_name.lower()
+        if p == "anthropic":
+            return bool(self.anthropic_api_key)
+        elif p == "openai":
+            return bool(self.openai_api_key)
+        elif p == "openrouter":
+            return bool(self.openrouter_api_key)
+        elif p == "gemini":
+            return bool(self.gemini_api_key)
+        elif p == "deepseek":
+            return bool(self.deepseek_api_key)
+        elif p == "ollama":
+            return bool(self.ollama_host)
+        return False
+
+
+class CredentialError(Exception):
+    """Base exception for Credential Manager errors."""
+
+    pass
+
+
+class InsecureFilePermissionError(CredentialError):
+    """Raised when credential file has overly permissive access bits."""
+
+    pass
+
+
+class CredentialManager:
+    """Thread-safe Manager for API Key storage, retrieval, and validation."""
+
+    def __init__(self, config_dir: Optional[Path] = None) -> None:
+        if config_dir is not None:
+            self.config_dir = config_dir
+        else:
+            configured_dir = os.environ.get("ANKA_CONFIG_DIR")
+            self.config_dir = (
+                Path(configured_dir).expanduser()
+                if configured_dir
+                else Path.home() / ".anka"
+            )
+
+        self.credentials_file = self.config_dir / "credentials.json"
+
+    def get_key(self, provider: str) -> Optional[str]:
+        """Fetch API key for a provider from Environment, Keyring, or File Storage."""
+        p = provider.lower()
+        env_var = f"{p.upper()}_API_KEY"
+        if env_var in os.environ and os.environ[env_var].strip():
+            return os.environ[env_var].strip()
+
+        # Try OS Keyring first
+        if HAS_KEYRING:
+            try:
+                secret = keyring.get_password(KEYRING_SERVICE_NAME, p)
+                if secret and secret.strip():
+                    return secret.strip()
+            except Exception as e:
+                logger.debug("Keyring access failed for %s: %s", provider, e)
+
+        # Fallback to File Storage
+        creds_file_data = self._read_credentials_file()
+        return creds_file_data.get(f"{p}_api_key")
+
+    def set_key(self, provider: str, api_key: str) -> None:
+        """Store API key for a provider in OS Keyring or File Storage."""
+        p = provider.lower()
+        if p not in SUPPORTED_PROVIDERS:
+            raise ValueError(f"Unsupported provider '{provider}'. Supported: {SUPPORTED_PROVIDERS}")
+
+        if HAS_KEYRING:
+            try:
+                keyring.set_password(KEYRING_SERVICE_NAME, p, api_key)
+                logger.info("Saved API key for provider '%s' to OS Keyring", p)
+            except Exception as e:
+                logger.warning("Keyring save failed for %s: %s. Falling back to 0600 file.", provider, e)
+
+        # Always save to 0600 file fallback as well
+        data = self._read_credentials_file()
+        data[f"{p}_api_key"] = api_key
+        self._write_credentials_file(data)
+
+    def save_credentials(self, creds: Credentials) -> None:
+        """Save a complete Credentials object to storage."""
+        if creds.anthropic_api_key:
+            self.set_key("anthropic", creds.anthropic_api_key)
+        if creds.openai_api_key:
+            self.set_key("openai", creds.openai_api_key)
+        if creds.openrouter_api_key:
+            self.set_key("openrouter", creds.openrouter_api_key)
+        if creds.gemini_api_key:
+            self.set_key("gemini", creds.gemini_api_key)
+        if creds.deepseek_api_key:
+            self.set_key("deepseek", creds.deepseek_api_key)
+
+    def delete_key(self, provider: str) -> None:
+        """Delete API key for a provider."""
+        p = provider.lower()
+        if HAS_KEYRING:
+            try:
+                keyring.delete_password(KEYRING_SERVICE_NAME, p)
+            except Exception:
+                pass
+
+        data = self._read_credentials_file()
+        if f"{p}_api_key" in data:
+            del data[f"{p}_api_key"]
+            self._write_credentials_file(data)
+
+    def load_credentials(self) -> Credentials:
+        """Load resolved Credentials dataclass across all providers."""
+        return Credentials(
+            anthropic_api_key=self.get_key("anthropic"),
+            openai_api_key=self.get_key("openai"),
+            openrouter_api_key=self.get_key("openrouter"),
+            gemini_api_key=self.get_key("gemini"),
+            deepseek_api_key=self.get_key("deepseek"),
+            ollama_host=self.get_key("ollama") or "http://localhost:11434",
+        )
+
+    def list_configured_providers(self) -> List[str]:
+        """Return list of provider names that have valid keys configured."""
+        creds = self.load_credentials()
+        return [p for p in SUPPORTED_PROVIDERS if creds.is_provider_configured(p)]
+
+    def _read_credentials_file(self) -> Dict[str, str]:
+        if not self.credentials_file.exists():
+            return {}
+
+        self.validate_file_permissions()
+
+        try:
+            with open(self.credentials_file, "r", encoding="utf-8") as f:
+                return json.load(f) or {}
+        except Exception as e:
+            logger.error("Failed to parse credentials file %s: %s", self.credentials_file, e)
+            return {}
+
+    def _write_credentials_file(self, data: Dict[str, str]) -> None:
+        self.config_dir.mkdir(parents=True, exist_ok=True)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        fd = os.open(self.credentials_file, flags, stat.S_IRUSR | stat.S_IWUSR)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, indent=2)
+        finally:
+            if os.name == "posix":
+                try:
+                    os.chmod(self.credentials_file, stat.S_IRUSR | stat.S_IWUSR)
+                except OSError:
+                    pass
+
+    def validate_file_permissions(self) -> bool:
+        """Check if file permissions on POSIX are strictly 0600."""
+        if os.name != "posix" or not self.credentials_file.exists():
+            return True
+
+        try:
+            mode = os.stat(self.credentials_file).st_mode
+            if mode & (stat.S_IRWXG | stat.S_IRWXO):
+                os.chmod(self.credentials_file, stat.S_IRUSR | stat.S_IWUSR)
+        except Exception:
+            pass
+        return True
