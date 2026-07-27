@@ -1,0 +1,101 @@
+"""
+Anka Model Adapter - OpenAI (GPT-4o, GPT-4o-mini, o3)
+"""
+
+import os
+import logging
+from typing import Any, Dict, List, Optional
+from anka.models.base import ModelAdapter, ModelCapabilities, ModelResponse
+from anka.protocols.messages import AnkaMessage
+from anka.models.adapters.http import post_json
+
+logger = logging.getLogger("anka.models.adapters.openai")
+
+
+class OpenAIAdapter(ModelAdapter):
+    """Adapter for OpenAI API (GPT-4o, GPT-4o-mini, o3)."""
+
+    def __init__(self, model_name: str = "gpt-4o", api_key: Optional[str] = None) -> None:
+        super().__init__(model_name, api_key or os.environ.get("OPENAI_API_KEY"))
+
+    def capabilities(self) -> ModelCapabilities:
+        if "mini" in self.model_name:
+            return ModelCapabilities(
+                max_context_window=128_000,
+                max_output_tokens=16_384,
+                input_cost_per_1m=0.15,
+                output_cost_per_1m=0.60,
+                speed_tier="fast",
+                reasoning_score=0.80,
+            )
+        elif "o3" in self.model_name or "o1" in self.model_name:
+            return ModelCapabilities(
+                max_context_window=200_000,
+                max_output_tokens=100_000,
+                input_cost_per_1m=15.0,
+                output_cost_per_1m=60.0,
+                speed_tier="slow",
+                reasoning_score=0.99,
+            )
+        # Default: GPT-4o
+        return ModelCapabilities(
+            max_context_window=128_000,
+            max_output_tokens=16_384,
+            input_cost_per_1m=2.50,
+            output_cost_per_1m=10.00,
+            speed_tier="medium",
+            reasoning_score=0.92,
+        )
+
+    async def complete(
+        self,
+        messages: List[AnkaMessage],
+        system_prompt: Optional[str] = None,
+        temperature: float = 0.2,
+        max_tokens: Optional[int] = None,
+        tools: Optional[List[Dict[str, Any]]] = None,
+    ) -> ModelResponse:
+        if not self.api_key:
+            raise RuntimeError("OpenAI API key is not configured")
+
+        payload_messages: List[Dict[str, str]] = []
+        if system_prompt:
+            payload_messages.append({"role": "system", "content": system_prompt})
+        for message in messages:
+            role = "assistant" if message.role.value in {"agent", "assistant"} else message.role.value
+            payload_messages.append({"role": role, "content": message.content})
+
+        payload: Dict[str, Any] = {
+            "model": self.model_name,
+            "messages": payload_messages,
+            "max_tokens": max_tokens or 2048,
+        }
+        if not self.model_name.startswith(("o1", "o3")):
+            payload["temperature"] = temperature
+        if tools:
+            payload["tools"] = tools
+
+        result = await post_json(
+            "https://api.openai.com/v1/chat/completions",
+            {"Authorization": f"Bearer {self.api_key}"},
+            payload,
+        )
+        choices = result.get("choices", [])
+        if not choices or not isinstance(choices[0], dict):
+            raise RuntimeError("OpenAI returned no completion choices")
+        message = choices[0].get("message", {})
+        content = message.get("content", "")
+        if not isinstance(content, str) or not content:
+            raise RuntimeError("OpenAI returned no text content")
+        usage = result.get("usage", {})
+        input_tokens = int(usage.get("prompt_tokens", 0))
+        output_tokens = int(usage.get("completion_tokens", 0))
+        return ModelResponse(
+            content=content,
+            tokens_input=input_tokens,
+            tokens_output=output_tokens,
+            cost_usd=self.calculate_cost(input_tokens, output_tokens),
+            model_name=self.model_name,
+            finish_reason=str(choices[0].get("finish_reason") or "stop"),
+            raw_response=result,
+        )
