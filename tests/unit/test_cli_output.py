@@ -5,8 +5,10 @@ from types import SimpleNamespace
 
 from rich.console import Console
 
+from anka.cli.ui.activity import ActivityManager
 from anka.cli.ui.approval import ApprovalManager
 from anka.cli.ui.plan import PlanRenderer
+from anka.cli.ui.renderer import UXRenderer
 from anka.cli.ui.run import RunGuidanceRenderer
 
 
@@ -51,9 +53,66 @@ def test_run_guidance_handles_single_python_file(tmp_path):
     assert "python3 hello.py" in output
 
 
-def test_blank_approval_is_not_accepted(monkeypatch):
+def test_blank_approval_is_not_accepted():
     console, _stream = recording_console()
-    manager = ApprovalManager(console)
-    monkeypatch.setattr("builtins.input", lambda _prompt: "")
+    manager = ApprovalManager(console, input_reader=lambda _prompt: "")
 
     assert manager.prompt_approval([SimpleNamespace(file_path="hello.py")]) is False
+
+
+def test_approval_prompt_does_not_reuse_shell_prompt():
+    prompts = []
+
+    def read_choice(prompt):
+        prompts.append(prompt)
+        return "n"
+
+    console, stream = recording_console()
+    manager = ApprovalManager(console, input_reader=read_choice)
+
+    assert manager.prompt_approval([SimpleNamespace(file_path="hello.py")]) is False
+    assert prompts == ["Choose [y/N/e]: "]
+    assert "Anka >" not in stream.getvalue()
+
+
+def test_renderer_passes_one_input_reader_to_approval():
+    reader = lambda _prompt: "n"
+    console, _stream = recording_console()
+
+    renderer = UXRenderer(console, input_reader=reader)
+
+    assert renderer.approval.input_reader is reader
+
+
+def test_activity_updates_one_transient_status(monkeypatch):
+    instances = []
+
+    class RecordingStatus:
+        def __init__(self, message, **_kwargs):
+            self.messages = [message]
+            self.started = False
+            self.stopped = False
+            instances.append(self)
+
+        def start(self):
+            self.started = True
+
+        def update(self, message):
+            self.messages.append(message)
+
+        def stop(self):
+            self.stopped = True
+
+    monkeypatch.setattr("anka.cli.ui.activity.Status", RecordingStatus)
+    console, _stream = recording_console()
+    activity = ActivityManager(console)
+
+    activity.start("Analyzing request")
+    activity.update("Planning changes")
+    activity.update("Generating index.html (1/1)")
+    activity.finish()
+
+    assert len(instances) == 1
+    assert instances[0].started is True
+    assert instances[0].stopped is True
+    assert len(instances[0].messages) == 3

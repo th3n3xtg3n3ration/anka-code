@@ -36,12 +36,21 @@ class AnkaInteractiveShell:
 
     def __init__(self) -> None:
         self.console = Console()
+        if HAS_PROMPT_TOOLKIT:
+            style = Style.from_dict({"prompt": "ansicyan bold"})
+            self._prompt_session: Optional[PromptSession] = PromptSession(style=style)
+        else:
+            self._prompt_session = None
         self.config_mgr = ConfigManager()
         self.cfg = self.config_mgr.load_config()
         self.cred_mgr = CredentialManager()
         self.gateway = AIGateway(credential_manager=self.cred_mgr)
         self.intent_router = IntentRouter(gateway=self.gateway)
-        self.autonomous_executor = AutonomousExecutor(console=self.console, gateway=self.gateway)
+        self.autonomous_executor = AutonomousExecutor(
+            console=self.console,
+            gateway=self.gateway,
+            input_reader=self._read_input,
+        )
         self.detector = WorkspaceDetector()
         self.ui = RichUIRenderer(self.console)
         self.streaming_engine = RealLLMStreamingEngine(self.console)
@@ -49,6 +58,12 @@ class AnkaInteractiveShell:
         self.session_id = "session-main"
         self.approval_mode = "Safe"  # Interactive, Safe, Autonomous, Unrestricted
         self.event_journal: List[Dict[str, str]] = []
+
+    def _read_input(self, prompt: str) -> str:
+        """Read all shell and approval input through one terminal prompt manager."""
+        if self._prompt_session is not None:
+            return self._prompt_session.prompt(prompt)
+        return input(prompt)
 
     def _resolve_active_model_name(self) -> str:
         creds = self.cred_mgr.load_credentials()
@@ -93,20 +108,9 @@ class AnkaInteractiveShell:
         self.console.print("Type any prompt or task, or type [bold cyan]/help[/bold cyan] for OS console commands.")
         self.console.print("Type [bold cyan]/config[/bold cyan] to inspect all system settings or [bold cyan]/models[/bold cyan] for available LLMs.\n")
 
-        if HAS_PROMPT_TOOLKIT:
-            style = Style.from_dict({"prompt": "ansicyan bold"})
-            session: Optional[PromptSession] = PromptSession(style=style)
-        else:
-            session = None
-
         while True:
             try:
-                if session is not None:
-                    user_input = session.prompt("Anka > ")
-                else:
-                    user_input = input("Anka > ")
-
-                user_input = user_input.strip()
+                user_input = self._read_input("Anka > ").strip()
                 if not user_input:
                     continue
 

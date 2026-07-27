@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import Any, Callable, Dict, List, Optional
 from rich.console import Console
 
 from anka.context.builder import WorkspaceContextBuilder, RepositoryContext
@@ -34,10 +34,16 @@ class ProposedPatch:
 class AutonomousExecutor:
     """Orchestrates workspace indexing, V2 multi-stage LLM generation, and disk patch execution."""
 
-    def __init__(self, root_path: Optional[Path] = None, console: Optional[Console] = None, gateway: Optional[AIGateway] = None) -> None:
+    def __init__(
+        self,
+        root_path: Optional[Path] = None,
+        console: Optional[Console] = None,
+        gateway: Optional[AIGateway] = None,
+        input_reader: Optional[Callable[[str], str]] = None,
+    ) -> None:
         self.root_path = (root_path or Path.cwd()).resolve()
         self.console = console or Console()
-        self.ux = UXRenderer(self.console)
+        self.ux = UXRenderer(self.console, input_reader=input_reader)
         self.cred_mgr = CredentialManager()
         self.gateway = gateway or AIGateway(credential_manager=self.cred_mgr)
         self.context_builder = WorkspaceContextBuilder(self.root_path)
@@ -105,7 +111,9 @@ class AutonomousExecutor:
         approved = self.ux.approval.prompt_approval(patches, approval_mode=approval_mode)
 
         if not approved:
-            self.console.print("  [yellow]Cancelled. No files were changed.[/yellow]\n")
+            self.console.print(
+                "[yellow]Cancelled[/yellow] [dim]No files were changed.[/dim]\n"
+            )
             return False
 
         # 5. Real Tool Execution & Compact Result Checkmarks
