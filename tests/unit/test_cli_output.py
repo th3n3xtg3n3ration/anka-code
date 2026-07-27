@@ -3,6 +3,7 @@
 from io import StringIO
 from types import SimpleNamespace
 
+import pytest
 from rich.console import Console
 
 from anka.cli.ui.activity import ActivityManager
@@ -55,30 +56,35 @@ def test_run_guidance_handles_single_python_file(tmp_path):
     assert "python3 hello.py" in output
 
 
-def test_blank_approval_is_not_accepted():
+@pytest.mark.asyncio
+async def test_blank_approval_is_not_accepted():
+    async def read_choice(_prompt):
+        return ""
+
     console, _stream = recording_console()
-    manager = ApprovalManager(console, input_reader=lambda _prompt: "")
+    manager = ApprovalManager(console, input_reader=read_choice)
 
-    assert manager.prompt_approval([SimpleNamespace(file_path="hello.py")]) is False
+    assert await manager.prompt_approval([SimpleNamespace(file_path="hello.py")]) is False
 
 
-def test_approval_prompt_does_not_reuse_shell_prompt():
+@pytest.mark.asyncio
+async def test_approval_prompt_does_not_reuse_shell_prompt():
     prompts = []
 
-    def read_choice(prompt):
+    async def read_choice(prompt):
         prompts.append(prompt)
         return "n"
 
     console, stream = recording_console()
     manager = ApprovalManager(console, input_reader=read_choice)
 
-    assert manager.prompt_approval([SimpleNamespace(file_path="hello.py")]) is False
+    assert await manager.prompt_approval([SimpleNamespace(file_path="hello.py")]) is False
     assert prompts == ["Choose [y/N/e]: "]
     assert "Anka >" not in stream.getvalue()
 
 
 def test_renderer_passes_one_input_reader_to_approval():
-    def reader(_prompt):
+    async def reader(_prompt):
         return "n"
 
     console, _stream = recording_console()

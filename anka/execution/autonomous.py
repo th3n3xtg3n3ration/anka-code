@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from rich.console import Console
 
@@ -40,7 +40,7 @@ class AutonomousExecutor:
         root_path: Optional[Path] = None,
         console: Optional[Console] = None,
         gateway: Optional[AIGateway] = None,
-        input_reader: Optional[Callable[[str], str]] = None,
+        input_reader: Optional[Callable[[str], Awaitable[str]]] = None,
     ) -> None:
         self.root_path = (root_path or Path.cwd()).resolve()
         self.console = console or Console()
@@ -109,7 +109,10 @@ class AutonomousExecutor:
             return True
 
         # 4. Minimal Approval
-        approved = self.ux.approval.prompt_approval(patches, approval_mode=approval_mode)
+        approved = await self.ux.approval.prompt_approval(
+            patches,
+            approval_mode=approval_mode,
+        )
 
         if not approved:
             self.console.print("[yellow]Cancelled[/yellow] [dim]No files were changed.[/dim]\n")

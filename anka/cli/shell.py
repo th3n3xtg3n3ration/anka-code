@@ -49,7 +49,7 @@ class AnkaInteractiveShell:
         self.autonomous_executor = AutonomousExecutor(
             console=self.console,
             gateway=self.gateway,
-            input_reader=self._read_input,
+            input_reader=self._read_input_async,
         )
         self.detector = WorkspaceDetector()
         self.ui = RichUIRenderer(self.console)
@@ -63,10 +63,16 @@ class AnkaInteractiveShell:
         self.event_journal: List[Dict[str, str]] = []
 
     def _read_input(self, prompt: str) -> str:
-        """Read all shell and approval input through one terminal prompt manager."""
+        """Read top-level shell input."""
         if self._prompt_session is not None:
             return self._prompt_session.prompt(prompt)
         return input(prompt)
+
+    async def _read_input_async(self, prompt: str) -> str:
+        """Read nested task input without starting another event loop."""
+        if self._prompt_session is not None:
+            return await self._prompt_session.prompt_async(prompt)
+        return await asyncio.to_thread(input, prompt)
 
     def _resolve_active_model_name(self) -> str:
         creds = self.cred_mgr.load_credentials()
