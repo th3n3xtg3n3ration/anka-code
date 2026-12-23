@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import difflib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional, Sequence
 
 # Files that decide which tests run, and how.
 TEST_SETTINGS = {
@@ -67,3 +68,38 @@ def is_test_file(file_path: str) -> bool:
 def decides_tests(file_path: str) -> bool:
     """Return True for tests and for the settings that select them."""
     return is_test_file(file_path) or Path(file_path).name.lower() in TEST_SETTINGS
+
+
+def as_patch(changes: Sequence[FileChange]) -> str:
+    """Write the changes as a patch that ``git apply`` accepts."""
+    parts: List[str] = []
+    for change in changes:
+        path = change.path
+        lines = [f"diff --git a/{path} b/{path}\n"]
+        if change.before is None:
+            lines.append(f"new file mode 100{change.mode:o}\n")
+        elif change.after is None:
+            # The mode is not known here; Git only warns when it differs.
+            lines.append("deleted file mode 100644\n")
+        if change.is_binary:
+            lines.append(f"Binary files a/{path} and b/{path} differ\n")
+        else:
+            # Split at \n only, as Git does; form feeds and the like are content.
+            body = difflib.unified_diff(
+                _lines(change.original),
+                _lines(change.content),
+                "/dev/null" if change.before is None else f"a/{path}",
+                "/dev/null" if change.after is None else f"b/{path}",
+            )
+            for line in body:
+                lines.append(
+                    line if line.endswith("\n") else f"{line}\n\\ No newline at end of file\n"
+                )
+        parts += lines
+    return "".join(parts)
+
+
+def _lines(text: str) -> List[str]:
+    lines = [f"{line}\n" for line in text.split("\n")]
+    lines[-1] = lines[-1][:-1]
+    return lines if lines[-1] else lines[:-1]

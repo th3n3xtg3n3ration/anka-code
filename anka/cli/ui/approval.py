@@ -62,7 +62,10 @@ class ApprovalManager:
         if self.input_reader is not None:
             reply = await self.input_reader(prompt)
         else:
-            reply = await asyncio.to_thread(input, prompt)
+            try:
+                reply = await asyncio.to_thread(input, prompt)
+            except EOFError:  # Nobody is there to answer.
+                reply = ""
         reply = reply.strip().lower()
         matches = (option.value for option in options if reply in (option.key, option.value))
         return "apply" if reply == "yes" else next(matches, None)

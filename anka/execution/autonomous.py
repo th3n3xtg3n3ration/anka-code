@@ -26,7 +26,7 @@ from anka.cli.ui.run import RunGuidanceRenderer
 from anka.cli.ui.style import printable
 from anka.cli.ui.task_view import TaskView
 from anka.conversation.session import SessionManager
-from anka.execution.changes import FileChange, decides_tests, is_test_file
+from anka.execution.changes import FileChange, as_patch, decides_tests, is_test_file
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
 from anka.execution.workspace_copy import WorkspaceCopy
@@ -35,6 +35,7 @@ from anka.workspace import resolve_workspace_path
 
 UNATTENDED_MODES = {"autonomous", "unrestricted"}
 PLAN_MODES = {"plan", "planonly", "plan-only"}
+MAX_DIFF_CHARS = 200_000
 T = TypeVar("T")
 
 
@@ -47,6 +48,8 @@ class TaskOutcome:
     # What the model said at the end.
     text: str = ""
     files: List[str] = field(default_factory=list)
+    # The change as a patch, applied or not; empty when it is too long to keep.
+    diff: str = ""
     validation: Optional[ValidationReport] = None
     repairs: int = 0
     tests_replaced: bool = False
@@ -65,6 +68,7 @@ class TaskOutcome:
             "error": self.error,
             "text": self.text,
             "files": self.files,
+            "diff": self.diff,
             "validation": validation.status.value if validation else None,
             "validation_reason": validation.reason if validation else None,
             "validation_commands": validation.commands if validation else [],
@@ -154,6 +158,8 @@ class AutonomousExecutor:
         changes = await self._work_on_a_copy(outcome, user_prompt, unattended)
         self.view.end()
         outcome.files = [change.path for change in changes]
+        diff = as_patch(changes)
+        outcome.diff = diff if len(diff) <= MAX_DIFF_CHARS else ""
         if not changes:
             if unattended:
                 said = f": {outcome.text.splitlines()[0]}" if outcome.text else ""
@@ -164,9 +170,10 @@ class AutonomousExecutor:
         assert report is not None
 
         self.console.print()
-        if not unattended:
+        if not unattended and approval_mode not in PLAN_MODES:
             self.plan.render_plan(changes)
         if approval_mode in PLAN_MODES:
+            self.plan.render_plan(changes, preview=True)
             self.console.print(Text(t("Plan only: no files were changed."), style=LOOK.muted))
             outcome.status = "planned"
             return

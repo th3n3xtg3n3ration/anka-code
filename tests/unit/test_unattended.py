@@ -1,6 +1,7 @@
 """Tasks that run on a copy: what they may do, and what reaches the project."""
 
 import asyncio
+import json
 import os
 import subprocess
 import sys
@@ -9,10 +10,12 @@ from pathlib import Path
 
 import pytest
 from rich.console import Console
+from typer.testing import CliRunner
 
 from anka.agent.review import CodeReviewer
+from anka.cli.main import app
 from anka.execution.autonomous import AutonomousExecutor
-from anka.execution.changes import FileChange
+from anka.execution.changes import FileChange, as_patch
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import isolation_available
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
@@ -451,3 +454,76 @@ def test_syntax_errors_are_explained():
     valid, feedback = CodeReviewer().review_file_with_feedback("app.py", "def broken(:\n    pass")
     assert not valid and "line 1" in feedback
     assert CodeReviewer().review_file_with_feedback("app.py", "x = 1\n") == (True, "")
+
+
+# For scripts ---------------------------------------------------------------
+
+
+def test_the_patch_is_one_that_git_applies(project):
+    (project / "gone.txt").write_text("bye\n")
+    (project / "bare.txt").write_text("no newline")
+    after = {
+        "calc.py": FIXED.encode(),
+        "gone.txt": None,
+        "bare.txt": b"still\x0cnone",
+        "sub/run.sh": b"echo hi\n",
+        "empty.txt": b"",
+    }
+    changes = [
+        FileChange(
+            path,
+            (project / path).read_bytes() if (project / path).exists() else None,
+            data,
+            0o755 if path.endswith(".sh") else 0o644,
+        )
+        for path, data in after.items()
+    ]
+    result = subprocess.run(
+        ["git", "apply", "-"], cwd=project, input=as_patch(changes).encode(), capture_output=True
+    )
+    assert result.returncode == 0, result.stderr
+    for path, data in after.items():
+        assert ((project / path).read_bytes() if (project / path).exists() else None) == data
+    assert os.access(project / "sub/run.sh", os.X_OK)
+
+
+@pytest.fixture
+def run(project, monkeypatch):
+    """Call `anka run` with a scripted model."""
+
+    def call_it(*arguments, replies, text=""):
+        gateway = ScriptedGateway(*replies)
+        monkeypatch.setattr("anka.execution.autonomous.AIGateway", lambda **_kwargs: gateway)
+        monkeypatch.setattr(
+            WorkspaceValidator, "validate", lambda _self, _changes: ValidationReport(PASSED)
+        )
+        result = CliRunner().invoke(app, ["run", *arguments, "--root", str(project)], input=text)
+        return result, gateway
+
+    return call_it
+
+
+def test_json_is_all_that_reaches_standard_output(run, project):
+    result, _gateway = run(
+        "Implement add", "--json", "--approval-mode", "Plan", replies=[FIX, "Done."]
+    )
+    document = json.loads(result.stdout)
+    assert (document["status"], document["files"]) == ("planned", ["calc.py"])
+    assert "+    return a + b" in document["diff"]
+    assert result.exit_code == 0 and (project / "calc.py").read_text() == OLD
+
+
+def test_piped_text_is_part_of_the_request(run, project, monkeypatch):
+    result, gateway = run("Why?", "--stdin", replies=["Because."], text="Traceback: boom")
+    assert "Because." in result.output
+    assert "Traceback: boom" in gateway.requests[0].messages[0].content
+    # The pipe is no answer to the question, and here is no terminal.
+    asked = []
+
+    async def nobody(prompt):
+        asked.append(prompt)
+        return ""
+
+    monkeypatch.setattr("anka.cli.main._ask_terminal", nobody)
+    result, _gateway = run("Fix it", "--stdin", replies=[FIX, "Done."], text="y")
+    assert asked and result.exit_code == 1 and (project / "calc.py").read_text() == OLD
