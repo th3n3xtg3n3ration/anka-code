@@ -150,7 +150,9 @@ async def test_plan_mode_never_changes_anything(project):
     report = await agent.run("fix it", model=MODEL, mode="plan")
     assert not report.changed and not events.asked
     assert not (project / "made.txt").exists() and not (project / "new.py").exists()
-    assert sum("plan mode" in item for item in gateway.results()) == 3
+    # Without a sandbox, even the harmless command is refused.
+    refused = 3 if isolation_available() else 4
+    assert sum("plan mode" in item for item in gateway.results()) == refused
 
 
 @needs_sandbox

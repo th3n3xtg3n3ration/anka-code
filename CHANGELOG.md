@@ -3,7 +3,7 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-24)
 
 The first release of Anka Code.
 
