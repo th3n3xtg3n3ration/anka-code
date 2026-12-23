@@ -47,7 +47,7 @@ from anka.execution.isolation import isolation_available
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.execution.worker import TaskWorker
 from anka.gateway import AIGateway, resolve_default_model
-from anka.gateway.router import FREE_MODEL, save_model
+from anka.gateway.router import FREE_MODEL, endpoint_models, save_model
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
 from anka.models.adapters.local_ollama import list_local_models
 from anka.workspace import config_root
@@ -383,7 +383,11 @@ class AnkaInteractiveShell:
         return list_local_models(self.cred_mgr.load_credentials().ollama_host)
 
     def _has_model(self) -> bool:
-        return bool(self.cred_mgr.list_configured_providers() or self._local_models())
+        return bool(
+            self.cred_mgr.list_configured_providers()
+            or self.gateway.endpoints
+            or self._local_models()
+        )
 
     def _usable_models(self) -> Iterable[str]:
         configured = set(self.cred_mgr.list_configured_providers()) - {"ollama"}
@@ -392,7 +396,7 @@ class AnkaInteractiveShell:
             for model, provider in self.gateway.SUPPORTED_MODELS.items()
             if provider in configured
         ]
-        return [*remote, *self._local_models()]
+        return [*endpoint_models(self.gateway.endpoints), *remote, *self._local_models()]
 
     # Commands: work -----------------------------------------------------
 
@@ -775,6 +779,8 @@ class AnkaInteractiveShell:
 
     def _model_hint(self, model: str) -> str:
         provider = self.gateway.resolve_provider_for_model(model)
+        if provider in self.gateway.endpoints:
+            return self.gateway.endpoints[provider].url
         if provider == "ollama":
             return t("on this computer, free")
         return t(
@@ -843,7 +849,7 @@ class AnkaInteractiveShell:
                 "Test commands": ", ".join(validation.commands) or t("detected automatically"),
                 "Test timeout": f"{validation.timeout_seconds:.0f}s",
                 "Repair attempts": str(validation.max_repairs),
-                "Providers": ", ".join(self._configured()) or t("none"),
+                "Providers": ", ".join([*self.gateway.endpoints, *self._configured()]) or t("none"),
             }
         )
 

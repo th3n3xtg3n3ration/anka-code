@@ -259,6 +259,8 @@ async def stream_chat_completion(
     return result
 
 
-def get_json(url: str, *, timeout: float) -> Dict[str, Any]:
+def get_json(
+    url: str, headers: Optional[Dict[str, str]] = None, *, timeout: float
+) -> Dict[str, Any]:
     """GET a JSON document synchronously."""
-    return _request_json(url, {}, None, timeout)
+    return _request_json(url, headers or {}, None, timeout)

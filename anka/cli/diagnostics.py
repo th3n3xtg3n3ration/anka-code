@@ -14,6 +14,8 @@ from rich.markup import escape
 from anka.cli.credentials import CredentialManager
 from anka.cli.language import t
 from anka.execution.isolation import isolation_available
+from anka.gateway.router import load_endpoints
+from anka.models.adapters.compatible import list_endpoint_models
 from anka.models.adapters.local_ollama import list_local_models
 
 Check = Tuple[bool, str, str]
@@ -53,12 +55,20 @@ def run_checks(workspace: Path, credentials: CredentialManager) -> List[Check]:
         )
     )
     providers = credentials.list_configured_providers()
+    endpoints = load_endpoints()
+    for name, endpoint in endpoints.items():
+        count = len(list_endpoint_models(endpoint))
+        checks.append(
+            (bool(count), name, f"{endpoint.url} · {count} models" if count else endpoint.url)
+        )
     local = list_local_models(credentials.load_credentials().ollama_host)
     checks.append(
         (
-            bool(providers or local),
+            bool(providers or local or endpoints),
             "Model providers",
-            ", ".join(providers + ([f"local ({len(local)} models)"] if local else []))
+            ", ".join(
+                [*endpoints, *providers] + ([f"local ({len(local)} models)"] if local else [])
+            )
             or "Not configured (run `anka login --provider openrouter`)",
         )
     )

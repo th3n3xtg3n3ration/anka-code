@@ -10,9 +10,11 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Awaitable, Dict, List, Optional, Set
 
+from anka.cli.config.manager import ConfigManager, EndpointConfig
 from anka.cli.credentials import CredentialManager
 from anka.gateway.base import GatewayRequest, GatewayResponse
 from anka.models.adapters.anthropic import AnthropicAdapter
+from anka.models.adapters.compatible import CompatibleAdapter, is_local, list_endpoint_models
 from anka.models.adapters.deepseek import DeepSeekAdapter
 from anka.models.adapters.google import GoogleAdapter
 from anka.models.adapters.http import ProviderError
@@ -31,6 +33,7 @@ FREE_MODEL = "openrouter/free"
 # patience than a provider the user pays for or a model loading from disk.
 FIRST_OUTPUT_SECONDS = {"openrouter/free": 20.0}
 DEFAULT_FIRST_OUTPUT_SECONDS = 60.0
+LOCAL_FIRST_OUTPUT_SECONDS = 300.0
 STALL_SECONDS = 45.0
 # The free router picks a different model each time; assume a modest one.
 FREE_CONTEXT_WINDOW = 100_000
@@ -74,8 +77,25 @@ def resolve_default_model(creds: Any) -> str:
         return "deepseek-v3"
     if creds.gemini_api_key:
         return "gemini-2.5-flash"
+    own = endpoint_models(load_endpoints())
+    if own:
+        return own[0]
     local_models = list_local_models(creds.ollama_host)
     return local_models[0] if local_models else "llama3.3:70b"
+
+
+def load_endpoints() -> Dict[str, EndpointConfig]:
+    """Return the servers from the user's own settings, never from a project's."""
+    return ConfigManager(workspace_path=config_root()).load_config().endpoints
+
+
+def endpoint_models(endpoints: Dict[str, EndpointConfig]) -> List[str]:
+    """Return the models of all configured servers as "server/model"."""
+    return [
+        f"{name}/{model}"
+        for name, endpoint in endpoints.items()
+        for model in list_endpoint_models(endpoint)
+    ]
 
 
 class NoOutputError(ProviderError):
@@ -120,6 +140,7 @@ class AIGateway:
 
     def __init__(self, credential_manager: Optional[CredentialManager] = None) -> None:
         self.cred_mgr = credential_manager or CredentialManager()
+        self.endpoints = load_endpoints()
         self._installed_models: Set[str] = set()
         self._slow_until: Dict[str, float] = {}
 
@@ -134,11 +155,14 @@ class AIGateway:
     def is_known_model(self, model_name: str) -> bool:
         """Accept registered models and any locally installed Ollama tag."""
         return model_name in self.SUPPORTED_MODELS or (
-            bool(model_name) and self.resolve_provider_for_model(model_name) == "ollama"
+            bool(model_name)
+            and self.resolve_provider_for_model(model_name) in {"ollama", *self.endpoints}
         )
 
     def resolve_provider_for_model(self, model_name: str) -> str:
         """Resolve provider name for a given model string."""
+        if model_name.partition("/")[0] in self.endpoints:
+            return model_name.partition("/")[0]
         if "openrouter" in model_name.lower() or "/" in model_name:
             return "openrouter"
         if ":" in model_name:  # Ollama tags look like "qwen3:4b"
@@ -179,7 +203,10 @@ class AIGateway:
                 and not creds.ollama_configured
                 and self._is_installed(model, creds.ollama_host)
             )
-            if not is_local_choice and not creds.is_provider_configured(provider_name):
+            own_endpoint = provider_name in self.endpoints
+            if not (is_local_choice or own_endpoint) and not creds.is_provider_configured(
+                provider_name
+            ):
                 if provider_name == "ollama" and model == request.model_name:
                     unavailable_local = model
                 failures.append(f"{model}: {provider_name} credentials are not configured")
@@ -237,7 +264,7 @@ class AIGateway:
             local = list_local_models(creds.ollama_host)
             self._installed_models.update(local)
             return local[:1]
-        if self.resolve_provider_for_model(model) == "ollama":
+        if self.resolve_provider_for_model(model) in {"ollama", *self.endpoints}:
             return []
         return [name for name in self.FALLBACK_CHAIN if name != model]
 
@@ -264,6 +291,9 @@ class AIGateway:
 
     def _make_adapter(self, model: str, creds: Any) -> ModelAdapter:
         provider_name = self.resolve_provider_for_model(model)
+        if provider_name in self.endpoints:
+            endpoint = self.endpoints[provider_name]
+            return CompatibleAdapter(model.partition("/")[2], provider_name, endpoint)
         if provider_name == "ollama":
             return OllamaAdapter(model_name=model, host=creds.ollama_host)
         if provider_name == "openai":
@@ -278,13 +308,16 @@ class AIGateway:
 
     async def _invoke_model_adapter(self, request: GatewayRequest, creds: Any) -> GatewayResponse:
         adapter = self._make_adapter(request.model_name, creds)
+        timeout = request.timeout_seconds
+        if isinstance(adapter, CompatibleAdapter) and is_local(adapter.endpoint):
+            timeout = max(timeout, LOCAL_FIRST_OUTPUT_SECONDS)
         reply = adapter.complete(
             request.messages or [AnkaMessage(role=MessageRole.USER, content=request.prompt)],
             system_prompt=request.system_prompt,
             max_tokens=request.max_tokens,
             temperature=request.temperature,
             tools=request.tools or None,
-            timeout_seconds=request.timeout_seconds,
+            timeout_seconds=timeout,
         )
         if request.on_stream is None:
             res = await reply
@@ -314,6 +347,8 @@ class AIGateway:
         first_limit = FIRST_OUTPUT_SECONDS.get(request.model_name, DEFAULT_FIRST_OUTPUT_SECONDS)
         if isinstance(adapter, OllamaAdapter):
             first_limit = max(first_limit, request.timeout_seconds)
+        if isinstance(adapter, CompatibleAdapter) and is_local(adapter.endpoint):
+            first_limit = LOCAL_FIRST_OUTPUT_SECONDS  # The model may have to be loaded.
         activity = {"at": time.monotonic(), "started": False}
 
         def on_stream(kind: str, fragment: str) -> None:

@@ -17,8 +17,15 @@ logger = logging.getLogger("anka.models.adapters.openai")
 class OpenAIAdapter(ModelAdapter):
     """Adapter for OpenAI API (GPT-4o, GPT-4o-mini, o3)."""
 
+    label = "OpenAI"
+    api_url = "https://api.openai.com/v1/chat/completions"
+    needs_key = True
+
     def __init__(self, model_name: str = "gpt-4o", api_key: Optional[str] = None) -> None:
         super().__init__(model_name, api_key or os.environ.get("OPENAI_API_KEY"))
+
+    def headers(self) -> Dict[str, str]:
+        return {"Authorization": f"Bearer {self.api_key}"}
 
     def capabilities(self) -> ModelCapabilities:
         if "mini" in self.model_name:
@@ -58,7 +65,7 @@ class OpenAIAdapter(ModelAdapter):
         tools: Optional[List[Dict[str, Any]]] = None,
         timeout_seconds: float = 60.0,
     ) -> ModelResponse:
-        if not self.api_key:
+        if self.needs_key and not self.api_key:
             raise RuntimeError("OpenAI API key is not configured")
 
         payload_messages = chat_messages(messages, system_prompt)
@@ -75,27 +82,27 @@ class OpenAIAdapter(ModelAdapter):
 
         if self.on_stream is not None:
             result = await stream_chat_completion(
-                "https://api.openai.com/v1/chat/completions",
-                {"Authorization": f"Bearer {self.api_key}"},
+                self.api_url,
+                self.headers(),
                 payload,
                 self.on_stream,
                 timeout=timeout_seconds,
             )
         else:
             result = await post_json(
-                "https://api.openai.com/v1/chat/completions",
-                {"Authorization": f"Bearer {self.api_key}"},
+                self.api_url,
+                self.headers(),
                 payload,
                 timeout=timeout_seconds,
             )
         choices = result.get("choices", [])
         if not choices or not isinstance(choices[0], dict):
-            raise RuntimeError("OpenAI returned no completion choices")
+            raise RuntimeError(f"{self.label} returned no completion choices")
         message = choices[0].get("message", {})
         calls = read_tool_calls(message)
         content = message.get("content") or ""
         if not isinstance(content, str) or not (content or calls):
-            raise RuntimeError("OpenAI returned no text content")
+            raise RuntimeError(f"{self.label} returned no text content")
         usage = result.get("usage", {})
         input_tokens = int(usage.get("prompt_tokens", 0))
         output_tokens = int(usage.get("completion_tokens", 0))

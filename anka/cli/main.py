@@ -24,6 +24,7 @@ from rich.table import Table
 
 from anka import __version__
 from anka.cli.config import ConfigManager
+from anka.cli.config.manager import ConfigError
 from anka.cli.context import WorkspaceDetector
 from anka.cli.credentials import SUPPORTED_PROVIDERS, CredentialManager
 from anka.cli.diagnostics import render_checks, run_checks
@@ -372,7 +373,10 @@ if HAS_TYPER:
 
 def main() -> None:
     if HAS_TYPER and app is not None:
-        app()
+        try:
+            app()
+        except ConfigError as exc:
+            sys.exit(f"anka: {exc}")
     else:
         run_interactive_shell()
 

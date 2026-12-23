@@ -8,7 +8,12 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+import yaml
+from pydantic import BaseModel, Field, ValidationError
+
+
+class ConfigError(RuntimeError):
+    """A settings file that cannot be used."""
 
 
 class BudgetConfig(BaseModel):
@@ -25,11 +30,30 @@ class ValidationConfig(BaseModel):
     max_repairs: int = Field(default=2, ge=0, le=10)
 
 
+class EndpointConfig(BaseModel):
+    """A server that speaks the OpenAI chat protocol."""
+
+    url: str = Field(pattern=r"^https?://")
+    # The variable that holds the key, so that no key ends up in this file.
+    api_key_env: str = ""
+    # Empty: ask the server.
+    models: List[str] = Field(default_factory=list)
+    context_window: int = Field(default=32_000, ge=2_000)
+    input_usd_per_million: float = Field(default=0.0, ge=0)
+    output_usd_per_million: float = Field(default=0.0, ge=0)
+
+
 class AnkaCLIConfig(BaseModel):
     """Root configuration schema for anka.yaml."""
 
     budget: BudgetConfig = Field(default_factory=BudgetConfig)
     validation: ValidationConfig = Field(default_factory=ValidationConfig)
+    # Only from the global file; see PERSONAL_SETTINGS.
+    endpoints: Dict[str, EndpointConfig] = Field(default_factory=dict)
+
+
+# A repository must not choose where code is sent or which programs start.
+PERSONAL_SETTINGS = ("endpoints",)
 
 
 class ConfigManager:
@@ -56,16 +80,30 @@ class ConfigManager:
 
         # 2. Workspace config override
         if self.workspace_config_path.exists():
-            config_dict.update(self._parse_yaml(self.workspace_config_path))
+            for section, value in self._parse_yaml(self.workspace_config_path).items():
+                if section in PERSONAL_SETTINGS:
+                    continue
+                known = config_dict.get(section)
+                if isinstance(known, dict) and isinstance(value, dict):
+                    value = {**known, **value}
+                config_dict[section] = value
 
-        self._config = AnkaCLIConfig.model_validate(config_dict or {})
+        try:
+            self._config = AnkaCLIConfig.model_validate(config_dict)
+        except ValidationError as exc:
+            problems = "; ".join(
+                f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
+                for error in exc.errors()
+            )
+            raise ConfigError(f"The settings are not valid. {problems}") from exc
         return self._config
 
     def _parse_yaml(self, path: Path) -> Dict[str, Any]:
         try:
-            import yaml
-
             with open(path, "r", encoding="utf-8") as f:
-                return yaml.safe_load(f) or {}
-        except Exception:
-            return {}
+                parsed = yaml.safe_load(f) or {}
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+            raise ConfigError(f"{path} cannot be read: {' '.join(str(exc).split())}") from exc
+        if not isinstance(parsed, dict):
+            raise ConfigError(f"{path} must contain settings such as budget:")
+        return parsed
