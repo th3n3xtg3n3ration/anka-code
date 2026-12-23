@@ -30,7 +30,10 @@ The following controls are enforced:
 - commands and generated code run in a sandbox that denies network access, writes outside
   a temporary copy, and common credential locations, and inherits no provider keys;
 - a command that needs more than the sandbox is shown to you first, in the console;
-- without a working sandbox, changes are not tested and every command is asked about;
+- without a working sandbox, changes are not tested and every command is asked about, or
+  refused when nobody is there;
+- `anka run` and unattended tasks work on a copy that lacks the files Git ignores, and
+  cannot get anything approved that leaves the sandbox;
 - unattended tasks are applied only after the project's tests pass;
 - file batches use atomic replacement and rollback;
 - the console and `anka run` ask before changing files, unless you switch that off;

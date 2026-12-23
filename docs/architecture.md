@@ -8,42 +8,19 @@ call reaches does not belong in the repository.
 | Package | Responsibility |
 | --- | --- |
 | `anka.cli` | Typer commands, the console, its two languages, and settings |
-| `anka.agent` | The console's agent: loop, tools, prompts, and permissions |
-| `anka.context` | Bounded, deterministic repository inspection |
+| `anka.agent` | The agent: loop, tools, prompts, and permissions |
 | `anka.conversation` | Stored conversations and the read-only project tools |
 | `anka.gateway` | Provider selection, retries, and fallback |
 | `anka.models.adapters` | Provider-specific HTTP request and response mapping |
-| `anka.generation` | Request analysis, file planning, generation, and syntax validation |
-| `anka.execution` | Sandbox, validation, repair, approval, restore points, and the unattended worker |
+| `anka.execution` | Sandbox, project copies, tests, restore points, one-off tasks, and the unattended worker |
 | `anka.cli.ui` | Input box, menus, live progress, and diffs; no decisions about work |
 | `anka.kernel.store` | Durable SQLite task queue shared by the CLI, worker, and API |
-| `anka.workspace` | Path rules and atomic writes used by every writer |
+| `anka.workspace`, `anka.workspace_index` | Path rules and atomic writes used by every writer; the list of project files |
 | `anka.tools` | The Git tool, which only accepts options known to be read-only |
 | `anka.api` | Optional FastAPI task submission and status endpoints |
 | `anka.observability` | Metrics exposed by the API |
 
-## Repository task flow
-
-1. `WorkspaceContextBuilder` prefers `git ls-files` and falls back to a bounded
-   directory walk.
-2. `IntentAnalyzer` plans the change and its files in one request.
-3. `FileTreeGenerator` asks for the files separately only when that plan has none.
-4. `SingleFileCodeGenerator` generates each file with bounded repository and
-   previously generated context.
-5. `CodeReviewer` validates supported source formats. A failed validation gets
-   one correction attempt.
-6. `WorkspaceValidator` applies the change to a copy of the workspace and runs
-   the tests there through `run_isolated`. Failures are sent back to the model at
-   most `max_repairs` times; existing test files are never part of a repair.
-7. Safe mode waits for approval. Unattended runs stop here unless tests passed,
-   including the original versions of any rewritten tests.
-8. Files changed since they were read are rejected. `CheckpointStore` saves the
-   originals, then the batch is written atomically and rolled back on failure.
-
-Task-mentioned `@path` files are moved to the front of the bounded context
-without allowing arbitrary path reads.
-
-## Agent flow (interactive console)
+## Agent flow
 
 `anka/agent` holds the loop and knows nothing about terminals. It reports to an
 `AgentEvents` object, which the console implements as `AgentView`.
@@ -74,8 +51,24 @@ prints everything else above it through `ScreenWriter`. Colors are read from
 `LOOK` (`palette.py`) at drawing time, so a palette can change while running.
 `mascot.py` holds the pictures; `AgentView.current_mood` picks one.
 
-`anka run`, the API, and the unattended queue still use the repository task flow
-above, which writes nothing until a complete change has been tested.
+## Task flow
+
+`anka run`, `anka work`, `/work`, and the API have nobody to answer questions
+while they work. `AutonomousExecutor` therefore gives the agent a copy:
+
+1. `WorkspaceCopy` copies the files Git does not ignore, links installed
+   dependencies (read-only in the sandbox), and starts a new Git repository, so
+   that ignore rules and diffs work without touching the real one.
+2. The agent works there in the mode `unattended`: edits need no approval, and
+   whatever would need one is refused. `TaskView` prints the steps.
+3. `WorkspaceCopy.changes` compares the copy with what was copied. It does not
+   rely on what the agent reports.
+4. `WorkspaceValidator` tests the change against the real project. Failures go
+   back to the same conversation at most `max_repairs` times.
+5. If tests or their settings changed, the original ones have to pass as well.
+6. Safe mode asks. Unattended runs stop here unless the tests passed.
+7. Files changed in the meantime are rejected. The rest is written through a
+   `RollingCheckpoint`, and all of it is rolled back if one file fails.
 
 ## Trust boundaries
 
@@ -84,7 +77,7 @@ flowchart LR
     U["Developer"] --> C["CLI"]
     C --> R["Workspace reader"]
     R --> M["Model provider"]
-    M --> V["Validation"]
+    M --> V["Tests on a copy"]
     V --> A{"Approval"}
     A -->|Approved| W["Atomic writer"]
     A -->|Rejected| N["No changes"]
@@ -113,11 +106,11 @@ must never be committed to a repository.
 
 ## Performance constraints
 
-- Repository discovery is capped at 2,000 paths, of which 100 are listed to the model.
-- Source snippets are capped per file and across the full prompt.
-- `anka run` plans at most five files.
-- Repository generation uses bounded retries and exponential backoff.
-- One console request takes at most 80 steps; the conversation is summarized at 70%
+- Repository discovery is capped at 2,000 paths, of which 60 are listed to the model.
+- Files are read in parts, and tool results are capped at 16,000 characters.
+- A project copy is capped at 500 MB, the changes of one task at 50 MB.
+- Model requests use bounded retries and exponential backoff.
+- One request takes at most 80 steps; the conversation is summarized at 70%
   of the model's context.
 - Credential file contents are loaded once per credential resolution pass.
 

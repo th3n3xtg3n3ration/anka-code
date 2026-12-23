@@ -1,0 +1,83 @@
+"""How a task looks that runs without a prompt: `anka run`, `anka work`, `/work`."""
+
+from __future__ import annotations
+
+import time
+from types import SimpleNamespace
+from typing import Any, List, Optional
+
+from rich.console import Console, Group, RenderableType
+from rich.text import Text
+
+from anka.agent.events import Approval, Decision
+from anka.cli.language import t
+from anka.cli.ui.agent_view import AgentView
+from anka.cli.ui.live import LiveRegion
+from anka.cli.ui.palette import LOOK
+from anka.cli.ui.style import printable
+from anka.execution.validation import ValidationStatus
+
+FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+
+class TaskView(AgentView):
+    """Print the same steps as the console, but never wait for an answer."""
+
+    STOP_HINT = "Ctrl+C stops"
+    SWITCH_HINT = ""
+    DETAILS_HINT = ""
+
+    def __init__(self, console: Console) -> None:
+        # There is no prompt; this holds the little that the steps look at.
+        screen: Any = SimpleNamespace(state=SimpleNamespace(mode="auto"), waiting=[])
+        super().__init__(console, screen)
+        self._live: Optional[LiveRegion] = None
+
+    def start_live(self) -> None:
+        """Draw the running step here; the console draws it in its own frame."""
+        if self.console.is_terminal and self._live is None:
+            self._live = LiveRegion(self.console, self._frame)
+            self._live.start()
+
+    def end(self) -> None:
+        live, self._live = self._live, None
+        if live is not None:
+            live.stop()
+        super().end()
+
+    def _frame(self) -> RenderableType:
+        status = self.status()
+        mark = FRAMES[int(time.monotonic() * 10) % len(FRAMES)]
+        line = Text.assemble(
+            (f"{mark} ", LOOK.accent),
+            (status.title, "bold"),
+            (f"  {status.detail}", LOOK.muted),
+            no_wrap=True,
+            overflow="ellipsis",
+        )
+        if status.step:
+            line.append(f" · {status.done}/{status.steps} {status.step}", style=LOOK.muted)
+        above = self.render()
+        return Group(above, line) if above is not None else Group(Text(""), line)
+
+    async def approve(self, request: Approval) -> Decision:
+        return Decision(allowed=False)
+
+    async def ask(self, question: str, options: Any) -> Optional[str]:
+        return None
+
+    def take_messages(self) -> List[str]:
+        return []
+
+    def tests(self, report: Any, attempt: int) -> None:
+        if report.status is ValidationStatus.NOT_RUN:
+            # Unlike in a conversation, this decides what happens to the change.
+            self._block(self._headline("Not tested", note=t(report.reason), color=LOOK.muted))
+            return
+        super().tests(report, attempt)
+
+    def failed(self, reason: str) -> None:
+        self._block(
+            Text.assemble((f"✗ {t('Task failed')}: ", LOOK.bad), printable(t(reason))),
+            Text(f"  {t('No files were changed.')}", style=LOOK.muted),
+        )

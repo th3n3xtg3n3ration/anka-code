@@ -150,7 +150,7 @@ if HAS_TYPER:
         approval_mode: str = typer.Option("Safe", "--approval-mode", help="Safe or Autonomous"),
         model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID for this task"),
     ) -> None:
-        """Run one task: plan, generate, test, and ask before applying."""
+        """Run one task on a copy, test it, and ask before applying."""
         console = make_console()
 
         if budget <= 0:

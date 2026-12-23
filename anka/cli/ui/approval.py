@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from typing import Any, Awaitable, Callable, List, Optional, Sequence
+from typing import Awaitable, Callable, List, Optional, Sequence
 
 from rich.console import Console
 
-from anka.cli.ui.explain import ExplainRenderer
+from anka.cli.ui.plan import PlanRenderer
 from anka.cli.ui.select import Menu, Option
+from anka.execution.changes import FileChange
 
 APPLY = Option("apply", "Yes, apply", key="y")
 REVIEW = Option("review", "Show the full diff first", key="d")
@@ -30,21 +31,21 @@ class ApprovalManager:
         self.console = console or Console()
         self.input_reader = input_reader
         self.chooser = chooser
-        self.explain_renderer = ExplainRenderer(self.console)
+        self.plan = PlanRenderer(self.console)
 
     async def prompt_approval(
         self,
-        patches: List[Any],
+        changes: List[FileChange],
         approval_mode: str = "Safe",
     ) -> bool:
         """Return True only for an explicit yes."""
         if approval_mode.lower() in ("autonomous", "unrestricted"):
             return True
-        count = len(patches)
+        count = len(changes)
         title = "Apply this change?" if count == 1 else f"Apply these {count} changes?"
         answer = await self._ask(title, [APPLY, REVIEW, CANCEL])
         if answer == REVIEW.value:
-            self.explain_renderer.render_explanation(patches)
+            self.plan.render_plan(changes, preview=True)
             answer = await self._ask(title, [APPLY, CANCEL])
         return answer == APPLY.value
 

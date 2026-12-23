@@ -84,7 +84,7 @@ Ayrıntılı belgeler İngilizcedir.
 - [Mimari](docs/architecture.md) ve [bilinen sınırlar](docs/limits.md)
 - [Güvenlik](SECURITY.md) · [Katkı](CONTRIBUTING.md) · [Değişiklikler](CHANGELOG.md)
 
-Anka Code daha genç: 0.1 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
+Anka Code daha genç: 0.2 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
 değişiklikleri yayına almadan önce oku.
 
 ## Lisans

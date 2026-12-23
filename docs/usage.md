@@ -94,9 +94,13 @@ A Markdown file in `.anka/commands/` or `~/.anka/commands/` becomes a command:
 anka run "Fix the scheduler and update its tests" --budget 2
 ```
 
-`anka run` plans the change, writes it to a copy, tests it there, and applies it
-as a whole. `--approval-mode Safe` (the default) shows the diff and the test
-result and asks; `Autonomous` applies without asking unless tests fail.
+`anka run` works like the console, but on a copy of the project. When it is done,
+the tests run once more and the change is applied as a whole. `--approval-mode
+Safe` (the default) shows the change and the test result and asks first;
+`Autonomous` applies without asking unless tests fail.
+
+The copy has no Git history and no files that Git ignores. Commands stay in the
+sandbox, so nothing can be downloaded or installed.
 
 | Command | Purpose |
 | --- | --- |
@@ -122,7 +126,8 @@ is applied only if:
 
 - the project's tests ran and passed (`--allow-untested` lifts this for projects
   without tests);
-- the original versions of any rewritten tests pass too;
+- the original tests pass too if tests or their settings (such as `conftest.py`
+  or `pyproject.toml`) were changed;
 - no affected file was edited in the meantime;
 - the task and total budgets were respected.
 

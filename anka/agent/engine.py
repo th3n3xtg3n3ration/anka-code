@@ -15,6 +15,7 @@ from anka.agent.permissions import Permissions
 from anka.agent.prompts import COMPACT_PROMPT, MODE_NOTES, build_system_prompt, text_protocol
 from anka.agent.tools import READ_ONLY_MODES, Toolbox, TurnContext
 from anka.conversation.session import ConversationTurn, SessionManager
+from anka.execution.changes import FileChange
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
 from anka.gateway import GatewayRequest, GatewayResponse, TaskUsage
@@ -60,6 +61,7 @@ class Agent:
         permissions: Optional[Permissions] = None,
         max_repairs: int = 2,
         max_budget_usd: Optional[float] = None,
+        checkpoints: Optional[CheckpointStore] = None,
     ) -> None:
         self.gateway = gateway
         self.root_path = root_path.resolve()
@@ -69,7 +71,7 @@ class Agent:
         self.max_repairs = max_repairs
         self.max_budget_usd = max_budget_usd
         self.toolbox = Toolbox(self.root_path, self.events, permissions)
-        self.checkpoints = CheckpointStore(self.root_path)
+        self.checkpoints = checkpoints or CheckpointStore(self.root_path)
         self.messages: List[AnkaMessage] = []
         self.system_prompt = ""
         self.context_tokens = 0
@@ -188,8 +190,7 @@ class Agent:
             repairs += 1
             self._add(
                 MessageRole.USER,
-                "[Automatic check: the project's tests fail after your change. Fix the cause in "
-                f"the code, do not weaken the tests.]\n{failure}",
+                repair_request(failure),
             )
         report.status = "stopped"
         self.events.notice("Paused: this took very many steps. Say continue to go on")
@@ -205,7 +206,9 @@ class Agent:
         result = await self.validator.validate_async([])
         if result.status is ValidationStatus.FAILED and repairs == 0:
             self.events.working("Checking whether the tests passed before")
-            originals = [_Original(path, checkpoint.before[path]) for path in checkpoint.changed]
+            originals = [
+                FileChange(path, None, checkpoint.before[path]) for path in checkpoint.changed
+            ]
             baseline = await self.validator.validate_async(originals)
             if baseline.status is ValidationStatus.FAILED:
                 result = ValidationReport(
@@ -364,12 +367,12 @@ class Agent:
         self.sessions.save_session(session)
 
 
-@dataclass
-class _Original:
-    """A file as it was before the turn, for the baseline test run."""
-
-    file_path: str
-    content: Optional[bytes]
+def repair_request(failure: str) -> str:
+    """Ask the model to repair what the tests found."""
+    return (
+        "[Automatic check: the project's tests fail after your change. Fix the cause in "
+        f"the code, do not weaken the tests.]\n{failure}"
+    )
 
 
 def _estimate(messages: Sequence[AnkaMessage]) -> int:

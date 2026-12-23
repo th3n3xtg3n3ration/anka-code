@@ -70,6 +70,11 @@ def _counted_note(note: str) -> str:
 class AgentView(AgentEvents):
     """Print finished steps above the prompt and draw the current one live."""
 
+    # What the user can do meanwhile; empty where it does not apply.
+    STOP_HINT = "esc stops"
+    SWITCH_HINT = "/model switches"
+    DETAILS_HINT = "Ctrl+O shows all"
+
     def __init__(
         self,
         console: Console,
@@ -174,6 +179,9 @@ class AgentView(AgentEvents):
         return lines
 
     def _change(self, change: FileChange, color: str = "", limit: int = DIFF_LINES) -> None:
+        if change.is_binary:
+            self._block(self._headline(change.verb, change.path, t("binary file"), color))
+            return
         added, removed = diff_stats(change)
         head = self._headline(change.verb, change.path, color=color)
         head.append(f"  +{added}", style=LOOK.good)
@@ -347,12 +355,9 @@ class AgentView(AgentEvents):
         shown = lines[-OUTPUT_LINES:]
         hidden = len(lines) - len(shown)
         if hidden:
-            self.console.print(
-                Text(
-                    "  │ " + t("… {count} more above · Ctrl+O shows all", count=hidden),
-                    style=LOOK.faint,
-                )
-            )
+            hint = f" · {t(self.DETAILS_HINT)}" if self.DETAILS_HINT else ""
+            above = t("… {count} more above", count=hidden)
+            self.console.print(Text(f"  │ {above}{hint}", style=LOOK.faint))
         for line in shown:
             self._line(("  │ ", LOOK.faint), (line, LOOK.muted))
         state = (
@@ -496,13 +501,13 @@ class AgentView(AgentEvents):
     def status(self) -> Status:
         """Name the step in progress."""
         now = time.monotonic()
-        details = [duration(now - self.step_started), t("esc stops")]
+        details = [duration(now - self.step_started), t(self.STOP_HINT)]
         quiet = now - self.last_output
         if quiet > QUIET_SECONDS and self.label in {"Thinking", "Writing"}:
             details = [
                 t("quiet for {seconds}s", seconds=f"{quiet:.0f}"),
-                t("esc stops"),
-                t("/model switches"),
+                t(self.STOP_HINT),
+                *([t(self.SWITCH_HINT)] if self.SWITCH_HINT else []),
             ]
         elif self.tool in EDITING and self.tool_input:
             count = self.tool_input.count("\\n") + 1

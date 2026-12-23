@@ -29,28 +29,6 @@ class CheckpointStore:
         workspace_key = sha256(str(self.root_path).encode("utf-8"))[:16]
         self.directory = (directory or config_root() / "checkpoints") / workspace_key
 
-    def save(self, description: str, files: Dict[str, bytes]) -> str:
-        """Record current contents for the given path -> new content mapping."""
-        checkpoint_id = f"{time.time_ns():020d}-{uuid.uuid4().hex[:6]}"
-        target = self.directory / checkpoint_id
-        target.mkdir(parents=True, mode=0o700)
-        entries: List[Dict[str, Any]] = []
-        for index, (relative, new_content) in enumerate(files.items()):
-            path = resolve_workspace_path(self.root_path, relative)
-            entry: Dict[str, Any] = {"path": relative, "after": sha256(new_content), "blob": None}
-            if path.is_file():
-                entry["blob"] = f"{index}.blob"
-                entry["mode"] = path.stat().st_mode & 0o777
-                blob = target / entry["blob"]
-                blob.write_bytes(path.read_bytes())
-                blob.chmod(0o600)
-            entries.append(entry)
-        manifest = {"description": description, "files": entries}
-        # Written last: a checkpoint without a manifest is ignored.
-        atomic_write(target / "manifest.json", json.dumps(manifest).encode("utf-8"))
-        self.prune()
-        return checkpoint_id
-
     def begin(self, description: str) -> RollingCheckpoint:
         """Start a checkpoint that grows while an agent works."""
         return RollingCheckpoint(self, description)
@@ -59,9 +37,6 @@ class CheckpointStore:
         """Forget the oldest checkpoints."""
         for stale in self._list()[:-MAX_CHECKPOINTS_PER_WORKSPACE]:
             shutil.rmtree(stale, ignore_errors=True)
-
-    def discard(self, checkpoint_id: str) -> None:
-        shutil.rmtree(self._path(checkpoint_id), ignore_errors=True)
 
     def undo(self, checkpoint_id: Optional[str] = None) -> Dict[str, Any]:
         """Revert one checkpoint (the latest by default) unless files changed since."""
@@ -120,6 +95,7 @@ class RollingCheckpoint:
         self.before: Dict[str, Optional[bytes]] = {}
         self.after: Dict[str, Optional[bytes]] = {}
         self._entries: Dict[str, Dict[str, Any]] = {}
+        self._created_folders: List[Path] = []
 
     @property
     def changed(self) -> List[str]:
@@ -144,19 +120,40 @@ class RollingCheckpoint:
         self._entries[relative]["after"] = None if after is None else sha256(after)
         self._save()
 
-    def write(self, relative: str, content: Optional[bytes]) -> None:
+    def write(self, relative: str, content: Optional[bytes], new_mode: int = 0o644) -> None:
         """Change one file (None deletes it) after recording what it held."""
         path = resolve_workspace_path(self.store.root_path, relative)
         exists = path.is_file()
         before = path.read_bytes() if exists else None
-        mode = path.stat().st_mode & 0o777 if exists else 0o644
+        mode = path.stat().st_mode & 0o777 if exists else new_mode
         self.record(relative, before, content, mode)
         if content is None:
             path.unlink(missing_ok=True)
             return
+        folder = path.parent
+        while not folder.exists():
+            self._created_folders.append(folder)
+            folder = folder.parent
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write(path, content)
         path.chmod(mode)
+
+    def roll_back(self) -> None:
+        """Put everything back at once, after a change could not be completed."""
+        for relative, before in self.before.items():
+            path = resolve_workspace_path(self.store.root_path, relative)
+            if before is not None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                atomic_write(path, before)
+                path.chmod(self._entries[relative]["mode"])
+            elif path.is_file():
+                path.unlink()
+        for folder in sorted(self._created_folders, key=lambda item: len(item.parts), reverse=True):
+            try:
+                folder.rmdir()
+            except OSError:
+                pass  # Someone else put something there.
+        shutil.rmtree(self.directory, ignore_errors=True)
 
     def _save(self) -> None:
         changed = self.changed

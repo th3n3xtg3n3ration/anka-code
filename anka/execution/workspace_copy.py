@@ -1,0 +1,187 @@
+"""A private copy of a project, and what became different in it."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional
+
+from anka.execution.changes import FileChange
+from anka.execution.checkpoint import sha256
+from anka.workspace import resolve_workspace_path
+
+MAX_COPY_BYTES = 500 * 1024 * 1024
+MAX_CHANGED_BYTES = 50 * 1024 * 1024
+# Dependency directories are linked, not copied; the sandbox keeps them read-only.
+LINKED_DIRECTORIES = ("node_modules", ".venv", "venv")
+IGNORED_DIRECTORIES = {
+    ".git",
+    ".anka",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    "__pycache__",
+    *LINKED_DIRECTORIES,
+}
+
+
+def workspace_files(root: Path, with_env: bool = False) -> List[Path]:
+    """List files, leaving out whatever Git ignores (such as .env)."""
+    try:
+        listing = subprocess.run(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+            cwd=root,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        if listing.returncode == 0:
+            return [Path(os.fsdecode(raw)) for raw in listing.stdout.split(b"\0") if raw]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    files: List[Path] = []
+    for folder, directories, names in os.walk(root):
+        directories[:] = [name for name in directories if name not in IGNORED_DIRECTORIES]
+        files.extend(
+            (Path(folder) / name).relative_to(root)
+            for name in names
+            if with_env or not name.startswith(".env")
+        )
+    return files
+
+
+def copy_workspace(source_root: Path, destination: Path) -> Dict[str, str]:
+    """Copy a project's files; return the hash of each one."""
+    hashes: Dict[str, str] = {}
+    copied = 0
+    for relative in workspace_files(source_root):
+        source = source_root / relative
+        # A link could point at private files outside the workspace.
+        if source.is_symlink() or not source.is_file():
+            continue
+        copied += source.stat().st_size
+        if copied > MAX_COPY_BYTES:
+            raise RuntimeError("workspace is larger than 500 MB")
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # The hash must describe exactly what was copied, even if someone is typing.
+        data = source.read_bytes()
+        target.write_bytes(data)
+        shutil.copystat(source, target)
+        hashes[relative.as_posix()] = sha256(data)
+    return hashes
+
+
+def link_dependencies(source_root: Path, destination: Path) -> None:
+    """Make installed packages available without copying them."""
+    for name in LINKED_DIRECTORIES:
+        source = source_root / name
+        if source.is_dir() and not (destination / name).exists():
+            (destination / name).symlink_to(source.resolve())
+
+
+class WorkspaceCopy:
+    """Let a task work on files without touching the project."""
+
+    def __init__(self, source_root: Path, directory: Path) -> None:
+        self.source_root = source_root.resolve()
+        # The same folder name, since models mention it.
+        self.root = directory.resolve() / (self.source_root.name or "project")
+        self.root.mkdir(parents=True)
+        self.base = copy_workspace(self.source_root, self.root)
+        if _is_git_project(self.source_root):
+            self._start_history()
+        link_dependencies(self.source_root, self.root)
+
+    def _start_history(self) -> None:
+        """Give the copy its own repository, so ignore rules and diffs work in it."""
+        # Variables such as GIT_DIR would redirect these commands to the project itself.
+        env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+        git = ["git", "-c", "user.name=Anka", "-c", "user.email=anka@localhost"]
+        git += ["-c", "core.hooksPath=/dev/null", "-c", "core.looseCompression=0"]
+        try:
+            for arguments in (
+                ["init", "-q", "--template="],
+                ["add", "--force", "--all"],
+                ["commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "The project so far"],
+            ):
+                subprocess.run(
+                    [*git, *arguments],
+                    cwd=self.root,
+                    env=env,
+                    capture_output=True,
+                    timeout=120,
+                    check=True,
+                )
+            exclude = self.root / ".git" / "info" / "exclude"
+            exclude.parent.mkdir(exist_ok=True)
+            exclude.write_text("".join(f"/{name}\n" for name in LINKED_DIRECTORIES))
+        except (OSError, subprocess.SubprocessError):
+            shutil.rmtree(self.root / ".git", ignore_errors=True)
+
+    def changes(self, written: Iterable[str] = ()) -> List[FileChange]:
+        """Compare the copy with what was copied.
+
+        ``written`` names files the task wrote on purpose: they count even
+        when Git ignores them, unlike the leftovers of a build.
+        """
+        found = {path.as_posix() for path in workspace_files(self.root, with_env=True)}
+        result: List[FileChange] = []
+        size = 0
+        for relative in sorted({*self.base, *found, *written}):
+            path = self.root / relative
+            if path.is_symlink() or (path.exists() and not path.is_file()):
+                if relative in self.base:
+                    raise RuntimeError(f"{relative} was replaced by something else than a file")
+                continue
+            after = path.read_bytes() if path.is_file() else None
+            known = self.base.get(relative)
+            if (sha256(after) if after is not None else None) == known:
+                continue
+            size += len(after or b"")
+            if size > MAX_CHANGED_BYTES:
+                raise RuntimeError("The task changed more than 50 MB of files")
+            executable = after is not None and path.stat().st_mode & 0o100
+            result.append(
+                FileChange(
+                    relative, self._original(relative), after, 0o755 if executable else 0o644
+                )
+            )
+        return result
+
+    def _original(self, relative: str) -> Optional[bytes]:
+        """Read the project's own version, which must still be the one copied."""
+        target = resolve_workspace_path(self.source_root, relative)
+        current = target.read_bytes() if target.is_file() else None
+        known = self.base.get(relative)
+        if (sha256(current) if current is not None else None) == known:
+            return current
+        if known is None and _was_hidden(self.source_root, relative):
+            raise RuntimeError(f"{relative} already exists, but the task was not allowed to see it")
+        raise RuntimeError(f"{relative} changed while the task was running")
+
+
+def _git_succeeds(root: Path, *arguments: str) -> bool:
+    try:
+        result = subprocess.run(
+            ["git", *arguments], cwd=root, capture_output=True, timeout=10, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+def _is_git_project(root: Path) -> bool:
+    return _git_succeeds(root, "rev-parse", "--is-inside-work-tree")
+
+
+def _was_hidden(root: Path, relative: str) -> bool:
+    path = root / relative
+    return (
+        path.is_symlink()
+        or path.name.startswith(".env")
+        or _git_succeeds(root, "check-ignore", "-q", "--", relative)
+    )

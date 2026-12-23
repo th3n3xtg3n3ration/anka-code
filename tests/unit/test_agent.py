@@ -14,53 +14,10 @@ from anka.conversation.session import SessionManager
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import isolation_available
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
-from anka.gateway import GatewayResponse
 from anka.protocols.messages import MessageRole
+from tests.scripted import MODEL, ScriptedGateway, call
 
-MODEL = "scripted"
 needs_sandbox = pytest.mark.skipif(not isolation_available(), reason="no sandbox")
-
-
-def call(name, **arguments):
-    return name, arguments
-
-
-class ScriptedGateway:
-    """Each reply is text, one call, a list of calls, an exception, or a function."""
-
-    def __init__(self, *replies, window=100_000):
-        self.replies = list(replies)
-        self.requests = []
-        self.window = window
-
-    def context_window(self, _model):
-        return self.window
-
-    async def execute_request(self, request):
-        self.requests.append(request)
-        reply = self.replies.pop(0)
-        if callable(reply):
-            reply = reply(request)
-        if isinstance(reply, Exception):
-            raise reply
-        text, calls = (reply, []) if isinstance(reply, str) else ("", reply)
-        if isinstance(calls, tuple):
-            calls = [calls]
-        return GatewayResponse(
-            text=text,
-            model_name=MODEL,
-            prompt_tokens=10,
-            completion_tokens=5,
-            tool_calls=[
-                {"id": f"c{len(self.requests)}-{i}", "name": name, "arguments": arguments}
-                for i, (name, arguments) in enumerate(calls)
-            ],
-        )
-
-    def results(self):
-        """Tool results the model saw with its last request."""
-        messages = self.requests[-1].messages
-        return [item.content for item in messages if item.role is MessageRole.TOOL]
 
 
 @dataclass

@@ -45,7 +45,7 @@ from anka.cli.ui.mascot import HEIGHT, WIDTH, picture
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.select import Menu, Option, menu_style
 from anka.cli.ui.style import gutter, printable
-from anka.context.builder import WorkspaceContextBuilder
+from anka.workspace_index import WorkspaceIndex
 
 # The box is drawn below the output and needs no cursor position. Asking for it
 # delays the first prompt and prints a warning in terminals that do not answer.
@@ -458,7 +458,7 @@ class TerminalComposer:
 
     def refresh_files(self) -> None:
         """Re-read the workspace so new files can be mentioned."""
-        self.completer.set_files(WorkspaceContextBuilder(self.root_path).list_files(limit=2_000))
+        self.completer.set_files(WorkspaceIndex(self.root_path).list_files(limit=2_000))
 
     async def read_async(self) -> str:
         """Read one request."""

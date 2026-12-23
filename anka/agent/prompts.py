@@ -50,6 +50,11 @@ user's language, as short as possible without losing facts."""
 MODE_NOTES = {
     "plan": "[Plan mode is on: change nothing. Explore the project, then present a short plan of "
     "the steps and files, and end by asking whether to carry it out.]",
+    "unattended": "[Nobody can answer questions during this task: decide yourself and finish it. "
+    "You work on a copy of the project without its Git history. Commands run in the sandbox, so "
+    "there is no network and nothing can be installed. When you are done, your changes are tested "
+    "once more and handed over as a whole; do not commit. If nothing needs to change, or you "
+    "cannot do it, say so and why. Write in the language of the request above.]",
 }
 
 

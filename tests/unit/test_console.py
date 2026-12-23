@@ -25,9 +25,13 @@ from anka.cli.ui.mascot import COLORS as PIXELS
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.plan import PlanRenderer
 from anka.cli.ui.select import Option
-from anka.execution.autonomous import ProposedPatch
+from anka.execution.changes import FileChange
+from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
 from anka.gateway import GatewayResponse, resolve_default_model
 from anka.workspace import config_root
+from tests.scripted import ScriptedGateway, call
+
+PASSED = ValidationReport(ValidationStatus.PASSED, "", ["pytest"])
 
 
 @pytest.fixture
@@ -258,15 +262,8 @@ async def test_second_interrupt_leaves(tmp_path):
 
 def test_preview_shows_exact_change_and_neutralizes_control_codes():
     console = Console(file=StringIO(), color_system=None, width=100)
-    patch = ProposedPatch(
-        target_dir=Path("."),
-        action_type="PATCH_FILE",
-        file_path="a.py",
-        content="keep\nnew [red]line\x1b[2J\n",
-        description="",
-        original="keep\nold\n",
-    )
-    PlanRenderer(console).render_plan([patch], preview=True)
+    change = FileChange("a.py", b"keep\nold\n", b"keep\nnew [red]line\x1b[2J\n")
+    PlanRenderer(console).render_plan([change], preview=True)
     output = console.file.getvalue()
     assert "+1 -1" in output
     assert "-old" in output
@@ -519,3 +516,16 @@ def test_the_header_shows_the_whole_model_name(tmp_path, width):
     composer.render_welcome()
     header = next(line for line in stream.getvalue().splitlines() if "anka code" in line)
     assert header.rstrip().endswith("openrouter/free") and len(header.rstrip()) <= width
+
+
+def test_the_queue_is_worked_off_in_the_console(console_shell, monkeypatch):
+    shell = console_shell
+    monkeypatch.setenv("ANKA_MODEL", "m")
+    shell.gateway = ScriptedGateway(call("write_file", path="made.txt", content="x"), "Made it.")
+    monkeypatch.setattr(WorkspaceValidator, "validate", lambda _self, _changes: PASSED)
+    shell.run("/queue add Make a file")
+    printed = shell.run("/work")
+    assert "Create made.txt" in printed and "Made it." in printed
+    assert "1 succeeded, 0 failed" in printed
+    assert Path("made.txt").read_text(encoding="utf-8") == "x\n"
+    assert "Undone" in shell.run("/undo") and not Path("made.txt").exists()

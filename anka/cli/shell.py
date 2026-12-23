@@ -658,13 +658,16 @@ class AnkaInteractiveShell:
                 gateway=self.gateway,
                 model_name=self._model_name(),
                 require_tests=True,
+                live=False,  # Drawn above the prompt instead.
             )
             running[:] = [executor]
             return executor
 
         def live() -> Optional[RenderableType]:
-            activity = running[0].ux.activity if running else None
-            return activity.render() if activity is not None and activity.message else None
+            return running[0].view.render() if running else None
+
+        def progress() -> Status:
+            return running[0].view.status() if running else Status("running", "Working")
 
         def report(task: TaskRecord) -> None:
             self._count(int(task.result.get("tokens", 0)), float(task.result.get("cost_usd", 0)))
@@ -675,7 +678,7 @@ class AnkaInteractiveShell:
             self.console.print(f"[dim]{t('The queue is empty. /queue add <task>')}[/dim]")
             return
         worker = TaskWorker(self.store, self.root_path, make_executor, on_finished=report)
-        with self._busy(live):
+        with self._busy(live, progress):
             await worker.run()
         self.console.print(
             t("{done} succeeded, {failed} failed", done=worker.completed, failed=worker.failed)

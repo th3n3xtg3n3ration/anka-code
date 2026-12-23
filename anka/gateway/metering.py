@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Dict, Optional
 
 from anka.gateway.base import GatewayRequest, GatewayResponse
 
@@ -37,12 +37,10 @@ class TaskUsage:
 class MeteredGateway:
     """Wrap a gateway so that no stage can spend outside the task budget."""
 
-    def __init__(self, gateway: Any, model_name: Optional[str] = None) -> None:
+    def __init__(self, gateway: Any) -> None:
         self.gateway = gateway
-        self.model_name = model_name
         self.usage = TaskUsage()
         self.max_budget_usd: Optional[float] = None
-        self.on_stream: Optional[Callable[[str, str], None]] = None
 
     def start_task(self, max_budget_usd: Optional[float]) -> None:
         if max_budget_usd is not None and max_budget_usd <= 0:
@@ -50,14 +48,10 @@ class MeteredGateway:
         self.usage = TaskUsage()
         self.max_budget_usd = max_budget_usd
 
+    def context_window(self, model: str) -> int:
+        return int(self.gateway.context_window(model))
+
     async def execute_request(self, request: GatewayRequest) -> GatewayResponse:
-        model_name = self.model_name
-        if model_name is None:
-            resolver = getattr(self.gateway, "default_model", None)
-            model_name = resolver() if callable(resolver) else None
-        if model_name:
-            request.model_name = model_name
-        request.on_stream = request.on_stream or self.on_stream
         response = await self.gateway.execute_request(request)
         self.usage.record(response)
         if self.max_budget_usd is not None and self.usage.cost_usd > self.max_budget_usd:

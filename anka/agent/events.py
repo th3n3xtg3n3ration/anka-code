@@ -5,33 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence
 
-
-@dataclass
-class FileChange:
-    """New content for one file; None stands for "does not exist"."""
-
-    path: str
-    before: Optional[bytes]
-    after: Optional[bytes]
-
-    @staticmethod
-    def _text(data: Optional[bytes]) -> str:
-        return (data or b"").decode("utf-8", errors="replace")
-
-    # The names the diff renderer expects.
-    @property
-    def original(self) -> str:
-        return self._text(self.before)
-
-    @property
-    def content(self) -> str:
-        return self._text(self.after)
-
-    @property
-    def verb(self) -> str:
-        if self.before is None:
-            return "Create"
-        return "Delete" if self.after is None else "Edit"
+from anka.execution.changes import FileChange
 
 
 @dataclass

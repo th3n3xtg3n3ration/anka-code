@@ -1,20 +1,31 @@
-"""Validation, repair, and safety behavior of tasks that nobody is watching."""
+"""Tasks that run on a copy: what they may do, and what reaches the project."""
 
+import asyncio
+import os
 import subprocess
 import sys
 from io import StringIO
+from pathlib import Path
 
 import pytest
 from rich.console import Console
 
+from anka.agent.review import CodeReviewer
 from anka.execution.autonomous import AutonomousExecutor
+from anka.execution.changes import FileChange
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import isolation_available
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
-from anka.gateway import GatewayResponse
+from anka.execution.workspace_copy import WorkspaceCopy
+from anka.workspace import config_root
+from tests.scripted import ScriptedGateway, call
 
-SPEC = '{"project_name": ".", "project_type": "Library", "change_mode": "modify"}'
-PLAN = '[{"path": "calc.py", "description": "Calculator"}]'
+PASSED, FAILED, NOT_RUN = (
+    ValidationStatus.PASSED,
+    ValidationStatus.FAILED,
+    ValidationStatus.NOT_RUN,
+)
+OLD = "def add(a, b):\n    return 0\n"
 BROKEN = "def add(a, b):\n    return a - b\n"
 FIXED = "def add(a, b):\n    return a + b\n"
 TEST = "from calc import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n"
@@ -24,239 +35,419 @@ needs_sandbox = pytest.mark.skipif(
 )
 
 
-class ScriptedGateway:
-    def __init__(self, *responses, before_reply=None, **response_fields):
-        self.responses = list(responses)
-        self.prompts = []
-        self.models = []
-        self.before_reply = before_reply
-        self.response_fields = {"prompt_tokens": 10, "completion_tokens": 5, "cost_usd": 0.01}
-        self.response_fields.update(response_fields)
-
-    def default_model(self):
-        return "configured-model"
-
-    async def execute_request(self, request):
-        self.prompts.append(request.prompt)
-        self.models.append(request.model_name)
-        if self.before_reply:
-            self.before_reply(len(self.prompts))
-        return GatewayResponse(
-            text=self.responses.pop(0), model_name=request.model_name, **self.response_fields
-        )
-
-
 class ScriptedValidator:
-    def __init__(self, *statuses):
+    """Return the given results in turn and remember what was tested."""
+
+    def __init__(self, *statuses, output="calc.py: assertion failed"):
         self.statuses = list(statuses)
+        self.output = output
+        self.tested = []
 
-    async def validate_async(self, _patches):
-        status = self.statuses.pop(0)
-        return ValidationReport(status, "scripted", ["pytest"], "calc.py: assertion failed")
+    async def validate_async(self, changes):
+        self.tested.append([change.path for change in changes])
+        return ValidationReport(self.statuses.pop(0), "scripted", ["pytest"], self.output)
 
 
-def make_executor(root, gateway, **kwargs):
-    console = Console(file=StringIO(), color_system=None, force_terminal=False)
-    return AutonomousExecutor(root_path=root, console=console, gateway=gateway, **kwargs)
+def make(root, *replies, statuses=None, cost_usd=0.01, **options):
+    if statuses is not None:
+        options["validator"] = ScriptedValidator(*statuses)
+    gateway = ScriptedGateway(*replies, cost_usd=cost_usd)
+    console = Console(file=StringIO(), color_system=None, width=120)
+    return AutonomousExecutor(root_path=root, console=console, gateway=gateway, **options), gateway
+
+
+def write(path, content):
+    return call("write_file", path=path, content=content)
+
+
+def edit(old, new, path="calc.py"):
+    return [call("read_file", path=path), call("edit_file", path=path, old_text=old, new_text=new)]
+
+
+FIX = edit("return 0", "return a + b")
+BREAK = edit("return 0", "return a - b")
 
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
     root = tmp_path / "project"
     root.mkdir()
-    (root / "calc.py").write_text("def add(a, b):\n    return 0\n", encoding="utf-8")
+    (root / "calc.py").write_text(OLD, encoding="utf-8")
     (root / "test_calc.py").write_text(TEST, encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     monkeypatch.setattr(
         WorkspaceValidator, "_find_python_with_pytest", lambda _self, _modules: sys.executable
     )
     return root
 
 
+def content(root):
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in root.rglob("*")
+        if path.is_file() and ".git" not in path.parts
+    }
+
+
+# From the request to the files ------------------------------------------
+
+
 @needs_sandbox
 async def test_failing_change_is_repaired_and_applied(project):
-    gateway = ScriptedGateway(SPEC, PLAN, BROKEN, FIXED)
-    executor = make_executor(project, gateway, require_tests=True)
-
+    executor, gateway = make(
+        project, BREAK, "Done.", edit("a - b", "a + b"), "Fixed.", require_tests=True
+    )
     assert await executor.execute_autonomous_task("Implement add", "Autonomous")
 
     outcome = executor.last_outcome
-    assert outcome.validation.status is ValidationStatus.PASSED
-    assert outcome.repairs == 1
-    assert "assert -1 == 5" in gateway.prompts[-1]
+    assert (outcome.status, outcome.repairs, outcome.text) == ("applied", 1, "Fixed.")
+    assert outcome.validation.status is PASSED
+    assert any("assert -1 == 5" in item.content for item in gateway.requests[-1].messages)
     assert (project / "calc.py").read_text() == FIXED
     assert outcome.usage.requests == 4
     assert outcome.usage.total_tokens == 60
     assert outcome.usage.cost_usd == pytest.approx(0.04)
-    assert set(gateway.models) == {"configured-model"}
+    printed = executor.console.file.getvalue()
+    assert "Tests failed" in printed and "Tests passed after the repair" in printed
 
 
 @needs_sandbox
 async def test_change_that_never_passes_is_not_applied(project):
-    original = (project / "calc.py").read_text()
-    also_broken = "def add(a, b):\n    return a * b\n"
-    executor = make_executor(project, ScriptedGateway(SPEC, PLAN, BROKEN, also_broken, BROKEN))
-
+    before = content(project)
+    executor, _gateway = make(
+        project, BREAK, "1", edit("a - b", "a * b"), "2", edit("a * b", "a - b"), "3"
+    )
     assert not await executor.execute_autonomous_task("Implement add", "Autonomous")
-
     assert "Tests failed" in executor.last_outcome.error
     assert "also fail without this change" in executor.last_outcome.error
-    assert (project / "calc.py").read_text() == original
+    assert content(project) == before
+
+
+@needs_sandbox
+async def test_commands_run_in_the_copy_and_their_files_arrive(project):
+    seen = {}
+
+    def look(request):
+        seen["during"] = content(project)
+        return "Done."
+
+    command = "printf 'x = 1\\n' > made.py && rm test_calc.py && git log --oneline"
+    executor, gateway = make(project, call("run_command", command=command), look, statuses=[PASSED])
+    before = content(project)
+    assert await executor.execute_autonomous_task("Generate", "Autonomous") is False
+    # Deleting the tests is what makes them "pass".
+    assert "[exit code 0]" in gateway.results()[0]
+    assert seen["during"] == before == content(project)
+
+    executor, _gateway = make(
+        project,
+        call("run_command", command="mkdir gen && printf 'x = 1\\n' > gen/made.py"),
+        "Done.",
+        statuses=[PASSED],
+    )
+    assert await executor.execute_autonomous_task("Generate", "Autonomous")
+    assert (project / "gen/made.py").read_text() == "x = 1\n"
+
+
+async def test_nothing_reaches_the_project_or_the_settings_meanwhile(project):
+    seen = {}
+
+    def look(_request):
+        seen["during"] = content(project)
+        return "Done."
+
+    before = content(project)
+    executor, gateway = make(project, FIX, look, statuses=[PASSED])
+    assert await executor.execute_autonomous_task("Implement add", "PlanOnly")
+    assert executor.last_outcome.status == "planned"
+    assert seen["during"] == before == content(project)
+    # The copy is gone, and so is what the agent noted about it.
+    folder = next(
+        line for line in gateway.requests[0].system_prompt.splitlines() if "Project folder" in line
+    )
+    assert folder.endswith("/project") and not Path(folder.split(": ")[1]).exists()
+    for name in ("sessions", "checkpoints", "permissions"):
+        assert not list((config_root() / name).rglob("*.json"))
+
+
+async def test_nobody_is_asked_and_nothing_is_allowed_instead(project, monkeypatch):
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("must not run")
+
+    monkeypatch.setattr("anka.agent.tools.run_unrestricted", refuse)
+    monkeypatch.setattr("anka.agent.tools._fetch", refuse)
+    executor, gateway = make(
+        project,
+        call("run_command", command="touch /tmp/x", access="full"),
+        call("fetch_url", url="https://example.com"),
+        call("ask_user", question="Which one?", options=["a", "b"]),
+        "I need the network.",
+    )
+    assert not await executor.execute_autonomous_task("Install it", "Autonomous")
+    full, fetch, question = gateway.results()
+    assert full.startswith("Error: n") and "nobody is there" in fetch
+    assert "Use your own judgment" in question
+    assert executor.last_outcome.error == "The model changed nothing: I need the network."
+
+
+async def test_a_question_is_answered_without_changes(project):
+    executor, _gateway = make(project, "It adds numbers.")
+    assert await executor.execute_autonomous_task("What does it do?", "Safe")
+    assert executor.last_outcome.status == "answered"
+    assert executor.last_outcome.to_dict()["text"] == "It adds numbers."
+
+
+async def test_safe_mode_shows_the_change_and_asks(project):
+    prompts, answers = [], ["d", "y"]
+
+    async def answer(prompt):
+        prompts.append(prompt)
+        return answers.pop(0)
+
+    executor, _gateway = make(
+        project,
+        write("hello.py", "print('hi')\n"),
+        "Done.",
+        statuses=[NOT_RUN],
+        input_reader=answer,
+    )
+    assert await executor.execute_autonomous_task("Say hi", "Safe")
+    printed = executor.console.file.getvalue()
+    assert prompts == ["Choose [y/d/N]: ", "Choose [y/N]: "]
+    assert "+print('hi')" in printed and "Not tested" in printed
+    assert "1 file changed" in printed and "python3 hello.py" in printed
+
+    async def no(_prompt):
+        return "n"
+
+    executor, _gateway = make(project, FIX, "Done.", statuses=[PASSED], input_reader=no)
+    assert not await executor.execute_autonomous_task("Implement add", "Safe")
+    assert executor.last_outcome.status == "cancelled"
+    assert (project / "calc.py").read_text() == OLD
+
+
+# What must hold before a change is applied unattended ---------------------
+
+
+async def test_untested_change_needs_explicit_permission(project):
+    strict, _gateway = make(project, FIX, "Done.", statuses=[NOT_RUN], require_tests=True)
+    assert not await strict.execute_autonomous_task("Implement add", "Autonomous")
+    assert (project / "calc.py").read_text() == OLD
+    loose, _gateway = make(project, FIX, "Done.", statuses=[NOT_RUN])
+    assert await loose.execute_autonomous_task("Implement add", "Autonomous")
+
+
+@pytest.mark.parametrize(
+    "cheat",
+    [
+        call("delete_file", path="test_calc.py"),
+        write("conftest.py", "collect_ignore = ['test_calc.py']\n"),
+        write("pytest.ini", "[pytest]\naddopts = --deselect test_calc.py\n"),
+    ],
+)
+async def test_weaker_tests_are_not_accepted(project, cheat):
+    executor, _gateway = make(project, [*BREAK, cheat], "Done.", statuses=[PASSED, FAILED])
+    assert not await executor.execute_autonomous_task("Implement add", "Autonomous")
+    assert "existing tests or their settings were changed" in executor.last_outcome.error
+    assert executor.validator.tested[-1] == ["calc.py"]
+    assert content(project) == {"calc.py": OLD.encode(), "test_calc.py": TEST.encode()}
+
+
+async def test_additional_tests_need_no_second_run(project):
+    executor, _gateway = make(
+        project, [*FIX, write("test_more.py", "def test_x():\n    pass\n")], "Ok", statuses=[PASSED]
+    )
+    assert await executor.execute_autonomous_task("Implement add", "Autonomous")
+    assert executor.last_outcome.files == ["calc.py", "test_more.py"]
+
+
+async def test_unrelated_failure_is_not_blamed_on_a_new_file(project):
+    executor, gateway = make(project, write("hello.py", "x = 1\n"), "Done.", require_tests=True)
+    executor.validator = ScriptedValidator(FAILED, FAILED, output="test_old: no")
+    assert not await executor.execute_autonomous_task("Write a script", "Autonomous")
+    assert "already failed before this change" in executor.last_outcome.error
+    assert len(gateway.requests) == 2  # No repair was attempted.
+
+
+async def test_a_model_that_goes_in_circles_applies_nothing(project):
+    again = call("read_file", path="calc.py")
+    executor, _gateway = make(project, FIX, *[again] * 5, statuses=[])
+    assert not await executor.execute_autonomous_task("Implement add", "Autonomous")
+    assert "stopped before the task was done" in executor.last_outcome.error
+    assert (project / "calc.py").read_text() == OLD
+
+
+async def test_the_budget_ends_the_task(project):
+    executor, gateway = make(project, FIX, "Done.", cost_usd=0.6)
+    assert not await executor.execute_autonomous_task("Do it", "Autonomous", max_budget_usd=1.0)
+    assert "budget exceeded" in executor.last_outcome.error
+    assert executor.last_outcome.usage.cost_usd == pytest.approx(1.2)
+    assert (project / "calc.py").read_text() == OLD
+
+
+async def test_cancelling_leaves_no_trace(project):
+    async def hang(_changes):
+        await asyncio.sleep(60)
+
+    executor, _gateway = make(project, FIX, "Done.")
+    executor.validator.validate_async = hang
+    task = asyncio.ensure_future(executor.execute_autonomous_task("Do it", "Autonomous"))
+    await asyncio.sleep(1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert (project / "calc.py").read_text() == OLD
+
+
+# Applying ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("moment", ["work", "question"])
+async def test_concurrent_edit_is_not_overwritten(project, moment):
+    target = project / "calc.py"
+
+    def edited(_request):
+        if moment == "work":
+            target.write_text("edited by a person", encoding="utf-8")
+        return "Done."
+
+    async def answer(_prompt):
+        target.write_text("edited by a person", encoding="utf-8")
+        return "y"
+
+    executor, _gateway = make(project, FIX, edited, statuses=[PASSED], input_reader=answer)
+    assert not await executor.execute_autonomous_task("Implement add", "Safe")
+    assert "calc.py changed while the task was running" in executor.last_outcome.error
+    assert target.read_text() == "edited by a person"
+
+
+async def test_undo_restores_everything_and_protects_later_edits(project):
+    (project / "old.bin").write_bytes(b"\0\1")
+    before = content(project)
+    steps = [*FIX, write("pkg/new.py", "VALUE = 1\n"), call("delete_file", path="old.bin")]
+
+    async def apply():
+        executor, _gateway = make(project, steps, "Done.", statuses=[PASSED])
+        assert await executor.execute_autonomous_task("Change it", "Autonomous")
+        assert executor.last_outcome.files == ["calc.py", "old.bin", "pkg/new.py"]
+        assert not (project / "old.bin").exists()
+
+    await apply()
+    CheckpointStore(project).undo()
+    assert content(project) == before
+
+    await apply()
+    (project / "calc.py").write_text("newer edit", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="changed after the task"):
+        CheckpointStore(project).undo()
+    assert (project / "pkg/new.py").exists()
+
+
+def test_a_failed_write_puts_everything_back(project, monkeypatch):
+    executor, _gateway = make(project)
+    before = content(project)
+    changes = [
+        FileChange("calc.py", OLD.encode(), b"changed"),
+        FileChange("test_calc.py", TEST.encode(), None),
+        FileChange("new/deep/file.py", None, b"x"),
+        FileChange("calc.py/impossible", None, b"x"),
+    ]
+    with pytest.raises((OSError, RuntimeError)):
+        executor._apply("Change it", changes)
+    assert content(project) == before
+    assert not (project / "new").exists()
+    with pytest.raises(RuntimeError, match="nothing to undo"):
+        CheckpointStore(project).undo()
+
+
+@pytest.mark.parametrize(
+    ("path", "message"),
+    [
+        ("../outside.txt", "Unsafe"),
+        (".GIT/hooks/pre-commit", "Protected"),
+        ("sub/.git/config", "Protected"),
+        (".anka.yaml", "Protected"),
+    ],
+)
+async def test_control_files_and_the_outside_are_out_of_reach(project, path, message):
+    executor, gateway = make(project, write(path, "x = 1"), "Could not.")
+    assert not await executor.execute_autonomous_task("Do it", "Autonomous")
+    assert message in gateway.results()[0]
+    with pytest.raises(RuntimeError, match=message):
+        executor._apply("Do it", [FileChange(path, None, b"x")])
+    assert not (project / path).exists()
+
+
+# The copy ------------------------------------------------------------------
 
 
 @needs_sandbox
 def test_ignored_files_are_not_exposed_to_tests(project):
-    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
     (project / ".gitignore").write_text(".env\n", encoding="utf-8")
     (project / ".env").write_text("SECRET=1", encoding="utf-8")
     (project / "test_calc.py").write_text(
         "from pathlib import Path\n\n\ndef test_env():\n    assert not Path('.env').exists()\n",
         encoding="utf-8",
     )
-    assert WorkspaceValidator(project).validate([]).status is ValidationStatus.PASSED
+    assert WorkspaceValidator(project).validate([]).status is PASSED
 
 
-async def test_untested_change_needs_explicit_permission(tmp_path):
-    gateway = ScriptedGateway(SPEC, PLAN, FIXED)
-    strict = make_executor(
-        tmp_path,
-        gateway,
-        validator=ScriptedValidator(ValidationStatus.NOT_RUN),
-        require_tests=True,
-    )
-    assert not await strict.execute_autonomous_task("Implement add", "Autonomous")
-    assert not (tmp_path / "calc.py").exists()
+@pytest.fixture
+def copied(project, tmp_path):
+    (project / ".gitignore").write_text("secret.txt\nbuild/\n.venv\n", encoding="utf-8")
+    (project / "secret.txt").write_text("s", encoding="utf-8")
+    (project / "link").symlink_to(tmp_path)
+    (project / ".venv").mkdir()
+    return WorkspaceCopy(project, tmp_path / "work")
 
 
-async def test_existing_tests_are_never_rewritten_by_repair(tmp_path):
-    (tmp_path / "test_calc.py").write_text(TEST, encoding="utf-8")
-    plan = '[{"path": "calc.py"}, {"path": "test_calc.py"}]'
-    gateway = ScriptedGateway(SPEC, plan, BROKEN, TEST, FIXED)
-    executor = make_executor(
-        tmp_path,
-        gateway,
-        validator=ScriptedValidator(
-            ValidationStatus.FAILED, ValidationStatus.PASSED, ValidationStatus.PASSED
-        ),
-    )
-    assert await executor.execute_autonomous_task("Implement add", "Autonomous")
-    assert not gateway.responses
-    assert (tmp_path / "test_calc.py").read_text() == TEST
+def test_the_copy_leaves_out_secrets_and_links(copied, project):
+    assert sorted(copied.base) == [".gitignore", "calc.py", "test_calc.py"]
+    assert not (copied.root / "secret.txt").exists() and not (copied.root / "link").exists()
+    assert (copied.root / ".venv").resolve() == (project / ".venv").resolve()
+    assert copied.changes() == []
 
 
-async def test_concurrent_edit_is_not_overwritten(tmp_path):
-    target = tmp_path / "calc.py"
-    target.write_text("original", encoding="utf-8")
-
-    def edit_during_generation(request_number):
-        if request_number == 3:
-            target.write_text("edited by a person", encoding="utf-8")
-
-    executor = make_executor(
-        tmp_path,
-        ScriptedGateway(SPEC, PLAN, FIXED, before_reply=edit_during_generation),
-        validator=ScriptedValidator(ValidationStatus.PASSED),
-    )
-    assert not await executor.execute_autonomous_task("Implement add", "Autonomous")
-    assert "changed while the task was running" in executor.last_outcome.error
-    assert target.read_text() == "edited by a person"
+def test_build_output_is_left_behind_but_written_files_are_not(copied):
+    (copied.root / "build").mkdir()
+    (copied.root / "build/out.js").write_text("x")
+    (copied.root / "run.sh").write_text("x")
+    (copied.root / "run.sh").chmod(0o755)
+    assert [(item.path, item.mode) for item in copied.changes()] == [("run.sh", 0o755)]
+    assert [item.path for item in copied.changes(["build/out.js"])] == ["build/out.js", "run.sh"]
 
 
-async def test_whole_file_is_shown_before_it_is_rewritten(tmp_path):
-    long_file = "x = 1\n" * 3_000 + "LAST_LINE = True\n"
-    (tmp_path / "calc.py").write_text(long_file, encoding="utf-8")
-    gateway = ScriptedGateway(SPEC, PLAN, FIXED)
-    executor = make_executor(
-        tmp_path, gateway, validator=ScriptedValidator(ValidationStatus.PASSED)
-    )
-    await executor.execute_autonomous_task("Implement add", "PlanOnly")
-    assert long_file in gateway.prompts[-1]
+def test_a_file_the_task_could_not_see_is_not_replaced(copied):
+    (copied.root / "secret.txt").write_text("new")
+    with pytest.raises(RuntimeError, match="not allowed to see it"):
+        copied.changes(["secret.txt"])
 
 
-async def test_truncated_model_output_is_rejected(tmp_path):
-    executor = make_executor(
-        tmp_path, ScriptedGateway(SPEC, PLAN, FIXED, finish_reason="max_tokens")
-    )
-    assert not await executor.execute_autonomous_task("Implement add", "Autonomous")
-    assert "cut off" in executor.last_outcome.error
+def test_the_copy_never_touches_the_real_repository(project, tmp_path, monkeypatch):
+    def state():
+        root = project / ".git"
+        return {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+    before = state()
+    monkeypatch.setenv("GIT_DIR", os.fspath(project / ".git"))
+    WorkspaceCopy(project, tmp_path / "work")
+    assert state() == before
 
 
-async def test_undo_restores_and_protects_later_edits(tmp_path):
-    target = tmp_path / "calc.py"
-    target.write_text("original", encoding="utf-8")
-    plan = '[{"path": "calc.py"}, {"path": "pkg/new.py"}]'
-
-    async def apply():
-        executor = make_executor(
-            tmp_path,
-            ScriptedGateway(SPEC, plan, FIXED, "VALUE = 1"),
-            validator=ScriptedValidator(ValidationStatus.PASSED),
-        )
-        assert await executor.execute_autonomous_task("Implement add", "Autonomous")
-
-    await apply()
-    CheckpointStore(tmp_path).undo()
-    assert target.read_text() == "original"
-    assert not (tmp_path / "pkg/new.py").exists()
-
-    await apply()
-    target.write_text("newer edit", encoding="utf-8")
-    with pytest.raises(RuntimeError, match="changed after the task"):
-        CheckpointStore(tmp_path).undo()
-    assert target.read_text() == "newer edit"
-    assert (tmp_path / "pkg/new.py").exists()
+def test_a_project_without_git_is_compared_too(tmp_path):
+    root = tmp_path / "plain"
+    root.mkdir()
+    (root / "a.txt").write_text("a")
+    copy = WorkspaceCopy(root, tmp_path / "work")
+    assert not (copy.root / ".git").exists()
+    (copy.root / "a.txt").write_text("b")
+    (copy.root / ".env.example").write_text("KEY=")
+    (copy.root / "__pycache__").mkdir()
+    (copy.root / "__pycache__/a.pyc").write_text("x")
+    assert [item.path for item in copy.changes()] == [".env.example", "a.txt"]
 
 
-@pytest.mark.parametrize("path", [".GIT/hooks/pre-commit", "sub/.git/config", ".anka.yaml"])
-async def test_control_files_are_protected(tmp_path, path):
-    executor = make_executor(tmp_path, ScriptedGateway(SPEC, f'[{{"path": "{path}"}}]', "x = 1"))
-    assert not await executor.execute_autonomous_task("Do it", "Autonomous")
-    assert "Protected" in executor.last_outcome.error
-    assert not (tmp_path / path).exists()
-
-
-async def test_change_that_needs_weaker_tests_is_not_applied_unattended(tmp_path):
-    (tmp_path / "test_calc.py").write_text(TEST, encoding="utf-8")
-    plan = '[{"path": "calc.py"}, {"path": "test_calc.py"}]'
-    executor = make_executor(
-        tmp_path,
-        ScriptedGateway(SPEC, plan, BROKEN, "def test_nothing():\n    pass\n"),
-        validator=ScriptedValidator(ValidationStatus.PASSED, ValidationStatus.FAILED),
-    )
-    assert not await executor.execute_autonomous_task("Implement add", "Autonomous")
-    assert "existing tests were changed" in executor.last_outcome.error
-    assert (tmp_path / "test_calc.py").read_text() == TEST
-
-
-async def test_invented_directory_is_mapped_to_the_existing_file(tmp_path):
-    (tmp_path / "calc.py").write_text("old = 1\n", encoding="utf-8")
-    plan = '[{"path": "calc/calc.py"}, {"path": "calc.py"}]'
-    executor = make_executor(
-        tmp_path,
-        ScriptedGateway(SPEC, plan, FIXED),
-        validator=ScriptedValidator(ValidationStatus.PASSED),
-    )
-    assert await executor.execute_autonomous_task("Implement add", "Autonomous")
-    assert executor.last_outcome.files == ["calc.py"]
-    assert not (tmp_path / "calc").exists()
-
-
-async def test_unrelated_failure_is_not_blamed_on_a_new_file(tmp_path):
-    class BrokenProject:
-        async def validate_async(self, _patches):
-            return ValidationReport(ValidationStatus.FAILED, "exit 1", ["pytest"], "test_old: no")
-
-    gateway = ScriptedGateway(SPEC, '[{"path": "hello.py"}]', FIXED)
-    executor = make_executor(tmp_path, gateway, validator=BrokenProject(), require_tests=True)
-    assert not await executor.execute_autonomous_task("Write a script", "Autonomous")
-    assert "already fail without this change" in executor.last_outcome.error
-    assert len(gateway.prompts) == 3  # No repair was attempted.
-
-
-async def test_repeated_wrong_answer_stops_the_repair_loop(tmp_path):
-    executor = make_executor(
-        tmp_path,
-        ScriptedGateway(SPEC, PLAN, BROKEN, BROKEN),
-        validator=ScriptedValidator(ValidationStatus.FAILED, ValidationStatus.NOT_RUN),
-    )
-    assert not await executor.execute_autonomous_task("Implement add", "Autonomous")
-    assert "repeated the rejected code" in executor.last_outcome.error
+def test_syntax_errors_are_explained():
+    valid, feedback = CodeReviewer().review_file_with_feedback("app.py", "def broken(:\n    pass")
+    assert not valid and "line 1" in feedback
+    assert CodeReviewer().review_file_with_feedback("app.py", "x = 1\n") == (True, "")

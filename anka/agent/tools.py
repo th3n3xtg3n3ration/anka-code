@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 from anka.agent.events import AgentEvents, Approval, FileChange
 from anka.agent.permissions import Permissions, command_rule, fetch_rule
+from anka.agent.review import CodeReviewer
 from anka.conversation.tools import (
     MAX_READ_LINES,
     SENSITIVE_PATHSPECS,
@@ -31,7 +32,6 @@ from anka.execution.isolation import (
     run_isolated,
     run_unrestricted,
 )
-from anka.generation.reviewer import CodeReviewer
 from anka.workspace import resolve_workspace_path
 
 MAX_RESULT_CHARS = 16_000
@@ -42,6 +42,8 @@ MAX_SNAPSHOT_BYTES = 64_000_000
 MAX_FETCH_BYTES = 2_000_000
 # "review" is "plan" without the request to present a plan.
 READ_ONLY_MODES = {"plan", "review"}
+# Work on a copy of the project while nobody can be asked.
+UNATTENDED = "unattended"
 ACCESS_LEVELS = ("read", "write", "full")
 
 
@@ -458,12 +460,19 @@ class Toolbox(WorkspaceTools):
             raise ToolError("timeout must be a number of seconds") from exc
         if turn.mode in READ_ONLY_MODES and access != "read":
             raise ToolError(f"{turn.mode} mode: only commands with access read can run")
-        if turn.mode == "auto" and access == "read":
+        if turn.mode in {"auto", UNATTENDED} and access == "read":
             access = "write"  # Files may be changed anyway; caches and builds just work.
         if not isolation_available():
             access = "full"
             if turn.mode in READ_ONLY_MODES:
                 raise ToolError("no sandbox is available, so commands cannot run in plan mode")
+            if turn.mode == UNATTENDED:
+                raise ToolError("no sandbox is available, so commands cannot run unattended")
+        if access == "full" and turn.mode == UNATTENDED:
+            raise ToolError(
+                "nobody is there to allow this. Commands stay in the sandbox: no network, no "
+                "installing, no Git commits. Find another way, or say what is missing"
+            )
         if access == "full" or (access == "write" and turn.mode == "ask"):
             rule = command_rule(command, access)
             if not self.permissions.allows(rule):
@@ -597,11 +606,13 @@ class Toolbox(WorkspaceTools):
 
     # The web and the user -------------------------------------------------
 
-    async def _tool_fetch_url(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
+    async def _tool_fetch_url(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         url = str(args["url"]).strip()
         parts = urlsplit(url)
         if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username:
             raise ToolError("only plain http and https addresses can be fetched")
+        if turn.mode == UNATTENDED:
+            raise ToolError("nobody is there to allow this. Work without the web")
         rule = fetch_rule(url)
         if not self.permissions.allows(rule):
             decision = await self.events.approve(

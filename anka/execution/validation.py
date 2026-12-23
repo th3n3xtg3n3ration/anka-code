@@ -14,24 +14,17 @@ import threading
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, List, Optional, Sequence
+from typing import List, Optional, Sequence
 
+from anka.execution.changes import FileChange, is_test_file
 from anka.execution.isolation import CommandResult, isolation_available, run_isolated
-from anka.generation.pipeline import is_test_file
+from anka.execution.workspace_copy import (
+    IGNORED_DIRECTORIES,
+    copy_workspace,
+    link_dependencies,
+)
 from anka.workspace import resolve_workspace_path
 
-MAX_COPY_BYTES = 500 * 1024 * 1024
-# Dependency directories are linked, not copied; the sandbox keeps them read-only.
-LINKED_DIRECTORIES = ("node_modules", ".venv", "venv")
-IGNORED_DIRECTORIES = {
-    ".git",
-    ".anka",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    "__pycache__",
-    *LINKED_DIRECTORIES,
-}
 PYTEST_NO_TESTS = 5
 
 
@@ -80,20 +73,17 @@ class WorkspaceValidator:
         self.timeout_seconds = timeout_seconds
         self._cancelled = threading.Event()
 
-    async def validate_async(self, patches: Sequence[Any]) -> ValidationReport:
+    async def validate_async(self, changes: Sequence[FileChange]) -> ValidationReport:
         """Validate off the event loop, stopping the test process on cancellation."""
         self._cancelled.clear()
         try:
-            return await asyncio.to_thread(self.validate, patches)
+            return await asyncio.to_thread(self.validate, changes)
         except asyncio.CancelledError:
             self._cancelled.set()
             raise
 
-    def validate(self, patches: Sequence[Any]) -> ValidationReport:
-        """Validate patches; pass an empty sequence to test the workspace as it is.
-
-        A patch whose content is None removes the file.
-        """
+    def validate(self, changes: Sequence[FileChange]) -> ValidationReport:
+        """Test the workspace with these changes; without any, test it as it is."""
         if not isolation_available():
             return ValidationReport(
                 ValidationStatus.NOT_RUN, "no sandbox is available on this system"
@@ -103,20 +93,20 @@ class WorkspaceValidator:
             project = scratch / "project"
             project.mkdir()
             try:
-                self._copy_workspace(project)
+                copy_workspace(self.root_path, project)
+                link_dependencies(self.root_path, project)
             except (OSError, RuntimeError) as exc:
                 return ValidationReport(ValidationStatus.NOT_RUN, f"could not copy: {exc}")
-            for patch in patches:
-                target = resolve_workspace_path(project, patch.file_path)
-                if patch.content is None:
+            for change in changes:
+                target = resolve_workspace_path(project, change.path)
+                if change.after is None:
                     target.unlink(missing_ok=True)
                     continue
-                if isinstance(patch.content, bytes):
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(patch.content)
-                    continue
+                created = not target.exists()
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(patch.content, encoding="utf-8")
+                target.write_bytes(change.after)
+                if created:
+                    target.chmod(change.mode)
 
             commands = self._detect_commands(project)
             if not commands:
@@ -232,45 +222,3 @@ class WorkspaceValidator:
             if probe.returncode == 0:
                 return candidate
         return None
-
-    def _copy_workspace(self, destination: Path) -> None:
-        copied = 0
-        for relative in self._workspace_files():
-            source = self.root_path / relative
-            # A link could point at private files outside the workspace.
-            if source.is_symlink() or not source.is_file():
-                continue
-            copied += source.stat().st_size
-            if copied > MAX_COPY_BYTES:
-                raise RuntimeError("workspace is larger than 500 MB")
-            target = destination / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
-        for name in LINKED_DIRECTORIES:
-            source = self.root_path / name
-            if source.is_dir() and not (destination / name).exists():
-                (destination / name).symlink_to(source.resolve())
-
-    def _workspace_files(self) -> List[Path]:
-        """List files, leaving out whatever Git ignores (such as .env)."""
-        try:
-            listing = subprocess.run(
-                ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-                cwd=self.root_path,
-                capture_output=True,
-                timeout=30,
-                check=False,
-            )
-            if listing.returncode == 0:
-                return [Path(os.fsdecode(raw)) for raw in listing.stdout.split(b"\0") if raw]
-        except (OSError, subprocess.SubprocessError):
-            pass
-        files: List[Path] = []
-        for root, directories, names in os.walk(self.root_path):
-            directories[:] = [name for name in directories if name not in IGNORED_DIRECTORIES]
-            files.extend(
-                (Path(root) / name).relative_to(self.root_path)
-                for name in names
-                if not name.startswith(".env")
-            )
-        return files

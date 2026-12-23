@@ -1,16 +1,16 @@
 """CLI output contract tests for the user-facing task flow."""
 
+import asyncio
 from io import StringIO
-from types import SimpleNamespace
 
 import pytest
 from rich.console import Console
 
-from anka.cli.ui.activity import ActivityManager
 from anka.cli.ui.approval import ApprovalManager
 from anka.cli.ui.plan import PlanRenderer
-from anka.cli.ui.renderer import UXRenderer
 from anka.cli.ui.run import RunGuidanceRenderer
+from anka.cli.ui.task_view import TaskView
+from anka.execution.changes import FileChange
 
 
 def recording_console():
@@ -18,41 +18,31 @@ def recording_console():
     return Console(file=stream, color_system=None, force_terminal=False), stream
 
 
-def test_plan_uses_product_language_without_fake_test_step():
+def test_plan_names_every_kind_of_change():
     console, stream = recording_console()
-    renderer = PlanRenderer(console)
-    renderer.render_plan(
+    PlanRenderer(console).render_plan(
         [
-            SimpleNamespace(action_type="CREATE_FILE", file_path="hello.py"),
-            SimpleNamespace(action_type="PATCH_FILE", file_path="anka/cli/main.py"),
+            FileChange("hello.py", None, b"x\n"),
+            FileChange("main.py", b"a\n", b"b\n"),
+            FileChange("old.py", b"a\n", None),
+            FileChange("logo.png", None, b"\0"),
         ]
     )
+    lines = stream.getvalue().split("\n")
+    assert lines[:4] == [
+        "● Create hello.py  +1",
+        "● Edit main.py  +1 -1",
+        "● Delete old.py  +0 -1",
+        "● Create logo.png  binary file",
+    ]
 
-    output = stream.getvalue()
-    assert "Create hello.py" in output
-    assert "Update anka/cli/main.py" in output
-    assert "Run tests" not in output
 
-
-def test_run_guidance_handles_single_python_file(tmp_path):
-    hello_file = tmp_path / "hello.py"
-    hello_file.write_text("print('hello')\n", encoding="utf-8")
+def test_run_guidance_names_a_new_program_only():
     console, stream = recording_console()
-    renderer = RunGuidanceRenderer(console)
-
-    renderer.render_guidance(
-        [
-            {
-                "path": "hello.py",
-                "abs_path": str(hello_file),
-                "size_str": "15 B",
-            }
-        ]
-    )
-
-    output = stream.getvalue()
-    assert "Next step" in output
-    assert "python3 hello.py" in output
+    RunGuidanceRenderer(console).render_guidance([FileChange("old.py", b"a", b"b")])
+    assert stream.getvalue() == ""
+    RunGuidanceRenderer(console).render_guidance([FileChange("hello.py", None, b"x")])
+    assert "Next step" in stream.getvalue() and "python3 hello.py" in stream.getvalue()
 
 
 @pytest.mark.asyncio
@@ -63,7 +53,7 @@ async def test_blank_approval_is_not_accepted():
     console, _stream = recording_console()
     manager = ApprovalManager(console, input_reader=read_choice)
 
-    assert await manager.prompt_approval([SimpleNamespace(file_path="hello.py")]) is False
+    assert await manager.prompt_approval([FileChange("hello.py", None, b"")]) is False
 
 
 @pytest.mark.asyncio
@@ -77,53 +67,23 @@ async def test_approval_prompt_does_not_reuse_shell_prompt():
     console, stream = recording_console()
     manager = ApprovalManager(console, input_reader=read_choice)
 
-    assert await manager.prompt_approval([SimpleNamespace(file_path="hello.py")]) is False
+    assert await manager.prompt_approval([FileChange("hello.py", None, b"")]) is False
     assert prompts == ["Choose [y/d/N]: "]
     assert "Anka >" not in stream.getvalue()
 
 
-def test_renderer_passes_one_input_reader_to_approval():
-    async def reader(_prompt):
-        return "n"
-
-    console, _stream = recording_console()
-
-    renderer = UXRenderer(console, input_reader=reader)
-
-    assert renderer.approval.input_reader is reader
-
-
-def test_activity_shows_steps_output_and_model_changes():
-    console = Console(file=StringIO(), color_system=None, width=90)
-    activity = ActivityManager(console)
-
-    def drawn():
-        with console.capture() as capture:
-            console.print(activity.render())
-        return capture.get()
-
-    activity.start("Planning")
-    activity.stream("start", "openrouter/free")
-    activity.stream("reasoning", "The user wants\na script")
-    assert "The user wants a script" in drawn()
-    activity.stream("text", '{"files": []}')
-    assert "files" not in drawn()  # A plan is not something to read.
-
-    activity.update("Writing hello.py")
-    activity.stream("start", "openrouter/free")
-    activity.stream("start", "gemma3:4b")
-    activity.stream("text", "import os\nprint('hi')\x1b[2J")
-    view = drawn()
-    assert "✓ Planning" in view
-    assert "openrouter/free did not answer, switched to gemma3:4b" in view
-    assert "print('hi')" in view
-    assert "2 lines" in view
-    assert "\x1b" not in view
-
-    activity.last_output -= 30
-    assert "quiet for 30s" in drawn()
-    activity.finish()
-    assert console.file.getvalue() == ""
+async def test_the_running_step_is_drawn_and_disappears():
+    console = Console(file=StringIO(), color_system=None, width=90, force_terminal=True)
+    view = TaskView(console)
+    view.start_live()
+    view.stream("start", "openrouter/free")
+    view.plan([{"step": "Look around", "status": "in_progress"}])
+    view.tool_started("run_command", {"command": "pytest -q"})
+    await asyncio.sleep(0.2)
+    view.end()
+    drawn = console.file.getvalue()
+    assert "Running pytest -q" in drawn and "Ctrl+C stops" in drawn and "0/1 Look around" in drawn
+    assert "esc stops" not in drawn
 
 
 @pytest.mark.asyncio
@@ -140,6 +100,6 @@ async def test_menu_approval_needs_an_explicit_yes(answers, approved):
 
     console, _stream = recording_console()
     manager = ApprovalManager(console, chooser=choose)
-    patch = SimpleNamespace(file_path="hello.py", original="", content="print(1)\n")
+    patch = FileChange("hello.py", None, b"print(1)\n")
     assert await manager.prompt_approval([patch]) is approved
     assert asked[0] == ["apply", "review", "cancel"]

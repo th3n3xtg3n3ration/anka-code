@@ -82,7 +82,7 @@ The small phoenix in the corner shows what Anka is doing.
 - [Architecture](docs/architecture.md) and [known limits](docs/limits.md)
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-Anka Code is young: version 0.1 is an alpha. Use it in projects under version
+Anka Code is young: version 0.2 is an alpha. Use it in projects under version
 control, and read its changes before you ship them.
 
 ## License
