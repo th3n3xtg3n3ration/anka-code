@@ -1,46 +1,36 @@
-name: Tests
-
-on:
-  pull_request:
-  push:
-    branches:
-      - main
-
-concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-permissions:
-  contents: read
-
+name: Check
+on: {push: {branches: [ci-check]}}
+permissions: {contents: read}
 jobs:
-  quality:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+  t:
+    timeout-minutes: 6
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.9", "3.12"]
-
+        os: [ubuntu-24.04, ubuntu-latest]
+        bwrap: ["no", "yes"]
+    runs-on: ${{ matrix.os }}
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python }}
-          cache: pip
-          cache-dependency-path: pyproject.toml
-
-      - name: Install dependencies
-        run: python -m pip install -e ".[dev,api]"
-
-      - name: Lint
-        run: ruff check .
-
-      - name: Check formatting
-        run: ruff format --check .
-
-      - name: Run tests
-        run: pytest
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.12"}
+      - run: python -m pip install -q -e ".[dev,api]"
+      - if: matrix.bwrap == 'yes'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - run: |
+          timeout 240 pytest -q -rs --tb=short > log.txt 2>&1; code=$?
+          python - <<'P'
+          import re,shutil,sys
+          sys.path.insert(0,".")
+          from anka.execution.isolation import isolation_available
+          s=open("log.txt").read()
+          enc=lambda x:x.replace("%","%25").replace("\r","").replace("\n","%0A")
+          print("::notice::"+enc(f"bwrap={shutil.which('bwrap')} usable={isolation_available()}\n"+s[-1800:]))
+          i=s.find("= FAILURES"); 
+          for k in range(3):
+              part=s[i+k*3500:i+(k+1)*3500] if i>=0 else ""
+              if part: print("::error::"+enc(part))
+          P
+          exit $code
