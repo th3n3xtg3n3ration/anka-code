@@ -52,9 +52,9 @@ dev = [
 anka = "anka.cli.main:main"
 
 [project.urls]
-Repository = "https://github.com/th3n3xtg3n3ration/Anka-AI-OS"
-Issues = "https://github.com/th3n3xtg3n3ration/Anka-AI-OS/issues"
-Changelog = "https://github.com/th3n3xtg3n3ration/Anka-AI-OS/blob/main/CHANGELOG.md"
+Repository = "https://github.com/th3n3xtg3n3ration/anka-code"
+Issues = "https://github.com/th3n3xtg3n3ration/anka-code/issues"
+Changelog = "https://github.com/th3n3xtg3n3ration/anka-code/blob/main/CHANGELOG.md"
 
 [tool.setuptools.dynamic]
 version = { attr = "anka.__version__" }

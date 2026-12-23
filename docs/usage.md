@@ -178,7 +178,7 @@ Conversations, the queue, restore points, and history are kept in `~/.anka`.
 Install the API dependencies:
 
 ```bash
-pip install "anka-code[api] @ git+https://github.com/th3n3xtg3n3ration/Anka-AI-OS.git"
+pip install "anka-code[api] @ git+https://github.com/th3n3xtg3n3ration/anka-code.git"
 export ANKA_API_TOKEN="$(openssl rand -hex 32)"
 uvicorn anka.api.server:app --host 127.0.0.1 --port 8000
 ```

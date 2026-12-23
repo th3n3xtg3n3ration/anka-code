@@ -24,7 +24,7 @@ broke. You see every step, and one command takes it all back.
 Anka runs on macOS and Linux with Python 3.9 or newer.
 
 ```bash
-pipx install git+https://github.com/th3n3xtg3n3ration/Anka-AI-OS.git
+pipx install git+https://github.com/th3n3xtg3n3ration/anka-code.git
 ```
 
 Pick a model. OpenRouter has free ones, and models in a running

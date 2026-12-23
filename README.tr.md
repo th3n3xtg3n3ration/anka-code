@@ -24,7 +24,7 @@ bozduğunu düzeltir. Her adımı görürsün, tek komutla da hepsini geri alır
 Anka, Python 3.9 veya üstüyle macOS ve Linux'ta çalışır.
 
 ```bash
-pipx install git+https://github.com/th3n3xtg3n3ration/Anka-AI-OS.git
+pipx install git+https://github.com/th3n3xtg3n3ration/anka-code.git
 ```
 
 Bir model seç. OpenRouter'da ücretsiz modeller var; çalışan
