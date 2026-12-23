@@ -122,7 +122,7 @@ class Agent:
         if not self.system_prompt:
             self.system_prompt = build_system_prompt(self.root_path, self.toolbox._files())
         note = MODE_NOTES.get(mode)
-        self._add(MessageRole.USER, f"{request}\n\n{note}" if note else request)
+        self._add(MessageRole.USER, f"{note}\n\n{request}" if note else request)
         try:
             await self._loop(request, model, turn, report)
         finally:

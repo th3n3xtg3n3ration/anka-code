@@ -54,7 +54,7 @@ MODE_NOTES = {
     "You work on a copy of the project without its Git history. Commands run in the sandbox, so "
     "there is no network and nothing can be installed. When you are done, your changes are tested "
     "once more and handed over as a whole; do not commit. If nothing needs to change, or you "
-    "cannot do it, say so and why. Write in the language of the request above.]",
+    "cannot do it, say so and why. Write in the language of the request that follows.]",
 }
 
 
