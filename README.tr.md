@@ -1,5 +1,10 @@
 <p align="center">
-  <img src="docs/assets/cover.png" alt="Anka Code: yaptığı işi test eden kodlama yardımcısı" width="820">
+  <img src="docs/assets/cover.png" alt="Anka Code: Kodu yazar. Testleri çalıştırır. Bozulanı düzeltir." width="820">
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.9%2B-blue.svg" alt="Python 3.9+"></a>
 </p>
 
 <p align="center">

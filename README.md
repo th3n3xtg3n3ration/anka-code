@@ -1,5 +1,10 @@
 <p align="center">
-  <img src="docs/assets/cover.png" alt="Anka Code: a coding agent that tests its work" width="820">
+  <img src="docs/assets/cover.png" alt="Anka Code: Writes code. Runs the tests. Fixes what broke." width="820">
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.9%2B-blue.svg" alt="Python 3.9+"></a>
 </p>
 
 <p align="center">

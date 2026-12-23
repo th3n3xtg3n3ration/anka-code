@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "anka-code"
 dynamic = ["version"]
-description = "A coding agent for the terminal that tests its work"
+description = "A coding agent for the terminal. Writes code. Runs the tests. Fixes what broke."
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"

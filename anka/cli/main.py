@@ -37,7 +37,7 @@ from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
 if HAS_TYPER:
     app = typer.Typer(
         name="anka",
-        help="A coding agent for the terminal that tests its work",
+        help="Writes code. Runs the tests. Fixes what broke.",
         add_completion=True,
         no_args_is_help=False,
     )
@@ -77,7 +77,7 @@ if HAS_TYPER:
         ctx: typer.Context,
         version: bool = typer.Option(False, "--version", help="Show the version and exit"),
     ) -> None:
-        """A coding agent for the terminal that tests its work."""
+        """Writes code. Runs the tests. Fixes what broke."""
         if version:
             typer.echo(f"Anka Code {__version__}")
             raise typer.Exit()
