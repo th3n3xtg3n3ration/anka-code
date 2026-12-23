@@ -1,6 +1,6 @@
 # Known limits
 
-What Anka Code cannot do yet, or where you should be careful. Version 0.2.
+What Anka Code cannot do yet, or where you should be careful. Version 0.3.
 
 | Area | Limit |
 | --- | --- |
@@ -10,6 +10,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.2.
 | Windows | Not supported. |
 | `anka run`, `anka work`, API | They work on a copy without the Git history, the network, or files Git ignores, and cannot install anything. Tasks that need one of these belong in the console. |
 | API | One token and one workspace. Not meant for several users or a public address. |
-| Extensions | MCP servers cannot be connected. |
+| MCP | Only servers that are started as a program, and only their tools. `/undo` does not take back what such a tool did. `anka run`, `anka work`, and the API do not use them. |
+| Own model servers | They count as free unless you state their prices, so a budget does not stop them. |
 
 Security boundaries are described in [SECURITY.md](../SECURITY.md).

@@ -21,6 +21,14 @@ from anka.protocols.messages import AnkaMessage
 logger = logging.getLogger("anka.models.adapters.google")
 
 
+def _declaration(tool: Dict[str, Any]) -> Dict[str, Any]:
+    """Foreign tools may use all of JSON Schema, which has a field of its own."""
+    if not tool["name"].startswith("mcp__"):
+        return dict(tool)
+    declaration = {key: value for key, value in tool.items() if key != "parameters"}
+    return {**declaration, "parametersJsonSchema": tool["parameters"]}
+
+
 class GoogleAdapter(ModelAdapter):
     """Adapter for Google Gemini API (Gemini 2.5 Pro, Gemini 2.5 Flash)."""
 
@@ -69,7 +77,7 @@ class GoogleAdapter(ModelAdapter):
         if system_prompt:
             payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
         if tools:
-            payload["tools"] = [{"functionDeclarations": [dict(tool) for tool in tools]}]
+            payload["tools"] = [{"functionDeclarations": [_declaration(tool) for tool in tools]}]
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
             f"{quote(self.model_name, safe='')}"

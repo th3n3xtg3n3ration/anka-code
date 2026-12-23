@@ -98,7 +98,10 @@ def text_protocol(tools: Sequence[Dict[str, Any]]) -> str:
     ]
     for tool in tools:
         properties = tool["parameters"]["properties"]
-        arguments = {name: info.get("description", "") for name, info in properties.items()}
+        arguments = {
+            name: info.get("description", "") if isinstance(info, dict) else ""
+            for name, info in properties.items()
+        }
         lines.append(
             f"- {tool['name']}: {tool['description']} "
             f"Arguments: {json.dumps(arguments, ensure_ascii=False)}"

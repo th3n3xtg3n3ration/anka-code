@@ -54,7 +54,9 @@ anka
 - **Works while you are away.** Queue tasks and run `anka work`: only changes
   whose tests pass are applied.
 - **Uses the model you choose.** Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter,
-  or a local model through Ollama.
+  a local model through Ollama, or any server that speaks the OpenAI protocol.
+- **Learns new tools.** Connect MCP servers; Anka asks before it uses them.
+- **Fits into scripts.** `anka run --json` answers with a patch and a test result.
 - **Speaks English and Turkish.** `/language` switches.
 
 ![Anka shows a diff and asks before editing](docs/assets/question.png)
@@ -82,7 +84,7 @@ The small phoenix in the corner shows what Anka is doing.
 - [Architecture](docs/architecture.md) and [known limits](docs/limits.md)
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-Anka Code is young: version 0.2 is an alpha. Use it in projects under version
+Anka Code is young: version 0.3 is an alpha. Use it in projects under version
 control, and read its changes before you ship them.
 
 ## License

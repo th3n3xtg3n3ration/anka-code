@@ -4,6 +4,7 @@ import asyncio
 import os
 import stat
 import subprocess
+import sys
 import time
 from io import StringIO
 from pathlib import Path
@@ -529,3 +530,23 @@ def test_the_queue_is_worked_off_in_the_console(console_shell, monkeypatch):
     assert "1 succeeded, 0 failed" in printed
     assert Path("made.txt").read_text(encoding="utf-8") == "x\n"
     assert "Undone" in shell.run("/undo") and not Path("made.txt").exists()
+
+
+def test_mcp_servers_are_listed_and_a_project_cannot_add_any(console_shell, monkeypatch):
+    server = Path(__file__).parent.parent / "mcp_server.py"
+    text = f"mcp_servers:\n  demo:\n    command: {sys.executable}\n    args: ['{server}']\n"
+    Path(".anka.yaml").write_text(text, encoding="utf-8")
+    shell = AnkaInteractiveShell()
+    assert shell.mcp.servers == []
+    config_root().mkdir(parents=True, exist_ok=True)
+    (config_root() / "anka.yaml").write_text(text, encoding="utf-8")
+    shell = AnkaInteractiveShell()
+
+    async def look():
+        await shell.handle("/mcp")
+        await shell.handle("/mcp restart")
+        await shell.mcp.close()
+
+    asyncio.run(look())
+    printed = shell.console.file.getvalue()
+    assert printed.count("✓ demo  5 tools") == 2 and "Repeat a text" in printed

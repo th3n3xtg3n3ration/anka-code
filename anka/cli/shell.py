@@ -19,6 +19,7 @@ from rich.table import Table
 from rich.text import Text
 
 from anka.agent import Agent, TurnReport
+from anka.agent.mcp import McpHub
 from anka.agent.permissions import Permissions
 from anka.cli import language
 from anka.cli.commands import (
@@ -113,6 +114,7 @@ class AnkaInteractiveShell:
                 "/language": lambda: language.LANGUAGES,
                 "/login": self._login_providers,
                 "/queue": lambda: ("add", "cancel"),
+                "/mcp": lambda: ("restart",),
             },
             extra_commands=self._own_command_names,
             history_path=config_root() / "history",
@@ -122,6 +124,7 @@ class AnkaInteractiveShell:
         self.validator = WorkspaceValidator(
             self.root_path, validation.commands, validation.timeout_seconds
         )
+        self.mcp = McpHub(self.cfg.mcp_servers, self.root_path)
         self.agent = Agent(
             self.gateway,
             self.root_path,
@@ -130,6 +133,7 @@ class AnkaInteractiveShell:
             permissions=self.permissions,
             max_repairs=validation.max_repairs,
             max_budget_usd=self.cfg.budget.max_usd_per_task,
+            mcp=self.mcp,
         )
         self.handlers: Dict[str, Callable[[str], Awaitable[None]]] = {
             name: getattr(self, f"_command_{name[1:]}") for name in COMMANDS
@@ -153,13 +157,19 @@ class AnkaInteractiveShell:
         self.screen.on_mode = self._mode_changed
         self.screen.set_title(f"Anka · {self.root_path.name}")
         try:
-            asyncio.run(self.screen.run(self._serve))
+            asyncio.run(self._run_screen())
         except KeyboardInterrupt:
             pass
         finally:
             self.agent.toolbox.close()
             self.screen.set_title("")
         self.console.print(f"[dim]{t('Goodbye.')}[/dim]")
+
+    async def _run_screen(self) -> None:
+        try:
+            await self.screen.run(self._serve)
+        finally:
+            await self.mcp.close()
 
     async def _serve(self) -> None:
         """Handle one input after the other; the prompt stays usable meanwhile."""
@@ -812,6 +822,36 @@ class AnkaInteractiveShell:
         self.cred_mgr.set_key(provider, key)
         self.console.print(f"[green]✓ {t('Saved the {provider} key.', provider=provider)}[/green]")
 
+    async def _command_mcp(self, argument: str) -> None:
+        if argument not in {"", "restart"}:
+            raise RuntimeError(t("Usage: {usage}", usage="/mcp [restart]"))
+        if not self.mcp.servers:
+            where = self.config_mgr.global_config_path
+            self.console.print(
+                Text(t("No MCP servers yet. Add them to {path}", path=where), LOOK.muted)
+            )
+            return
+        if argument:
+            await self.mcp.close()
+        self.view.begin()
+        self.view.working("Starting MCP servers")
+        with self._busy(self.view.render, self.view.status):
+            await self.mcp.start()
+        for server in self.mcp.servers:
+            good = server.running
+            count = counted(len(server.tools), "{count} tool", "{count} tools")
+            self.console.print(
+                Text.assemble(
+                    ("✓ " if good else "✗ ", LOOK.good if good else LOOK.bad),
+                    (server.name, "bold"),
+                    f"  {count}" if good else f"  {printable(server.error or t('ended'))}",
+                )
+            )
+            for tool in server.tools if good else []:
+                line = Text(f"    {printable(tool.name)}  ")
+                line.append(printable(" ".join(tool.description.split())), LOOK.muted)
+                self.console.print(line, no_wrap=True, overflow="ellipsis")
+
     async def _command_permissions(self, _argument: str) -> None:
         if not self.permissions.rules:
             self.console.print(
@@ -828,6 +868,7 @@ class AnkaInteractiveShell:
             "write": t("may change project files"),
             "full": t("outside the sandbox"),
             "fetch": "web",
+            "mcp": "MCP",
         }
         options = [
             Option(rule, rule.partition(":")[2][:60], t(meanings.get(rule.partition(":")[0], "")))

@@ -43,6 +43,16 @@ class EndpointConfig(BaseModel):
     output_usd_per_million: float = Field(default=0.0, ge=0)
 
 
+class McpServerConfig(BaseModel):
+    """A program that offers tools over the Model Context Protocol."""
+
+    command: str = Field(min_length=1)
+    args: List[str] = Field(default_factory=list)
+    # ${NAME} stands for a variable of the user's environment.
+    env: Dict[str, str] = Field(default_factory=dict)
+    enabled: bool = True
+
+
 class AnkaCLIConfig(BaseModel):
     """Root configuration schema for anka.yaml."""
 
@@ -50,10 +60,11 @@ class AnkaCLIConfig(BaseModel):
     validation: ValidationConfig = Field(default_factory=ValidationConfig)
     # Only from the global file; see PERSONAL_SETTINGS.
     endpoints: Dict[str, EndpointConfig] = Field(default_factory=dict)
+    mcp_servers: Dict[str, McpServerConfig] = Field(default_factory=dict)
 
 
 # A repository must not choose where code is sent or which programs start.
-PERSONAL_SETTINGS = ("endpoints",)
+PERSONAL_SETTINGS = ("endpoints", "mcp_servers")
 
 
 class ConfigManager:

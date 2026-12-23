@@ -35,6 +35,7 @@ The following controls are enforced:
 - `anka run` and unattended tasks work on a copy that lacks the files Git ignores, and
   cannot get anything approved that leaves the sandbox;
 - unattended tasks are applied only after the project's tests pass;
+- MCP servers and own model servers come from your global settings, never from a project;
 - file batches use atomic replacement and rollback;
 - the console and `anka run` ask before changing files, unless you switch that off;
 - credentials are resolved from environment variables, OS keyring, or a
@@ -53,6 +54,8 @@ The following controls are enforced:
   the Anka configuration directory, readable only by your account.
 - Editing without asking, `--approval-mode Autonomous`, `anka work`, and API `auto_apply=true` intentionally bypass
   interactive approval.
+- MCP servers run outside the sandbox with your permissions, without the keys of model
+  providers. What their tools return is sent to the model.
 - A command you allow outside the sandbox, or start with `!`, runs with your own
   permissions.
 

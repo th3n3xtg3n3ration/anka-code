@@ -127,6 +127,16 @@ TURKISH: Dict[str, str] = {
     "Run this command?": "Bu komut çalıştırılsın mı?",
     "Fetch this page?": "Bu sayfa alınsın mı?",
     "Wants to run": "Çalıştırmak istiyor",
+    "Wants to use": "Kullanmak istiyor",
+    "Use this tool?": "Bu araç kullanılsın mı?",
+    "Outside the sandbox: this program is your own": "Korumalı alanın dışında: senin eklediğin program",
+    "Used": "Kullanıldı",
+    "Starting MCP servers": "MCP sunucuları başlatılıyor",
+    "Tools from MCP servers, and starting them again": "MCP sunucularının araçları ve yeniden başlatma",
+    "No MCP servers yet. Add them to {path}": "Henüz MCP sunucusu yok. Ekleyeceğin yer: {path}",
+    "{count} tool": "{count} araç",
+    "{count} tools": "{count} araç",
+    "ended": "sonlandı",
     "Wants to fetch": "Almak istiyor",
     "Outside the sandbox: with network and your own access": (
         "Korumalı alanın dışında: internet ve senin yetkilerinle"

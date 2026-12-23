@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from anka.agent.events import AgentEvents
+from anka.agent.mcp import McpHub
 from anka.agent.permissions import Permissions
 from anka.agent.prompts import COMPACT_PROMPT, MODE_NOTES, build_system_prompt, text_protocol
 from anka.agent.tools import READ_ONLY_MODES, Toolbox, TurnContext
@@ -62,6 +63,7 @@ class Agent:
         max_repairs: int = 2,
         max_budget_usd: Optional[float] = None,
         checkpoints: Optional[CheckpointStore] = None,
+        mcp: Optional[McpHub] = None,
     ) -> None:
         self.gateway = gateway
         self.root_path = root_path.resolve()
@@ -70,7 +72,7 @@ class Agent:
         self.validator = validator
         self.max_repairs = max_repairs
         self.max_budget_usd = max_budget_usd
-        self.toolbox = Toolbox(self.root_path, self.events, permissions)
+        self.toolbox = Toolbox(self.root_path, self.events, permissions, mcp)
         self.checkpoints = checkpoints or CheckpointStore(self.root_path)
         self.messages: List[AnkaMessage] = []
         self.system_prompt = ""
@@ -116,6 +118,7 @@ class Agent:
     async def run(self, request: str, *, model: str, mode: str = "ask") -> TurnReport:
         """Work on one request until it is answered, declined, or stopped."""
         started = time.monotonic()
+        await self._start_mcp()
         report = TurnReport()
         checkpoint = self.checkpoints.begin(" ".join(request.split())[:200])
         turn = self.turn = TurnContext(mode=mode, checkpoint=checkpoint)
@@ -133,6 +136,15 @@ class Agent:
             report.seconds = time.monotonic() - started
             self._save(request, model, report)
         return report
+
+    async def _start_mcp(self) -> None:
+        """Start the user's tool servers with the first request that could need them."""
+        hub = self.toolbox.mcp
+        if hub is None or hub.started or not hub.servers:
+            return
+        self.events.working("Starting MCP servers")
+        for problem in await hub.start():
+            self.events.notice(f"MCP server {problem}")
 
     async def _loop(self, request: str, model: str, turn: TurnContext, report: TurnReport) -> None:
         repeats: Dict[str, int] = {}

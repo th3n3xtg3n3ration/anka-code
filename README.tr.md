@@ -54,7 +54,10 @@ anka
 - **Sen yokken çalışır.** İşleri sıraya koyup `anka work` çalıştır: yalnızca
   testleri geçen değişiklikler uygulanır.
 - **Seçtiğin modeli kullanır.** Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter
-  ya da Ollama ile kendi bilgisayarındaki bir model.
+  Ollama ile kendi bilgisayarındaki bir model ya da OpenAI protokolünü konuşan
+  herhangi bir sunucu.
+- **Yeni araçlar öğrenir.** MCP sunucuları bağla; Anka kullanmadan önce sorar.
+- **Betiklere uyar.** `anka run --json` yama ve test sonucuyla yanıt verir.
 - **Türkçe ve İngilizce konuşur.** `/language` ile değiştirirsin.
 
 ![Anka farkı gösterip düzenlemeden önce soruyor](docs/assets/question.png)
@@ -84,7 +87,7 @@ Ayrıntılı belgeler İngilizcedir.
 - [Mimari](docs/architecture.md) ve [bilinen sınırlar](docs/limits.md)
 - [Güvenlik](SECURITY.md) · [Katkı](CONTRIBUTING.md) · [Değişiklikler](CHANGELOG.md)
 
-Anka Code daha genç: 0.2 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
+Anka Code daha genç: 0.3 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
 değişiklikleri yayına almadan önce oku.
 
 ## Lisans

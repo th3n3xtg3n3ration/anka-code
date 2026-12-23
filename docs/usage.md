@@ -9,6 +9,8 @@ The command is `anka`, and Anka is what this guide calls the agent.
 - [Working without you](#working-without-you)
 - [Tests](#tests)
 - [Models and keys](#models-and-keys)
+- [Your own model server](#your-own-model-server)
+- [MCP servers](#mcp-servers)
 - [Settings and files](#settings-and-files)
 - [REST API](#rest-api)
 
@@ -56,6 +58,7 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `/theme [name]` | Colors and mascot, with a preview |
 | `/language [en\|tr]` | Language of the console |
 | `/login [provider]` | Save a provider API key |
+| `/mcp [restart]` | Tools from MCP servers, and starting them again |
 | `/permissions` | What you allowed for good, and taking it back |
 | `/config` | Configuration files and limits |
 | `/doctor` | Diagnose the installation |
@@ -105,12 +108,21 @@ sandbox, so nothing can be downloaded or installed.
 | Command | Purpose |
 | --- | --- |
 | `anka` | Start the console |
-| `anka run "<task>"` | Run one task (`--model`, `--budget`, `--approval-mode`, `--root`) |
+| `anka run "<task>"` | Run one task (`--model`, `--budget`, `--approval-mode`, `--root`, `--stdin`, `--json`) |
 | `anka queue add\|list\|show\|cancel` | Manage queued tasks |
 | `anka work` | Run queued tasks without questions |
 | `anka undo` | Revert the last applied task |
 | `anka login --provider <name>` | Store a provider key |
 | `anka status`, `config`, `doctor` | Inspect the project, the settings, the installation |
+
+In scripts, `--stdin` adds what is piped in, `--approval-mode Plan` changes
+nothing, and `--json` prints the result as one document while the steps go to
+stderr. The exit code is 0 only when the task succeeded.
+
+```bash
+pytest 2>&1 | anka run "Why do these fail?" --stdin
+anka run "Add type hints to utils.py" --approval-mode Plan --json | jq -r .diff > hints.patch
+```
 
 ## Working without you
 
@@ -162,6 +174,45 @@ If a model fails, another configured provider may take over, with two exceptions
 a local model is never replaced by one in the cloud, and `openrouter/free` only
 by a local one. How well Anka works depends on the model; free ones vary a lot.
 
+## Your own model server
+
+Any server that speaks the OpenAI chat protocol works. Add it to
+`~/.anka/anka.yaml`:
+
+```yaml
+endpoints:
+  lmstudio:
+    url: http://localhost:1234/v1
+    context_window: 32000
+  groq:
+    url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY        # the variable that holds the key
+    input_usd_per_million: 0.59      # optional; counts towards the budget
+    output_usd_per_million: 0.79
+```
+
+Its models appear in `/model` as `lmstudio/<model>`. If the server does not list
+them, name them with `models: [...]`. Another provider never takes over for such a
+server.
+
+## MCP servers
+
+MCP servers give Anka further tools, such as a database or an issue tracker. Add
+them to `~/.anka/anka.yaml`:
+
+```yaml
+mcp_servers:
+  issues:
+    command: npx
+    args: ["-y", "some-mcp-server"]
+    env:
+      TOKEN: ${ISSUES_TOKEN}         # taken from your environment
+```
+
+They start with your first request. `/mcp` shows them and their tools, and
+`/mcp restart` starts them again. They run outside the sandbox, so Anka asks
+before using a tool until you allow it for this project.
+
 ## Settings and files
 
 `~/.anka/anka.yaml` holds your settings, `.anka.yaml` in a project overrides them:
@@ -174,6 +225,9 @@ validation:
   timeout_seconds: 300
   max_repairs: 2
 ```
+
+`endpoints` and `mcp_servers` are ignored in a project, so that a repository cannot
+choose where your code is sent or which programs start.
 
 Conversations, the queue, restore points, and history are kept in `~/.anka`.
 `ANKA_CONFIG_DIR` moves that folder, `ANKA_LANG=en|tr` sets the first language.

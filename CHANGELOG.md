@@ -3,6 +3,19 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.3.0 (2026-12-24)
+
+- MCP: tools of other programs can be used in the console. Anka asks before each
+  one unless you allow it for good; `/mcp` lists the servers.
+- Any server that speaks the OpenAI protocol can provide the model, for example
+  LM Studio, llama.cpp, vLLM, or Groq.
+- `anka run` for scripts: `--json` prints the result as one document, `--stdin`
+  adds what is piped in, and `--approval-mode Plan` changes nothing.
+- Results of `anka run --json`, the API, and `anka queue show` contain the change
+  as a patch.
+- Mistakes in `anka.yaml` are reported instead of ignored, and a section in a
+  project's `.anka.yaml` adds to yours instead of replacing it.
+
 ## 0.2.0 (2026-12-24)
 
 - `anka run`, `anka work`, `/work`, and the API now work step by step like the

@@ -45,6 +45,7 @@ COMMAND_LIST = (
     Command("/theme", "Colors and mascot, with a preview", "Settings", "[name]"),
     Command("/language", "Language of the console", "Settings", "[en|tr]", anytime=True),
     Command("/login", "Save a provider API key", "Settings", "[provider]"),
+    Command("/mcp", "Tools from MCP servers, and starting them again", "Settings", "[restart]"),
     Command("/permissions", "What you allowed for good, and taking it back", "Settings"),
     Command("/config", "Configuration files and limits", "Settings", anytime=True),
     Command("/doctor", "Diagnose the installation", "Settings"),

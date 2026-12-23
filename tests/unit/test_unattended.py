@@ -490,6 +490,10 @@ def test_the_patch_is_one_that_git_applies(project):
 @pytest.fixture
 def run(project, monkeypatch):
     """Call `anka run` with a scripted model."""
+    try:
+        runner = CliRunner(mix_stderr=False)
+    except TypeError:  # Newer versions always keep the two apart.
+        runner = CliRunner()
 
     def call_it(*arguments, replies, text=""):
         gateway = ScriptedGateway(*replies)
@@ -497,7 +501,7 @@ def run(project, monkeypatch):
         monkeypatch.setattr(
             WorkspaceValidator, "validate", lambda _self, _changes: ValidationReport(PASSED)
         )
-        result = CliRunner().invoke(app, ["run", *arguments, "--root", str(project)], input=text)
+        result = runner.invoke(app, ["run", *arguments, "--root", str(project)], input=text)
         return result, gateway
 
     return call_it

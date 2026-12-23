@@ -11,6 +11,7 @@ from rich.console import Console, Group, RenderableType
 from rich.text import Text
 
 from anka.agent.events import AgentEvents, Approval, Decision, FileChange
+from anka.agent.mcp import PREFIX
 from anka.agent.tools import ToolOutcome
 from anka.cli.language import counted, t
 from anka.cli.ui.composer import Status, request_band
@@ -302,6 +303,14 @@ class AgentView(AgentEvents):
                 self._headline(str(args["question"])),
                 Text(f"  ⎿ {printable(answer)}", style=LOOK.muted),
             )
+        elif name.startswith(PREFIX):
+            server, _, tool = name[len(PREFIX) :].partition("__")
+            summary = json.dumps(args, ensure_ascii=False) if args else ""
+            color = LOOK.muted if outcome.failed else ""
+            self._block(
+                self._headline("Used", f"{server} · {tool} {summary}", color=color, limit=160)
+            )
+            self._show_result(outcome.note or outcome.content)
         elif name != "update_plan":
             subject = str(args.get("url") or args.get("path") or args.get("command") or "")
             verb = "Fetched" if name == "fetch_url" else name
@@ -313,6 +322,18 @@ class AgentView(AgentEvents):
                 )
             else:
                 self._block(self._headline(verb, subject, limit=100))
+
+    def _show_result(self, text: str) -> None:
+        """Print the start of a longer text; the rest is there on request."""
+        lines = [line for line in printable(plain(text)).splitlines() if line.strip()]
+        for line in lines[:OUTPUT_LINES]:
+            self._line(("  │ ", LOOK.faint), (line, LOOK.muted))
+        hidden = len(lines) - OUTPUT_LINES
+        if hidden > 0:
+            hint = f" · {t(self.DETAILS_HINT)}" if self.DETAILS_HINT else ""
+            more = t("… {count} more lines", count=hidden)
+            self.console.print(Text(f"  │ {more}{hint}", style=LOOK.faint))
+            self._remember(text)
 
     @staticmethod
     def _exploration(name: str, args: Dict[str, Any], outcome: ToolOutcome) -> Tuple[str, str]:
@@ -433,8 +454,13 @@ class AgentView(AgentEvents):
             command, _, meaning = request.detail.partition("\n")
             if request.kind == "command":
                 command, _, meaning = request.detail.rpartition("\n")
+            wish = {"command": "Wants to run", "mcp": "Wants to use"}.get(
+                request.kind, "Wants to fetch"
+            )
+            if request.kind == "mcp":
+                command, meaning = request.detail, "Outside the sandbox: this program is your own"
             self._block(
-                self._headline("Wants to run" if request.kind == "command" else "Wants to fetch"),
+                self._headline(wish, request.title if request.kind == "mcp" else ""),
                 gutter(Text(printable(command), style="bold"), " "),
                 *([Text(f"  {t(meaning)}", style=LOOK.warn)] if meaning else []),
             )
@@ -447,7 +473,8 @@ class AgentView(AgentEvents):
         if request.change is not None:
             title = t(f"{request.change.verb} {{subject}}?", subject=request.change.path)
         else:
-            title = t("Run this command?" if request.kind == "command" else "Fetch this page?")
+            question = {"command": "Run this command?", "mcp": "Use this tool?"}
+            title = t(question.get(request.kind, "Fetch this page?"))
         answer = await self._question(title, [yes, always, no])
         if answer == "always" and request.kind == "edit":
             self.on_always()

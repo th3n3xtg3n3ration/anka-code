@@ -8,7 +8,7 @@ call reaches does not belong in the repository.
 | Package | Responsibility |
 | --- | --- |
 | `anka.cli` | Typer commands, the console, its two languages, and settings |
-| `anka.agent` | The agent: loop, tools, prompts, and permissions |
+| `anka.agent` | The agent: loop, tools, prompts, permissions, and the MCP client |
 | `anka.conversation` | Stored conversations and the read-only project tools |
 | `anka.gateway` | Provider selection, retries, and fallback |
 | `anka.models.adapters` | Provider-specific HTTP request and response mapping |
@@ -88,6 +88,8 @@ flowchart LR
 - Generated paths must be relative to the selected workspace.
 - `.git` and `.anka` paths are protected.
 - Commands run in a sandbox; anything beyond it needs an approval or a stored rule.
+- Model servers and MCP servers are read from the global settings only. A repository must
+  not choose where code is sent or which programs start.
 - The API requires a bearer token, and `auto_apply=true` an operator setting.
 
 ## State and storage
