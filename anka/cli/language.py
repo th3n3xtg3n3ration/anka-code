@@ -1,0 +1,398 @@
+"""The console's language. English texts are the keys of the translations."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from typing import Any, Dict
+
+from anka.workspace import atomic_write, config_root
+
+LANGUAGES = {"en": "English", "tr": "Türkçe"}
+
+TURKISH: Dict[str, str] = {
+    # The box
+    "Ready": "Hazır",
+    "Done": "Bitti",
+    "Stopped": "Durduruldu",
+    "Working": "Çalışıyor",
+    "That did not work": "Bu olmadı",
+    "Ask anything, or describe a change": "Bir şey sor ya da istediğin değişikliği anlat",
+    "asks before edits": "düzenlemeden önce sorar",
+    "edits without asking": "sormadan düzenler",
+    "only plans, changes nothing": "yalnızca planlar, dosyalara dokunmaz",
+    "esc stops": "esc durdurur",
+    "/undo takes it back": "/undo geri alır",
+    "Press Ctrl+C again to leave": "Çıkmak için bir daha Ctrl+C",
+    "quiet for {seconds}s": "{seconds} sn'dir ses yok",
+    "/model switches": "/model değiştirir",
+    "{count} line": "{count} satır",
+    "{count} lines": "{count} satır",
+    "{count} file": "{count} dosya",
+    "{count} files": "{count} dosya",
+    "{count} match": "{count} eşleşme",
+    "{count} matches": "{count} eşleşme",
+    "{count} file changed": "{count} dosya değişti",
+    "{count} files changed": "{count} dosya değişti",
+    "{count} queued": "{count} sırada",
+    "{share} context": "bağlam {share}",
+    "{number}/{count} · Tab inserts · Esc closes": "{number}/{count} · Tab ekler · Esc kapatır",
+    "next: {text}": "sıradaki adıma: {text}",
+    "then: {text}": "sonra: {text}",
+    # Welcome
+    "commands": "komutlar",
+    "mention a file": "dosya göster",
+    "run a shell command": "kabuk komutu çalıştır",
+    "colors and mascot": "renkler ve maskot",
+    "No model yet: /login openrouter, or start Ollama.": (
+        "Henüz model yok: /login openrouter yaz ya da Ollama'yı başlat."
+    ),
+    "Goodbye.": "Görüşürüz.",
+    # Steps
+    "Thinking": "Düşünüyor",
+    "Writing": "Yazıyor",
+    "Editing": "Düzenliyor",
+    "Deleting": "Siliyor",
+    "Reading": "Okuyor",
+    "Searching": "Arıyor",
+    "Listing files": "Dosyaları listeliyor",
+    "Preparing a command": "Komut hazırlıyor",
+    "Fetching": "Sayfayı alıyor",
+    "Planning": "Planlıyor",
+    "Asking": "Soruyor",
+    "Running {subject}": "Çalıştırıyor: {subject}",
+    "Editing {subject}": "Düzenliyor: {subject}",
+    "Writing {subject}": "Yazıyor: {subject}",
+    "Deleting {subject}": "Siliyor: {subject}",
+    "Reading {subject}": "Okuyor: {subject}",
+    "Searching {subject}": "Arıyor: {subject}",
+    "Listing files {subject}": "Dosyaları listeliyor: {subject}",
+    "Running the tests": "Testleri çalıştırıyor",
+    "Testing the change": "Değişikliği test ediyor",
+    "Checking whether the tests passed before": "Testler önceden geçiyor muydu, bakıyor",
+    "Summarizing the conversation": "Konuşmayı özetliyor",
+    "Summarizing the conversation to make room": "Yer açmak için konuşmayı özetliyor",
+    "The conversation was summarized to make room": "Yer açmak için konuşma özetlendi",
+    "Stopped: the model kept repeating the same step": (
+        "Durduruldu: model aynı adımı tekrarlayıp durdu"
+    ),
+    "Paused: this took very many steps. Say continue to go on": (
+        "Ara verildi: iş çok uzun sürdü. Sürdürmek için devam yaz"
+    ),
+    "{model} did not answer, switched to {other}": "{model} yanıt vermedi, {other} kullanılıyor",
+    # Results
+    "Explored": "İncelendi",
+    "Edit": "Düzenleme",
+    "Create": "Yeni dosya",
+    "Delete": "Silme",
+    "Ran": "Çalıştı",
+    "Fetched": "Alındı",
+    "Declined": "Reddedildi",
+    "Read {files}": "Okundu: {files}",
+    'Searched "{pattern}" ({note})': '"{pattern}" arandı ({note})',
+    'Searched "{pattern}" in {files} ({note})': '{files} içinde "{pattern}" arandı ({note})',
+    "Listed {pattern} ({note})": "Listelendi: {pattern} ({note})",
+    "Listed the project ({note})": "Proje listelendi ({note})",
+    "Could not read {files}": "Okunamadı: {files}",
+    "failed": "başarısız",
+    "no answer": "yanıt yok",
+    "… {count} more steps": "… {count} adım daha",
+    "… {count} more above · Ctrl+O shows all": "… üstte {count} satır daha · Ctrl+O hepsini gösterir",
+    "… {count} more lines": "… {count} satır daha",
+    "stopped: time limit": "durduruldu: süre doldu",
+    "exit code {code}": "çıkış kodu {code}",
+    "Tests passed": "Testler geçti",
+    "Tests passed after the repair": "Onarımdan sonra testler geçti",
+    "Tests failed": "Testler başarısız",
+    "Not tested": "Test edilmedi",
+    "no runnable tests were found": "çalıştırılabilecek test bulunamadı",
+    # Questions
+    "Edit {subject}?": "{subject} düzenlensin mi?",
+    "Create {subject}?": "{subject} oluşturulsun mu?",
+    "Delete {subject}?": "{subject} silinsin mi?",
+    "Run this command?": "Bu komut çalıştırılsın mı?",
+    "Fetch this page?": "Bu sayfa alınsın mı?",
+    "Wants to run": "Çalıştırmak istiyor",
+    "Wants to fetch": "Almak istiyor",
+    "Outside the sandbox: with network and your own access": (
+        "Korumalı alanın dışında: internet ve senin yetkilerinle"
+    ),
+    "In the sandbox: may change project files, no network": (
+        "Korumalı alanda: proje dosyalarını değiştirebilir, internet yok"
+    ),
+    "Yes": "Evet",
+    "No, stop here": "Hayır, dur",
+    "Yes, and stop asking about edits": "Evet, düzenlemeleri bir daha sorma",
+    "Yes, always allow {what} in this project": "Evet, bu projede hep izin ver: {what}",
+    "exactly this": "yalnızca bu komut",
+    "● Anka needs you": "● Anka seni bekliyor",
+    "Anka is working": "Anka çalışıyor",
+    "Earlier requests": "Önceki istekler",
+    "↑↓ choose · Enter confirm · Esc cancel": "↑↓ seç · Enter onayla · Esc vazgeç",
+    " · type to filter": " · yazarak süz",
+    "  no match\n": "  eşleşme yok\n",
+    "Carry out this plan?": "Bu plan uygulansın mı?",
+    "Yes, and ask before each edit": "Evet, her düzenlemeden önce sor",
+    "Yes, edit without asking": "Evet, sormadan düzenle",
+    "Not yet, keep planning": "Henüz değil, plana devam",
+    # Command list
+    "Work": "Çalışma",
+    "Project": "Proje",
+    "Conversation": "Konuşma",
+    "Unattended": "Gözetimsiz",
+    "Settings": "Ayarlar",
+    "Keys": "Tuşlar",
+    "Your commands": "Senin komutların",
+    "Think a change through first, without touching files": "Dosyalara dokunmadan önce planla",
+    "Look for bugs in the uncommitted changes": "Commit edilmemiş değişikliklerde hata ara",
+    "Commit the current changes with a fitting message": (
+        "Değişiklikleri uygun bir mesajla commit et"
+    ),
+    "Write AGENTS.md: what Anka should know about this project": (
+        "AGENTS.md yaz: Anka'nın bu proje hakkında bilmesi gerekenler"
+    ),
+    "Send the last request again": "Son isteği yeniden gönder",
+    "Show uncommitted changes": "Commit edilmemiş değişiklikleri göster",
+    "Revert everything the last request changed": "Son isteğin değiştirdiklerini geri al",
+    "Run the project's tests in the sandbox": "Projenin testlerini korumalı alanda çalıştır",
+    "Project, model, and safety at a glance": "Proje, model ve güvenlik özeti",
+    "Start a new conversation": "Yeni konuşma başlat",
+    "Continue an earlier conversation": "Önceki bir konuşmayı sürdür",
+    "Summarize the conversation to free up context": "Yer açmak için konuşmayı özetle",
+    "Copy the last answer to the clipboard": "Son yanıtı panoya kopyala",
+    "Tokens, cost, and context of this session": "Bu oturumun token, ücret ve bağlam bilgisi",
+    "Clear the screen": "Ekranı temizle",
+    "List tasks for later, or add / cancel one": "Sonraki işleri listele, ekle ya da iptal et",
+    "Work through the queue without questions": "Sıradaki işleri soru sormadan yap",
+    "Ask before edits, edit freely, or only plan": "Önce sor, serbest düzenle ya da yalnızca planla",
+    "Choose the model; the choice is remembered": "Modeli seç; seçim hatırlanır",
+    "Colors and mascot, with a preview": "Renkler ve maskot, önizlemeli",
+    "Language of the console": "Konsolun dili",
+    "Save a provider API key": "Sağlayıcı API anahtarı kaydet",
+    "What you allowed for good, and taking it back": "Kalıcı izinlerin; geri de alabilirsin",
+    "Configuration files and limits": "Ayar dosyaları ve sınırlar",
+    "Diagnose the installation": "Kurulumu denetle",
+    "Show this help": "Bu yardımı göster",
+    "Leave Anka": "Anka'dan çık",
+    "Say what you want in your own words. Anka reads, edits, and tests.": (
+        "Ne istediğini kendi cümlelerinle yaz. Anka okur, düzenler ve test eder."
+    ),
+    "Enter while Anka works": "Anka çalışırken Enter",
+    "Add to the request; Anka reads it at the next step": ("İsteğe ekle; Anka sonraki adımda okur"),
+    "Stop the current work": "Süren işi durdur",
+    "Ask before edits / edit freely / plan only": "Önce sor / serbest düzenle / yalnızca planla",
+    "Show the last shortened output or diff in full": "Kısaltılan son çıktıyı tam göster",
+    "Search earlier requests": "Önceki isteklerde ara",
+    "Write the request in your editor": "İsteği metin düzenleyicinde yaz",
+    "New line": "Yeni satır",
+    "Mention a file": "Dosya göster",
+    "Run a shell command yourself": "Kendin kabuk komutu çalıştır",
+    "Ctrl+C twice, Ctrl+D": "İki kez Ctrl+C, Ctrl+D",
+    "!command": "!komut",
+    "@path": "@dosya",
+    "Leave": "Çık",
+    # Command answers
+    " Did you mean {command}?": " {command} mi demek istedin?",
+    " See /help.": " /help yazabilirsin.",
+    "Unknown command {command}.": "{command} diye bir komut yok.",
+    "Usage: {usage}": "Kullanım: {usage}",
+    "Plan mode: nothing gets changed. ⇧Tab leaves it.": (
+        "Plan modu: hiçbir şey değişmez. ⇧Tab ile çıkarsın."
+    ),
+    "No uncommitted changes to review.": "İncelenecek değişiklik yok.",
+    "Nothing to commit.": "Commit edilecek bir şey yok.",
+    "There is no earlier request in this session": "Bu oturumda daha önce istek yok",
+    "No uncommitted changes.": "Commit edilmemiş değişiklik yok.",
+    "New files:": "Yeni dosyalar:",
+    "Not run: {reason}": "Çalıştırılmadı: {reason}",
+    "Undone:": "Geri alındı:",
+    "Restored": "Eski hâline döndü:",
+    "Removed": "Kaldırıldı:",
+    "There is nothing to undo": "Geri alınacak bir şey yok",
+    "clean": "temiz",
+    "uncommitted changes": "commit edilmemiş değişiklik var",
+    "no git": "git yok",
+    "commands and tests run without network, secrets, or access outside the project": (
+        "komutlar ve testler internetsiz, şifrelere ve proje dışına erişmeden çalışır"
+    ),
+    "unavailable here: every command needs your approval": (
+        "burada yok: her komut için onayın gerekir"
+    ),
+    "Model": "Model",
+    "Mode": "Mod",
+    "Sandbox": "Korumalı alan",
+    "Queue": "Sıra",
+    " (not available)": " (kullanılamıyor)",
+    "{queued} queued, {running} running": "{queued} sırada, {running} çalışıyor",
+    "New conversation.": "Yeni konuşma.",
+    "There are no earlier conversations in this project": "Bu projede önceki konuşma yok",
+    "{count} turn": "{count} tur",
+    "{count} turns": "{count} tur",
+    "Which conversation?": "Hangi konuşma?",
+    "Unknown conversation: {name}": "Böyle bir konuşma yok: {name}",
+    "Resumed": "Sürdürülüyor",
+    "Last: {text}": "Son istek: {text}",
+    "The conversation is now a short summary.": "Konuşma artık kısa bir özet.",
+    "There is no conversation to summarize": "Özetlenecek konuşma yok",
+    "The model rejected the conversation; /new starts over": (
+        "Model konuşmayı kabul etmedi; /new baştan başlatır"
+    ),
+    "There is no answer to copy yet": "Kopyalanacak yanıt henüz yok",
+    "Copied": "Kopyalandı",
+    "{count} characters": "{count} karakter",
+    "This session": "Bu oturum",
+    "Context": "Bağlam",
+    "{tokens} tokens, {cost}": "{tokens} token, {cost}",
+    "{used} of about {all} tokens ({share})": "yaklaşık {all} tokenin {used} kadarı ({share})",
+    "Limit per request": "İstek başına sınır",
+    "Queued": "Sıraya eklendi",
+    "/work runs it": "/work başlatır",
+    "Unknown task: {name}": "Böyle bir iş yok: {name}",
+    "Use /queue, /queue add <task>, or /queue cancel <id>": (
+        "/queue, /queue add <iş> ya da /queue cancel <no> yaz"
+    ),
+    "Nothing queued. /queue add <task>": "Sırada iş yok. /queue add <iş>",
+    "The queue is empty. /queue add <task>": "Sıra boş. /queue add <iş>",
+    "{done} succeeded, {failed} failed": "{done} başarılı, {failed} başarısız",
+    "stopping": "durduruluyor",
+    "queued": "sırada",
+    "running": "çalışıyor",
+    "succeeded": "başarılı",
+    "cancelled": "iptal",
+    # Settings
+    "How should changes be handled?": "Değişiklikler nasıl yapılsın?",
+    "Choose one of: {names}": "Şunlardan birini seç: {names}",
+    "Mode: {mode}": "Mod: {mode}",
+    "No model is available: /login adds a provider": (
+        "Kullanılabilecek model yok: /login ile sağlayıcı ekle"
+    ),
+    "let Anka choose": "Anka seçsin",
+    "Which model?": "Hangi model?",
+    "Unknown model {name}. /model lists the usable ones": (
+        "{name} diye bir model yok. /model kullanılabilenleri listeler"
+    ),
+    "{name} is not available: no key, or not installed": (
+        "{name} kullanılamıyor: anahtar yok ya da kurulu değil"
+    ),
+    "Model: ": "Model: ",
+    "Which colors?": "Hangi renkler?",
+    "Which mascot?": "Hangi maskot?",
+    "Which language?": "Hangi dil?",
+    "Colors: ": "Renkler: ",
+    "  Mascot: ": "  Maskot: ",
+    "Language: ": "Dil: ",
+    "embers: orange, red, gold": "kor: turuncu, kızıl, altın",
+    "dawn: pink, violet, gold": "şafak: pembe, mor, altın",
+    "Iznik tiles: turquoise, cream, coral": "İznik çinisi: turkuaz, krem, mercan",
+    "blue flame: blue, ice, gold": "mavi alev: mavi, buz, altın",
+    "a young phoenix": "yavru anka",
+    "a phoenix with raised wings": "kanat açan anka",
+    "a spirit of embers": "kor ruhu",
+    "no mascot": "maskot yok",
+    "on this computer, free": "bu bilgisayarda, ücretsiz",
+    "{provider}, free": "{provider}, ücretsiz",
+    "{provider}, paid": "{provider}, ücretli",
+    "Which provider?": "Hangi sağlayıcı?",
+    "configured": "ayarlı",
+    "API key for {provider} (hidden): ": "{provider} API anahtarı (gizli): ",
+    "Nothing was saved.": "Hiçbir şey kaydedilmedi.",
+    "Saved the {provider} key.": "{provider} anahtarı kaydedildi.",
+    "Nothing is allowed for good. Anka asks for commands that leave the sandbox, and for edits "
+    "unless you switch with ⇧Tab.": (
+        "Kalıcı izin yok. Anka korumalı alandan çıkan komutları sorar; düzenlemeleri de sorar, "
+        "⇧Tab ile değiştirmediysen."
+    ),
+    "may change project files": "proje dosyalarını değiştirebilir",
+    "outside the sandbox": "korumalı alanın dışında",
+    "web": "web",
+    "Allowed without asking. Take one back?": "Sormadan izinli olanlar. Birini geri al?",
+    "Anka will ask again.": "Anka yeniden soracak.",
+    "Global file": "Genel dosya",
+    "Project file": "Proje dosyası",
+    "Own commands": "Kendi komutların",
+    "Budget per request": "İstek başına bütçe",
+    "Test commands": "Test komutları",
+    "detected automatically": "kendiliğinden bulunur",
+    "Test timeout": "Test süresi",
+    "Repair attempts": "Onarım denemesi",
+    "Providers": "Sağlayıcılar",
+    "none": "yok",
+    # Diagnosis
+    "Workspace": "Çalışma klasörü",
+    "Git repository": "Git deposu",
+    "Not installed": "Kurulu değil",
+    "Detected": "Bulundu",
+    "Not detected (run `git init`)": "Bulunamadı (`git init` çalıştır)",
+    "Test sandbox": "Test korumalı alanı",
+    "Available": "Var",
+    "Unavailable: changes cannot be tested before applying": (
+        "Yok: değişiklikler uygulanmadan önce test edilemez"
+    ),
+    "Model providers": "Model sağlayıcıları",
+    "Not configured (run `anka login --provider openrouter`)": (
+        "Ayarlı değil (`anka login --provider openrouter` çalıştır)"
+    ),
+}
+
+
+class _Current:
+    code = "en"
+
+
+def t(english: str, /, **values: Any) -> str:
+    """Return a text in the console's language, with its values filled in."""
+    shown = TURKISH.get(english, english) if _Current.code == "tr" else english
+    return shown.format(**values) if values else shown
+
+
+def counted(count: int, one: str, many: str) -> str:
+    return t(one if count == 1 else many, count=count)
+
+
+def current() -> str:
+    return _Current.code
+
+
+def use(code: str) -> None:
+    if code not in LANGUAGES:
+        raise ValueError(t("Choose one of: {names}", names=", ".join(LANGUAGES)))
+    _Current.code = code
+
+
+def save(code: str) -> None:
+    path = config_root() / "language"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(path, f"{code}\n".encode())
+
+
+def load() -> None:
+    """Use the saved language, or else the computer's."""
+    try:
+        code = (config_root() / "language").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        code = ""
+    _Current.code = code if code in LANGUAGES else _system_language()
+
+
+def _system_language() -> str:
+    chosen = os.environ.get("ANKA_LANG", "").lower()[:2]
+    if chosen in LANGUAGES:
+        return chosen
+    for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        if os.environ.get(name, "").lower().startswith("tr"):
+            return "tr"
+    if sys.platform == "darwin":  # Terminals often leave LANG at English there.
+        try:
+            languages = subprocess.run(
+                ["/usr/bin/defaults", "read", "-g", "AppleLanguages"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=False,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            return "en"
+        if languages.replace("(", "").strip().strip('"').lower().startswith("tr"):
+            return "tr"
+    return "en"

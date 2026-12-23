@@ -9,11 +9,9 @@ from anka.cli.ui.explain import ExplainRenderer
 from anka.cli.ui.plan import PlanRenderer
 from anka.cli.ui.renderer import UXRenderer
 from anka.cli.ui.result import ResultRenderer
-from anka.cli.ui.rich_renderers import RichUIRenderer
 from anka.cli.ui.run import RunGuidanceRenderer
 
 __all__ = [
-    "RichUIRenderer",
     "ActivityManager",
     "PlanRenderer",
     "ExplainRenderer",

@@ -84,5 +84,5 @@ async def test_safe_task_awaits_async_approval_and_applies_file(tmp_path):
     )
 
     assert succeeded is True
-    assert prompts == ["Choose [y/N/e]: "]
+    assert prompts == ["Choose [y/d/N]: "]
     assert (tmp_path / "hello.py").read_text(encoding="utf-8") == "print('Hello from Anka')\n"

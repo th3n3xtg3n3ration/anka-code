@@ -12,7 +12,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from anka.protocols.messages import AnkaMessage, MessageRole
 
@@ -39,12 +39,15 @@ class ConversationSession:
     model_name: str = "openrouter/free"
     turns: List[ConversationTurn] = field(default_factory=list)
     system_prompt: str = (
-        "You are Anka AIOS, an autonomous software engineering operating system assistant. "
+        "You are Anka, a coding assistant. "
         "Provide concise, precise, technical, professional advice matching the user's language."
     )
     total_tokens: int = 0
     total_cost_usd: float = 0.0
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    # The agent's full conversation, including tool calls and results.
+    messages: List[Dict[str, Any]] = field(default_factory=list)
+    workspace: str = ""
 
     def add_turn(self, turn: ConversationTurn) -> None:
         self.turns.append(turn)
@@ -98,6 +101,8 @@ class SessionManager:
                     system_prompt=data.get("system_prompt", ""),
                     total_tokens=data.get("total_tokens", 0),
                     total_cost_usd=data.get("total_cost_usd", 0.0),
+                    messages=data.get("messages", []),
+                    workspace=data.get("workspace", ""),
                 )
                 for t in data.get("turns", []):
                     session.turns.append(ConversationTurn(**t))
@@ -122,6 +127,8 @@ class SessionManager:
             "total_tokens": session.total_tokens,
             "total_cost_usd": session.total_cost_usd,
             "created_at": session.created_at,
+            "workspace": session.workspace,
+            "messages": session.messages,
             "turns": [
                 {
                     "turn_id": t.turn_id,

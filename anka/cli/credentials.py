@@ -1,5 +1,5 @@
 """
-Production Credential Manager Subsystem for Anka AIOS
+Production Credential Manager Subsystem for Anka
 
 Manages secure storage of provider API credentials using OS Keyring (if available)
 with a fallback to strict 0600-permission JSON file storage.

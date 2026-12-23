@@ -1,24 +1,24 @@
 # Architecture
 
-This document describes the code that participates in Anka's current CLI and
-API execution paths. Experimental subsystems that are not connected to those
-paths are intentionally kept out of the repository.
+How Anka is built, for people who want to change it. Code that no command or API
+call reaches does not belong in the repository.
 
 ## Component map
 
 | Package | Responsibility |
 | --- | --- |
-| `anka.cli` | Typer commands, interactive shell, terminal composer, and rendering |
+| `anka.cli` | Typer commands, the console, its two languages, and settings |
+| `anka.agent` | The console's agent: loop, tools, prompts, and permissions |
 | `anka.context` | Bounded, deterministic repository inspection |
-| `anka.intent` | Routes interactive input to chat or coding execution |
-| `anka.conversation` | Chat sessions and the read-only project tools models can call |
+| `anka.conversation` | Stored conversations and the read-only project tools |
 | `anka.gateway` | Provider selection, retries, and fallback |
 | `anka.models.adapters` | Provider-specific HTTP request and response mapping |
 | `anka.generation` | Request analysis, file planning, generation, and syntax validation |
 | `anka.execution` | Sandbox, validation, repair, approval, restore points, and the unattended worker |
+| `anka.cli.ui` | Input box, menus, live progress, and diffs; no decisions about work |
 | `anka.kernel.store` | Durable SQLite task queue shared by the CLI, worker, and API |
 | `anka.workspace` | Path rules and atomic writes used by every writer |
-| `anka.tools` | Default-deny filesystem, Git, terminal, and Python tools |
+| `anka.tools` | The Git tool, which only accepts options known to be read-only |
 | `anka.api` | Optional FastAPI task submission and status endpoints |
 | `anka.observability` | Metrics exposed by the API |
 
@@ -26,9 +26,8 @@ paths are intentionally kept out of the repository.
 
 1. `WorkspaceContextBuilder` prefers `git ls-files` and falls back to a bounded
    directory walk.
-2. `IntentAnalyzer` asks the configured provider for a structured project
-   specification.
-3. `FileTreeGenerator` requests one to five required file paths.
+2. `IntentAnalyzer` plans the change and its files in one request.
+3. `FileTreeGenerator` asks for the files separately only when that plan has none.
 4. `SingleFileCodeGenerator` generates each file with bounded repository and
    previously generated context.
 5. `CodeReviewer` validates supported source formats. A failed validation gets
@@ -44,20 +43,39 @@ paths are intentionally kept out of the repository.
 Task-mentioned `@path` files are moved to the front of the bounded context
 without allowing arbitrary path reads.
 
-## Interactive chat flow
+## Agent flow (interactive console)
 
-1. `TerminalComposer` owns multiline editing, history, completion, the blinking
-   cursor, keyboard modes, and the bottom status bar.
-2. `IntentRouter` classifies input locally as chat or coding work.
-3. Common greetings are answered locally.
-4. Other turns use one attempt and no provider fallback. The model may call up to
-   six read-only tools through a plain-text protocol; Git-ignored and
-   secret-looking files are never returned.
-5. OpenRouter sessions default to `openrouter/free` with throughput-prioritized
-   provider selection. The selected model identity is recorded on the turn.
+`anka/agent` holds the loop and knows nothing about terminals. It reports to an
+`AgentEvents` object, which the console implements as `AgentView`.
 
-The chat latency profile is deliberately separate from repository generation,
-which retains retries and configured-provider fallback.
+1. `Agent.run` adds the request to the conversation and asks the model, passing
+   the tools in the provider's native format. `chat_format.py` defines the
+   neutral shape of calls and results. Models without tool calling get a
+   plain-text protocol instead, chosen when the provider rejects tools.
+2. `Toolbox` runs the calls. Edits replace exact text; whole files can only be
+   overwritten after reading them. Problems are returned as text, so the model
+   can correct itself.
+3. `run_command` has three access levels. `read` and `write` run in the sandbox;
+   `full` runs outside it and always needs an approval or a rule in
+   `Permissions`. Files changed by commands are recorded like edits.
+4. When the model is done and files changed, `WorkspaceValidator` tests a copy.
+   Failures go back to the model at most `max_repairs` times, unless the tests
+   already failed with the original files.
+5. `RollingCheckpoint` collects everything the turn changed, so `/undo` reverts
+   it as a whole, also after an interruption.
+
+The conversation only grows at its end: some providers sign reasoning together
+with everything before it and reject edited histories. Changes of mode or
+undone work are therefore told in new messages. When the context is 70% full,
+`Agent.compact` replaces the whole conversation by a summary.
+
+`Screen` keeps one prompt_toolkit application open for the whole session and
+prints everything else above it through `ScreenWriter`. Colors are read from
+`LOOK` (`palette.py`) at drawing time, so a palette can change while running.
+`mascot.py` holds the pictures; `AgentView.current_mood` picks one.
+
+`anka run`, the API, and the unattended queue still use the repository task flow
+above, which writes nothing until a complete change has been tested.
 
 ## Trust boundaries
 
@@ -76,8 +94,7 @@ flowchart LR
   sensitive source code. The developer chooses and configures that provider.
 - Generated paths must be relative to the selected workspace.
 - `.git` and `.anka` paths are protected.
-- Terminal and Python tools are disabled unless both the tool instance and
-  security policy explicitly allow execution.
+- Commands run in a sandbox; anything beyond it needs an approval or a stored rule.
 - The API requires a bearer token, and `auto_apply=true` an operator setting.
 
 ## State and storage
@@ -86,6 +103,7 @@ flowchart LR
 - Workspace configuration: `<workspace>/.anka.yaml`
 - Credentials fallback: `~/.anka/credentials.json`
 - Conversation sessions: `~/.anka/sessions/*.json`
+- Colors, mascot, and language: `~/.anka/look.json`, `~/.anka/language`
 - Task queue: `~/.anka/tasks.db`
 - Restore points: `~/.anka/checkpoints/`
 - Console history: `~/.anka/history`
@@ -97,10 +115,14 @@ must never be committed to a repository.
 
 - Repository discovery is capped at 2,000 paths, of which 100 are listed to the model.
 - Source snippets are capped per file and across the full prompt.
-- Generated output is limited to five files per plan.
+- `anka run` plans at most five files.
 - Repository generation uses bounded retries and exponential backoff.
-- Chat calls use one provider attempt and a 60-second timeout (180 for local models).
-- Chat history is capped at six turns and 12,000 characters.
+- One console request takes at most 80 steps; the conversation is summarized at 70%
+  of the model's context.
 - Credential file contents are loaded once per credential resolution pass.
 
-These limits protect CLI responsiveness and prevent unbounded prompt growth.
+## Texts
+
+English texts are written in the code and are the keys of the Turkish ones in
+`anka/cli/language.py`. Pass every text the console shows through `t()`; a test
+fails when a translation is missing. Texts for the model stay English.

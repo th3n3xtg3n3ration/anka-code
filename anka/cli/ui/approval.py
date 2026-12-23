@@ -1,60 +1,67 @@
-"""
-Minimalist Approval UI for Anka AIOS CLI
-"""
+"""Ask whether proposed changes may be written."""
 
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Awaitable, Callable, List, Optional
+import sys
+from typing import Any, Awaitable, Callable, List, Optional, Sequence
 
 from rich.console import Console
 
 from anka.cli.ui.explain import ExplainRenderer
+from anka.cli.ui.select import Menu, Option
+
+APPLY = Option("apply", "Yes, apply", key="y")
+REVIEW = Option("review", "Show the full diff first", key="d")
+CANCEL = Option("cancel", "No, change nothing", key="n")
+
+Chooser = Callable[[str, Sequence[Option]], Awaitable[Optional[str]]]
 
 
 class ApprovalManager:
-    """Handles minimal borderless interactive approval UI matching Claude Code standard."""
+    """Use a menu in a terminal and a typed answer everywhere else."""
 
     def __init__(
         self,
         console: Optional[Console] = None,
         input_reader: Optional[Callable[[str], Awaitable[str]]] = None,
+        chooser: Optional[Chooser] = None,
     ) -> None:
         self.console = console or Console()
         self.input_reader = input_reader
+        self.chooser = chooser
         self.explain_renderer = ExplainRenderer(self.console)
-
-    async def _read_choice(self, prompt: str) -> str:
-        if self.input_reader is not None:
-            value = await self.input_reader(prompt)
-        else:
-            value = await asyncio.to_thread(input, prompt)
-        return value.strip().lower()
 
     async def prompt_approval(
         self,
         patches: List[Any],
         approval_mode: str = "Safe",
     ) -> bool:
-        """Prompt user for approval with support for [Y], [N], and [E] Explain."""
+        """Return True only for an explicit yes."""
         if approval_mode.lower() in ("autonomous", "unrestricted"):
             return True
-
         count = len(patches)
-        noun = "change" if count == 1 else "changes"
-        self.console.print(f"Apply {count} proposed {noun}?")
-        self.console.print(
-            "  [bold cyan]Y[/bold cyan] Apply   "
-            "[bold cyan]N[/bold cyan] Cancel   "
-            "[bold cyan]E[/bold cyan] Review full diff"
-        )
-        user_choice = await self._read_choice("Choose [y/N/e]: ")
-
-        if user_choice in ("e", "explain"):
-            self.console.print()
+        title = "Apply this change?" if count == 1 else f"Apply these {count} changes?"
+        answer = await self._ask(title, [APPLY, REVIEW, CANCEL])
+        if answer == REVIEW.value:
             self.explain_renderer.render_explanation(patches)
-            self.console.print(f"Apply {count} proposed {noun}?")
-            self.console.print("  [bold cyan]Y[/bold cyan] Apply   [bold cyan]N[/bold cyan] Cancel")
-            user_choice = await self._read_choice("Choose [y/N]: ")
+            answer = await self._ask(title, [APPLY, CANCEL])
+        return answer == APPLY.value
 
-        return user_choice in ("y", "yes")
+    async def _ask(self, title: str, options: Sequence[Option]) -> Optional[str]:
+        if self.chooser is not None:
+            return await self.chooser(title, options)
+        if self.input_reader is None and sys.stdin.isatty() and self.console.is_terminal:
+            return await Menu(title, options).run_async()
+        self.console.print(title)
+        for option in options:
+            self.console.print(f"  {option.key}  {option.label}", highlight=False)
+        keys = "/".join("N" if option is CANCEL else option.key for option in options)
+        prompt = f"Choose [{keys}]: "
+        if self.input_reader is not None:
+            reply = await self.input_reader(prompt)
+        else:
+            reply = await asyncio.to_thread(input, prompt)
+        reply = reply.strip().lower()
+        matches = (option.value for option in options if reply in (option.key, option.value))
+        return "apply" if reply == "yes" else next(matches, None)

@@ -29,7 +29,6 @@ def test_plan_uses_product_language_without_fake_test_step():
     )
 
     output = stream.getvalue()
-    assert "Proposed changes" in output
     assert "Create hello.py" in output
     assert "Update anka/cli/main.py" in output
     assert "Run tests" not in output
@@ -79,7 +78,7 @@ async def test_approval_prompt_does_not_reuse_shell_prompt():
     manager = ApprovalManager(console, input_reader=read_choice)
 
     assert await manager.prompt_approval([SimpleNamespace(file_path="hello.py")]) is False
-    assert prompts == ["Choose [y/N/e]: "]
+    assert prompts == ["Choose [y/d/N]: "]
     assert "Anka >" not in stream.getvalue()
 
 
@@ -94,35 +93,53 @@ def test_renderer_passes_one_input_reader_to_approval():
     assert renderer.approval.input_reader is reader
 
 
-def test_activity_updates_one_transient_status(monkeypatch):
-    instances = []
-
-    class RecordingStatus:
-        def __init__(self, message, **_kwargs):
-            self.messages = [message]
-            self.started = False
-            self.stopped = False
-            instances.append(self)
-
-        def start(self):
-            self.started = True
-
-        def update(self, message):
-            self.messages.append(message)
-
-        def stop(self):
-            self.stopped = True
-
-    monkeypatch.setattr("anka.cli.ui.activity.Status", RecordingStatus)
-    console, _stream = recording_console()
+def test_activity_shows_steps_output_and_model_changes():
+    console = Console(file=StringIO(), color_system=None, width=90)
     activity = ActivityManager(console)
 
-    activity.start("Analyzing request")
-    activity.update("Planning changes")
-    activity.update("Generating index.html (1/1)")
-    activity.finish()
+    def drawn():
+        with console.capture() as capture:
+            console.print(activity.render())
+        return capture.get()
 
-    assert len(instances) == 1
-    assert instances[0].started is True
-    assert instances[0].stopped is True
-    assert len(instances[0].messages) == 3
+    activity.start("Planning")
+    activity.stream("start", "openrouter/free")
+    activity.stream("reasoning", "The user wants\na script")
+    assert "The user wants a script" in drawn()
+    activity.stream("text", '{"files": []}')
+    assert "files" not in drawn()  # A plan is not something to read.
+
+    activity.update("Writing hello.py")
+    activity.stream("start", "openrouter/free")
+    activity.stream("start", "gemma3:4b")
+    activity.stream("text", "import os\nprint('hi')\x1b[2J")
+    view = drawn()
+    assert "✓ Planning" in view
+    assert "openrouter/free did not answer, switched to gemma3:4b" in view
+    assert "print('hi')" in view
+    assert "2 lines" in view
+    assert "\x1b" not in view
+
+    activity.last_output -= 30
+    assert "quiet for 30s" in drawn()
+    activity.finish()
+    assert console.file.getvalue() == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answers", "approved"),
+    [(["apply"], True), (["review", "apply"], True), (["review", None], False), ([None], False)],
+)
+async def test_menu_approval_needs_an_explicit_yes(answers, approved):
+    asked = []
+
+    async def choose(title, options):
+        asked.append([option.value for option in options])
+        return answers.pop(0)
+
+    console, _stream = recording_console()
+    manager = ApprovalManager(console, chooser=choose)
+    patch = SimpleNamespace(file_path="hello.py", original="", content="print(1)\n")
+    assert await manager.prompt_approval([patch]) is approved
+    assert asked[0] == ["apply", "review", "cancel"]

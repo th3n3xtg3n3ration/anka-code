@@ -1,25 +1,6 @@
-"""
-Anka Tool Subsystem Package
-"""
+"""Tools shared by the chat and the agent."""
 
 from anka.tools.base import BaseTool, ToolResult
-from anka.tools.builtin import (
-    FilesystemTool,
-    GitTool,
-    PythonExecTool,
-    TerminalTool,
-)
-from anka.tools.mcp_gateway import MCPGateway
-from anka.tools.sandbox import SecurityPolicyEngine, ToolSandbox
+from anka.tools.builtin import GitTool
 
-__all__ = [
-    "BaseTool",
-    "ToolResult",
-    "MCPGateway",
-    "ToolSandbox",
-    "SecurityPolicyEngine",
-    "TerminalTool",
-    "FilesystemTool",
-    "GitTool",
-    "PythonExecTool",
-]
+__all__ = ["BaseTool", "GitTool", "ToolResult"]

@@ -11,21 +11,10 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 
-class ModelConfig(BaseModel):
-    """LLM Router configuration settings."""
-
-    default_model: str = "claude-sonnet-5-6"
-    fallback_model: str = "deepseek-v3"
-    temperature: float = 0.2
-    max_tokens: int = 4096
-
-
 class BudgetConfig(BaseModel):
     """Default budget allocations for sessions and tasks."""
 
     max_usd_per_task: float = 5.0
-    warning_threshold_usd: float = 4.0
-    auto_stop_on_limit: bool = True
 
 
 class ValidationConfig(BaseModel):
@@ -36,23 +25,11 @@ class ValidationConfig(BaseModel):
     max_repairs: int = Field(default=2, ge=0, le=10)
 
 
-class UIConfig(BaseModel):
-    """CLI and TUI appearance settings."""
-
-    theme: str = "anka_cyber"
-    show_spinners: bool = True
-    rich_markdown: bool = True
-
-
 class AnkaCLIConfig(BaseModel):
     """Root configuration schema for anka.yaml."""
 
-    profile: str = "default"
-    models: ModelConfig = Field(default_factory=ModelConfig)
     budget: BudgetConfig = Field(default_factory=BudgetConfig)
     validation: ValidationConfig = Field(default_factory=ValidationConfig)
-    ui: UIConfig = Field(default_factory=UIConfig)
-    custom_aliases: Dict[str, str] = Field(default_factory=dict)
 
 
 class ConfigManager:

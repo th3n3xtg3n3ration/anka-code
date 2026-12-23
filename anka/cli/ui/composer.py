@@ -1,30 +1,55 @@
-"""Interactive terminal composer for the Anka shell."""
+"""The console's input box."""
 
 from __future__ import annotations
 
+import asyncio
 import os
-import shutil
 import sys
+import time
 from dataclasses import dataclass
 from enum import Enum
+from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Dict, Iterable, Optional
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Sequence
 
-from prompt_toolkit import PromptSession
-from prompt_toolkit.completion import CompleteEvent, Completer, Completion
+from prompt_toolkit.application import Application
+from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
+from prompt_toolkit.buffer import Buffer
+from prompt_toolkit.completion import CompleteEvent, Completer, Completion, ThreadedCompleter
 from prompt_toolkit.cursor_shapes import CursorShape, SimpleCursorShapeConfig
 from prompt_toolkit.document import Document
-from prompt_toolkit.formatted_text import FormattedText
+from prompt_toolkit.filters import Condition
+from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.history import FileHistory, History, InMemoryHistory
 from prompt_toolkit.input.typeahead import clear_typeahead
-from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.styles import Style
+from prompt_toolkit.key_binding import KeyBindings, merge_key_bindings
+from prompt_toolkit.key_binding.bindings.auto_suggest import load_auto_suggest_bindings
+from prompt_toolkit.layout import AnyContainer, ConditionalContainer, HSplit, Layout, VSplit, Window
+from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
+from prompt_toolkit.layout.dimension import Dimension
+from prompt_toolkit.layout.processors import (
+    AfterInput,
+    AppendAutoSuggestion,
+    ConditionalProcessor,
+)
+from prompt_toolkit.output import ColorDepth
+from prompt_toolkit.styles import DynamicStyle, Style
 from rich.console import Console
-from rich.markup import escape
+from rich.padding import Padding
+from rich.rule import Rule
+from rich.text import Text
 
-from anka import __version__
 from anka.cli.commands import COMMANDS
+from anka.cli.language import t
+from anka.cli.ui.mascot import HEIGHT, WIDTH, picture
+from anka.cli.ui.palette import LOOK
+from anka.cli.ui.select import Menu, Option, menu_style
+from anka.cli.ui.style import gutter, printable
 from anka.context.builder import WorkspaceContextBuilder
+
+# The box is drawn below the output and needs no cursor position. Asking for it
+# delays the first prompt and prints a warning in terminals that do not answer.
+os.environ.setdefault("PROMPT_TOOLKIT_NO_CPR", "1")
 
 
 class InteractionMode(str, Enum):
@@ -32,6 +57,21 @@ class InteractionMode(str, Enum):
 
     PLAN = "Plan"
     ACT = "Act"
+
+
+# Narrower windows keep their columns for text.
+MASCOT_COLUMNS = 60
+HINTS = (
+    ("/", "commands"),
+    ("@", "mention a file"),
+    ("!", "run a shell command"),
+    ("/theme", "colors and mascot"),
+)
+MODES = {
+    "ask": "asks before edits",
+    "auto": "edits without asking",
+    "plan": "only plans, changes nothing",
+}
 
 
 @dataclass
@@ -47,18 +87,25 @@ class ComposerState:
     tokens: int = 0
     cost_usd: float = 0.0
     queued: int = 0
+    # How full the model's context is, from 0 to 1.
+    context: float = 0.0
 
-    def toggle_interaction_mode(self) -> InteractionMode:
-        self.interaction_mode = (
-            InteractionMode.PLAN
-            if self.interaction_mode == InteractionMode.ACT
-            else InteractionMode.ACT
-        )
-        return self.interaction_mode
+    @property
+    def mode(self) -> str:
+        """The single answer to "what happens to my files?"."""
+        if self.interaction_mode == InteractionMode.PLAN:
+            return "plan"
+        return "auto" if self.approval_mode == "Autonomous" else "ask"
 
-    def cycle_approval_mode(self) -> str:
-        self.approval_mode = "Autonomous" if self.approval_mode == "Safe" else "Safe"
-        return self.approval_mode
+    @mode.setter
+    def mode(self, value: str) -> None:
+        self.interaction_mode = InteractionMode.PLAN if value == "plan" else InteractionMode.ACT
+        self.approval_mode = "Autonomous" if value == "auto" else "Safe"
+
+    def cycle_mode(self) -> str:
+        order = list(MODES)
+        self.mode = order[(order.index(self.mode) + 1) % len(order)]
+        return self.mode
 
 
 class AnkaCompleter(Completer):
@@ -68,8 +115,11 @@ class AnkaCompleter(Completer):
         self,
         file_paths: Iterable[str] = (),
         arguments: Optional[Dict[str, Callable[[], Iterable[str]]]] = None,
+        extra_commands: Callable[[], Dict[str, str]] = dict,
     ) -> None:
         self.set_files(file_paths)
+        # The user's own commands: name -> description.
+        self.extra_commands = extra_commands
         self.arguments = arguments or {}
 
     def set_files(self, file_paths: Iterable[str]) -> None:
@@ -89,8 +139,11 @@ class AnkaCompleter(Completer):
                         command.name,
                         start_position=-len(text),
                         display=f"{command.name} {command.usage}".strip(),
-                        display_meta=command.description,
+                        display_meta=t(command.description),
                     )
+            for own_name, description in self.extra_commands().items():
+                if own_name.startswith(text.lower()):
+                    yield Completion(own_name, start_position=-len(text), display_meta=description)
             return
 
         name, _, argument = text.partition(" ")
@@ -106,87 +159,333 @@ class AnkaCompleter(Completer):
         prefix = token[1:].lower()
         # Prefer names that start with the text over paths that merely contain it.
         matches = [path for path in self.file_paths if prefix in path.lower()]
-        matches.sort(key=lambda path: not path.rsplit("/", 1)[-1].lower().startswith(prefix))
+        matches.sort(
+            key=lambda path: (
+                path.lower() != prefix,
+                not path.rsplit("/", 1)[-1].lower().startswith(prefix),
+            )
+        )
         for path in matches[:50]:
             yield Completion(path, start_position=-len(prefix), display=f"@{path}")
 
 
+@lru_cache(maxsize=None)
+def _style(_theme: str) -> Style:
+    """Return the styles for the palette in use."""
+    return Style.from_dict(
+        {
+            "rule": LOOK.faint,
+            "prompt": f"bold {LOOK.accent}",
+            "placeholder": LOOK.faint,
+            "auto-suggestion": LOOK.faint,
+            "muted": LOOK.muted,
+            "warn": LOOK.warn,
+            "entry.current": f"bold {LOOK.accent}",
+            "entry.name": "",
+            "title": "bold",
+            "good": f"bold {LOOK.good}",
+            "bad": f"bold {LOOK.bad}",
+            "accent": LOOK.accent,
+            "faint": LOOK.faint,
+            **menu_style(),
+        }
+    )
+
+
+def request_band(text: str) -> Padding:
+    """What the user said, set apart from everything Anka prints."""
+    body = gutter(Text(printable(text), style="bold"), "❯")
+    return Padding(body, (0, 1), style=LOOK.band)
+
+
+class Status(NamedTuple):
+    """What the box says above the input line, and how the mascot looks."""
+
+    mood: str = "idle"
+    title: str = "Ready"
+    detail: str = ""
+    # Steps finished, all steps, and the name of the current one.
+    done: int = 0
+    steps: int = 0
+    step: str = ""
+    # Replaces the line about the mode.
+    hint: str = ""
+
+
+def rounded(body: AnyContainer, style: str = "class:rule") -> HSplit:
+    """Draw a thin frame with round corners."""
+
+    def line(left: str, right: str) -> VSplit:
+        return VSplit(
+            [
+                Window(width=1, height=1, char=left, style=style),
+                Window(height=1, char="─", style=style),
+                Window(width=1, height=1, char=right, style=style),
+            ]
+        )
+
+    side = Window(width=2, char="│ ", style=style), Window(width=2, char=" │", style=style)
+    return HSplit([line("╭", "╮"), VSplit([side[0], body, side[1]]), line("╰", "╯")])
+
+
 class TerminalComposer:
-    """The prompt, its keys, and the status bar."""
+    """The input box, its keys, its completion list, and the status line."""
+
+    MENU_ROWS = 8
 
     def __init__(
         self,
         state: ComposerState,
         root_path: Path,
         console: Optional[Console] = None,
-        on_mode_change: Optional[Callable[[InteractionMode], None]] = None,
-        on_approval_change: Optional[Callable[[str], None]] = None,
         *,
+        extra_commands: Callable[[], Dict[str, str]] = dict,
         arguments: Optional[Dict[str, Callable[[], Iterable[str]]]] = None,
         history_path: Optional[Path] = None,
-        prompt_input=None,
-        prompt_output=None,
+        prompt_input: Any = None,
+        prompt_output: Any = None,
     ) -> None:
         self.state = state
         self.root_path = root_path.resolve()
         self.console = console or Console()
-        self.on_mode_change = on_mode_change
-        self.on_approval_change = on_approval_change
-        self.completer = AnkaCompleter(arguments=arguments)
+        self.completer = AnkaCompleter(arguments=arguments, extra_commands=extra_commands)
         self.refresh_files()
-        self.key_bindings = self._create_key_bindings()
-        self.style = Style.from_dict(
-            {
-                "prompt": "bold #5cc8ff",
-                "placeholder": "italic #6c7086",
-                "continuation": "#45475a",
-                "bottom-toolbar": "noreverse bg:#181825 #a6adc8",
-                "toolbar.model": "bg:#181825 bold #89b4fa",
-                "toolbar.repo": "bg:#181825 bold #f5f5f5",
-                "toolbar.safe": "bg:#181825 #a6e3a1",
-                "toolbar.autonomous": "bg:#181825 #f9e2af",
-                "toolbar.muted": "bg:#181825 #6c7086",
-                "completion-menu.completion": "bg:#1e1e2e #cdd6f4",
-                "completion-menu.completion.current": "bg:#313244 bold #5cc8ff",
-                "completion-menu.meta.completion": "bg:#1e1e2e #6c7086",
-                "completion-menu.meta.completion.current": "bg:#313244 #a6adc8",
-            }
-        )
         self._prompt_input = prompt_input
         self._prompt_output = prompt_output
-        self.session: PromptSession[str] = PromptSession(
-            message=FormattedText([("class:prompt", "❯ ")]),
+        self._exit_armed_until = 0.0
+        # The outcome of the last request, until the next one.
+        self.outcome = Status()
+        self.buffer = Buffer(
             multiline=True,
-            wrap_lines=True,
-            completer=self.completer,
+            completer=ThreadedCompleter(self.completer),
             complete_while_typing=True,
-            complete_in_thread=True,
-            reserve_space_for_menu=6,
+            auto_suggest=AutoSuggestFromHistory(),
             history=self._open_history(history_path),
-            # History search would silently turn completion while typing off.
-            enable_history_search=False,
-            prompt_continuation=self._continuation_prompt,
-            placeholder=FormattedText(
-                [("class:placeholder", "Ask a question or describe a change · / for commands")]
+        )
+        self.app: Application[str] = Application(
+            layout=Layout(self._layout(), focused_element=self.buffer),
+            key_bindings=merge_key_bindings([load_auto_suggest_bindings(), self._bindings()]),
+            style=DynamicStyle(lambda: _style(LOOK.theme)),
+            # By default all colors are rounded to the nearest of 256.
+            color_depth=(
+                ColorDepth.TRUE_COLOR if self.console.color_system == "truecolor" else None
             ),
-            # A submitted prompt should leave one clean line in the scrollback.
-            bottom_toolbar=self._bottom_toolbar,
-            key_bindings=self.key_bindings,
-            style=self.style,
             cursor=SimpleCursorShapeConfig(CursorShape.BLINKING_BEAM),
+            erase_when_done=True,
             input=prompt_input,
             output=prompt_output,
         )
+        # A lone Escape closes the list; the default wait feels broken.
+        self.app.ttimeoutlen = 0.05
+
+    def _layout(self) -> HSplit:
+        placeholder = ConditionalProcessor(
+            AfterInput(lambda: [("class:placeholder", t("Ask anything, or describe a change"))]),
+            Condition(lambda: not self.buffer.text),
+        )
+        text = Window(
+            BufferControl(
+                self.buffer,
+                input_processors=[placeholder, AppendAutoSuggestion("class:auto-suggestion")],
+            ),
+            wrap_lines=True,
+            dont_extend_height=True,
+            height=Dimension(min=1, max=12),
+            get_line_prefix=lambda line, wrap: [
+                ("class:prompt", "❯ " if line == 0 and wrap == 0 else "  ")
+            ],
+        )
+        listing = Condition(lambda: bool(self._completions()))
+        lines = HSplit(
+            [
+                Window(FormattedTextControl(self._title_line), height=1),
+                text,
+                Window(FormattedTextControl(self._status_line), height=1),
+            ]
+        )
+        return HSplit(
+            [
+                rounded(VSplit([self._mascot(), lines])),
+                ConditionalContainer(
+                    Window(FormattedTextControl(self._menu), dont_extend_height=True), listing
+                ),
+                # Takes the rest of the screen, so the box stays below the output.
+                Window(),
+            ]
+        )
+
+    def _mascot(self) -> ConditionalContainer:
+        """The mascot's place at the left of the box."""
+
+        def draw() -> StyleAndTextTuples:
+            return picture(self.status().mood, time.monotonic())
+
+        window = Window(
+            FormattedTextControl(draw), width=WIDTH + 2, height=HEIGHT // 2, dont_extend_height=True
+        )
+        return ConditionalContainer(window, Condition(lambda: self.mascot_visible))
+
+    # Drawing ------------------------------------------------------------
+
+    def status(self) -> Status:
+        """What the box shows at the moment."""
+        return self.outcome
+
+    def _room(self) -> int:
+        """Columns for text inside the box."""
+        return self._columns() - 4 - (WIDTH + 2 if self.mascot_visible else 0)
+
+    def _title_line(self) -> StyleAndTextTuples:
+        status, room = self.status(), self._room()
+        right: StyleAndTextTuples = []
+        if status.steps and room >= 50:
+            cells = 10
+            filled = round(cells * status.done / status.steps)
+            step = f"{_clip(status.step, room // 3)}  " if status.step and room >= 70 else ""
+            right = [
+                ("class:muted", step),
+                ("class:accent", "━" * filled),
+                ("class:faint", "━" * (cells - filled)),
+                ("class:muted", f" {min(status.done + 1, status.steps)}/{status.steps}"),
+            ]
+        used = sum(len(part[1]) for part in right)
+        title = _clip(t(status.title), max(8, room - used - min(len(status.detail), room // 3) - 4))
+        detail = _clip(status.detail, max(0, room - used - len(title) - 4))
+        gap = max(0, room - used - len(title) - len(detail) - 2)
+        style = {"happy": "class:good", "sad": "class:bad"}.get(status.mood, "class:title")
+        return [(style, title), ("class:muted", f"  {detail}{' ' * gap}"), *right]
+
+    def _completions(self) -> List[Completion]:
+        state = self.buffer.complete_state
+        return state.completions if state is not None else []
+
+    def _columns(self) -> int:
+        return self.app.output.get_size().columns
+
+    def _menu(self) -> StyleAndTextTuples:
+        completions = self._completions()
+        state = self.buffer.complete_state
+        index = (state.complete_index if state is not None else None) or 0
+        first = min(max(0, index - self.MENU_ROWS // 2), max(0, len(completions) - self.MENU_ROWS))
+        shown = completions[first : first + self.MENU_ROWS]
+        name_width = min(36, max(len(item.display_text) for item in completions) + 2)
+        room = self._columns() - name_width - 4
+        rows: StyleAndTextTuples = []
+        for position, item in enumerate(shown, start=first):
+            style = "class:entry.current" if position == index else "class:entry.name"
+            rows.append((style, f"  {_clip(item.display_text, name_width).ljust(name_width)}"))
+            rows.append(("class:muted", f"{_clip(item.display_meta_text, max(0, room))}\n"))
+        rows.append(
+            (
+                "class:muted",
+                "  "
+                + t(
+                    "{number}/{count} · Tab inserts · Esc closes",
+                    number=index + 1,
+                    count=len(completions),
+                ),
+            )
+        )
+        return rows
+
+    def _status_line(self) -> StyleAndTextTuples:
+        if time.monotonic() < self._exit_armed_until:
+            return [("class:warn", t("Press Ctrl+C again to leave"))]
+        state, width = self.state, self._columns()
+        hint = self.status().hint
+        mode = t(MODES[state.mode])
+        left = hint or mode + ("  ⇧Tab" if width >= 60 else "")
+        right_parts = [_clip(state.model_name, 32)]
+        if width >= 90 and state.git_branch not in {"", "no git"}:
+            right_parts.insert(0, _clip(state.git_branch, 28))
+        if state.queued:
+            right_parts.insert(0, t("{count} queued", count=state.queued))
+        if state.context >= 0.01 and width >= 60:
+            right_parts.append(t("{share} context", share=f"{state.context:.0%}"))
+        if state.cost_usd >= 0.0001 and width >= 60:
+            right_parts.append(f"${state.cost_usd:.4f}")
+        right = " · ".join(right_parts)
+        gap = self._room() - len(left) - len(right)
+        if gap < 1:
+            right, gap = "", 0
+        return [
+            ("class:warn" if state.mode == "auto" and not hint else "class:muted", left),
+            ("class:muted", " " * gap + right),
+        ]
+
+    @property
+    def mascot_visible(self) -> bool:
+        """The mascot needs colors and some room."""
+        return (
+            LOOK.mascot != "none"
+            and self.console.color_system is not None
+            and self.console.width >= MASCOT_COLUMNS
+        )
+
+    def render_welcome(self, notice: str = "") -> None:
+        """Say where Anka is, what it uses, and how to begin."""
+        state = self.state
+        home = str(Path.home())
+        location = str(self.root_path)
+        if location == home or location.startswith(home + os.sep):
+            location = "~" + location[len(home) :]
+        branch = "" if state.git_branch in {"", "no git"} else f"  {state.git_branch}"
+        model, width = state.model_name, self.console.width
+        room = width - len(model) - 8
+        if len(location) + len(branch) > room:
+            branch = ""
+        if len(location) > room:
+            location = f"…{location[-max(8, room - 1) :]}"
+        head = Text.assemble(("anka", f"bold {LOOK.accent}"), f"  {location}", (branch, LOOK.muted))
+        head.append(f"{model:>{max(len(model) + 2, width - head.cell_len)}}", LOOK.muted)
+        self.console.print()
+        self.console.print(head, no_wrap=True, overflow="ellipsis")
+        self.console.print(Rule(style=LOOK.faint))
+        if notice:
+            self.console.print(Text(notice, LOOK.warn))
+        self.console.print()
+        for key, meaning in HINTS:
+            self.console.print(Text.assemble((f"{key:<10}", LOOK.accent), (t(meaning), LOOK.muted)))
+        self.console.print()
+
+    def echo(self, text: str) -> None:
+        """Leave the submitted request in the scrollback, set apart from answers."""
+        self.console.print(request_band(text))
+
+    # Reading ------------------------------------------------------------
 
     def refresh_files(self) -> None:
         """Re-read the workspace so new files can be mentioned."""
         self.completer.set_files(WorkspaceContextBuilder(self.root_path).list_files(limit=2_000))
 
+    async def read_async(self) -> str:
+        """Read one request."""
+        self.buffer.reset()
+        return await self.app.run_async()
+
+    async def choose_async(
+        self, title: str, options: Sequence[Option], selected: Optional[str] = None
+    ) -> Optional[str]:
+        """Show a menu."""
+        if not options:
+            return None
+        self._discard_typeahead()
+        return await self._make_menu(title, options, selected).run_async()
+
+    def _make_menu(self, title: str, options: Sequence[Option], selected: Optional[str]) -> Menu:
+        return Menu(
+            title,
+            options,
+            selected=selected,
+            prompt_input=self._prompt_input,
+            prompt_output=self._prompt_output,
+        )
+
     def _discard_typeahead(self) -> None:
         """Drop keys pressed before a question appeared, so they cannot answer it."""
         if self._prompt_input is not None or not sys.stdin.isatty():
             return
-        clear_typeahead(self.session.app.input)
+        clear_typeahead(self.app.input)
         try:
             import termios
         except ImportError:  # Windows
@@ -205,161 +504,90 @@ class TerminalComposer:
             return InMemoryHistory()
         return FileHistory(str(path))
 
-    def render_welcome(self, notice: str = "") -> None:
-        """Show where Anka is running, with what, and how to begin."""
-        state = self.state
-        home = str(Path.home())
-        location = str(self.root_path)
-        if location == home or location.startswith(home + os.sep):
-            location = "~" + location[len(home) :]
-        self.console.print()
-        self.console.print(
-            f"[bold cyan]◆ ANKA[/bold cyan] [dim]{__version__}[/dim]", highlight=False
-        )
-        self.console.print(
-            f"  [dim]workspace[/dim]  {escape(location)} [dim]({escape(state.git_branch)})[/dim]",
-            highlight=False,
-        )
-        self.console.print(f"  [dim]model[/dim]      {escape(state.model_name)}", highlight=False)
-        if notice:
-            self.console.print(f"  [yellow]{escape(notice)}[/yellow]")
-        self.console.print(
-            "\n  [dim]/ commands · @ files · ! shell · Tab plan/act · /help[/dim]\n",
-            highlight=False,
-        )
+    # Keys ---------------------------------------------------------------
 
-    def read(self) -> str:
-        """Read one top-level request with the full composer."""
-        return self.session.prompt()
+    def _submit(self) -> None:
+        text = self.buffer.text
+        if not text.strip():
+            return
+        self.buffer.append_to_history()
+        self.app.exit(result=text)
 
-    async def read_async(self, message: str) -> str:
-        """Read nested input without starting another event loop.
+    def _accept_completion(self) -> bool:
+        """Insert the highlighted entry; return whether that changed the text."""
+        state = self.buffer.complete_state
+        if state is None or not state.completions:
+            return False
+        before = state.original_document.text
+        self.buffer.apply_completion(state.completions[state.complete_index or 0])
+        return self.buffer.text != before
 
-        A separate session keeps "y" out of the history and, because prompt
-        settings persist between calls, the main prompt's settings intact.
-        """
-        self._discard_typeahead()
-        nested: PromptSession[str] = PromptSession(
-            style=self.style, input=self._prompt_input, output=self._prompt_output
-        )
-        return await nested.prompt_async(
-            message=FormattedText([("class:prompt", message)]),
-        )
-
-    def set_model(self, model_name: str) -> None:
-        self.state.model_name = model_name
-
-    def set_approval_mode(self, approval_mode: str) -> None:
-        self.state.approval_mode = approval_mode
-
-    def set_interaction_mode(self, mode: InteractionMode) -> None:
-        self.state.interaction_mode = mode
-        if self.on_mode_change is not None:
-            self.on_mode_change(mode)
-
-    def _create_key_bindings(self) -> KeyBindings:
+    def _bindings(self) -> KeyBindings:
         bindings = KeyBindings()
+        buffer = self.buffer
 
         @bindings.add("enter")
-        def submit(event) -> None:
-            buffer = event.current_buffer
-            if buffer.complete_state is not None:
-                completion = buffer.complete_state.current_completion
-                if completion is not None:
-                    buffer.apply_completion(completion)
-                    # "/status" needs nothing more; "/model" and files may.
-                    command = COMMANDS.get(buffer.text)
-                    if command is None or command.usage:
-                        return
-                buffer.cancel_completion()
-            buffer.validate_and_handle()
+        def _enter(_event) -> None:
+            if not self._accept_completion():
+                self._submit()
+                return
+            name, separator, _argument = buffer.text.partition(" ")
+            command = COMMANDS.get(name)
+            if command is None:  # A file mention: the sentence goes on.
+                buffer.insert_text(" ")
+            elif not command.usage or (separator and "…" not in command.usage):
+                self._submit()
+            else:
+                buffer.insert_text(" ")
+
+        @bindings.add("tab")
+        def _tab(_event) -> None:
+            if buffer.complete_state is None:
+                buffer.start_completion(select_first=False)
+            elif self._accept_completion():
+                buffer.insert_text(" ")
 
         @bindings.add("escape", "enter")
         @bindings.add("c-j")
-        def insert_newline(event) -> None:
-            event.current_buffer.insert_text("\n")
+        def _newline(_event) -> None:
+            buffer.insert_text("\n")
 
-        @bindings.add("tab")
-        def toggle_mode_or_complete(event) -> None:
-            buffer = event.current_buffer
-            if buffer.complete_state is not None:
-                buffer.complete_next()
-                return
-            token = buffer.document.get_word_before_cursor(WORD=True)
-            if buffer.text.startswith("/") or token.startswith("@"):
-                buffer.start_completion(select_first=False)
-                return
-            mode = self.state.toggle_interaction_mode()
-            if self.on_mode_change is not None:
-                self.on_mode_change(mode)
-            event.app.invalidate()
+        @bindings.add("escape", filter=Condition(lambda: buffer.complete_state is not None))
+        def _close_list(_event) -> None:
+            buffer.cancel_completion()
 
         @bindings.add("s-tab")
-        def cycle_approval(event) -> None:
-            approval_mode = self.state.cycle_approval_mode()
-            if self.on_approval_change is not None:
-                self.on_approval_change(approval_mode)
-            event.app.invalidate()
-
-        @bindings.add("c-p")
-        def open_command_menu(event) -> None:
-            buffer = event.current_buffer
-            if not buffer.text:
-                buffer.insert_text("/")
-            buffer.start_completion(select_first=False)
+        def _mode(_event) -> None:
+            self.state.cycle_mode()
 
         @bindings.add("c-l")
-        def clear_display(event) -> None:
+        def _clear(event) -> None:
             event.app.renderer.clear()
 
         @bindings.add("c-c")
-        def clear_or_interrupt(event) -> None:
-            if event.current_buffer.text:
-                event.current_buffer.reset()
+        def _interrupt(event) -> None:
+            if buffer.text:
+                buffer.reset()
+            elif time.monotonic() < self._exit_armed_until:
+                event.app.exit(exception=EOFError())
             else:
-                event.app.exit(exception=KeyboardInterrupt())
+                # Ctrl+C also stops work; one press too many must not end the session.
+                self._exit_armed_until = time.monotonic() + 2.0
+                event.app.create_background_task(self._disarm_exit())
 
         @bindings.add("c-d")
-        def delete_or_exit(event) -> None:
-            if event.current_buffer.text:
-                event.current_buffer.delete()
+        def _leave(event) -> None:
+            if buffer.text:
+                buffer.delete()
             else:
                 event.app.exit(exception=EOFError())
 
         return bindings
 
-    @staticmethod
-    def _continuation_prompt(width: int, line_number: int, is_soft_wrap: bool):
-        del line_number, is_soft_wrap
-        return FormattedText([("class:continuation", "·".rjust(width))])
+    async def _disarm_exit(self) -> None:
+        await asyncio.sleep(2.05)
+        self.app.invalidate()
 
-    def _bottom_toolbar(self) -> FormattedText:
-        state = self.state
-        width = shutil.get_terminal_size((120, 24)).columns
-        muted, separator = "class:toolbar.muted", ("class:toolbar.muted", " · ")
-        planning = state.interaction_mode == InteractionMode.PLAN
-        unattended = state.approval_mode == "Autonomous"
-        model = state.model_name
-        if len(model) > 28:
-            model = model[:27] + "…"
-        parts = [
-            ("class:toolbar.repo", " Plan" if planning else " Act"),
-            (muted, " Tab") if width >= 90 else (muted, ""),
-            separator,
-            (
-                "class:toolbar.autonomous" if unattended else "class:toolbar.safe",
-                "autonomous: writes without asking"
-                if unattended and width >= 90
-                else state.approval_mode.lower(),
-            ),
-            (muted, " ⇧Tab") if width >= 90 else (muted, ""),
-            separator,
-            ("class:toolbar.model", model),
-        ]
-        if width >= 70:
-            parts += [separator, (muted, f"{state.workspace_name} ({state.git_branch})")]
-        if state.tokens:
-            parts += [separator, (muted, f"{state.tokens:,} tok ${state.cost_usd:.4f}")]
-        if state.queued:
-            parts += [separator, ("class:toolbar.autonomous", f"{state.queued} queued")]
-        return FormattedText(parts)
+
+def _clip(text: str, width: int) -> str:
+    return text if len(text) <= width else text[: max(0, width - 1)] + "…"

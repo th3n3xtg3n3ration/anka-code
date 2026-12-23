@@ -106,24 +106,41 @@ async def test_fast_request_does_not_retry_or_fallback():
 
 
 @pytest.mark.asyncio
-async def test_default_ollama_endpoint_is_not_an_implicit_fallback():
+async def test_local_model_is_never_replaced_by_a_cloud_model():
     gateway = AIGateway(
-        credential_manager=StaticCredentialManager(Credentials(openrouter_api_key="test-key"))
-    )
-    seen_models = []
-
-    async def fake_invoke(request, _credentials):
-        seen_models.append(request.model_name)
-        return GatewayResponse(text="fallback response", model_name=request.model_name)
-
-    gateway._invoke_model_adapter = fake_invoke
-    response = await gateway.execute_request(
-        GatewayRequest(prompt="hello", model_name="llama3.3:70b"),
-        max_retries=1,
+        credential_manager=StaticCredentialManager(Credentials(anthropic_api_key="test-key"))
     )
 
-    assert response.model_name == "openrouter/free"
-    assert seen_models == ["openrouter/free"]
+    async def forbidden(_request, _credentials):
+        raise AssertionError("code chosen to stay on this machine was sent out")
+
+    gateway._invoke_model_adapter = forbidden
+    with pytest.raises(NoProviderError, match="local model llama3.3:70b is not available"):
+        await gateway.execute_request(GatewayRequest(prompt="hello", model_name="llama3.3:70b"))
+
+
+@pytest.mark.asyncio
+async def test_free_model_falls_back_only_to_a_local_one(monkeypatch):
+    monkeypatch.setattr(router, "list_local_models", lambda _host: ["gemma3:4b"])
+    gateway = AIGateway(
+        credential_manager=StaticCredentialManager(
+            Credentials(openrouter_api_key="test-key", anthropic_api_key="paid-key")
+        )
+    )
+    seen = []
+
+    async def quiet_cloud(request, _credentials):
+        seen.append(request.model_name)
+        if request.model_name == "openrouter/free":
+            raise router.NoOutputError("no output for 20s")
+        return GatewayResponse(text="ok", model_name=request.model_name)
+
+    gateway._invoke_model_adapter = quiet_cloud
+    for _ in range(2):
+        request = GatewayRequest(prompt="hello", model_name="openrouter/free")
+        assert (await gateway.execute_request(request)).model_name == "gemma3:4b"
+    # The second request does not wait for the quiet model again.
+    assert seen == ["openrouter/free", "gemma3:4b", "gemma3:4b"]
 
 
 @pytest.mark.asyncio

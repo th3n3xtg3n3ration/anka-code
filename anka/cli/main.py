@@ -1,5 +1,5 @@
 """
-Anka AIOS Production Typer CLI Application
+The `anka` command line.
 """
 
 import asyncio
@@ -8,7 +8,7 @@ import os
 import signal
 from dataclasses import asdict
 from pathlib import Path
-from typing import Optional
+from typing import Dict, Optional
 
 from rich.markup import escape
 
@@ -21,21 +21,23 @@ except ImportError:
 
 from rich.table import Table
 
+from anka import __version__
 from anka.cli.config import ConfigManager
 from anka.cli.context import WorkspaceDetector
 from anka.cli.credentials import SUPPORTED_PROVIDERS, CredentialManager
 from anka.cli.diagnostics import render_checks, run_checks
 from anka.cli.shell import AnkaInteractiveShell
-from anka.cli.ui import RichUIRenderer
+from anka.cli.ui.style import make_console
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.worker import TaskWorker
-from anka.kernel.store import TaskRecord, TaskStore
+from anka.gateway import resolve_default_model
+from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
 
 if HAS_TYPER:
     app = typer.Typer(
         name="anka",
-        help="Anka AIOS - Autonomous Software Engineering Platform CLI",
+        help="A coding agent for the terminal that tests its work",
         add_completion=True,
         no_args_is_help=False,
     )
@@ -61,17 +63,30 @@ def run_interactive_shell() -> None:
     shell.start()
 
 
+def _facts(facts: Dict[str, str]) -> None:
+    table = Table.grid(padding=(0, 2))
+    for name, value in facts.items():
+        table.add_row(f"[dim]{name}[/dim]", escape(value))
+    make_console().print(table)
+
+
 if HAS_TYPER:
 
     @app.callback(invoke_without_command=True)
-    def main_callback(ctx: typer.Context) -> None:
-        """Default callback: launch interactive shell if no subcommand given."""
+    def main_callback(
+        ctx: typer.Context,
+        version: bool = typer.Option(False, "--version", help="Show the version and exit"),
+    ) -> None:
+        """A coding agent for the terminal that tests its work."""
+        if version:
+            typer.echo(f"anka {__version__}")
+            raise typer.Exit()
         if ctx.invoked_subcommand is None:
             run_interactive_shell()
 
     @app.command("shell")
     def shell_cmd() -> None:
-        """Launch interactive REPL chat shell."""
+        """Start the interactive console (same as `anka` alone)."""
         run_interactive_shell()
 
     @app.command("login")
@@ -84,13 +99,13 @@ if HAS_TYPER:
         ),
         api_key: Optional[str] = typer.Option(None, "--key", "-k", help="API Key for the provider"),
     ) -> None:
-        """Configure provider API keys securely."""
-        ui = RichUIRenderer()
+        """Store the API key of a model provider."""
+        console = make_console()
         cred_mgr = CredentialManager()
         p = provider.lower().strip()
 
         if p not in SUPPORTED_PROVIDERS:
-            ui.console.print(
+            console.print(
                 f"[bold red]Unknown provider '{provider}'. Supported: {', '.join(sorted(SUPPORTED_PROVIDERS))}[/bold red]"
             )
             return
@@ -100,46 +115,27 @@ if HAS_TYPER:
 
         try:
             cred_mgr.set_key(p, api_key.strip())
-            ui.console.print(
-                f"[bold green]✓ Securely saved API key for provider '{p}' [/bold green]"
-            )
+            console.print(f"[bold green]✓ Securely saved API key for provider '{p}' [/bold green]")
         except Exception as e:
-            ui.console.print(f"[bold red]Failed to save API key for {p}: {e}[/bold red]")
+            console.print(f"[bold red]Failed to save API key for {p}: {e}[/bold red]")
 
     @app.command("config")
     def config_cmd() -> None:
-        """Inspect all Anka AIOS configurations, paths, themes, and provider credentials."""
-        ui = RichUIRenderer()
-        config_mgr = ConfigManager()
-        cfg = config_mgr.load_config()
-        cred_mgr = CredentialManager()
-        creds = cred_mgr.load_credentials()
-        configured = cred_mgr.list_configured_providers()
-
-        table = Table(title="⚙️ Anka AIOS Configuration & System Status", expand=True)
-        table.add_column("Setting / Parameter", style="cyan", no_wrap=True)
-        table.add_column("Active Value", style="bold green")
-
-        table.add_row("Workspace Config File", str(config_mgr.workspace_config_path))
-        table.add_row("Global Config File", str(config_mgr.global_config_path))
-        table.add_row("Credentials Vault", str(cred_mgr.credentials_file))
-        table.add_row("Active Theme", cfg.ui.theme)
-        table.add_row("Default Model", cfg.models.default_model)
-        table.add_row("Max USD Budget", f"${cfg.budget.max_usd_per_task:.2f}")
-        table.add_row(
-            "Configured Providers",
-            ", ".join(configured) if configured else "None (Run `anka login`)",
+        """Show which settings and files are in use."""
+        manager, credentials = ConfigManager(), CredentialManager()
+        cfg = manager.load_config()
+        _facts(
+            {
+                "Version": __version__,
+                "Model": resolve_default_model(credentials.load_credentials()),
+                "Providers": ", ".join(credentials.list_configured_providers())
+                or "none (run `anka login`)",
+                "Budget per task": f"${cfg.budget.max_usd_per_task:.2f}",
+                "Test commands": ", ".join(cfg.validation.commands) or "detected automatically",
+                "Global file": str(manager.global_config_path),
+                "Project file": str(manager.workspace_config_path),
+            }
         )
-        table.add_row(
-            "OpenRouter API Key", "Configured (0600)" if creds.openrouter_api_key else "Not Set"
-        )
-        table.add_row(
-            "Anthropic API Key", "Configured (0600)" if creds.anthropic_api_key else "Not Set"
-        )
-        table.add_row("OpenAI API Key", "Configured (0600)" if creds.openai_api_key else "Not Set")
-        table.add_row("Ollama Host", creds.ollama_host)
-
-        ui.console.print(table)
 
     @app.command("run")
     def run_cmd(
@@ -154,8 +150,8 @@ if HAS_TYPER:
         approval_mode: str = typer.Option("Safe", "--approval-mode", help="Safe or Autonomous"),
         model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID for this task"),
     ) -> None:
-        """Run an autonomous software engineering task against a workspace."""
-        ui = RichUIRenderer()
+        """Run one task: plan, generate, test, and ask before applying."""
+        console = make_console()
 
         if budget <= 0:
             raise typer.BadParameter("Budget must be greater than zero")
@@ -164,15 +160,15 @@ if HAS_TYPER:
             raise typer.BadParameter("Approval mode must be Safe or Autonomous")
         workspace = resolve_workspace(root)
 
-        ui.console.print()
-        ui.console.print("[bold cyan]Task[/bold cyan]")
-        ui.console.print(f"  [bold white]{escape(task)}[/bold white]")
-        ui.console.print(
+        console.print()
+        console.print("[bold cyan]Task[/bold cyan]")
+        console.print(f"  [bold white]{escape(task)}[/bold white]")
+        console.print(
             f"  [dim]{escape(str(workspace))} · {normalized_mode} mode · "
             f"${budget:.2f} budget[/dim]\n"
         )
 
-        executor = AutonomousExecutor(root_path=workspace, console=ui.console, model_name=model)
+        executor = AutonomousExecutor(root_path=workspace, console=console, model_name=model)
         succeeded = asyncio.run(
             executor.execute_autonomous_task(
                 task,
@@ -194,12 +190,12 @@ if HAS_TYPER:
             record = TaskStore().submit(resolve_workspace(root), task, budget)
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
-        RichUIRenderer().console.print(f"[green]✓ Queued[/green] {record.id}")
+        make_console().print(f"[green]✓ Queued[/green] {record.id}")
 
     @queue_app.command("list")
     def queue_list_cmd(root: Optional[Path] = ROOT_OPTION) -> None:
         """List recent tasks of a workspace."""
-        console = RichUIRenderer().console
+        console = make_console()
         records = TaskStore().list(resolve_workspace(root))
         if not records:
             console.print("[dim]No tasks have been queued for this workspace.[/dim]")
@@ -234,7 +230,7 @@ if HAS_TYPER:
         except KeyError as exc:
             raise typer.BadParameter(f"Unknown task: {task_id}") from exc
         state = "stopping" if record.cancel_requested else record.status
-        RichUIRenderer().console.print(f"{record.id}: {state}")
+        make_console().print(f"{record.id}: {state}")
 
     @app.command("work")
     def work_cmd(
@@ -252,7 +248,7 @@ if HAS_TYPER:
         if total_budget <= 0:
             raise typer.BadParameter("Total budget must be greater than zero")
         workspace = resolve_workspace(root)
-        console = RichUIRenderer().console
+        console = make_console()
 
         def make_executor() -> AutonomousExecutor:
             return AutonomousExecutor(
@@ -298,7 +294,7 @@ if HAS_TYPER:
         root: Optional[Path] = ROOT_OPTION,
     ) -> None:
         """Revert the files changed by the last applied task."""
-        console = RichUIRenderer().console
+        console = make_console()
         try:
             manifest = CheckpointStore(resolve_workspace(root)).undo(checkpoint)
         except RuntimeError as exc:
@@ -310,23 +306,24 @@ if HAS_TYPER:
             console.print(f"  {verb} {escape(entry['path'])}")
 
     @app.command("status")
-    def status_cmd() -> None:
-        """Show system runtime status and active processes."""
-        detector = WorkspaceDetector()
-        ctx = detector.detect()
-        config_mgr = ConfigManager()
-        cfg = config_mgr.load_config()
-
-        ui = RichUIRenderer()
-        ui.render_console_status_bar(
-            ctx=ctx,
-            model_name=cfg.models.default_model,
+    def status_cmd(root: Optional[Path] = ROOT_OPTION) -> None:
+        """Show the project and its task queue."""
+        workspace = resolve_workspace(root)
+        project = WorkspaceDetector(workspace).detect()
+        counts = TaskStore().counts(workspace)
+        _facts(
+            {
+                "Project": str(workspace),
+                "Git": project.git_branch,
+                "Model": resolve_default_model(CredentialManager().load_credentials()),
+                "Queue": f"{counts.get(QUEUED, 0)} queued, {counts.get(RUNNING, 0)} running",
+            }
         )
 
     @app.command("doctor")
     def doctor_cmd() -> None:
         """Check system health, dependencies, and environment configuration."""
-        render_checks(RichUIRenderer().console, run_checks(Path.cwd(), CredentialManager()))
+        render_checks(make_console(), run_checks(Path.cwd(), CredentialManager()))
 
 
 def main() -> None:

@@ -1,10 +1,13 @@
-"""The console's command table, shared by help, completion, and dispatch."""
+"""The console's commands, shared by help, completion, and dispatch."""
 
 from __future__ import annotations
 
 import difflib
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, List, Optional
+
+from anka.workspace import config_root
 
 
 @dataclass(frozen=True)
@@ -15,40 +18,53 @@ class Command:
     description: str
     group: str
     usage: str = ""
+    # Harmless while the agent works, so it need not wait for the turn to end.
+    anytime: bool = False
 
 
 COMMAND_LIST = (
-    Command("/task", "Change the project, whatever the wording", "Work", "<request>"),
-    Command("/ask", "Ask without changing anything", "Work", "<question>"),
-    Command("/plan", "Plan changes without writing files", "Work"),
-    Command("/act", "Allow workspace changes", "Work"),
+    Command("/plan", "Think a change through first, without touching files", "Work", "[request]"),
+    Command("/review", "Look for bugs in the uncommitted changes", "Work", "[focus]"),
+    Command("/commit", "Commit the current changes with a fitting message", "Work", "[hint]"),
+    Command("/init", "Write AGENTS.md: what Anka should know about this project", "Work"),
     Command("/retry", "Send the last request again", "Work"),
-    Command("/diff", "Show uncommitted changes", "Project"),
+    Command("/diff", "Show uncommitted changes", "Project", anytime=True),
+    Command("/undo", "Revert everything the last request changed", "Project"),
     Command("/test", "Run the project's tests in the sandbox", "Project"),
-    Command("/undo", "Revert the last applied task", "Project"),
-    Command("/status", "Workspace, model, and safety status", "Project"),
-    Command("/queue", "List queued tasks, or add / cancel one", "Unattended", "[add|cancel] …"),
-    Command("/work", "Run queued tasks now, without questions", "Unattended"),
-    Command(
-        "/mode", "Ask before writing (safe) or not (autonomous)", "Settings", "safe|autonomous"
-    ),
-    Command("/model", "Show or change the model", "Settings", "[model-id]"),
-    Command("/models", "List usable models", "Settings"),
-    Command("/login", "Save a provider API key", "Settings", "<provider>"),
-    Command("/config", "Configuration files and limits", "Settings"),
-    Command("/tools", "What Anka may do in this workspace", "Settings"),
+    Command("/status", "Project, model, and safety at a glance", "Project", anytime=True),
+    Command("/new", "Start a new conversation", "Conversation"),
+    Command("/resume", "Continue an earlier conversation", "Conversation", "[session-id]"),
+    Command("/compact", "Summarize the conversation to free up context", "Conversation"),
+    Command("/copy", "Copy the last answer to the clipboard", "Conversation", anytime=True),
+    Command("/usage", "Tokens, cost, and context of this session", "Conversation", anytime=True),
+    Command("/clear", "Clear the screen", "Conversation", anytime=True),
+    Command("/queue", "List tasks for later, or add / cancel one", "Unattended", "[add|cancel] …"),
+    Command("/work", "Work through the queue without questions", "Unattended"),
+    Command("/mode", "Ask before edits, edit freely, or only plan", "Settings", "[ask|auto|plan]"),
+    Command("/model", "Choose the model; the choice is remembered", "Settings", "[model-id]"),
+    Command("/theme", "Colors and mascot, with a preview", "Settings", "[name]"),
+    Command("/language", "Language of the console", "Settings", "[en|tr]", anytime=True),
+    Command("/login", "Save a provider API key", "Settings", "[provider]"),
+    Command("/permissions", "What you allowed for good, and taking it back", "Settings"),
+    Command("/config", "Configuration files and limits", "Settings", anytime=True),
     Command("/doctor", "Diagnose the installation", "Settings"),
-    Command("/new", "Start a new conversation", "Session"),
-    Command("/sessions", "List earlier conversations", "Session"),
-    Command("/resume", "Continue an earlier conversation", "Session", "<session-id>"),
-    Command("/usage", "Tokens and cost of this session", "Session"),
-    Command("/clear", "Clear the screen", "Session"),
-    Command("/help", "Show this help", "Session"),
-    Command("/exit", "Leave Anka", "Session"),
+    Command("/help", "Show this help", "Settings", anytime=True),
+    Command("/exit", "Leave Anka", "Settings", anytime=True),
 )
 
 COMMANDS: Dict[str, Command] = {command.name: command for command in COMMAND_LIST}
-ALIASES = {"/quit": "/exit", "/q": "/exit", "/info": "/status", "/?": "/help"}
+ALIASES = {
+    "/quit": "/exit",
+    "/q": "/exit",
+    "/info": "/status",
+    "/?": "/help",
+    "/models": "/model",
+    "/mascot": "/theme",
+    "/colors": "/theme",
+    "/sessions": "/resume",
+    "/tools": "/status",
+    "/context": "/usage",
+}
 
 
 def resolve_command(name: str) -> Optional[Command]:
@@ -61,3 +77,33 @@ def suggest_command(name: str) -> Optional[str]:
     """Return the closest command to a mistyped one."""
     matches: List[str] = difflib.get_close_matches(name.lower(), COMMANDS, n=1, cutoff=0.6)
     return matches[0] if matches else None
+
+
+@dataclass(frozen=True)
+class OwnCommand:
+    """A Markdown file that the user can send as a request."""
+
+    name: str
+    description: str
+    template: str
+
+    def request(self, argument: str) -> str:
+        if "$ARGUMENTS" in self.template:
+            return self.template.replace("$ARGUMENTS", argument)
+        return f"{self.template}\n\n{argument}".strip()
+
+
+def own_commands(root_path: Path) -> Dict[str, OwnCommand]:
+    """Read ``commands/*.md`` from the global and the project's ``.anka`` folder."""
+    found: Dict[str, OwnCommand] = {}
+    for folder in (config_root() / "commands", root_path / ".anka" / "commands"):
+        for path in sorted(folder.glob("*.md")) if folder.is_dir() else []:
+            name = f"/{path.stem.lower().replace(' ', '-')}"
+            try:
+                template = path.read_text(encoding="utf-8").strip()
+            except (OSError, UnicodeDecodeError):
+                continue
+            if template and name not in COMMANDS and name not in ALIASES:
+                title = template.splitlines()[0].lstrip("# ").strip()
+                found[name] = OwnCommand(name, title[:80], template)
+    return found

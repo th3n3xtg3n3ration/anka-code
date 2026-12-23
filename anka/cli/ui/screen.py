@@ -1,0 +1,342 @@
+"""The console's screen: output scrolls away above a prompt that never closes."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import re
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, List, Optional, Sequence
+
+from prompt_toolkit.application import in_terminal
+from prompt_toolkit.filters import Condition
+from prompt_toolkit.formatted_text import ANSI, StyleAndTextTuples
+from prompt_toolkit.key_binding import KeyBindings, merge_key_bindings
+from prompt_toolkit.layout import (
+    ConditionalContainer,
+    DynamicContainer,
+    HSplit,
+    VSplit,
+    Window,
+)
+from prompt_toolkit.layout.controls import FormattedTextControl
+from rich.console import Console, RenderableType
+
+from anka.cli.language import t
+from anka.cli.ui.composer import ComposerState, Status, TerminalComposer, _clip, rounded
+from anka.cli.ui.select import MenuView, Option
+
+FRAME_SECONDS = 0.1
+# Terminals that know this mode show a redraw at once instead of flickering.
+BEGIN_SYNC, END_SYNC = "\x1b[?2026h", "\x1b[?2026l"
+PASTE_LINES = 12
+# A question waits for a pause this long after the last key.
+TYPING_PAUSE_SECONDS = 1.0
+
+
+class ScreenWriter(io.TextIOBase):
+    """A file that prints above the prompt while it is on screen."""
+
+    def __init__(self) -> None:
+        self.screen: Optional[Screen] = None
+        self._pending = ""
+        self._lock = threading.Lock()
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        with self._lock:
+            self._pending += text
+        return len(text)
+
+    def flush(self) -> None:
+        if self.screen is None or not self.screen.schedule_print():
+            sys.stdout.write(self.take(everything=True))
+            sys.stdout.flush()
+
+    def take(self, everything: bool = False) -> str:
+        """Return finished lines; the prompt can only be drawn below a whole line."""
+        with self._lock:
+            end = len(self._pending) if everything else self._pending.rfind("\n") + 1
+            text, self._pending = self._pending[:end], self._pending[end:]
+        return text
+
+
+class Screen(TerminalComposer):
+    """The input box, plus a live area, questions, and queued input above it."""
+
+    def __init__(
+        self, state: ComposerState, root_path: Path, console: Console, **options: Any
+    ) -> None:
+        # Set before the layout is built, which refers to them.
+        self.menu: Optional[MenuView] = None
+        # Typed while the agent works: for its next step, or for afterwards.
+        self.waiting: List[str] = []
+        self.later: List[str] = []
+        self.busy = False
+        # Return what to show while working; None shows nothing.
+        self.live: Callable[[], Optional[RenderableType]] = lambda: None
+        self.progress: Callable[[], Status] = lambda: Status("running", "Working")
+        # The mascot's mood beside a question.
+        self.asking_mood = "reading"
+        self.on_submit: Callable[[str], None] = lambda _text: None
+        self.on_interrupt: Callable[[], bool] = lambda: False
+        self.on_mode: Callable[[], None] = lambda: None
+        self.on_details: Callable[[], None] = lambda: None
+        self._pastes: List[str] = []
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._scheduled = False
+        self._typed_at = float("-inf")
+        super().__init__(state, root_path, console, **options)
+        self.buffer.on_text_changed += self._note_typing
+        self.app.key_bindings = merge_key_bindings([self.app.key_bindings, self._screen_keys()])
+        writer = getattr(console, "file", None)
+        if isinstance(writer, ScreenWriter):
+            writer.screen = self
+        self.writer = writer
+
+    # Layout -------------------------------------------------------------
+
+    def _layout(self) -> HSplit:
+        asking = Condition(lambda: self.menu is not None)
+        live = Window(FormattedTextControl(self._live_text), dont_extend_height=True)
+        question = DynamicContainer(lambda: self.menu.window if self.menu else Window())
+        queued = Window(FormattedTextControl(self._waiting_text), dont_extend_height=True)
+        return HSplit(
+            [
+                ConditionalContainer(live, Condition(lambda: self.busy and self.menu is None)),
+                ConditionalContainer(queued, Condition(lambda: bool(self.waiting or self.later))),
+                ConditionalContainer(
+                    rounded(VSplit([self._mascot(), question]), "class:accent"), asking
+                ),
+                ConditionalContainer(super()._layout(), ~asking),
+                # Takes the rest of the screen, so nothing above it is stretched.
+                ConditionalContainer(Window(), asking),
+            ]
+        )
+
+    def status(self) -> Status:
+        if self.menu is not None:
+            return Status(self.asking_mood)
+        return self.progress() if self.busy else super().status()
+
+    def _live_text(self) -> Any:
+        renderable = self.live()
+        if renderable is None:
+            return ""
+        size = self.app.output.get_size()
+        canvas = Console(
+            file=io.StringIO(),
+            width=max(20, size.columns - 1),
+            height=size.rows,
+            force_terminal=True,
+            color_system=self.console.color_system or None,  # type: ignore[arg-type]
+            theme=None,
+        )
+        canvas.print(renderable, end="")
+        lines = canvas.file.getvalue().rstrip("\n").split("\n")  # type: ignore[attr-defined]
+        return ANSI("\n".join(lines[-max(4, size.rows - 9) :]) + "\n")
+
+    def _waiting_text(self) -> StyleAndTextTuples:
+        width = self._columns() - 6
+        rows: StyleAndTextTuples = []
+        for text in [*self.waiting, *self.later][-4:]:
+            when = "next: {text}" if text in self.waiting else "then: {text}"
+            line = t(when, text=_clip(" ".join(text.split()), width))
+            rows.append(("class:muted", f"  {line}\n"))
+        style, last = rows[-1][:2]
+        return [*rows[:-1], (style, last.rstrip("\n"))]
+
+    # Printing -----------------------------------------------------------
+
+    def schedule_print(self) -> bool:
+        """Print soon; False when no prompt is on screen."""
+        if self._loop is None or not self.app.is_running:
+            return False
+        if not self._scheduled:
+            self._scheduled = True
+            self._loop.call_soon_threadsafe(self._print_pending)
+        return True
+
+    def _print_pending(self) -> None:
+        self._scheduled = False
+        app = self.app
+        if not app.is_running or self._loop is None:
+            return
+        if app._running_in_terminal:  # An editor or a shell command owns the screen.
+            self._scheduled = True
+            self._loop.call_later(0.1, self._print_pending)
+            return
+        text = self.writer.take()
+        if not text:
+            return
+        output = app.output
+        output.write_raw(BEGIN_SYNC)
+        app.renderer.erase()
+        output.write_raw(text.replace("\n", "\r\n"))
+        output.flush()
+        app._redraw()
+        output.write_raw(END_SYNC)
+        output.flush()
+
+    def set_title(self, text: str) -> None:
+        self.app.output.set_title(text)
+        self.app.output.flush()
+
+    def ring(self) -> None:
+        """Ask for attention; most terminals mark the tab or bounce the icon."""
+        self.app.output.bell()
+
+    # Running ------------------------------------------------------------
+
+    async def run(self, main: Callable[[], Any]) -> None:
+        """Show the prompt until :meth:`leave`; ``main`` runs beside it."""
+        self._loop = asyncio.get_running_loop()
+
+        def start() -> None:
+            self.app.create_background_task(main())
+            self.app.create_background_task(self._animate())
+
+        try:
+            await self.app.run_async(pre_run=start)
+        except EOFError:
+            pass
+        finally:
+            self._loop = None
+            self.console.file.flush()
+
+    def leave(self) -> None:
+        if self.app.is_running and not self.app.is_done:
+            self.app.exit()
+
+    async def _animate(self) -> None:
+        while True:
+            await asyncio.sleep(FRAME_SECONDS)
+            if self.busy or self.menu is not None:
+                self.app.invalidate()
+
+    async def choose_async(
+        self,
+        title: str,
+        options: Sequence[Option],
+        selected: Optional[str] = None,
+        on_move: Callable[[str], None] = lambda _value: None,
+    ) -> Optional[str]:
+        """Ask in place of the input box. What was typed there is kept."""
+        if not options:
+            return None
+        if self._loop is None:
+            return await super().choose_async(title, options, selected)
+        answer: asyncio.Future[Optional[str]] = self._loop.create_future()
+
+        def done(value: Optional[str]) -> None:
+            # A key pressed before the question appeared must not answer it.
+            if not answer.done() and time.monotonic() - shown > 0.25:
+                answer.set_result(value)
+
+        # One question at a time, and never under the user's fingers: the rest of a
+        # sentence and its Enter would answer it.
+        while self.menu is not None or self._is_typing():
+            await asyncio.sleep(0.05)
+        self.menu = MenuView(title, options, done, selected, on_move, self._room)
+        shown = time.monotonic()
+        self.app.layout.focus(self.menu.window)
+        self.app.invalidate()
+        try:
+            return await answer
+        finally:
+            self.menu = None
+            self.app.layout.focus(self.buffer)
+            self.app.invalidate()
+
+    def _is_typing(self) -> bool:
+        return time.monotonic() - self._typed_at < TYPING_PAUSE_SECONDS
+
+    def _note_typing(self, _buffer: Any) -> None:
+        self._typed_at = time.monotonic()
+
+    async def with_terminal(self, work: Callable[[], Any]) -> Any:
+        """Hand the whole terminal to ``work``, which runs in a thread."""
+        if self._loop is None:
+            return work()
+        async with in_terminal():
+            return await asyncio.to_thread(work)
+
+    # Keys ---------------------------------------------------------------
+
+    def _submit(self) -> None:
+        text = self.buffer.text
+        if not text.strip():
+            return
+        self.buffer.append_to_history()
+        self.buffer.reset()
+        self._typed_at = float("-inf")  # Done typing.
+        for number, paste in enumerate(self._pastes, start=1):
+            text = text.replace(_paste_label(number, paste), paste)
+        self._pastes.clear()
+        self.on_submit(text.strip())
+
+    def _screen_keys(self) -> KeyBindings:
+        bindings = KeyBindings()
+        listing = Condition(lambda: self.buffer.complete_state is not None)
+
+        @bindings.add("escape", filter=~listing & Condition(lambda: self.busy))
+        def _stop(_event) -> None:
+            self.on_interrupt()
+
+        @bindings.add("c-c", filter=Condition(lambda: self.busy and not self.buffer.text))
+        def _interrupt(_event) -> None:
+            self.on_interrupt()
+
+        @bindings.add("s-tab")
+        def _mode(_event) -> None:
+            self.state.cycle_mode()
+            self.on_mode()
+
+        @bindings.add("c-o")
+        def _details(_event) -> None:
+            self.on_details()
+
+        @bindings.add("c-g")
+        def _editor(event) -> None:
+            event.current_buffer.open_in_editor()
+
+        @bindings.add("c-r")
+        def _history(event) -> None:
+            event.app.create_background_task(self._search_history())
+
+        @bindings.add("<bracketed-paste>")
+        def _paste(event) -> None:
+            text = event.data.replace("\r\n", "\n").replace("\r", "\n")
+            if text.count("\n") >= PASTE_LINES:
+                self._pastes.append(text)
+                text = _paste_label(len(self._pastes), text)
+            self.buffer.insert_text(text)
+
+        return bindings
+
+    async def _search_history(self) -> None:
+        entries = list(dict.fromkeys(reversed(list(self.buffer.history.get_strings()))))[:500]
+        options = [
+            Option(entry, _clip(" ".join(entry.split()), max(20, self._columns() - 8)))
+            for entry in entries
+        ]
+        choice = await self.choose_async(t("Earlier requests"), options)
+        if choice:
+            self.buffer.text = choice
+            self.buffer.cursor_position = len(choice)
+
+
+def _paste_label(number: int, text: str) -> str:
+    return f"[pasted text {number}: {text.count(chr(10)) + 1} lines]"
+
+
+def plain(text: str) -> str:
+    """Remove terminal control sequences from command output."""
+    text = re.sub(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])", "", text)
+    # A progress bar redraws its line; only its last state is of interest.
+    return "\n".join(line.rstrip("\r").rsplit("\r", 1)[-1] for line in text.split("\n"))

@@ -4,7 +4,8 @@ import logging
 import os
 from typing import Any, Dict, List, Optional
 
-from anka.models.adapters.http import post_json
+from anka.models.adapters.chat_format import chat_messages, chat_tools, read_tool_calls
+from anka.models.adapters.http import post_json, stream_chat_completion
 from anka.models.base import ModelAdapter, ModelCapabilities, ModelResponse
 from anka.protocols.messages import AnkaMessage
 
@@ -49,22 +50,18 @@ class OpenRouterAdapter(ModelAdapter):
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "HTTP-Referer": "https://github.com/anka-aios",
-            "X-Title": "Anka AIOS",
+            "X-Title": "Anka",
             "Content-Type": "application/json",
-            "User-Agent": "AnkaAIOS/1.0",
+            "User-Agent": "Anka",
         }
 
-        payload_messages = []
-        if system_prompt:
-            payload_messages.append({"role": "system", "content": system_prompt})
-        for msg in messages:
-            payload_messages.append({"role": msg.role.value, "content": msg.content})
+        payload_messages = chat_messages(messages, system_prompt)
 
         model_id = self.model_name
         if model_id == "claude-3-5-sonnet":
             model_id = "anthropic/claude-3.5-sonnet:beta"
 
-        payload = {
+        payload: Dict[str, Any] = {
             "model": model_id,
             "messages": payload_messages,
             "temperature": temperature,
@@ -72,18 +69,34 @@ class OpenRouterAdapter(ModelAdapter):
         }
         if model_id == "openrouter/free":
             payload["provider"] = {"sort": "throughput"}
+            # Free models otherwise reason for up to a minute about trivial requests.
+            payload["reasoning"] = {"enabled": False}
 
-        result = await post_json(
-            self.api_url,
-            headers,
-            payload,
-            timeout=timeout_seconds,
-        )
+        if tools:
+            payload["tools"] = chat_tools(tools)
+
+        if self.on_stream is not None:
+            result = await stream_chat_completion(
+                self.api_url,
+                headers,
+                payload,
+                self.on_stream,
+                timeout=timeout_seconds,
+            )
+        else:
+            result = await post_json(
+                self.api_url,
+                headers,
+                payload,
+                timeout=timeout_seconds,
+            )
         choices = result.get("choices", [])
         if not choices or not isinstance(choices[0], dict):
             raise RuntimeError("OpenRouter returned no completion choices")
-        choice = choices[0].get("message", {}).get("content", "")
-        if not isinstance(choice, str) or not choice:
+        message = choices[0].get("message", {})
+        calls = read_tool_calls(message)
+        choice = message.get("content") or ""
+        if not isinstance(choice, str) or not (choice or calls):
             raise RuntimeError("OpenRouter returned no text content")
         usage = result.get("usage", {})
         input_tokens = int(usage.get("prompt_tokens", 0))
@@ -102,6 +115,7 @@ class OpenRouterAdapter(ModelAdapter):
             tokens_output=output_tokens,
             cost_usd=cost_usd,
             model_name=resolved_model if isinstance(resolved_model, str) else self.model_name,
+            tool_calls=calls,
             finish_reason=str(choices[0].get("finish_reason") or "stop"),
             raw_response=result,
         )

@@ -1,21 +1,25 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "anka-aios"
-version = "0.1.0"
-description = "Repository-aware coding agent with a safe, terminal-first workflow"
+dynamic = ["version"]
+description = "A coding agent for the terminal that tests its work"
 readme = "README.md"
 requires-python = ">=3.9"
-license = { file = "LICENSE" }
-authors = [{ name = "Anka AI OS Contributors" }]
-keywords = ["ai", "coding-agent", "developer-tools", "cli"]
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Anka contributors" }]
+keywords = ["ai", "agent", "coding-agent", "cli", "terminal", "llm", "ollama"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
-    "License :: OSI Approved :: MIT License",
-    "Operating System :: OS Independent",
+    "Intended Audience :: Developers",
+    "Natural Language :: English",
+    "Natural Language :: Turkish",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
@@ -50,6 +54,10 @@ anka = "anka.cli.main:main"
 [project.urls]
 Repository = "https://github.com/th3n3xtg3n3ration/Anka-AI-OS"
 Issues = "https://github.com/th3n3xtg3n3ration/Anka-AI-OS/issues"
+Changelog = "https://github.com/th3n3xtg3n3ration/Anka-AI-OS/blob/main/CHANGELOG.md"
+
+[tool.setuptools.dynamic]
+version = { attr = "anka.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["anka*"]

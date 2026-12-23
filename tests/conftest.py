@@ -2,7 +2,7 @@
 
 import pytest
 
-from anka.cli import credentials
+from anka.cli import credentials, language
 from anka.gateway import router
 
 PROVIDER_VARIABLES = (
@@ -23,6 +23,8 @@ def isolated_environment(monkeypatch, tmp_path_factory):
     """Hide real keys, the OS keyring, and ~/.anka from every test."""
     for name in PROVIDER_VARIABLES:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ANKA_LANG", "en")
     monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path_factory.mktemp("anka-config")))
     monkeypatch.setattr(credentials, "HAS_KEYRING", False)
     monkeypatch.setattr(router, "list_local_models", lambda _host: [])
+    monkeypatch.setattr(language._Current, "code", "en")

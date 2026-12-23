@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from anka.gateway.base import GatewayRequest, GatewayResponse
 
@@ -42,6 +42,7 @@ class MeteredGateway:
         self.model_name = model_name
         self.usage = TaskUsage()
         self.max_budget_usd: Optional[float] = None
+        self.on_stream: Optional[Callable[[str, str], None]] = None
 
     def start_task(self, max_budget_usd: Optional[float]) -> None:
         if max_budget_usd is not None and max_budget_usd <= 0:
@@ -56,6 +57,7 @@ class MeteredGateway:
             model_name = resolver() if callable(resolver) else None
         if model_name:
             request.model_name = model_name
+        request.on_stream = request.on_stream or self.on_stream
         response = await self.gateway.execute_request(request)
         self.usage.record(response)
         if self.max_budget_usd is not None and self.usage.cost_usd > self.max_budget_usd:

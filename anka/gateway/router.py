@@ -5,8 +5,10 @@ Anka AI Gateway - Router, Provider Registry, Fallback & Retry Engine
 import asyncio
 import logging
 import os
+import time
 from dataclasses import replace
-from typing import Any, Dict, List, Optional, Set
+from pathlib import Path
+from typing import Any, Awaitable, Dict, List, Optional, Set
 
 from anka.cli.credentials import CredentialManager
 from anka.gateway.base import GatewayRequest, GatewayResponse
@@ -17,19 +19,51 @@ from anka.models.adapters.http import ProviderError
 from anka.models.adapters.local_ollama import OllamaAdapter, list_local_models
 from anka.models.adapters.openai import OpenAIAdapter
 from anka.models.adapters.openrouter import OpenRouterAdapter
-from anka.models.base import ModelAdapter
+from anka.models.base import ModelAdapter, ModelResponse
 from anka.protocols.messages import AnkaMessage, MessageRole
+from anka.workspace import atomic_write, config_root
 
 logger = logging.getLogger("anka.gateway.router")
 
 MAX_RETRY_AFTER_SECONDS = 30.0
+FREE_MODEL = "openrouter/free"
+# A watched request must show signs of life. Shared free capacity gets less
+# patience than a provider the user pays for or a model loading from disk.
+FIRST_OUTPUT_SECONDS = {"openrouter/free": 20.0}
+DEFAULT_FIRST_OUTPUT_SECONDS = 60.0
+STALL_SECONDS = 45.0
+# The free router picks a different model each time; assume a modest one.
+FREE_CONTEXT_WINDOW = 100_000
+SLOW_MODEL_COOLDOWN_SECONDS = 300.0
+
+
+def _selection_path() -> Path:
+    return config_root() / "model"
+
+
+def saved_model() -> str:
+    """Return the model chosen in the console, if any."""
+    try:
+        return _selection_path().read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def save_model(model_name: str) -> None:
+    """Remember a model for later sessions; an empty name means automatic."""
+    path = _selection_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(path, f"{model_name}\n".encode())
 
 
 def resolve_default_model(creds: Any) -> str:
-    """Pick the model for a session: ANKA_MODEL first, then the configured provider."""
+    """Pick the model for a session: ANKA_MODEL, the saved choice, then a provider."""
     configured_model = os.environ.get("ANKA_MODEL", "").strip()
     if configured_model:
         return configured_model
+    selected = saved_model()
+    if selected:
+        return selected
     if creds.openrouter_api_key:
         return "openrouter/free"
     if creds.anthropic_api_key:
@@ -42,6 +76,10 @@ def resolve_default_model(creds: Any) -> str:
         return "gemini-2.5-flash"
     local_models = list_local_models(creds.ollama_host)
     return local_models[0] if local_models else "llama3.3:70b"
+
+
+class NoOutputError(ProviderError):
+    """A model accepted the request but produced nothing in time."""
 
 
 class NoProviderError(RuntimeError):
@@ -83,6 +121,7 @@ class AIGateway:
     def __init__(self, credential_manager: Optional[CredentialManager] = None) -> None:
         self.cred_mgr = credential_manager or CredentialManager()
         self._installed_models: Set[str] = set()
+        self._slow_until: Dict[str, float] = {}
 
     def list_available_models(self) -> List[str]:
         """Return list of supported models across configured and default providers."""
@@ -122,9 +161,13 @@ class AIGateway:
             raise ValueError("max_retries must be at least one")
         attempted_models = [request.model_name]
         if request.allow_fallbacks:
-            attempted_models.extend(m for m in self.FALLBACK_CHAIN if m != request.model_name)
+            attempted_models.extend(self._fallbacks(request.model_name, creds))
+        if len(attempted_models) > 1 and self._slow_until.get(request.model_name, 0) > time.time():
+            # It just kept the user waiting; do not repeat that for every file.
+            attempted_models.pop(0)
         failures: List[str] = []
         attempted = False
+        unavailable_local = ""
 
         for model in attempted_models:
             provider_name = self.resolve_provider_for_model(model)
@@ -132,11 +175,13 @@ class AIGateway:
             # An installed local model the caller named needs no credentials.
             is_local_choice = (
                 provider_name == "ollama"
-                and model == request.model_name
+                and (model == request.model_name or model in self._installed_models)
                 and not creds.ollama_configured
                 and self._is_installed(model, creds.ollama_host)
             )
             if not is_local_choice and not creds.is_provider_configured(provider_name):
+                if provider_name == "ollama" and model == request.model_name:
+                    unavailable_local = model
                 failures.append(f"{model}: {provider_name} credentials are not configured")
                 logger.info("Skipping model '%s': provider credentials are not configured", model)
                 continue
@@ -160,11 +205,20 @@ class AIGateway:
                     logger.info("Attempt %d failed for model '%s': %s", attempt, model, e)
                     if isinstance(e, ProviderError) and not e.retryable:
                         break
+                    if isinstance(e, NoOutputError):
+                        self._slow_until[model] = time.time() + SLOW_MODEL_COOLDOWN_SECONDS
+                        if len(attempted_models) > 1:
+                            break
                     if attempt < attempt_limit:
                         await asyncio.sleep(self._retry_delay(e, attempt, backoff_base_s))
 
             logger.info("Giving up on model '%s'", model)
 
+        if not attempted and unavailable_local:
+            raise NoProviderError(
+                f"The local model {unavailable_local} is not available. Start Ollama, "
+                "install the model, or choose another one"
+            )
         if not attempted:
             raise NoProviderError(
                 "No model provider is configured. Run `anka login --provider openrouter`, "
@@ -172,6 +226,20 @@ class AIGateway:
             )
         tried = [failure for failure in failures if "credentials are not configured" not in failure]
         raise RuntimeError("Model request failed: " + "; ".join(dict.fromkeys(tried[-5:])))
+
+    def _fallbacks(self, model: str, creds: Any) -> List[str]:
+        """Choose substitutes that respect why the model was chosen.
+
+        A local model keeps the code on this machine and a free one keeps the
+        bill at zero, so neither may be replaced by a paid cloud model.
+        """
+        if model == FREE_MODEL:
+            local = list_local_models(creds.ollama_host)
+            self._installed_models.update(local)
+            return local[:1]
+        if self.resolve_provider_for_model(model) == "ollama":
+            return []
+        return [name for name in self.FALLBACK_CHAIN if name != model]
 
     def _is_installed(self, model: str, host: str) -> bool:
         """Remember models once seen, so a busy server cannot end a running task."""
@@ -187,31 +255,41 @@ class AIGateway:
             return min(requested, MAX_RETRY_AFTER_SECONDS)
         return backoff_base_s * (2 ** (attempt - 1))
 
-    async def _invoke_model_adapter(self, request: GatewayRequest, creds: Any) -> GatewayResponse:
-        provider_name = self.resolve_provider_for_model(request.model_name)
-        msg = AnkaMessage(role=MessageRole.USER, content=request.prompt)
+    def context_window(self, model: str) -> int:
+        """Return how many tokens a conversation with this model may hold."""
+        if model == FREE_MODEL:
+            return FREE_CONTEXT_WINDOW
+        creds = self.cred_mgr.load_credentials()
+        return self._make_adapter(model, creds).capabilities().max_context_window
 
-        model = request.model_name
-        adapter: ModelAdapter
+    def _make_adapter(self, model: str, creds: Any) -> ModelAdapter:
+        provider_name = self.resolve_provider_for_model(model)
         if provider_name == "ollama":
-            adapter = OllamaAdapter(model_name=model, host=creds.ollama_host)
-        elif provider_name == "openai":
-            adapter = OpenAIAdapter(model_name=model, api_key=creds.openai_api_key)
-        elif provider_name == "openrouter":
-            adapter = OpenRouterAdapter(model_name=model, api_key=creds.openrouter_api_key)
-        elif provider_name == "gemini":
-            adapter = GoogleAdapter(model_name=model, api_key=creds.gemini_api_key)
-        elif provider_name == "deepseek":
-            adapter = DeepSeekAdapter(model_name=model, api_key=creds.deepseek_api_key)
-        else:
-            adapter = AnthropicAdapter(model_name=model, api_key=creds.anthropic_api_key)
-        res = await adapter.complete(
-            [msg],
+            return OllamaAdapter(model_name=model, host=creds.ollama_host)
+        if provider_name == "openai":
+            return OpenAIAdapter(model_name=model, api_key=creds.openai_api_key)
+        if provider_name == "openrouter":
+            return OpenRouterAdapter(model_name=model, api_key=creds.openrouter_api_key)
+        if provider_name == "gemini":
+            return GoogleAdapter(model_name=model, api_key=creds.gemini_api_key)
+        if provider_name == "deepseek":
+            return DeepSeekAdapter(model_name=model, api_key=creds.deepseek_api_key)
+        return AnthropicAdapter(model_name=model, api_key=creds.anthropic_api_key)
+
+    async def _invoke_model_adapter(self, request: GatewayRequest, creds: Any) -> GatewayResponse:
+        adapter = self._make_adapter(request.model_name, creds)
+        reply = adapter.complete(
+            request.messages or [AnkaMessage(role=MessageRole.USER, content=request.prompt)],
             system_prompt=request.system_prompt,
             max_tokens=request.max_tokens,
             temperature=request.temperature,
+            tools=request.tools or None,
             timeout_seconds=request.timeout_seconds,
         )
+        if request.on_stream is None:
+            res = await reply
+        else:
+            res = await self._watch(adapter, reply, request)
 
         return GatewayResponse(
             text=res.content,
@@ -220,4 +298,38 @@ class AIGateway:
             completion_tokens=res.tokens_output,
             cost_usd=res.cost_usd,
             finish_reason=res.finish_reason,
+            tool_calls=res.tool_calls,
+            native=res.native,
         )
+
+    async def _watch(
+        self,
+        adapter: ModelAdapter,
+        reply: Awaitable[ModelResponse],
+        request: GatewayRequest,
+    ) -> ModelResponse:
+        """Forward output as it arrives and give up on a model that goes quiet."""
+        assert request.on_stream is not None
+        forward = request.on_stream
+        first_limit = FIRST_OUTPUT_SECONDS.get(request.model_name, DEFAULT_FIRST_OUTPUT_SECONDS)
+        if isinstance(adapter, OllamaAdapter):
+            first_limit = max(first_limit, request.timeout_seconds)
+        activity = {"at": time.monotonic(), "started": False}
+
+        def on_stream(kind: str, fragment: str) -> None:
+            activity.update(at=time.monotonic(), started=True)
+            forward(kind, fragment)
+
+        adapter.on_stream = on_stream
+        forward("start", request.model_name)
+        task = asyncio.ensure_future(reply)
+        try:
+            while True:
+                done, _pending = await asyncio.wait({task}, timeout=0.5)
+                if done:
+                    return task.result()
+                limit = STALL_SECONDS if activity["started"] else first_limit
+                if time.monotonic() - activity["at"] > limit:
+                    raise NoOutputError(f"no output for {limit:.0f}s")
+        finally:
+            task.cancel()

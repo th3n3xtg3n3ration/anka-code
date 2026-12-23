@@ -14,6 +14,8 @@ from rich.markup import escape
 from anka.cli.config import ConfigManager
 from anka.cli.credentials import CredentialManager
 from anka.cli.ui import UXRenderer
+from anka.cli.ui.approval import Chooser
+from anka.cli.ui.palette import LOOK
 from anka.context.builder import WorkspaceContextBuilder
 from anka.execution.checkpoint import CheckpointStore, sha256
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
@@ -74,13 +76,15 @@ class AutonomousExecutor:
         model_name: Optional[str] = None,
         validator: Optional[WorkspaceValidator] = None,
         require_tests: bool = False,
+        chooser: Optional[Chooser] = None,
     ) -> None:
         self.root_path = (root_path or Path.cwd()).resolve()
         self.console = console or Console()
-        self.ux = UXRenderer(self.console, input_reader=input_reader)
+        self.ux = UXRenderer(self.console, input_reader=input_reader, chooser=chooser)
         self.gateway = gateway or AIGateway(credential_manager=CredentialManager())
         self.context_builder = WorkspaceContextBuilder(self.root_path)
         self.pipeline = V2ProjectPipeline(self.gateway, self.root_path, model_name)
+        self.pipeline.gateway.on_stream = self.ux.activity.stream
         settings = ConfigManager(workspace_path=self.root_path).load_config().validation
         self.max_repairs = settings.max_repairs
         self.validator = validator or WorkspaceValidator(
@@ -113,9 +117,9 @@ class AutonomousExecutor:
             outcome.usage = self.pipeline.usage
         if outcome.status == "failed":
             self.console.print(
-                "\n[bold red]Task failed[/bold red]"
-                f"\n  [red]{escape(outcome.error or 'Unknown error')}[/red]"
-                "\n  [dim]No files were changed.[/dim]\n"
+                f"[{LOOK.bad}]✗ Task failed:[/{LOOK.bad}] {escape(outcome.error or 'Unknown error')}"
+                "\n  [dim]No files were changed.[/dim]",
+                highlight=False,
             )
         return outcome.succeeded
 
@@ -127,7 +131,7 @@ class AutonomousExecutor:
         max_budget_usd: Optional[float],
     ) -> None:
         unattended = approval_mode in {"autonomous", "unrestricted"}
-        self.ux.activity.start("Inspecting workspace")
+        self.ux.activity.start("Reading the project")
         context = self.context_builder.build_context(user_prompt)
         patches = await self.pipeline.run_pipeline(
             user_prompt,
@@ -148,7 +152,7 @@ class AutonomousExecutor:
         self._render_validation(report, outcome.repairs)
 
         if approval_mode in {"plan", "planonly", "plan-only"}:
-            self.console.print("  [dim]Plan complete. No files were changed.[/dim]\n")
+            self.console.print("[dim]Plan only: no files were changed.[/dim]")
             outcome.status = "planned"
             return
 
@@ -158,19 +162,17 @@ class AutonomousExecutor:
             message = "Tests pass only because existing tests were changed"
             if unattended:
                 raise RuntimeError(f"{message}; review this change in Safe mode")
-            self.console.print(f"  [yellow]! {message}.[/yellow]\n")
+            self.console.print(f"[{LOOK.warn}]! {message}.[/{LOOK.warn}]\n")
         if unattended and self.require_tests and report.status is not ValidationStatus.PASSED:
             raise RuntimeError(f"The change could not be tested: {report.reason}")
 
         if not await self.ux.approval.prompt_approval(patches, approval_mode=approval_mode):
-            self.console.print("[yellow]Cancelled[/yellow] [dim]No files were changed.[/dim]\n")
+            self.console.print("[dim]Cancelled. No files were changed.[/dim]")
             outcome.status = "cancelled"
             return
 
-        self.ux.activity.start("Applying approved changes")
         written_files = self._checkpoint_and_apply(outcome, user_prompt, patches)
         outcome.status = "applied"
-        self.ux.activity.finish()
         self.ux.run.render_guidance(written_files)
         if not unattended:
             self._open_generated_page(written_files)
@@ -182,8 +184,18 @@ class AutonomousExecutor:
         patches: List[GeneratedPatch],
     ) -> List[GeneratedPatch]:
         """Test the change and feed failures back to the model a bounded number of times."""
-        self.ux.activity.update("Testing changes in isolation")
+        self.ux.activity.update("Testing in the sandbox")
         report = await self.validator.validate_async(patches)
+        if report.status is ValidationStatus.FAILED and self._cannot_be_the_cause(patches, report):
+            self.ux.activity.update("Checking whether the tests passed before this change")
+            baseline = await self.validator.validate_async([])
+            if baseline.status is ValidationStatus.FAILED:
+                outcome.validation = ValidationReport(
+                    ValidationStatus.NOT_RUN,
+                    "the project's tests already fail without this change",
+                    report.commands,
+                )
+                return patches
         while report.status is ValidationStatus.FAILED and outcome.repairs < self.max_repairs:
             try:
                 patches = await self.pipeline.repair(
@@ -195,7 +207,7 @@ class AutonomousExecutor:
                 report.reason += f"; repair stopped: {exc}"
                 break
             outcome.repairs += 1
-            self.ux.activity.update("Testing repaired changes")
+            self.ux.activity.update("Testing the repair")
             report = await self.validator.validate_async(patches)
 
         if report.status is ValidationStatus.FAILED:
@@ -217,20 +229,34 @@ class AutonomousExecutor:
         outcome.validation = report
         return patches
 
+    @staticmethod
+    def _cannot_be_the_cause(patches: List[GeneratedPatch], report: ValidationReport) -> bool:
+        """New files that the failure does not mention are unlikely to have caused it."""
+        return all(
+            patch.action_type == "CREATE_FILE"
+            and Path(patch.file_path).name not in report.output
+            and Path(patch.file_path).stem not in report.output
+            for patch in patches
+        )
+
     def _render_validation(self, report: ValidationReport, repairs: int) -> None:
         suffix = f" after {repairs} repair{'s' if repairs != 1 else ''}" if repairs else ""
         if report.status is ValidationStatus.PASSED:
             self.console.print(
-                f"  [green]✓[/green] Tests passed{suffix} "
-                f"[dim]({escape(', '.join(report.commands))}, "
-                f"{report.duration_seconds:.1f}s)[/dim]\n"
+                f"[{LOOK.good}]✓[/{LOOK.good}] Tests passed{suffix} "
+                f"[dim]· {escape(', '.join(report.commands))} · "
+                f"{report.duration_seconds:.1f}s[/dim]\n",
+                highlight=False,
             )
         elif report.status is ValidationStatus.FAILED:
-            self.console.print(f"  [red]✗ Tests failed{suffix}:[/red] {escape(report.reason)}")
+            self.console.print(
+                f"[{LOOK.bad}]✗ Tests failed{suffix}:[/{LOOK.bad}] {escape(report.reason)}",
+                highlight=False,
+            )
             tail = "\n".join(report.output.strip().splitlines()[-15:])
             self.console.print(f"[dim]{escape(tail)}[/dim]\n")
         else:
-            self.console.print(f"  [yellow]! Not tested:[/yellow] {escape(report.reason)}\n")
+            self.console.print(f"[dim]Not tested: {escape(report.reason)}[/dim]\n", highlight=False)
 
     def _checkpoint_and_apply(
         self,
@@ -297,20 +323,16 @@ class AutonomousExecutor:
                 if original_modes[target] is not None:
                     os.chmod(target, original_modes[target])
 
-                file_size = len(patch.content.encode("utf-8"))
-                size_str = f"{file_size / 1024:.1f} KB" if file_size >= 1024 else f"{file_size} B"
                 written_files.append(
                     {
                         "path": target.relative_to(self.root_path).as_posix(),
                         "abs_path": str(target),
-                        "size_str": size_str,
                         "created": originals[target] is None,
                     }
                 )
                 self.ux.result.render_file_result(
                     patch.file_path,
                     is_directory=False,
-                    file_size_str=size_str,
                     action_type=patch.action_type,
                 )
         except Exception:

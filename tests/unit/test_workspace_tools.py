@@ -4,9 +4,7 @@ import subprocess
 
 import pytest
 
-from anka.conversation import ConversationEngine, SessionManager
 from anka.conversation.tools import WorkspaceTools
-from anka.gateway import GatewayResponse
 from anka.tools import GitTool
 
 
@@ -67,49 +65,3 @@ def test_named_files_are_recognized(project):
     for prompt in ("app.py ne yapıyor?", "@src/app.py açıkla", "app.py'yi oku", "(src/app.py)"):
         assert tools.mentioned_files(prompt) == ["src/app.py"]
     assert tools.mentioned_files("server.pem ve ignored.txt içinde ne var, main nedir?") == []
-
-
-class ToolCallingGateway:
-    def __init__(self, *replies):
-        self.replies = list(replies)
-        self.prompts = []
-
-    async def execute_request(self, request):
-        self.prompts.append(request.prompt)
-        text = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
-        return GatewayResponse(text=text, model_name="m", prompt_tokens=5, completion_tokens=1)
-
-
-def make_engine(project, tmp_path, gateway, seen):
-    return ConversationEngine(
-        session_manager=SessionManager(tmp_path / "sessions"),
-        gateway=gateway,
-        tools=WorkspaceTools(project),
-        on_tool=lambda name, args: seen.append(name),
-    )
-
-
-async def test_model_uses_a_tool_then_answers(project, tmp_path):
-    seen = []
-    gateway = ToolCallingGateway(
-        '<think>hmm</think>\n```\nTOOL {"name": "read_file", "args": {"path": "src/app.py"}}\n```',
-        "It returns needle2.",
-    )
-    engine = make_engine(project, tmp_path, gateway, seen)
-    turn = await engine.execute_turn("What does main return?", override_model="m")
-    assert turn.assistant_response == "It returns needle2."
-    assert seen == ["read_file"]
-    assert "needle2" in gateway.prompts[1]
-    assert turn.tokens_used == 12
-
-    stored = SessionManager(tmp_path / "sessions").list_sessions()
-    assert [session.turns[0].user_prompt for session in stored] == ["What does main return?"]
-
-
-async def test_endless_tool_calls_are_stopped(project, tmp_path):
-    seen = []
-    gateway = ToolCallingGateway('TOOL {"name": "git_log", "args": {}}')
-    engine = make_engine(project, tmp_path, gateway, seen)
-    with pytest.raises(RuntimeError, match="kept calling tools"):
-        await engine.execute_turn("loop", override_model="m")
-    assert len(seen) == 6

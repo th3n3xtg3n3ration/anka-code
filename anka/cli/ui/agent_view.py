@@ -1,0 +1,538 @@
+"""How the agent's work looks in the console."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+from rich.console import Console, Group, RenderableType
+from rich.text import Text
+
+from anka.agent.events import AgentEvents, Approval, Decision, FileChange
+from anka.agent.tools import ToolOutcome
+from anka.cli.language import counted, t
+from anka.cli.ui.composer import Status, request_band
+from anka.cli.ui.diff import diff_lines, diff_stats, render_diff_lines
+from anka.cli.ui.palette import LOOK
+from anka.cli.ui.screen import Screen, plain
+from anka.cli.ui.select import Option
+from anka.cli.ui.style import AnswerMarkdown, duration, gutter, printable, split_complete_blocks
+from anka.execution.validation import ValidationStatus
+
+QUIET_SECONDS = 8.0
+DIFF_LINES = 40
+OUTPUT_LINES = 6
+PREVIEW_LINES = 8
+BELL_AFTER_SECONDS = 15.0
+# How long the mascot shows a result before it returns to work.
+FEELING_SECONDS = 2.0
+MOODS = {
+    "list_files": "reading",
+    "read_file": "reading",
+    "search": "searching",
+    "fetch_url": "searching",
+    "edit_file": "writing",
+    "write_file": "writing",
+    "delete_file": "writing",
+    "run_command": "running",
+    "update_plan": "planning",
+}
+# A reply that starts like this may be a tool call or reasoning written as text.
+HIDDEN_START = re.compile(
+    r"\A\s*(?:```\w*\s*)?(?:T|TO|TOO|TOOL\b.*)?\Z|\A\s*<think>(?:(?!</think>).)*\Z|"
+    r"\A\s*<(?:t(?:h(?:i(?:n(?:k)?)?)?)?)?\Z",
+    re.DOTALL,
+)
+REASONING = re.compile(r"\A\s*<think>.*?</think>\s*", re.DOTALL)
+TEXT_CALL = re.compile(
+    r"^\s*(?:```\w*\s*)?TOOL\s*:?\s*\{.*|<tool_call>.*", re.DOTALL | re.MULTILINE
+)
+EDITING = {"edit_file": "Editing", "write_file": "Writing", "delete_file": "Deleting"}
+BUSY_LABELS = {
+    "list_files": "Listing files",
+    "read_file": "Reading",
+    "search": "Searching",
+    "run_command": "Preparing a command",
+    "fetch_url": "Fetching",
+    "update_plan": "Planning",
+    "ask_user": "Asking",
+}
+
+
+def _counted_note(note: str) -> str:
+    """Translate notes such as "3 files"."""
+    count, _, what = note.partition(" ")
+    return t(f"{{count}} {what}", count=count) if count.isdigit() else note
+
+
+class AgentView(AgentEvents):
+    """Print finished steps above the prompt and draw the current one live."""
+
+    def __init__(
+        self,
+        console: Console,
+        screen: Screen,
+        on_always: Callable[[], None] = lambda: None,
+    ) -> None:
+        self.console = console
+        self.screen = screen
+        # Called when the user allows all further edits.
+        self.on_always = on_always
+        # The complete text of recent results, for Ctrl+O.
+        self.details: List[str] = []
+        self.last_answer = ""
+        self.begin()
+
+    def begin(self) -> None:
+        """Start showing a new turn."""
+        self.started = self.step_started = self.last_output = time.monotonic()
+        self.label, self.subject = "Thinking", ""
+        self.model = ""
+        self.steps: List[Dict[str, str]] = []
+        # The path of a file that was read, or else a sentence.
+        self.explored: List[Tuple[str, str]] = []
+        self.output = ""
+        self.mood = "thinking"
+        self.feeling, self.feeling_until = "", 0.0
+        self._shown_change = False
+        self._first = True
+        self._clear_reply()
+
+    def _clear_reply(self) -> None:
+        self.raw = self.reasoning = ""
+        self.committed = 0
+        self.tool, self.tool_input = "", ""
+
+    def end(self) -> None:
+        """Print what is still held back."""
+        self._flush_explored()
+
+    # Printing -----------------------------------------------------------
+
+    def _block(self, *lines: RenderableType) -> None:
+        """Print one step, separated from the previous one."""
+        self._flush_explored()
+        if not self._first:
+            self.console.print()
+        self._first = False
+        for line in lines:
+            self.console.print(line, highlight=False)
+
+    def _line(self, *parts: Any) -> None:
+        """Print one line, cut off rather than wrapped."""
+        text = Text.assemble(*parts)
+        self.console.print(text, no_wrap=True, overflow="ellipsis", highlight=False)
+
+    @staticmethod
+    def _headline(
+        verb: str, subject: str = "", note: str = "", color: str = "", limit: int = 0
+    ) -> Text:
+        subject = printable(subject)
+        if limit and len(subject) > limit:
+            subject = f"{subject[: limit - 1]}…"
+        text = Text.assemble(("● ", color or LOOK.accent), (t(verb), "bold"))
+        if subject:
+            text.append(f" {subject}")
+        if note:
+            text.append(f"  {note}", style=LOOK.muted)
+        return text
+
+    def _flush_explored(self) -> None:
+        """Reading is routine: many steps share one entry."""
+        if not self.explored:
+            return
+        merged = self._explored_lines()
+        self.explored = []
+        if not self._first:
+            self.console.print()
+        self._first = False
+        shown = (
+            merged
+            if len(merged) <= 8
+            else [*merged[:7], t("… {count} more steps", count=len(merged) - 7)]
+        )
+        self.console.print(self._headline("Explored", color=LOOK.muted))
+        for item in shown:
+            self._line((f"  ⎿ {item}", LOOK.muted))
+
+    def _explored_lines(self) -> List[str]:
+        """Describe what was looked at; files read in a row share a line."""
+        lines: List[str] = []
+        files: List[str] = []
+        for path, text in [*self.explored, ("", "")]:
+            if path:
+                if path not in files:
+                    files.append(path)
+                continue
+            if files:
+                lines.append(t("Read {files}", files=", ".join(files)))
+                files = []
+            if text and text not in lines:
+                lines.append(text)
+        return lines
+
+    def _change(self, change: FileChange, color: str = "", limit: int = DIFF_LINES) -> None:
+        added, removed = diff_stats(change)
+        head = self._headline(change.verb, change.path, color=color)
+        head.append(f"  +{added}", style=LOOK.good)
+        if removed:
+            head.append(f" -{removed}", style=LOOK.bad)
+        self._block(head)
+        lines = diff_lines(change)
+        render_diff_lines(self.console, lines, limit=limit)
+        self._remember("\n".join(lines))
+
+    def _remember(self, text: str) -> None:
+        self.details = [*self.details[-9:], text]
+
+    def show_details(self) -> None:
+        """Print the last shortened result in full."""
+        if not self.details:
+            return
+        text = self.details.pop()
+        self.console.print()
+        self.console.print(Text(printable(text), style=LOOK.muted))
+
+    # The model's reply --------------------------------------------------
+
+    @property
+    def text(self) -> str:
+        """The part of the reply that is meant for the user."""
+        if HIDDEN_START.match(self.raw):
+            return ""
+        return TEXT_CALL.sub("", REASONING.sub("", self.raw))
+
+    def stream(self, kind: str, fragment: str) -> None:
+        now = self.last_output = time.monotonic()
+        if kind == "start":
+            if self.model and fragment != self.model:
+                self.notice(
+                    t(
+                        "{model} did not answer, switched to {other}",
+                        model=self.model,
+                        other=fragment,
+                    )
+                )
+            self.model, self.label, self.step_started = fragment, "Thinking", now
+            self.subject = ""
+            self.mood = "thinking"
+            self._clear_reply()
+        elif kind == "reasoning":
+            self.reasoning = (self.reasoning + fragment)[-2_000:]
+        elif kind == "tool":
+            self.tool, self.tool_input, self.subject = fragment, "", ""
+            self.label = EDITING.get(fragment, BUSY_LABELS.get(fragment, "Working"))
+            self.mood = MOODS.get(fragment, "thinking")
+        elif kind == "tool_input":
+            self.tool_input += fragment
+        elif kind == "text":
+            self.raw += fragment
+            self.label = "Writing"
+            self.mood = "writing"
+            text = self.text
+            end = split_complete_blocks(text)
+            if end > self.committed:
+                block, first = text[self.committed : end], self.committed == 0
+                self.committed = end
+                self._print_text(block, first)
+
+    def message(self, text: str) -> None:
+        self.last_answer = text
+        streamed = self.text[: self.committed].lstrip()
+        rest = text[len(streamed) :] if streamed and text.startswith(streamed) else text
+        if streamed and rest is text and self.committed:
+            rest = self.text[self.committed :]
+        self._print_text(rest, not streamed)
+        self._clear_reply()
+
+    def _print_text(self, block: str, first: bool) -> None:
+        if not block.strip():
+            return
+        rendered = gutter(AnswerMarkdown(block.strip("\n")), "●" if first else " ", "bold")
+        if first:
+            self._block(rendered)
+        else:
+            self.console.print()
+            self.console.print(rendered)
+
+    # Tools --------------------------------------------------------------
+
+    def tool_started(self, name: str, args: Dict[str, Any]) -> None:
+        self.step_started = self.last_output = time.monotonic()
+        self.output = ""
+        self.tool, self.tool_input = "", ""
+        self._shown_change = False
+        subject = str(args.get("command") or args.get("path") or args.get("pattern") or "")
+        verb = "Running" if name == "run_command" else EDITING.get(name, BUSY_LABELS.get(name, ""))
+        self.label, self.subject = verb, " ".join(subject.split())
+        self.mood = MOODS.get(name, "thinking")
+
+    def tool_output(self, fragment: str) -> None:
+        self.output = (self.output + fragment)[-20_000:]
+        self.last_output = time.monotonic()
+
+    def tool_finished(self, name: str, args: Dict[str, Any], outcome: ToolOutcome) -> None:
+        elapsed = time.monotonic() - self.step_started
+        self.label, self.subject, self.output = "Thinking", "", ""
+        self.mood = "thinking"
+        if outcome.declined:
+            self.console.print(Text("  ⎿ " + t("Declined"), style=LOOK.warn))
+        elif outcome.change is not None:
+            if not self._shown_change:
+                self._change(outcome.change)
+            if outcome.note and outcome.note != "no change":
+                self.console.print(Text(f"  ⎿ {outcome.note}", style=LOOK.warn))
+        elif outcome.command is not None:
+            self._show_command(str(args["command"]), outcome, elapsed)
+        elif name in {"list_files", "read_file", "search"}:
+            self.explored.append(self._exploration(name, args, outcome))
+        elif name == "ask_user":
+            answer = outcome.note or t("no answer")
+            self._block(
+                self._headline(str(args["question"])),
+                Text(f"  ⎿ {printable(answer)}", style=LOOK.muted),
+            )
+        elif name != "update_plan":
+            subject = str(args.get("url") or args.get("path") or args.get("command") or "")
+            verb = "Fetched" if name == "fetch_url" else name
+            if outcome.failed:
+                reason = outcome.content.splitlines()[0].replace("Error: ", "")
+                self._block(
+                    self._headline(verb, subject, color=LOOK.muted, limit=100),
+                    Text(f"  ⎿ {printable(reason)}", style=LOOK.muted),
+                )
+            else:
+                self._block(self._headline(verb, subject, limit=100))
+
+    @staticmethod
+    def _exploration(name: str, args: Dict[str, Any], outcome: ToolOutcome) -> Tuple[str, str]:
+        note = _counted_note(outcome.note) or t("failed")
+        if name == "read_file":
+            path = printable(str(args.get("path", "")))
+            if not outcome.failed:
+                return path, ""
+            text = t("Could not read {files}", files=path)
+        elif name == "search":
+            where = str(args.get("files") or "")
+            text = t(
+                'Searched "{pattern}" in {files} ({note})'
+                if where
+                else 'Searched "{pattern}" ({note})',
+                pattern=args.get("pattern", ""),
+                files=where,
+                note=note,
+            )
+        else:
+            pattern = str(args.get("pattern") or "").strip("*/.")
+            text = t(
+                "Listed {pattern} ({note})" if pattern else "Listed the project ({note})",
+                pattern=args.get("pattern"),
+                note=note,
+            )
+        return "", printable(" ".join(text.split()))
+
+    def _show_command(self, command: str, outcome: ToolOutcome, elapsed: float) -> None:
+        assert outcome.command is not None
+        result = outcome.command
+        good = result.returncode == 0
+        self._feel(good)
+        first, *more = command.splitlines()
+        head = self._headline(
+            "Ran", first + (" …" if more else ""), color=LOOK.good if good else LOOK.bad, limit=300
+        )
+        self._block(head)
+        lines = [line for line in printable(plain(result.output)).splitlines() if line.strip()]
+        shown = lines[-OUTPUT_LINES:]
+        hidden = len(lines) - len(shown)
+        if hidden:
+            self.console.print(
+                Text(
+                    "  │ " + t("… {count} more above · Ctrl+O shows all", count=hidden),
+                    style=LOOK.faint,
+                )
+            )
+        for line in shown:
+            self._line(("  │ ", LOOK.faint), (line, LOOK.muted))
+        state = (
+            t("stopped: time limit")
+            if result.timed_out
+            else t("exit code {code}", code=result.returncode)
+        )
+        self.console.print(
+            Text.assemble(
+                ("  ⎿ ", LOOK.faint),
+                ("✓ " if good else f"✗ {state} ", LOOK.good if good else LOOK.bad),
+                (duration(elapsed), LOOK.muted),
+            )
+        )
+        if hidden:
+            self._remember(f"$ {command}\n{plain(result.output)}")
+
+    def plan(self, steps: Sequence[Dict[str, str]]) -> None:
+        self.steps = list(steps)
+
+    def working(self, label: str) -> None:
+        self.label, self.subject, self.step_started = label, "", time.monotonic()
+        self.last_output = self.step_started
+        self.mood = "writing" if label.startswith("Summarizing") else "running"
+        self._clear_reply()
+
+    def _feel(self, good: bool) -> None:
+        """Let the mascot react to a result."""
+        self.feeling = "happy" if good else "sad"
+        self.feeling_until = time.monotonic() + FEELING_SECONDS
+
+    def current_mood(self, now: float) -> str:
+        """What the mascot shows: a fresh result, silence, or the step in progress."""
+        if now < self.feeling_until:
+            return self.feeling
+        if self.mood in {"thinking", "writing"} and now - self.last_output > QUIET_SECONDS:
+            return "waiting"
+        if self.mood == "thinking" and self.screen.state.mode == "plan":
+            return "planning"
+        return self.mood
+
+    def notice(self, text: str) -> None:
+        self._block(Text(f"! {printable(t(text))}", style=LOOK.warn))
+
+    def tests(self, report: Any, attempt: int) -> None:
+        if report.status in {ValidationStatus.PASSED, ValidationStatus.FAILED}:
+            self._feel(report.status is ValidationStatus.PASSED)
+        if report.status is ValidationStatus.PASSED:
+            title = t("Tests passed after the repair") if attempt else t("Tests passed")
+            note = f"{', '.join(report.commands)} · {duration(report.duration_seconds)}"
+            self._block(self._headline(title, note=note, color=LOOK.good))
+        elif report.status is ValidationStatus.FAILED:
+            self._block(self._headline("Tests failed", note=report.reason, color=LOOK.bad))
+            lines = printable(plain(report.output)).strip().splitlines()
+            for line in lines[-OUTPUT_LINES:]:
+                self._line(("  │ ", LOOK.faint), (line, LOOK.muted))
+            self._remember(plain(report.output))
+        elif "no runnable tests" not in report.reason:
+            self._block(self._headline("Not tested", note=t(report.reason), color=LOOK.muted))
+
+    # Questions ----------------------------------------------------------
+
+    async def approve(self, request: Approval) -> Decision:
+        if request.kind == "edit" and self.screen.state.mode == "auto":
+            return Decision(True, always=True)  # Switched with Shift+Tab meanwhile.
+        yes, no = Option("yes", t("Yes"), key="y"), Option("no", t("No, stop here"), key="n")
+        if request.change is not None:
+            # In full: nobody should approve lines they were not shown.
+            self._change(request.change, limit=0)
+            self._shown_change = True
+            always = Option("always", t("Yes, and stop asking about edits"), "⇧Tab", key="a")
+        else:
+            command, _, meaning = request.detail.partition("\n")
+            if request.kind == "command":
+                command, _, meaning = request.detail.rpartition("\n")
+            self._block(
+                self._headline("Wants to run" if request.kind == "command" else "Wants to fetch"),
+                gutter(Text(printable(command), style="bold"), " "),
+                *([Text(f"  {t(meaning)}", style=LOOK.warn)] if meaning else []),
+            )
+            covered = request.rule.partition(":")[2]
+            if len(covered) > 40:
+                covered = t("exactly this")
+            always = Option(
+                "always", t("Yes, always allow {what} in this project", what=covered), key="a"
+            )
+        if request.change is not None:
+            title = t(f"{request.change.verb} {{subject}}?", subject=request.change.path)
+        else:
+            title = t("Run this command?" if request.kind == "command" else "Fetch this page?")
+        answer = await self._question(title, [yes, always, no])
+        if answer == "always" and request.kind == "edit":
+            self.on_always()
+        self.step_started = self.last_output = time.monotonic()
+        return Decision(answer in {"yes", "always"}, always=answer == "always")
+
+    async def ask(self, question: str, options: Sequence[str]) -> Optional[str]:
+        return await self._question(printable(question), [Option(o, printable(o)) for o in options])
+
+    async def _question(self, title: str, options: Sequence[Option]) -> Optional[str]:
+        self._flush_explored()
+        self.console.print()
+        if time.monotonic() - self.started > BELL_AFTER_SECONDS:
+            self.screen.ring()
+        self.screen.set_title(t("● Anka needs you"))
+        try:
+            return await self.screen.choose_async(title, options)
+        finally:
+            self._first = True  # The blank line above the question is still there.
+            self.screen.set_title(t("Anka is working"))
+
+    def take_messages(self) -> List[str]:
+        typed, self.screen.waiting = self.screen.waiting, []
+        for text in typed:
+            self._block(request_band(text))
+        return typed
+
+    # The live area ------------------------------------------------------
+
+    def render(self) -> Optional[RenderableType]:
+        """Draw what the step in progress produced so far, if anything."""
+        rows: List[RenderableType] = [] if self._first else [Text("")]
+        pending = self.text[self.committed :]
+        if pending.strip():
+            tail = "\n".join(printable(pending).strip("\n").splitlines()[-12:])
+            rows += [gutter(Text(tail), " " if self.committed else "●", "bold"), Text("")]
+        for item in self._explored_lines()[-3:]:
+            rows.append(Text(f"  ⎿ {item}", style=LOOK.muted, no_wrap=True, overflow="ellipsis"))
+        lines = self._preview()
+        for line in lines[-PREVIEW_LINES:]:
+            rows.append(
+                Text.assemble(
+                    ("  │ ", LOOK.faint), (line, LOOK.muted), no_wrap=True, overflow="ellipsis"
+                )
+            )
+        if self.reasoning.strip() and not pending.strip() and not self.tool:
+            line = " ".join(printable(self.reasoning).split())[-(self.console.width - 4) :]
+            rows.append(Text(line, style=f"italic {LOOK.faint}", no_wrap=True))
+        return Group(*rows) if len(rows) > (0 if self._first else 1) else None
+
+    def status(self) -> Status:
+        """Name the step in progress."""
+        now = time.monotonic()
+        details = [duration(now - self.step_started), t("esc stops")]
+        quiet = now - self.last_output
+        if quiet > QUIET_SECONDS and self.label in {"Thinking", "Writing"}:
+            details = [
+                t("quiet for {seconds}s", seconds=f"{quiet:.0f}"),
+                t("esc stops"),
+                t("/model switches"),
+            ]
+        elif self.tool in EDITING and self.tool_input:
+            count = self.tool_input.count("\\n") + 1
+            details.append(counted(count, "{count} line", "{count} lines"))
+        subject = self.subject
+        if self.tool and (path := re.search(r'"path"\s*:\s*"([^"]+)"', self.tool_input)):
+            subject = path.group(1)
+        label = t(f"{self.label} {{subject}}", subject=subject) if subject else t(self.label)
+        current = [item["step"] for item in self.steps if item["status"] == "in_progress"]
+        return Status(
+            self.current_mood(now),
+            printable(label),
+            " · ".join(details),
+            done=sum(item["status"] == "done" for item in self.steps),
+            steps=len(self.steps),
+            step=printable(current[0]) if current else "",
+        )
+
+    def _preview(self) -> List[str]:
+        if self.output:
+            return [line for line in printable(plain(self.output)).splitlines() if line.strip()]
+        if self.tool not in EDITING:
+            return []
+        match = re.search(r'"(?:content|new_text)"\s*:\s*"', self.tool_input)
+        if match is None:
+            return []
+        raw = self.tool_input[match.end() :]
+        end = re.search(r'(?<!\\)(?:\\\\)*"', raw)
+        raw = raw[: end.end() - 1] if end else re.sub(r"\\(?:u[0-9a-fA-F]{0,3})?\Z", "", raw)
+        try:
+            return printable(json.loads(f'"{raw}"')).splitlines()
+        except json.JSONDecodeError:
+            return []

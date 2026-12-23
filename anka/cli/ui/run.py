@@ -17,6 +17,8 @@ class RunGuidanceRenderer:
 
     def __init__(self, console: Optional[Console] = None) -> None:
         self.console = console or Console()
+        # The console runs a command when it starts with "!".
+        self.command_prefix = ""
 
     def render_guidance(self, written_files: List[Dict[str, Any]]) -> None:
         """Print one next step when a new program has an obvious entry point."""
@@ -29,4 +31,6 @@ class RunGuidanceRenderer:
             return
         target = shlex.quote(entry.as_posix())
         command = f"open {target}" if entry.suffix == ".html" else f"python3 {target}"
-        self.console.print(f"\n[bold cyan]Next step[/bold cyan]  {escape(command)}")
+        self.console.print(
+            f"  [dim]Next step[/dim]  {self.command_prefix}{escape(command)}", highlight=False
+        )

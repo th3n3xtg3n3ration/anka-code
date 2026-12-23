@@ -4,7 +4,7 @@ Anka Model Subsystem - Base Adapters & Data Classes
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from anka.protocols.messages import AnkaMessage
 
@@ -31,6 +31,8 @@ class ModelResponse:
     finish_reason: str = "stop"
     tool_calls: List[Dict[str, Any]] = field(default_factory=list)
     raw_response: Dict[str, Any] = field(default_factory=dict)
+    # What the provider needs back verbatim: {"provider": ..., "content": ...}.
+    native: Dict[str, Any] = field(default_factory=dict)
 
 
 class ModelAdapter(ABC):
@@ -39,6 +41,9 @@ class ModelAdapter(ABC):
     def __init__(self, model_name: str, api_key: Optional[str] = None) -> None:
         self.model_name = model_name
         self.api_key = api_key
+        # Receives ("text" | "reasoning", fragment), and for tool calls
+        # ("tool", name) followed by ("tool_input", fragment).
+        self.on_stream: Optional[Callable[[str, str], None]] = None
 
     @abstractmethod
     def capabilities(self) -> ModelCapabilities:

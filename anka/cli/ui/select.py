@@ -1,0 +1,186 @@
+"""A small arrow-key menu."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional, Sequence
+
+from prompt_toolkit.application import Application
+from prompt_toolkit.formatted_text import StyleAndTextTuples
+from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.keys import Keys
+from prompt_toolkit.layout import HSplit, Layout, Window
+from prompt_toolkit.layout.controls import FormattedTextControl
+from prompt_toolkit.styles import Style
+
+from anka.cli.language import t
+from anka.cli.ui.palette import LOOK
+
+VISIBLE = 10
+
+
+@dataclass(frozen=True)
+class Option:
+    """One menu entry; ``key`` selects it directly."""
+
+    value: str
+    label: str
+    hint: str = ""
+    key: str = ""
+
+
+class MenuView:
+    """Draws one question and turns keys into an answer.
+
+    Escape and Ctrl+C mean "none". Without shortcut keys, typing filters.
+    """
+
+    def __init__(
+        self,
+        title: str,
+        options: Sequence[Option],
+        on_done: Callable[[Optional[str]], None],
+        selected: Optional[str] = None,
+        on_move: Callable[[str], None] = lambda _value: None,
+        columns: Callable[[], int] = lambda: 0,
+    ) -> None:
+        # Room for a line; zero keeps the shortcuts next to the labels.
+        self.columns = columns
+        self.title = title
+        # Told which option is highlighted, to show what it would do.
+        self.on_move = on_move
+        self.options: List[Option] = list(options)
+        self.on_done = on_done
+        self.filter = ""
+        self.filterable = len(self.options) > 4 and not any(item.key for item in self.options)
+        values = [option.value for option in self.options]
+        self.index = values.index(selected) if selected in values else 0
+        self.window = Window(
+            FormattedTextControl(
+                self._render, focusable=True, show_cursor=False, key_bindings=self._bindings()
+            ),
+            dont_extend_height=True,
+            wrap_lines=True,
+        )
+
+    @property
+    def shown(self) -> List[Option]:
+        words = self.filter.casefold().split()
+        return [
+            option
+            for option in self.options
+            if all(word in f"{option.label} {option.hint}".casefold() for word in words)
+        ]
+
+    def _render(self) -> StyleAndTextTuples:
+        options = self.shown
+        parts: StyleAndTextTuples = [("class:title", self.title)]
+        parts.append(("class:hint", f"  {self.filter}\n" if self.filter else "\n"))
+        first = min(max(0, self.index - VISIBLE // 2), max(0, len(options) - VISIBLE))
+        width = max((len(option.label) for option in options), default=0)
+        for position in range(first, min(first + VISIBLE, len(options))):
+            option = options[position]
+            current = position == self.index
+            style = "class:band class:current" if current else "class:option"
+            label = f"{'❯' if current else ' '} {option.label.ljust(width)}"
+            hint = f"   {option.hint}" if option.hint else ""
+            gap = max(3, self.columns() - len(label) - len(hint) - len(option.key))
+            band = "class:band " if current and self.columns() else ""
+            parts.append((style, label))
+            parts.append((f"{band}class:hint", f"{hint}{' ' * gap}{option.key}\n"))
+        if not options:
+            parts.append(("class:hint", t("  no match\n")))
+        more = f"{self.index + 1}/{len(options)} · " if len(options) > VISIBLE else ""
+        search = t(" · type to filter") if self.filterable else ""
+        parts.append(("class:hint", f"{more}{t('↑↓ choose · Enter confirm · Esc cancel')}{search}"))
+        return parts
+
+    def _bindings(self) -> KeyBindings:
+        bindings = KeyBindings()
+
+        def move(step: int) -> None:
+            if self.shown:
+                self.index = (self.index + step) % len(self.shown)
+                self.on_move(self.shown[self.index].value)
+
+        @bindings.add("up")
+        @bindings.add("s-tab")
+        def _up(_event) -> None:
+            move(-1)
+
+        @bindings.add("down")
+        @bindings.add("tab")
+        def _down(_event) -> None:
+            move(1)
+
+        @bindings.add("enter")
+        def _confirm(_event) -> None:
+            if self.shown:
+                self.on_done(self.shown[self.index].value)
+
+        @bindings.add("escape", eager=True)
+        @bindings.add("c-c")
+        @bindings.add("c-d")
+        def _cancel(_event) -> None:
+            self.on_done(None)
+
+        if self.filterable:
+
+            @bindings.add(Keys.Any)
+            def _type(event) -> None:
+                if event.data.isprintable():
+                    self.filter, self.index = self.filter + event.data, 0
+
+            @bindings.add("backspace")
+            def _erase(_event) -> None:
+                self.filter, self.index = self.filter[:-1], 0
+
+        for option in self.options:
+            for key in {option.key.lower(), option.key.upper()} - {""}:
+
+                def _direct(_event, value: str = option.value) -> None:
+                    self.on_done(value)
+
+                bindings.add(key)(_direct)
+        return bindings
+
+
+def menu_style() -> Dict[str, str]:
+    return {
+        "title": "bold",
+        "current": f"bold {LOOK.accent}",
+        "hint": LOOK.muted,
+        "option": "",
+        "band": f"bg:{LOOK.band.partition(' on ')[2]}",
+    }
+
+
+class Menu:
+    """Ask one question while no other prompt is on screen."""
+
+    def __init__(
+        self,
+        title: str,
+        options: Sequence[Option],
+        *,
+        selected: Optional[str] = None,
+        prompt_input: Any = None,
+        prompt_output: Any = None,
+    ) -> None:
+        self.view = MenuView(title, options, self._done, selected)
+        self.app: Application[Optional[str]] = Application(
+            layout=Layout(HSplit([self.view.window, Window()]), focused_element=self.view.window),
+            style=Style.from_dict(menu_style()),
+            erase_when_done=True,
+            input=prompt_input,
+            output=prompt_output,
+        )
+        self.app.ttimeoutlen = 0.05  # Escape should cancel at once.
+        self.app.timeoutlen = 0.05
+
+    def _done(self, value: Optional[str]) -> None:
+        if not self.app.is_done:
+            self.app.exit(result=value)
+
+    async def run_async(self) -> Optional[str]:
+        return await self.app.run_async()

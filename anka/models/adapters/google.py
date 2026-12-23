@@ -2,12 +2,19 @@
 Anka Model Adapter - Google Gemini
 """
 
+import json
 import logging
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import quote
 
-from anka.models.adapters.http import post_json
+from anka.models.adapters.chat_format import ASSISTANT_ROLES, native_content, tool_call
+from anka.models.adapters.http import (
+    ProviderError,
+    post_json,
+    raise_stream_error,
+    stream_json,
+)
 from anka.models.base import ModelAdapter, ModelCapabilities, ModelResponse
 from anka.protocols.messages import AnkaMessage
 
@@ -52,12 +59,8 @@ class GoogleAdapter(ModelAdapter):
         if not self.api_key:
             raise RuntimeError("Gemini API key is not configured")
 
-        contents = []
-        for message in messages:
-            role = "model" if message.role.value in {"agent", "assistant"} else "user"
-            contents.append({"role": role, "parts": [{"text": message.content}]})
         payload: Dict[str, Any] = {
-            "contents": contents,
+            "contents": self._contents(messages),
             "generationConfig": {
                 "temperature": temperature,
                 "maxOutputTokens": max_tokens or 2048,
@@ -65,21 +68,35 @@ class GoogleAdapter(ModelAdapter):
         }
         if system_prompt:
             payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
-        result = await post_json(
-            (
-                "https://generativelanguage.googleapis.com/v1beta/models/"
-                f"{quote(self.model_name, safe='')}:generateContent?key={quote(self.api_key, safe='')}"
-            ),
-            {},
-            payload,
-            timeout=timeout_seconds,
+        if tools:
+            payload["tools"] = [{"functionDeclarations": [dict(tool) for tool in tools]}]
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{quote(self.model_name, safe='')}"
         )
+        # A header keeps the key out of URLs, which end up in logs and errors.
+        headers = {"x-goog-api-key": self.api_key}
+        if self.on_stream is not None:
+            result = await self._stream(url, headers, payload, self.on_stream, timeout_seconds)
+        else:
+            result = await post_json(
+                f"{url}:generateContent", headers, payload, timeout=timeout_seconds
+            )
         candidates = result.get("candidates", [])
         if not candidates or not isinstance(candidates[0], dict):
             raise RuntimeError("Gemini returned no candidates")
         parts = candidates[0].get("content", {}).get("parts", [])
-        content = "".join(part.get("text", "") for part in parts if isinstance(part, dict))
-        if not content:
+        content = "".join(
+            part.get("text", "")
+            for part in parts
+            if isinstance(part, dict) and not part.get("thought")
+        )
+        calls = [
+            tool_call(part["functionCall"].get("name"), part["functionCall"].get("args"))
+            for part in parts
+            if isinstance(part, dict) and part.get("functionCall")
+        ]
+        if not content and not calls:
             raise RuntimeError("Gemini returned no text content")
         usage = result.get("usageMetadata", {})
         input_tokens = int(usage.get("promptTokenCount", 0))
@@ -92,4 +109,69 @@ class GoogleAdapter(ModelAdapter):
             model_name=self.model_name,
             finish_reason=str(candidates[0].get("finishReason") or "stop").lower(),
             raw_response=result,
+            tool_calls=calls,
+            native={"provider": "gemini", "content": parts},
         )
+
+    @staticmethod
+    def _contents(messages: List[AnkaMessage]) -> List[Dict[str, Any]]:
+        contents: List[Dict[str, Any]] = []
+        for message in messages:
+            role = "model" if message.role.value in ASSISTANT_ROLES else "user"
+            parts: List[Dict[str, Any]] = [{"text": message.content}]
+            if role == "model":
+                calls = message.metadata.get("tool_calls") or []
+                native = native_content(message, "gemini")
+                if native is not None:
+                    parts = native
+                elif calls:
+                    parts = parts if message.content else []
+                    parts += [
+                        {"functionCall": {"name": call["name"], "args": call["arguments"]}}
+                        for call in calls
+                    ]
+            elif message.role.value == "tool":
+                name = message.metadata.get("name", "")
+                parts = [
+                    {"functionResponse": {"name": name, "response": {"result": message.content}}}
+                ]
+            if contents and contents[-1]["role"] == role == "user":
+                contents[-1]["parts"].extend(parts)
+            else:
+                contents.append({"role": role, "parts": list(parts)})
+        return contents
+
+    @staticmethod
+    async def _stream(
+        url: str,
+        headers: Dict[str, str],
+        payload: Dict[str, Any],
+        emit: Callable[[str, str], None],
+        timeout: float,
+    ) -> Dict[str, Any]:
+        parts: List[Dict[str, Any]] = []
+        last: Dict[str, Any] = {}
+
+        def on_chunk(chunk: Dict[str, Any]) -> None:
+            raise_stream_error(chunk)
+            if chunk.get("usageMetadata"):
+                last["usage"] = chunk["usageMetadata"]
+            for candidate in (chunk.get("candidates") or [])[:1]:
+                for part in (candidate.get("content") or {}).get("parts") or []:
+                    parts.append(part)  # Unmerged: a part may carry a signature.
+                    if part.get("functionCall"):
+                        emit("tool", str(part["functionCall"].get("name", "")))
+                        emit("tool_input", json.dumps(part["functionCall"].get("args") or {}))
+                    elif part.get("text"):
+                        emit("reasoning" if part.get("thought") else "text", part["text"])
+                last["finish"] = candidate.get("finishReason") or last.get("finish")
+
+        await stream_json(
+            f"{url}:streamGenerateContent?alt=sse", headers, payload, on_chunk, timeout=timeout
+        )
+        if not last.get("finish"):
+            raise ProviderError("Gemini closed the stream before the reply was complete")
+        return {
+            "candidates": [{"content": {"parts": parts}, "finishReason": last["finish"]}],
+            "usageMetadata": last.get("usage", {}),
+        }

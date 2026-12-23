@@ -2,8 +2,7 @@
 
 ## Supported versions
 
-Anka is currently in alpha. Security fixes are applied to the latest `main`
-branch; no long-term support branches are maintained yet.
+Anka is an alpha. Security fixes go into the latest version only.
 
 ## Reporting a vulnerability
 
@@ -28,13 +27,13 @@ The following controls are enforced:
 - generated paths must remain inside the workspace;
 - `.git`, `.anka`, and `.anka.yaml` cannot be modified by generated patches, at any
   depth and in any letter case;
-- generated code runs only in a sandbox that denies network access, writes outside
+- commands and generated code run in a sandbox that denies network access, writes outside
   a temporary copy, and common credential locations, and inherits no provider keys;
-- without a working sandbox, generated code is not run;
+- a command that needs more than the sandbox is shown to you first, in the console;
+- without a working sandbox, changes are not tested and every command is asked about;
 - unattended tasks are applied only after the project's tests pass;
 - file batches use atomic replacement and rollback;
-- Safe mode requires explicit approval;
-- Python and terminal tools are disabled by default;
+- the console and `anka run` ask before changing files, unless you switch that off;
 - credentials are resolved from environment variables, OS keyring, or a
   permission-restricted file outside the repository.
 
@@ -49,10 +48,10 @@ The following controls are enforced:
   Its output is sent to the model provider when a repair is attempted.
 - The task queue, restore points, and console history are stored unencrypted under
   the Anka configuration directory, readable only by your account.
-- Autonomous mode, `anka work`, and API `auto_apply=true` intentionally bypass
+- Editing without asking, `--approval-mode Autonomous`, `anka work`, and API `auto_apply=true` intentionally bypass
   interactive approval.
-- A local shell command, once explicitly authorized, runs with the permissions
-  of the Anka process.
+- A command you allow outside the sandbox, or start with `!`, runs with your own
+  permissions.
 
 Use a dedicated operating-system account, container, or disposable workspace
 for untrusted repositories and autonomous execution.

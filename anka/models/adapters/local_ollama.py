@@ -2,10 +2,18 @@
 Anka Model Adapter - Local Ollama Models
 """
 
+import json
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
-from anka.models.adapters.http import ProviderError, get_json, post_json
+from anka.models.adapters.chat_format import chat_messages, chat_tools, read_tool_calls
+from anka.models.adapters.http import (
+    ProviderError,
+    get_json,
+    post_json,
+    raise_stream_error,
+    stream_json,
+)
 from anka.models.base import ModelAdapter, ModelCapabilities, ModelResponse
 from anka.protocols.messages import AnkaMessage
 
@@ -52,14 +60,12 @@ class OllamaAdapter(ModelAdapter):
         tools: Optional[List[Dict[str, Any]]] = None,
         timeout_seconds: float = 60.0,
     ) -> ModelResponse:
-        payload_messages: List[Dict[str, str]] = []
-        if system_prompt:
-            payload_messages.append({"role": "system", "content": system_prompt})
-        for message in messages:
-            role = (
-                "assistant" if message.role.value in {"agent", "assistant"} else message.role.value
-            )
-            payload_messages.append({"role": role, "content": message.content})
+        payload_messages = chat_messages(messages, system_prompt)
+        for entry in payload_messages:
+            entry["content"] = entry["content"] or ""
+            for call in entry.get("tool_calls", []):
+                # Ollama takes the arguments as an object, not as encoded JSON.
+                call["function"]["arguments"] = json.loads(call["function"]["arguments"])
         payload: Dict[str, Any] = {
             "model": self.model_name,
             "messages": payload_messages,
@@ -68,20 +74,21 @@ class OllamaAdapter(ModelAdapter):
                 "temperature": temperature,
                 "num_predict": max_tokens or 2048,
                 # Ollama's small default silently drops the start of long prompts.
-                "num_ctx": 16_384,
+                "num_ctx": 32_000 if tools else 16_384,
             },
         }
         if tools:
-            payload["tools"] = tools
+            payload["tools"] = chat_tools(tools)
 
-        result = await post_json(
-            f"{self.host.rstrip('/')}/api/chat",
-            {},
-            payload,
-            timeout=timeout_seconds,
-        )
-        content = result.get("message", {}).get("content", "")
-        if not isinstance(content, str) or not content:
+        url = f"{self.host.rstrip('/')}/api/chat"
+        if self.on_stream is not None:
+            result = await self._stream(url, payload, self.on_stream, timeout_seconds)
+        else:
+            result = await post_json(url, {}, payload, timeout=timeout_seconds)
+        reply = result.get("message", {})
+        calls = read_tool_calls(reply)
+        content = reply.get("content") or ""
+        if not isinstance(content, str) or not (content or calls):
             raise RuntimeError("Ollama returned no text content")
         input_tokens = int(result.get("prompt_eval_count", 0))
         output_tokens = int(result.get("eval_count", 0))
@@ -91,6 +98,39 @@ class OllamaAdapter(ModelAdapter):
             tokens_output=output_tokens,
             cost_usd=0.0,
             model_name=self.model_name,
+            tool_calls=calls,
             finish_reason=str(result.get("done_reason") or "stop"),
             raw_response=result,
         )
+
+    @staticmethod
+    async def _stream(
+        url: str,
+        payload: Dict[str, Any],
+        emit: Callable[[str, str], None],
+        timeout: float,
+    ) -> Dict[str, Any]:
+        text: List[str] = []
+        calls: List[Dict[str, Any]] = []
+        final: Dict[str, Any] = {}
+
+        def on_chunk(chunk: Dict[str, Any]) -> None:
+            raise_stream_error(chunk)
+            message = chunk.get("message") or {}
+            if message.get("thinking"):
+                emit("reasoning", message["thinking"])
+            if message.get("content"):
+                text.append(message["content"])
+                emit("text", message["content"])
+            for call in message.get("tool_calls") or []:
+                calls.append(call)
+                function = call.get("function") or {}
+                emit("tool", str(function.get("name", "")))
+                emit("tool_input", json.dumps(function.get("arguments") or {}))
+            if chunk.get("done"):
+                final.update(chunk)
+
+        await stream_json(url, {}, {**payload, "stream": True}, on_chunk, timeout=timeout)
+        if not final:
+            raise ProviderError("Ollama closed the stream before the reply was complete")
+        return {**final, "message": {"content": "".join(text), "tool_calls": calls}}

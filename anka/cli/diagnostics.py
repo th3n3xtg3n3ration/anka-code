@@ -12,6 +12,7 @@ from rich.console import Console
 from rich.markup import escape
 
 from anka.cli.credentials import CredentialManager
+from anka.cli.language import t
 from anka.execution.isolation import isolation_available
 from anka.models.adapters.local_ollama import list_local_models
 
@@ -68,4 +69,4 @@ def render_checks(console: Console, checks: List[Check]) -> None:
     """Print one line per check."""
     for healthy, title, detail in checks:
         mark = "[green]✓[/green]" if healthy else "[yellow]![/yellow]"
-        console.print(f"{mark} [bold]{title}:[/bold] {escape(detail)}")
+        console.print(f"{mark} [bold]{t(title)}:[/bold] {escape(t(detail))}")

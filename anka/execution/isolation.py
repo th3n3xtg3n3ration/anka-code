@@ -1,7 +1,8 @@
 """Operating-system isolation for running generated code.
 
-Commands may read the system but can write only inside one scratch directory,
-have no network, and cannot read common credential stores. When the platform
+Commands may read the system but can write only inside one scratch directory
+and folders the caller names, have no network, and cannot read common
+credential stores. When the platform
 offers no such mechanism, callers must not run generated code at all.
 """
 
@@ -18,9 +19,9 @@ import time
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence
 
-from anka.workspace import config_root
+from anka.workspace import PROTECTED_NAMES, config_root
 
 MAX_OUTPUT_BYTES = 200_000
 MAX_FILE_BYTES = 1024 * 1024 * 1024
@@ -66,7 +67,18 @@ def _quote(path: Path) -> str:
     return '"' + str(path).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def _macos_wrapper(scratch: Path) -> List[str]:
+def _protected_pattern() -> str:
+    """Match control data at any depth; ".GIT" is ".git" on a Mac."""
+    names = "|".join(
+        "".join(f"[{c}{c.upper()}]" if c.isalpha() else f"\\{c}" for c in name)
+        for name in sorted(PROTECTED_NAMES)
+    )
+    return f'(regex #"/({names})(/|$)")'
+
+
+def _macos_wrapper(
+    scratch: Path, writable: Sequence[Path] = (), hidden: Sequence[Path] = ()
+) -> List[str]:
     rules = [
         "(version 1)",
         "(allow default)",
@@ -76,6 +88,9 @@ def _macos_wrapper(scratch: Path) -> List[str]:
         "(deny file-write*)",
         f"(allow file-write* (subpath {_quote(scratch)}))",
         '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))',
+        *(f"(allow file-write* (subpath {_quote(path)}))" for path in writable),
+        # Later rules win: Git hooks and Anka's settings stay out of reach.
+        *([f"(deny file-write* {_protected_pattern()})"] if writable else []),
         "(deny mach-lookup"
         ' (global-name "com.apple.SecurityServer")'
         ' (global-name "com.apple.securityd")'
@@ -84,11 +99,15 @@ def _macos_wrapper(scratch: Path) -> List[str]:
         "(deny appleevent-send)",
         "(deny lsopen)",
     ]
-    rules.extend(f"(deny file-read* (subpath {_quote(path)}))" for path in _secret_paths())
+    rules.extend(
+        f"(deny file-read* (subpath {_quote(path)}))" for path in [*_secret_paths(), *hidden]
+    )
     return ["/usr/bin/sandbox-exec", "-p", "\n".join(rules)]
 
 
-def _linux_wrapper(scratch: Path) -> List[str]:
+def _linux_wrapper(
+    scratch: Path, writable: Sequence[Path] = (), hidden: Sequence[Path] = ()
+) -> List[str]:
     wrapper = [
         "bwrap",
         "--die-with-parent",
@@ -107,14 +126,23 @@ def _linux_wrapper(scratch: Path) -> List[str]:
         wrapper += (
             ["--tmpfs", str(path)] if path.is_dir() else ["--ro-bind", "/dev/null", str(path)]
         )
+    for path in writable:
+        wrapper += ["--bind", str(path), str(path)]
+        for name in sorted(PROTECTED_NAMES):
+            if (path / name).exists():
+                wrapper += ["--ro-bind", str(path / name), str(path / name)]
+    for path in hidden:
+        wrapper += ["--ro-bind", "/dev/null", str(path)]
     return [*wrapper, "--bind", str(scratch), str(scratch)]
 
 
-def _wrapper(scratch: Path) -> Optional[List[str]]:
+def _wrapper(
+    scratch: Path, writable: Sequence[Path] = (), hidden: Sequence[Path] = ()
+) -> Optional[List[str]]:
     if sys.platform == "darwin" and Path("/usr/bin/sandbox-exec").exists():
-        return _macos_wrapper(scratch)
+        return _macos_wrapper(scratch, writable, hidden)
     if sys.platform.startswith("linux") and shutil.which("bwrap"):
-        return _linux_wrapper(scratch)
+        return _linux_wrapper(scratch, writable, hidden)
     return None
 
 
@@ -158,10 +186,19 @@ def run_isolated(
     timeout_seconds: float,
     extra_env: Optional[Dict[str, str]] = None,
     cancelled: Optional[threading.Event] = None,
+    writable: Sequence[Path] = (),
+    hidden: Sequence[Path] = (),
+    on_output: Optional[Callable[[str], None]] = None,
 ) -> CommandResult:
-    """Run one command inside the sandbox with a scrubbed environment."""
+    """Run one command inside the sandbox with a scrubbed environment.
+
+    ``writable`` names further folders the command may change, except for the
+    Git and Anka data in them; ``hidden`` files cannot be read. ``on_output`` receives output from this thread.
+    """
     scratch = scratch.resolve()
-    wrapper = _wrapper(scratch)
+    wrapper = _wrapper(
+        scratch, [path.resolve() for path in writable], [path.resolve() for path in hidden]
+    )
     if wrapper is None:
         raise RuntimeError("No supported isolation mechanism on this system")
     home = scratch / "home"
@@ -180,12 +217,43 @@ def run_isolated(
     }
     cpu_seconds = max(1, int(timeout_seconds))
     limits = f'ulimit -t {cpu_seconds}; ulimit -f {MAX_FILE_BYTES // 512}; exec "$@"'
+    argv = [*wrapper, "/bin/sh", "-c", limits, "sh", *command]
+    return _run(argv, cwd, env, timeout_seconds, cancelled, on_output, home)
+
+
+def run_unrestricted(
+    command: str,
+    cwd: Path,
+    timeout_seconds: float,
+    cancelled: Optional[threading.Event] = None,
+    on_output: Optional[Callable[[str], None]] = None,
+) -> CommandResult:
+    """Run a command the user approved with their own access, minus provider keys."""
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith("ANKA_") and not name.endswith("_API_KEY")
+    }
+    argv = ["/bin/sh", "-c", command]
+    return _run(argv, cwd, env, timeout_seconds, cancelled, on_output, None)
+
+
+def _run(
+    argv: Sequence[str],
+    cwd: Path,
+    env: Dict[str, str],
+    timeout_seconds: float,
+    cancelled: Optional[threading.Event],
+    on_output: Optional[Callable[[str], None]],
+    home: Optional[Path],
+) -> CommandResult:
     started = time.monotonic()
     timed_out = False
+    forwarded = 0
     # A file rather than a pipe: a detached grandchild cannot keep us waiting.
     with tempfile.TemporaryFile() as output:
         process = subprocess.Popen(
-            [*wrapper, "/bin/sh", "-c", limits, "sh", *command],
+            list(argv),
             cwd=str(cwd),
             env=env,
             stdin=subprocess.DEVNULL,
@@ -196,10 +264,16 @@ def run_isolated(
         try:
             while process.poll() is None:
                 if cancelled is not None and cancelled.is_set():
-                    raise RuntimeError("Validation was cancelled")
+                    raise RuntimeError("The command was cancelled")
                 if time.monotonic() - started >= timeout_seconds:
                     timed_out = True
                     break
+                if on_output is not None:
+                    # pread leaves the offset alone, which the child shares.
+                    fresh = os.pread(output.fileno(), MAX_OUTPUT_BYTES, forwarded)
+                    forwarded += len(fresh)
+                    if fresh:
+                        on_output(fresh.decode("utf-8", errors="replace"))
                 time.sleep(0.05)
         finally:
             try:
@@ -207,7 +281,8 @@ def run_isolated(
             except (ProcessLookupError, PermissionError):
                 pass
             process.wait()
-            _kill_detached(home)
+            if home is not None:
+                _kill_detached(home)
         size = output.seek(0, os.SEEK_END)
         output.seek(max(0, size - MAX_OUTPUT_BYTES))
         text = output.read().decode("utf-8", errors="replace")

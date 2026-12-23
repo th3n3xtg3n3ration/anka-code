@@ -32,8 +32,8 @@ Tests must verify the underlying state or side effect.
 - Do not claim a command, test, benchmark, or tool ran unless it actually ran.
 - Do not add placeholder subsystems that are disconnected from the CLI or API.
 - Keep model context bounded and avoid sending unrelated files.
-- Preserve default-deny behavior for executable tools.
-- Keep user-facing output concise and stable enough for terminal snapshots.
+- Keep commands in the sandbox unless the user allowed an exception.
+- Keep user-facing texts short, and add their Turkish translation.
 - Avoid provider-specific logic outside the gateway and adapter packages.
 
 ## Pull requests
@@ -46,4 +46,12 @@ Include:
 - security implications;
 - commands used for validation.
 
-Large architectural changes should update `docs/architecture.md`.
+Add a line to `CHANGELOG.md` for changes users notice, and update
+`docs/architecture.md` for architectural ones.
+
+## Releases
+
+1. Set `__version__` in `anka/__init__.py`; the package takes it from there.
+2. Give the version its date in `CHANGELOG.md`.
+3. Merge to `main`, tag it `v<version>`, and use the changelog section as the
+   release notes.

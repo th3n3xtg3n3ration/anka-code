@@ -13,6 +13,32 @@ from anka.gateway import AIGateway, GatewayRequest
 
 MAX_PLANNED_FILES = 5
 
+PLAN_PROMPT = """You plan which files a request creates or changes. Do not write source code.
+
+Repository:
+{repository}
+
+Request: {request}
+
+Match the size of the request:
+- A simple script, example, or snippet is exactly ONE new file at the top level, such as
+  "hello.py". No tests, README, or configuration unless the request mentions them. When
+  the request names no topic, choose something tiny and general, not the project's topic.
+- A change to existing code touches the fewest files possible, usually one or two. Copy
+  existing paths exactly as listed above. Existing tests must keep passing unchanged.
+- Only an application or project gets a directory of its own, with at most {limit} files
+  under it, including a test file when it contains logic.
+
+Reply ONLY with one JSON object:
+{{
+  "change_mode": "create" for new files or "modify" for existing ones,
+  "project_name": "." or the new project's directory in snake_case,
+  "project_type": "Script / Library / CLI Tool / Web App / Game / Backend API",
+  "frontend_stack": "None",
+  "backend_stack": "Python",
+  "files": [{{"path": "relative/path.py", "description": "What it contains or what changes"}}]
+}}"""
+
 
 @dataclass
 class ProjectSpecification:
@@ -42,22 +68,10 @@ class IntentAnalyzer:
         repository_context: str = "",
     ) -> ProjectSpecification:
         """Query LLM to extract project specification metadata."""
-        prompt = (
-            f"You are the Chief AI Systems Architect. Analyze the user prompt: '{user_prompt}'.\n"
-            f"Current Repository Context:\n{repository_context or 'No existing repository context.'}\n"
-            "Determine the ideal project name, type, and technology stack.\n"
-            "Respond ONLY with a valid JSON object matching this schema:\n"
-            "{\n"
-            '  "project_name": "clean_snake_case_name",\n'
-            '  "project_type": "Web App / Game / Backend API / CLI Tool / Microservice",\n'
-            '  "frontend_stack": "HTML5 Canvas / React / Vue / Vanilla JS / None",\n'
-            '  "backend_stack": "Python FastAPI / Node.js / Go / None",\n'
-            '  "database_stack": "PostgreSQL / SQLite / None",\n'
-            '  "realtime_stack": "WebSocket / SSE / None",\n'
-            '  "change_mode": "modify or create"\n'
-            "}\n"
-            "Use project_name='.' when the request modifies the current repository.\n"
-            "Do NOT include extra text or markdown formatting outside the JSON."
+        prompt = PLAN_PROMPT.format(
+            limit=MAX_PLANNED_FILES,
+            repository=repository_context or "Empty.",
+            request=user_prompt,
         )
 
         req = GatewayRequest(prompt=prompt, max_tokens=2048, temperature=0.1, timeout_seconds=180.0)
@@ -94,6 +108,7 @@ class IntentAnalyzer:
             database_stack=str(data.get("database_stack") or "None"),
             realtime_stack=str(data.get("realtime_stack") or "None"),
             change_mode=change_mode,
+            target_files=_planned_files(data.get("files")),
         )
 
 
@@ -162,6 +177,19 @@ class FileTreeGenerator:
                 }
             )
         return files[:MAX_PLANNED_FILES]
+
+
+def _planned_files(value: Any) -> List[Dict[str, str]]:
+    """Read the file list of a plan; anything unusable means it must be asked for."""
+    if not isinstance(value, list):
+        return []
+    files: List[Dict[str, str]] = []
+    for item in value[:MAX_PLANNED_FILES]:
+        path = str(item.get("path") or "").strip() if isinstance(item, dict) else ""
+        if not path:
+            return []
+        files.append({"path": path, "description": str(item.get("description") or "")})
+    return files
 
 
 def _parse_json(value: str) -> Any:

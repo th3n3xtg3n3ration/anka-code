@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import difflib
+import re
 from typing import Any, List, Tuple
 
 from rich.console import Console
 from rich.text import Text
 
-STYLES = {"+": "green", "-": "red", "@": "cyan"}
+from anka.cli.language import t
+from anka.cli.ui.palette import LOOK
+from anka.cli.ui.style import printable
+
+LINE_STYLES = {"+": "#c8f7d0 on #12301b", "-": "#ffd0d0 on #3a1618"}
+HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 
 def diff_lines(patch: Any) -> List[str]:
@@ -28,10 +34,34 @@ def diff_stats(patch: Any) -> Tuple[int, int]:
 
 
 def render_diff_lines(console: Console, lines: List[str], limit: int = 0) -> None:
-    """Print diff lines literally; model output must not be read as markup."""
+    """Print numbered diff lines literally; model output must not be read as markup."""
     shown = lines[:limit] if limit else lines
+    # Leave the last column free: some terminals wrap a line that fills it.
+    width = max(20, console.width - 10)
+    old = new = 0
     for line in shown:
-        printable = "".join(char if char.isprintable() or char == "\t" else "�" for char in line)
-        console.print(Text(f"    {printable}", style=STYLES.get(line[:1], "dim")))
+        hunk = HUNK.match(line)
+        if hunk:
+            if (old, new) != (0, 0):
+                console.print(Text("      ⋮", style=LOOK.faint))
+            old, new = int(hunk.group(1)), int(hunk.group(2))
+            continue
+        mark = line[:1]
+        number = old if mark == "-" else new
+        old += mark != "+"
+        new += mark != "-"
+        text = printable(line).expandtabs(4)
+        style = LINE_STYLES.get(mark, LOOK.muted)
+        # Long lines are folded rather than cut: a reviewer must see all of them.
+        for start in range(0, max(1, len(text)), width):
+            row = Text(f"  {number if start == 0 else '':>5} ", style=LOOK.faint)
+            part = text[start : start + width]
+            row.append(part.ljust(width) if mark in LINE_STYLES else part, style=style)
+            console.print(row, no_wrap=True, overflow="ignore", crop=False)
     if len(shown) < len(lines):
-        console.print(Text(f"    … {len(lines) - len(shown)} more lines (E shows all)", "dim"))
+        console.print(
+            Text(
+                "      " + t("… {count} more lines", count=len(lines) - len(shown)),
+                style=LOOK.muted,
+            )
+        )

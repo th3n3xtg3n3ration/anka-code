@@ -82,11 +82,15 @@ class SingleFileCodeGenerator:
             f"Tech Stack: Frontend={spec.frontend_stack}, Backend={spec.backend_stack}.\n"
             f"Relevant Existing and Generated Files:\n{existing_context}\n"
             f"{current_context}{retry_context}\n"
-            f"TASK: Generate complete, production-ready, full source code for file: '{file_path}' ({file_desc}).\n"
+            f"TASK: Write the complete content of file: '{file_path}' ({file_desc}).\n"
             "Rules:\n"
             "1. Output ONLY the raw source code for this file.\n"
             "2. Do NOT write markdown commentary, explanations, or backtick wrappers if possible.\n"
-            "3. No placeholders, no TODOs, no simulated code. Write complete, working code."
+            "3. No placeholders or TODOs. Write complete, working code, as short as the goal allows.\n"
+            "4. Use only the standard library and what the project already depends on, unless "
+            "the goal names another package. The code must run as it is, without installing "
+            "anything.\n"
+            "5. A runnable script prints something useful when started without arguments."
         )
 
         existing_chars = max(len(current_content or ""), len(previous_content or ""))

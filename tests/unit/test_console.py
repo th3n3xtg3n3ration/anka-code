@@ -4,20 +4,30 @@ import asyncio
 import os
 import stat
 import subprocess
+import time
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from rich.console import Console
 
+from anka.agent.tools import ToolOutcome
 from anka.cli import shell as shell_module
 from anka.cli.commands import COMMAND_LIST, COMMANDS
 from anka.cli.shell import AnkaInteractiveShell, ExitConsole
+from anka.cli.ui.agent_view import AgentView
 from anka.cli.ui.composer import ComposerState, TerminalComposer
+from anka.cli.ui.mascot import BODIES, MOODS, WIDTH, pixels
+from anka.cli.ui.mascot import COLORS as PIXELS
+from anka.cli.ui.palette import LOOK
 from anka.cli.ui.plan import PlanRenderer
+from anka.cli.ui.select import Option
 from anka.execution.autonomous import ProposedPatch
+from anka.gateway import GatewayResponse, resolve_default_model
+from anka.workspace import config_root
 
 
 @pytest.fixture
@@ -27,7 +37,9 @@ def console_shell(tmp_path, monkeypatch):
     monkeypatch.chdir(project)
     # Rich output is recorded; prompt_toolkit stays away from the test terminal.
     monkeypatch.setattr(
-        shell_module, "Console", lambda: Console(file=StringIO(), width=120, color_system=None)
+        shell_module,
+        "make_console",
+        lambda _file: Console(file=StringIO(), width=120, color_system=None),
     )
     original = TerminalComposer.__init__
 
@@ -38,13 +50,17 @@ def console_shell(tmp_path, monkeypatch):
     monkeypatch.setattr(TerminalComposer, "__init__", without_terminal)
     shell = AnkaInteractiveShell()
 
+    def run_in_git(text):
+        subprocess.run(["git", "init", "-q"], check=True)
+        return run(text)
+
     def run(text):
         shell.console.file.seek(0)
         shell.console.file.truncate()
-        shell.handle(text)
+        asyncio.run(shell.handle(text))
         return shell.console.file.getvalue()
 
-    shell.run = run
+    shell.run, shell.run_in_git = run, run_in_git
     return shell
 
 
@@ -58,38 +74,79 @@ def test_every_command_has_a_handler_and_help(console_shell):
 
 @pytest.mark.parametrize(
     "command",
-    ["/status", "/config", "/tools", "/doctor", "/models", "/queue", "/sessions", "/usage"],
+    ["/status", "/config", "/tools", "/doctor", "/permissions", "/queue", "/usage", "/diff"],
 )
 def test_information_commands_work_in_an_empty_folder(console_shell, command):
+    subprocess.run(["git", "init", "-q"], check=True)
     assert console_shell.run(command).strip()
 
 
-def test_mistyped_command_never_reaches_a_model(console_shell, monkeypatch):
-    def fail(_text):
-        raise AssertionError("must not be sent to a model")
+@pytest.fixture
+def requests(console_shell, monkeypatch):
+    """Record what would be sent to the agent."""
+    sent = []
 
-    monkeypatch.setattr(console_shell, "_run_chat", fail)
-    monkeypatch.setattr(console_shell, "_run_task", fail)
+    async def run_agent(text, mode=""):
+        sent.append((text, mode))
+
+    monkeypatch.setattr(console_shell, "_run_agent", run_agent)
+    return sent
+
+
+def test_mistyped_command_never_reaches_a_model(console_shell, requests):
     assert "Did you mean /status?" in console_shell.run("/statsu")
     assert "Unknown command" in console_shell.run("/xyzzy")
+    assert requests == []
 
 
-def test_requests_are_routed_and_overridable(console_shell, monkeypatch):
-    routed = []
-    monkeypatch.setattr(console_shell, "_run_chat", lambda text: routed.append(("chat", text)))
-    monkeypatch.setattr(console_shell, "_run_task", lambda text: routed.append(("task", text)))
-    for text in ("Python nedir?", "hatayı düzelt", "/ask hatayı düzelt", "/task Python nedir?"):
+def test_everything_else_goes_to_the_agent(console_shell, requests):
+    for text in ("Python nedir?", "hatayı düzelt", "/usr/local/bin eksik"):
         console_shell.run(text)
-    console_shell.run("/usr/local/bin eksik")
-    assert [kind for kind, _text in routed] == ["chat", "task", "chat", "task", "chat"]
+        assert requests[-1] == (text, "")
+    assert "No uncommitted" in console_shell.run_in_git("/review")
+    Path("a.txt").write_text("x", encoding="utf-8")
+    console_shell.run("/review security")
+    assert requests[-1][1] == "review" and "security" in requests[-1][0]
+
+
+def test_own_commands_fill_in_their_arguments(console_shell, requests):
+    folder = Path(".anka/commands")
+    folder.mkdir(parents=True)
+    (folder / "explain.md").write_text("# Explain\nExplain $ARGUMENTS simply.", encoding="utf-8")
+    (folder / "help.md").write_text("cannot replace a built-in command", encoding="utf-8")
+    assert "/explain" in console_shell.run("/help")
+    console_shell.run("/explain the parser")
+    assert requests == [("# Explain\nExplain the parser simply.", "")]
 
 
 def test_mode_changes_are_validated(console_shell):
-    console_shell.run("/mode AUTONOMOUS")
+    console_shell.run("/mode AUTO")
     assert console_shell.state.approval_mode == "Autonomous"
-    with pytest.raises(RuntimeError, match="safe or autonomous"):
+    with pytest.raises(RuntimeError, match="ask, auto, plan"):
         console_shell.run("/mode unrestricted")
-    assert console_shell.state.approval_mode == "Autonomous"
+    assert console_shell.state.mode == "auto"
+    console_shell.run("/plan")
+    assert console_shell.state.mode == "plan"
+    console_shell.run("/mode act")
+    assert console_shell.state.mode == "ask"
+
+
+def test_model_choice_is_remembered(console_shell, monkeypatch):
+    monkeypatch.setattr(shell_module, "list_local_models", lambda _host: ["gemma3:4b"])
+    console_shell.run("/model gemma3:4b")
+    assert resolve_default_model(console_shell.cred_mgr.load_credentials()) == "gemma3:4b"
+    console_shell.run("/model auto")
+    assert resolve_default_model(console_shell.cred_mgr.load_credentials()) != "gemma3:4b"
+
+    offered = []
+
+    async def choose(_title, options, _selected=None):
+        offered.extend(option.value for option in options)
+        return None
+
+    monkeypatch.setattr(console_shell.screen, "choose_async", choose)
+    console_shell.run("/model")
+    assert offered == ["gemma3:4b", "auto"]
 
 
 def test_queue_round_trip(console_shell):
@@ -123,8 +180,8 @@ def test_exit_and_empty_arguments(console_shell):
     for text in ("/exit", "/quit", "exit", ":q"):
         with pytest.raises(ExitConsole):
             console_shell.run(text)
-    with pytest.raises(RuntimeError, match="Usage: /task"):
-        console_shell.run("/task")
+    with pytest.raises(RuntimeError, match="Usage: /queue add"):
+        console_shell.run("/queue add")
     with pytest.raises(RuntimeError, match="nothing to undo"):
         console_shell.run("/undo")
 
@@ -134,17 +191,69 @@ def test_history_file_is_private(console_shell):
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
-async def test_nested_prompt_reads_inside_a_running_loop(tmp_path):
+def make_composer(tmp_path, pipe):
+    return TerminalComposer(
+        ComposerState("w", "main", "m", 5.0),
+        tmp_path,
+        arguments={"/mode": lambda: ("ask", "auto")},
+        prompt_input=pipe,
+        prompt_output=DummyOutput(),
+    )
+
+
+@pytest.mark.parametrize(
+    ("keys", "expected"),
+    [("\r", "yes"), ("\x1b[B\r", "no"), ("n", "no"), ("\x03", None), ("\x1b", None)],
+)
+async def test_menu_keys(tmp_path, keys, expected):
     with create_pipe_input() as pipe:
-        composer = TerminalComposer(
-            ComposerState("w", "main", "m", 5.0),
-            tmp_path,
-            prompt_input=pipe,
-            prompt_output=DummyOutput(),
-        )
-        pipe.send_text("y\r")
-        assert await asyncio.wait_for(composer.read_async("Choose: "), timeout=5) == "y"
-        assert composer.session.multiline is True
+        composer = make_composer(tmp_path, pipe)
+        pipe.send_text(keys)
+        options = [Option("yes", "Yes", key="y"), Option("no", "No", key="n")]
+        answer = await asyncio.wait_for(composer.choose_async("Sure?", options), timeout=5)
+        assert answer == expected
+
+
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [
+        ("/stat\r", "/status"),
+        ("/mod\rau\r", "/mode auto"),
+        ("see @note\rplease\r", "see @notes.txt please"),
+        ("a\x0ab\r", "a\nb"),
+        ("draft\x03b\r", "b"),
+        ("\x03c\r", "c"),
+        ("\r \r", None),
+    ],
+)
+async def test_keys_complete_and_submit(tmp_path, typed, expected):
+    (tmp_path / "notes.txt").write_text("x", encoding="utf-8")
+    with create_pipe_input() as pipe:
+        composer = make_composer(tmp_path, pipe)
+        reading = asyncio.ensure_future(composer.read_async())
+        for key in typed:
+            pipe.send_text(key)
+            await asyncio.sleep(0.12)
+        if expected is None:
+            assert not reading.done()  # Nothing to submit.
+            pipe.send_text("\x15\x04")
+            with pytest.raises(EOFError):
+                await asyncio.wait_for(reading, timeout=5)
+            return
+        assert await asyncio.wait_for(reading, timeout=5) == expected
+
+
+async def test_second_interrupt_leaves(tmp_path):
+    with create_pipe_input() as pipe:
+        composer = make_composer(tmp_path, pipe)
+        reading = asyncio.ensure_future(composer.read_async())
+        await asyncio.sleep(0.1)
+        pipe.send_text("\x03")
+        await asyncio.sleep(0.1)
+        assert "again" in composer._status_line()[0][1]
+        pipe.send_text("\x03")
+        with pytest.raises(EOFError):
+            await asyncio.wait_for(reading, timeout=5)
 
 
 def test_preview_shows_exact_change_and_neutralizes_control_codes():
@@ -165,23 +274,231 @@ def test_preview_shows_exact_change_and_neutralizes_control_codes():
     assert "\x1b" not in output
 
 
-@pytest.mark.parametrize(
-    ("typed", "expected"),
-    [("/stat\t\r", "/status"), ("/mode au\t\r\r", "/mode autonomous"), ("a\x0ab\r", "a\nb")],
-)
-async def test_keys_complete_and_submit(tmp_path, typed, expected):
+class SlowGateway:
+    """Edit a file, then answer; pauses give the test time to type."""
+
+    def __init__(self, delay):
+        self.delay, self.requests = delay, []
+
+    def context_window(self, _model):
+        return 100_000
+
+    async def execute_request(self, request):
+        self.requests.append(request)
+        await asyncio.sleep(self.delay)
+        last = request.messages[-1]
+        calls = []
+        if last.content.startswith("write"):
+            arguments = {"path": "made.txt", "content": "hello"}
+            calls = [{"id": "c1", "name": "write_file", "arguments": arguments}]
+        return GatewayResponse("" if calls else "All done.", "m", tool_calls=calls)
+
+
+@pytest.fixture
+def live_shell(tmp_path, monkeypatch):
+    """The whole console, typed into like a user would."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ANKA_MODEL", "m")
+    output = StringIO()
+    monkeypatch.setattr(shell_module, "make_console", lambda _file: Console(file=output, width=100))
+    original = TerminalComposer.__init__
     with create_pipe_input() as pipe:
-        composer = TerminalComposer(
-            ComposerState("w", "main", "m", 5.0),
-            tmp_path,
-            arguments={"/mode": lambda: ("safe", "autonomous")},
-            prompt_input=pipe,
-            prompt_output=DummyOutput(),
-        )
-        assert composer.session.enable_history_search is False
-        reading = asyncio.ensure_future(composer.session.prompt_async())
-        for key in typed:
-            pipe.send_text(key)
-            await asyncio.sleep(0.15)
-        assert await asyncio.wait_for(reading, timeout=5) == expected
-        assert composer.state.interaction_mode.value == "Act"
+
+        def with_pipe(self, *args, **kwargs):
+            original(self, *args, prompt_input=pipe, prompt_output=DummyOutput(), **kwargs)
+
+        monkeypatch.setattr(TerminalComposer, "__init__", with_pipe)
+        shell = AnkaInteractiveShell()
+        shell.screen.on_submit = shell._submitted
+        shell.screen.on_interrupt = shell._interrupt
+        shell.screen.on_mode = shell._mode_changed
+        shell.pipe, shell.output = pipe, output
+        yield shell
+
+
+async def until(condition, seconds=5.0):
+    deadline = asyncio.get_running_loop().time() + seconds
+    while not condition():
+        assert asyncio.get_running_loop().time() < deadline, "timed out"
+        await asyncio.sleep(0.02)
+
+
+async def test_a_whole_session_by_keyboard(live_shell):
+    shell, pipe = live_shell, live_shell.pipe
+    shell.agent.gateway = SlowGateway(0.3)
+    running = asyncio.ensure_future(shell.screen.run(shell._serve))
+    await asyncio.sleep(0.1)
+    pipe.send_text("write it\r")
+    await until(lambda: shell.agent.turn is not None)
+    pipe.send_text("be brief\r")  # Typed while the agent works.
+    await until(lambda: shell.screen.waiting == ["be brief"])
+    await until(lambda: shell.screen.menu is not None)
+    assert not Path("made.txt").exists()
+    await asyncio.sleep(0.3)
+    pipe.send_text("y")
+    await until(lambda: shell._work is None)
+    assert Path("made.txt").read_text(encoding="utf-8") == "hello\n"
+    sent = [item.content for item in shell.agent.gateway.requests[1].messages]
+    assert "be brief" in sent
+    text = shell.output.getvalue()
+    assert "Create made.txt  +1" in text and "All done." in text
+    assert shell.screen.status().hint == "/undo takes it back"
+
+    pipe.send_text("/undo\r")
+    await until(lambda: not Path("made.txt").exists())
+    await until(lambda: shell._work is None)
+    pipe.send_text("\x03")
+    await asyncio.sleep(0.1)
+    pipe.send_text("\x03")
+    await asyncio.wait_for(running, 5)
+
+
+async def test_escape_stops_the_work_and_returns_what_was_typed(live_shell):
+    shell, pipe = live_shell, live_shell.pipe
+    shell.agent.gateway = SlowGateway(30)
+    running = asyncio.ensure_future(shell.screen.run(shell._serve))
+    await asyncio.sleep(0.1)
+    pipe.send_text("think\r")
+    await until(lambda: shell.agent.turn is not None)
+    pipe.send_text("and this\r/usage\r/new\r")
+    await until(lambda: "This session" in shell.output.getvalue())  # Need not wait.
+    assert shell.screen.later == ["/new"]
+    await asyncio.sleep(0.1)
+    pipe.send_text("\x1b")
+    await until(lambda: "New conversation" in shell.output.getvalue())
+    assert "Stopped." in shell.output.getvalue()
+    assert shell.screen.buffer.text == "and this"
+    await until(lambda: shell._work is None)
+    pipe.send_text("\x15/exit\r")
+    await asyncio.wait_for(running, 5)
+
+
+async def test_the_box_names_the_step_and_the_progress(live_shell):
+    screen, view = live_shell.screen, live_shell.view
+    assert "Ready" in "".join(part[1] for part in screen._title_line())
+    view.plan(
+        [
+            {"step": "Read the code", "status": "done"},
+            {"step": "Fix the bug", "status": "in_progress"},
+        ]
+    )
+    view.tool_started("edit_file", {"path": "cart.py"})
+    screen.busy, screen.progress = True, view.status
+    for columns, step_shown in ((100, True), (56, False)):
+        screen._columns = lambda columns=columns: columns
+        line = "".join(part[1] for part in screen._title_line())
+        assert "Editing cart.py" in line and "esc stops" in line and "2/2" in line
+        assert ("Fix the bug" in line) == step_shown
+        assert len(line) <= columns - 4
+
+
+async def test_shift_tab_applies_to_the_work_in_progress(live_shell):
+    shell, pipe = live_shell, live_shell.pipe
+    shell.agent.gateway = SlowGateway(0.3)
+    running = asyncio.ensure_future(shell.screen.run(shell._serve))
+    await asyncio.sleep(0.1)
+    pipe.send_text("write it\r")
+    await until(lambda: shell.agent.turn is not None)
+    pipe.send_text("\x1b[Z")
+    await until(lambda: Path("made.txt").exists())
+    await until(lambda: shell._work is None)
+    pipe.send_text("\x04")
+    await asyncio.wait_for(running, 5)
+
+
+async def test_long_menus_can_be_filtered(tmp_path):
+    with create_pipe_input() as pipe:
+        composer = make_composer(tmp_path, pipe)
+        options = [Option(name, name) for name in ("alpha", "beta", "gamma", "delta", "omega")]
+        pipe.send_text("meg\r")
+        assert await asyncio.wait_for(composer.choose_async("Which?", options), 5) == "omega"
+
+
+async def test_a_question_never_appears_while_the_user_is_typing(live_shell):
+    shell, pipe = live_shell, live_shell.pipe
+    shell.agent.gateway = SlowGateway(0.2)
+    running = asyncio.ensure_future(shell.screen.run(shell._serve))
+    await asyncio.sleep(0.1)
+    pipe.send_text("write it\r")
+    await until(lambda: shell.agent.turn is not None)
+    for key in "yes and always more words":  # Contains y, a, and n.
+        pipe.send_text(key)
+        await asyncio.sleep(0.03)
+        assert shell.screen.menu is None
+    pipe.send_text("\r")
+    await until(lambda: shell.screen.menu is not None)
+    assert not Path("made.txt").exists()
+    assert shell.screen.waiting == ["yes and always more words"]
+    pipe.send_text("\x03")  # Too early to count, by design.
+    await asyncio.sleep(0.4)
+    assert shell.screen.menu is not None
+    pipe.send_text("n")
+    await until(lambda: shell._work is None and not shell.screen.later)
+    assert not Path("made.txt").exists()
+    pipe.send_text("\x15\x04")
+    await asyncio.wait_for(running, 5)
+
+
+@pytest.mark.parametrize("mascot", list(BODIES))
+@pytest.mark.parametrize("mood", list(MOODS))
+def test_every_frame_of_the_mascot_has_the_same_size(mascot, mood):
+    frames = {tuple(pixels(mascot, mood, step * 0.05)) for step in range(200)}
+    for frame in frames:
+        assert [len(row) for row in frame] == [WIDTH] * 6
+        assert set("".join(frame)) <= {*PIXELS, "."}
+
+
+def test_the_mascot_follows_the_work():
+    screen = SimpleNamespace(state=SimpleNamespace(mode="ask"), mascot_visible=True)
+    view = AgentView(Console(file=StringIO(), width=80), screen)
+    now = time.monotonic
+    assert view.current_mood(now()) == "thinking"
+    for tool, mood in (("read_file", "reading"), ("edit_file", "writing"), ("search", "searching")):
+        view.tool_started(tool, {"path": "a.py"})
+        assert view.current_mood(now()) == mood
+    view.tool_started("run_command", {"command": "make"})
+    assert view.current_mood(now()) == "running"
+    for code, mood in ((0, "happy"), (1, "sad")):
+        result = SimpleNamespace(returncode=code, output="", timed_out=False)
+        outcome = ToolOutcome("", command=result)
+        view.tool_finished("run_command", {"command": "make"}, outcome)
+        assert view.current_mood(now()) == mood
+        assert view.current_mood(now() + 3) == "thinking"
+    assert view.current_mood(now() + 60) == "waiting"
+    screen.state.mode = "plan"
+    assert view.current_mood(now() + 3) == "planning"
+
+
+def test_the_look_is_remembered(console_shell):
+    console_shell.run("/theme cini")
+    console_shell.run("/theme ruh")
+    LOOK.reset()
+    LOOK.load()
+    assert (LOOK.theme, LOOK.mascot) == ("cini", "ruh")
+    with pytest.raises(ValueError, match="kor, safak"):
+        console_shell.run("/theme nope")
+    (config_root() / "look.json").write_text("[1", encoding="utf-8")
+    LOOK.load()
+    assert (LOOK.theme, LOOK.mascot) == ("kor", "yavru")
+
+
+async def test_looks_are_tried_on_before_choosing(live_shell):
+    shell, pipe = live_shell, live_shell.pipe
+    running = asyncio.ensure_future(shell.screen.run(shell._serve))
+    await asyncio.sleep(0.1)
+    for last_key, expected in (("\x1b", ("kor", "yavru")), ("\r", ("safak", "kanat"))):
+        pipe.send_text("/theme\r")
+        await until(lambda: shell.screen.menu is not None)
+        await asyncio.sleep(0.3)
+        pipe.send_text("\x1b[B")
+        await until(lambda: LOOK.theme == "safak")  # Worn while highlighted.
+        pipe.send_text("\r")
+        await until(lambda: shell.screen.menu and "mascot" in shell.screen.menu.title)
+        await asyncio.sleep(0.3)
+        pipe.send_text("\x1b[B")
+        await until(lambda: LOOK.mascot == "kanat")
+        pipe.send_text(last_key)
+        await until(lambda: shell._work is None and shell.screen.menu is None)
+        assert (LOOK.theme, LOOK.mascot) == expected
+    pipe.send_text("\x04")
+    await asyncio.wait_for(running, 5)

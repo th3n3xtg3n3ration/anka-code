@@ -1,0 +1,202 @@
+# Usage guide
+
+- [The console](#the-console)
+- [What Anka may do](#what-anka-may-do)
+- [Project instructions and your own commands](#project-instructions-and-your-own-commands)
+- [One task from the command line](#one-task-from-the-command-line)
+- [Working without you](#working-without-you)
+- [Tests](#tests)
+- [Models and keys](#models-and-keys)
+- [Settings and files](#settings-and-files)
+- [REST API](#rest-api)
+
+## The console
+
+`anka` opens the console in the current folder. Anka works step by step: it
+searches and reads the project, makes small edits, runs commands, looks at the
+results, and corrects itself. Each step appears above a prompt that stays open.
+
+| Key | Action |
+| --- | --- |
+| `Enter` while Anka works | Add to the request |
+| `Esc` | Stop the current work |
+| `Shift+Tab` | Ask before edits, edit without asking, or plan only |
+| `/` | Command list; `Tab` or `Enter` inserts, `Esc` closes |
+| `@path` | Mention a file |
+| `!command` | Run a shell command yourself |
+| `Ctrl+O` | Show the last shortened output or diff in full |
+| `Ctrl+R` | Search earlier requests |
+| `Ctrl+G` | Write the request in your editor |
+| `Ctrl+J` or `Esc Enter` | New line |
+| `Ctrl+C` twice, or `Ctrl+D` | Leave |
+
+| Command | Purpose |
+| --- | --- |
+| `/plan [request]` | Think a change through first, without touching files |
+| `/review [focus]` | Look for bugs in the uncommitted changes |
+| `/commit [hint]` | Commit the current changes with a fitting message |
+| `/init` | Write AGENTS.md: what Anka should know about this project |
+| `/retry` | Send the last request again |
+| `/diff` | Show uncommitted changes |
+| `/undo` | Revert everything the last request changed |
+| `/test` | Run the project's tests in the sandbox |
+| `/status` | Project, model, and safety at a glance |
+| `/new` | Start a new conversation |
+| `/resume [session-id]` | Continue an earlier conversation |
+| `/compact` | Summarize the conversation to free up context |
+| `/copy` | Copy the last answer to the clipboard |
+| `/usage` | Tokens, cost, and context of this session |
+| `/clear` | Clear the screen |
+| `/queue [add\|cancel] …` | List tasks for later, or add / cancel one |
+| `/work` | Work through the queue without questions |
+| `/mode [ask\|auto\|plan]` | Ask before edits, edit freely, or only plan |
+| `/model [model-id]` | Choose the model; the choice is remembered |
+| `/theme [name]` | Colors and mascot, with a preview |
+| `/language [en\|tr]` | Language of the console |
+| `/login [provider]` | Save a provider API key |
+| `/permissions` | What you allowed for good, and taking it back |
+| `/config` | Configuration files and limits |
+| `/doctor` | Diagnose the installation |
+| `/help` | Show this help |
+| `/exit` | Leave Anka |
+
+The console starts in Turkish when the computer's language is Turkish, otherwise
+in English. `/language tr` and `/language en` switch, and the choice is
+remembered. Windows under 60 columns and terminals without colors show the
+console without the mascot.
+
+## What Anka may do
+
+Commands run in a sandbox: no network, no credentials, no `.env` files, and no
+writing outside the project or to its `.git`. While Anka asks before edits, the
+project is read-only for commands as well.
+
+A command that needs more is shown to you first. "Always allow" is stored per
+project but outside of it, so a repository cannot grant itself anything;
+`/permissions` takes it back. Web pages are fetched only after you agree.
+
+The sandbox is `sandbox-exec` on macOS and `bwrap` (bubblewrap) on Linux. Without
+either, every command needs your approval and changes are not tested.
+
+## Project instructions and your own commands
+
+Anka reads `AGENTS.md` (or `ANKA.md`, `CLAUDE.md`) in the project folder and
+`~/.anka/AGENTS.md`. `/init` writes a first version.
+
+A Markdown file in `.anka/commands/` or `~/.anka/commands/` becomes a command:
+`explain.md` is `/explain`, and `$ARGUMENTS` stands for what you type after it.
+
+## One task from the command line
+
+```bash
+anka run "Fix the scheduler and update its tests" --budget 2
+```
+
+`anka run` plans the change, writes it to a copy, tests it there, and applies it
+as a whole. `--approval-mode Safe` (the default) shows the diff and the test
+result and asks; `Autonomous` applies without asking unless tests fail.
+
+| Command | Purpose |
+| --- | --- |
+| `anka` | Start the console |
+| `anka run "<task>"` | Run one task (`--model`, `--budget`, `--approval-mode`, `--root`) |
+| `anka queue add\|list\|show\|cancel` | Manage queued tasks |
+| `anka work` | Run queued tasks without questions |
+| `anka undo` | Revert the last applied task |
+| `anka login --provider <name>` | Store a provider key |
+| `anka status`, `config`, `doctor` | Inspect the project, the settings, the installation |
+
+## Working without you
+
+```bash
+anka queue add "Handle empty input in the parser and add a test"
+anka queue add "Fix the date formatting bug in reports.py"
+anka work --total-budget 10
+```
+
+`anka work` runs tasks one after another and exits when the queue is empty;
+`--watch` keeps it waiting for more. It never asks, so it is stricter. A change
+is applied only if:
+
+- the project's tests ran and passed (`--allow-untested` lifts this for projects
+  without tests);
+- the original versions of any rewritten tests pass too;
+- no affected file was edited in the meantime;
+- the task and total budgets were respected.
+
+Tasks survive restarts. If a worker crashes, its task is retried once.
+
+## Tests
+
+pytest and `npm test` are detected. For anything else, name the commands in
+`.anka.yaml`:
+
+```yaml
+validation:
+  commands: ["go test ./..."]
+  timeout_seconds: 300
+  max_repairs: 2
+```
+
+Tests that need the network fail in the sandbox.
+
+## Models and keys
+
+`anka login` keeps a key in the operating system's keyring, or in
+`~/.anka/credentials.json` with `0600` permissions if there is none. These
+environment variables take precedence: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `OLLAMA_HOST`.
+
+`/model` chooses a model for all later sessions; `ANKA_MODEL` and `--model`
+override it. Without a choice, Anka uses the first configured provider, then the
+most recently updated Ollama model.
+
+If a model fails, another configured provider may take over, with two exceptions:
+a local model is never replaced by one in the cloud, and `openrouter/free` only
+by a local one. How well Anka works depends on the model; free ones vary a lot.
+
+## Settings and files
+
+`~/.anka/anka.yaml` holds your settings, `.anka.yaml` in a project overrides them:
+
+```yaml
+budget:
+  max_usd_per_task: 5.0
+validation:
+  commands: []
+  timeout_seconds: 300
+  max_repairs: 2
+```
+
+Conversations, the queue, restore points, and history are kept in `~/.anka`.
+`ANKA_CONFIG_DIR` moves that folder, `ANKA_LANG=en|tr` sets the first language.
+
+## REST API
+
+Install the API dependencies:
+
+```bash
+pip install "anka-aios[api] @ git+https://github.com/th3n3xtg3n3ration/Anka-AI-OS.git"
+export ANKA_API_TOKEN="$(openssl rand -hex 32)"
+uvicorn anka.api.server:app --host 127.0.0.1 --port 8000
+```
+
+Submit a plan-only task:
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1/tasks/submit \
+  -H "Authorization: Bearer $ANKA_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "task_description": "Review the scheduler",
+    "budget_usd": 5,
+    "auto_apply": false
+  }'
+```
+
+Query `/v1/tasks/<task_id>` for the result and post to
+`/v1/tasks/<task_id>/cancel` to stop it. Without `ANKA_API_TOKEN` every `/v1`
+endpoint refuses requests. `auto_apply` additionally requires the operator to set
+`ANKA_API_ALLOW_AUTO_APPLY=1`.
+
+The API serves one workspace with one token. Do not expose it publicly.

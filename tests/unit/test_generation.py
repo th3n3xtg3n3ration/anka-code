@@ -145,9 +145,5 @@ async def test_pipeline_reports_clear_progress_and_updates_existing_file(tmp_pat
         progress_callback=progress_messages.append,
     )
 
-    assert progress_messages == [
-        "Analyzing request",
-        "Planning changes",
-        "Generating hello.py (1/1)",
-    ]
+    assert progress_messages == ["Planning", "Writing hello.py"]
     assert patches[0].action_type == "PATCH_FILE"

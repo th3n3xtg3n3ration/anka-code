@@ -3,41 +3,76 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import getpass
 import logging
+import re
+import shutil
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, Dict, Iterable, Optional
+from typing import Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Optional
 
-from rich.console import Console
+from rich.console import RenderableType
 from rich.markup import escape
-from rich.syntax import Syntax
 from rich.table import Table
+from rich.text import Text
 
-from anka.cli.chat_engine import ChatEngine
-from anka.cli.commands import COMMAND_LIST, COMMANDS, resolve_command, suggest_command
+from anka.agent import Agent, TurnReport
+from anka.agent.permissions import Permissions
+from anka.cli import language
+from anka.cli.commands import (
+    COMMAND_LIST,
+    COMMANDS,
+    own_commands,
+    resolve_command,
+    suggest_command,
+)
 from anka.cli.config import ConfigManager
 from anka.cli.context import WorkspaceDetector
 from anka.cli.credentials import SUPPORTED_PROVIDERS, CredentialManager
 from anka.cli.diagnostics import render_checks, run_checks
-from anka.cli.ui import ComposerState, InteractionMode, TerminalComposer
-from anka.conversation import ConversationTurn
-from anka.conversation.tools import WorkspaceTools
+from anka.cli.language import counted, t
+from anka.cli.ui import ComposerState
+from anka.cli.ui.agent_view import AgentView
+from anka.cli.ui.composer import MODES, Status
+from anka.cli.ui.diff import render_diff_lines
+from anka.cli.ui.palette import LOOK, MASCOTS, PALETTES
+from anka.cli.ui.screen import Screen, ScreenWriter
+from anka.cli.ui.select import Option
+from anka.cli.ui.style import apply_look, duration, make_console, printable
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import isolation_available
-from anka.execution.validation import ValidationStatus
+from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.execution.worker import TaskWorker
 from anka.gateway import AIGateway, resolve_default_model
-from anka.intent import IntentCategory, IntentRouter
+from anka.gateway.router import FREE_MODEL, save_model
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
 from anka.models.adapters.local_ollama import list_local_models
 from anka.workspace import config_root
 
 logger = logging.getLogger("anka.cli.shell")
 
-APPROVAL_MODES = {"safe": "Safe", "autonomous": "Autonomous"}
+PALETTES_HINTS = {name: palette.description for name, palette in PALETTES.items()}
+MODE_ALIASES = {"safe": "ask", "autonomous": "auto", "act": "ask"}
 STATUS_COLORS = {"succeeded": "green", "failed": "red", "running": "cyan", "cancelled": "yellow"}
+MAX_DIFF_LINES = 400
+
+INIT_REQUEST = """\
+Write AGENTS.md in the project folder: a short guide for coding agents that work here. Explore the
+project first. Cover only what cannot be seen at a glance: how to install, run, test, and lint (the
+exact commands, verified in the configuration files), how the code is organized, and conventions
+that differ from the usual. At most 60 lines, no generic advice. If AGENTS.md exists, improve it."""
+REVIEW_REQUEST = """\
+Review the uncommitted changes in this project (git diff HEAD, plus untracked files). Read the
+surrounding code where needed. Report only real problems: bugs, security issues, broken edge cases,
+missing error handling that matters. For each, give path:line, what goes wrong and when, and the
+fix, most serious first. If there are none, say so. Do not change any files."""
+COMMIT_REQUEST = """\
+Commit the current changes. Look at git status, git diff HEAD, and the recent git log first. Leave
+out files that clearly do not belong in a commit, such as secrets or build output, and say so. Write
+one commit message in the style of the log. Do not push, and do not amend earlier commits."""
 
 
 class ExitConsole(Exception):
@@ -48,152 +83,292 @@ class AnkaInteractiveShell:
     """Read requests and commands until the user leaves."""
 
     def __init__(self) -> None:
-        self.console = Console()
+        LOOK.load()
+        language.load()
+        self.console = make_console(ScreenWriter())
         self.root_path = Path.cwd().resolve()
         self.config_mgr = ConfigManager(workspace_path=self.root_path)
         self.cfg = self.config_mgr.load_config()
         self.cred_mgr = CredentialManager()
         self.gateway = AIGateway(credential_manager=self.cred_mgr)
         self.detector = WorkspaceDetector(self.root_path)
-        self.intent_router = IntentRouter()
         self.store = TaskStore()
+        self.permissions = Permissions(self.root_path)
+        # Set by /model, so that the choice also beats ANKA_MODEL.
         self.model_override = ""
         self.last_request = ""
-        self.composer = TerminalComposer(
-            state=ComposerState(
+        self.screen = Screen(
+            ComposerState(
                 workspace_name=self.root_path.name,
                 git_branch="",
                 model_name="",
                 max_budget_usd=self.cfg.budget.max_usd_per_task,
             ),
-            root_path=self.root_path,
-            console=self.console,
+            self.root_path,
+            self.console,
             arguments={
-                "/model": self._usable_models,
-                "/mode": lambda: APPROVAL_MODES,
+                "/model": lambda: [*self._usable_models(), "auto"],
+                "/mode": lambda: MODES,
+                "/theme": lambda: [*PALETTES, *MASCOTS],
+                "/language": lambda: language.LANGUAGES,
                 "/login": self._login_providers,
                 "/queue": lambda: ("add", "cancel"),
-                "/resume": self._session_ids,
             },
+            extra_commands=self._own_command_names,
             history_path=config_root() / "history",
         )
-        self.executor = AutonomousExecutor(
-            root_path=self.root_path,
-            console=self.console,
-            gateway=self.gateway,
-            input_reader=self.composer.read_async,
+        self.view = AgentView(self.console, self.screen, on_always=self._stop_asking)
+        validation = self.cfg.validation
+        self.validator = WorkspaceValidator(
+            self.root_path, validation.commands, validation.timeout_seconds
         )
-        self.chat_engine = ChatEngine(
-            self.console,
-            gateway=self.gateway,
-            credential_manager=self.cred_mgr,
-            root_path=self.root_path,
-            on_turn=self._count_turn,
+        self.agent = Agent(
+            self.gateway,
+            self.root_path,
+            self.view,
+            validator=self.validator,
+            permissions=self.permissions,
+            max_repairs=validation.max_repairs,
+            max_budget_usd=self.cfg.budget.max_usd_per_task,
         )
-        self.handlers: Dict[str, Callable[[str], None]] = {
+        self.handlers: Dict[str, Callable[[str], Awaitable[None]]] = {
             name: getattr(self, f"_command_{name[1:]}") for name in COMMANDS
         }
+        self._work: Optional[asyncio.Task[None]] = None
+        self._inbox: Optional[asyncio.Queue[str]] = None
 
     @property
     def state(self) -> ComposerState:
-        return self.composer.state
+        return self.screen.state
 
     # Loop ---------------------------------------------------------------
 
     def start(self) -> None:
-        """Run the console until /exit, Ctrl+D, or Ctrl+C on an empty prompt."""
+        """Run the console until /exit, Ctrl+D, or Ctrl+C twice."""
         self._refresh_state()
         self._welcome()
-        while True:
-            try:
-                text = self.composer.read().strip()
-            except (KeyboardInterrupt, EOFError):
-                break
-            if not text:
-                continue
-            try:
-                self.handle(text)
-            except ExitConsole:
-                break
-            except KeyboardInterrupt:
-                # Only the current work stops; the console itself stays open.
-                self.console.print("\n[yellow]Interrupted.[/yellow]")
-            except Exception as exc:
-                logger.debug("Console command failed", exc_info=True)
-                self.console.print(f"[red]✗ {escape(str(exc) or type(exc).__name__)}[/red]")
-            self.console.print()
-            self._refresh_state()
-        self.console.print("[dim]Goodbye.[/dim]")
+        self.screen.on_submit = self._submitted
+        self.screen.on_interrupt = self._interrupt
+        self.screen.on_details = self.view.show_details
+        self.screen.on_mode = self._mode_changed
+        self.screen.set_title(f"Anka · {self.root_path.name}")
+        try:
+            asyncio.run(self.screen.run(self._serve))
+        except KeyboardInterrupt:
+            pass
+        finally:
+            self.agent.toolbox.close()
+            self.screen.set_title("")
+        self.console.print(f"[dim]{t('Goodbye.')}[/dim]")
 
-    def handle(self, text: str) -> None:
+    async def _serve(self) -> None:
+        """Handle one input after the other; the prompt stays usable meanwhile."""
+        self._inbox = asyncio.Queue()
+        while True:
+            text = await self._inbox.get()
+            if text in self.screen.later:
+                self.screen.later.remove(text)
+            self._work = asyncio.ensure_future(self._handle_and_report(text))
+            try:
+                await self._work
+            except ExitConsole:
+                self.screen.leave()
+                return
+            finally:
+                self._work = None
+            # Typed too late to reach the agent within its turn.
+            leftover, self.screen.waiting = self.screen.waiting, []
+            for item in leftover:
+                self.screen.later.append(item)
+                self._inbox.put_nowait(item)
+
+    def _submitted(self, text: str) -> None:
+        command = resolve_command(text.partition(" ")[0])
+        if self._work is not None and command is not None and command.anytime:
+            asyncio.ensure_future(self._handle_beside(text))
+            return
+        assert self._inbox is not None
+        if self._work is None:
+            self._inbox.put_nowait(text)
+            return
+        if self.agent.turn is not None and not text.startswith(("/", "!")):
+            self.screen.waiting.append(text)  # The agent picks it up.
+        else:
+            self._inbox.put_nowait(text)
+            self.screen.later.append(text)
+
+    async def _handle_and_report(self, text: str) -> None:
+        self.screen.outcome = Status()
+        self.screen.echo(text)
+        self.console.print()
+        try:
+            await self.handle(text)
+        except (ExitConsole, asyncio.CancelledError) as exc:
+            if isinstance(exc, ExitConsole):
+                raise
+            # Only the current work stops; the console itself stays open.
+            self.view.end()
+            self.console.print(f"\n[{LOOK.warn}]{t('Stopped')}.[/{LOOK.warn}]")
+            self.screen.outcome = Status("waiting", "Stopped")
+        except Exception as exc:
+            self._show_error(exc)
+        self.console.print()
+        await asyncio.to_thread(self._refresh_state)
+
+    async def _handle_beside(self, text: str) -> None:
+        self.screen.echo(text)
+        self.console.print()
+        try:
+            await self.handle(text)
+        except ExitConsole:
+            self._interrupt()
+            self.screen.leave()
+        except Exception as exc:
+            self._show_error(exc)
+        self.console.print()
+
+    def _show_error(self, exc: Exception) -> None:
+        logger.debug("Console command failed", exc_info=True)
+        self.view.end()
+        self.screen.outcome = Status("sad", "That did not work")
+        message = printable(t(str(exc)) or type(exc).__name__)
+        self.console.print(f"[{LOOK.bad}]✗ {escape(message)}[/{LOOK.bad}]", highlight=False)
+
+    def _interrupt(self) -> bool:
+        """Stop the current work, and hand back what was typed for it."""
+        if self._work is None or self._work.done():
+            return False
+        typed, self.screen.waiting = self.screen.waiting, []
+        if typed and not self.screen.buffer.text:
+            self.screen.buffer.insert_text("\n".join(typed))
+        self._work.cancel()
+        return True
+
+    async def handle(self, text: str) -> None:
         """Dispatch one line of input."""
         if text.lower() in {"exit", "quit", ":q"}:
             raise ExitConsole
         if text.startswith("!"):
-            self._run_shell(text[1:].strip())
+            await self._run_shell(text[1:].strip())
             return
         name, _, argument = text.partition(" ")
+        argument = argument.strip()
         # "/usr/local/bin is missing" is a sentence, not a command.
         if name.startswith("/") and "/" not in name[1:]:
             command = resolve_command(name)
-            if command is None:
-                suggestion = suggest_command(name)
-                hint = f" Did you mean {suggestion}?" if suggestion else " See /help."
-                self.console.print(f"[yellow]Unknown command {escape(name)}.{hint}[/yellow]")
+            if command is not None:
+                await self.handlers[command.name](argument)
                 return
-            self.handlers[command.name](argument.strip())
-            return
-        if self.intent_router.classify(text).category is IntentCategory.CODING:
-            self._run_task(text)
-        else:
-            self._run_chat(text)
+            own = own_commands(self.root_path).get(name.lower())
+            if own is None:
+                suggestion = suggest_command(name)
+                hint = (
+                    t(" Did you mean {command}?", command=suggestion)
+                    if suggestion
+                    else t(" See /help.")
+                )
+                message = t("Unknown command {command}.", command=name) + hint
+                self.console.print(f"[yellow]{escape(message)}[/yellow]")
+                return
+            text = own.request(argument)
+        await self._run_agent(text)
 
     def _refresh_state(self) -> None:
         self.state.git_branch = self.detector.detect().git_branch
         self.state.model_name = self._model_name()
         self.state.queued = self.store.counts(self.root_path).get(QUEUED, 0)
-        self.composer.refresh_files()
+        self.screen.refresh_files()
 
     def _welcome(self) -> None:
-        notice = "" if self._has_model() else "No model yet: /login openrouter, or start Ollama."
-        self.composer.render_welcome(notice)
+        notice = "" if self._has_model() else t("No model yet: /login openrouter, or start Ollama.")
+        self.screen.render_welcome(notice)
+
+    @contextmanager
+    def _busy(
+        self,
+        live: Callable[[], Optional[RenderableType]],
+        progress: Callable[[], Status] = lambda: Status("running", "Working", t("esc stops")),
+    ) -> Iterator[None]:
+        """Show progress above and in the box; Escape and Ctrl+C stop the work."""
+        self.screen.live, self.screen.progress, self.screen.busy = live, progress, True
+        self.screen.set_title(t("Anka is working"))
+        try:
+            yield
+        finally:
+            self.screen.busy = False
+            self.screen.live = lambda: None
+            self.screen.set_title(f"Anka · {self.root_path.name}")
 
     # Requests -----------------------------------------------------------
 
-    def _run_task(self, text: str) -> None:
+    async def _run_agent(self, text: str, mode: str = "") -> TurnReport:
         self.last_request = text
-        planning = self.state.interaction_mode == InteractionMode.PLAN
-        self.executor.set_model(self._model_name())
+        mode = mode or self.state.mode
+        model = await asyncio.to_thread(self._model_name)
+        self.view.begin()
         try:
-            asyncio.run(
-                self.executor.execute_autonomous_task(
-                    text,
-                    approval_mode="PlanOnly" if planning else self.state.approval_mode,
-                    max_budget_usd=self.cfg.budget.max_usd_per_task,
-                )
-            )
+            with self._busy(self.view.render, self.view.status):
+                report = await self.agent.run(text, model=model, mode=mode)
         finally:
-            self.executor.ux.activity.finish()
-            outcome = self.executor.last_outcome
-            if outcome is not None:
-                self._count(outcome.usage.total_tokens, outcome.usage.cost_usd)
-        if outcome is not None and outcome.status == "applied":
-            self.console.print("[dim]/undo reverts this · /diff shows it[/dim]")
+            self.view.end()
+            window = self.gateway.context_window(model)
+            self.state.context = self.agent.context_tokens / window
+        self._count(report.usage.total_tokens, report.usage.cost_usd)
+        self._footer(report)
+        if report.seconds > 15:
+            self.screen.ring()
+        if mode == "plan" and self.state.mode == "plan" and report.text:
+            await self._offer_plan()
+        return report
 
-    def _run_chat(self, text: str) -> None:
-        self.last_request = text
-        asyncio.run(self.chat_engine.respond(text, model_name=self._model_name()))
+    def _footer(self, report: TurnReport) -> None:
+        details = [duration(report.seconds)]
+        if report.usage.cost_usd:
+            details.append(f"${report.usage.cost_usd:.4f}")
+        if report.changed:
+            count = len(report.changed)
+            details.append(counted(count, "{count} file changed", "{count} files changed"))
+        # A router picks the model; say which one it was.
+        details += [
+            name for name in list(report.usage.models)[-1:] if name != self.state.model_name
+        ]
+        hint = t("/undo takes it back") if report.changed else ""
+        self.screen.outcome = Status("happy", "Done", " · ".join(details), hint=hint)
 
-    def _run_shell(self, command: str) -> None:
+    async def _offer_plan(self) -> None:
+        self.console.print()
+        choice = await self.screen.choose_async(
+            t("Carry out this plan?"),
+            [
+                Option("ask", t("Yes, and ask before each edit"), key="y"),
+                Option("auto", t("Yes, edit without asking"), key="a"),
+                Option("", t("Not yet, keep planning"), key="n"),
+            ],
+        )
+        if choice:
+            self.state.mode = choice
+            await self._run_agent("Carry out the plan.", mode=choice)
+
+    def _stop_asking(self) -> None:
+        self.state.mode = "auto"
+
+    def _mode_changed(self) -> None:
+        """Shift+Tab also applies to the work in progress."""
+        if self.agent.turn is not None:
+            self.agent.turn.mode = self.state.mode
+
+    async def _run_shell(self, command: str) -> None:
         if not command:
-            self.console.print("[dim]Usage: !<shell command>[/dim]")
+            self.console.print(f"[dim]{t('Usage: {usage}', usage='!ls')}[/dim]")
             return
-        completed = subprocess.run(command, shell=True, cwd=self.root_path)
-        if completed.returncode:
-            self.console.print(f"[yellow]exit code {completed.returncode}[/yellow]")
 
-    def _count_turn(self, turn: ConversationTurn) -> None:
-        self._count(turn.tokens_used, turn.cost_usd)
+        def run() -> int:
+            return subprocess.run(command, shell=True, cwd=self.root_path).returncode
+
+        code = await self.screen.with_terminal(run)
+        if code:
+            self.console.print(f"[yellow]{t('exit code {code}', code=code)}[/yellow]")
+        self.agent.tell(f"the user ran `{command}` themselves (exit code {code})")
 
     def _count(self, tokens: int, cost_usd: float) -> None:
         self.state.tokens += tokens
@@ -219,302 +394,505 @@ class AnkaInteractiveShell:
         ]
         return [*remote, *self._local_models()]
 
-    # Commands -----------------------------------------------------------
+    # Commands: work -----------------------------------------------------
 
-    def _command_task(self, argument: str) -> None:
-        self._require(argument, "/task")
-        self._run_task(argument)
-
-    def _command_ask(self, argument: str) -> None:
-        self._require(argument, "/ask")
-        self._run_chat(argument)
-
-    def _command_retry(self, _argument: str) -> None:
-        if not self.last_request:
-            raise RuntimeError("There is no earlier request in this session")
-        self.console.print(f"[dim]{escape(self.last_request)}[/dim]")
-        self.handle(self.last_request)
-
-    def _command_plan(self, _argument: str) -> None:
-        self.composer.set_interaction_mode(InteractionMode.PLAN)
-        self.console.print("[cyan]Plan mode.[/cyan] [dim]Tasks will not write files.[/dim]")
-
-    def _command_act(self, _argument: str) -> None:
-        self.composer.set_interaction_mode(InteractionMode.ACT)
-        self.console.print("[cyan]Act mode.[/cyan]")
-
-    def _command_mode(self, argument: str) -> None:
+    async def _command_plan(self, argument: str) -> None:
+        self.state.mode = "plan"
         if argument:
-            mode = APPROVAL_MODES.get(argument.lower())
-            if mode is None:
-                raise RuntimeError("Choose safe or autonomous")
-            self.composer.set_approval_mode(mode)
-        meaning = {
-            "Safe": "Every change waits for your approval.",
-            "Autonomous": "Changes are written without asking, unless their tests fail.",
-        }[self.state.approval_mode]
-        self.console.print(f"[cyan]{self.state.approval_mode}.[/cyan] [dim]{meaning}[/dim]")
+            await self._run_agent(argument)
+        else:
+            self.console.print(t("Plan mode: nothing gets changed. ⇧Tab leaves it."))
 
-    def _command_diff(self, _argument: str) -> None:
-        def git(*arguments: str) -> str:
-            result = subprocess.run(
-                ["git", "--no-pager", *arguments],
-                cwd=self.root_path,
-                capture_output=True,
-                text=True,
-                errors="replace",
-                check=False,
-            )
-            if result.returncode:
-                raise RuntimeError(result.stderr.strip() or "git failed")
-            return result.stdout
+    async def _command_review(self, argument: str) -> None:
+        if not self._git("status", "--short"):
+            self.console.print(f"[dim]{t('No uncommitted changes to review.')}[/dim]")
+            return
+        focus = f"\nFocus on: {argument}" if argument else ""
+        await self._run_agent(REVIEW_REQUEST + focus, mode="review")
 
-        status = git("status", "--short")
+    async def _command_commit(self, argument: str) -> None:
+        if not self._git("status", "--short"):
+            self.console.print(f"[dim]{t('Nothing to commit.')}[/dim]")
+            return
+        await self._run_agent(COMMIT_REQUEST + (f"\nHint: {argument}" if argument else ""))
+
+    async def _command_init(self, _argument: str) -> None:
+        await self._run_agent(INIT_REQUEST)
+
+    async def _command_retry(self, _argument: str) -> None:
+        if not self.last_request:
+            raise RuntimeError(t("There is no earlier request in this session"))
+        await self._run_agent(self.last_request)
+
+    # Commands: project --------------------------------------------------
+
+    def _git(self, *arguments: str) -> str:
+        result = subprocess.run(
+            ["git", "--no-pager", *arguments],
+            cwd=self.root_path,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+        if result.returncode:
+            raise RuntimeError(result.stderr.strip() or "git failed")
+        return result.stdout
+
+    async def _command_diff(self, _argument: str) -> None:
+        status = self._git("status", "--short")
         if not status:
-            self.console.print("[dim]No uncommitted changes.[/dim]")
+            self.console.print(f"[dim]{t('No uncommitted changes.')}[/dim]")
             return
         # Without a first commit there is no HEAD to compare with.
-        has_commits = bool(git("rev-list", "--all", "-n1"))
-        diff = git("diff", "HEAD") if has_commits else git("diff", "--cached")
-        if diff:
-            self.console.print(Syntax(diff.rstrip(), "diff", background_color="default"))
+        has_commits = bool(self._git("rev-list", "--all", "-n1"))
+        diff = self._git("diff", "HEAD") if has_commits else self._git("diff", "--cached")
+        left = MAX_DIFF_LINES
+        for part in re.split(r"^diff --git ", diff, flags=re.MULTILINE)[1:]:
+            lines = part.splitlines()
+            path = lines[0].rpartition(" b/")[2]
+            body = lines[next((i for i, x in enumerate(lines) if x.startswith("@@")), len(lines)) :]
+            added = sum(line.startswith("+") for line in body)
+            removed = sum(line.startswith("-") for line in body)
+            self.console.print(
+                Text.assemble(
+                    (printable(path), "bold"),
+                    (f"  +{added}", LOOK.good),
+                    (f" -{removed}", LOOK.bad),
+                )
+            )
+            if left > 0:
+                render_diff_lines(self.console, body, limit=left)
+            left -= len(body)
         untracked = [line[3:] for line in status.splitlines() if line.startswith("??")]
         if untracked:
-            self.console.print(f"[dim]New files:[/dim] {escape(', '.join(untracked))}")
+            self.console.print(f"[dim]{t('New files:')}[/dim] {escape(', '.join(untracked))}")
 
-    def _command_test(self, _argument: str) -> None:
-        with self.console.status("[dim]Running tests in the sandbox[/dim]"):
-            report = asyncio.run(self.executor.validator.validate_async([]))
-        if report.status is ValidationStatus.FAILED:
-            self.console.print(report.output.strip()[-4_000:], markup=False, highlight=False)
-            self.console.print(f"[red]✗ {escape(report.reason)}[/red]")
-        elif report.status is ValidationStatus.PASSED:
-            commands = escape(", ".join(report.commands))
-            self.console.print(
-                f"[green]✓ Tests passed[/green] [dim]({commands}, "
-                f"{report.duration_seconds:.1f}s)[/dim]"
-            )
+    async def _command_test(self, _argument: str) -> None:
+        self.view.begin()
+        self.view.working("Running the tests")
+        with self._busy(self.view.render, self.view.status):
+            report = await self.validator.validate_async([])
+        if report.status is ValidationStatus.NOT_RUN:
+            reason = t("Not run: {reason}", reason=t(report.reason))
+            self.console.print(f"[yellow]! {escape(reason)}[/yellow]")
         else:
-            self.console.print(f"[yellow]! Not run: {escape(report.reason)}[/yellow]")
+            self.view.tests(report, 0)
 
-    def _command_undo(self, _argument: str) -> None:
+    async def _command_undo(self, _argument: str) -> None:
         manifest = CheckpointStore(self.root_path).undo()
-        self.console.print(f"[green]✓ Undone:[/green] {escape(manifest['description'])}")
+        self.console.print(
+            f"[green]✓ {t('Undone:')}[/green] {escape(manifest['description'])}", highlight=False
+        )
         for entry in manifest["files"]:
             verb = "Restored" if entry["blob"] else "Removed"
-            self.console.print(f"  {verb} {escape(entry['path'])}")
+            self.console.print(f"  [dim]{verb} {escape(entry['path'])}[/dim]", highlight=False)
+        names = ", ".join(entry["path"] for entry in manifest["files"])
+        self.agent.tell(f"the user undid your changes to {names}")
+        self.agent.toolbox.forget()
 
-    def _command_status(self, _argument: str) -> None:
-        workspace = self.detector.detect()
+    async def _command_status(self, _argument: str) -> None:
+        workspace = await asyncio.to_thread(self.detector.detect)
         counts = self.store.counts(self.root_path)
         tree = "clean" if workspace.git_clean else "uncommitted changes"
+        git = workspace.git_branch
+        sandbox = (
+            t("commands and tests run without network, secrets, or access outside the project")
+            if isolation_available()
+            else t("unavailable here: every command needs your approval")
+        )
         self._facts(
             {
-                "Workspace": str(self.root_path),
-                "Git": workspace.git_branch
-                if workspace.git_branch == "no git"
-                else f"{workspace.git_branch}, {tree}",
-                "Model": self._model_name() + ("" if self._has_model() else " (not available)"),
-                "Mode": f"{self.state.interaction_mode.value}, {self.state.approval_mode}",
-                "Sandbox": "available" if isolation_available() else "unavailable",
-                "Queue": f"{counts.get(QUEUED, 0)} queued, {counts.get(RUNNING, 0)} running",
+                "Project": str(self.root_path),
+                "Git": t(git) if git == "no git" else f"{git}, {t(tree)}",
+                "Model": self._model_name() + ("" if self._has_model() else t(" (not available)")),
+                "Mode": t(MODES[self.state.mode]),
+                "Sandbox": sandbox,
+                "Queue": t(
+                    "{queued} queued, {running} running",
+                    queued=counts.get(QUEUED, 0),
+                    running=counts.get(RUNNING, 0),
+                ),
             }
         )
 
-    def _command_queue(self, argument: str) -> None:
+    # Commands: conversation ---------------------------------------------
+
+    async def _command_new(self, _argument: str) -> None:
+        self.agent.new_conversation()
+        self.state.context = 0.0
+        self.console.print(f"[dim]{t('New conversation.')}[/dim]")
+
+    async def _command_resume(self, argument: str) -> None:
+        if not argument:
+            sessions = [
+                session
+                for session in self.agent.sessions.list_sessions(limit=50)
+                if session.workspace in {"", str(self.root_path)}
+            ]
+            if not sessions:
+                raise RuntimeError(t("There are no earlier conversations in this project"))
+            options = [
+                Option(
+                    session.session_id,
+                    printable(" ".join(session.turns[0].user_prompt.split()))[:50],
+                    f"{session.turns[-1].timestamp[:16].replace('T', ' ')} · "
+                    + counted(len(session.turns), "{count} turn", "{count} turns"),
+                )
+                for session in sessions
+            ]
+            argument = await self.screen.choose_async(t("Which conversation?"), options) or ""
+            if not argument:
+                return
+        try:
+            turns = self.agent.resume(argument)
+        except (KeyError, ValueError) as exc:
+            raise RuntimeError(t("Unknown conversation: {name}", name=argument)) from exc
+        last = self.agent.sessions.get_or_create_session().turns[-1:]
+        self.console.print(
+            f"[green]✓ {t('Resumed')}[/green] "
+            f"[dim]{counted(turns, '{count} turn', '{count} turns')}[/dim]"
+        )
+        if last:
+            request = printable(" ".join(last[0].user_prompt.split()))
+            self.console.print(
+                Text("  " + t("Last: {text}", text=request[:100]), LOOK.muted),
+            )
+
+    async def _command_compact(self, _argument: str) -> None:
+        self.view.begin()
+        self.view.working("Summarizing the conversation")
+        with self._busy(self.view.render, self.view.status):
+            await self.agent.compact(self._model_name())
+        self.state.context = self.agent.context_tokens / self.gateway.context_window(
+            self._model_name()
+        )
+        self.console.print(f"[green]✓[/green] {t('The conversation is now a short summary.')}")
+
+    async def _command_copy(self, _argument: str) -> None:
+        text = self.view.last_answer
+        if not text:
+            raise RuntimeError(t("There is no answer to copy yet"))
+        tool = next((name for name in ("pbcopy", "wl-copy") if shutil.which(name)), None)
+        if tool is not None:
+            subprocess.run([tool], input=text.encode("utf-8"), check=True, timeout=5)
+        else:  # Ask the terminal, which also works over SSH.
+            encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
+            self.screen.app.output.write_raw(f"\x1b]52;c;{encoded}\x07")
+            self.screen.app.output.flush()
+        self.console.print(
+            f"[green]✓ {t('Copied')}[/green] [dim]{t('{count} characters', count=len(text))}[/dim]"
+        )
+
+    async def _command_usage(self, _argument: str) -> None:
+        window = self.gateway.context_window(self._model_name())
+        used = self.agent.context_tokens
+        self._facts(
+            {
+                "This session": t(
+                    "{tokens} tokens, {cost}",
+                    tokens=f"{self.state.tokens:,}",
+                    cost=f"${self.state.cost_usd:.4f}",
+                ),
+                "Context": t(
+                    "{used} of about {all} tokens ({share})",
+                    used=f"{used:,}",
+                    all=f"{window:,}",
+                    share=f"{used / window:.0%}",
+                ),
+                "Limit per request": f"${self.cfg.budget.max_usd_per_task:.2f}",
+            }
+        )
+
+    async def _command_clear(self, _argument: str) -> None:
+        self.screen.app.renderer.clear()
+        self._welcome()
+
+    # Commands: unattended -----------------------------------------------
+
+    async def _command_queue(self, argument: str) -> None:
         action, _, value = argument.partition(" ")
         value = value.strip()
         if action == "add":
             self._require(value, "/queue add")
             task = self.store.submit(self.root_path, value, self.cfg.budget.max_usd_per_task)
-            self.console.print(f"[green]✓ Queued[/green] {task.id} [dim]· /work runs it[/dim]")
+            self.console.print(
+                f"[green]✓ {t('Queued')}[/green] {task.id} [dim]· {t('/work runs it')}[/dim]"
+            )
         elif action == "cancel":
             self._require(value, "/queue cancel")
             try:
                 task = self.store.cancel(value)
             except KeyError as exc:
-                raise RuntimeError(f"Unknown task: {value}") from exc
-            self.console.print(f"{task.id}: {'stopping' if task.cancel_requested else task.status}")
+                raise RuntimeError(t("Unknown task: {name}", name=value)) from exc
+            self.console.print(
+                f"{task.id}: {t('stopping' if task.cancel_requested else task.status)}"
+            )
         elif action:
-            raise RuntimeError("Use /queue, /queue add <task>, or /queue cancel <id>")
+            raise RuntimeError(t("Use /queue, /queue add <task>, or /queue cancel <id>"))
         else:
             self._show_queue()
 
     def _show_queue(self) -> None:
         tasks = self.store.list(self.root_path, limit=20)
         if not tasks:
-            self.console.print("[dim]Nothing queued. /queue add <task>[/dim]")
+            self.console.print(f"[dim]{t('Nothing queued. /queue add <task>')}[/dim]")
             return
         table = Table.grid(padding=(0, 2))
         for task in tasks:
             color = STATUS_COLORS.get(task.status, "white")
             table.add_row(
                 f"[dim]{task.id}[/dim]",
-                f"[{color}]{task.status}[/{color}]",
+                f"[{color}]{t(task.status)}[/{color}]",
                 escape(task.description + (f"\n{task.error}" if task.error else "")),
             )
         self.console.print(table)
 
-    def _command_work(self, _argument: str) -> None:
+    async def _command_work(self, _argument: str) -> None:
+        running: List[AutonomousExecutor] = []
+
         def make_executor() -> AutonomousExecutor:
-            return AutonomousExecutor(
+            executor = AutonomousExecutor(
                 root_path=self.root_path,
                 console=self.console,
                 gateway=self.gateway,
                 model_name=self._model_name(),
                 require_tests=True,
             )
+            running[:] = [executor]
+            return executor
+
+        def live() -> Optional[RenderableType]:
+            activity = running[0].ux.activity if running else None
+            return activity.render() if activity is not None and activity.message else None
 
         def report(task: TaskRecord) -> None:
             self._count(int(task.result.get("tokens", 0)), float(task.result.get("cost_usd", 0)))
             color = STATUS_COLORS.get(task.status, "white")
-            self.console.print(f"[{color}]{task.id} {task.status}[/{color}]")
+            self.console.print(f"[{color}]{task.id} {t(task.status)}[/{color}]")
 
         if not self.store.counts(self.root_path).get(QUEUED):
-            self.console.print("[dim]The queue is empty. /queue add <task>[/dim]")
+            self.console.print(f"[dim]{t('The queue is empty. /queue add <task>')}[/dim]")
             return
         worker = TaskWorker(self.store, self.root_path, make_executor, on_finished=report)
-        asyncio.run(worker.run())
-        self.console.print(f"{worker.completed} succeeded, {worker.failed} failed")
+        with self._busy(live):
+            await worker.run()
+        self.console.print(
+            t("{done} succeeded, {failed} failed", done=worker.completed, failed=worker.failed)
+        )
 
-    def _command_model(self, argument: str) -> None:
+    # Commands: settings -------------------------------------------------
+
+    async def _command_mode(self, argument: str) -> None:
+        mode: Optional[str] = MODE_ALIASES.get(argument.lower(), argument.lower())
+        if not mode:
+            options = [Option(name, name, t(meaning)) for name, meaning in MODES.items()]
+            mode = await self.screen.choose_async(
+                t("How should changes be handled?"), options, self.state.mode
+            )
+        if mode is None:
+            return
+        if mode not in MODES:
+            raise RuntimeError(t("Choose one of: {names}", names=", ".join(MODES)))
+        self.state.mode = mode
+        self.console.print(t("Mode: {mode}", mode=t(MODES[mode])))
+
+    async def _command_model(self, argument: str) -> None:
+        choice: Optional[str] = argument
+        usable = list(await asyncio.to_thread(self._usable_models))
+        if not argument:
+            if not usable:
+                raise RuntimeError(t("No model is available: /login adds a provider"))
+            options = [Option(model, model, self._model_hint(model)) for model in usable]
+            options.append(Option("auto", "auto", t("let Anka choose")))
+            choice = await self.screen.choose_async(t("Which model?"), options, self._model_name())
+        if not choice:
+            return
+        if choice == "auto":
+            save_model("")
+            self.model_override = ""
+        else:
+            if not self.gateway.is_known_model(choice):
+                raise RuntimeError(
+                    t("Unknown model {name}. /model lists the usable ones", name=choice)
+                )
+            if choice not in usable:
+                raise RuntimeError(
+                    t("{name} is not available: no key, or not installed", name=choice)
+                )
+            save_model(choice)
+            self.model_override = choice
+        self.console.print(
+            f"{t('Model: ')}[bold]{escape(self._model_name())}[/bold]", highlight=False
+        )
+
+    async def _command_theme(self, argument: str) -> None:
         if argument:
-            if not self.gateway.is_known_model(argument):
-                raise RuntimeError(f"Unknown model {argument}. /models lists the usable ones")
-            if argument not in self._usable_models():
-                raise RuntimeError(f"{argument} is not available: no key, or not installed")
-            self.model_override = argument
-        self.console.print(f"[cyan]Model:[/cyan] {escape(self._model_name())}")
+            LOOK.choose(argument.lower())
+        else:
+            before = LOOK.theme, LOOK.mascot
+            try:
+                chosen = await self._try_on(t("Which colors?"), LOOK.theme, PALETTES_HINTS)
+                chosen = chosen and await self._try_on(t("Which mascot?"), LOOK.mascot, MASCOTS)
+            except BaseException:
+                LOOK.theme, LOOK.mascot = before
+                raise
+            if not chosen:
+                LOOK.theme, LOOK.mascot = before
+                return
+        LOOK.save()
+        apply_look(self.console)
+        self.console.print(
+            Text.assemble((t("Colors: "), LOOK.muted), (LOOK.theme, f"bold {LOOK.accent}"))
+            + Text.assemble((t("  Mascot: "), LOOK.muted), (LOOK.mascot, f"bold {LOOK.accent}"))
+        )
 
-    def _command_models(self, _argument: str) -> None:
-        active = self._model_name()
-        usable = list(self._usable_models())
-        for model in usable:
-            mark = "[green]●[/green]" if model == active else " "
-            provider = self.gateway.resolve_provider_for_model(model)
-            label = "local" if provider == "ollama" else provider
-            self.console.print(f"  {mark} {escape(model)} [dim]{label}[/dim]", highlight=False)
-        if not usable:
-            self.console.print("[yellow]No usable models.[/yellow]")
-        missing = sorted(set(self._login_providers()) - set(self._configured()))
-        if missing:
-            self.console.print(f"[dim]/login adds: {', '.join(missing)}[/dim]")
+    async def _command_language(self, argument: str) -> None:
+        code: Optional[str] = argument.lower()
+        if not code:
+            options = [Option(code, name) for code, name in language.LANGUAGES.items()]
+            code = await self.screen.choose_async(t("Which language?"), options, language.current())
+        if code:
+            language.use(code)
+            language.save(code)
+            self.console.print(t("Language: ") + language.LANGUAGES[code])
 
-    def _command_login(self, argument: str) -> None:
+    async def _try_on(self, title: str, current: str, names: Dict[str, str]) -> bool:
+        """Offer looks; the highlighted one is worn at once."""
+
+        choice = await self.screen.choose_async(
+            title,
+            [Option(name, name, t(hint)) for name, hint in names.items()],
+            current,
+            on_move=LOOK.choose,
+        )
+        if choice:
+            LOOK.choose(choice)
+        return bool(choice)
+
+    def _model_hint(self, model: str) -> str:
+        provider = self.gateway.resolve_provider_for_model(model)
+        if provider == "ollama":
+            return t("on this computer, free")
+        return t(
+            "{provider}, free" if model == FREE_MODEL else "{provider}, paid", provider=provider
+        )
+
+    async def _command_login(self, argument: str) -> None:
         provider = argument.lower()
+        if not provider:
+            options = [
+                Option(name, name, t("configured") if name in self._configured() else "")
+                for name in self._login_providers()
+            ]
+            provider = await self.screen.choose_async(t("Which provider?"), options) or ""
+            if not provider:
+                return
         if provider not in self._login_providers():
-            raise RuntimeError(f"Choose a provider: {', '.join(self._login_providers())}")
-        key = getpass.getpass(f"API key for {provider} (hidden): ").strip()
+            raise RuntimeError(
+                t("Choose one of: {names}", names=", ".join(self._login_providers()))
+            )
+        key = await self.screen.with_terminal(
+            lambda: getpass.getpass(
+                t("API key for {provider} (hidden): ", provider=provider)
+            ).strip()
+        )
         if not key:
-            self.console.print("[dim]Nothing was saved.[/dim]")
+            self.console.print(f"[dim]{t('Nothing was saved.')}[/dim]")
             return
         self.cred_mgr.set_key(provider, key)
-        self.console.print(f"[green]✓ Saved the {provider} key.[/green]")
+        self.console.print(f"[green]✓ {t('Saved the {provider} key.', provider=provider)}[/green]")
 
-    def _command_config(self, _argument: str) -> None:
+    async def _command_permissions(self, _argument: str) -> None:
+        if not self.permissions.rules:
+            self.console.print(
+                Text(
+                    t(
+                        "Nothing is allowed for good. Anka asks for commands that leave the "
+                        "sandbox, and for edits unless you switch with ⇧Tab."
+                    ),
+                    LOOK.muted,
+                )
+            )
+            return
+        meanings = {
+            "write": t("may change project files"),
+            "full": t("outside the sandbox"),
+            "fetch": "web",
+        }
+        options = [
+            Option(rule, rule.partition(":")[2][:60], t(meanings.get(rule.partition(":")[0], "")))
+            for rule in self.permissions.rules
+        ]
+        rule = await self.screen.choose_async(t("Allowed without asking. Take one back?"), options)
+        if rule:
+            self.permissions.revoke(rule)
+            self.console.print(f"[green]✓[/green] {t('Anka will ask again.')}")
+
+    async def _command_config(self, _argument: str) -> None:
         validation = self.cfg.validation
         self._facts(
             {
                 "Global file": str(self.config_mgr.global_config_path),
-                "Workspace file": str(self.config_mgr.workspace_config_path),
-                "Budget per task": f"${self.cfg.budget.max_usd_per_task:.2f}",
-                "Test commands": ", ".join(validation.commands) or "detected automatically",
+                "Project file": str(self.config_mgr.workspace_config_path),
+                "Own commands": f"{config_root() / 'commands'}, .anka/commands (*.md)",
+                "Budget per request": f"${self.cfg.budget.max_usd_per_task:.2f}",
+                "Test commands": ", ".join(validation.commands) or t("detected automatically"),
                 "Test timeout": f"{validation.timeout_seconds:.0f}s",
                 "Repair attempts": str(validation.max_repairs),
-                "Providers": ", ".join(self._configured()) or "none",
+                "Providers": ", ".join(self._configured()) or t("none"),
             }
         )
 
-    def _command_tools(self, _argument: str) -> None:
-        self.console.print("[bold]While answering questions[/bold] [dim](read-only)[/dim]")
-        table = Table.grid(padding=(0, 2))
-        for name, (_args, description) in WorkspaceTools.DESCRIPTIONS.items():
-            table.add_row(f"  [cyan]{name}[/cyan]", description)
-        self.console.print(table)
-        sandbox = (
-            "run your tests without network, secrets, or access outside a copy"
-            if isolation_available()
-            else "[yellow]unavailable: tests cannot run on this system[/yellow]"
-        )
-        writes = "after your approval" if self.state.approval_mode == "Safe" else "without asking"
-        self.console.print("\n[bold]While working on tasks[/bold]")
-        table = Table.grid(padding=(0, 2))
-        table.add_row("  [cyan]sandbox[/cyan]", sandbox)
-        table.add_row("  [cyan]write files[/cyan]", f"{writes}; /undo reverts")
-        self.console.print(table)
-
-    def _command_doctor(self, _argument: str) -> None:
-        render_checks(self.console, run_checks(self.root_path, self.cred_mgr))
-
-    def _command_new(self, _argument: str) -> None:
-        self.chat_engine.conversation.session_mgr.start_new()
-        self.console.print("[dim]New conversation.[/dim]")
-
-    def _command_sessions(self, _argument: str) -> None:
-        sessions = self.chat_engine.conversation.session_mgr.list_sessions()
-        if not sessions:
-            self.console.print("[dim]No earlier conversations.[/dim]")
-            return
-        table = Table.grid(padding=(0, 2))
-        for session in sessions:
-            first = " ".join(session.turns[0].user_prompt.split())
-            table.add_row(
-                f"[cyan]{escape(session.session_id)}[/cyan]",
-                f"[dim]{session.turns[-1].timestamp[:16].replace('T', ' ')}[/dim]",
-                f"[dim]{len(session.turns)}[/dim]",
-                escape(first[:60]),
-            )
-        self.console.print(table)
-        self.console.print("[dim]/resume <session-id> continues one.[/dim]")
-
-    def _command_resume(self, argument: str) -> None:
-        self._require(argument, "/resume")
-        try:
-            session = self.chat_engine.conversation.session_mgr.resume(argument)
-        except (KeyError, ValueError) as exc:
-            raise RuntimeError(f"Unknown conversation: {argument}") from exc
-        self.console.print(f"[green]✓ Resumed[/green] [dim]{len(session.turns)} turns[/dim]")
-
-    def _command_usage(self, _argument: str) -> None:
-        self.console.print(
-            f"{self.state.tokens:,} tokens, ${self.state.cost_usd:.4f} [dim]this session[/dim]"
+    async def _command_doctor(self, _argument: str) -> None:
+        render_checks(
+            self.console, await asyncio.to_thread(run_checks, self.root_path, self.cred_mgr)
         )
 
-    def _command_clear(self, _argument: str) -> None:
-        self.console.clear()
-        self._welcome()
-
-    def _command_help(self, _argument: str) -> None:
+    async def _command_help(self, _argument: str) -> None:
+        self.console.print(t("Say what you want in your own words. Anka reads, edits, and tests."))
+        self.console.print()
         group = ""
         table = Table.grid(padding=(0, 2))
         for command in COMMAND_LIST:
             if command.group != group:
                 group = command.group
-                table.add_row(f"[bold]{group}[/bold]")
-            usage = f"[cyan]{command.name}[/cyan] [dim]{escape(command.usage)}[/dim]"
-            table.add_row(f"  {usage}", command.description)
-        table.add_row("[bold]Keys[/bold]")
+                table.add_row(f"[cyan]{t(group)}[/cyan]")
+            usage = f"[bold]{command.name}[/bold] [dim]{escape(command.usage)}[/dim]"
+            table.add_row(f"  {usage}", f"[dim]{t(command.description)}[/dim]")
+        own = self._own_command_names()
+        if own:
+            table.add_row(f"[cyan]{t('Your commands')}[/cyan]")
+            for name, description in own.items():
+                table.add_row(f"  [bold]{escape(name)}[/bold]", f"[dim]{escape(description)}[/dim]")
+        table.add_row(f"[cyan]{t('Keys')}[/cyan]")
         for keys, meaning in (
-            ("Tab", "Plan / Act"),
-            ("Shift+Tab", "Safe / Autonomous"),
-            ("Ctrl+J, Esc Enter", "New line"),
+            ("Enter while Anka works", "Add to the request; Anka reads it at the next step"),
+            ("Esc", "Stop the current work"),
+            ("Shift+Tab", "Ask before edits / edit freely / plan only"),
+            ("Ctrl+O", "Show the last shortened output or diff in full"),
+            ("Ctrl+R", "Search earlier requests"),
+            ("Ctrl+G", "Write the request in your editor"),
+            ("Ctrl+J", "New line"),
             ("@path", "Mention a file"),
             ("!command", "Run a shell command yourself"),
-            ("Ctrl+C", "Stop the current work"),
-            ("Ctrl+D", "Leave"),
+            ("Ctrl+C twice, Ctrl+D", "Leave"),
         ):
-            table.add_row(f"  [cyan]{keys}[/cyan]", meaning)
+            table.add_row(f"  [bold]{t(keys)}[/bold]", f"[dim]{t(meaning)}[/dim]")
         self.console.print(table)
 
-    def _command_exit(self, _argument: str) -> None:
+    async def _command_exit(self, _argument: str) -> None:
         raise ExitConsole
 
     # Helpers ------------------------------------------------------------
 
-    def _facts(self, facts: Dict[str, str]) -> None:
+    def _own_command_names(self) -> Dict[str, str]:
+        return {name: own.description for name, own in own_commands(self.root_path).items()}
+
+    def _facts(self, facts: Dict[str, Any]) -> None:
         table = Table.grid(padding=(0, 2))
         for name, value in facts.items():
-            table.add_row(f"  [dim]{name}[/dim]", escape(value))
+            table.add_row(f"  [dim]{t(name)}[/dim]", escape(value))
         self.console.print(table)
 
     def _configured(self) -> Iterable[str]:
@@ -524,12 +902,8 @@ class AnkaInteractiveShell:
     def _login_providers() -> Iterable[str]:
         return sorted(SUPPORTED_PROVIDERS - {"ollama"})
 
-    def _session_ids(self) -> Iterable[str]:
-        sessions = self.chat_engine.conversation.session_mgr.list_sessions()
-        return [session.session_id for session in sessions]
-
     @staticmethod
     def _require(argument: Optional[str], command: str) -> None:
         if not argument:
             usage = COMMANDS[command.split()[0]].usage if " " not in command else "<value>"
-            raise RuntimeError(f"Usage: {command} {usage}")
+            raise RuntimeError(t("Usage: {usage}", usage=f"{command} {usage}"))

@@ -90,7 +90,10 @@ class WorkspaceValidator:
             raise
 
     def validate(self, patches: Sequence[Any]) -> ValidationReport:
-        """Validate patches; pass an empty sequence to test the workspace as it is."""
+        """Validate patches; pass an empty sequence to test the workspace as it is.
+
+        A patch whose content is None removes the file.
+        """
         if not isolation_available():
             return ValidationReport(
                 ValidationStatus.NOT_RUN, "no sandbox is available on this system"
@@ -105,12 +108,23 @@ class WorkspaceValidator:
                 return ValidationReport(ValidationStatus.NOT_RUN, f"could not copy: {exc}")
             for patch in patches:
                 target = resolve_workspace_path(project, patch.file_path)
+                if patch.content is None:
+                    target.unlink(missing_ok=True)
+                    continue
+                if isinstance(patch.content, bytes):
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(patch.content)
+                    continue
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(patch.content, encoding="utf-8")
 
             commands = self._detect_commands(project)
             if not commands:
-                return ValidationReport(ValidationStatus.NOT_RUN, "no runnable tests were found")
+                reason = "no runnable tests were found"
+                if self._has_python_tests(project):
+                    needed = " and ".join(self._pytest_modules(project))
+                    reason = f"no Python with {needed} was found; create a .venv for the project"
+                return ValidationReport(ValidationStatus.NOT_RUN, reason)
             return self._run(commands, project, scratch)
 
     def _run(self, commands: List[_Command], project: Path, scratch: Path) -> ValidationReport:
@@ -144,7 +158,7 @@ class WorkspaceValidator:
 
         detected: List[_Command] = []
         if self._has_python_tests(project):
-            python = self._find_python_with_pytest()
+            python = self._find_python_with_pytest(self._pytest_modules(project))
             if python:
                 detected.append(
                     _Command(
@@ -180,7 +194,25 @@ class WorkspaceValidator:
             return False
         return bool(script) and "no test specified" not in script
 
-    def _find_python_with_pytest(self) -> Optional[str]:
+    @staticmethod
+    def _pytest_modules(project: Path) -> List[str]:
+        """Return what the tests need to run at all.
+
+        An interpreter without the project's pytest plugin fails every async
+        test, which would be blamed on the change being tested.
+        """
+        declared = ""
+        for name in ("pyproject.toml", "setup.cfg", "tox.ini", "pytest.ini"):
+            try:
+                declared += (project / name).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+        for path in project.glob("requirements*.txt"):
+            declared += path.read_text(encoding="utf-8", errors="replace")
+        uses_asyncio = "asyncio_mode" in declared or "pytest-asyncio" in declared
+        return ["pytest", "pytest_asyncio"] if uses_asyncio else ["pytest"]
+
+    def _find_python_with_pytest(self, modules: Sequence[str] = ("pytest",)) -> Optional[str]:
         candidates = [
             str(self.root_path / directory / "bin" / "python") for directory in (".venv", "venv")
         ]
@@ -190,7 +222,7 @@ class WorkspaceValidator:
                 continue
             try:
                 probe = subprocess.run(
-                    [candidate, "-I", "-c", "import pytest"],
+                    [candidate, "-I", "-c", f"import {', '.join(modules)}"],
                     capture_output=True,
                     timeout=30,
                     check=False,

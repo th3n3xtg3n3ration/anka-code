@@ -1,13 +1,5 @@
-"""
-Anka UI-Agnostic Conversation Engine SDK Package
-"""
+"""Stored conversations and the read-only project tools."""
 
-from anka.conversation.engine import ConversationEngine
 from anka.conversation.session import ConversationSession, ConversationTurn, SessionManager
 
-__all__ = [
-    "SessionManager",
-    "ConversationSession",
-    "ConversationTurn",
-    "ConversationEngine",
-]
+__all__ = ["ConversationSession", "ConversationTurn", "SessionManager"]

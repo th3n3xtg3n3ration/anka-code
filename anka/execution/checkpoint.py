@@ -48,9 +48,17 @@ class CheckpointStore:
         manifest = {"description": description, "files": entries}
         # Written last: a checkpoint without a manifest is ignored.
         atomic_write(target / "manifest.json", json.dumps(manifest).encode("utf-8"))
+        self.prune()
+        return checkpoint_id
+
+    def begin(self, description: str) -> RollingCheckpoint:
+        """Start a checkpoint that grows while an agent works."""
+        return RollingCheckpoint(self, description)
+
+    def prune(self) -> None:
+        """Forget the oldest checkpoints."""
         for stale in self._list()[:-MAX_CHECKPOINTS_PER_WORKSPACE]:
             shutil.rmtree(stale, ignore_errors=True)
-        return checkpoint_id
 
     def discard(self, checkpoint_id: str) -> None:
         shutil.rmtree(self._path(checkpoint_id), ignore_errors=True)
@@ -70,13 +78,15 @@ class CheckpointStore:
 
         for entry in manifest["files"]:
             path = resolve_workspace_path(self.root_path, entry["path"])
-            if not path.is_file() or sha256(path.read_bytes()) != entry["after"]:
+            current = sha256(path.read_bytes()) if path.is_file() else None
+            if current != entry["after"]:
                 raise RuntimeError(f"{entry['path']} changed after the task; undo it manually")
         for entry in manifest["files"]:
             path = resolve_workspace_path(self.root_path, entry["path"])
             if entry["blob"] is None:
-                path.unlink()
+                path.unlink(missing_ok=True)
             else:
+                path.parent.mkdir(parents=True, exist_ok=True)
                 atomic_write(path, (directory / entry["blob"]).read_bytes())
                 os.chmod(path, entry["mode"])
         shutil.rmtree(directory, ignore_errors=True)
@@ -93,3 +103,75 @@ class CheckpointStore:
         return sorted(
             path for path in self.directory.iterdir() if (path / "manifest.json").is_file()
         )
+
+
+class RollingCheckpoint:
+    """Everything one agent turn changed, undone as a whole.
+
+    The first content seen for a path is the one restored. The manifest is
+    rewritten after each step, so an interrupted turn can be undone as well.
+    """
+
+    def __init__(self, store: CheckpointStore, description: str) -> None:
+        self.store = store
+        self.description = description
+        self.id = f"{time.time_ns():020d}-{uuid.uuid4().hex[:6]}"
+        self.directory = store.directory / self.id
+        self.before: Dict[str, Optional[bytes]] = {}
+        self.after: Dict[str, Optional[bytes]] = {}
+        self._entries: Dict[str, Dict[str, Any]] = {}
+
+    @property
+    def changed(self) -> List[str]:
+        """Paths whose content differs from the start of the turn."""
+        return [path for path in self.before if self.before[path] != self.after[path]]
+
+    def record(
+        self, relative: str, before: Optional[bytes], after: Optional[bytes], mode: int = 0o644
+    ) -> None:
+        """Note a change; None stands for "does not exist"."""
+        if relative not in self.before:
+            self.before[relative] = before
+            entry: Dict[str, Any] = {"path": relative, "blob": None}
+            if before is not None:
+                self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+                entry.update(blob=f"{len(self._entries)}.blob", mode=mode)
+                blob = self.directory / entry["blob"]
+                blob.write_bytes(before)
+                blob.chmod(0o600)
+            self._entries[relative] = entry
+        self.after[relative] = after
+        self._entries[relative]["after"] = None if after is None else sha256(after)
+        self._save()
+
+    def write(self, relative: str, content: Optional[bytes]) -> None:
+        """Change one file (None deletes it) after recording what it held."""
+        path = resolve_workspace_path(self.store.root_path, relative)
+        exists = path.is_file()
+        before = path.read_bytes() if exists else None
+        mode = path.stat().st_mode & 0o777 if exists else 0o644
+        self.record(relative, before, content, mode)
+        if content is None:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(path, content)
+        path.chmod(mode)
+
+    def _save(self) -> None:
+        changed = self.changed
+        if not changed:
+            (self.directory / "manifest.json").unlink(missing_ok=True)
+            return
+        self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        manifest = {
+            "description": self.description,
+            "files": [self._entries[path] for path in changed],
+        }
+        atomic_write(self.directory / "manifest.json", json.dumps(manifest).encode("utf-8"))
+
+    def finish(self) -> None:
+        """Drop an empty checkpoint and make room for new ones."""
+        if not self.changed:
+            shutil.rmtree(self.directory, ignore_errors=True)
+        self.store.prune()

@@ -16,7 +16,7 @@ def _completion_texts(completer, text):
     }
 
 
-def test_composer_modes_toggle_independently():
+def test_one_key_cycles_through_every_way_of_handling_files():
     state = ComposerState(
         workspace_name="Anka-AI-OS",
         git_branch="main",
@@ -24,10 +24,12 @@ def test_composer_modes_toggle_independently():
         max_budget_usd=5.0,
     )
 
-    assert state.toggle_interaction_mode() == InteractionMode.PLAN
-    assert state.cycle_approval_mode() == "Autonomous"
-    assert state.toggle_interaction_mode() == InteractionMode.ACT
-    assert state.cycle_approval_mode() == "Safe"
+    assert state.mode == "ask"
+    assert state.cycle_mode() == "auto"
+    assert (state.interaction_mode, state.approval_mode) == (InteractionMode.ACT, "Autonomous")
+    assert state.cycle_mode() == "plan"
+    assert (state.interaction_mode, state.approval_mode) == (InteractionMode.PLAN, "Safe")
+    assert state.cycle_mode() == "ask"
 
 
 def test_completer_supports_commands_and_file_mentions():

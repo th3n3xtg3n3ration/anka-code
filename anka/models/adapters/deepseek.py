@@ -6,7 +6,8 @@ import logging
 import os
 from typing import Any, Dict, List, Optional
 
-from anka.models.adapters.http import post_json
+from anka.models.adapters.chat_format import chat_messages, chat_tools, read_tool_calls
+from anka.models.adapters.http import post_json, stream_chat_completion
 from anka.models.base import ModelAdapter, ModelCapabilities, ModelResponse
 from anka.protocols.messages import AnkaMessage
 
@@ -51,14 +52,7 @@ class DeepSeekAdapter(ModelAdapter):
         if not self.api_key:
             raise RuntimeError("DeepSeek API key is not configured")
 
-        payload_messages: List[Dict[str, str]] = []
-        if system_prompt:
-            payload_messages.append({"role": "system", "content": system_prompt})
-        for message in messages:
-            role = (
-                "assistant" if message.role.value in {"agent", "assistant"} else message.role.value
-            )
-            payload_messages.append({"role": role, "content": message.content})
+        payload_messages = chat_messages(messages, system_prompt)
         model_aliases = {
             "deepseek-v3": "deepseek-chat",
             "deepseek-r1": "deepseek-reasoner",
@@ -70,19 +64,30 @@ class DeepSeekAdapter(ModelAdapter):
             "temperature": temperature,
         }
         if tools:
-            payload["tools"] = tools
+            payload["tools"] = chat_tools(tools)
 
-        result = await post_json(
-            "https://api.deepseek.com/chat/completions",
-            {"Authorization": f"Bearer {self.api_key}"},
-            payload,
-            timeout=timeout_seconds,
-        )
+        if self.on_stream is not None:
+            result = await stream_chat_completion(
+                "https://api.deepseek.com/chat/completions",
+                {"Authorization": f"Bearer {self.api_key}"},
+                payload,
+                self.on_stream,
+                timeout=timeout_seconds,
+            )
+        else:
+            result = await post_json(
+                "https://api.deepseek.com/chat/completions",
+                {"Authorization": f"Bearer {self.api_key}"},
+                payload,
+                timeout=timeout_seconds,
+            )
         choices = result.get("choices", [])
         if not choices or not isinstance(choices[0], dict):
             raise RuntimeError("DeepSeek returned no completion choices")
-        content = choices[0].get("message", {}).get("content", "")
-        if not isinstance(content, str) or not content:
+        message = choices[0].get("message", {})
+        calls = read_tool_calls(message)
+        content = message.get("content") or ""
+        if not isinstance(content, str) or not (content or calls):
             raise RuntimeError("DeepSeek returned no text content")
         usage = result.get("usage", {})
         input_tokens = int(usage.get("prompt_tokens", 0))
@@ -93,6 +98,7 @@ class DeepSeekAdapter(ModelAdapter):
             tokens_output=output_tokens,
             cost_usd=self.calculate_cost(input_tokens, output_tokens),
             model_name=self.model_name,
+            tool_calls=calls,
             finish_reason=str(choices[0].get("finish_reason") or "stop"),
             raw_response=result,
         )

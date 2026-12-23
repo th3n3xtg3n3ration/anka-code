@@ -1,0 +1,87 @@
+<p align="center">
+  <img src="docs/assets/cover.png" alt="Anka: yaptığı işi test eden kodlama yardımcısı" width="820">
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> · <b>Türkçe</b>
+</p>
+
+Anka, terminalde çalışan bir kodlama yardımcısıdır. Ne istediğini kendi
+cümlelerinle yazarsın; projeyi okur, değişikliği yapar, testleri çalıştırır ve
+bozduğunu düzeltir. Her adımı görürsün, tek komutla da hepsini geri alırsın.
+
+![Anka bir hatayı buluyor, düzenlemeden önce soruyor, düzeltiyor ve testi çalıştırıyor](docs/assets/demo.gif)
+
+<p align="center"><sub>Ücretsiz bir modelle gerçek bir oturum, gerçek hızında.</sub></p>
+
+## Kurulum
+
+Anka, Python 3.9 veya üstüyle macOS ve Linux'ta çalışır.
+
+```bash
+pipx install git+https://github.com/th3n3xtg3n3ration/Anka-AI-OS.git
+```
+
+Bir model seç. OpenRouter'da ücretsiz modeller var; çalışan
+[Ollama](https://ollama.com) modelleri ise kendiliğinden bulunur:
+
+```bash
+anka login --provider openrouter
+```
+
+Sonra bir projeye girip başlat:
+
+```bash
+cd projem
+anka
+```
+
+## Neler yapar
+
+- **Yaptığını test eder.** Değişiklikten sonra testlerini projenin bir kopyasında
+  çalıştırır, kendi bozduğunu onarır.
+- **Önce sorar.** Dosya değişmeden önce farkı görürsün. `Shift+Tab` serbest
+  düzenlemeye ya da yalnızca planlamaya geçirir.
+- **Korumalı alanda kalır.** Komutlar internetsiz, şifrelerine ve proje dışına
+  erişmeden çalışır; istersen tek tek izin verirsin.
+- **Geri döner.** `/undo`, son isteğin değiştirdiği her şeyi geri alır.
+- **Çalışırken dinler.** İstediğin an yaz; Anka sonraki adımında okur.
+- **Sen yokken çalışır.** İşleri sıraya koyup `anka work` çalıştır: yalnızca
+  testleri geçen değişiklikler uygulanır.
+- **Seçtiğin modeli kullanır.** Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter
+  ya da Ollama ile kendi bilgisayarındaki bir model.
+- **Türkçe ve İngilizce konuşur.** `/language` ile değiştirirsin.
+
+![Anka farkı gösterip düzenlemeden önce soruyor](docs/assets/question.png)
+
+## Günlük kullanım
+
+| Yaz | Ne yapar |
+| --- | --- |
+| `bozuk testi düzelt` | Ne istersen kendi cümlenle iste |
+| `@src/app.py` | Bir dosyayı gösterir |
+| `!git status` | Komutu kendin çalıştırırsın |
+| `/plan` | Dosyalara dokunmadan önce planlar |
+| `/review` · `/commit` | Değişiklikleri inceler, sonra commit eder |
+| `/undo` | Son isteği geri alır |
+| `/model` · `/theme` | Modeli, renkleri ve maskotu seçer |
+| `/help` | Geri kalan her şeyi gösterir |
+
+Köşedeki küçük anka kuşu o an ne yapıldığını gösterir.
+
+![Maskotun hâlleri: boşta, düşünüyor, okuyor, arıyor, yazıyor, çalıştırıyor, planlıyor, bekliyor, mutlu, üzgün](docs/assets/moods.png)
+
+## Belgeler
+
+Ayrıntılı belgeler İngilizcedir.
+
+- [Kullanım kılavuzu](docs/usage.md): komutlar, tuşlar, gözetimsiz çalışma, ayarlar, API
+- [Mimari](docs/architecture.md) ve [bilinen sınırlar](docs/limits.md)
+- [Güvenlik](SECURITY.md) · [Katkı](CONTRIBUTING.md) · [Değişiklikler](CHANGELOG.md)
+
+Anka daha genç: 0.1 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
+değişiklikleri yayına almadan önce oku.
+
+## Lisans
+
+[MIT](LICENSE)

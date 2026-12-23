@@ -44,14 +44,10 @@ def is_test_file(file_path: str) -> bool:
 
 
 class V2ProjectPipeline:
-    """Orchestrates 6-Step Multi-Stage Project Generation Pipeline.
+    """Turn a request into reviewed patches.
 
-    Step 1: Intent Analyzer
-    Step 2: Architecture Planner
-    Step 3: File Tree Generator
-    Step 4: File Generation Queue (One file per LLM call)
-    Step 5: Code Reviewer
-    Step 6: Patch Builder
+    One request plans the files, one request writes each file, and every file
+    is checked before it becomes a patch.
     """
 
     def __init__(
@@ -87,15 +83,12 @@ class V2ProjectPipeline:
         context_text = self._format_repository_context(repository_context)
         self._repository_files = repository_context.file_snippets if repository_context else {}
 
-        progress("Analyzing request")
+        progress("Planning")
         spec = await self.intent_analyzer.analyze(user_prompt, context_text)
         self._spec = spec
-
-        progress("Planning changes")
-        file_tree_info = await self.tree_generator.generate_file_tree(
-            user_prompt,
-            spec,
-            context_text,
+        # Models that ignore part of the schema get a second, narrower question.
+        file_tree_info = spec.target_files or await self.tree_generator.generate_file_tree(
+            user_prompt, spec, context_text
         )
 
         patches: Dict[str, GeneratedPatch] = {}
@@ -107,7 +100,8 @@ class V2ProjectPipeline:
             if rel_path == spec.project_name or rel_path in patches or target_path.is_dir():
                 continue
 
-            progress(f"Generating {rel_path} ({index}/{len(file_tree_info)})")
+            count = f" ({index}/{len(file_tree_info)})" if len(file_tree_info) > 1 else ""
+            progress(f"Writing {rel_path}{count}")
             original = target_path.read_bytes() if target_path.is_file() else None
             original_text = self._decode(rel_path, original)
             content = await self._generate_valid_file(

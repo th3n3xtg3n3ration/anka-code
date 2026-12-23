@@ -67,7 +67,7 @@ def project(tmp_path, monkeypatch):
     (root / "calc.py").write_text("def add(a, b):\n    return 0\n", encoding="utf-8")
     (root / "test_calc.py").write_text(TEST, encoding="utf-8")
     monkeypatch.setattr(
-        WorkspaceValidator, "_find_python_with_pytest", lambda _self: sys.executable
+        WorkspaceValidator, "_find_python_with_pytest", lambda _self, _modules: sys.executable
     )
     return root
 
@@ -238,6 +238,18 @@ async def test_invented_directory_is_mapped_to_the_existing_file(tmp_path):
     assert await executor.execute_autonomous_task("Implement add", "Autonomous")
     assert executor.last_outcome.files == ["calc.py"]
     assert not (tmp_path / "calc").exists()
+
+
+async def test_unrelated_failure_is_not_blamed_on_a_new_file(tmp_path):
+    class BrokenProject:
+        async def validate_async(self, _patches):
+            return ValidationReport(ValidationStatus.FAILED, "exit 1", ["pytest"], "test_old: no")
+
+    gateway = ScriptedGateway(SPEC, '[{"path": "hello.py"}]', FIXED)
+    executor = make_executor(tmp_path, gateway, validator=BrokenProject(), require_tests=True)
+    assert not await executor.execute_autonomous_task("Write a script", "Autonomous")
+    assert "already fail without this change" in executor.last_outcome.error
+    assert len(gateway.prompts) == 3  # No repair was attempted.
 
 
 async def test_repeated_wrong_answer_stops_the_repair_loop(tmp_path):
