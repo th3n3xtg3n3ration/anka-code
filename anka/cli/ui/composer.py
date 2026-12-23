@@ -431,12 +431,14 @@ class TerminalComposer:
             location = "~" + location[len(home) :]
         branch = "" if state.git_branch in {"", "no git"} else f"  {state.git_branch}"
         model, width = state.model_name, self.console.width
-        room = width - len(model) - 8
+        room = width - len(model) - len("anka code") - 4
         if len(location) + len(branch) > room:
             branch = ""
         if len(location) > room:
             location = f"…{location[-max(8, room - 1) :]}"
-        head = Text.assemble(("anka", f"bold {LOOK.accent}"), f"  {location}", (branch, LOOK.muted))
+        head = Text.assemble(
+            ("anka code", f"bold {LOOK.accent}"), f"  {location}", (branch, LOOK.muted)
+        )
         head.append(f"{model:>{max(len(model) + 2, width - head.cell_len)}}", LOOK.muted)
         self.console.print()
         self.console.print(head, no_wrap=True, overflow="ellipsis")

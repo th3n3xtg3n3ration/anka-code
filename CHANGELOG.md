@@ -5,7 +5,7 @@ version may change commands and settings; the changes are listed here.
 
 ## 0.1.0 (unreleased)
 
-The first release.
+The first release of Anka Code.
 
 - A console agent that searches, reads, edits, runs commands, and corrects
   itself, and that you can steer while it works.

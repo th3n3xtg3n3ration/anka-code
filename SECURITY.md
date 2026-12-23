@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Anka is an alpha. Security fixes go into the latest version only.
+Anka Code is an alpha. Security fixes go into the latest version only.
 
 ## Reporting a vulnerability
 

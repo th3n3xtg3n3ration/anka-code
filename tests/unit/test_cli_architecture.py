@@ -28,7 +28,7 @@ def test_workspace_detector():
 @pytest.mark.parametrize(
     "command, expected",
     [
-        (["--version"], f"anka {__version__}"),
+        (["--version"], f"Anka Code {__version__}"),
         (["config"], "none (run `anka login`)"),
         (["status"], "0 queued, 0 running"),
         (["queue", "list"], "No tasks have been queued"),

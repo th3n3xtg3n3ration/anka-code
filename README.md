@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="docs/assets/cover.png" alt="Anka: a coding agent that tests its work" width="820">
+  <img src="docs/assets/cover.png" alt="Anka Code: a coding agent that tests its work" width="820">
 </p>
 
 <p align="center">
   <b>English</b> · <a href="README.tr.md">Türkçe</a>
 </p>
 
-Anka is a coding agent for your terminal. Tell it what you want in your own
+Anka Code is a coding agent for your terminal. Tell it what you want in your own
 words: it reads the project, makes the change, runs the tests, and fixes what it
 broke. You see every step, and one command takes it all back.
 
@@ -77,7 +77,7 @@ The small phoenix in the corner shows what Anka is doing.
 - [Architecture](docs/architecture.md) and [known limits](docs/limits.md)
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-Anka is young: version 0.1 is an alpha. Use it in projects under version
+Anka Code is young: version 0.1 is an alpha. Use it in projects under version
 control, and read its changes before you ship them.
 
 ## License

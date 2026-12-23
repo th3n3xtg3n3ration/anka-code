@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="docs/assets/cover.png" alt="Anka: yaptığı işi test eden kodlama yardımcısı" width="820">
+  <img src="docs/assets/cover.png" alt="Anka Code: yaptığı işi test eden kodlama yardımcısı" width="820">
 </p>
 
 <p align="center">
   <a href="README.md">English</a> · <b>Türkçe</b>
 </p>
 
-Anka, terminalde çalışan bir kodlama yardımcısıdır. Ne istediğini kendi
+Anka Code, terminalde çalışan bir kodlama yardımcısıdır. Ne istediğini kendi
 cümlelerinle yazarsın; projeyi okur, değişikliği yapar, testleri çalıştırır ve
 bozduğunu düzeltir. Her adımı görürsün, tek komutla da hepsini geri alırsın.
 
@@ -79,7 +79,7 @@ Ayrıntılı belgeler İngilizcedir.
 - [Mimari](docs/architecture.md) ve [bilinen sınırlar](docs/limits.md)
 - [Güvenlik](SECURITY.md) · [Katkı](CONTRIBUTING.md) · [Değişiklikler](CHANGELOG.md)
 
-Anka daha genç: 0.1 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
+Anka Code daha genç: 0.1 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
 değişiklikleri yayına almadan önce oku.
 
 ## Lisans

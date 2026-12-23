@@ -49,8 +49,7 @@ class OpenRouterAdapter(ModelAdapter):
 
         headers = {
             "Authorization": f"Bearer {self.api_key}",
-            "HTTP-Referer": "https://github.com/anka-aios",
-            "X-Title": "Anka",
+            "X-Title": "Anka Code",
             "Content-Type": "application/json",
             "User-Agent": "Anka",
         }

@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.input import DummyInput, create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from rich.console import Console
 
@@ -502,3 +502,20 @@ async def test_looks_are_tried_on_before_choosing(live_shell):
         assert (LOOK.theme, LOOK.mascot) == expected
     pipe.send_text("\x04")
     await asyncio.wait_for(running, 5)
+
+
+@pytest.mark.parametrize("width", [60, 92, 140])
+def test_the_header_shows_the_whole_model_name(tmp_path, width):
+    folder = tmp_path / ("a-long-folder-name-" * 4)
+    folder.mkdir()
+    stream = StringIO()
+    composer = TerminalComposer(
+        ComposerState("x", "main", "openrouter/free", 5.0),
+        folder,
+        Console(file=stream, width=width, color_system=None),
+        prompt_input=DummyInput(),
+        prompt_output=DummyOutput(),
+    )
+    composer.render_welcome()
+    header = next(line for line in stream.getvalue().splitlines() if "anka code" in line)
+    assert header.rstrip().endswith("openrouter/free") and len(header.rstrip()) <= width

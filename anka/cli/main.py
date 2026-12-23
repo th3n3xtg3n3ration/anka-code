@@ -79,7 +79,7 @@ if HAS_TYPER:
     ) -> None:
         """A coding agent for the terminal that tests its work."""
         if version:
-            typer.echo(f"anka {__version__}")
+            typer.echo(f"Anka Code {__version__}")
             raise typer.Exit()
         if ctx.invoked_subcommand is None:
             run_interactive_shell()

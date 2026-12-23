@@ -1,4 +1,6 @@
-# Usage guide
+# Anka Code usage guide
+
+The command is `anka`, and Anka is what this guide calls the agent.
 
 - [The console](#the-console)
 - [What Anka may do](#what-anka-may-do)
@@ -176,7 +178,7 @@ Conversations, the queue, restore points, and history are kept in `~/.anka`.
 Install the API dependencies:
 
 ```bash
-pip install "anka-aios[api] @ git+https://github.com/th3n3xtg3n3ration/Anka-AI-OS.git"
+pip install "anka-code[api] @ git+https://github.com/th3n3xtg3n3ration/Anka-AI-OS.git"
 export ANKA_API_TOKEN="$(openssl rand -hex 32)"
 uvicorn anka.api.server:app --host 127.0.0.1 --port 8000
 ```

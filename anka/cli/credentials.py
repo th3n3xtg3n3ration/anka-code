@@ -24,6 +24,7 @@ except ImportError:
 
 logger = logging.getLogger("anka.cli.credentials")
 
+# The former name stays: saved keys are stored under it.
 KEYRING_SERVICE_NAME = "anka_aios_credentials"
 SUPPORTED_PROVIDERS = {"openai", "anthropic", "openrouter", "gemini", "ollama", "deepseek"}
 

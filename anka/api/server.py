@@ -192,7 +192,7 @@ if HAS_FASTAPI:
             )
 
     app = FastAPI(
-        title="Anka REST API",
+        title="Anka Code REST API",
         description="Autonomous Software Engineering Operating System REST Endpoint",
         version=__version__,
     )
@@ -201,7 +201,7 @@ if HAS_FASTAPI:
 
     @app.get("/")
     async def root() -> Dict[str, str]:
-        return {"service": "Anka", "version": __version__, "status": "running"}
+        return {"service": "Anka Code", "version": __version__, "status": "running"}
 
     @app.get("/v1/status", dependencies=authenticated)
     async def status() -> Dict[str, Any]:
@@ -245,7 +245,9 @@ else:
     # Fallback minimal ASGI application if FastAPI is not installed
     async def app(scope: Dict[str, Any], _receive: Any, send: Any) -> None:
         if scope["type"] == "http":
-            response_body = b'{"service": "Anka", "message": "FastAPI required for full routing"}'
+            response_body = (
+                b'{"service": "Anka Code", "message": "FastAPI required for full routing"}'
+            )
             await send(
                 {
                     "type": "http.response.start",

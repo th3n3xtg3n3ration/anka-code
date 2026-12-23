@@ -1,6 +1,6 @@
 # Architecture
 
-How Anka is built, for people who want to change it. Code that no command or API
+How Anka Code is built, for people who want to change it. Code that no command or API
 call reaches does not belong in the repository.
 
 ## Component map
