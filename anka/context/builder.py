@@ -7,7 +7,10 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set
+
+MAX_INDEXED_FILES = 2_000
+MAX_TREE_FILES = 100
 
 
 @dataclass
@@ -34,6 +37,7 @@ class WorkspaceContextBuilder:
         branch = self._get_git_branch()
         diff = self._get_git_diff()
         files = self._index_files()
+        files = self._prioritize_relevant(files, user_prompt)
         files = self._prioritize_mentions(files, user_prompt)
         langs = self._detect_languages(files)
         readme = self._read_readme()
@@ -43,7 +47,7 @@ class WorkspaceContextBuilder:
             root_path=self.root_path,
             git_branch=branch,
             git_diff=diff,
-            file_tree=files[:30],  # Top 30 files
+            file_tree=files[:MAX_TREE_FILES],
             languages=langs,
             readme_snippet=readme,
             file_snippets=snippets,
@@ -91,7 +95,7 @@ class WorkspaceContextBuilder:
         """Return deterministic repository paths, preferring Git's own index."""
         git_files = self._git_files()
         if git_files is not None:
-            return git_files[:100]
+            return git_files[:MAX_INDEXED_FILES]
 
         ignored = {
             ".git",
@@ -124,7 +128,7 @@ class WorkspaceContextBuilder:
                         continue
                     path = rel_root / filename if rel_root.parts else Path(filename)
                     file_list.append(path.as_posix())
-                    if len(file_list) >= 100:
+                    if len(file_list) >= MAX_INDEXED_FILES:
                         return file_list
         except OSError:
             return file_list
@@ -154,7 +158,7 @@ class WorkspaceContextBuilder:
             except UnicodeDecodeError:
                 continue
             parts = Path(path).parts
-            if len(parts) <= 4 and not any(part.startswith(".") for part in parts):
+            if not any(part.startswith(".") for part in parts):
                 paths.append(Path(path).as_posix())
         return sorted(paths)
 
@@ -231,6 +235,32 @@ class WorkspaceContextBuilder:
             if total_chars >= max_total_chars:
                 break
         return snippets
+
+    def _prioritize_relevant(self, files: List[str], user_prompt: Optional[str]) -> List[str]:
+        """Rank files named by the request first, then files with uncommitted changes."""
+        words = {
+            word for word in re.findall(r"[^\W_]+", (user_prompt or "").lower()) if len(word) > 2
+        }
+        changed = self._changed_files()
+
+        def rank(path: str) -> int:
+            tokens = set(re.findall(r"[^\W_]+", path.lower()))
+            return -(2 * len(words & tokens) + (path in changed))
+
+        return sorted(files, key=rank)
+
+    def _changed_files(self) -> Set[str]:
+        try:
+            result = subprocess.run(
+                ["git", "diff", "--name-only", "--relative", "-z"],
+                capture_output=True,
+                cwd=self.root_path,
+                timeout=2,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return set()
+        return set(result.stdout.decode("utf-8", errors="replace").split("\0")) - {""}
 
     @staticmethod
     def _prioritize_mentions(files: List[str], user_prompt: Optional[str]) -> List[str]:

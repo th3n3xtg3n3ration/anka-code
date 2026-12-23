@@ -1,0 +1,122 @@
+"""Unattended execution of queued tasks for one workspace."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import uuid
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from anka.execution.autonomous import AutonomousExecutor
+from anka.kernel.store import CANCELLED, FAILED, SUCCEEDED, TaskRecord, TaskStore
+
+HEARTBEAT_SECONDS = 2.0
+
+
+class TaskWorker:
+    """Claim, run, and record tasks one at a time."""
+
+    def __init__(
+        self,
+        store: TaskStore,
+        workspace: Path,
+        executor_factory: Optional[Callable[[], Any]] = None,
+        max_total_usd: Optional[float] = None,
+        on_finished: Optional[Callable[[TaskRecord], None]] = None,
+    ) -> None:
+        self.store = store
+        self.workspace = workspace.resolve()
+        self.executor_factory = executor_factory or (
+            lambda: AutonomousExecutor(root_path=self.workspace, require_tests=True)
+        )
+        self.max_total_usd = max_total_usd
+        self.on_finished = on_finished
+        self.owner = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        self.spent_usd = 0.0
+        self.completed = 0
+        self.failed = 0
+
+    @property
+    def budget_left(self) -> Optional[float]:
+        if self.max_total_usd is None:
+            return None
+        return self.max_total_usd - self.spent_usd
+
+    async def run(self, watch: bool = False, poll_seconds: float = 2.0) -> None:
+        """Drain the queue; with ``watch``, keep waiting for new tasks."""
+        while self.budget_left is None or self.budget_left > 0:
+            task = self.store.claim_next(self.workspace, self.owner)
+            if task is not None:
+                await self.run_task(task)
+            elif watch:
+                await asyncio.sleep(poll_seconds)
+            else:
+                return
+
+    async def run_task(self, task: TaskRecord) -> TaskRecord:
+        """Execute one claimed task and persist its outcome."""
+        budget = task.budget_usd
+        if self.budget_left is not None:
+            budget = min(budget, self.budget_left)
+        executor = self.executor_factory()
+        execution = asyncio.ensure_future(
+            executor.execute_autonomous_task(
+                task.description,
+                approval_mode=task.approval_mode,
+                max_budget_usd=budget,
+            )
+        )
+        stopped = False
+        try:
+            while not execution.done():
+                await asyncio.wait({execution}, timeout=HEARTBEAT_SECONDS)
+                if not execution.done() and not self.store.heartbeat(task.id, self.owner):
+                    stopped = True
+                    execution.cancel()
+                    await asyncio.gather(execution, return_exceptions=True)
+        except asyncio.CancelledError:
+            # The worker itself is shutting down; leave the task for the next one.
+            execution.cancel()
+            await asyncio.gather(execution, return_exceptions=True)
+            if self._applied(executor):
+                self._record(task, executor, SUCCEEDED, None)
+            else:
+                self.store.release(task.id, self.owner)
+            raise
+
+        error: Optional[str] = None
+        if self._applied(executor):
+            status = SUCCEEDED
+        elif stopped or execution.cancelled():
+            status, error = CANCELLED, "Cancelled while running"
+        elif execution.exception() is not None:
+            status, error = FAILED, str(execution.exception())
+        elif execution.result():
+            status = SUCCEEDED
+        else:
+            status = FAILED
+            error = getattr(self._outcome(executor), "error", None) or "Task failed"
+        return self._record(task, executor, status, error)
+
+    def _record(
+        self, task: TaskRecord, executor: Any, status: str, error: Optional[str]
+    ) -> TaskRecord:
+        outcome = self._outcome(executor)
+        result = outcome.to_dict() if outcome is not None else {}
+        self.spent_usd += float(result.get("cost_usd", 0.0))
+        self.completed += status == SUCCEEDED
+        self.failed += status == FAILED
+        self.store.finish(task.id, self.owner, status, error, result)
+        record = self.store.get(task.id)
+        if self.on_finished is not None:
+            self.on_finished(record)
+        return record
+
+    @staticmethod
+    def _outcome(executor: Any) -> Any:
+        return getattr(executor, "last_outcome", None)
+
+    def _applied(self, executor: Any) -> bool:
+        """Files already written must be reported as such, even after a cancellation."""
+        return getattr(self._outcome(executor), "status", None) == "applied"

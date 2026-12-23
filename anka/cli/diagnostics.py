@@ -1,0 +1,71 @@
+"""Installation checks shared by `anka doctor` and the console."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import List, Tuple
+
+from rich.console import Console
+from rich.markup import escape
+
+from anka.cli.credentials import CredentialManager
+from anka.execution.isolation import isolation_available
+from anka.models.adapters.local_ollama import list_local_models
+
+Check = Tuple[bool, str, str]
+
+
+def run_checks(workspace: Path, credentials: CredentialManager) -> List[Check]:
+    """Return (healthy, title, detail) for everything Anka depends on."""
+    checks: List[Check] = [
+        (True, "Python", ".".join(str(part) for part in sys.version_info[:3])),
+        (True, "Workspace", str(workspace)),
+    ]
+    git = shutil.which("git")
+    if git is None:
+        checks.append((False, "Git", "Not installed"))
+    else:
+        inside = subprocess.run(
+            [git, "rev-parse", "--is-inside-work-tree"],
+            cwd=workspace,
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+        detected = inside.returncode == 0
+        checks.append(
+            (
+                detected,
+                "Git repository",
+                "Detected" if detected else "Not detected (run `git init`)",
+            )
+        )
+    sandbox = isolation_available()
+    checks.append(
+        (
+            sandbox,
+            "Test sandbox",
+            "Available" if sandbox else "Unavailable: changes cannot be tested before applying",
+        )
+    )
+    providers = credentials.list_configured_providers()
+    local = list_local_models(credentials.load_credentials().ollama_host)
+    checks.append(
+        (
+            bool(providers or local),
+            "Model providers",
+            ", ".join(providers + ([f"local ({len(local)} models)"] if local else []))
+            or "Not configured (run `anka login --provider openrouter`)",
+        )
+    )
+    return checks
+
+
+def render_checks(console: Console, checks: List[Check]) -> None:
+    """Print one line per check."""
+    for healthy, title, detail in checks:
+        mark = "[green]✓[/green]" if healthy else "[yellow]![/yellow]"
+        console.print(f"{mark} [bold]{title}:[/bold] {escape(detail)}")

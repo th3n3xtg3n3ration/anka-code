@@ -1,0 +1,278 @@
+"""Durable task queue shared by the CLI, the worker, and the API."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import time
+import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, Iterator, List, Optional
+
+from anka.workspace import config_root
+
+# A running task whose worker has been silent this long is presumed crashed.
+HEARTBEAT_TIMEOUT_SECONDS = 60.0
+MAX_ATTEMPTS = 2
+
+QUEUED = "queued"
+RUNNING = "running"
+SUCCEEDED = "succeeded"
+FAILED = "failed"
+CANCELLED = "cancelled"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS tasks (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    workspace TEXT NOT NULL,
+    description TEXT NOT NULL,
+    budget_usd REAL NOT NULL,
+    approval_mode TEXT NOT NULL,
+    status TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    cancel_requested INTEGER NOT NULL DEFAULT 0,
+    idempotency_key TEXT,
+    owner TEXT,
+    heartbeat_at REAL,
+    created_at REAL NOT NULL,
+    started_at REAL,
+    finished_at REAL,
+    error TEXT,
+    result TEXT,
+    UNIQUE (workspace, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS tasks_by_status ON tasks (workspace, status, sequence);
+"""
+
+
+@dataclass
+class TaskRecord:
+    """One persisted task."""
+
+    id: str
+    workspace: str
+    description: str
+    budget_usd: float
+    approval_mode: str
+    status: str
+    attempts: int
+    cancel_requested: bool
+    created_at: float
+    started_at: Optional[float]
+    finished_at: Optional[float]
+    error: Optional[str]
+    result: Dict[str, Any]
+
+
+class TaskStore:
+    """SQLite-backed queue; every method is one transaction."""
+
+    def __init__(self, path: Optional[Path] = None) -> None:
+        self.path = path or config_root() / "tasks.db"
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        # Created here so that task text is never world-readable, even briefly.
+        os.close(os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600))
+        connection = self._connect()
+        try:
+            connection.executescript(SCHEMA)
+        finally:
+            connection.close()
+
+    def submit(
+        self,
+        workspace: Path,
+        description: str,
+        budget_usd: float = 5.0,
+        approval_mode: str = "Autonomous",
+        idempotency_key: Optional[str] = None,
+    ) -> TaskRecord:
+        """Queue a task; repeating an idempotency key returns the original task."""
+        if not description.strip():
+            raise ValueError("Task description must not be empty")
+        if budget_usd <= 0:
+            raise ValueError("Budget must be greater than zero")
+        root = str(workspace.resolve())
+        with self._transaction() as db:
+            if idempotency_key:
+                row = db.execute(
+                    "SELECT * FROM tasks WHERE workspace = ? AND idempotency_key = ?",
+                    (root, idempotency_key),
+                ).fetchone()
+                if row:
+                    return self._record(row)
+            task_id = f"task-{uuid.uuid4().hex[:10]}"
+            db.execute(
+                "INSERT INTO tasks (id, workspace, description, budget_usd, approval_mode,"
+                " status, idempotency_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    task_id,
+                    root,
+                    description.strip(),
+                    budget_usd,
+                    approval_mode,
+                    QUEUED,
+                    idempotency_key,
+                    time.time(),
+                ),
+            )
+            return self._fetch(db, task_id)
+
+    def claim_next(self, workspace: Path, owner: str) -> Optional[TaskRecord]:
+        """Take the oldest queued task unless this workspace already has one running."""
+        root = str(workspace.resolve())
+        now = time.time()
+        with self._transaction() as db:
+            self._recover_abandoned(db, root, now)
+            row = db.execute(
+                "SELECT id FROM tasks WHERE workspace = ? AND status = ? AND NOT EXISTS"
+                " (SELECT 1 FROM tasks WHERE workspace = ? AND status = ?)"
+                " ORDER BY sequence LIMIT 1",
+                (root, QUEUED, root, RUNNING),
+            ).fetchone()
+            if row is None:
+                return None
+            db.execute(
+                "UPDATE tasks SET status = ?, owner = ?, heartbeat_at = ?, started_at = ?,"
+                " attempts = attempts + 1 WHERE id = ?",
+                (RUNNING, owner, now, now, row["id"]),
+            )
+            return self._fetch(db, row["id"])
+
+    def heartbeat(self, task_id: str, owner: str) -> bool:
+        """Report progress; return False once the task should stop."""
+        with self._transaction() as db:
+            db.execute(
+                "UPDATE tasks SET heartbeat_at = ? WHERE id = ? AND owner = ? AND status = ?",
+                (time.time(), task_id, owner, RUNNING),
+            )
+            row = db.execute(
+                "SELECT 1 FROM tasks WHERE id = ? AND owner = ? AND status = ?"
+                " AND cancel_requested = 0",
+                (task_id, owner, RUNNING),
+            ).fetchone()
+            return row is not None
+
+    def finish(
+        self,
+        task_id: str,
+        owner: str,
+        status: str,
+        error: Optional[str] = None,
+        result: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Record a final state, unless another worker has since taken the task over."""
+        with self._transaction() as db:
+            db.execute(
+                "UPDATE tasks SET status = ?, error = ?, result = ?, finished_at = ?"
+                " WHERE id = ? AND owner = ? AND status = ?",
+                (status, error, json.dumps(result or {}), time.time(), task_id, owner, RUNNING),
+            )
+
+    def release(self, task_id: str, owner: str) -> None:
+        """Return an interrupted task to the queue without counting the attempt."""
+        with self._transaction() as db:
+            db.execute(
+                "UPDATE tasks SET status = ?, owner = NULL, attempts = attempts - 1"
+                " WHERE id = ? AND owner = ? AND status = ?",
+                (QUEUED, task_id, owner, RUNNING),
+            )
+
+    def cancel(self, task_id: str) -> TaskRecord:
+        """Cancel a queued task now, or ask the worker to stop a running one."""
+        with self._transaction() as db:
+            self._fetch(db, task_id)
+            db.execute(
+                "UPDATE tasks SET status = ?, finished_at = ? WHERE id = ? AND status = ?",
+                (CANCELLED, time.time(), task_id, QUEUED),
+            )
+            db.execute(
+                "UPDATE tasks SET cancel_requested = 1 WHERE id = ? AND status = ?",
+                (task_id, RUNNING),
+            )
+            return self._fetch(db, task_id)
+
+    def get(self, task_id: str) -> TaskRecord:
+        """Return one task or raise KeyError."""
+        with self._transaction() as db:
+            return self._fetch(db, task_id)
+
+    def list(self, workspace: Path, limit: int = 50) -> List[TaskRecord]:
+        """Return the newest tasks of one workspace, oldest first."""
+        with self._transaction() as db:
+            rows = db.execute(
+                "SELECT * FROM tasks WHERE workspace = ? ORDER BY sequence DESC LIMIT ?",
+                (str(workspace.resolve()), limit),
+            ).fetchall()
+        return [self._record(row) for row in reversed(rows)]
+
+    def counts(self, workspace: Path) -> Dict[str, int]:
+        """Return the number of tasks in each state."""
+        with self._transaction() as db:
+            rows = db.execute(
+                "SELECT status, COUNT(*) AS total FROM tasks WHERE workspace = ? GROUP BY status",
+                (str(workspace.resolve()),),
+            ).fetchall()
+        return {row["status"]: row["total"] for row in rows}
+
+    @staticmethod
+    def _recover_abandoned(db: sqlite3.Connection, root: str, now: float) -> None:
+        abandoned = (root, RUNNING, now - HEARTBEAT_TIMEOUT_SECONDS)
+        where = " WHERE workspace = ? AND status = ? AND heartbeat_at < ?"
+        db.execute(
+            "UPDATE tasks SET status = ?, finished_at = ?" + where + " AND cancel_requested = 1",
+            (CANCELLED, now, *abandoned),
+        )
+        db.execute(
+            "UPDATE tasks SET status = ?, finished_at = ?, error = ?"
+            + where
+            + " AND attempts >= ?",
+            (FAILED, now, "The worker stopped unexpectedly", *abandoned, MAX_ATTEMPTS),
+        )
+        db.execute("UPDATE tasks SET status = ?, owner = NULL" + where, (QUEUED, *abandoned))
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    @contextmanager
+    def _transaction(self) -> Iterator[sqlite3.Connection]:
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                yield connection
+            except BaseException:
+                connection.execute("ROLLBACK")
+                raise
+            connection.execute("COMMIT")
+        finally:
+            connection.close()
+
+    def _fetch(self, db: sqlite3.Connection, task_id: str) -> TaskRecord:
+        row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if row is None:
+            raise KeyError(task_id)
+        return self._record(row)
+
+    @staticmethod
+    def _record(row: sqlite3.Row) -> TaskRecord:
+        return TaskRecord(
+            id=row["id"],
+            workspace=row["workspace"],
+            description=row["description"],
+            budget_usd=row["budget_usd"],
+            approval_mode=row["approval_mode"],
+            status=row["status"],
+            attempts=row["attempts"],
+            cancel_requested=bool(row["cancel_requested"]),
+            created_at=row["created_at"],
+            started_at=row["started_at"],
+            finished_at=row["finished_at"],
+            error=row["error"],
+            result=json.loads(row["result"] or "{}"),
+        )

@@ -19,8 +19,8 @@ class CodeReviewer:
 
     def review_file_with_feedback(self, file_path: str, content: str) -> Tuple[bool, str]:
         """Verify generated content and return actionable validation feedback."""
-        if not content or len(content.strip()) < 10:
-            return False, "File content is empty or too short"
+        if not content.strip() and not file_path.endswith("__init__.py"):
+            return False, "File content is empty"
 
         if file_path.endswith(".py"):
             try:

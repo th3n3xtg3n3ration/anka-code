@@ -4,10 +4,14 @@ V2 Project Generation Architecture - File Generation Queue (One File Per LLM Req
 
 from __future__ import annotations
 
+import re
 from typing import Dict, Optional
 
 from anka.gateway import AIGateway, GatewayRequest
 from anka.generation.spec import ProjectSpecification
+
+# Files are regenerated whole, so anything longer cannot be shown in full.
+MAX_REWRITE_CHARS = 60_000
 
 
 class SingleFileCodeGenerator:
@@ -15,7 +19,6 @@ class SingleFileCodeGenerator:
 
     def __init__(self, gateway: AIGateway) -> None:
         self.gateway = gateway
-        self.last_cost_usd = 0.0
 
     async def generate_single_file(
         self,
@@ -26,6 +29,8 @@ class SingleFileCodeGenerator:
         repository_files: Optional[Dict[str, str]] = None,
         previous_content: Optional[str] = None,
         validation_error: Optional[str] = None,
+        current_content: Optional[str] = None,
+        temperature: float = 0.2,
     ) -> str:
         """Query LLM to generate production code for a SINGLE file."""
         file_path = target_file_info.get("path", "file.txt")
@@ -33,6 +38,9 @@ class SingleFileCodeGenerator:
 
         context_files = dict(repository_files or {})
         context_files.update(existing_files)
+        # The target itself is sent separately and in full; a clipped copy here
+        # would invite the model to drop everything past the cut.
+        context_files.pop(file_path, None)
         context_parts = []
         context_chars = 0
         for path, content in context_files.items():
@@ -46,13 +54,26 @@ class SingleFileCodeGenerator:
             if context_chars >= 16_000:
                 break
         existing_context = "".join(context_parts) or "None"
+        current_context = ""
+        if current_content is not None:
+            if len(current_content) > MAX_REWRITE_CHARS:
+                raise RuntimeError(
+                    f"{file_path} is too large to rewrite safely "
+                    f"({len(current_content)} of {MAX_REWRITE_CHARS} characters)"
+                )
+            current_context = (
+                f"\nCurrent content of '{file_path}', which your output replaces entirely. "
+                "Keep everything the task does not ask to change:\n"
+                f"{current_content}\n"
+            )
         retry_context = ""
         if previous_content is not None:
             retry_context = (
-                "\nA previous generation failed validation.\n"
-                f"Validation error: {validation_error or 'Unknown validation error'}\n"
-                f"Previous content:\n{previous_content[:8_000]}\n"
-                "Correct the validation error while preserving the intended behavior.\n"
+                f"\nYour previous version of '{file_path}' is WRONG:\n"
+                f"{previous_content[:MAX_REWRITE_CHARS]}\n\n"
+                f"This is how it failed:\n{validation_error or 'Unknown validation error'}\n\n"
+                "Compare the expected and actual values above, find the line that causes the "
+                "difference, and correct it. Return the file unchanged only if the fault is in another file.\n"
             )
 
         prompt = (
@@ -60,7 +81,7 @@ class SingleFileCodeGenerator:
             f"Original User Goal: '{user_prompt}'\n"
             f"Tech Stack: Frontend={spec.frontend_stack}, Backend={spec.backend_stack}.\n"
             f"Relevant Existing and Generated Files:\n{existing_context}\n"
-            f"{retry_context}\n"
+            f"{current_context}{retry_context}\n"
             f"TASK: Generate complete, production-ready, full source code for file: '{file_path}' ({file_desc}).\n"
             "Rules:\n"
             "1. Output ONLY the raw source code for this file.\n"
@@ -68,13 +89,19 @@ class SingleFileCodeGenerator:
             "3. No placeholders, no TODOs, no simulated code. Write complete, working code."
         )
 
+        existing_chars = max(len(current_content or ""), len(previous_content or ""))
         req = GatewayRequest(
-            prompt=prompt, model_name="openrouter/free", max_tokens=4096, temperature=0.2
+            prompt=prompt,
+            # Roughly three characters per token, plus room for the change itself.
+            max_tokens=max(8192, existing_chars // 3 + 4096),
+            temperature=temperature,
+            timeout_seconds=600.0,
         )
 
         resp = await self.gateway.execute_request(req)
-        self.last_cost_usd = resp.cost_usd
-        code = resp.text.strip()
+        if resp.finish_reason.lower() in {"length", "max_tokens"}:
+            raise RuntimeError(f"Model output for {file_path} was cut off before the end")
+        code = re.sub(r"\A\s*<think>.*?</think>", "", resp.text, flags=re.DOTALL).strip()
 
         if code.startswith("```"):
             lines = code.splitlines()[1:]
@@ -82,6 +109,6 @@ class SingleFileCodeGenerator:
                 lines = lines[:-1]
             code = "\n".join(lines).strip()
 
-        if not code:
+        if not code and not file_path.endswith("__init__.py"):
             raise RuntimeError(f"Model returned empty content for {file_path}")
-        return code
+        return f"{code}\n" if code else ""

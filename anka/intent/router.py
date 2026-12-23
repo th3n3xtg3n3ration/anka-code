@@ -1,86 +1,86 @@
-"""
-Anka Intent Subsystem - LLM-Based Intent Classifier & Task Planner
+"""Route a request to conversation or to a workspace change.
+
+Classification is local and conservative: starting a code change by mistake is
+far more disruptive than answering a request in words, so ambiguous input is
+treated as conversation. ``/task`` and ``/ask`` override the decision.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import re
+import unicodedata
+from dataclasses import dataclass
 from enum import Enum
-from typing import List, Optional
+from typing import List
 
-from anka.gateway import AIGateway
+# Matching happens on folded text, so "düzelt", "DÜZELT", and "duzelt" are equal.
+TURKISH_VERBS = (
+    "cevir|cikar|degistir|donustur|duzelt|duzenle|ekle|entegre et|gelistir|gider|guncelle|"
+    "hallet|hazirla|iyilestir|kaldir|kodla|kur|olustur|onar|optimize et|refactor et|sil|"
+    "tamamla|tasarla|tasi|temizle|uret|uygula|yap|yaz|yenile"
+)
+# Imperatives and polite requests only; "yapıyor" and "yazılım" must not match.
+TURKISH_REQUEST = re.compile(
+    rf"\b(?:{TURKISH_VERBS})"
+    r"(?:y?[iu]n(?:[iu]z)?|[aeiu]?r|m[ae]k|m[ae]m|[ae]l[i]m|s[ae]n[ae]|[iu]ver|y?[ae]bilir)?\b"
+)
+TURKISH_IMPERATIVE_END = re.compile(
+    rf"\b(?:{TURKISH_VERBS})(?:y?[iu]n(?:[iu]z)?|[ae]l[i]m|s[ae]n[ae])?$"
+)
+ENGLISH_VERBS = (
+    "add|apply|build|bump|change|clean|convert|create|delete|develop|edit|extend|extract|fix|"
+    "generate|implement|improve|insert|make|migrate|modify|move|optimize|refactor|remove|rename|"
+    "repair|replace|resolve|rewrite|scaffold|simplify|split|update|upgrade|write"
+)
+ENGLISH_REQUEST = re.compile(rf"\b(?:{ENGLISH_VERBS})\b")
+ENGLISH_START = re.compile(rf"^(?:please |now |then |also )*(?:{ENGLISH_VERBS})\b")
+QUESTION = re.compile(
+    r"\b(?:acikla|anlat|hakkinda|hangi|hangisi|kac|karsilastir|kim|ne|neden|nedir|neler|nerede|"
+    r"neresi|nasil|nicin|niye|ozetle|oner|fark|farki|"
+    r"compare|describe|difference|explain|how|recommend|summarize|what|whats|when|where|which|who|"
+    r"why|does|did|is|are|was|should)\b"
+)
 
 
 class IntentCategory(Enum):
     CHAT = "CHAT"
     CODING = "CODING"
-    SYSTEM = "SYSTEM"
 
 
 @dataclass
 class IntentDecision:
-    """Decision object containing classified category, confidence, and target task."""
+    """Where a request goes."""
 
     category: IntentCategory
     target: str
-    confidence: float = 0.95
-    requires_tools: bool = False
-    proposed_actions: List[str] = field(default_factory=list)
+
+
+def fold(text: str) -> str:
+    """Lowercase and strip diacritics, including the Turkish dotless i."""
+    decomposed = unicodedata.normalize("NFKD", text.replace("ı", "i").lower())
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
 
 
 class IntentRouter:
-    """Structured Intent Classifier routing user prompts into CHAT, CODING, or SYSTEM modes."""
+    """Classify input as CHAT or CODING without a model request."""
 
-    def __init__(self, gateway: Optional[AIGateway] = None) -> None:
-        self.gateway = gateway or AIGateway()
+    def classify(self, user_prompt: str) -> IntentDecision:
+        coding = self._requests_change(user_prompt)
+        category = IntentCategory.CODING if coding else IntentCategory.CHAT
+        return IntentDecision(category=category, target=user_prompt)
 
-    async def classify_intent(self, user_prompt: str) -> IntentDecision:
-        """Classify user prompt and determine if tool execution is required."""
-        p = user_prompt.strip().lower()
+    @staticmethod
+    def _requests_change(user_prompt: str) -> bool:
+        # File mentions and quoted text describe the subject, not the request.
+        text = re.sub(r"@\S+|`[^`]*`|\"[^\"]*\"", " ", fold(user_prompt))
+        text = re.sub(r"[^\w\s]", " ", text)
+        text = " ".join(text.split())
+        if ENGLISH_START.search(text):
+            return True
+        if QUESTION.search(text):
+            # "Neden çöküyor, düzelt" still ends in an instruction.
+            return bool(TURKISH_IMPERATIVE_END.search(text))
+        return bool(TURKISH_REQUEST.search(text) or ENGLISH_REQUEST.search(text))
 
-        # System Slash Commands
-        if p.startswith("/"):
-            return IntentDecision(
-                category=IntentCategory.SYSTEM,
-                target=p,
-                confidence=1.0,
-                requires_tools=False,
-            )
 
-        # Coding & Autonomous Workspace Execution Keywords
-        coding_triggers = [
-            "yap",
-            "oluştur",
-            "create",
-            "build",
-            "refactor",
-            "fix",
-            "dizin",
-            "mkdir",
-            "yaz",
-            "kod",
-            "generate",
-            "test",
-            "ekle",
-            "dosya",
-            "file",
-            "dir",
-            "project",
-        ]
-
-        for trigger in coding_triggers:
-            if trigger in p:
-                return IntentDecision(
-                    category=IntentCategory.CODING,
-                    target=user_prompt,
-                    confidence=0.95,
-                    requires_tools=True,
-                    proposed_actions=["Index Workspace", "Execute File Operations", "Apply Patch"],
-                )
-
-        return IntentDecision(
-            category=IntentCategory.CHAT,
-            target=user_prompt,
-            confidence=0.90,
-            requires_tools=False,
-        )
+__all__: List[str] = ["IntentCategory", "IntentDecision", "IntentRouter", "fold"]

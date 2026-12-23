@@ -11,12 +11,13 @@ paths are intentionally kept out of the repository.
 | `anka.cli` | Typer commands, interactive shell, terminal composer, and rendering |
 | `anka.context` | Bounded, deterministic repository inspection |
 | `anka.intent` | Routes interactive input to chat or coding execution |
-| `anka.conversation` | Persists multi-turn chat sessions outside the workspace |
+| `anka.conversation` | Chat sessions and the read-only project tools models can call |
 | `anka.gateway` | Provider selection, retries, and fallback |
 | `anka.models.adapters` | Provider-specific HTTP request and response mapping |
 | `anka.generation` | Request analysis, file planning, generation, and syntax validation |
-| `anka.execution` | Approval and transactional workspace changes |
-| `anka.kernel.process` | In-memory task lifecycle used by the CLI and API |
+| `anka.execution` | Sandbox, validation, repair, approval, restore points, and the unattended worker |
+| `anka.kernel.store` | Durable SQLite task queue shared by the CLI, worker, and API |
+| `anka.workspace` | Path rules and atomic writes used by every writer |
 | `anka.tools` | Default-deny filesystem, Git, terminal, and Python tools |
 | `anka.api` | Optional FastAPI task submission and status endpoints |
 | `anka.observability` | Metrics exposed by the API |
@@ -32,10 +33,13 @@ paths are intentionally kept out of the repository.
    previously generated context.
 5. `CodeReviewer` validates supported source formats. A failed validation gets
    one correction attempt.
-6. `AutonomousExecutor` presents the plan. Safe mode waits for explicit
-   approval.
-7. Approved files are written through temporary files and atomic replacement.
-   If any write fails, the entire batch is restored.
+6. `WorkspaceValidator` applies the change to a copy of the workspace and runs
+   the tests there through `run_isolated`. Failures are sent back to the model at
+   most `max_repairs` times; existing test files are never part of a repair.
+7. Safe mode waits for approval. Unattended runs stop here unless tests passed,
+   including the original versions of any rewritten tests.
+8. Files changed since they were read are rejected. `CheckpointStore` saves the
+   originals, then the batch is written atomically and rolled back on failure.
 
 Task-mentioned `@path` files are moved to the front of the bounded context
 without allowing arbitrary path reads.
@@ -46,8 +50,9 @@ without allowing arbitrary path reads.
    cursor, keyboard modes, and the bottom status bar.
 2. `IntentRouter` classifies input locally as chat or coding work.
 3. Common greetings are answered locally.
-4. Other chat turns use a dedicated latency profile: one attempt, no provider
-   fallback, 25-second timeout, 512 output tokens, and bounded history.
+4. Other turns use one attempt and no provider fallback. The model may call up to
+   six read-only tools through a plain-text protocol; Git-ignored and
+   secret-looking files are never returned.
 5. OpenRouter sessions default to `openrouter/free` with throughput-prioritized
    provider selection. The selected model identity is recorded on the turn.
 
@@ -73,8 +78,7 @@ flowchart LR
 - `.git` and `.anka` paths are protected.
 - Terminal and Python tools are disabled unless both the tool instance and
   security policy explicitly allow execution.
-- API `auto_apply=true` bypasses interactive approval and therefore requires
-  external authentication and workspace isolation.
+- The API requires a bearer token, and `auto_apply=true` an operator setting.
 
 ## State and storage
 
@@ -82,17 +86,20 @@ flowchart LR
 - Workspace configuration: `<workspace>/.anka.yaml`
 - Credentials fallback: `~/.anka/credentials.json`
 - Conversation sessions: `~/.anka/sessions/*.json`
+- Task queue: `~/.anka/tasks.db`
+- Restore points: `~/.anka/checkpoints/`
+- Console history: `~/.anka/history`
 
 `ANKA_CONFIG_DIR` replaces the global `~/.anka` root. Credentials and sessions
 must never be committed to a repository.
 
 ## Performance constraints
 
-- Repository discovery is capped at 100 paths and four directory levels.
+- Repository discovery is capped at 2,000 paths, of which 100 are listed to the model.
 - Source snippets are capped per file and across the full prompt.
 - Generated output is limited to five files per plan.
 - Repository generation uses bounded retries and exponential backoff.
-- Chat calls use one provider attempt and a 25-second timeout.
+- Chat calls use one provider attempt and a 60-second timeout (180 for local models).
 - Chat history is capped at six turns and 12,000 characters.
 - Credential file contents are loaded once per credential resolution pass.
 

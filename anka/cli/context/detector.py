@@ -2,6 +2,7 @@
 Workspace Intelligence & Project Auto-Detector Subsystem
 """
 
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
@@ -30,17 +31,24 @@ class WorkspaceDetector:
     def detect(self) -> WorkspaceContext:
         ctx = WorkspaceContext(root_path=self.target_dir)
 
-        # 1. Git Detection
-        git_dir = self.target_dir / ".git"
-        if git_dir.exists():
-            head_file = git_dir / "HEAD"
-            if head_file.exists():
-                try:
-                    head_content = head_file.read_text().strip()
-                    if head_content.startswith("ref: refs/heads/"):
-                        ctx.git_branch = head_content.replace("ref: refs/heads/", "")
-                except Exception:
-                    pass
+        # 1. Git Detection (asking Git also handles worktrees and subdirectories)
+        try:
+            status = subprocess.run(
+                ["git", "status", "--porcelain=v1", "--branch"],
+                cwd=self.target_dir,
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            lines = status.stdout.splitlines() if status.returncode == 0 else []
+        except (OSError, subprocess.SubprocessError):
+            lines = []
+        ctx.git_branch = "no git"
+        if lines:
+            name = lines[0][3:].split("...")[0]
+            ctx.git_branch = name.replace("No commits yet on ", "").replace(" (no branch)", "")
+            ctx.git_clean = len(lines) == 1
 
         # 2. Language & Framework Detection
         if (

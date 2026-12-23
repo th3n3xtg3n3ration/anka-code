@@ -13,41 +13,38 @@ from anka.protocols.messages import AnkaMessage
 logger = logging.getLogger("anka.models.adapters.anthropic")
 
 
+MIN_OUTPUT_TOKENS = 16_000
+
+# Names accepted by earlier Anka releases; the API no longer serves them.
+RETIRED_MODELS = {
+    "claude-3-5-sonnet": "claude-sonnet-5-6",
+    "claude-3-opus": "claude-opus-5-6",
+    "claude-3-haiku": "claude-haiku-5-5",
+}
+
+
 class AnthropicAdapter(ModelAdapter):
-    """Adapter for Anthropic Claude API (Claude 3.5 Sonnet, Claude Opus, Claude Haiku)."""
+    """Adapter for Anthropic Claude API (Claude Sonnet, Opus, and Haiku)."""
 
     def __init__(
-        self, model_name: str = "claude-3-5-sonnet-20241022", api_key: Optional[str] = None
+        self, model_name: str = "claude-sonnet-5-6", api_key: Optional[str] = None
     ) -> None:
         super().__init__(model_name, api_key or os.environ.get("ANTHROPIC_API_KEY"))
 
     def capabilities(self) -> ModelCapabilities:
         if "opus" in self.model_name:
-            return ModelCapabilities(
-                max_context_window=200_000,
-                max_output_tokens=4096,
-                input_cost_per_1m=15.0,
-                output_cost_per_1m=75.0,
-                speed_tier="slow",
-                reasoning_score=0.98,
-            )
+            input_cost, output_cost, speed, score = 4.0, 20.0, "medium", 0.98
         elif "haiku" in self.model_name:
-            return ModelCapabilities(
-                max_context_window=200_000,
-                max_output_tokens=4096,
-                input_cost_per_1m=0.25,
-                output_cost_per_1m=1.25,
-                speed_tier="fast",
-                reasoning_score=0.75,
-            )
-        # Default: Claude 3.5 Sonnet
+            input_cost, output_cost, speed, score = 0.1, 0.5, "fast", 0.85
+        else:
+            input_cost, output_cost, speed, score = 2.0, 10.0, "fast", 0.95
         return ModelCapabilities(
-            max_context_window=200_000,
-            max_output_tokens=8192,
-            input_cost_per_1m=3.0,
-            output_cost_per_1m=15.0,
-            speed_tier="medium",
-            reasoning_score=0.95,
+            max_context_window=1_000_000,
+            max_output_tokens=128_000,
+            input_cost_per_1m=input_cost,
+            output_cost_per_1m=output_cost,
+            speed_tier=speed,
+            reasoning_score=score,
         )
 
     async def complete(
@@ -62,13 +59,8 @@ class AnthropicAdapter(ModelAdapter):
         if not self.api_key:
             raise RuntimeError("Anthropic API key is not configured")
 
-        model_aliases = {
-            "claude-3-5-sonnet": "claude-3-5-sonnet-20241022",
-            "claude-3-opus": "claude-3-opus-20240229",
-            "claude-3-haiku": "claude-3-haiku-20240307",
-        }
         payload: Dict[str, Any] = {
-            "model": model_aliases.get(self.model_name, self.model_name),
+            "model": RETIRED_MODELS.get(self.model_name, self.model_name),
             "messages": [
                 {
                     "role": (
@@ -78,8 +70,9 @@ class AnthropicAdapter(ModelAdapter):
                 }
                 for message in messages
             ],
-            "max_tokens": max_tokens or 2048,
-            "temperature": temperature,
+            # Thinking is always on and counts toward this limit, so a small value
+            # can end the turn before any text. Sampling parameters are rejected.
+            "max_tokens": max(max_tokens or 0, MIN_OUTPUT_TOKENS),
         }
         if system_prompt:
             payload["system"] = system_prompt
@@ -95,6 +88,8 @@ class AnthropicAdapter(ModelAdapter):
             payload,
             timeout=timeout_seconds,
         )
+        if result.get("stop_reason") == "refusal":
+            raise RuntimeError("Anthropic declined this request (stop_reason: refusal)")
         blocks = result.get("content", [])
         content = "".join(
             block.get("text", "")

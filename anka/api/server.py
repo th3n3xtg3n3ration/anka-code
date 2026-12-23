@@ -3,13 +3,15 @@ Anka AIOS REST API Endpoint Server & FastAPI ASGI Application
 """
 
 import asyncio
+import hmac
+import os
 from pathlib import Path
-from typing import Any, Dict, Optional, Set, Type
+from typing import Any, Dict, Optional, Type
 
 from pydantic import BaseModel, Field
 
 try:
-    from fastapi import FastAPI, HTTPException
+    from fastapi import Depends, FastAPI, Header, HTTPException
     from fastapi.responses import PlainTextResponse
 
     HAS_FASTAPI = True
@@ -17,21 +19,38 @@ except ImportError:
     HAS_FASTAPI = False
 
 from anka import __version__
-from anka.cli.config import ConfigManager
 from anka.execution.autonomous import AutonomousExecutor
-from anka.kernel import ProcessManager, ProcessState
+from anka.execution.worker import TaskWorker
+from anka.gateway import AIGateway
+from anka.kernel.store import QUEUED, RUNNING, SUCCEEDED, TaskRecord, TaskStore
 from anka.observability import PrometheusMetricsCollector
+
+MAX_PENDING_TASKS = 20
+
+
+class AutoApplyDisabledError(RuntimeError):
+    """Raised when a remote caller asks for unattended writes without operator opt-in."""
+
+
+class QueueFullError(RuntimeError):
+    """Raised when accepting another task would exceed the pending limit."""
 
 
 class TaskSubmitRequest(BaseModel):
     task_description: str = Field(
-        ..., description="Description or goal of the software engineering task"
+        ...,
+        min_length=1,
+        max_length=20_000,
+        description="Description or goal of the software engineering task",
     )
-    budget_usd: float = Field(default=5.0, ge=0.1, description="Maximum budget allocation in USD")
+    budget_usd: float = Field(
+        default=5.0, ge=0.1, le=100.0, description="Maximum budget allocation in USD"
+    )
     auto_apply: bool = Field(
         default=False,
         description="Apply generated changes without interactive approval",
     )
+    idempotency_key: Optional[str] = Field(default=None, min_length=1, max_length=200)
 
 
 class AnkaAPIServer:
@@ -40,103 +59,110 @@ class AnkaAPIServer:
     def __init__(
         self,
         root_path: Optional[Path] = None,
-        executor_class: Type[AutonomousExecutor] = AutonomousExecutor,
+        executor_class: Type[Any] = AutonomousExecutor,
+        store: Optional[TaskStore] = None,
     ) -> None:
-        self.process_mgr = ProcessManager()
         self.metrics_collector = PrometheusMetricsCollector()
         self.root_path = (root_path or Path.cwd()).resolve()
-        self.config = ConfigManager(workspace_path=self.root_path).load_config()
         self.executor_class = executor_class
-        self._background_tasks: Set[asyncio.Task[Any]] = set()
+        self._store = store
+        self._drain: Optional[asyncio.Task[None]] = None
+
+    @property
+    def store(self) -> TaskStore:
+        """Open the store on first use, so importing this module writes nothing."""
+        if self._store is None:
+            self._store = TaskStore()
+        return self._store
 
     async def submit_task(
         self,
         task_description: str,
         budget_usd: float = 5.0,
         auto_apply: bool = False,
+        idempotency_key: Optional[str] = None,
     ) -> Dict[str, Any]:
+        if auto_apply and os.environ.get("ANKA_API_ALLOW_AUTO_APPLY") != "1":
+            raise AutoApplyDisabledError(
+                "auto_apply is disabled; the operator must set ANKA_API_ALLOW_AUTO_APPLY=1"
+            )
+        counts = self.store.counts(self.root_path)
+        if counts.get(QUEUED, 0) + counts.get(RUNNING, 0) >= MAX_PENDING_TASKS:
+            raise QueueFullError(f"At most {MAX_PENDING_TASKS} tasks may be pending")
+        task = self.store.submit(
+            self.root_path,
+            task_description,
+            budget_usd,
+            approval_mode="Autonomous" if auto_apply else "PlanOnly",
+            idempotency_key=idempotency_key,
+        )
         self.metrics_collector.record_task_submitted()
-        proc = await self.process_mgr.create_process(
-            "planner",
-            ppid=0,
-            metadata={
-                "task_description": task_description,
-                "budget_usd": budget_usd,
-                "auto_apply": auto_apply,
-            },
-        )
-        await self.process_mgr.transition_state(proc.pid, ProcessState.INITIALIZING)
-        await self.process_mgr.transition_state(proc.pid, ProcessState.READY)
-        task = asyncio.create_task(
-            self._run_task(proc.pid, task_description, auto_apply, budget_usd),
-            name=f"anka-task-{proc.pid}",
-        )
-        self._background_tasks.add(task)
-        task.add_done_callback(self._background_tasks.discard)
+        self.start_worker()
         return {
             "status": "accepted",
-            "task_id": f"task-{proc.pid}",
-            "pid": proc.pid,
-            "budget_usd": budget_usd,
-            "auto_apply": auto_apply,
-            "message": f"Task '{task_description}' accepted by the Anka AIOS kernel.",
+            "task_id": task.id,
+            "budget_usd": task.budget_usd,
+            "auto_apply": task.approval_mode == "Autonomous",
         }
 
-    async def _run_task(
-        self,
-        pid: int,
-        task_description: str,
-        auto_apply: bool,
-        budget_usd: float,
-    ) -> None:
-        proc = self.process_mgr.get_process(pid)
-        if proc is None:
-            return
-        try:
-            await self.process_mgr.transition_state(pid, ProcessState.RUNNING)
-            executor = self.executor_class(root_path=self.root_path)
-            succeeded = await executor.execute_autonomous_task(
-                task_description,
-                approval_mode="Autonomous" if auto_apply else "PlanOnly",
-                max_budget_usd=budget_usd,
+    def start_worker(self) -> None:
+        """Drain the queue in the background unless that is already happening."""
+        if self._drain is None or self._drain.done():
+            worker = TaskWorker(
+                self.store,
+                self.root_path,
+                executor_factory=lambda: self.executor_class(root_path=self.root_path),
+                on_finished=self._record_metrics,
             )
-            proc.metadata["result"] = "completed" if succeeded else "failed"
-            if succeeded:
-                self.metrics_collector.record_task_completed(
-                    tokens=0,
-                    cost_usd=0.0,
-                    model_name=self.config.models.default_model,
-                )
-            else:
-                self.metrics_collector.record_task_failed()
-        except asyncio.CancelledError:
-            proc.metadata["result"] = "cancelled"
-            raise
-        except Exception as exc:
-            proc.metadata["result"] = "failed"
-            proc.metadata["error"] = str(exc)
-            self.metrics_collector.record_task_failed()
-        finally:
-            if not proc.is_terminal():
-                await self.process_mgr.transition_state(pid, ProcessState.TERMINATED)
+            # Watching also picks up tasks left behind by a crashed process.
+            self._drain = asyncio.create_task(worker.run(watch=True), name="anka-worker")
 
-    def get_task_status(self, pid: int) -> Dict[str, Any]:
-        proc = self.process_mgr.get_process(pid)
-        if proc is None:
-            raise KeyError(pid)
+    async def shutdown(self) -> None:
+        """Stop the worker, returning any running task to the queue."""
+        if self._drain is not None:
+            self._drain.cancel()
+            await asyncio.gather(self._drain, return_exceptions=True)
+            self._drain = None
+
+    def _record_metrics(self, task: TaskRecord) -> None:
+        self.metrics_collector.record_usage(
+            tokens=int(task.result.get("tokens", 0)),
+            cost_usd=float(task.result.get("cost_usd", 0.0)),
+            models=task.result.get("models", {}),
+        )
+        if task.status == SUCCEEDED:
+            self.metrics_collector.record_task_completed()
+        else:
+            self.metrics_collector.record_task_failed()
+
+    def _get(self, task_id: str) -> TaskRecord:
+        task = self.store.get(task_id)
+        if task.workspace != str(self.root_path):
+            raise KeyError(task_id)
+        return task
+
+    def get_task_status(self, task_id: str) -> Dict[str, Any]:
+        task = self._get(task_id)
         return {
-            "task_id": f"task-{pid}",
-            "pid": pid,
-            "state": proc.state.name,
-            "result": proc.metadata.get("result"),
-            "error": proc.metadata.get("error"),
+            "task_id": task.id,
+            "state": task.status,
+            "attempts": task.attempts,
+            "created_at": task.created_at,
+            "started_at": task.started_at,
+            "finished_at": task.finished_at,
+            "error": task.error,
+            "result": task.result,
         }
+
+    def cancel_task(self, task_id: str) -> Dict[str, Any]:
+        self._get(task_id)
+        self.store.cancel(task_id)
+        return self.get_task_status(task_id)
 
     def get_status(self) -> Dict[str, Any]:
         return {
-            "active_processes": len(self.process_mgr.list_processes(active_only=True)),
-            "total_processes": len(self.process_mgr.list_processes(active_only=False)),
-            "default_model": self.config.models.default_model,
+            "tasks": self.store.counts(self.root_path),
+            "default_model": AIGateway().default_model(),
             "status": "ACTIVE",
         }
 
@@ -149,36 +175,69 @@ server_instance = AnkaAPIServer()
 
 # FastAPI ASGI Application
 if HAS_FASTAPI:
+
+    async def require_token(authorization: str = Header(default="")) -> None:
+        """Fail closed: without a configured token, no endpoint is usable."""
+        expected = os.environ.get("ANKA_API_TOKEN", "")
+        if not expected:
+            raise HTTPException(status_code=503, detail="ANKA_API_TOKEN is not configured")
+        scheme, _, supplied = authorization.partition(" ")
+        if scheme.lower() != "bearer" or not hmac.compare_digest(
+            supplied.strip().encode("utf-8"), expected.encode("utf-8")
+        ):
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid or missing token",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
     app = FastAPI(
         title="Anka AIOS REST API",
         description="Autonomous Software Engineering Operating System REST Endpoint",
         version=__version__,
     )
+    app.router.add_event_handler("shutdown", server_instance.shutdown)
+    authenticated = [Depends(require_token)]
 
     @app.get("/")
     async def root() -> Dict[str, str]:
         return {"service": "Anka AIOS", "version": __version__, "status": "running"}
 
-    @app.get("/v1/status")
+    @app.get("/v1/status", dependencies=authenticated)
     async def status() -> Dict[str, Any]:
         return server_instance.get_status()
 
-    @app.post("/v1/tasks/submit")
+    @app.post("/v1/tasks/submit", dependencies=authenticated)
     async def submit_task(body: TaskSubmitRequest) -> Dict[str, Any]:
-        return await server_instance.submit_task(
-            body.task_description,
-            body.budget_usd,
-            body.auto_apply,
-        )
-
-    @app.get("/v1/tasks/{pid}")
-    async def task_status(pid: int) -> Dict[str, Any]:
         try:
-            return server_instance.get_task_status(pid)
+            return await server_instance.submit_task(
+                body.task_description,
+                body.budget_usd,
+                body.auto_apply,
+                body.idempotency_key,
+            )
+        except AutoApplyDisabledError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except QueueFullError as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/v1/tasks/{task_id}", dependencies=authenticated)
+    async def task_status(task_id: str) -> Dict[str, Any]:
+        try:
+            return server_instance.get_task_status(task_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Task not found") from exc
 
-    @app.get("/v1/metrics", response_class=PlainTextResponse)
+    @app.post("/v1/tasks/{task_id}/cancel", dependencies=authenticated)
+    async def cancel_task(task_id: str) -> Dict[str, Any]:
+        try:
+            return server_instance.cancel_task(task_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Task not found") from exc
+
+    @app.get("/v1/metrics", response_class=PlainTextResponse, dependencies=authenticated)
     async def metrics() -> str:
         return server_instance.get_metrics_prometheus()
 

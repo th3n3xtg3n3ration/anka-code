@@ -2,12 +2,13 @@
 Anka Builtin Tool - Filesystem Operations
 """
 
-import os
-import tempfile
+from __future__ import annotations
+
 from pathlib import Path
 from typing import Any, Dict
 
 from anka.tools.base import BaseTool, ToolResult
+from anka.workspace import atomic_write, is_protected
 
 
 class FilesystemTool(BaseTool):
@@ -54,7 +55,7 @@ class FilesystemTool(BaseTool):
 
             elif action == "write":
                 path.parent.mkdir(parents=True, exist_ok=True)
-                self._atomic_write(path, str(content).encode("utf-8"))
+                atomic_write(path, str(content).encode("utf-8"))
                 relative_path = path.relative_to(self.root_path).as_posix()
                 return ToolResult(
                     success=True,
@@ -87,24 +88,6 @@ class FilesystemTool(BaseTool):
             relative = target.relative_to(self.root_path)
         except ValueError as exc:
             raise RuntimeError(f"Path '{value}' escapes the workspace root") from exc
-        if relative.parts and relative.parts[0] in {".git", ".anka"}:
+        if is_protected(relative):
             raise RuntimeError(f"Path '{value}' is protected")
         return target
-
-    @staticmethod
-    def _atomic_write(target: Path, data: bytes) -> None:
-        fd, temp_name = tempfile.mkstemp(
-            prefix=f".{target.name}.anka-",
-            dir=str(target.parent),
-        )
-        try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(data)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temp_name, target)
-        finally:
-            try:
-                os.unlink(temp_name)
-            except FileNotFoundError:
-                pass

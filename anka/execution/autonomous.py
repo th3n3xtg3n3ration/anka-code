@@ -1,39 +1,69 @@
-"""
-Pure Dynamic V2 Pipeline Autonomous Executor for Anka AIOS (Zero Hardcoding & Zero Keyword Fallbacks)
-"""
+"""Plan, validate, repair, approve, and apply one repository task."""
 
 from __future__ import annotations
 
-import asyncio
 import os
-import subprocess
-import tempfile
-from dataclasses import dataclass
+import webbrowser
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from rich.console import Console
+from rich.markup import escape
 
+from anka.cli.config import ConfigManager
 from anka.cli.credentials import CredentialManager
 from anka.cli.ui import UXRenderer
 from anka.context.builder import WorkspaceContextBuilder
-from anka.gateway import AIGateway
-from anka.generation.pipeline import V2ProjectPipeline
+from anka.execution.checkpoint import CheckpointStore, sha256
+from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
+from anka.gateway import AIGateway, BudgetExceededError, TaskUsage
+from anka.generation.pipeline import GeneratedPatch, V2ProjectPipeline, is_test_file
+from anka.workspace import atomic_write, resolve_workspace_path
+
+# Kept as the public name for callers that build patches themselves.
+ProposedPatch = GeneratedPatch
 
 
 @dataclass
-class ProposedPatch:
-    """Represents a set of proposed file/directory modifications."""
+class TaskOutcome:
+    """Structured result of one task, for callers that cannot read the console."""
 
-    target_dir: Path
-    action_type: str  # "CREATE_DIR", "CREATE_FILE", "PATCH_FILE"
-    file_path: str
-    content: str
-    description: str
+    status: str  # "applied", "planned", "cancelled", or "failed"
+    error: Optional[str] = None
+    files: List[str] = field(default_factory=list)
+    validation: Optional[ValidationReport] = None
+    repairs: int = 0
+    tests_replaced: bool = False
+    checkpoint_id: Optional[str] = None
+    usage: TaskUsage = field(default_factory=TaskUsage)
+
+    @property
+    def succeeded(self) -> bool:
+        return self.status in {"applied", "planned"}
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Return a JSON-serializable summary."""
+        validation = self.validation
+        return {
+            "status": self.status,
+            "error": self.error,
+            "files": self.files,
+            "validation": validation.status.value if validation else None,
+            "validation_reason": validation.reason if validation else None,
+            "validation_commands": validation.commands if validation else [],
+            "repairs": self.repairs,
+            "tests_replaced": self.tests_replaced,
+            "checkpoint_id": self.checkpoint_id,
+            "requests": self.usage.requests,
+            "tokens": self.usage.total_tokens,
+            "cost_usd": round(self.usage.cost_usd, 6),
+            "models": dict(self.usage.models),
+        }
 
 
 class AutonomousExecutor:
-    """Orchestrates workspace indexing, V2 multi-stage LLM generation, and disk patch execution."""
+    """Orchestrates workspace indexing, generation, validation, and disk writes."""
 
     def __init__(
         self,
@@ -41,14 +71,28 @@ class AutonomousExecutor:
         console: Optional[Console] = None,
         gateway: Optional[AIGateway] = None,
         input_reader: Optional[Callable[[str], Awaitable[str]]] = None,
+        model_name: Optional[str] = None,
+        validator: Optional[WorkspaceValidator] = None,
+        require_tests: bool = False,
     ) -> None:
         self.root_path = (root_path or Path.cwd()).resolve()
         self.console = console or Console()
         self.ux = UXRenderer(self.console, input_reader=input_reader)
-        self.cred_mgr = CredentialManager()
-        self.gateway = gateway or AIGateway(credential_manager=self.cred_mgr)
+        self.gateway = gateway or AIGateway(credential_manager=CredentialManager())
         self.context_builder = WorkspaceContextBuilder(self.root_path)
-        self.pipeline = V2ProjectPipeline(self.gateway, self.root_path)
+        self.pipeline = V2ProjectPipeline(self.gateway, self.root_path, model_name)
+        settings = ConfigManager(workspace_path=self.root_path).load_config().validation
+        self.max_repairs = settings.max_repairs
+        self.validator = validator or WorkspaceValidator(
+            self.root_path, settings.commands, settings.timeout_seconds
+        )
+        self.require_tests = require_tests
+        self.checkpoints = CheckpointStore(self.root_path)
+        self.last_outcome: Optional[TaskOutcome] = None
+
+    def set_model(self, model_name: Optional[str]) -> None:
+        """Select the model for subsequent tasks."""
+        self.pipeline.gateway.model_name = model_name
 
     async def execute_autonomous_task(
         self,
@@ -56,96 +100,171 @@ class AutonomousExecutor:
         approval_mode: str = "Safe",
         max_budget_usd: Optional[float] = None,
     ) -> bool:
-        """Orchestrate autonomous task execution asynchronously via V2 Multi-Stage Pipeline."""
-        # 1. Inspect the target workspace.
-        self.ux.activity.start("Inspecting workspace")
-        ctx = self.context_builder.build_context(user_prompt)
-
-        # 2. Plan, generate, and validate proposed changes.
-        await asyncio.sleep(0.05)
-
-        patches: List[ProposedPatch] = []
+        """Run one task; details are left in ``last_outcome``."""
+        outcome = TaskOutcome(status="failed")
+        self.last_outcome = outcome
         try:
-            v2_patches = await self.pipeline.run_pipeline(
-                user_prompt,
-                repository_context=ctx,
-                max_budget_usd=max_budget_usd,
-                progress_callback=self.ux.activity.update,
-            )
-            for p in v2_patches:
-                patches.append(
-                    ProposedPatch(
-                        target_dir=p.target_dir,
-                        action_type=p.action_type,
-                        file_path=p.file_path,
-                        content=p.content,
-                        description=p.description,
-                    )
-                )
-        except Exception as e:
+            await self._execute(outcome, user_prompt, approval_mode.lower(), max_budget_usd)
+        except Exception as exc:
+            outcome.status = "failed"
+            outcome.error = str(exc) or type(exc).__name__
+        finally:
             self.ux.activity.finish()
+            outcome.usage = self.pipeline.usage
+        if outcome.status == "failed":
             self.console.print(
                 "\n[bold red]Task failed[/bold red]"
-                f"\n  [red]{str(e)}[/red]"
+                f"\n  [red]{escape(outcome.error or 'Unknown error')}[/red]"
                 "\n  [dim]No files were changed.[/dim]\n"
             )
-            return False
+        return outcome.succeeded
+
+    async def _execute(
+        self,
+        outcome: TaskOutcome,
+        user_prompt: str,
+        approval_mode: str,
+        max_budget_usd: Optional[float],
+    ) -> None:
+        unattended = approval_mode in {"autonomous", "unrestricted"}
+        self.ux.activity.start("Inspecting workspace")
+        context = self.context_builder.build_context(user_prompt)
+        patches = await self.pipeline.run_pipeline(
+            user_prompt,
+            repository_context=context,
+            max_budget_usd=max_budget_usd,
+            progress_callback=self.ux.activity.update,
+        )
+        if not patches:
+            raise RuntimeError("No valid file changes were produced.")
+
+        patches = await self._validate_and_repair(outcome, user_prompt, patches)
+        outcome.files = [patch.file_path for patch in patches]
+        report = outcome.validation
+        assert report is not None
 
         self.ux.activity.finish()
+        self.ux.plan.render_plan(patches, preview=not unattended)
+        self._render_validation(report, outcome.repairs)
 
-        if not patches:
-            self.console.print(
-                "\n[bold red]Task failed[/bold red]"
-                "\n  [red]No valid file changes were produced.[/red]"
-                "\n  [dim]No files were changed.[/dim]\n"
-            )
-            return False
-
-        # 3. Render Minimal Plan
-        self.ux.plan.render_plan(patches)
-
-        if approval_mode.lower() in {"plan", "planonly", "plan-only"}:
+        if approval_mode in {"plan", "planonly", "plan-only"}:
             self.console.print("  [dim]Plan complete. No files were changed.[/dim]\n")
-            return True
+            outcome.status = "planned"
+            return
 
-        # 4. Minimal Approval
-        approved = await self.ux.approval.prompt_approval(
-            patches,
-            approval_mode=approval_mode,
-        )
+        if unattended and report.status is ValidationStatus.FAILED:
+            raise RuntimeError(f"Tests failed, so nothing was applied: {report.reason}")
+        if outcome.tests_replaced:
+            message = "Tests pass only because existing tests were changed"
+            if unattended:
+                raise RuntimeError(f"{message}; review this change in Safe mode")
+            self.console.print(f"  [yellow]! {message}.[/yellow]\n")
+        if unattended and self.require_tests and report.status is not ValidationStatus.PASSED:
+            raise RuntimeError(f"The change could not be tested: {report.reason}")
 
-        if not approved:
+        if not await self.ux.approval.prompt_approval(patches, approval_mode=approval_mode):
             self.console.print("[yellow]Cancelled[/yellow] [dim]No files were changed.[/dim]\n")
-            return False
+            outcome.status = "cancelled"
+            return
 
-        # 5. Real Tool Execution & Compact Result Checkmarks
         self.ux.activity.start("Applying approved changes")
+        written_files = self._checkpoint_and_apply(outcome, user_prompt, patches)
+        outcome.status = "applied"
+        self.ux.activity.finish()
+        self.ux.run.render_guidance(written_files)
+        if not unattended:
+            self._open_generated_page(written_files)
+
+    async def _validate_and_repair(
+        self,
+        outcome: TaskOutcome,
+        user_prompt: str,
+        patches: List[GeneratedPatch],
+    ) -> List[GeneratedPatch]:
+        """Test the change and feed failures back to the model a bounded number of times."""
+        self.ux.activity.update("Testing changes in isolation")
+        report = await self.validator.validate_async(patches)
+        while report.status is ValidationStatus.FAILED and outcome.repairs < self.max_repairs:
+            try:
+                patches = await self.pipeline.repair(
+                    user_prompt, patches, report.failure_excerpt, self.ux.activity.update
+                )
+            except BudgetExceededError:
+                raise
+            except RuntimeError as exc:
+                report.reason += f"; repair stopped: {exc}"
+                break
+            outcome.repairs += 1
+            self.ux.activity.update("Testing repaired changes")
+            report = await self.validator.validate_async(patches)
+
+        if report.status is ValidationStatus.FAILED:
+            self.ux.activity.update("Checking whether the tests passed before this change")
+            baseline = await self.validator.validate_async([])
+            if baseline.status is ValidationStatus.FAILED:
+                report.reason += " (the tests also fail without this change)"
+        elif report.status is ValidationStatus.PASSED:
+            rewritten = [
+                patch.file_path
+                for patch in patches
+                if patch.action_type == "PATCH_FILE" and is_test_file(patch.file_path)
+            ]
+            if rewritten:
+                self.ux.activity.update("Checking the original tests")
+                kept = [patch for patch in patches if patch.file_path not in rewritten]
+                original = await self.validator.validate_async(kept)
+                outcome.tests_replaced = original.status is ValidationStatus.FAILED
+        outcome.validation = report
+        return patches
+
+    def _render_validation(self, report: ValidationReport, repairs: int) -> None:
+        suffix = f" after {repairs} repair{'s' if repairs != 1 else ''}" if repairs else ""
+        if report.status is ValidationStatus.PASSED:
+            self.console.print(
+                f"  [green]✓[/green] Tests passed{suffix} "
+                f"[dim]({escape(', '.join(report.commands))}, "
+                f"{report.duration_seconds:.1f}s)[/dim]\n"
+            )
+        elif report.status is ValidationStatus.FAILED:
+            self.console.print(f"  [red]✗ Tests failed{suffix}:[/red] {escape(report.reason)}")
+            tail = "\n".join(report.output.strip().splitlines()[-15:])
+            self.console.print(f"[dim]{escape(tail)}[/dim]\n")
+        else:
+            self.console.print(f"  [yellow]! Not tested:[/yellow] {escape(report.reason)}\n")
+
+    def _checkpoint_and_apply(
+        self,
+        outcome: TaskOutcome,
+        description: str,
+        patches: List[GeneratedPatch],
+    ) -> List[Dict[str, Any]]:
+        self._reject_stale_patches(patches)
+        checkpoint_id = self.checkpoints.save(
+            description, {patch.file_path: patch.content.encode("utf-8") for patch in patches}
+        )
         try:
             written_files = self._apply_patches_transactionally(patches)
-        except Exception as exc:
-            self.ux.activity.finish()
-            self.console.print(
-                "\n[bold red]Could not apply changes[/bold red]"
-                f"\n  [red]{exc}[/red]"
-                "\n  [dim]Partial writes were rolled back.[/dim]\n"
-            )
-            return False
+        except Exception:
+            self.checkpoints.discard(checkpoint_id)
+            raise
+        outcome.checkpoint_id = checkpoint_id
+        return written_files
 
-        self.ux.activity.finish()
+    def _reject_stale_patches(self, patches: List[GeneratedPatch]) -> None:
+        """Refuse to overwrite edits made while the task was being generated."""
+        for patch in patches:
+            target = self._resolve_workspace_path(patch.file_path)
+            current = sha256(target.read_bytes()) if target.is_file() else None
+            if current != patch.base_sha256:
+                raise RuntimeError(f"{patch.file_path} changed while the task was running")
 
-        # 6. Render Run & Open Guidance
-        self.ux.run.render_guidance(written_files)
-
-        # 7. Auto-open index.html in browser if present
-        if written_files:
-            target_dir_abs = Path(written_files[0]["abs_path"]).parent
-            html_file = target_dir_abs / "index.html"
-            if html_file.exists():
-                try:
-                    subprocess.run(["open", str(html_file)], check=False)
-                except Exception:
-                    pass
-        return True
+    @staticmethod
+    def _open_generated_page(written_files: List[Dict[str, Any]]) -> None:
+        for item in written_files:
+            path = Path(item["abs_path"])
+            if path.name == "index.html":
+                webbrowser.open(path.as_uri())
+                return
 
     def _apply_patches_transactionally(
         self,
@@ -174,7 +293,7 @@ class AutonomousExecutor:
                 if target.exists() and not target.is_file():
                     raise RuntimeError(f"Patch target is not a regular file: {patch.file_path}")
 
-                self._atomic_write(target, patch.content.encode("utf-8"))
+                atomic_write(target, patch.content.encode("utf-8"))
                 if original_modes[target] is not None:
                     os.chmod(target, original_modes[target])
 
@@ -185,6 +304,7 @@ class AutonomousExecutor:
                         "path": target.relative_to(self.root_path).as_posix(),
                         "abs_path": str(target),
                         "size_str": size_str,
+                        "created": originals[target] is None,
                     }
                 )
                 self.ux.result.render_file_result(
@@ -199,7 +319,7 @@ class AutonomousExecutor:
                     if original is None:
                         path.unlink(missing_ok=True)
                     else:
-                        self._atomic_write(path, original)
+                        atomic_write(path, original)
                         if original_modes[path] is not None:
                             os.chmod(path, original_modes[path])
                 except OSError:
@@ -216,18 +336,7 @@ class AutonomousExecutor:
         return written_files
 
     def _resolve_workspace_path(self, relative_path: str) -> Path:
-        path = Path(str(relative_path).strip())
-        if not str(relative_path).strip() or path.is_absolute() or ".." in path.parts:
-            raise RuntimeError(f"Unsafe patch path: {relative_path!r}")
-        if path.parts and path.parts[0] in {".git", ".anka"}:
-            raise RuntimeError(f"Protected patch path: {relative_path!r}")
-
-        target = (self.root_path / path).resolve(strict=False)
-        try:
-            target.relative_to(self.root_path)
-        except ValueError as exc:
-            raise RuntimeError(f"Patch path escapes workspace: {relative_path!r}") from exc
-        return target
+        return resolve_workspace_path(self.root_path, relative_path)
 
     def _create_parent_directories(
         self,
@@ -244,21 +353,3 @@ class AutonomousExecutor:
             cursor = cursor.parent
         directory.mkdir(parents=True, exist_ok=True)
         created_dirs.extend(reversed(missing))
-
-    @staticmethod
-    def _atomic_write(target: Path, data: bytes) -> None:
-        fd, temp_name = tempfile.mkstemp(
-            prefix=f".{target.name}.anka-",
-            dir=str(target.parent),
-        )
-        try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(data)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temp_name, target)
-        finally:
-            try:
-                os.unlink(temp_name)
-            except FileNotFoundError:
-                pass

@@ -5,11 +5,23 @@ Anka Model Adapter - Local Ollama Models
 import logging
 from typing import Any, Dict, List, Optional
 
-from anka.models.adapters.http import post_json
+from anka.models.adapters.http import ProviderError, get_json, post_json
 from anka.models.base import ModelAdapter, ModelCapabilities, ModelResponse
 from anka.protocols.messages import AnkaMessage
 
 logger = logging.getLogger("anka.models.adapters.local_ollama")
+
+
+def list_local_models(host: str = "http://localhost:11434", timeout: float = 5.0) -> List[str]:
+    """Return installed models, most recently modified first, or an empty list.
+
+    A stopped server refuses at once; only one that is busy generating is slow.
+    """
+    try:
+        models = get_json(f"{host.rstrip('/')}/api/tags", timeout=timeout).get("models", [])
+        return [str(model["name"]) for model in models]
+    except (ProviderError, ValueError, KeyError, TypeError):
+        return []
 
 
 class OllamaAdapter(ModelAdapter):
@@ -55,6 +67,8 @@ class OllamaAdapter(ModelAdapter):
             "options": {
                 "temperature": temperature,
                 "num_predict": max_tokens or 2048,
+                # Ollama's small default silently drops the start of long prompts.
+                "num_ctx": 16_384,
             },
         }
         if tools:
@@ -77,6 +91,6 @@ class OllamaAdapter(ModelAdapter):
             tokens_output=output_tokens,
             cost_usd=0.0,
             model_name=self.model_name,
-            finish_reason="stop" if result.get("done", True) else "length",
+            finish_reason=str(result.get("done_reason") or "stop"),
             raw_response=result,
         )

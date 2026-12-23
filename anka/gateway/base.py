@@ -14,7 +14,7 @@ class GatewayRequest:
 
     prompt: str
     system_prompt: Optional[str] = None
-    model_name: str = "claude-3-5-sonnet"
+    model_name: str = "claude-sonnet-5-6"
     temperature: float = 0.2
     max_tokens: int = 2048
     stop_sequences: List[str] = field(default_factory=list)

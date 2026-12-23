@@ -9,22 +9,19 @@ and applies the approved batch atomically.
 
 ## Why Anka
 
-- **Repository aware:** sends a bounded file tree, Git summary, README excerpt,
-  and relevant source snippets to the model.
-- **Safe by default:** generated paths cannot escape the workspace; `.git` and
-  `.anka` are protected.
-- **Explicit approval:** Safe mode does not modify files until the user accepts
-  the proposed change set.
-- **Atomic writes:** a failed batch is rolled back instead of leaving a
-  partially modified repository.
-- **Provider independent:** supports Anthropic, OpenAI, OpenRouter, DeepSeek,
-  Gemini, and a local Ollama endpoint.
-- **Terminal-native workflow:** blinking cursor, multiline editing, command and
-  file completion, Plan/Act switching, and a live workspace status bar.
-- **Responsive chat path:** common greetings are local; remote chat uses a
-  short, single-attempt latency policy that cannot silently expand into minutes.
-- **Honest output:** reports what was planned and written without claiming that
-  tests or commands ran when they did not.
+- **Works unattended:** queue tasks, run `anka work`, and come back to changes
+  whose tests passed.
+- **Tests before writing:** every change is applied to a copy and tested in a
+  sandbox without network or credentials. Failures go back to the model.
+- **Reversible:** `anka undo` restores the files a task changed.
+- **Explicit approval:** in Safe mode you see the diff and the test result, and
+  nothing is written until you accept.
+- **Repository aware:** the console answers questions by reading, searching, and
+  diffing your project.
+- **Atomic writes:** a failed batch is rolled back, and files edited while a task
+  was running are never overwritten.
+- **Provider independent:** Anthropic, OpenAI, OpenRouter, DeepSeek, Gemini, and
+  local models through Ollama.
 
 ## Quick start
 
@@ -39,7 +36,8 @@ source .venv/bin/activate
 python -m pip install -e .
 ```
 
-Configure a provider:
+Configure a provider, or skip this step if Ollama is running with a model
+installed:
 
 ```bash
 anka login --provider openrouter
@@ -60,60 +58,90 @@ anka run "Fix the scheduler and update its tests" \
   --approval-mode Safe
 ```
 
+## Working without you
+
+```bash
+anka queue add "Handle empty input in the parser and add a test"
+anka queue add "Fix the date formatting bug in reports.py"
+anka work --total-budget 10
+```
+
+`anka work` runs tasks one after another and exits when the queue is empty;
+`--watch` keeps it waiting for more. It never asks questions, so it is stricter
+than Safe mode. A change is applied only if:
+
+- the project's tests ran and passed (`--allow-untested` lifts this for projects
+  without tests);
+- the original versions of any rewritten tests pass too;
+- no affected file was edited in the meantime;
+- the task and total budgets were respected.
+
+Tasks survive restarts. If a worker crashes, its task is retried once.
+
 ## Task lifecycle
 
 ```mermaid
 flowchart TD
-    A["Inspect workspace"] --> B["Analyze request"]
-    B --> C["Plan file changes"]
-    C --> D["Generate and validate files"]
-    D --> E{"Approved?"}
-    E -->|Yes| F["Apply atomic batch"]
+    A["Inspect workspace"] --> B["Plan files"]
+    B --> C["Generate files"]
+    C --> D["Test a copy in the sandbox"]
+    D -->|Failed| R["Repair, at most twice"]
+    R --> D
+    D -->|Passed| E{"Approved?"}
+    E -->|Yes| F["Save restore point and apply"]
     E -->|No| G["Leave workspace unchanged"]
 ```
 
-Anka currently generates complete file contents, not line-oriented diffs. An
-existing target is labeled as an update; a new target is labeled as a create.
+Python tests (pytest) and `npm test` are detected automatically. For anything
+else, set the commands in `.anka.yaml`:
+
+```yaml
+validation:
+  commands: ["go test ./..."]
+  timeout_seconds: 300
+  max_repairs: 2
+```
+
+The sandbox uses `sandbox-exec` on macOS and `bwrap` (bubblewrap) on Linux.
+Without either, generated code is never executed and changes are marked as not
+tested. Tests that need the network fail inside it.
 
 ## CLI
 
 | Command | Purpose |
 | --- | --- |
-| `anka` | Start the interactive shell |
-| `anka shell` | Start the interactive shell explicitly |
-| `anka run "<task>"` | Plan and execute one repository task |
-| `anka login --provider <name>` | Store provider configuration securely |
-| `anka config` | Inspect resolved configuration without revealing secrets |
-| `anka status` | Show workspace and active-model status |
-| `anka doctor` | Check Python, Git, workspace, and provider readiness |
+| `anka` | Start the interactive console |
+| `anka run "<task>"` | Run one task (`--model`, `--budget`, `--approval-mode`) |
+| `anka queue add\|list\|show\|cancel` | Manage unattended tasks |
+| `anka work` | Run queued tasks without questions |
+| `anka undo` | Revert the last applied task |
+| `anka login --provider <name>` | Store a provider key |
+| `anka config` / `status` / `doctor` | Inspect the installation |
 
-### Interactive composer
+### Console
 
-The shell uses a terminal-native composer instead of a sequence of plain
-`input()` prompts:
+Type a question or describe a change; Anka decides which it is. `/ask` and
+`/task` override that decision.
 
 | Input | Action |
 | --- | --- |
-| `/` or `Ctrl+P` | Complete shell commands |
-| `@path` | Complete and prioritize a workspace file in task context |
-| `Tab` | Switch between Plan and Act modes |
-| `Shift+Tab` | Switch between Safe and Autonomous approval |
-| `Esc+Enter` or `Ctrl+J` | Insert a newline |
-| `Enter` | Submit the request |
-| `Ctrl+C` | Clear the draft; press again on an empty draft to interrupt |
-| `Ctrl+D` | Exit from an empty draft |
+| `/` or `Ctrl+P` | Command menu |
+| `@path` | Mention a file |
+| `!command` | Run a shell command yourself |
+| `Tab` | Switch between Plan and Act, or complete |
+| `Shift+Tab` | Switch between Safe and Autonomous |
+| `Ctrl+J` or `Esc Enter` | New line |
+| `Ctrl+C` | Clear the draft, or stop the current work |
+| `Ctrl+D` | Leave |
 
-Interactive commands include `/help`, `/model`, `/models`, `/plan`, `/act`,
-`/tools`, `/config`, `/status`, `/processes`, `/events`, `/mode`, `/clear`, and
-`/exit`.
+`/help` lists every command, including `/diff`, `/test`, `/undo`, `/queue`,
+`/work`, `/models`, `/sessions`, and `/usage`.
 
 ### Approval modes
 
-- **Safe:** displays the plan and requires confirmation before writing.
-- **Autonomous:** applies a valid generated batch without confirmation. Use
-  only in an isolated, version-controlled workspace.
-- **PlanOnly:** used by the API when `auto_apply` is false; no files are
-  changed.
+- **Safe:** shows the diff and test result, then asks.
+- **Autonomous:** applies without asking unless tests fail.
+- **PlanOnly:** used by the API when `auto_apply` is false; nothing is written.
 
 ## Configuration and credentials
 
@@ -132,16 +160,14 @@ Provider environment variables take precedence over stored values:
 - `GEMINI_API_KEY`
 - `OLLAMA_HOST`
 
-Set `ANKA_MODEL` to select a supported model for a new shell session, or use
-`/model <model-id>` for a session-only override. With OpenRouter credentials
-and no override, Anka uses `openrouter/free` and asks OpenRouter to prioritize
-provider throughput. Free capacity is shared and can still be slow or
-temporarily unavailable.
+Set `ANKA_MODEL`, pass `--model`, or use `/model <model-id>` to choose a model.
+Otherwise Anka uses the first configured provider, then the most recently
+updated local Ollama model. `openrouter/free` capacity is shared and can be slow
+or unavailable.
 
-Conversational requests use one provider attempt with a 25-second timeout.
-Repository generation keeps the gateway's retry and fallback policy because a
-partially planned code task benefits from resilience. Short greetings such as
-`selam` and `hello` are answered locally without a provider request.
+Conversations use one provider attempt. Tasks retry transient errors, respect
+`Retry-After`, and fall back to other configured providers. Greetings are
+answered locally.
 
 When available, Anka reads secrets from the operating-system keyring. Its
 fallback credential file is stored outside the repository with `0600`
@@ -153,6 +179,7 @@ Install the API dependencies:
 
 ```bash
 python -m pip install -e ".[api]"
+export ANKA_API_TOKEN="$(openssl rand -hex 32)"
 uvicorn anka.api.server:app --host 127.0.0.1 --port 8000
 ```
 
@@ -160,6 +187,7 @@ Submit a plan-only task:
 
 ```bash
 curl -X POST http://127.0.0.1:8000/v1/tasks/submit \
+  -H "Authorization: Bearer $ANKA_API_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "task_description": "Review the scheduler",
@@ -168,8 +196,12 @@ curl -X POST http://127.0.0.1:8000/v1/tasks/submit \
   }'
 ```
 
-Do not expose the API publicly without adding authentication, authorization,
-rate limiting, and workspace isolation.
+Query `/v1/tasks/<task_id>` for the result and post to
+`/v1/tasks/<task_id>/cancel` to stop it. Without `ANKA_API_TOKEN` every `/v1`
+endpoint refuses requests. `auto_apply` additionally requires the operator to set
+`ANKA_API_ALLOW_AUTO_APPLY=1`.
+
+The API serves one workspace with one token. Do not expose it publicly.
 
 ## Architecture
 
@@ -180,7 +212,8 @@ CLI / API
   ├── intent routing
   ├── bounded repository context
   ├── provider gateway
-  ├── generation and validation pipeline
+  ├── generation pipeline
+  ├── sandboxed tests and repair
   └── transactional workspace writer
 ```
 

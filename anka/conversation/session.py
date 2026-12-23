@@ -153,6 +153,34 @@ class SessionManager:
             except FileNotFoundError:
                 pass
 
+    def list_sessions(self, limit: int = 10) -> List[ConversationSession]:
+        """Return the most recently used conversations that contain a turn."""
+        paths = sorted(
+            self.storage_dir.glob("session-*.json"),
+            key=lambda path: path.stat().st_mtime,
+            reverse=True,
+        )
+        sessions: List[ConversationSession] = []
+        for path in paths:
+            session = SessionManager(self.storage_dir).get_or_create_session(path.stem)
+            if session.turns:
+                sessions.append(session)
+            if len(sessions) >= limit:
+                break
+        return sessions
+
+    def resume(self, session_id: str) -> ConversationSession:
+        """Continue a stored conversation."""
+        self._validate_session_id(session_id)
+        if not (self.storage_dir / f"{session_id}.json").is_file():
+            raise KeyError(session_id)
+        self._active_session = None
+        return self.get_or_create_session(session_id)
+
+    def start_new(self) -> None:
+        """Begin a new conversation with the next turn."""
+        self._active_session = None
+
     @staticmethod
     def _validate_session_id(session_id: str) -> None:
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", session_id):

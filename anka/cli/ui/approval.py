@@ -46,7 +46,7 @@ class ApprovalManager:
         self.console.print(
             "  [bold cyan]Y[/bold cyan] Apply   "
             "[bold cyan]N[/bold cyan] Cancel   "
-            "[bold cyan]E[/bold cyan] Review details"
+            "[bold cyan]E[/bold cyan] Review full diff"
         )
         user_choice = await self._read_choice("Choose [y/N/e]: ")
 

@@ -1,0 +1,58 @@
+"""Workspace path rules shared by every component that reads or writes files."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from pathlib import Path
+
+# Compared case-insensitively and at any depth: macOS and Windows treat ".GIT"
+# as ".git", and a nested repository's hooks are as dangerous as the root's.
+PROTECTED_NAMES = frozenset({".git", ".anka", ".anka.yaml"})
+
+
+def config_root() -> Path:
+    """Return the global Anka state directory."""
+    configured = os.environ.get("ANKA_CONFIG_DIR")
+    return Path(configured).expanduser() if configured else Path.home() / ".anka"
+
+
+def is_protected(path: Path) -> bool:
+    """Return True when any component names Anka or Git control data."""
+    return any(part.casefold() in PROTECTED_NAMES for part in path.parts)
+
+
+def resolve_workspace_path(root: Path, relative_path: str) -> Path:
+    """Resolve a model-supplied path, rejecting escapes and protected files."""
+    value = str(relative_path).strip()
+    path = Path(value)
+    if not value or path.is_absolute() or ".." in path.parts:
+        raise RuntimeError(f"Unsafe patch path: {relative_path!r}")
+    if is_protected(path):
+        raise RuntimeError(f"Protected patch path: {relative_path!r}")
+
+    resolved_root = root.resolve()
+    target = (resolved_root / path).resolve(strict=False)
+    try:
+        resolved_relative = target.relative_to(resolved_root)
+    except ValueError as exc:
+        raise RuntimeError(f"Patch path escapes workspace: {relative_path!r}") from exc
+    if is_protected(resolved_relative):
+        raise RuntimeError(f"Protected patch path: {relative_path!r}")
+    return target
+
+
+def atomic_write(target: Path, data: bytes) -> None:
+    """Replace a file so that readers see the old or the new content, never a mix."""
+    fd, temp_name = tempfile.mkstemp(prefix=f".{target.name}.anka-", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_name, target)
+    finally:
+        try:
+            os.unlink(temp_name)
+        except FileNotFoundError:
+            pass

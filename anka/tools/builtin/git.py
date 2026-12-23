@@ -2,12 +2,23 @@
 Anka Builtin Tool - Git Version Control Operations
 """
 
+from __future__ import annotations
+
 import asyncio
+import re
 import shlex
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from anka.tools.base import BaseTool, ToolResult
+
+# Options such as --output, --ext-diff, and --no-index would let a "read" write
+# files, run programs, or leave the repository, so only known-safe ones pass.
+SAFE_READ_OPTION = re.compile(
+    r"-\d+|-n\d*|-p|-s|--short|--porcelain|--branch|--stat|--oneline|--cached|--staged"
+    r"|--name-only|--name-status|--no-color|--graph|--all|--max-count=\d+"
+    r"|--since=[\w .:-]+|--until=[\w .:-]+|--author=[\w .@-]+"
+)
 
 
 class GitTool(BaseTool):
@@ -51,9 +62,25 @@ class GitTool(BaseTool):
         except ValueError as exc:
             return ToolResult(success=False, output="", error=f"Invalid git arguments: {exc}")
 
+        return await self.run(subcommand, parsed_args)
+
+    async def run(self, subcommand: str, parsed_args: List[str]) -> ToolResult:
+        """Run a subcommand with already separated arguments."""
+        if subcommand != "commit":
+            unsafe = [
+                arg
+                for arg in parsed_args
+                if arg.startswith("-") and arg != "--" and not SAFE_READ_OPTION.fullmatch(arg)
+            ]
+            if unsafe:
+                return ToolResult(
+                    success=False, output="", error=f"Unsupported git option: {unsafe[0]}"
+                )
+
         try:
             proc = await asyncio.create_subprocess_exec(
                 "git",
+                "--no-pager",
                 subcommand,
                 *parsed_args,
                 cwd=str(self.root_path),

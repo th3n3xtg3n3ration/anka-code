@@ -1,32 +1,25 @@
-"""
-Concise Architectural Explain Renderer for Anka AIOS CLI
-"""
+"""Full review of proposed changes for the CLI."""
 
 from __future__ import annotations
 
 from typing import Any, List, Optional
 
 from rich.console import Console
+from rich.markup import escape
+
+from anka.cli.ui.diff import diff_lines, render_diff_lines
 
 
 class ExplainRenderer:
-    """Renders concise 'Why these files?' explanations matching Claude Code UX."""
+    """Show the purpose and the complete diff of every file."""
 
     def __init__(self, console: Optional[Console] = None) -> None:
         self.console = console or Console()
 
     def render_explanation(self, patches: List[Any]) -> None:
-        """Render concise per-file explanation."""
-        self.console.print("\n[bold cyan]Why these files?[/bold cyan]")
         for patch in patches:
-            action = getattr(patch, "action_type", "CREATE_FILE")
-            file_path = getattr(patch, "file_path", "")
-            desc = getattr(patch, "description", "") or "Source module."
-            rel_name = file_path.split("/")[-1] if "/" in file_path else file_path
-
-            if action == "CREATE_DIR":
-                self.console.print(f"  [bold white]{file_path}/[/bold white]")
-                self.console.print("  Target workspace directory.\n")
-            else:
-                self.console.print(f"  [bold white]{rel_name}[/bold white]")
-                self.console.print(f"  {desc.capitalize()}.\n")
+            path = escape(getattr(patch, "file_path", ""))
+            description = escape(getattr(patch, "description", "") or "No description")
+            self.console.print(f"[bold]{path}[/bold] [dim]{description}[/dim]")
+            render_diff_lines(self.console, diff_lines(patch))
+            self.console.print()

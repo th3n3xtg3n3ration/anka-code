@@ -1,0 +1,28 @@
+"""Keep the test suite away from the developer's real credentials and state."""
+
+import pytest
+
+from anka.cli import credentials
+from anka.gateway import router
+
+PROVIDER_VARIABLES = (
+    "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "GEMINI_API_KEY",
+    "OLLAMA_HOST",
+    "ANKA_MODEL",
+    "ANKA_API_TOKEN",
+    "ANKA_API_ALLOW_AUTO_APPLY",
+)
+
+
+@pytest.fixture(autouse=True)
+def isolated_environment(monkeypatch, tmp_path_factory):
+    """Hide real keys, the OS keyring, and ~/.anka from every test."""
+    for name in PROVIDER_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path_factory.mktemp("anka-config")))
+    monkeypatch.setattr(credentials, "HAS_KEYRING", False)
+    monkeypatch.setattr(router, "list_local_models", lambda _host: [])

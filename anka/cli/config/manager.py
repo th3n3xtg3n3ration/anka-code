@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 class ModelConfig(BaseModel):
     """LLM Router configuration settings."""
 
-    default_model: str = "claude-3-5-sonnet"
+    default_model: str = "claude-sonnet-5-6"
     fallback_model: str = "deepseek-v3"
     temperature: float = 0.2
     max_tokens: int = 4096
@@ -26,6 +26,14 @@ class BudgetConfig(BaseModel):
     max_usd_per_task: float = 5.0
     warning_threshold_usd: float = 4.0
     auto_stop_on_limit: bool = True
+
+
+class ValidationConfig(BaseModel):
+    """How generated changes are checked before they reach the workspace."""
+
+    commands: List[str] = Field(default_factory=list)
+    timeout_seconds: float = Field(default=300.0, gt=0)
+    max_repairs: int = Field(default=2, ge=0, le=10)
 
 
 class UIConfig(BaseModel):
@@ -42,6 +50,7 @@ class AnkaCLIConfig(BaseModel):
     profile: str = "default"
     models: ModelConfig = Field(default_factory=ModelConfig)
     budget: BudgetConfig = Field(default_factory=BudgetConfig)
+    validation: ValidationConfig = Field(default_factory=ValidationConfig)
     ui: UIConfig = Field(default_factory=UIConfig)
     custom_aliases: Dict[str, str] = Field(default_factory=dict)
 

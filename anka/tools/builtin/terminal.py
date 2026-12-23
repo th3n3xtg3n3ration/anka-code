@@ -2,7 +2,11 @@
 Anka Builtin Tool - Shell Terminal Execution
 """
 
+from __future__ import annotations
+
 import asyncio
+import os
+import signal
 import time
 from pathlib import Path
 from typing import Any, Dict
@@ -57,6 +61,7 @@ class TerminalTool(BaseTool):
                 cwd=str(self.root_path),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
             )
             try:
                 stdout, stderr = await asyncio.wait_for(
@@ -64,7 +69,8 @@ class TerminalTool(BaseTool):
                     timeout=self.timeout_seconds,
                 )
             except asyncio.TimeoutError:
-                proc.kill()
+                # The shell's children hold the pipes open, so stop the whole group.
+                os.killpg(proc.pid, signal.SIGKILL)
                 await proc.communicate()
                 return ToolResult(
                     success=False,

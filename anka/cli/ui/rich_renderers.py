@@ -30,8 +30,8 @@ class RichUIRenderer:
             display_model = "OpenRouter (Free)"
         elif model_name in {"openrouter/auto", "openrouter/auto-beta"}:
             display_model = "OpenRouter (Auto)"
-        elif model_name == "claude-3-5-sonnet":
-            display_model = "Claude 3.5 Sonnet"
+        elif model_name == "claude-sonnet-5-6":
+            display_model = "Claude Sonnet 5.6"
         elif model_name == "gpt-4o":
             display_model = "GPT-4o"
 

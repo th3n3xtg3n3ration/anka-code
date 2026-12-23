@@ -7,9 +7,11 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from anka.gateway import AIGateway, GatewayRequest
+
+MAX_PLANNED_FILES = 5
 
 
 @dataclass
@@ -33,7 +35,6 @@ class IntentAnalyzer:
 
     def __init__(self, gateway: AIGateway) -> None:
         self.gateway = gateway
-        self.last_cost_usd = 0.0
 
     async def analyze(
         self,
@@ -59,22 +60,24 @@ class IntentAnalyzer:
             "Do NOT include extra text or markdown formatting outside the JSON."
         )
 
-        req = GatewayRequest(prompt=prompt, max_tokens=1024, temperature=0.1)
+        req = GatewayRequest(prompt=prompt, max_tokens=2048, temperature=0.1, timeout_seconds=180.0)
 
         resp = await self.gateway.execute_request(req)
-        self.last_cost_usd = resp.cost_usd
-        raw = _strip_json_fence(resp.text)
+        raw = resp.text
         try:
-            data = json.loads(raw)
+            data = _parse_json(raw)
         except json.JSONDecodeError as exc:
             raise RuntimeError("Intent analyzer returned invalid JSON") from exc
         if not isinstance(data, dict):
             raise RuntimeError("Intent analyzer response must be a JSON object")
 
-        project_name = str(data.get("project_name") or "").strip()
         change_mode = str(data.get("change_mode") or "create").strip().lower()
         if change_mode not in {"modify", "create"}:
             raise RuntimeError("Intent analyzer returned an invalid change_mode")
+        # Only new projects have a name of their own to put files under.
+        project_name = (
+            "." if change_mode == "modify" else str(data.get("project_name") or "").strip()
+        )
         if not project_name:
             raise RuntimeError("Intent analyzer did not provide project_name")
         if project_name != "." and (
@@ -99,7 +102,6 @@ class FileTreeGenerator:
 
     def __init__(self, gateway: AIGateway) -> None:
         self.gateway = gateway
-        self.last_cost_usd = 0.0
 
     async def generate_file_tree(
         self,
@@ -108,29 +110,39 @@ class FileTreeGenerator:
         repository_context: str = "",
     ) -> List[Dict[str, str]]:
         """Generate file paths and metadata descriptions."""
+        if spec.change_mode == "modify":
+            rules = (
+                "This changes an EXISTING repository. Choose the fewest files that complete the "
+                "request, usually one or two.\n"
+                "Copy existing paths exactly as listed above; do not add directories to them.\n"
+                "Do not list documentation, configuration, or existing test files unless the "
+                "request asks to change them. Existing tests must keep passing unchanged.\n"
+            )
+            example = '[{"path": "existing_file.py", "description": "What changes here"}]'
+        else:
+            rules = (
+                f"This creates the NEW project '{spec.project_name}' ({spec.project_type}, "
+                f"frontend: {spec.frontend_stack}, backend: {spec.backend_stack}).\n"
+                f"Put its 1-{MAX_PLANNED_FILES} files under '{spec.project_name}/', including a "
+                "test file when it contains logic.\n"
+            )
+            example = f'[{{"path": "{spec.project_name}/main.py", "description": "Entry point"}}]'
         prompt = (
-            f"You are the Architecture Planner. Design a modular file tree for project '{spec.project_name}' ({spec.project_type}).\n"
-            f"User Prompt: '{user_prompt}'\n"
-            f"Tech Stack: Frontend={spec.frontend_stack}, Backend={spec.backend_stack}.\n"
-            f"Change Mode: {spec.change_mode}.\n"
-            f"Current Repository Context:\n{repository_context or 'No existing repository context.'}\n"
-            "List only the 1-5 files that must be created or fully rewritten.\n"
-            "Prefer existing repository paths for modification tasks.\n"
-            "Respond ONLY with a valid JSON array matching this schema:\n"
-            "[\n"
-            '  {"path": "folder_name/index.html", "description": "Frontend UI layout"},\n'
-            '  {"path": "folder_name/server.py", "description": "Web server"}\n'
-            "]\n"
-            "Do NOT generate source code. Do NOT include markdown text outside JSON."
+            "You plan which files a code change touches.\n"
+            f"Repository:\n{repository_context or 'Empty.'}\n\n"
+            f"Request: {user_prompt}\n\n"
+            f"{rules}"
+            f"Reply ONLY with a JSON array of at most {MAX_PLANNED_FILES} files, for example:\n"
+            f"{example}\n"
+            "Do not write source code."
         )
 
-        req = GatewayRequest(prompt=prompt, max_tokens=1024, temperature=0.1)
+        req = GatewayRequest(prompt=prompt, max_tokens=2048, temperature=0.1, timeout_seconds=180.0)
 
         resp = await self.gateway.execute_request(req)
-        self.last_cost_usd = resp.cost_usd
-        raw = _strip_json_fence(resp.text)
+        raw = resp.text
         try:
-            data = json.loads(raw)
+            data = _parse_json(raw)
         except json.JSONDecodeError as exc:
             raise RuntimeError("File tree generator returned invalid JSON") from exc
         if not isinstance(data, list) or not data:
@@ -149,15 +161,17 @@ class FileTreeGenerator:
                     "description": str(item.get("description") or "Generated module"),
                 }
             )
-        return files
+        return files[:MAX_PLANNED_FILES]
 
 
-def _strip_json_fence(value: str) -> str:
-    raw = value.strip()
-    if raw.startswith("```"):
-        lines = raw.splitlines()
-        lines = lines[1:]
-        if lines and lines[-1].strip().startswith("```"):
-            lines = lines[:-1]
-        raw = "\n".join(lines).strip()
-    return raw
+def _parse_json(value: str) -> Any:
+    """Decode the first JSON document in a reply, ignoring reasoning, fences, and prose."""
+    text = re.sub(r"<think>.*?</think>", "", value, flags=re.DOTALL)
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r"[{\[]", text):
+        try:
+            document, _end = decoder.raw_decode(text[match.start() :])
+        except json.JSONDecodeError:
+            continue
+        return document
+    raise json.JSONDecodeError("No JSON document found", text, 0)

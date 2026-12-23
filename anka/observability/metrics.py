@@ -29,13 +29,17 @@ class PrometheusMetricsCollector:
     def record_task_submitted(self) -> None:
         self.metrics.total_tasks_submitted += 1
 
-    def record_task_completed(self, tokens: int, cost_usd: float, model_name: str) -> None:
+    def record_task_completed(self) -> None:
         self.metrics.total_tasks_completed += 1
+
+    def record_usage(self, tokens: int, cost_usd: float, models: Dict[str, int]) -> None:
+        """Add consumption of any finished task; failed ones cost money too."""
         self.metrics.total_tokens_used += tokens
         self.metrics.total_cost_usd += cost_usd
-        self.metrics.model_request_counts[model_name] = (
-            self.metrics.model_request_counts.get(model_name, 0) + 1
-        )
+        for model_name, count in models.items():
+            self.metrics.model_request_counts[model_name] = (
+                self.metrics.model_request_counts.get(model_name, 0) + count
+            )
 
     def record_task_failed(self) -> None:
         self.metrics.total_tasks_failed += 1

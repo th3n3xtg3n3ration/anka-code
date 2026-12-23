@@ -4,15 +4,17 @@ V2 Project Generation Architecture - Multi-Stage Generation Pipeline
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from anka.context.builder import RepositoryContext
-from anka.gateway import AIGateway
+from anka.context.builder import RepositoryContext, WorkspaceContextBuilder
+from anka.gateway import AIGateway, MeteredGateway, TaskUsage
 from anka.generation.queue import SingleFileCodeGenerator
 from anka.generation.reviewer import CodeReviewer
-from anka.generation.spec import FileTreeGenerator, IntentAnalyzer
+from anka.generation.spec import FileTreeGenerator, IntentAnalyzer, ProjectSpecification
+from anka.workspace import resolve_workspace_path
 
 
 @dataclass
@@ -24,6 +26,21 @@ class GeneratedPatch:
     file_path: str
     content: str
     description: str
+    # Hash of the file the model was shown; None when the file did not exist.
+    base_sha256: Optional[str] = None
+    original: str = ""
+
+
+def is_test_file(file_path: str) -> bool:
+    """Recognize the usual test file layouts for the supported ecosystems."""
+    path = Path(file_path)
+    name = path.name.lower()
+    return (
+        name.startswith("test_")
+        or name == "conftest.py"
+        or path.stem.lower().endswith(("_test", ".test", ".spec"))
+        or any(part.lower() in {"tests", "test", "__tests__"} for part in path.parts[:-1])
+    )
 
 
 class V2ProjectPipeline:
@@ -37,13 +54,25 @@ class V2ProjectPipeline:
     Step 6: Patch Builder
     """
 
-    def __init__(self, gateway: AIGateway, root_path: Optional[Path] = None) -> None:
-        self.gateway = gateway
-        self.root_path = root_path or Path.cwd()
+    def __init__(
+        self,
+        gateway: AIGateway,
+        root_path: Optional[Path] = None,
+        model_name: Optional[str] = None,
+    ) -> None:
+        self.gateway = MeteredGateway(gateway, model_name)
+        self.root_path = (root_path or Path.cwd()).resolve()
         self.intent_analyzer = IntentAnalyzer(self.gateway)
         self.tree_generator = FileTreeGenerator(self.gateway)
         self.code_generator = SingleFileCodeGenerator(self.gateway)
         self.reviewer = CodeReviewer()
+        self._spec: Optional[ProjectSpecification] = None
+        self._repository_files: Dict[str, str] = {}
+
+    @property
+    def usage(self) -> TaskUsage:
+        """Return what the current task has consumed so far."""
+        return self.gateway.usage
 
     async def run_pipeline(
         self,
@@ -54,107 +83,167 @@ class V2ProjectPipeline:
     ) -> List[GeneratedPatch]:
         """Execute multi-stage code generation pipeline sequentially."""
         progress = progress_callback or (lambda _message: None)
-        if max_budget_usd is not None and max_budget_usd <= 0:
-            raise ValueError("max_budget_usd must be greater than zero")
-        spent_usd = 0.0
-
-        def charge(cost_usd: float) -> None:
-            nonlocal spent_usd
-            spent_usd += max(0.0, cost_usd)
-            if max_budget_usd is not None and spent_usd > max_budget_usd:
-                raise RuntimeError(
-                    f"Task budget exceeded: spent ${spent_usd:.4f} of ${max_budget_usd:.4f}"
-                )
-
+        self.gateway.start_task(max_budget_usd)
         context_text = self._format_repository_context(repository_context)
-        repository_files = repository_context.file_snippets if repository_context else {}
+        self._repository_files = repository_context.file_snippets if repository_context else {}
 
-        # Step 1 & 2: Intent Analysis & Architecture Specification
         progress("Analyzing request")
         spec = await self.intent_analyzer.analyze(user_prompt, context_text)
-        charge(self.intent_analyzer.last_cost_usd)
+        self._spec = spec
 
-        # Step 3: File Tree Metadata Generation
         progress("Planning changes")
         file_tree_info = await self.tree_generator.generate_file_tree(
             user_prompt,
             spec,
             context_text,
         )
-        charge(self.tree_generator.last_cost_usd)
 
-        # Step 4 & 5: Sequential Single-File Code Generation & Review
-        patches: List[GeneratedPatch] = []
-        generated_files: Dict[str, str] = {}
-
+        patches: Dict[str, GeneratedPatch] = {}
+        if spec.change_mode == "modify":
+            self._correct_paths(file_tree_info)
         for index, file_info in enumerate(file_tree_info, start=1):
-            rel_path = self._validate_relative_path(file_info.get("path", ""))
-            if not rel_path or rel_path == spec.project_name:
+            target_path = resolve_workspace_path(self.root_path, file_info["path"])
+            rel_path = Path(file_info["path"].strip()).as_posix()
+            if rel_path == spec.project_name or rel_path in patches or target_path.is_dir():
                 continue
 
-            # Query LLM for this SINGLE file
             progress(f"Generating {rel_path} ({index}/{len(file_tree_info)})")
+            original = target_path.read_bytes() if target_path.is_file() else None
+            original_text = self._decode(rel_path, original)
+            content = await self._generate_valid_file(
+                user_prompt,
+                {**file_info, "path": rel_path},
+                {path: patch.content for path, patch in patches.items()},
+                progress,
+                current_content=original_text,
+            )
+            patches[rel_path] = GeneratedPatch(
+                target_dir=target_path.parent,
+                action_type="CREATE_FILE" if original is None else "PATCH_FILE",
+                file_path=rel_path,
+                content=content,
+                description=file_info.get("description", "Generated module"),
+                base_sha256=None if original is None else hashlib.sha256(original).hexdigest(),
+                original=original_text or "",
+            )
+
+        return list(patches.values())
+
+    def _correct_paths(self, file_tree_info: List[Dict[str, str]]) -> None:
+        """Map an invented location of an existing file back to the real one.
+
+        Models tend to answer "calc/calc.py" for "calc.py". Only a path whose
+        directory does not exist and whose name is unique is corrected.
+        """
+        by_name: Dict[str, List[str]] = {}
+        for path in WorkspaceContextBuilder(self.root_path).list_files(limit=2_000):
+            by_name.setdefault(Path(path).name, []).append(path)
+        for file_info in file_tree_info:
+            planned = Path(file_info["path"])
+            existing = by_name.get(planned.name, [])
+            if (
+                len(existing) == 1
+                and planned.name != "__init__.py"
+                and not (self.root_path / planned.parent).exists()
+            ):
+                file_info["path"] = existing[0]
+
+    async def repair(
+        self,
+        user_prompt: str,
+        patches: List[GeneratedPatch],
+        failure_output: str,
+        progress_callback: Optional[Callable[[str], None]] = None,
+    ) -> List[GeneratedPatch]:
+        """Regenerate the files implicated in a failed validation run.
+
+        Test files that existed before the task are never rewritten here: making
+        an existing test agree with broken code is not a repair.
+        """
+        if self._spec is None:
+            raise RuntimeError("repair requires a completed pipeline run")
+        progress = progress_callback or (lambda _message: None)
+        candidates = [
+            patch
+            for patch in patches
+            if patch.action_type == "CREATE_FILE" or not is_test_file(patch.file_path)
+        ]
+        mentioned = [patch for patch in candidates if patch.file_path in failure_output]
+        # A traceback often names only the test, so always include non-test sources.
+        targets = {patch.file_path for patch in mentioned} | {
+            patch.file_path for patch in candidates if not is_test_file(patch.file_path)
+        }
+        if not targets:
+            raise RuntimeError("Validation failed only in existing tests; nothing safe to repair")
+
+        contents = {patch.file_path: patch.content for patch in patches}
+        repaired: List[GeneratedPatch] = []
+        for patch in patches:
+            if patch.file_path not in targets:
+                repaired.append(patch)
+                continue
+            progress(f"Repairing {patch.file_path}")
+            content = await self._generate_valid_file(
+                user_prompt,
+                {"path": patch.file_path, "description": patch.description},
+                contents,
+                progress,
+                previous_content=patch.content,
+                validation_error=failure_output,
+            )
+            contents[patch.file_path] = content
+            repaired.append(replace(patch, content=content))
+        if [patch.content for patch in repaired] == [patch.content for patch in patches]:
+            raise RuntimeError("the model repeated the rejected code")
+        return repaired
+
+    async def _generate_valid_file(
+        self,
+        user_prompt: str,
+        file_info: Dict[str, str],
+        generated_files: Dict[str, str],
+        progress: Callable[[str], None],
+        *,
+        current_content: Optional[str] = None,
+        previous_content: Optional[str] = None,
+        validation_error: Optional[str] = None,
+    ) -> str:
+        """Generate one file, allowing a single correction of a syntax error."""
+        assert self._spec is not None
+        rel_path = file_info["path"]
+        # A model that just gave a wrong answer needs some room to give another.
+        temperature = 0.2 if previous_content is None else 0.6
+        for attempt in range(2):
             content = await self.code_generator.generate_single_file(
                 user_prompt=user_prompt,
-                spec=spec,
+                spec=self._spec,
                 target_file_info=file_info,
                 existing_files=generated_files,
-                repository_files=repository_files,
+                repository_files=self._repository_files,
+                previous_content=previous_content,
+                validation_error=validation_error,
+                current_content=current_content,
+                temperature=temperature,
             )
-            charge(self.code_generator.last_cost_usd)
-
-            # Review syntax
             is_valid, validation_error = self.reviewer.review_file_with_feedback(rel_path, content)
-            if not is_valid:
-                # One-time retry with the exact validation failure and previous output.
+            if is_valid:
+                return content
+            previous_content = content
+            temperature = 0.6
+            if attempt == 0:
                 progress(f"Refining {rel_path}")
-                content = await self.code_generator.generate_single_file(
-                    user_prompt=user_prompt,
-                    spec=spec,
-                    target_file_info=file_info,
-                    existing_files=generated_files,
-                    repository_files=repository_files,
-                    previous_content=content,
-                    validation_error=validation_error,
-                )
-                charge(self.code_generator.last_cost_usd)
-                is_valid, validation_error = self.reviewer.review_file_with_feedback(
-                    rel_path, content
-                )
-                if not is_valid:
-                    raise RuntimeError(
-                        f"Generated file '{rel_path}' failed validation twice: {validation_error}"
-                    )
+        raise RuntimeError(
+            f"Generated file '{rel_path}' failed validation twice: {validation_error}"
+        )
 
-            generated_files[rel_path] = content
-
-            target_path = self.root_path / rel_path
-            action_type = "PATCH_FILE" if target_path.is_file() else "CREATE_FILE"
-            patches.append(
-                GeneratedPatch(
-                    target_dir=target_path.parent,
-                    action_type=action_type,
-                    file_path=rel_path,
-                    content=content,
-                    description=file_info.get("description", "Generated module"),
-                )
-            )
-
-        return patches
-
-    def _validate_relative_path(self, value: str) -> str:
-        path = Path(str(value).strip())
-        if not str(value).strip() or path.is_absolute() or ".." in path.parts:
-            raise RuntimeError(f"Generated an unsafe file path: {value!r}")
-        if path.parts and path.parts[0] in {".git", ".anka"}:
-            raise RuntimeError(f"Generated a protected file path: {value!r}")
-        resolved_root = self.root_path.resolve()
-        resolved_path = (resolved_root / path).resolve(strict=False)
+    @staticmethod
+    def _decode(rel_path: str, original: Optional[bytes]) -> Optional[str]:
+        if original is None:
+            return None
         try:
-            resolved_path.relative_to(resolved_root)
-        except ValueError as exc:
-            raise RuntimeError(f"Generated path escapes workspace: {value!r}") from exc
-        return path.as_posix()
+            return original.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise RuntimeError(f"{rel_path} is not a UTF-8 text file") from exc
 
     @staticmethod
     def _format_repository_context(context: Optional[RepositoryContext]) -> str:

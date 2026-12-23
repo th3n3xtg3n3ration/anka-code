@@ -1,11 +1,5 @@
-"""
-Anka Intent Subsystem Package
-"""
+"""Local request classification."""
 
 from anka.intent.router import IntentCategory, IntentDecision, IntentRouter
 
-__all__ = [
-    "IntentRouter",
-    "IntentCategory",
-    "IntentDecision",
-]
+__all__ = ["IntentCategory", "IntentDecision", "IntentRouter"]

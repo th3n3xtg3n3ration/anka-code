@@ -15,16 +15,18 @@ from anka.protocols import AnkaMessage, MessageRole
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "adapter",
+    ("adapter_class", "model_name"),
     [
-        AnthropicAdapter(model_name="claude-3-5-sonnet"),
-        OpenAIAdapter(model_name="gpt-4o"),
-        GoogleAdapter(model_name="gemini-2.5-flash"),
-        DeepSeekAdapter(model_name="deepseek-v3"),
-        OpenRouterAdapter(model_name="openrouter/free"),
+        (AnthropicAdapter, "claude-sonnet-5-6"),
+        (OpenAIAdapter, "gpt-4o"),
+        (GoogleAdapter, "gemini-2.5-flash"),
+        (DeepSeekAdapter, "deepseek-v3"),
+        (OpenRouterAdapter, "openrouter/free"),
     ],
 )
-async def test_remote_adapters_require_credentials(adapter):
+async def test_remote_adapters_require_credentials(adapter_class, model_name):
+    # Built inside the test: adapters read the environment when constructed.
+    adapter = adapter_class(model_name=model_name)
     message = AnkaMessage(role=MessageRole.USER, content="Hello")
 
     with pytest.raises(RuntimeError, match="not configured"):

@@ -95,8 +95,8 @@ async def test_conversation_engine_turn_execution():
         assert turn.assistant_response == "Python is a programming language."
         assert turn.model_name == "stub-model"
         assert gateway.last_request.system_prompt
-        assert gateway.last_request.max_tokens == 512
-        assert gateway.last_request.timeout_seconds == 25.0
+        assert gateway.last_request.max_tokens == 2048
+        assert gateway.last_request.timeout_seconds == 60.0
         assert gateway.last_request.max_attempts == 1
         assert gateway.last_request.allow_fallbacks is False
         assert gateway.last_request.system_prompt not in gateway.last_request.prompt

@@ -2,24 +2,28 @@
 
 from __future__ import annotations
 
+import os
 import shutil
+import sys
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Callable, Iterable, Optional
+from typing import Callable, Dict, Iterable, Optional
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.cursor_shapes import CursorShape, SimpleCursorShapeConfig
 from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import FormattedText
-from prompt_toolkit.history import InMemoryHistory
+from prompt_toolkit.history import FileHistory, History, InMemoryHistory
+from prompt_toolkit.input.typeahead import clear_typeahead
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.styles import Style
-from rich.align import Align
 from rich.console import Console
-from rich.text import Text
+from rich.markup import escape
 
+from anka import __version__
+from anka.cli.commands import COMMANDS
 from anka.context.builder import WorkspaceContextBuilder
 
 
@@ -40,6 +44,9 @@ class ComposerState:
     max_budget_usd: float
     interaction_mode: InteractionMode = InteractionMode.ACT
     approval_mode: str = "Safe"
+    tokens: int = 0
+    cost_usd: float = 0.0
+    queued: int = 0
 
     def toggle_interaction_mode(self) -> InteractionMode:
         self.interaction_mode = (
@@ -54,34 +61,19 @@ class ComposerState:
         return self.approval_mode
 
 
-COMMANDS = {
-    "/help": "Commands and keyboard shortcuts",
-    "/model": "Show or select the session model",
-    "/models": "Available model providers",
-    "/plan": "Inspect and plan without writing files",
-    "/act": "Allow approved workspace changes",
-    "/mode": "Set the approval policy",
-    "/status": "Workspace and model status",
-    "/config": "Resolved configuration",
-    "/tools": "Available tools and policies",
-    "/processes": "Task process state",
-    "/events": "Session event journal",
-    "/doctor": "Environment diagnostics",
-    "/clear": "Clear and redraw the Anka console",
-    "/exit": "End the session",
-}
-
-
 class AnkaCompleter(Completer):
-    """Complete slash commands and repository file mentions."""
+    """Complete slash commands, their arguments, and workspace files."""
 
     def __init__(
         self,
         file_paths: Iterable[str] = (),
-        commands: Optional[dict[str, str]] = None,
+        arguments: Optional[Dict[str, Callable[[], Iterable[str]]]] = None,
     ) -> None:
+        self.set_files(file_paths)
+        self.arguments = arguments or {}
+
+    def set_files(self, file_paths: Iterable[str]) -> None:
         self.file_paths = tuple(sorted(dict.fromkeys(file_paths)))
-        self.commands = commands or COMMANDS
 
     def get_completions(
         self,
@@ -90,44 +82,37 @@ class AnkaCompleter(Completer):
     ) -> Iterable[Completion]:
         del complete_event
         text = document.text_before_cursor
-
         if text.startswith("/") and " " not in text:
-            prefix = text.lower()
-            for command, description in self.commands.items():
-                if command.startswith(prefix):
+            for command in COMMANDS.values():
+                if command.name.startswith(text.lower()):
                     yield Completion(
-                        command,
+                        command.name,
                         start_position=-len(text),
-                        display=command,
-                        display_meta=description,
+                        display=f"{command.name} {command.usage}".strip(),
+                        display_meta=command.description,
                     )
             return
 
-        token = text.rsplit(maxsplit=1)[-1] if text else ""
-        if not token.startswith("@"):
+        name, _, argument = text.partition(" ")
+        if name in self.arguments and " " not in argument:
+            for value in self.arguments[name]():
+                if value.lower().startswith(argument.lower()):
+                    yield Completion(value, start_position=-len(argument))
             return
 
-        prefix = token[1:]
-        for path in self.file_paths:
-            if prefix.lower() in path.lower():
-                yield Completion(
-                    path,
-                    start_position=-len(prefix),
-                    display=f"@{path}",
-                    display_meta="workspace file",
-                )
+        token = text.rsplit(maxsplit=1)[-1] if text and not text[-1].isspace() else ""
+        if not token.startswith("@"):
+            return
+        prefix = token[1:].lower()
+        # Prefer names that start with the text over paths that merely contain it.
+        matches = [path for path in self.file_paths if prefix in path.lower()]
+        matches.sort(key=lambda path: not path.rsplit("/", 1)[-1].lower().startswith(prefix))
+        for path in matches[:50]:
+            yield Completion(path, start_position=-len(prefix), display=f"@{path}")
 
 
 class TerminalComposer:
-    """Cline-inspired prompt surface with Anka-specific controls."""
-
-    WIDE_LOGO = (
-        "          ╲       ╱",
-        "       ╲   ╲  ◆  ╱   ╱",
-        "        ╲___╲╱ ╲╱___╱",
-        "            ╱ ╲",
-        "         A  N  K  A",
-    )
+    """The prompt, its keys, and the status bar."""
 
     def __init__(
         self,
@@ -137,6 +122,8 @@ class TerminalComposer:
         on_mode_change: Optional[Callable[[InteractionMode], None]] = None,
         on_approval_change: Optional[Callable[[str], None]] = None,
         *,
+        arguments: Optional[Dict[str, Callable[[], Iterable[str]]]] = None,
+        history_path: Optional[Path] = None,
         prompt_input=None,
         prompt_output=None,
     ) -> None:
@@ -145,19 +132,15 @@ class TerminalComposer:
         self.console = console or Console()
         self.on_mode_change = on_mode_change
         self.on_approval_change = on_approval_change
-        self.completer = AnkaCompleter(
-            WorkspaceContextBuilder(self.root_path).list_files(limit=100)
-        )
+        self.completer = AnkaCompleter(arguments=arguments)
+        self.refresh_files()
         self.key_bindings = self._create_key_bindings()
         self.style = Style.from_dict(
             {
                 "prompt": "bold #5cc8ff",
                 "placeholder": "italic #6c7086",
                 "continuation": "#45475a",
-                "rprompt.active": "bold #5cc8ff",
-                "rprompt.inactive": "#6c7086",
-                "rprompt.hint": "#585b70",
-                "bottom-toolbar": "bg:#181825 #a6adc8",
+                "bottom-toolbar": "noreverse bg:#181825 #a6adc8",
                 "toolbar.model": "bg:#181825 bold #89b4fa",
                 "toolbar.repo": "bg:#181825 bold #f5f5f5",
                 "toolbar.safe": "bg:#181825 #a6e3a1",
@@ -169,7 +152,9 @@ class TerminalComposer:
                 "completion-menu.meta.completion.current": "bg:#313244 #a6adc8",
             }
         )
-        self.session = PromptSession(
+        self._prompt_input = prompt_input
+        self._prompt_output = prompt_output
+        self.session: PromptSession[str] = PromptSession(
             message=FormattedText([("class:prompt", "❯ ")]),
             multiline=True,
             wrap_lines=True,
@@ -177,13 +162,14 @@ class TerminalComposer:
             complete_while_typing=True,
             complete_in_thread=True,
             reserve_space_for_menu=6,
-            history=InMemoryHistory(),
-            enable_history_search=True,
+            history=self._open_history(history_path),
+            # History search would silently turn completion while typing off.
+            enable_history_search=False,
             prompt_continuation=self._continuation_prompt,
             placeholder=FormattedText(
-                [("class:placeholder", "Ask Anka to build, explain, or fix…")]
+                [("class:placeholder", "Ask a question or describe a change · / for commands")]
             ),
-            rprompt=self._mode_indicator,
+            # A submitted prompt should leave one clean line in the scrollback.
             bottom_toolbar=self._bottom_toolbar,
             key_bindings=self.key_bindings,
             style=self.style,
@@ -192,37 +178,72 @@ class TerminalComposer:
             output=prompt_output,
         )
 
-    def render_welcome(self) -> None:
-        """Render the responsive Anka wordmark and composer help."""
+    def refresh_files(self) -> None:
+        """Re-read the workspace so new files can be mentioned."""
+        self.completer.set_files(WorkspaceContextBuilder(self.root_path).list_files(limit=2_000))
+
+    def _discard_typeahead(self) -> None:
+        """Drop keys pressed before a question appeared, so they cannot answer it."""
+        if self._prompt_input is not None or not sys.stdin.isatty():
+            return
+        clear_typeahead(self.session.app.input)
+        try:
+            import termios
+        except ImportError:  # Windows
+            return
+        termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+
+    @staticmethod
+    def _open_history(path: Optional[Path]) -> History:
+        if path is None:
+            return InMemoryHistory()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            # Prompts may quote private code, so nobody else may read them.
+            os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
+        except OSError:
+            return InMemoryHistory()
+        return FileHistory(str(path))
+
+    def render_welcome(self, notice: str = "") -> None:
+        """Show where Anka is running, with what, and how to begin."""
+        state = self.state
+        home = str(Path.home())
+        location = str(self.root_path)
+        if location == home or location.startswith(home + os.sep):
+            location = "~" + location[len(home) :]
         self.console.print()
-        if self.console.width < 64:
-            self.console.print(Align.center(Text("◆  ANKA", style="bold cyan")))
-        else:
-            logo = Text("\n".join(self.WIDE_LOGO), style="bold cyan")
-            self.console.print(Align.center(logo))
-        self.console.print()
-        self.console.print(Align.center(Text("What are we building today?", style="bold white")))
         self.console.print(
-            Align.center(
-                Text(
-                    "/ commands   @ files   Ctrl+P menu   Esc+Enter newline",
-                    style="dim",
-                )
-            )
+            f"[bold cyan]◆ ANKA[/bold cyan] [dim]{__version__}[/dim]", highlight=False
         )
-        self.console.print()
+        self.console.print(
+            f"  [dim]workspace[/dim]  {escape(location)} [dim]({escape(state.git_branch)})[/dim]",
+            highlight=False,
+        )
+        self.console.print(f"  [dim]model[/dim]      {escape(state.model_name)}", highlight=False)
+        if notice:
+            self.console.print(f"  [yellow]{escape(notice)}[/yellow]")
+        self.console.print(
+            "\n  [dim]/ commands · @ files · ! shell · Tab plan/act · /help[/dim]\n",
+            highlight=False,
+        )
 
     def read(self) -> str:
         """Read one top-level request with the full composer."""
         return self.session.prompt()
 
     async def read_async(self, message: str) -> str:
-        """Read nested input without starting another event loop."""
-        return await self.session.prompt_async(
+        """Read nested input without starting another event loop.
+
+        A separate session keeps "y" out of the history and, because prompt
+        settings persist between calls, the main prompt's settings intact.
+        """
+        self._discard_typeahead()
+        nested: PromptSession[str] = PromptSession(
+            style=self.style, input=self._prompt_input, output=self._prompt_output
+        )
+        return await nested.prompt_async(
             message=FormattedText([("class:prompt", message)]),
-            multiline=False,
-            placeholder=None,
-            rprompt=None,
         )
 
     def set_model(self, model_name: str) -> None:
@@ -246,7 +267,10 @@ class TerminalComposer:
                 completion = buffer.complete_state.current_completion
                 if completion is not None:
                     buffer.apply_completion(completion)
-                    return
+                    # "/status" needs nothing more; "/model" and files may.
+                    command = COMMANDS.get(buffer.text)
+                    if command is None or command.usage:
+                        return
                 buffer.cancel_completion()
             buffer.validate_and_handle()
 
@@ -262,7 +286,7 @@ class TerminalComposer:
                 buffer.complete_next()
                 return
             token = buffer.document.get_word_before_cursor(WORD=True)
-            if token.startswith(("/", "@")):
+            if buffer.text.startswith("/") or token.startswith("@"):
                 buffer.start_completion(select_first=False)
                 return
             mode = self.state.toggle_interaction_mode()
@@ -309,62 +333,33 @@ class TerminalComposer:
         del line_number, is_soft_wrap
         return FormattedText([("class:continuation", "·".rjust(width))])
 
-    def _mode_indicator(self):
-        plan_style = (
-            "class:rprompt.active"
-            if self.state.interaction_mode == InteractionMode.PLAN
-            else "class:rprompt.inactive"
-        )
-        act_style = (
-            "class:rprompt.active"
-            if self.state.interaction_mode == InteractionMode.ACT
-            else "class:rprompt.inactive"
-        )
-        return FormattedText(
-            [
-                (
-                    plan_style,
-                    "● Plan" if self.state.interaction_mode == InteractionMode.PLAN else "○ Plan",
-                ),
-                ("class:rprompt.hint", "  "),
-                (
-                    act_style,
-                    "● Act" if self.state.interaction_mode == InteractionMode.ACT else "○ Act",
-                ),
-                ("class:rprompt.hint", "  Tab"),
-            ]
-        )
-
-    def _bottom_toolbar(self):
+    def _bottom_toolbar(self) -> FormattedText:
+        state = self.state
         width = shutil.get_terminal_size((120, 24)).columns
-        approval_style = (
-            "class:toolbar.autonomous"
-            if self.state.approval_mode == "Autonomous"
-            else "class:toolbar.safe"
-        )
-        if width < 90:
-            return FormattedText(
-                [
-                    ("class:toolbar.model", f" {self.state.model_name}"),
-                    ("class:toolbar.muted", " · "),
-                    ("class:toolbar.repo", self.state.git_branch),
-                    ("class:toolbar.muted", " · "),
-                    (approval_style, self.state.approval_mode),
-                    ("class:toolbar.muted", " ⇧Tab "),
-                ]
-            )
-        return FormattedText(
-            [
-                ("class:toolbar.model", f" {self.state.model_name} "),
-                ("class:toolbar.muted", " • "),
-                (
-                    "class:toolbar.repo",
-                    f"{self.state.workspace_name} ({self.state.git_branch})",
-                ),
-                ("class:toolbar.muted", " • "),
-                ("class:toolbar.muted", f"budget ≤ ${self.state.max_budget_usd:.2f}"),
-                ("class:toolbar.muted", " • "),
-                (approval_style, self.state.approval_mode),
-                ("class:toolbar.muted", " (Shift+Tab) "),
-            ]
-        )
+        muted, separator = "class:toolbar.muted", ("class:toolbar.muted", " · ")
+        planning = state.interaction_mode == InteractionMode.PLAN
+        unattended = state.approval_mode == "Autonomous"
+        model = state.model_name
+        if len(model) > 28:
+            model = model[:27] + "…"
+        parts = [
+            ("class:toolbar.repo", " Plan" if planning else " Act"),
+            (muted, " Tab") if width >= 90 else (muted, ""),
+            separator,
+            (
+                "class:toolbar.autonomous" if unattended else "class:toolbar.safe",
+                "autonomous: writes without asking"
+                if unattended and width >= 90
+                else state.approval_mode.lower(),
+            ),
+            (muted, " ⇧Tab") if width >= 90 else (muted, ""),
+            separator,
+            ("class:toolbar.model", model),
+        ]
+        if width >= 70:
+            parts += [separator, (muted, f"{state.workspace_name} ({state.git_branch})")]
+        if state.tokens:
+            parts += [separator, (muted, f"{state.tokens:,} tok ${state.cost_usd:.4f}")]
+        if state.queued:
+            parts += [separator, ("class:toolbar.autonomous", f"{state.queued} queued")]
+        return FormattedText(parts)
