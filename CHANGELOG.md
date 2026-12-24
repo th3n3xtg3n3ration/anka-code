@@ -3,6 +3,12 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.15.0 (2026-12-24)
+
+- `anka run --continue` builds on the last task, applied or not. In VS Code: *Go on…*.
+- Claude models used through OpenRouter are asked to cache the conversation, so that long
+  tasks no longer pay the full price for all of it in every step.
+
 ## 0.14.0 (2026-12-24)
 
 - `fallback_models` in `~/.anka/anka.yaml`: models that take over when the chosen one does

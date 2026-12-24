@@ -203,6 +203,13 @@ pytest 2>&1 | anka run "Why do these fail?" --stdin
 anka run "Add type hints to utils.py" --approval-mode Plan --json | jq -r .diff > hints.patch
 ```
 
+### Going on from there
+
+`anka run --continue "also handle empty lists"` builds on the last `anka run` in the same
+project, whether or not its change was applied. The new result contains both changes. If
+you edited one of its files in the meantime, Anka stops instead of mixing the two. Only the
+last task is kept, with its code, in `~/.anka/last-tasks`, readable by you alone.
+
 ## In VS Code
 
 The [extension](../editors/vscode) is not in the Marketplace yet. Download
@@ -215,7 +222,7 @@ code --install-extension anka-code.vsix
 
 `Cmd+Alt+A` or `Ctrl+Alt+A` asks for a change, about the selection if there is one. Anka
 works on a copy, runs the tests, and opens a diff; nothing is written before you choose
-*Apply*. The light bulb on an error offers *Fix with Anka*. If VS Code does not find
+*Apply*. *Go on…* asks for something else about the change you see. The light bulb on an error offers *Fix with Anka*. If VS Code does not find
 `anka`, put its full path into the setting `anka.command`.
 
 ## Working without you
