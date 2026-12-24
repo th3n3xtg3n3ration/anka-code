@@ -1,0 +1,565 @@
+"""Signing in to MCP servers on the network, as the MCP authorization spec describes it.
+
+Only ``login`` opens a browser, and only ``anka mcp login`` calls it. Everything else
+uses, renews, or forgets what that left behind.
+https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import http.client
+import ipaddress
+import json
+import queue
+import re
+import secrets
+import threading
+import time
+import urllib.error
+import urllib.request
+from dataclasses import asdict, dataclass, field, replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.parse import parse_qs, quote_plus, urlencode, urlsplit
+
+from anka import __version__
+from anka.agent.mcp import PROTOCOL_VERSION, McpError, filled_in
+from anka.cli.config.manager import McpServerConfig
+from anka.workspace import atomic_write, config_root
+
+ANSWER_SECONDS = 30.0
+SIGN_IN_SECONDS = 300.0
+# Renew a little early: a token should not run out on its way.
+EARLY_SECONDS = 30.0
+MAX_DOCUMENT_BYTES = 1024 * 1024
+URL_CHARACTERS = re.compile(r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+")
+TOKEN_CHARACTERS = re.compile(r"[\x21-\x7e]+")
+PARAMETER = re.compile(r'([\w-]+)\s*=\s*(?:"((?:\\.|[^"\\])*)"|([^\s,"]+))')
+# Answers that end a sign-in; after any other failure it may still be good.
+ENDED = {"invalid_grant", "invalid_client", "unauthorized_client"}
+
+# Renewing twice at once would use a refresh token twice, which ends the sign-in.
+_LOCK = threading.Lock()
+
+
+class OAuthError(McpError):
+    """A sign-in that did not work."""
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would take the user's token along to another address."""
+
+    def redirect_request(self, *_args: Any) -> None:
+        return None
+
+
+# Addresses ------------------------------------------------------------------
+
+
+def is_loopback(url: str) -> bool:
+    """Whether the address is on this computer."""
+    host = urlsplit(url).hostname or ""
+    try:
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def check_address(url: Any, what: str, *, local: bool) -> str:
+    """Return an address that secrets may be sent to; ``local`` also allows this computer."""
+    problem = OAuthError(f"the address of the {what} is not valid")
+    if not isinstance(url, str) or not URL_CHARACTERS.fullmatch(url):
+        raise problem
+    try:
+        parts = urlsplit(url)
+        _port = parts.port
+    except ValueError as exc:
+        raise problem from exc
+    if not parts.hostname or "@" in parts.netloc or parts.fragment:
+        raise problem
+    if is_loopback(url):
+        # A server elsewhere has no business with programs on this computer.
+        if not local:
+            raise OAuthError(f"the {what} must not be on this computer")
+        if parts.scheme in {"http", "https"}:
+            return url
+    if parts.scheme != "https":
+        raise OAuthError(f"the {what} must use https")
+    return url
+
+
+def _origin(url: str) -> Tuple[str, str, Optional[int]]:
+    parts = urlsplit(url)
+    port = parts.port or {"http": 80, "https": 443}.get(parts.scheme)
+    return parts.scheme, parts.hostname or "", port
+
+
+def _covers(resource: str, server: str) -> bool:
+    """Whether tokens for ``resource`` are meant for this server."""
+    if resource == server:
+        return True
+    if _origin(resource) != _origin(server) or urlsplit(resource).query:
+        return False
+    outer, inner = (urlsplit(url).path.rstrip("/") + "/" for url in (resource, server))
+    return inner.startswith(outer)
+
+
+def _well_known(url: str, name: str) -> str:
+    """Put a well-known name between the host and the path."""
+    parts = urlsplit(url)
+    query = f"?{parts.query}" if parts.query else ""
+    return f"{parts.scheme}://{parts.netloc}/.well-known/{name}{parts.path.rstrip('/')}{query}"
+
+
+# What is kept ---------------------------------------------------------------
+
+
+@dataclass
+class SignIn:
+    """What one sign-in left behind. It is only ever used for ``server``."""
+
+    server: str
+    issuer: str
+    resource: str
+    token_endpoint: str
+    client_id: str
+    client_secret: str = field(default="", repr=False)
+    # How the client proves itself: none, client_secret_basic, or client_secret_post.
+    client_auth: str = "none"
+    # The client comes from the user's settings, so it belongs to this issuer only.
+    own_client: bool = False
+    access_token: str = field(default="", repr=False)
+    refresh_token: str = field(default="", repr=False)
+    expires_at: Optional[float] = None
+    scope: str = ""
+    # What the server asked for later; the next sign-in includes it.
+    missing_scope: str = ""
+
+
+def _path(server: str) -> Path:
+    # One file each, so that two running Ankas do not overwrite each other's sign-ins.
+    return config_root() / "mcp-sign-ins" / f"{hashlib.sha256(server.encode()).hexdigest()}.json"
+
+
+def _load(server: str) -> Optional[SignIn]:
+    try:
+        saved = SignIn(**json.loads(_path(server).read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        return None
+    return saved if saved.server == server else None
+
+
+def _save(sign_in: SignIn) -> None:
+    path = _path(sign_in.server)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # The file is made by mkstemp: nobody else can read it at any moment.
+    atomic_write(path, json.dumps(asdict(sign_in), indent=2).encode("utf-8"))
+
+
+def logout(server: str) -> bool:
+    """Forget the sign-in for this address."""
+    with _LOCK:
+        try:
+            _path(server).unlink()
+        except FileNotFoundError:
+            return False
+    return True
+
+
+# Using it -------------------------------------------------------------------
+
+
+def token_for(server: str, refused: str = "") -> str:
+    """Return the token for this address, renewed when needed; empty without one.
+
+    ``refused`` is a token the server no longer accepts.
+    """
+    with _LOCK:
+        saved = _load(server)
+        if saved is None:
+            return ""
+        check_address(server, "server", local=True)
+        fresh = saved.expires_at is None or time.time() < saved.expires_at - EARLY_SECONDS
+        if fresh and saved.access_token != refused:
+            return saved.access_token
+        if not saved.refresh_token:
+            return ""
+        form = {"grant_type": "refresh_token", "refresh_token": saved.refresh_token}
+        status, answer = _ask_for_token(saved, form)
+        if status == 200:
+            renewed = _with_tokens(saved, answer)
+            _save(renewed)
+            return renewed.access_token
+        # Another Anka may have used the refresh token first.
+        now = _load(server)
+        if now is None or now.access_token not in {saved.access_token, refused}:
+            return now.access_token if now is not None else ""
+        if answer.get("error") not in ENDED:
+            raise OAuthError(f"the sign-in could not be renewed (HTTP {status}); try again later")
+        _save(replace(now, access_token="", refresh_token="", expires_at=0.0))
+        return ""
+
+
+def remember_missing_scope(server: str, scope: str) -> None:
+    """Keep what the server wants beyond the last sign-in."""
+    with _LOCK:
+        saved = _load(server)
+        if saved is not None:
+            _save(replace(saved, missing_scope=_joined(saved.missing_scope, scope)))
+
+
+def challenge(headers: Any) -> Dict[str, str]:
+    """Read the Bearer part of WWW-Authenticate."""
+    found: Dict[str, str] = {}
+    for value in headers.get_all("WWW-Authenticate") or []:
+        start = re.search(r"(?:^|,)\s*Bearer\s+", value, re.IGNORECASE)
+        for name, quoted, plain in PARAMETER.findall(value[start.end() :] if start else ""):
+            found.setdefault(name.lower(), re.sub(r"\\(.)", r"\1", quoted) or plain)
+    return found
+
+
+# Requests -------------------------------------------------------------------
+
+
+def _open(request: urllib.request.Request) -> Tuple[int, Any, bytes]:
+    """Send one request, without following redirects; return status, headers, and body."""
+    handlers: List[Any] = [NoRedirect()]
+    if is_loopback(request.full_url):
+        # Plain http is fine on this computer, but not on the way to a proxy.
+        handlers.append(urllib.request.ProxyHandler({}))
+    host = urlsplit(request.full_url).netloc
+    try:
+        try:
+            opener = urllib.request.build_opener(*handlers)
+            response = opener.open(request, timeout=ANSWER_SECONDS)
+        except urllib.error.HTTPError as exc:
+            response = exc  # A refusal has headers and a body, too.
+        with response:
+            endless = response.headers.get_content_type() == "text/event-stream"
+            body = b"" if endless else response.read(MAX_DOCUMENT_BYTES)
+            return response.status, response.headers, body
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        raise OAuthError(f"{host} cannot be reached: {getattr(exc, 'reason', exc)}") from exc
+
+
+def _document(
+    url: str, data: Optional[bytes] = None, headers: Optional[Dict[str, str]] = None
+) -> Tuple[int, Dict[str, Any]]:
+    """Ask for a JSON object; anything else counts as empty."""
+    headers = {"User-Agent": "Anka", "Accept": "application/json", **(headers or {})}
+    status, _headers, body = _open(urllib.request.Request(url, data=data, headers=headers))
+    try:
+        document = json.loads(body)
+    except ValueError:
+        document = None
+    return status, document if isinstance(document, dict) else {}
+
+
+def _ask_for_token(sign_in: SignIn, form: Dict[str, str]) -> Tuple[int, Dict[str, Any]]:
+    url = check_address(sign_in.token_endpoint, "token endpoint", local=is_loopback(sign_in.server))
+    headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    form = {**form, "resource": sign_in.resource}
+    if sign_in.client_auth == "client_secret_basic":
+        pair = f"{quote_plus(sign_in.client_id)}:{quote_plus(sign_in.client_secret)}"
+        headers["Authorization"] = f"Basic {base64.b64encode(pair.encode()).decode()}"
+    else:
+        form["client_id"] = sign_in.client_id
+        if sign_in.client_auth == "client_secret_post":
+            form["client_secret"] = sign_in.client_secret
+    return _document(url, urlencode(form).encode(), headers)
+
+
+def _with_tokens(sign_in: SignIn, answer: Dict[str, Any]) -> SignIn:
+    token, renewal = answer.get("access_token"), answer.get("refresh_token")
+    if not isinstance(token, str) or not TOKEN_CHARACTERS.fullmatch(token):
+        raise OAuthError("the sign-in service sent no usable token")
+    if str(answer.get("token_type")).lower() != "bearer":
+        raise OAuthError("the sign-in service sent a kind of token Anka does not know")
+    try:
+        lifetime = float(answer["expires_in"])
+    except (KeyError, TypeError, ValueError):
+        expires_at = None
+    else:
+        expires_at = time.time() + lifetime
+    return replace(
+        sign_in,
+        access_token=token,
+        refresh_token=renewal if isinstance(renewal, str) and renewal else sign_in.refresh_token,
+        expires_at=expires_at,
+        scope=str(answer.get("scope") or sign_in.scope),
+    )
+
+
+def _reason(answer: Dict[str, Any]) -> str:
+    """Name an error by its code only: longer texts could repeat a secret."""
+    code = answer.get("error")
+    return f": {code}" if isinstance(code, str) and re.fullmatch(r"\w{1,60}", code) else ""
+
+
+def _joined(*scopes: str) -> str:
+    return " ".join(dict.fromkeys(word for scope in scopes for word in scope.split()))
+
+
+def _words(value: Any) -> List[str]:
+    return [word for word in value if isinstance(word, str)] if isinstance(value, list) else []
+
+
+# Signing in -----------------------------------------------------------------
+
+
+def login(config: McpServerConfig, show: Callable[[str], None], page: str) -> None:
+    """Let the user sign in with the browser, and keep the result for this address.
+
+    ``show`` brings the user to an address; ``page`` is what the browser says afterwards.
+    """
+    server = check_address(config.url, "server", local=True)
+    local = is_loopback(server)
+    headers = {name: filled_in(value) for name, value in config.headers.items()}
+    if any(name.lower() == "authorization" for name in headers):
+        raise OAuthError("anka.yaml already sets an Authorization header for this server")
+    wanted = _probe(server, headers)
+    resource = _resource_metadata(server, wanted.get("resource_metadata"), local)
+    issuer = check_address(
+        next(iter(_words(resource.get("authorization_servers"))), None),
+        "sign-in service",
+        local=local,
+    )
+    service = _service_metadata(issuer, local)
+    known = _load(server)
+    if config.client_id and known and known.own_client and known.issuer != issuer:
+        # The client from the settings, and its secret, belong to the former service.
+        raise OAuthError(
+            f"the server now names another sign-in service ({urlsplit(issuer).netloc}); "
+            "if that is right, sign out first"
+        )
+
+    scope = wanted.get("scope") or " ".join(_words(resource.get("scopes_supported")))
+    if known is not None and known.issuer == issuer:
+        scope = _joined(scope, known.scope, known.missing_scope)
+    if scope and "offline_access" in _words(service.get("scopes_supported")):
+        scope = _joined(scope, "offline_access")
+
+    callback = _Callback(page)
+    threading.Thread(target=callback.serve_forever, daemon=True).start()
+    try:
+        redirect = f"http://127.0.0.1:{callback.server_port}/callback"
+        sign_in = SignIn(
+            server=server,
+            issuer=issuer,
+            resource=resource["resource"],
+            token_endpoint=service["token_endpoint"],
+            scope=scope,
+            **_client(config, service, redirect, scope),
+        )
+        verifier, state = secrets.token_urlsafe(48), secrets.token_urlsafe(32)
+        digest = hashlib.sha256(verifier.encode()).digest()
+        query = {
+            "response_type": "code",
+            "client_id": sign_in.client_id,
+            "redirect_uri": redirect,
+            "state": state,
+            "code_challenge": base64.urlsafe_b64encode(digest).rstrip(b"=").decode(),
+            "code_challenge_method": "S256",
+            "resource": sign_in.resource,
+            **({"scope": scope} if scope else {}),
+        }
+        address = service["authorization_endpoint"]
+        show(f"{address}{'&' if urlsplit(address).query else '?'}{urlencode(query)}")
+        code = _code(callback.wait(), state, issuer, service)
+    finally:
+        callback.shutdown()
+        callback.server_close()
+
+    form = {"grant_type": "authorization_code", "code": code, "code_verifier": verifier}
+    status, answer = _ask_for_token(sign_in, {**form, "redirect_uri": redirect})
+    if status != 200:
+        raise OAuthError(f"the sign-in was refused (HTTP {status}){_reason(answer)}")
+    with _LOCK:
+        _save(_with_tokens(sign_in, answer))
+
+
+def _probe(server: str, headers: Dict[str, str]) -> Dict[str, str]:
+    """Knock without a token: the refusal says where to sign in, and for what."""
+    message = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": {},
+            "clientInfo": {"name": "anka-code", "version": __version__},
+        },
+    }
+    request = urllib.request.Request(
+        server,
+        data=json.dumps(message).encode(),
+        headers={
+            "User-Agent": "Anka",
+            **headers,
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        },
+    )
+    status, answer_headers, _body = _open(request)
+    return challenge(answer_headers) if status == 401 else {}
+
+
+def _resource_metadata(server: str, named: Optional[str], local: bool) -> Dict[str, Any]:
+    """Find out which sign-in service the server trusts."""
+    name = "oauth-protected-resource"
+    parts = urlsplit(server)
+    root = f"{parts.scheme}://{parts.netloc}/.well-known/{name}"
+    for url in [named] if named else dict.fromkeys([_well_known(server, name), root]):
+        status, document = _document(check_address(url, "server's metadata", local=local))
+        if status != 200 or not document:
+            continue
+        resource = check_address(document.get("resource"), "resource", local=local)
+        if not _covers(resource, server):
+            raise OAuthError("the server's metadata describes another server")
+        return document
+    raise OAuthError("this server offers no sign-in; it may need a header in anka.yaml")
+
+
+def _service_metadata(issuer: str, local: bool) -> Dict[str, Any]:
+    """Read the addresses of the sign-in service, and check that they are its own."""
+    if urlsplit(issuer).query:
+        raise OAuthError("the address of the sign-in service is not valid")
+    candidates = [
+        _well_known(issuer, "oauth-authorization-server"),
+        _well_known(issuer, "openid-configuration"),
+        f"{issuer.rstrip('/')}/.well-known/openid-configuration",
+    ]
+    for url in dict.fromkeys(candidates):
+        status, document = _document(url)
+        if status != 200 or not document:
+            continue
+        if document.get("issuer") != issuer:
+            raise OAuthError("the sign-in service's metadata belongs to another service")
+        if "S256" not in _words(document.get("code_challenge_methods_supported")):
+            raise OAuthError("the sign-in service does not support PKCE with S256")
+        for name in ("authorization_endpoint", "token_endpoint"):
+            check_address(document.get(name), name.replace("_", " "), local=local)
+        if document.get("registration_endpoint"):
+            check_address(document["registration_endpoint"], "registration endpoint", local=local)
+        return document
+    raise OAuthError(f"{urlsplit(issuer).netloc} does not describe how to sign in")
+
+
+def _client(
+    config: McpServerConfig, service: Dict[str, Any], redirect: str, scope: str
+) -> Dict[str, Any]:
+    """Take the client from the settings, or register one where that is offered."""
+    if config.client_id:
+        secret = filled_in(config.client_secret)
+        # Without a list, the standard says that Basic is what works.
+        ways = _words(service.get("token_endpoint_auth_methods_supported"))
+        post = "client_secret_post" in ways and "client_secret_basic" not in ways
+        return {
+            "client_id": config.client_id,
+            "client_secret": secret,
+            "client_auth": f"client_secret_{'post' if post else 'basic'}" if secret else "none",
+            "own_client": True,
+        }
+    if not service.get("registration_endpoint"):
+        raise OAuthError(
+            "the sign-in service does not register programs by itself; register Anka there "
+            "and set client_id for this server in anka.yaml"
+        )
+    # A new one each time: many services only accept the exact port they were told.
+    request = {
+        "client_name": "Anka Code",
+        "application_type": "native",
+        "redirect_uris": [redirect],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+        **({"scope": scope} if scope else {}),
+    }
+    status, answer = _document(
+        service["registration_endpoint"],
+        json.dumps(request).encode(),
+        {"Content-Type": "application/json"},
+    )
+    client_id, given = answer.get("client_id"), answer.get("client_secret")
+    if status not in {200, 201} or not isinstance(client_id, str) or not client_id:
+        raise OAuthError(f"Anka could not be registered (HTTP {status}){_reason(answer)}")
+    # Some services insist on a secret, although a program cannot keep one.
+    secret = given if isinstance(given, str) else ""
+    way = answer.get("token_endpoint_auth_method") or "client_secret_basic"
+    if secret and way not in {"none", "client_secret_basic", "client_secret_post"}:
+        raise OAuthError("the sign-in service wants a kind of proof Anka does not know")
+    return {
+        "client_id": client_id,
+        "client_secret": secret,
+        "client_auth": way if secret else "none",
+    }
+
+
+def _code(query: str, state: str, issuer: str, service: Dict[str, Any]) -> str:
+    """Check who answered before anything in the answer is used or shown."""
+    answer = parse_qs(query, keep_blank_values=True)
+    if any(len(values) != 1 for values in answer.values()):
+        raise OAuthError("the answer to the sign-in is not valid")
+    given = {name: values[0] for name, values in answer.items()}
+    if not secrets.compare_digest(given.get("state", "").encode(), state.encode()):
+        raise OAuthError("the answer does not belong to this sign-in (wrong state)")
+    must_name_itself = service.get("authorization_response_iss_parameter_supported") is True
+    if given.get("iss") != issuer and ("iss" in given or must_name_itself):
+        raise OAuthError("the answer comes from another sign-in service (wrong iss)")
+    if "error" in given:
+        raise OAuthError(f"the sign-in was refused{_reason(given)}")
+    if not given.get("code"):
+        raise OAuthError("the answer to the sign-in is not valid")
+    return given["code"]
+
+
+class _Callback(ThreadingHTTPServer):
+    """Waits on this computer for the browser to come back."""
+
+    daemon_threads = True
+    # On Windows, another program could otherwise listen on the same port.
+    allow_reuse_address = False
+
+    def __init__(self, page: str) -> None:
+        self.page = page.encode("utf-8")
+        self.answers: queue.Queue[str] = queue.Queue()
+        super().__init__(("127.0.0.1", 0), _CallbackHandler)
+
+    def handle_error(self, *_args: Any) -> None:
+        pass  # A browser that hangs up is nothing to print a traceback for.
+
+    def wait(self) -> str:
+        end = time.monotonic() + SIGN_IN_SECONDS
+        while time.monotonic() < end:
+            try:
+                # In short steps, because Ctrl+C cannot interrupt this wait on Windows.
+                return self.answers.get(timeout=0.5)
+            except queue.Empty:
+                continue
+        raise OAuthError(f"nobody signed in within {SIGN_IN_SECONDS / 60:.0f} minutes")
+
+
+class _CallbackHandler(BaseHTTPRequestHandler):
+    server: _Callback
+    timeout = 10
+
+    def log_message(self, *_args: Any) -> None:
+        pass  # It would print the code.
+
+    def do_GET(self) -> None:
+        parts = urlsplit(self.path)
+        found = parts.path == "/callback"
+        self.send_response(200 if found else 404)
+        body = self.server.page if found else b""
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        self.wfile.write(body)
+        self.wfile.flush()
+        if found:
+            self.server.answers.put(parts.query)

@@ -7,7 +7,8 @@ import json
 import threading
 import urllib.error
 import urllib.request
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Dict, Iterator, List, Optional
+from urllib.parse import urlsplit
 
 from anka.agent.mcp import (
     CALL_SECONDS,
@@ -17,6 +18,7 @@ from anka.agent.mcp import (
     McpServer,
     filled_in,
 )
+from anka.agent.mcp_oauth import NoRedirect, challenge, remember_missing_scope, token_for
 from anka.models.adapters.http import in_daemon_thread
 
 REASONS = {
@@ -27,11 +29,13 @@ REASONS = {
 }
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """A redirect would take the user's token along to another address."""
+class _Refusal(McpError):
+    """An answer with an error status."""
 
-    def redirect_request(self, *_args: Any) -> None:
-        return None
+    def __init__(self, status: int, wanted: Dict[str, str]) -> None:
+        super().__init__(REASONS.get(status, f"the server answered with HTTP {status}"))
+        self.status = status
+        self.wanted = wanted
 
 
 class HttpMcpServer(McpServer):
@@ -96,7 +100,7 @@ class HttpMcpServer(McpServer):
             asyncio.ensure_future(self._reply(item))
 
         def work(abandoned: threading.Event) -> Optional[Dict[str, Any]]:
-            with _open(request) as response:
+            with self._open(request) as response:
                 session = response.headers.get("Mcp-Session-Id")
                 if session:
                     self._headers["Mcp-Session-Id"] = session
@@ -113,6 +117,34 @@ class HttpMcpServer(McpServer):
 
         return await in_daemon_thread(work)
 
+    def _open(self, request: urllib.request.Request) -> Any:
+        """Send a request as the signed-in user, unless the settings say who it is."""
+        if any(name.lower() == "authorization" for name in self.config.headers):
+            return _open(request)
+        login = f"anka mcp login {self.name}"
+        token = token_for(self.config.url)
+        try:
+            try:
+                return _open(request, token)
+            except _Refusal as exc:
+                # It may have been withdrawn before its time.
+                renewed = token_for(self.config.url, token) if token and exc.status == 401 else ""
+                if not renewed:
+                    raise
+                return _open(request, renewed)
+        except _Refusal as exc:
+            if exc.status == 401:
+                raise McpError(
+                    f"access was refused (HTTP 401); sign in with `{login}`, "
+                    "or check the headers in anka.yaml"
+                ) from exc
+            if token and exc.wanted.get("error") == "insufficient_scope":
+                remember_missing_scope(self.config.url, exc.wanted.get("scope", ""))
+                raise McpError(
+                    f"this needs more rights (HTTP 403); sign in again with `{login}`"
+                ) from exc
+            raise
+
     async def _reply(self, message: Dict[str, Any]) -> None:
         try:
             await self._handle(message)
@@ -128,7 +160,7 @@ class HttpMcpServer(McpServer):
             )
 
             def work(_abandoned: threading.Event) -> None:
-                with _open(request):
+                with self._open(request):
                     pass
 
             try:
@@ -139,14 +171,19 @@ class HttpMcpServer(McpServer):
         self.tools = []
 
 
-def _open(request: urllib.request.Request) -> Any:
+def _open(request: urllib.request.Request, token: str = "") -> Any:
+    handlers: List[Any] = [NoRedirect()]
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
+        if urlsplit(request.full_url).scheme == "http":
+            # Only this computer is reached without https; a proxy would see the token.
+            handlers.append(urllib.request.ProxyHandler({}))
     try:
-        opener = urllib.request.build_opener(_NoRedirect())
+        opener = urllib.request.build_opener(*handlers)
         return opener.open(request, timeout=CALL_SECONDS)
     except urllib.error.HTTPError as exc:
         exc.close()
-        reason = REASONS.get(exc.code, f"the server answered with HTTP {exc.code}")
-        raise McpError(reason) from exc
+        raise _Refusal(exc.code, challenge(exc.headers)) from exc
     except (OSError, ValueError) as exc:
         raise McpError(f"cannot be reached: {getattr(exc, 'reason', exc)}") from exc
 

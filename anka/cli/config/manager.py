@@ -52,6 +52,10 @@ class McpServerConfig(BaseModel):
     url: str = Field(default="", pattern=r"^(https?://.+)?$")
     # Sent to the address; ${NAME} works as in env.
     headers: Dict[str, str] = Field(default_factory=dict)
+    # For `anka mcp login`, where the sign-in service does not register Anka by itself.
+    client_id: str = ""
+    # ${NAME} works here too.
+    client_secret: str = Field(default="", repr=False)
     args: List[str] = Field(default_factory=list)
     # ${NAME} stands for a variable of the user's environment.
     env: Dict[str, str] = Field(default_factory=dict)

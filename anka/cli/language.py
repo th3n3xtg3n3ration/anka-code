@@ -207,6 +207,20 @@ TURKISH: Dict[str, str] = {
     "Starting MCP servers": "MCP sunucuları başlatılıyor",
     "Tools from MCP servers, and starting them again": "MCP sunucularının araçları ve yeniden başlatma",
     "No MCP servers yet. Add them to {path}": "Henüz MCP sunucusu yok. Ekleyeceğin yer: {path}",
+    "{path} has no MCP server {name} with a url": (
+        "{path} içinde url'si olan {name} adında bir MCP sunucusu yok"
+    ),
+    "Signing in needs you at a terminal": "Giriş yapmak için terminalin başında olman gerekir",
+    "Sign in with your browser. If it does not open, go to:": (
+        "Tarayıcında giriş yap. Açılmazsa şu adrese git:"
+    ),
+    "Anka has your answer. Go back to the terminal; you can close this page.": (
+        "Anka yanıtını aldı. Terminale dön; bu sayfayı kapatabilirsin."
+    ),
+    "Signed in to {name}": "Giriş yapıldı: {name}",
+    "In an open console, /mcp restart uses it.": "Açık bir konsolda /mcp restart ile kullanılır.",
+    "Signed out of {name}": "Çıkış yapıldı: {name}",
+    "You were not signed in": "Zaten giriş yapılmamıştı",
     "{count} tool": "{count} araç",
     "{count} tools": "{count} araç",
     "ended": "sonlandı",

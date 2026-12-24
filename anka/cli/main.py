@@ -8,6 +8,7 @@ import os
 import shutil
 import signal
 import sys
+import webbrowser
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -27,13 +28,17 @@ from rich.table import Table
 from anka import __version__
 from anka.agent.documents import find_documents
 from anka.agent.images import load_image
+from anka.agent.mcp import McpError
+from anka.agent.mcp_oauth import login, logout
 from anka.bench import BenchResult, as_dict, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
+from anka.cli import language
 from anka.cli.config import ConfigManager
-from anka.cli.config.manager import ConfigError
+from anka.cli.config.manager import ConfigError, McpServerConfig
 from anka.cli.context import WorkspaceDetector
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, CredentialManager
 from anka.cli.diagnostics import render_checks, run_checks
+from anka.cli.language import t
 from anka.cli.shell import AnkaInteractiveShell
 from anka.cli.ui.style import make_console
 from anka.cli.ui.task_view import SideBySide
@@ -66,6 +71,8 @@ if HAS_TYPER:
     )
     queue_app = typer.Typer(help="Manage tasks for unattended execution", no_args_is_help=True)
     app.add_typer(queue_app, name="queue")
+    mcp_app = typer.Typer(help="Sign in to MCP servers on the network", no_args_is_help=True)
+    app.add_typer(mcp_app, name="mcp")
     ROOT_OPTION = typer.Option(
         None, "--root", "-r", help="Workspace root directory (defaults to the current directory)"
     )
@@ -126,6 +133,10 @@ async def _ask_terminal(prompt: str) -> str:
             return ""
 
     return await asyncio.to_thread(ask)
+
+
+def _at_terminal() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
 
 
 def _facts(facts: Dict[str, str]) -> None:
@@ -581,6 +592,53 @@ if HAS_TYPER:
         )
         if worker.failed:
             raise typer.Exit(code=1)
+
+    def network_server(name: str) -> McpServerConfig:
+        """Find a server with an address in the user's settings."""
+        language.load()
+        manager = ConfigManager()
+        server = manager.load_config().mcp_servers.get(name)
+        if server is None or not server.url:
+            raise typer.BadParameter(
+                t(
+                    "{path} has no MCP server {name} with a url",
+                    path=manager.global_config_path,
+                    name=name,
+                )
+            )
+        return server
+
+    @mcp_app.command("login")
+    def mcp_login_cmd(server: str = typer.Argument(..., help="Its name in anka.yaml")) -> None:
+        """Sign in to an MCP server with the browser."""
+        console, config = make_console(), network_server(server)
+        if not _at_terminal():
+            # Neither the model nor an unattended run may open a sign-in page.
+            raise typer.BadParameter(t("Signing in needs you at a terminal"))
+
+        def show(address: str) -> None:
+            console.print(t("Sign in with your browser. If it does not open, go to:"))
+            console.print(address, markup=False, highlight=False, soft_wrap=True)
+            webbrowser.open(address)
+
+        page = t("Anka has your answer. Go back to the terminal; you can close this page.")
+        try:
+            login(config, show, page)
+        except McpError as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(code=1) from exc
+        except KeyboardInterrupt as exc:
+            console.print(f"[yellow]{t('Stopped')}[/yellow]")
+            raise typer.Exit(code=1) from exc
+        console.print(f"[green]✓ {escape(t('Signed in to {name}', name=server))}[/green]")
+        console.print(f"[dim]{t('In an open console, /mcp restart uses it.')}[/dim]")
+
+    @mcp_app.command("logout")
+    def mcp_logout_cmd(server: str = typer.Argument(..., help="Its name in anka.yaml")) -> None:
+        """Forget the sign-in for an MCP server."""
+        done = logout(network_server(server).url)
+        text = t("Signed out of {name}", name=server) if done else t("You were not signed in")
+        make_console().print(escape(text))
 
     @app.command("undo")
     def undo_cmd(
