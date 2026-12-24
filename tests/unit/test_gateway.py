@@ -273,6 +273,7 @@ def test_projects_cannot_choose_substitutes(tmp_path):
         (ProviderError("Quota reached", status=429, retry_after=2.0), False),
         (ProviderError("You exceeded your current quota, check your billing", status=429), True),
         (ProviderError("Insufficient credits", status=402, retryable=False), True),
+        (ProviderError("Your credit balance is too low", status=400, retryable=False), True),
         (ProviderError("daily is no valid field", status=400, retryable=False), False),
         (RuntimeError("daily"), False),
     ],

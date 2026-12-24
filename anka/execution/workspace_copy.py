@@ -96,12 +96,16 @@ class WorkspaceCopy:
             self._start_history()
         link_dependencies(self.source_root, self.root)
 
-    def admit(self, relative: str, content: Optional[bytes]) -> None:
-        """Let the copy know a file that Git ignores, because an earlier task wrote it."""
+    def admit(self, relative: str, before: Optional[bytes], after: Optional[bytes]) -> None:
+        """Let the copy know a file that Git ignores, because an earlier task worked on it.
+
+        Whether that change was applied is seen by what the file holds.
+        """
         target = resolve_workspace_path(self.source_root, relative)
         if relative in self.base or not target.is_file():
             return
-        if target.read_bytes() != content:
+        content = target.read_bytes()
+        if content not in (before, after):
             raise RuntimeError(
                 f"{relative} was changed since the last task, so it cannot be continued"
             )

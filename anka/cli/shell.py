@@ -528,7 +528,7 @@ class AnkaInteractiveShell:
     async def _command_ci(self, _argument: str) -> None:
         checks = await asyncio.to_thread(read_failed_checks, self.root_path)
         self.console.print(Text(f"{', '.join(checks.names)}  {checks.address}", LOOK.muted))
-        await self._run_agent(checks.request)
+        await self._run_agent(checks.request, typed="")
 
     async def _command_init(self, _argument: str) -> None:
         await self._run_agent(INIT_REQUEST)

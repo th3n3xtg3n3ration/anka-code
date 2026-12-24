@@ -391,7 +391,7 @@ class AutonomousExecutor:
         written: Set[str] = set()
         if self.earlier is not None:
             for change in self.earlier.changes:
-                copy.admit(change.path, change.after)
+                copy.admit(change.path, change.before, change.after)
                 if change.after is not None:
                     agent.toolbox.knows(change.path, change.after)
             written.update(self.earlier.put_into(copy.root))
@@ -427,7 +427,8 @@ class AutonomousExecutor:
                 keep_good = True
                 break
             self.view.working("Testing the change")
-            report = await self.validator.validate_async(changes)
+            last = outcome.repairs >= self.max_repairs
+            report = await self.validator.validate_async(changes, whole=last)
             outcome.validation, outcome.untested_lines = report, None
             outcome.tests_prove_change = None
             if report.status is ValidationStatus.PASSED and tests_and_code(changes):

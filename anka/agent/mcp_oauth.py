@@ -42,7 +42,12 @@ PARAMETER = re.compile(r'([\w-]+)\s*=\s*(?:"((?:\\.|[^"\\])*)"|([^\s,"]+))')
 ENDED = {"invalid_grant", "invalid_client", "unauthorized_client"}
 
 # Renewing twice at once would use a refresh token twice, which ends the sign-in.
-_LOCK = threading.Lock()
+_LOCKS: Dict[str, threading.Lock] = {}
+
+
+def _lock(server: str) -> threading.Lock:
+    """Return the lock of one server; a slow sign-in service must not hold up the others."""
+    return _LOCKS.setdefault(server, threading.Lock())
 
 
 class OAuthError(McpError):
@@ -161,7 +166,7 @@ def _save(sign_in: SignIn) -> None:
 
 def logout(server: str) -> bool:
     """Forget the sign-in for this address."""
-    with _LOCK:
+    with _lock(server):
         try:
             _path(server).unlink()
         except FileNotFoundError:
@@ -177,7 +182,7 @@ def token_for(server: str, refused: str = "") -> str:
 
     ``refused`` is a token the server no longer accepts.
     """
-    with _LOCK:
+    with _lock(server):
         saved = _load(server)
         if saved is None:
             return ""
@@ -191,6 +196,10 @@ def token_for(server: str, refused: str = "") -> str:
         status, answer = _ask_for_token(saved, form)
         if status == 200:
             renewed = _with_tokens(saved, answer)
+            now = _load(server)
+            if now is None or now.refresh_token != saved.refresh_token:
+                # Signed out or in again meanwhile, in another process.
+                return now.access_token if now is not None else ""
             _save(renewed)
             return renewed.access_token
         # Another Anka may have used the refresh token first.
@@ -205,7 +214,7 @@ def token_for(server: str, refused: str = "") -> str:
 
 def remember_missing_scope(server: str, scope: str) -> None:
     """Keep what the server wants beyond the last sign-in."""
-    with _LOCK:
+    with _lock(server):
         saved = _load(server)
         if saved is not None:
             _save(replace(saved, missing_scope=_joined(saved.missing_scope, scope)))
@@ -377,7 +386,7 @@ def login(config: McpServerConfig, show: Callable[[str], None], page: str) -> No
     status, answer = _ask_for_token(sign_in, {**form, "redirect_uri": redirect})
     if status != 200:
         raise OAuthError(f"the sign-in was refused (HTTP {status}){_reason(answer)}")
-    with _LOCK:
+    with _lock(server):
         _save(_with_tokens(sign_in, answer))
 
 

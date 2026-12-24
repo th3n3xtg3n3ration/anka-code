@@ -59,12 +59,13 @@ def trace(frame, _event, _argument):
 
 
 def escapes(command, env):
+    # A Python without this folder does not load this file, so what it runs is unknown.
+    env = os.environ if env is None else env
+    if HERE not in str(env.get("PYTHONPATH", "")):
+        return True
     words = [os.fsdecode(word) for word in ([command] if isinstance(command, str) else command)]
     if not any("python" in word.lower() for word in words):
         return False
-    # Such a Python does not load this file, so what it runs is unknown.
-    if env is not None and HERE not in str(env.get("PYTHONPATH", "")):
-        return True
     return any(re.match(r"-[A-Za-z]*[IES]", word) for text in words for word in text.split())
 
 

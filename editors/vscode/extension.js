@@ -78,6 +78,10 @@ async function ask(given) {
 
 async function followUp(given) {
   if (!last) return ask()
+  if (change?.passed) {
+    const why = 'Anka: apply or discard this change first; you asked something else since.'
+    return void vscode.window.showWarningMessage(why)
+  }
   const request =
     typeof given === 'string'
       ? given
@@ -122,8 +126,6 @@ function provideCodeActions(document, _range, { diagnostics }) {
 async function work(root, request, followUp = false) {
   if (running) return vscode.window.showInformationMessage('Anka is still working.')
   const waiting = change // It comes back if nothing better takes its place.
-  // Nothing that waits is lost: the next result contains it.
-  followUp = followUp || waiting?.root === root
   await discard()
   await vscode.workspace.saveAll(false) // Anka reads what is on the disk.
   const settings = vscode.workspace.getConfiguration('anka')
@@ -154,19 +156,23 @@ async function work(root, request, followUp = false) {
       return running.promise
     })
   } catch (error) {
-    await showAgain(waiting, followUp)
+    await showAgain(waiting)
     return failed(error.message)
   } finally {
     running = null
     idle()
   }
-  if (outcome.status === 'stopped') return showAgain(waiting, followUp)
+  if (outcome.status === 'stopped') return showAgain(waiting)
   if (outcome.status === 'failed') {
-    await showAgain(waiting, followUp)
+    await showAgain(waiting)
     return failed(outcome.error || 'The task failed')
   }
   last = root
-  if (!outcome.files.length) return showAnswer(outcome.text)
+  if (!outcome.files.length) {
+    // Anka continues what came last, and that is the answer now, not the waiting change.
+    if (waiting && !followUp) await showAgain({ ...waiting, passed: true })
+    return showAnswer(outcome.text)
+  }
   if (!outcome.diff) return failed('The change is too large to show; use the console')
   try {
     change = { root, outcome, items: await contentsOf(root, outcome.files, outcome.diff) }
@@ -176,8 +182,8 @@ async function work(root, request, followUp = false) {
   await showChange()
 }
 
-async function showAgain(waiting, followUp) {
-  if (!waiting || !followUp) return
+async function showAgain(waiting) {
+  if (!waiting) return
   change = waiting
   await showChange()
 }

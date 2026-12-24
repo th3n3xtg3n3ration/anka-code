@@ -130,7 +130,6 @@ class RollingCheckpoint:
     ) -> None:
         """Note a change; None stands for "does not exist"."""
         if relative not in self.before:
-            self.before[relative] = before
             entry: Dict[str, Any] = {"path": relative, "blob": None}
             if before is not None:
                 self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -138,6 +137,8 @@ class RollingCheckpoint:
                 blob = self.directory / entry["blob"]
                 blob.write_bytes(before)
                 blob.chmod(0o600)
+            # Only now, or a full disk would leave half a record behind.
+            self.before[relative] = before
             self._entries[relative] = entry
         self.after[relative] = after
         self._entries[relative]["after"] = None if after is None else sha256(after)

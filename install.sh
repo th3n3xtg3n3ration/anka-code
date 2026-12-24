@@ -31,20 +31,24 @@ else
     exit 1
   fi
   # The old version stays until the new one works; its paths allow only one place.
-  if [ -e "$home.old" ] && [ ! -e "$home" ]; then mv "$home.old" "$home"; fi
+  if [ -e "$home.old" ] && ! "$home/bin/anka" --version >/dev/null 2>&1; then
+    rm -rf "$home"
+    mv "$home.old" "$home"
+  fi
   rm -rf "$home.old"
   if [ -e "$home" ]; then mv "$home" "$home.old"; fi
   put_back() {
+    trap '' HUP INT TERM
     rm -rf "$home"
     if [ -e "$home.old" ]; then mv "$home.old" "$home"; fi
     say "The installation failed; what was there before is unchanged"
     exit 1
   }
-  trap put_back INT TERM
+  trap put_back HUP INT TERM
   "$python" -m venv "$home" &&
     "$home/bin/python" -m pip install --quiet --disable-pip-version-check "$SOURCE" &&
     "$home/bin/anka" --version >/dev/null || put_back
-  trap - INT TERM
+  trap - HUP INT TERM
   rm -rf "$home.old"
   mkdir -p "$bin"
   ln -sf "$home/bin/anka" "$bin/anka"

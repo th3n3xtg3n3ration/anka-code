@@ -46,7 +46,7 @@ class ScriptedValidator:
         self.output = output
         self.tested = []
 
-    async def validate_async(self, changes):
+    async def validate_async(self, changes, **_options):
         self.tested.append([change.path for change in changes])
         return ValidationReport(self.statuses.pop(0), "scripted", ["pytest"], self.output)
 
@@ -308,7 +308,7 @@ async def test_the_budget_ends_the_task(project):
 
 
 async def test_cancelling_leaves_no_trace(project):
-    async def hang(_changes):
+    async def hang(_changes, **_options):
         await asyncio.sleep(60)
 
     executor, _gateway = make(project, FIX, "Done.")

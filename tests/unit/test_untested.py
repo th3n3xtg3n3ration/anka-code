@@ -8,6 +8,7 @@ import time
 
 import pytest
 
+from anka.execution import validation
 from anka.execution.changes import FileChange
 from anka.execution.untested import LineTrace, new_lines, new_statements, not_run, places
 from anka.execution.untested_ranges import lines_not_run
@@ -285,3 +286,16 @@ async def test_a_python_that_cannot_be_followed_makes_no_claims(root, flags, kno
     text = "import sys\n\n\ndef f():\n    return 1\n\n\nif len(sys.argv) > 5:\n    f()\n"
     result = await untested(root, [change(text)])
     assert result == ({"m.py": [5, 9]} if known else None)
+
+
+@needs_sandbox
+async def test_a_slow_second_run_costs_nothing_but_the_answer(root, monkeypatch):
+    (root / "test_m.py").write_text(
+        "import sys, time\nimport m\n\n\ndef test_m():\n"
+        "    if 'anka_lines' in sys.modules:\n        time.sleep(60)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(validation, "TRACE_SECONDS", 3.0)
+    started = time.monotonic()
+    assert await untested(root, [change("x = 1\n")]) is None
+    assert time.monotonic() - started < 40

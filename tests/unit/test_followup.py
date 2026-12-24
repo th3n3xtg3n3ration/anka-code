@@ -5,6 +5,7 @@ import stat
 
 import pytest
 
+from anka.execution.changes import FileChange
 from anka.execution.followup import LastTask, recall, remember
 from anka.workspace import config_root
 from tests.unit.test_unattended import (  # noqa: F401
@@ -86,6 +87,14 @@ async def test_an_applied_file_that_git_ignores_is_continued(project):  # noqa: 
     )
     done = await second.execute_autonomous_task("Two", "PlanOnly", follow_up=True)
     assert done and second.last_outcome.files == ["gen/b.py"], gateway.results()
+    # Not applied yet, so the project still has the version before.
+    more, _gateway = make(
+        project, edit("x = 2", "x = 3", "gen/b.py"), "More.", statuses=[PASSED] * 4
+    )
+    changed = FileChange("gen/b.py", b"x = 1\n", b"x = 2\n")
+    remember(project, LastTask(["Two"], "Changed.", [changed]))
+    assert await more.execute_autonomous_task("Three", "PlanOnly", follow_up=True)
+    assert "+x = 3" in more.last_outcome.diff, more.last_outcome.error
     (project / "gen" / "b.py").write_bytes(b"mine\n")
     third, gateway = make(project, "x")
     assert not await third.execute_autonomous_task("Three", follow_up=True)
@@ -93,8 +102,6 @@ async def test_an_applied_file_that_git_ignores_is_continued(project):  # noqa: 
 
 
 def test_the_memory_is_private_and_checked(project):  # noqa: F811
-    from anka.execution.changes import FileChange
-
     remember(project, LastTask(["x"], "y", [FileChange("../out", None, b"\0\xff")]))
     [place] = (config_root() / "last-tasks").iterdir()
     assert os.name == "nt" or stat.S_IMODE(place.stat().st_mode) == 0o600

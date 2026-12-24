@@ -10,6 +10,21 @@ version may change commands and settings; the changes are listed here.
   only with all tests.
 - Tests no longer run once more than needed after a change without new untested lines.
 
+Fixed, most of it new in 0.16:
+
+- A finished, tested change was thrown away when following its lines took over a minute.
+- `/ci` attached pictures and PDFs whose paths a log mentioned.
+- `fallback_models` were not used when a provider reports missing credit as a bad request.
+- `anka ci` called checks passed that were cancelled or shared a name with others, and
+  worked on an old failure while its fix was still being checked.
+- Signing out of an MCP server could be undone by another Anka renewing the sign-in, and a
+  slow sign-in service held up the other servers.
+- In VS Code, every request continued a change that waited, so answers were not shown. Now
+  only *Go on…* continues it.
+- The installer could lose the working version when it was interrupted twice.
+- `anka run --continue` failed after an edit of an ignored file that was not applied.
+- Lines were called untested when tests start programs without Anka's search path.
+
 ## 0.16.0 (2026-12-24)
 
 New:

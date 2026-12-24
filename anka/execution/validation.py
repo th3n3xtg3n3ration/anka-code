@@ -103,15 +103,21 @@ class WorkspaceValidator:
         self._unsuitable: Set[Tuple[str, ...]] = set()
 
     async def validate_async(
-        self, changes: Sequence[FileChange], originals: Sequence[FileChange] = ()
+        self,
+        changes: Sequence[FileChange],
+        originals: Sequence[FileChange] = (),
+        whole: bool = False,
     ) -> ValidationReport:
         """Validate off the event loop, stopping the test process on cancellation.
 
-        ``originals`` would undo what was changed in the workspace itself.
+        ``originals`` would undo what was changed in the workspace itself. With ``whole``,
+        all tests decide, because nobody is there to repair what a few of them found.
         """
         # Not cleared but new: a run that is still stopping must not start again.
         self._cancelled = threading.Event()
-        options: Dict[str, Any] = {"originals": originals} if originals else {}
+        options: Dict[str, Any] = {"originals": originals} if originals and not whole else {}
+        if whole:
+            options["whole"] = True
         try:
             return await asyncio.to_thread(self.validate, changes, **options)
         except asyncio.CancelledError:
@@ -139,7 +145,9 @@ class WorkspaceValidator:
             if not work.done():
                 # Wait until it has really ended, or it would run beside the next tests.
                 self._cancelled.set()
-                found = []
+                await asyncio.wait({work})
+                work.exception()  # That it was cancelled is no news.
+                return None
             await work
         except asyncio.CancelledError:
             self._cancelled.set()
@@ -152,6 +160,7 @@ class WorkspaceValidator:
         code: Sequence[FileChange] = (),
         found: Optional[List[Dict[str, List[int]]]] = None,
         originals: Sequence[FileChange] = (),
+        whole: bool = False,
     ) -> ValidationReport:
         """Test the workspace with these changes; without any, test it as it is.
 
@@ -164,7 +173,8 @@ class WorkspaceValidator:
             return ValidationReport(
                 ValidationStatus.NOT_RUN, "no sandbox is available on this system"
             )
-        if found is None and (changes or originals) and not self.commands:
+        shortcut = found is None and not whole and not self.commands
+        if shortcut and (changes or originals):
             failure = self._affected_failure(changes, originals, cancelled)
             if failure is not None:
                 return failure

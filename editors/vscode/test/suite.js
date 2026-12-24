@@ -76,6 +76,14 @@ exports.run = async () => {
   process.env.FAKE_ANKA = JSON.stringify({ outcome: better })
   await run('anka.continue', 'Only the new file')
   assert.equal(current().items.length, 1)
+
+  // A question in between answers, keeps the change, and is not mixed up with it.
+  const reply = { status: 'answered', files: [], text: 'Because.' }
+  process.env.FAKE_ANKA = JSON.stringify({ outcome: reply, log })
+  await run('anka.ask', 'Why?')
+  assert.ok(!JSON.parse(fs.readFileSync(log, 'utf8')).includes('--continue'))
+  assert.equal(current().items.length, 1)
+  assert.equal(vscode.window.activeTextEditor?.document.getText() ?? 'Because.', 'Because.')
   await run('anka.discard')
 
   // An answer opens beside the code.

@@ -43,6 +43,10 @@ SLOW_MODEL_COOLDOWN_SECONDS = 300.0
 USED_UP = re.compile(
     r"per[-_ ]?day|daily|insufficient[-_ ](?:quota|credit|balance|fund)", re.IGNORECASE
 )
+# Some providers say this with the status of a malformed request.
+UNPAID = re.compile(
+    r"credit balance|billing[-_ ](?:hard[-_ ])?limit|insufficient[-_ ](?:credit|balance|fund)", re.I
+)
 # "Quota" alone can mean either; these say that it comes back soon.
 QUOTA = re.compile(r"quota", re.IGNORECASE)
 SOON = re.compile(r"per[-_ ]?(?:minute|second)|retry in|try again in", re.IGNORECASE)
@@ -56,7 +60,9 @@ def is_used_up(error: Exception) -> bool:
     """Return whether a limit was reached that does not come back within a minute."""
     if not isinstance(error, ProviderError):
         return False
-    if error.status == 402 or USED_UP.search(str(error)):
+    if error.status == 402 or UNPAID.search(str(error)):
+        return True
+    if USED_UP.search(str(error)):
         return error.status not in REFUSED_REQUEST
     unclear = error.retryable and QUOTA.search(str(error))
     return bool(unclear) and error.retry_after is None and not SOON.search(str(error))

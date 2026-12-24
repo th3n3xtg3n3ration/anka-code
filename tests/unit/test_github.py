@@ -174,7 +174,8 @@ def checks(repository, tmp_path, monkeypatch):
             {
                 "databaseId": number,
                 "headSha": sha or head,
-                "workflowName": name,
+                "workflowName": name.split(":")[0],
+                "workflowDatabaseId": name,
                 "status": "completed" if conclusion else "in_progress",
                 "conclusion": conclusion,
                 "url": f"https://github.com/o/r/actions/runs/{number}",
@@ -205,13 +206,28 @@ def test_the_newest_failed_checks_of_this_branch_are_read(repository, checks):
     [
         ([("Tests", "success", ""), ("Tests", "failure", "")], "passed"),
         ([("Tests", "", ""), ("Tests", "success", "")], "still running"),
-        ([("Tests", "failure", "f" * 40)], "have not run yet"),
+        ([("Tests", "failure", "f" * 40)], "have no result yet"),
+        ([("Tests", "cancelled", "")], "have no result yet"),
+        # The fix is pushed and being checked; the old failure is no news.
+        ([("Tests", "", ""), ("Tests", "failure", "")], "still running"),
     ],
 )
 def test_without_a_failure_there_is_nothing_to_fix(repository, checks, runs, message):
     checks(*runs)
     with pytest.raises(GitHubError, match=message):
         read_failed_checks(repository)
+
+
+def test_workflows_of_one_name_and_cancelled_runs_hide_no_failure(repository, checks):
+    checks(("CI:a", "success", ""), ("CI:b", "cancelled", ""), ("CI:b", "failure", ""))
+    assert read_failed_checks(repository).address.endswith("/2")
+
+
+def test_progress_bars_and_many_steps_do_not_crowd_out_the_error():
+    bar = "job\tstep\t" + "\r".join(f"{n}\tof\t99" for n in range(2000)) + "\n"
+    assert readable_log(bar + "job\tstep\tE  the error\n", 400).endswith("E  the error")
+    many = "".join(f"job\tstep {n}\t{'x' * 300}\n" for n in range(700))
+    assert len(readable_log(many, 600)) <= 600
 
 
 def test_the_end_of_a_long_log_is_kept_for_every_step():

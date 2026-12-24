@@ -88,7 +88,7 @@ class Meeting:
     def __init__(self, other, *statuses):
         self.other, self.statuses, self.tested = other, list(statuses), []
 
-    async def validate_async(self, changes):
+    async def validate_async(self, changes, **_options):
         self.tested.append([change.path for change in changes])
         if len(self.tested) == 1:
             await self.other.execute_autonomous_task("Other", "Autonomous")
@@ -136,7 +136,7 @@ async def test_the_users_own_edit_is_never_worked_around(project):  # noqa: F811
     executor, gateway = make(project, FIX, "Ok.", FIX, "Again.", statuses=[])
 
     class Edited(ScriptedValidator):
-        async def validate_async(self, changes):
+        async def validate_async(self, changes, **_options):
             (project / "calc.py").write_text("mine\n", encoding="utf-8")
             return await super().validate_async(changes)
 

@@ -580,7 +580,9 @@ class Agent:
             return None  # The model has just run them itself.
         self.events.working("Testing the change")
         originals = [FileChange(path, None, checkpoint.before[path]) for path in checkpoint.changed]
-        result = await self.validator.validate_async([], originals)
+        result = await self.validator.validate_async(
+            [], originals, whole=repairs >= self.max_repairs
+        )
         if result.affected_only:
             # Those passed before; whether all did matters once the whole suite fails.
             turn.compare_later = turn.compare_later or repairs == 0

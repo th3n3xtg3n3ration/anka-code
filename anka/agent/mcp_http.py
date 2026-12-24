@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import copy
+import http.client
 import json
 import threading
 import urllib.error
@@ -172,6 +174,9 @@ class HttpMcpServer(McpServer):
 
 
 def _open(request: urllib.request.Request, token: str = "") -> Any:
+    # A proxy handler changes the request it gets, which may be sent once more.
+    request = copy.copy(request)
+    request.headers = dict(request.headers)
     handlers: List[Any] = [NoRedirect()]
     if token:
         request.add_header("Authorization", f"Bearer {token}")
@@ -184,7 +189,7 @@ def _open(request: urllib.request.Request, token: str = "") -> Any:
     except urllib.error.HTTPError as exc:
         exc.close()
         raise _Refusal(exc.code, challenge(exc.headers)) from exc
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         raise McpError(f"cannot be reached: {getattr(exc, 'reason', exc)}") from exc
 
 
@@ -209,7 +214,7 @@ def _messages(response: Any) -> Iterator[Dict[str, Any]]:
                 data, size = [], 0
         if data:
             yield from _documents(b"\n".join(data))
-    except OSError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         raise McpError(f"the connection broke: {exc}") from exc
 
 

@@ -336,3 +336,9 @@ async def test_an_unattended_task_repairs_what_affected_tests_show(root, ran, br
     if broken_before:
         assert "also fail without this change" in outcome.validation.reason
         assert "return 1" in (root / "shop/a.py").read_text(encoding="utf-8")
+
+
+@needs_sandbox
+async def test_all_tests_decide_when_nobody_repairs_any_more(root, ran):
+    report = await slow(root).validate_async(a_returns(2), whole=True)
+    assert report.status is FAILED and not report.affected_only and ran == ["all"]

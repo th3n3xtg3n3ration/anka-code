@@ -9,6 +9,7 @@ import stat
 import threading
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -516,3 +517,28 @@ def test_damaged_files_count_as_signed_out(fake):
         path.write_text(content, encoding="utf-8")
         assert token_for(fake.mcp_url) == ""
     assert SignIn("s", "i", "r", "t", "c").client_auth == "none"
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_a_renewal_does_not_undo_what_another_process_did(fake, monkeypatch, again):
+    fake.lifetime = 0
+    sign_in(fake)
+    original = mcp_oauth._ask_for_token
+
+    def meanwhile(saved, form):
+        answer = original(saved, form)
+        if again:
+            mcp_oauth._save(replace(saved, access_token="newer", refresh_token="newer"))
+        else:
+            mcp_oauth._path(saved.server).unlink()
+        return answer
+
+    monkeypatch.setattr(mcp_oauth, "_ask_for_token", meanwhile)
+    assert token_for(fake.mcp_url) == ("newer" if again else "")
+    kept = mcp_oauth._load(fake.mcp_url)
+    assert (kept.refresh_token == "newer") if again else kept is None
+
+
+def test_one_server_does_not_wait_for_another():
+    assert mcp_oauth._lock("https://a.example") is mcp_oauth._lock("https://a.example")
+    assert mcp_oauth._lock("https://a.example") is not mcp_oauth._lock("https://b.example")

@@ -29,6 +29,7 @@ from anka.cli.ui.select import Option
 from anka.execution.changes import FileChange
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
 from anka.gateway import GatewayResponse, resolve_default_model
+from anka.github import FailedChecks
 from anka.workspace import config_root
 from tests.scripted import ScriptedGateway, call
 
@@ -614,6 +615,15 @@ def test_pull_requests_need_a_remote_and_the_tool(console_shell, requests, monke
     monkeypatch.setattr(shell_module.shutil, "which", lambda name: name)
     console_shell.run("/pr only the parser")
     assert "Never force-push" in requests[0][0] and "only the parser" in requests[0][0]
+
+
+def test_a_log_from_github_attaches_none_of_the_users_files(console_shell, requests, monkeypatch):
+    picture = Path("secret.png").resolve()
+    picture.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+    checks = FailedChecks(["Tests"], "https://github.com/o/r", f"see '{picture}' failed", False)
+    monkeypatch.setattr(shell_module, "read_failed_checks", lambda _root: checks)
+    assert "Attached" not in console_shell.run("/ci")
+    assert str(picture) in requests[0][0]
 
 
 def test_running_programs_can_be_stopped(console_shell, monkeypatch):

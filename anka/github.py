@@ -175,24 +175,23 @@ def read_failed_checks(root: Path) -> FailedChecks:
     branch = _run(["git", "branch", "--show-current"], root)
     if not branch:
         raise GitHubError("No branch is checked out")
-    fields = "databaseId,headSha,workflowName,status,conclusion,url"
+    fields = "databaseId,headSha,workflowName,workflowDatabaseId,status,conclusion,url"
     listing = ["gh", "run", "list", "--branch", branch, "--limit", str(MAX_RUNS), "--json", fields]
     # A fork can have a branch of the same name; only commits of this one count.
     history = set(_run(["git", "rev-list", "--max-count=1000", "HEAD"], root).split())
-    newest: Dict[str, Dict[str, Any]] = {}
-    running = False
-    for run in json.loads(_run(listing, root)):
-        if run["headSha"] not in history:
-            continue
-        if run["status"] != "completed":
-            running = True
-        else:
-            newest.setdefault(run["workflowName"], run)
+    newest: Dict[int, Dict[str, Any]] = {}
+    for run in json.loads(_run(listing, root)):  # The newest come first.
+        running = run["status"] != "completed"
+        # One that was cancelled or waits for approval says nothing.
+        if run["headSha"] in history and (running or run["conclusion"] in {"success", *FAILED}):
+            newest.setdefault(run["workflowDatabaseId"], run)
     failed = [run for run in newest.values() if run["conclusion"] in FAILED]
     if not failed:
-        if running:
+        if any(run["status"] != "completed" for run in newest.values()):
             raise GitHubError(f"The checks of {branch} are still running")
-        state = "passed" if newest else "have not run yet; push the branch first"
+        state = (
+            "passed" if newest else "have no result yet; push the branch, or look at them on GitHub"
+        )
         raise GitHubError(f"The checks of {branch} {state}")
     head = _run(["git", "rev-parse", "HEAD"], root)
     logs = [
@@ -213,19 +212,20 @@ def read_failed_checks(root: Path) -> FailedChecks:
 def readable_log(text: str, limit: int) -> str:
     """Name each step once and keep the end of what it said, where the errors are."""
     steps: Dict[str, List[str]] = {}
-    for line in COLORS.sub("", text).splitlines():
+    for line in COLORS.sub("", text).split("\n"):
         parts = line.split("\t", 2)
         name, said = (" / ".join(parts[:2]), parts[2]) if len(parts) == 3 else ("", line)
-        said = TIMESTAMP.sub("", said).rstrip()
+        # Progress bars write over themselves; what they end with counts.
+        said = TIMESTAMP.sub("", said).rstrip().rpartition("\r")[2]
         if said and not said.startswith(("##[group]", "##[endgroup]")):
             steps.setdefault(name, []).append(said)
-    room = limit // max(1, len(steps))
+    room = max(200, limit // max(1, len(steps)))
     shown = []
     for name, lines in steps.items():
         whole = "\n".join(lines)
         cut = f"[{len(whole) - room} characters left out]\n" if len(whole) > room else ""
         shown.append(f"## {name}\n{cut}{whole[-room:]}")
-    return "\n\n".join(shown) or "(The log is empty.)"
+    return "\n\n".join(shown)[-limit:] or "(The log is empty.)"
 
 
 def _free_branch(root: Path, wanted: str, remote: str) -> str:
