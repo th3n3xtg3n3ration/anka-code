@@ -3,6 +3,11 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.4.1 (2026-12-24)
+
+- Tool calls that some free models write in their own markup are carried out
+  instead of being shown as an answer.
+
 ## 0.4.0 (2026-12-24)
 
 - Pictures: mention one with `@shot.png`, drop it into the terminal, or press

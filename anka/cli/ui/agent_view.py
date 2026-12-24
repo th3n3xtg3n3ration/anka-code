@@ -49,7 +49,8 @@ HIDDEN_START = re.compile(
 )
 REASONING = re.compile(r"\A\s*<think>.*?</think>\s*", re.DOTALL)
 TEXT_CALL = re.compile(
-    r"^\s*(?:```\w*\s*)?TOOL\s*:?\s*\{.*|<tool_call>.*", re.DOTALL | re.MULTILINE
+    r"^\s*(?:```\w*\s*)?TOOL\s*:?\s*\{.*|<tool_call>.*|^\s*<[\u200b\s]*\uff5cDSML\uff5c.*",
+    re.DOTALL | re.MULTILINE,
 )
 EDITING = {"edit_file": "Editing", "write_file": "Writing", "delete_file": "Deleting"}
 BUSY_LABELS = {

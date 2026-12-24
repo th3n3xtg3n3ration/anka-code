@@ -340,3 +340,38 @@ async def test_project_instructions_and_stored_sessions(project):
     assert "Always use tabs." in gateway.requests[0].system_prompt
     stored = next(Path(SessionManager().storage_dir).glob("session-*.json"))
     assert json.loads(stored.read_text(encoding="utf-8"))["messages"][0]["content"] == "hi"
+
+
+def markup(*parameters, end=True):
+    mark = "\u200b\uff5cDSML\uff5c"
+    lines = [f"Fixing.\n<{mark} calls>", f'<{mark} invoke name="edit_file">']
+    lines += [
+        f'<{mark} parameter name="{name}" string="{kind}">{value}<\u200b/\uff5cDSML\uff5c parameter>'
+        for name, kind, value in parameters
+    ]
+    return "\n".join(lines + ["<\u200b/\uff5cDSML\uff5c invoke>"] * end)
+
+
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        [("arguments", "false", json.dumps(GOOD_EDIT[1]))],
+        [(name, "true", value) for name, value in GOOD_EDIT[1].items()],
+    ],
+)
+async def test_calls_in_a_models_own_markup_are_understood(project, parameters):
+    agent, gateway, _events = make(
+        project, call("read_file", path="cart.py"), markup(*parameters), "Done.", answers=[YES]
+    )
+    await agent.run("fix", model=MODEL)
+    assert "return sum(items)" in (project / "cart.py").read_text(encoding="utf-8")
+    assert "Fixing." in [item.content for item in gateway.requests[-1].messages]
+
+
+async def test_half_a_call_in_markup_changes_nothing(project):
+    parameters = [(name, "true", value) for name, value in GOOD_EDIT[1].items()]
+    agent, gateway, events = make(
+        project, call("read_file", path="cart.py"), markup(*parameters, end=False), "Sorry."
+    )
+    await agent.run("fix", model=MODEL)
+    assert "cut off" in gateway.results()[-1] and not events.asked

@@ -33,6 +33,17 @@ REPEAT_WARNING = 3
 REPEAT_LIMIT = 5
 THINKING = re.compile(r"\A\s*<think>.*?</think>\s*", re.DOTALL)
 TEXT_CALL = re.compile(r"^\s*(?:```\w*\s*)?TOOL\s*:?\s*(?=\{)|<tool_call>\s*(?=\{)", re.MULTILINE)
+# The markup some models use inside; it reaches the text when a provider misses it.
+MARKUP = r"<[\u200b\s]*\uff5cDSML\uff5c\s*"
+MARKUP_END = r"<[\u200b\s]*/[\u200b\s]*\uff5cDSML\uff5c\s*"
+MARKUP_CALLS = re.compile(rf"^\s*{MARKUP}(?:\w*calls|invoke\b)", re.MULTILINE)
+MARKUP_CALL = re.compile(
+    rf'{MARKUP}invoke name="(?P<name>[^"]*)"\s*>(?P<body>.*?)(?:(?P<end>{MARKUP_END}invoke>)|\Z)',
+    re.DOTALL,
+)
+MARKUP_VALUE = re.compile(
+    rf'{MARKUP}parameter name="([^"]*)"([^>]*)>(.*?){MARKUP_END}parameter>', re.DOTALL
+)
 NO_TOOL_SUPPORT = re.compile(r"support\w* tool|tool use|tools? (?:is|are) not", re.IGNORECASE)
 NO_IMAGE_SUPPORT = re.compile(r"image|vision|multimodal", re.IGNORECASE)
 # About what providers count for a screenshot.
@@ -174,7 +185,8 @@ class Agent:
             text = THINKING.sub("", response.text).strip()
             calls = response.tool_calls or _text_calls(text)
             if calls and not response.tool_calls:
-                text = text[: TEXT_CALL.search(text).start()].strip()  # type: ignore[union-attr]
+                start = TEXT_CALL.search(text) or MARKUP_CALLS.search(text)
+                text = text[: start.start()].strip() if start else text
             self._add(
                 MessageRole.ASSISTANT,
                 text,
@@ -458,8 +470,27 @@ def _plain(messages: Sequence[AnkaMessage]) -> List[AnkaMessage]:
     return result
 
 
+def _markup_call(match: "re.Match[str]") -> Dict[str, Any]:
+    if not match["end"]:  # Cut off: half an edit must not be carried out.
+        return tool_call(match["name"], match["body"][:200] or "{")
+    arguments: Dict[str, Any] = {}
+    for name, kind, value in MARKUP_VALUE.findall(match["body"]):
+        arguments[name] = value
+        if 'string="false"' in kind:
+            try:
+                arguments[name] = json.loads(value)
+            except json.JSONDecodeError:
+                return tool_call(match["name"], value)
+    if list(arguments) == ["arguments"] and isinstance(arguments["arguments"], dict):
+        arguments = arguments["arguments"]
+    return tool_call(match["name"], arguments)
+
+
 def _text_calls(text: str) -> List[Dict[str, Any]]:
     """Find calls written as text, by the text protocol or by a confused model."""
+    start = MARKUP_CALLS.search(text)
+    if start and not TEXT_CALL.search(text):
+        return [_markup_call(match) for match in MARKUP_CALL.finditer(text, start.start())]
     calls = []
     for match in TEXT_CALL.finditer(text):
         raw = text[match.end() :]
