@@ -5,6 +5,7 @@ Anka AI Gateway - Router, Provider Registry, Fallback & Retry Engine
 import asyncio
 import logging
 import os
+import re
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -38,6 +39,9 @@ STALL_SECONDS = 45.0
 # The free router picks a different model each time; assume a modest one.
 FREE_CONTEXT_WINDOW = 100_000
 SLOW_MODEL_COOLDOWN_SECONDS = 300.0
+# Waiting a few seconds does not help here, unlike with "too many requests per minute".
+USED_UP = re.compile(r"per[-_ ]?day|daily|quota|insufficient[-_ ](?:credit|balance|fund)", re.I)
+USED_UP_COOLDOWN_SECONDS = 1_800.0
 
 
 def _selection_path() -> Path:
@@ -82,6 +86,11 @@ def resolve_default_model(creds: Any) -> str:
         return own[0]
     local_models = list_local_models(creds.ollama_host)
     return local_models[0] if local_models else "llama3.3:70b"
+
+
+def load_fallbacks() -> List[str]:
+    """Return the substitutes the user named, never those of a project."""
+    return ConfigManager(workspace_path=config_root()).load_config().fallback_models
 
 
 def load_endpoints() -> Dict[str, EndpointConfig]:
@@ -141,6 +150,7 @@ class AIGateway:
     def __init__(self, credential_manager: Optional[CredentialManager] = None) -> None:
         self.cred_mgr = credential_manager or CredentialManager()
         self.endpoints = load_endpoints()
+        self.fallback_models = load_fallbacks()
         self._installed_models: Set[str] = set()
         self._slow_until: Dict[str, float] = {}
 
@@ -184,14 +194,17 @@ class AIGateway:
         if attempt_limit < 1:
             raise ValueError("max_retries must be at least one")
         attempted_models = [request.model_name]
+        attempted_models.extend(self._chosen_fallbacks(request.model_name))
         if request.allow_fallbacks:
             attempted_models.extend(self._fallbacks(request.model_name, creds))
-        if len(attempted_models) > 1 and self._slow_until.get(request.model_name, 0) > time.time():
-            # It just kept the user waiting; do not repeat that for every file.
-            attempted_models.pop(0)
+        attempted_models = list(dict.fromkeys(attempted_models))
+        # Some just kept the user waiting; do not repeat that for every request.
+        rested = [m for m in attempted_models if self._slow_until.get(m, 0) <= time.time()]
+        attempted_models = rested or attempted_models[:1]
         failures: List[str] = []
         attempted = False
         unavailable_local = ""
+        used_up = False
 
         for model in attempted_models:
             provider_name = self.resolve_provider_for_model(model)
@@ -199,7 +212,10 @@ class AIGateway:
             # An installed local model the caller named needs no credentials.
             is_local_choice = (
                 provider_name == "ollama"
-                and (model == request.model_name or model in self._installed_models)
+                and (
+                    model in {request.model_name, *self.fallback_models}
+                    or model in self._installed_models
+                )
                 and not creds.ollama_configured
                 and self._is_installed(model, creds.ollama_host)
             )
@@ -235,6 +251,10 @@ class AIGateway:
                     logger.info("Attempt %d failed for model '%s': %s", attempt, model, e)
                     if isinstance(e, ProviderError) and not e.retryable:
                         break
+                    if isinstance(e, ProviderError) and USED_UP.search(str(e)):
+                        self._slow_until[model] = time.time() + USED_UP_COOLDOWN_SECONDS
+                        used_up = True
+                        break
                     if isinstance(e, NoOutputError):
                         self._slow_until[model] = time.time() + SLOW_MODEL_COOLDOWN_SECONDS
                         if len(attempted_models) > 1:
@@ -255,7 +275,24 @@ class AIGateway:
                 "or start Ollama to use a local model."
             )
         tried = [failure for failure in failures if "credentials are not configured" not in failure]
-        raise RuntimeError("Model request failed: " + "; ".join(dict.fromkeys(tried[-5:])))
+        hint = ""
+        if used_up and not self.fallback_models:
+            hint = (
+                ". The limit of this model or account is used up. Choose another with /model or "
+                "--model, or name substitutes as fallback_models in ~/.anka/anka.yaml"
+            )
+        raise RuntimeError("Model request failed: " + "; ".join(dict.fromkeys(tried[-5:])) + hint)
+
+    def _chosen_fallbacks(self, model: str) -> List[str]:
+        """Return the user's own substitutes; a local model is only replaced by local ones."""
+        if not self._stays_here(model):
+            return list(self.fallback_models)
+        return [name for name in self.fallback_models if self._stays_here(name)]
+
+    def _stays_here(self, model: str) -> bool:
+        provider = self.resolve_provider_for_model(model)
+        endpoint = self.endpoints.get(provider)
+        return provider == "ollama" if endpoint is None else is_local(endpoint)
 
     def _fallbacks(self, model: str, creds: Any) -> List[str]:
         """Choose substitutes that respect why the model was chosen.

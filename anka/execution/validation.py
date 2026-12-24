@@ -14,7 +14,7 @@ import threading
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from anka.execution.changes import FileChange, is_test_file
 from anka.execution.isolation import CommandResult, isolation_available, run_isolated
@@ -24,7 +24,7 @@ from anka.execution.toolchains import (
     find_test_commands,
     make_test_command,
 )
-from anka.execution.untested import LineTrace, followed, not_run
+from anka.execution.untested import LineTrace, followed
 from anka.execution.workspace_copy import (
     IGNORED_DIRECTORIES,
     copy_workspace,
@@ -99,7 +99,7 @@ class WorkspaceValidator:
     async def untested_async(
         self, changes: Sequence[FileChange], passed: ValidationReport
     ) -> Optional[Dict[str, List[int]]]:
-        """Return new lines of Python that no test runs; None when that is not known.
+        """Return new lines that no test runs; None when that is not known.
 
         ``passed`` is the result of the same tests. They run once more, because following
         every line slows them down and could make them fail.
@@ -107,11 +107,11 @@ class WorkspaceValidator:
         code = followed(changes)
         if not code or passed.duration_seconds > MAX_TRACED_SECONDS:
             return None
-        ran: Dict[str, Set[int]] = {}
+        found: List[Dict[str, List[int]]] = []
         self._cancelled.clear()
         try:
             await asyncio.wait_for(
-                asyncio.to_thread(self.validate, changes, code, ran), TRACE_SECONDS
+                asyncio.to_thread(self.validate, changes, code, found), TRACE_SECONDS
             )
         except asyncio.TimeoutError:
             self._cancelled.set()
@@ -119,17 +119,17 @@ class WorkspaceValidator:
         except asyncio.CancelledError:
             self._cancelled.set()
             raise
-        return not_run(code, ran) if ran else None
+        return found[0] if found else None
 
     def validate(
         self,
         changes: Sequence[FileChange],
         code: Sequence[FileChange] = (),
-        ran: Optional[Dict[str, Set[int]]] = None,
+        found: Optional[List[Dict[str, List[int]]]] = None,
     ) -> ValidationReport:
         """Test the workspace with these changes; without any, test it as it is.
 
-        ``ran`` receives which lines of ``code`` ran, if that could be found out.
+        ``found`` receives the new lines of ``code`` that did not run, if that is known.
         """
         if not isolation_available():
             return ValidationReport(
@@ -162,12 +162,13 @@ class WorkspaceValidator:
                     needed = " and ".join(self._pytest_modules(project))
                     reason = f"no Python with {needed} was found; create a .venv for the project"
                 return ValidationReport(ValidationStatus.NOT_RUN, reason)
-            if ran is None:
+            if found is None:
                 return self._run(commands, project, scratch)
             trace = LineTrace(scratch / "lines", project, code)
             report = self._run(commands, project, scratch, trace)
             if report.status is ValidationStatus.PASSED:
-                ran.update(trace.lines() or {})
+                untested = trace.untested()
+                found.extend([] if untested is None else [untested])
             return report
 
     def _run(
@@ -184,7 +185,7 @@ class WorkspaceValidator:
             env = trace.environment(env)
         for command in commands:
             result = run_isolated(
-                command.argv,
+                command.argv if trace is None else trace.command(command.argv),
                 project,
                 scratch,
                 self.timeout_seconds,

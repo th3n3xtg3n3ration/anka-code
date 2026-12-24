@@ -1,4 +1,4 @@
-"""Which new lines of Python no test runs."""
+"""Which new lines no test runs; Python is followed here, Go and JavaScript by their own tools."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 from anka.execution.changes import FileChange, decides_tests
+from anka.execution.untested_ranges import SCRIPTS, go_ranges, lines_not_run, script_ranges
 
 MAX_RESULT_BYTES = 5_000_000
 # Python loads this by itself in every process that has the folder on its path, so
@@ -79,15 +80,58 @@ class LineTrace:
 
     def __init__(self, folder: Path, project: Path, changes: Sequence[FileChange]) -> None:
         self.folder = folder
-        self.files = {str((project / item.path).resolve()): item.path for item in changes}
+        self.changes = list(changes)
+        self.project = project
+        self.files = {
+            str((project / item.path).resolve()): item.path
+            for item in changes
+            if item.path.endswith(".py")
+        }
         folder.mkdir()
         (folder / "files.json").write_text(json.dumps(list(self.files)), encoding="utf-8")
         (folder / "sitecustomize.py").write_text(TRACER, encoding="utf-8")
         (folder / "anka_lines.py").write_text(PLUGIN, encoding="utf-8")
 
     def environment(self, env: Dict[str, str]) -> Dict[str, str]:
-        path = os.pathsep.join(item for item in (str(self.folder), env.get("PYTHONPATH")) if item)
-        return {**env, "PYTHONPATH": path, "PYTEST_ADDOPTS": "-p anka_lines"}
+        env = dict(env)
+        if self.files:
+            paths = (str(self.folder), env.get("PYTHONPATH"))
+            env["PYTHONPATH"] = os.pathsep.join(item for item in paths if item)
+            env["PYTEST_ADDOPTS"] = "-p anka_lines"
+        if any(item.path.endswith(SCRIPTS) for item in self.changes):
+            env["NODE_V8_COVERAGE"] = str(self.folder / "node")
+        return env
+
+    def command(self, argv: List[str]) -> List[str]:
+        """Let Go's own test command record what it runs."""
+        if argv[:2] != ["go", "test"] or not any(x.path.endswith(".go") for x in self.changes):
+            return argv
+        # Tests of one package may be there for the code of another.
+        return [*argv[:2], f"-coverprofile={self.folder / 'go'}", "-coverpkg=./...", *argv[2:]]
+
+    def untested(self) -> Optional[Dict[str, List[int]]]:
+        """Return new lines that did not run, by file; None if no file could be followed."""
+        found: Dict[str, List[int]] = {}
+        ran = self.lines() if self.files else None
+        if ran is not None:
+            python = [item for item in self.changes if item.path in ran]
+            found.update((item.path, not_run(item, ran[item.path])) for item in python)
+        texts = {item.path: item.content for item in self.changes}
+        real = {str((self.project / path).resolve()): path for path in texts}
+        scripts = {place: texts[path] for place, path in real.items() if path.endswith(SCRIPTS)}
+        go = {path: text for path, text in texts.items() if path.endswith(".go")}
+        ranges = {
+            real[place]: (item, "utf-16-le")
+            for place, item in script_ranges(self.folder / "node", scripts).items()
+        }
+        followed_go = go_ranges(self.folder / "go", _go_module(self.project), go)
+        ranges.update((path, (item, "utf-8")) for path, item in followed_go.items())
+        for item in self.changes:
+            if item.path in ranges:
+                processes, encoding = ranges[item.path]
+                new = new_lines(item)
+                found[item.path] = lines_not_run(item.content, new, processes, encoding)
+        return {path: lines for path, lines in found.items() if lines} if found else None
 
     def lines(self) -> Optional[Dict[str, Set[int]]]:
         """Return the lines that ran, or None if that is not known for sure."""
@@ -125,24 +169,39 @@ def followed(changes: Sequence[FileChange]) -> List[FileChange]:
     return [
         item
         for item in changes
-        if item.path.endswith(".py")
+        if item.path.endswith((".py", ".go", *SCRIPTS))
         and item.after
         and not decides_tests(item.path)
-        and new_statements(item)
+        and (new_statements(item) if item.path.endswith(".py") else new_lines(item))
     ]
 
 
-def not_run(changes: Sequence[FileChange], ran: Dict[str, Set[int]]) -> Dict[str, List[int]]:
-    """Return the first lines of new statements that did not run, by file."""
-    found = {
-        item.path: [
-            first
-            for first, last in new_statements(item)
-            if not ran.get(item.path, set()).intersection(range(first, last + 1))
-        ]
-        for item in changes
-    }
-    return {path: lines for path, lines in found.items() if lines}
+def _go_module(project: Path) -> str:
+    try:
+        text = (project / "go.mod").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    named = re.search(r'^module\s+"?([^\s"]+)', text, re.MULTILINE)
+    return named[1] if named else ""
+
+
+def not_run(change: FileChange, ran: Set[int]) -> List[int]:
+    """Return the first lines of new Python statements that did not run."""
+    return [
+        first
+        for first, last in new_statements(change)
+        if not ran.intersection(range(first, last + 1))
+    ]
+
+
+def new_lines(change: FileChange) -> Set[int]:
+    new: Set[int] = set()
+    before, after = _without_renames(change.original, change.content)
+    matcher = difflib.SequenceMatcher(None, before, after, autojunk=False)
+    for kind, _, _, start, end in matcher.get_opcodes():
+        if kind != "equal":
+            new.update(range(start + 1, end + 1))
+    return new
 
 
 def new_statements(change: FileChange) -> List[Tuple[int, int]]:
@@ -152,12 +211,7 @@ def new_statements(change: FileChange) -> List[Tuple[int, int]]:
     except (SyntaxError, ValueError):  # Such as syntax newer than Anka's own Python.
         return []
     lines = change.content.splitlines()
-    new: Set[int] = set()
-    before, after = _without_renames(change.original, change.content)
-    matcher = difflib.SequenceMatcher(None, before, after, autojunk=False)
-    for kind, _, _, start, end in matcher.get_opcodes():
-        if kind != "equal":
-            new.update(range(start + 1, end + 1))
+    new = new_lines(change)
     return [
         span for span in _statements(tree, lines) if new.intersection(range(span[0], span[1] + 1))
     ]

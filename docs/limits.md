@@ -1,10 +1,10 @@
 # Known limits
 
-What Anka Code cannot do yet, or where you should be careful. Version 0.13.
+What Anka Code cannot do yet, or where you should be careful. Version 0.14.
 
 | Area | Limit |
 | --- | --- |
-| Tests | A change is as good as the project's tests. Behavior no test covers is not checked, and Anka only names new lines of Python that no test runs. New tests are only checked for failing on the old code, not for covering every case. |
+| Tests | A change is as good as the project's tests. Behavior no test covers is not checked, and Anka only names new lines of Python, JavaScript, and Go that no test runs. JavaScript that is compiled for the tests, as Jest and most TypeScript setups do, is left out, and what ran in a Node process that was killed counts as not run. New tests are only checked for failing on the old code, not for covering every case. |
 | Models | Results depend on the model. Free models can be slow, busy, or wrong; the test run catches only some of it. |
 | Second look | The same model judges its own patch, so it can miss mistakes or raise false alarms. Off by default. |
 | Benchmark | Twelve small tasks, ten of them in Python. They tell weak models from capable ones, not good ones from the best, and are not comparable with public benchmarks. Other agents (`--agent`) are not sandboxed. |

@@ -1,5 +1,7 @@
 """New lines that no test runs are named, and nothing is claimed without knowing."""
 
+import json
+import shutil
 import sys
 
 import pytest
@@ -128,3 +130,96 @@ def test_a_new_name_is_no_new_behavior():
 def test_places_are_short():
     assert places({"a.py": [3, 7, 8, 9], "b.py": [1]}) == "a.py:3, 7-9; b.py:1"
     assert places({"a.py": [1, 3, 5]}, limit=2) == "a.py:1, 3, +1"
+
+
+needs_node = pytest.mark.skipif(shutil.which("npm") is None, reason="no npm")
+needs_go = pytest.mark.skipif(shutil.which("go") is None, reason="no Go")
+SCRIPT = """// ünï 🦅
+/* not
+   code */
+export function f(x) {
+  if (x > 1) {
+    return 1
+  } else {
+    // Why.
+    x = '🦅'
+  }
+  return x
+}
+export const g = () => {
+  return 7
+}
+"""
+
+
+def javascript(root, test, command="node --test"):
+    (root / "package.json").write_text(
+        json.dumps({"type": "module", "scripts": {"test": command}}), encoding="utf-8"
+    )
+    (root / "a.test.js").write_text(test, encoding="utf-8")
+
+
+@needs_sandbox
+@needs_node
+async def test_javascript_is_followed_by_node(root):
+    javascript(
+        root,
+        "import test from 'node:test'\nimport { f } from './a.js'\ntest('f', () => { f(2) })\n",
+    )
+    assert await untested(root, [change(SCRIPT, path="a.js")]) == {"a.js": [9, 11, 14]}
+    # Another process counts as well.
+    javascript(
+        root,
+        "import test from 'node:test'\nimport { execFileSync } from 'node:child_process'\n"
+        "import { f } from './a.js'\ntest('f', () => {\n  f(2)\n  execFileSync(process.execPath, "
+        "['--input-type=module', '-e', 'import { f, g } from \"./a.js\"; f(0); g()'])\n})\n",
+    )
+    assert await untested(root, [change(SCRIPT, path="a.js")]) == {}
+
+
+@needs_sandbox
+@needs_node
+async def test_compiled_or_unused_javascript_is_not_judged(root):
+    compiled = (
+        "import test from 'node:test'\nimport fs from 'node:fs'\nimport vm from 'node:vm'\n"
+        "const code = fs.readFileSync('a.js', 'utf8').replaceAll('export ', '')\n"
+        "test('f', () => { vm.runInThisContext(code, { filename: fs.realpathSync('a.js') }) })\n"
+    )
+    javascript(root, compiled)
+    assert await untested(root, [change(SCRIPT, path="a.js")]) is None
+    javascript(root, "import test from 'node:test'\ntest('f', () => {})\n")
+    assert await untested(root, [change(SCRIPT, path="a.js")]) is None
+
+
+GO = """package a
+
+// Größe says how large x is.
+func Size(x int) string {
+	if x > 9 {
+		return "groß"
+	} else if x > 5 {
+		return "mid"
+	}
+	switch x {
+	case 1:
+		return "one"
+	}
+	return "small"
+}
+"""
+
+
+@needs_sandbox
+@needs_go
+async def test_go_is_followed_across_packages(root):
+    (root / "go.mod").write_text("module example.com/x\n\ngo 1.21\n", encoding="utf-8")
+    (root / "b").mkdir()
+    for folder, package, prefix, value in (("a", "a", "", "10"), ("b", "b", "a.", "0")):
+        (root / folder).mkdir(exist_ok=True)
+        imports = '\nimport "example.com/x/a"\n' if prefix else ""
+        (root / folder / f"{package}_test.go").write_text(
+            f'package {package}\n\nimport "testing"\n{imports}\n'
+            f"func TestSize(t *testing.T) {{ {prefix}Size({value}) }}\n",
+            encoding="utf-8",
+        )
+    assert await untested(root, [change(GO, path="a/a.go")]) == {"a/a.go": [8, 12]}

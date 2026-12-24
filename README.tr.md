@@ -55,7 +55,8 @@ anka
 - **Yaptığını test eder.** Değişiklikten sonra testlerini (Python, JavaScript, Go,
   Rust, Java, Ruby ya da kendi komutun) projenin bir kopyasında
   çalıştırır, kendi bozduğunu onarır. Yeni testlerinin değişiklik olmadan
-  başarısız olduğunu da denetler, hiçbir testin çalıştırmadığı yeni Python satırlarını söyler.
+  başarısız olduğunu da denetler, hiçbir testin çalıştırmadığı yeni satırları
+  (Python, JavaScript, Go) söyler.
 - **Önce sorar.** Dosya değişmeden önce farkı görürsün. `Shift+Tab` serbest
   düzenlemeye ya da yalnızca planlamaya geçirir.
 - **Korumalı alanda kalır.** Komutlar internetsiz, şifrelerine ve proje dışına
@@ -72,7 +73,7 @@ anka
   Anka bir düzenlemeden sonra değiştirdiği şeyin kullanıldığı yerlere de bakar.
 - **Seçtiğin modeli kullanır.** Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter
   Ollama ile kendi bilgisayarındaki bir model ya da OpenAI protokolünü konuşan
-  herhangi bir sunucu.
+  herhangi bir sunucu. Sınırı dolunca seçtiğin başka modeller devralabilir.
 - **Resimlere ve PDF'lere bakar.** Terminale sürükle ya da `Ctrl+V` yap.
 - **Webde arar.** Stack Overflow kurulumsuz, bütün web bir anahtarla.
 - **Yeni araçlar öğrenir.** MCP sunucuları bağla; Anka kullanmadan önce sorar.
@@ -112,7 +113,7 @@ Ayrıntılı belgeler İngilizcedir.
 - [Mimari](docs/architecture.md) ve [bilinen sınırlar](docs/limits.md)
 - [Güvenlik](SECURITY.md) · [Katkı](CONTRIBUTING.md) · [Değişiklikler](CHANGELOG.md)
 
-Anka Code daha genç: 0.13 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
+Anka Code daha genç: 0.14 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
 değişiklikleri yayına almadan önce oku.
 
 ## Lisans

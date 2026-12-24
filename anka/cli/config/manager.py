@@ -105,6 +105,8 @@ class AnkaCLIConfig(BaseModel):
     lint: Dict[str, str] = Field(default_factory=dict)
     # Only from the global file; see PERSONAL_SETTINGS.
     endpoints: Dict[str, EndpointConfig] = Field(default_factory=dict)
+    # Models that take over, in this order, when the chosen one does not answer.
+    fallback_models: List[str] = Field(default_factory=list)
     mcp_servers: Dict[str, McpServerConfig] = Field(default_factory=dict)
     search: SearchConfig = Field(default_factory=SearchConfig)
     hooks: HooksConfig = Field(default_factory=HooksConfig)
@@ -112,7 +114,7 @@ class AnkaCLIConfig(BaseModel):
 
 
 # A repository must not choose where code is sent, what is spent, or which programs start.
-PERSONAL_SETTINGS = ("endpoints", "mcp_servers", "search", "hooks", "unattended")
+PERSONAL_SETTINGS = ("endpoints", "fallback_models", "mcp_servers", "search", "hooks", "unattended")
 
 
 class ConfigManager:

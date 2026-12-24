@@ -55,7 +55,8 @@ anka
 - **Tests its work.** After a change, Anka runs your tests (Python, JavaScript, Go,
   Rust, Java, Ruby, or your own command) on a copy of the project and repairs
   failures it caused. It also checks that its new tests fail
-  without the change, and names new Python lines that no test runs.
+  without the change, and names new lines that no test runs
+  (Python, JavaScript, Go).
 - **Asks first.** You see the diff before a file changes. `Shift+Tab` switches to
   editing freely, or to planning only.
 - **Stays in a sandbox.** Commands run without network, without your credentials,
@@ -71,7 +72,8 @@ anka
 - **Knows its way around.** A code map shows where things are defined and used, and
   after an edit, Anka looks at the places that use what it changed.
 - **Uses the model you choose.** Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter,
-  a local model through Ollama, or any server that speaks the OpenAI protocol.
+  a local model through Ollama, or any server that speaks the OpenAI protocol. Others
+  can take over when its limit is used up.
 - **Looks at pictures and PDF files.** Drop them into the terminal, or press `Ctrl+V`.
 - **Searches the web.** Stack Overflow without any setup, everything with a key.
 - **Learns new tools.** Connect MCP servers; Anka asks before it uses them.
@@ -109,7 +111,7 @@ The small phoenix in the corner shows what Anka is doing.
 - [Architecture](docs/architecture.md) and [known limits](docs/limits.md)
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-Anka Code is young: version 0.13 is an alpha. Use it in projects under version
+Anka Code is young: version 0.14 is an alpha. Use it in projects under version
 control, and read its changes before you ship them.
 
 ## License

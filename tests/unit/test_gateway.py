@@ -2,6 +2,7 @@
 
 import pytest
 
+from anka.cli.config.manager import ConfigManager
 from anka.cli.credentials import Credentials
 from anka.gateway import AIGateway, GatewayRequest, GatewayResponse, NoProviderError, router
 from anka.models.adapters.http import ProviderError
@@ -205,3 +206,60 @@ def test_local_models_that_cannot_chat_are_left_out(monkeypatch):
     ]
     monkeypatch.setattr(local_ollama, "get_json", lambda _url, **_options: {"models": models})
     assert local_ollama.list_local_models() == ["chat", "older"]
+
+
+DAILY = "Provider HTTP 429: Rate limit exceeded: free-models-per-day"
+
+
+def limited(monkeypatch, fallbacks, failing, **keys):
+    """A gateway whose failing models have used up their limit."""
+    monkeypatch.setattr(router, "list_local_models", lambda _host: ["qwen3:4b"])
+    gateway = AIGateway(credential_manager=StaticCredentialManager(Credentials(**keys)))
+    gateway.fallback_models = fallbacks
+    seen = []
+
+    async def invoke(request, _credentials):
+        seen.append(request.model_name)
+        if request.model_name in failing:
+            raise ProviderError(DAILY, status=429)
+        return GatewayResponse(text="ok", model_name=request.model_name)
+
+    gateway._invoke_model_adapter = invoke
+    return gateway, seen
+
+
+def chosen(model):
+    return GatewayRequest(prompt="x", model_name=model, allow_fallbacks=False, max_attempts=3)
+
+
+async def test_named_models_take_over_when_a_limit_is_used_up(monkeypatch):
+    keys = {"openrouter_api_key": "k", "openai_api_key": "k"}
+    gateway, seen = limited(monkeypatch, ["b/two:free", "gpt-4o"], ["a/one", "b/two:free"], **keys)
+    assert (await gateway.execute_request(chosen("a/one"))).model_name == "gpt-4o"
+    # Neither is asked again for every step, but the user's choice comes back later.
+    await gateway.execute_request(chosen("a/one"))
+    assert seen == ["a/one", "b/two:free", "gpt-4o", "gpt-4o"]
+    gateway._slow_until.clear()
+    await gateway.execute_request(chosen("a/one"))
+    assert seen[4] == "a/one"
+
+
+async def test_a_local_model_is_only_replaced_by_local_ones(monkeypatch):
+    names = ["gpt-4o", "qwen3:4b"]
+    gateway, seen = limited(monkeypatch, names, ["mine:1b"], openai_api_key="k")
+    gateway._installed_models.add("mine:1b")
+    assert (await gateway.execute_request(chosen("mine:1b"))).model_name == "qwen3:4b"
+    assert seen == ["mine:1b", "qwen3:4b"]
+
+
+async def test_without_substitutes_the_message_says_what_to_do(monkeypatch):
+    gateway, seen = limited(monkeypatch, [], ["a/one"], openrouter_api_key="k", openai_api_key="k")
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="fallback_models"):
+            await gateway.execute_request(chosen("a/one"))
+    assert seen == ["a/one"] * 2
+
+
+def test_projects_cannot_choose_substitutes(tmp_path):
+    (tmp_path / ".anka.yaml").write_text("fallback_models: [gpt-4o]\n", encoding="utf-8")
+    assert ConfigManager(workspace_path=tmp_path).load_config().fallback_models == []

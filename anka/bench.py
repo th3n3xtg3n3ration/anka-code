@@ -71,6 +71,8 @@ async def run_task(
             model_name=model,
             live=False,
         )
+        if gateway is None:  # Another model must not answer for the measured one.
+            executor.gateway.gateway.fallback_models = []
         # Personal settings would make results of two people differ.
         executor.hooks = Hooks()
         executor.project = BENCH_CACHE / task.name  # Compilers start warm.

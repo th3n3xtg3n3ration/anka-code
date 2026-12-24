@@ -3,6 +3,14 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.14.0 (2026-12-24)
+
+- `fallback_models` in `~/.anka/anka.yaml`: models that take over when the chosen one does
+  not answer. When a daily limit is used up, Anka no longer keeps asking the same model.
+- New lines that no test runs are now also named for JavaScript and Go.
+- Corrected in the guide: apart from `openrouter/free`, no model was ever replaced by
+  another without being asked, although it said so.
+
 ## 0.13.0 (2026-12-24)
 
 - New lines of Python that no test runs are named after each change, and as

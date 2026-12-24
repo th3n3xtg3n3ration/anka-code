@@ -340,12 +340,13 @@ code. Tests that pass there too do not show that the change works, so the model
 is asked once to improve them. `anka run --json` reports the result as
 `tests_prove_change`.
 
-For Python, Anka also follows which new lines the tests run, including those that run in
-programs the tests start. Lines that no test runs are shown to you, such as
+For Python, JavaScript, and Go, Anka also follows which new lines the tests run, including
+those that run in Python and Node programs the tests start. Lines that no test runs are shown to you, such as
 `calc.py:12-14`. If the change came with tests, the model is asked once to cover them.
 `anka run --json` reports them as `untested_lines`; `null` means unknown, for example
 because the tests take longer than 20 seconds or a coverage tool of the project was at
-work. Lines in which only a name changed are left out. That a line ran does not mean that
+work. Files that could not be followed are left out, such as JavaScript that was compiled
+for the tests or never loaded. Lines in which only a name changed are left out. That a line ran does not mean that
 its result was checked.
 
 For an additional check of the change itself, turn on the second look, or use
@@ -428,9 +429,18 @@ environment variables take precedence: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
 override it. Without a choice, Anka uses the first configured provider, then the
 most recently updated Ollama model.
 
-If a model fails, another configured provider may take over, with two exceptions:
-a local model is never replaced by one in the cloud, and `openrouter/free` only
-by a local one. How well Anka works depends on the model; free ones vary a lot.
+How well Anka works depends on the model; free ones vary a lot, and have daily limits.
+Name models that take over when the chosen one does not answer or its limit is used up,
+in `~/.anka/anka.yaml`:
+
+```yaml
+fallback_models: [deepseek-v3, "qwen3:8b"]
+```
+
+Anka tells you when that happens, and returns to your model later. A substitute may cost
+money even if your model is free, so name only what you are willing to pay for. A local
+model is never replaced by one in the cloud. Without this setting, only `openrouter/free`
+has a substitute: a local model, if there is one.
 
 ### Which model is good enough?
 
@@ -552,8 +562,8 @@ validation:
   max_repairs: 2
 ```
 
-`endpoints`, `mcp_servers`, `search`, `hooks`, and `unattended` are ignored in a project, so that a repository cannot
-choose where your code and searches are sent, what you spend, or which programs start.
+`endpoints`, `fallback_models`, `mcp_servers`, `search`, `hooks`, and `unattended` are
+ignored in a project, so that a repository cannot choose where your code and searches are sent, what you spend, or which programs start.
 
 Conversations, the queue, restore points, and history are kept in `~/.anka`.
 `ANKA_CONFIG_DIR` moves that folder, `ANKA_LANG=en|tr` sets the first language.
