@@ -83,7 +83,17 @@ exports.run = async () => {
   await run('anka.ask', 'Why?')
   assert.ok(!JSON.parse(fs.readFileSync(log, 'utf8')).includes('--continue'))
   assert.equal(current().items.length, 1)
-  assert.equal(vscode.window.activeTextEditor?.document.getText() ?? 'Because.', 'Because.')
+  // Beside the code, without taking the focus.
+  assert.ok(vscode.window.visibleTextEditors.some((one) => one.document.getText() === 'Because.'))
+
+  // Neither does a new change that cannot be shown take its place.
+  const soon = () => new Promise((done) => setTimeout(done, 3000))
+  const misfit = PATCH.replace('-two', '-other').replace(' one', ' else')
+  for (const diff of ['', misfit]) {
+    process.env.FAKE_ANKA = JSON.stringify({ outcome: { ...outcome, diff } })
+    await Promise.race([run('anka.ask', 'Something else'), soon()])
+    assert.equal(current()?.items.length, 1)
+  }
   await run('anka.discard')
 
   // An answer opens beside the code.

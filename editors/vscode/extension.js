@@ -173,10 +173,16 @@ async function work(root, request, followUp = false) {
     if (waiting && !followUp) await showAgain({ ...waiting, passed: true })
     return showAnswer(outcome.text)
   }
-  if (!outcome.diff) return failed('The change is too large to show; use the console')
+  // Anka continues what came last, and that is no longer the waiting change.
+  const old = waiting && { ...waiting, passed: true }
+  if (!outcome.diff) {
+    await showAgain(old)
+    return failed('The change is too large to show; use the console')
+  }
   try {
     change = { root, outcome, items: await contentsOf(root, outcome.files, outcome.diff) }
   } catch (error) {
+    await showAgain(old)
     return failed(`The change does not fit the files any more: ${error.message}`)
   }
   await showChange()
