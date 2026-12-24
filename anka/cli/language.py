@@ -119,6 +119,9 @@ TURKISH: Dict[str, str] = {
     "Tests passed after the repair": "Onarımdan sonra testler geçti",
     "Tests failed": "Testler başarısız",
     "Not tested": "Test edilmedi",
+    "Only tests the change affects ran; all tests run once these pass": (
+        "Yalnızca değişikliğin etkilediği testler çalıştı; bunlar geçince tüm testler çalışır"
+    ),
     "no runnable tests were found": "çalıştırılabilecek test bulunamadı",
     "Attached: {names}": "Eklendi: {names}",
     "There is no picture in the clipboard": "Panoda resim yok",

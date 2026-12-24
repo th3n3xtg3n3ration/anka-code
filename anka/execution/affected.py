@@ -1,0 +1,199 @@
+"""Which tests a change concerns, and how to run only those.
+
+They can only show that a change is wrong. That it is right takes the whole suite.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path, PurePosixPath
+from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+from anka.execution.isolation import CommandResult
+from anka.execution.workspace_copy import workspace_files
+
+PYTEST = "pytest"
+GO = "go test ./..."
+# Running some tests twice only pays off when all of them take long.
+SLOW_SECONDS = 10.0
+# As long as nobody knows how long they take, their number has to do.
+MANY_TESTS = 50
+MAX_SECONDS = 60.0
+MAX_SECONDS_UNKNOWN = 30.0
+MAX_TARGETS = 40
+MAX_DEPTH = 3
+MAX_FOLLOWED = 100
+# Leaves files out while pytest looks for tests. Naming the files on the command line instead
+# would also run those that the project's settings exclude. What failed is noted, because the
+# exit code may as well mean that too few tests ran for the required coverage.
+PLUGIN = """\
+import json, os
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(HERE, "files.json"), encoding="utf-8") as source:
+    WANTED = set(json.load(source))
+
+
+def left_out(path):
+    if os.path.isdir(path) or os.path.basename(path) in ("conftest.py", "__init__.py"):
+        return None
+    return None if os.path.realpath(path) in WANTED else True
+
+
+if int(pytest.__version__.split(".")[0]) >= 7:
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_ignore_collect(collection_path):
+        return left_out(str(collection_path))
+
+else:
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_ignore_collect(path):
+        return left_out(str(path))
+
+
+def note(report):
+    if report.failed:
+        with open(os.path.join(HERE, "failed"), "a", encoding="utf-8") as target:
+            target.write(ascii(report.nodeid) + "\\n")
+
+
+def pytest_runtest_logreport(report):
+    note(report)
+
+
+def pytest_collectreport(report):
+    note(report)
+"""
+GO_FAILED = re.compile(r"^FAIL\t\S+(?:\t[\d.]+s| \[build failed\])", re.MULTILINE)
+GO_PATH = re.compile(r"[\w.~+/-]+", re.ASCII)
+
+
+def seconds_allowed(known: Optional[float], tests: int, timeout_seconds: float) -> float:
+    """Return how long affected tests may take in advance; 0 when they should not run."""
+    if known is None:
+        return min(MAX_SECONDS_UNKNOWN, timeout_seconds) if tests >= MANY_TESTS else 0.0
+    return min(MAX_SECONDS, known / 2, timeout_seconds) if known >= SLOW_SECONDS else 0.0
+
+
+class ProjectTests:
+    """The tests of a project with a change, found without copying it."""
+
+    def __init__(self, root: Path, changed: Dict[str, Optional[bytes]], in_place: Iterable[str]):
+        """``changed`` has new content (None: deleted); ``in_place`` was changed on disk already."""
+        self.root = root
+        self.contents = changed
+        self.changed = [*changed, *(path for path in in_place if path not in changed)]
+        names = {path.as_posix() for path in workspace_files(root)} | set(changed)
+        self.files = sorted(name for name in names if changed.get(name, b"") is not None)
+        self.all = {PYTEST: self._python_tests(), GO: self._go_packages()}
+
+    def affected(self, label: str) -> List[str]:
+        """Return test files or Go packages that the change concerns; none if too many."""
+        tests = self.all[label]
+        limit = min(MAX_TARGETS, len(tests) // 2)
+        if label == GO:
+            packages = {_package(path) for path in self.changed if path.endswith(".go")}
+            found = sorted(packages & tests)
+            return found if len(found) <= limit else []
+        return self._importing(tests, limit)
+
+    def _importing(self, tests: Set[str], limit: int) -> List[str]:
+        """Follow the imports from the changed files, the nearest tests first."""
+        from anka.agent.usages import import_lines, users_among  # It imports the validator.
+
+        level = [path for path in self.changed if path.endswith(".py")]
+        found = [path for path in level if path in tests]
+        if not level or len(found) > limit:
+            return []
+        lines = import_lines(self.files, self.root, self.contents)
+        seen = set(level)
+        for _ in range(MAX_DEPTH):
+            if len(seen) > MAX_FOLLOWED:
+                break
+            users = {user for path in level for user in users_among(path, lines)}
+            level = sorted(users - seen)
+            nearest = [path for path in level if path in tests]
+            if not level or len(found) + len(nearest) > limit:
+                break
+            seen.update(level)
+            found += nearest
+        return sorted(found)
+
+    def _python_tests(self) -> Set[str]:
+        return {
+            path
+            for path in self.files
+            if path.endswith(".py")
+            and (PurePosixPath(path).name.startswith("test_") or path.endswith("_test.py"))
+            and (path in self.contents or (self.root / path).is_file())
+        }
+
+    def _go_packages(self) -> Set[str]:
+        """Return the packages with tests that "./..." covers."""
+        others = {
+            str(PurePosixPath(path).parent)
+            for path in self.files
+            if path.endswith("/go.mod")  # A module of its own.
+        }
+        found = set()
+        for path in self.files:
+            folder = PurePosixPath(path).parent
+            if (
+                path.endswith("_test.go")
+                and not any(
+                    part in {"testdata", "vendor"} or part.startswith(("_", "."))
+                    for part in folder.parts
+                )
+                and not others.intersection(map(str, (folder, *folder.parents)))
+                and GO_PATH.fullmatch(str(folder))
+            ):
+                found.add(_package(path))
+        return found
+
+
+class AffectedRun:
+    """One run of only these test files or packages."""
+
+    def __init__(self, label: str, targets: Sequence[str], project: Path, folder: Path) -> None:
+        self.targets = [item for item in targets if (project / item).exists()]
+        self.python = label == PYTEST
+        self.folder = folder
+        kind = "test file" if self.python else "package"
+        plural = "" if len(self.targets) == 1 else "s"
+        tool = PYTEST if self.python else "go test"
+        self.label = f"{tool} on {len(self.targets)} affected {kind}{plural}"
+        if self.python:
+            folder.mkdir()
+            files = [os.path.realpath(project / item) for item in self.targets]
+            (folder / "files.json").write_text(json.dumps(files), encoding="utf-8")
+            (folder / "anka_affected.py").write_text(PLUGIN, encoding="utf-8")
+
+    def command(self, argv: List[str], env: Dict[str, str]) -> Tuple[List[str], Dict[str, str]]:
+        if not self.python:
+            return [*argv[:-1], *self.targets], env
+        paths = os.pathsep.join([env["PYTHONPATH"], str(self.folder)])
+        return [*argv, "-p", "anka_affected"], {**env, "PYTHONPATH": paths}
+
+    def failed(self, result: CommandResult) -> Optional[bool]:
+        """Return whether tests failed; None when something else went wrong."""
+        if result.timed_out:
+            return None
+        if self.python:
+            if (self.folder / "failed").exists():
+                return True
+            # 1: not enough coverage, for example. 5: no tests in these files.
+            return False if result.returncode in {0, 1, 5} else None
+        if result.returncode == 0:
+            return False
+        return True if GO_FAILED.search(result.output) else None
+
+
+def _package(path: str) -> str:
+    folder = str(PurePosixPath(path).parent)
+    return "." if folder == "." else f"./{folder}"

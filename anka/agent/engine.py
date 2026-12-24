@@ -576,12 +576,14 @@ class Agent:
         if turn.tested_revision == turn.revision:
             return None  # The model has just run them itself.
         self.events.working("Testing the change")
-        result = await self.validator.validate_async([])
-        if result.status is ValidationStatus.FAILED and repairs == 0:
+        originals = [FileChange(path, None, checkpoint.before[path]) for path in checkpoint.changed]
+        result = await self.validator.validate_async([], originals)
+        if result.affected_only:
+            # Those passed before; whether all did matters once the whole suite fails.
+            turn.compare_later = turn.compare_later or repairs == 0
+        elif result.status is ValidationStatus.FAILED and (repairs == 0 or turn.compare_later):
+            turn.compare_later = False
             self.events.working("Checking whether the tests passed before")
-            originals = [
-                FileChange(path, None, checkpoint.before[path]) for path in checkpoint.changed
-            ]
             baseline = await self.validator.validate_async(originals)
             if baseline.status is ValidationStatus.FAILED:
                 result = ValidationReport(

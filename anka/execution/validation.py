@@ -14,8 +14,16 @@ import threading
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from anka.execution.affected import (
+    GO,
+    PYTEST,
+    SLOW_SECONDS,
+    AffectedRun,
+    ProjectTests,
+    seconds_allowed,
+)
 from anka.execution.changes import FileChange, is_test_file
 from anka.execution.isolation import CommandResult, isolation_available, run_isolated
 from anka.execution.toolchains import (
@@ -36,6 +44,7 @@ PYTEST_NO_TESTS = 5
 # Tests that take longer are not followed line by line.
 MAX_TRACED_SECONDS = 20.0
 TRACE_SECONDS = 60.0
+ONLY_AFFECTED = "\n[Only tests that the change affects ran. All tests run as soon as these pass.]\n"
 
 
 class ValidationStatus(str, Enum):
@@ -55,11 +64,13 @@ class ValidationReport:
     commands: List[str] = field(default_factory=list)
     output: str = ""
     duration_seconds: float = 0.0
+    # A failure of tests that the change affects; no others ran, and before it they did not fail.
+    affected_only: bool = False
 
     @property
     def failure_excerpt(self) -> str:
         """Return the tail of the output, where test runners summarize failures."""
-        return self.output[-8_000:]
+        return self.output[-8_000:] + (ONLY_AFFECTED if self.affected_only else "")
 
 
 @dataclass
@@ -86,12 +97,23 @@ class WorkspaceValidator:
         self._cancelled = threading.Event()
         # The interpreter that worked last, and for which modules.
         self._python: Optional[Tuple[Tuple[str, ...], str]] = None
+        # How long each whole suite took, or at least that long if it failed.
+        self._seconds: Dict[str, float] = {}
+        # Tests that say nothing when they run without the others.
+        self._unsuitable: Set[Tuple[str, ...]] = set()
 
-    async def validate_async(self, changes: Sequence[FileChange]) -> ValidationReport:
-        """Validate off the event loop, stopping the test process on cancellation."""
-        self._cancelled.clear()
+    async def validate_async(
+        self, changes: Sequence[FileChange], originals: Sequence[FileChange] = ()
+    ) -> ValidationReport:
+        """Validate off the event loop, stopping the test process on cancellation.
+
+        ``originals`` would undo what was changed in the workspace itself.
+        """
+        # Not cleared but new: a run that is still stopping must not start again.
+        self._cancelled = threading.Event()
+        options: Dict[str, Any] = {"originals": originals} if originals else {}
         try:
-            return await asyncio.to_thread(self.validate, changes)
+            return await asyncio.to_thread(self.validate, changes, **options)
         except asyncio.CancelledError:
             self._cancelled.set()
             raise
@@ -110,7 +132,7 @@ class WorkspaceValidator:
         if not code:
             return None
         found: List[Dict[str, List[int]]] = []
-        self._cancelled.clear()
+        self._cancelled = threading.Event()
         work = asyncio.ensure_future(asyncio.to_thread(self.validate, changes, code, found))
         try:
             await asyncio.wait({work}, timeout=TRACE_SECONDS)
@@ -129,35 +151,30 @@ class WorkspaceValidator:
         changes: Sequence[FileChange],
         code: Sequence[FileChange] = (),
         found: Optional[List[Dict[str, List[int]]]] = None,
+        originals: Sequence[FileChange] = (),
     ) -> ValidationReport:
         """Test the workspace with these changes; without any, test it as it is.
 
         ``found`` receives the new lines of ``code`` that did not run, if that is known.
+        When all tests take long, those the change affects run first. Only their failure
+        counts: a change passes with the whole suite or not at all.
         """
+        cancelled = self._cancelled
         if not isolation_available():
             return ValidationReport(
                 ValidationStatus.NOT_RUN, "no sandbox is available on this system"
             )
+        if found is None and (changes or originals) and not self.commands:
+            failure = self._affected_failure(changes, originals, cancelled)
+            if failure is not None:
+                return failure
         with tempfile.TemporaryDirectory(prefix="anka-validate-") as directory:
             scratch = Path(directory).resolve()
-            project = scratch / "project"
-            project.mkdir()
             try:
-                copy_workspace(self.root_path, project)
-                link_dependencies(self.root_path, project)
+                project = self._copy(scratch)
             except (OSError, RuntimeError) as exc:
                 return ValidationReport(ValidationStatus.NOT_RUN, f"could not copy: {exc}")
-            for change in changes:
-                target = resolve_workspace_path(project, change.path)
-                if change.after is None:
-                    target.unlink(missing_ok=True)
-                    continue
-                created = not target.exists()
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(change.after)
-                if created:
-                    target.chmod(change.mode)
-
+            self._write(project, changes)
             commands = self._detect_commands(project)
             if not commands:
                 reason = "no runnable tests were found"
@@ -166,24 +183,122 @@ class WorkspaceValidator:
                     reason = f"no Python with {needed} was found; create a .venv for the project"
                 return ValidationReport(ValidationStatus.NOT_RUN, reason)
             if found is None:
-                return self._run(commands, project, scratch)
+                return self._run(commands, project, scratch, cancelled)
             trace = LineTrace(scratch / "lines", project, code)
-            report = self._run(commands, project, scratch, trace)
+            report = self._run(commands, project, scratch, cancelled, trace)
             if report.status is ValidationStatus.PASSED:
                 untested = trace.untested()
                 found.extend([] if untested is None else [untested])
             return report
+
+    def _copy(self, scratch: Path) -> Path:
+        project = scratch / "project"
+        project.mkdir()
+        copy_workspace(self.root_path, project)
+        link_dependencies(self.root_path, project)
+        return project
+
+    @staticmethod
+    def _write(project: Path, changes: Sequence[FileChange]) -> None:
+        for change in changes:
+            target = resolve_workspace_path(project, change.path)
+            if change.after is None:
+                target.unlink(missing_ok=True)
+                continue
+            created = not target.exists()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(change.after)
+            if created:
+                target.chmod(change.mode)
+
+    def _affected_failure(
+        self,
+        changes: Sequence[FileChange],
+        originals: Sequence[FileChange],
+        cancelled: threading.Event,
+    ) -> Optional[ValidationReport]:
+        """Run the affected tests alone if that saves time; return only a failure.
+
+        They must have passed alone before the change: some tests need others to run
+        first, and what failed before is not for this shortcut to judge.
+        """
+        if self._seconds and max(self._seconds.values()) < SLOW_SECONDS:
+            return None
+        contents = {change.path: change.after for change in changes}
+        tests = ProjectTests(self.root_path, contents, [item.path for item in originals])
+        for label in (PYTEST, GO):
+            seconds = seconds_allowed(
+                self._seconds.get(label), len(tests.all[label]), self.timeout_seconds
+            )
+            targets = tests.affected(label) if seconds else []
+            if not targets or tuple(targets) in self._unsuitable:
+                continue
+            failed, report = self._run_affected(label, targets, changes, seconds, cancelled)
+            if failed:
+                failed_before, _ = self._run_affected(label, targets, originals, seconds, cancelled)
+                if failed_before is False:
+                    return report
+            if failed is not False:
+                self._unsuitable.add(tuple(targets))
+        return None
+
+    def _run_affected(
+        self,
+        label: str,
+        targets: List[str],
+        changes: Sequence[FileChange],
+        seconds: float,
+        cancelled: threading.Event,
+    ) -> Tuple[Optional[bool], Optional[ValidationReport]]:
+        """Return whether these tests fail (None: not known), and the report if they do.
+
+        They get a copy of their own, so that they leave nothing behind for the whole suite.
+        """
+        with tempfile.TemporaryDirectory(prefix="anka-affected-") as directory:
+            scratch = Path(directory).resolve()
+            try:
+                project = self._copy(scratch)
+            except (OSError, RuntimeError):
+                return None, None
+            self._write(project, changes)
+            commands = [item for item in self._detect_commands(project) if item.label == label]
+            if not commands:
+                return None, None
+            run = AffectedRun(label, targets, project, scratch / "affected")
+            if not run.targets:
+                return False, None
+            env, writable = self._environment(project)
+            argv, env = run.command(commands[0].argv, env)
+            result = run_isolated(
+                argv, project, scratch, seconds, env, cancelled, writable=writable
+            )
+            failed = run.failed(result)
+            if not failed or NOT_DOWNLOADED.search(result.output):
+                return (None if failed else failed), None
+            return True, ValidationReport(
+                ValidationStatus.FAILED,
+                f"{run.label} exited with code {result.returncode}",
+                [run.label],
+                f"$ {run.label}\n{result.output}\n",
+                result.duration_seconds,
+                affected_only=True,
+            )
+
+    def _environment(self, project: Path) -> Tuple[Dict[str, str], List[Path]]:
+        env, writable = build_environment(self.root_path, self.project)
+        env["PYTHONPATH"] = os.pathsep.join([str(project / "src"), str(project)])
+        return env, writable
 
     def _run(
         self,
         commands: List[_Command],
         project: Path,
         scratch: Path,
+        cancelled: threading.Event,
         trace: Optional[LineTrace] = None,
     ) -> ValidationReport:
         report = ValidationReport(ValidationStatus.NOT_RUN, "no tests were collected")
-        env, writable = build_environment(self.root_path, self.project)
-        env["PYTHONPATH"] = os.pathsep.join([str(project / "src"), str(project)])
+        env, writable = self._environment(project)
         if trace is not None:
             env = trace.environment(env)
         for command in commands:
@@ -193,9 +308,11 @@ class WorkspaceValidator:
                 scratch,
                 self.timeout_seconds,
                 env,
-                self._cancelled,
+                cancelled,
                 writable=writable,
             )
+            if trace is None:
+                self._remember_seconds(command.label, result)
             report.commands.append(command.label)
             report.output += f"$ {command.label}\n{result.output}\n"
             report.duration_seconds += result.duration_seconds
@@ -217,6 +334,14 @@ class WorkspaceValidator:
             report.reason = ""
         return report
 
+    def _remember_seconds(self, label: str, result: CommandResult) -> None:
+        if result.returncode == 0:
+            self._seconds[label] = result.duration_seconds
+        elif result.duration_seconds >= SLOW_SECONDS:
+            # A quick failure says nothing, because the first one ends the run.
+            known = self._seconds.get(label, 0.0)
+            self._seconds[label] = max(known, result.duration_seconds)
+
     def _describe_failure(self, command: _Command, result: CommandResult) -> str:
         if result.timed_out:
             return f"{command.label} exceeded {self.timeout_seconds:.0f}s"
@@ -232,7 +357,7 @@ class WorkspaceValidator:
             if python:
                 detected.append(
                     _Command(
-                        "pytest",
+                        PYTEST,
                         [python, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider"],
                         no_tests_code=PYTEST_NO_TESTS,
                     )

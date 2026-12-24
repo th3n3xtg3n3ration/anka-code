@@ -492,6 +492,9 @@ class AgentView(AgentEvents):
             lines = printable(plain(report.output)).strip().splitlines()
             for line in lines[-OUTPUT_LINES:]:
                 self._line(("  │ ", LOOK.faint), (line, LOOK.muted))
+            if report.affected_only:
+                note = t("Only tests the change affects ran; all tests run once these pass")
+                self._line((f"  {note}", LOOK.muted))
             self._remember(plain(report.output))
         elif "no runnable tests" not in report.reason:
             self._block(self._headline("Not tested", note=t(report.reason), color=LOOK.muted))

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import re
 from pathlib import Path, PurePosixPath
-from typing import List, Optional, Pattern, Sequence, Set, Tuple
+from typing import Dict, List, Mapping, Optional, Pattern, Sequence, Set, Tuple
 
 SCRIPTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte"}
 MAX_SCANNED = 4_000
 MAX_SCANNED_BYTES = 500_000
+PYTHON_IMPORT = re.compile(r"^[ \t]*(?:from|import)\b[^\n(]*(?:\([^)]*\))?", re.MULTILINE)
 
 
 def users_of(relative: str, files: Sequence[str], root_path: Path) -> List[str]:
@@ -28,6 +29,35 @@ def users_of(relative: str, files: Sequence[str], root_path: Path) -> List[str]:
         except OSError:
             continue
     return found
+
+
+def import_lines(
+    files: Sequence[str], root_path: Path, contents: Mapping[str, Optional[bytes]]
+) -> Dict[str, str]:
+    """Return the imports of Python files, for asking about many files in a row.
+
+    ``contents`` replaces what is on disk.
+    """
+    found = {}
+    for name in [name for name in files if name.endswith(".py")][:MAX_SCANNED]:
+        path = root_path / name
+        try:
+            if name not in contents and path.stat().st_size > MAX_SCANNED_BYTES:
+                continue
+            data = contents[name] if name in contents else path.read_bytes()
+        except OSError:
+            continue
+        text = (data or b"").decode("utf-8", errors="replace").replace("\r\n", "\n")
+        found[name] = "\n".join(PYTHON_IMPORT.findall(text))
+    return found
+
+
+def users_among(relative: str, lines: Mapping[str, str]) -> List[str]:
+    """Return the Python files that seem to import this one, given their import lines."""
+    pattern, endings = _pattern(relative)
+    if pattern is None or ".py" not in endings:
+        return []
+    return [name for name, text in lines.items() if name != relative and pattern.search(text)]
 
 
 def _pattern(relative: str) -> Tuple[Optional[Pattern[str]], Set[str]]:

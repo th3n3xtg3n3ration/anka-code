@@ -450,10 +450,14 @@ class AutonomousExecutor:
                     continue
             if report.status is not ValidationStatus.FAILED or good is not None:
                 break
-            if baseline is None:
+            if baseline is None and not report.affected_only:
                 self.view.working("Checking whether the tests passed before")
                 baseline = await self.validator.validate_async([])
-            failed_before = baseline.status is ValidationStatus.FAILED
+            failed_before = (
+                not report.affected_only
+                and baseline is not None
+                and baseline.status is ValidationStatus.FAILED
+            )
             if failed_before and self._cannot_be_the_cause(changes, report):
                 report = outcome.validation = ValidationReport(
                     ValidationStatus.NOT_RUN,

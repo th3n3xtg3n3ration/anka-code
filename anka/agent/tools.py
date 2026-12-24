@@ -225,6 +225,8 @@ class TurnContext:
     # Raised by each change, to know whether tests ran after the last one.
     revision: int = 0
     tested_revision: int = -1
+    # So far only affected tests failed; nobody knows yet whether all tests passed before.
+    compare_later: bool = False
     commands: List[str] = field(default_factory=list)
     # New files that no tool wrote on purpose; commands left them behind.
     leftovers: set[str] = field(default_factory=set)
