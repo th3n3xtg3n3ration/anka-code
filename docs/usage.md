@@ -50,6 +50,7 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `/review [branch] [focus]` | Look for bugs in the uncommitted changes, or in all since a branch |
 | `/commit [hint]` | Commit the current changes with a fitting message |
 | `/pr [hint]` | Open a pull request for the work on this branch |
+| `/ci` | Fix what the failed GitHub checks of this branch complain about |
 | `/init` | Write AGENTS.md: what Anka should know about this project |
 | `/remember <note>` | Note something for all later conversations |
 | `/retry` | Send the last request again |
@@ -188,6 +189,8 @@ sandbox, so nothing can be downloaded or installed.
 | `anka` | Start the console (`--continue` picks up the latest conversation) |
 | `anka run "<task>"` | Run one task (`--model`, `--budget`, `--approval-mode`, `--root`, `--stdin`, `--image`, `--json`) |
 | `anka issue <number>` | Solve a GitHub issue and open a pull request |
+| `anka ci` | Fix what the failed GitHub checks of this branch complain about |
+| `anka mcp login\|logout <server>` | Sign in to an MCP server on the network |
 | `anka queue add\|list\|show\|cancel` | Manage queued tasks |
 | `anka work` | Run queued tasks without questions |
 | `anka undo` | Revert the last applied task |
@@ -301,6 +304,13 @@ jobs:
 
 Allow GitHub Actions to create pull requests in the repository's settings. Whoever may
 set labels can start it, so issues from strangers wait for you.
+
+### When GitHub's checks fail
+
+`anka ci`, or `/ci` in the console, reads the log of the failed GitHub Actions of your
+branch with the GitHub CLI, looks for the cause in your project, and shows you a tested
+change like `anka run` does. Nothing is pushed. If the project is not to blame, for example
+because a download failed, Anka is told to change nothing and say so.
 
 ### Trying again
 
@@ -551,6 +561,17 @@ mcp_servers:
     headers:
       Authorization: Bearer ${DOCS_TOKEN}
 ```
+
+Many servers let you sign in instead of using a fixed token. Leave out `headers` and run
+`anka mcp login docs` in a terminal: your browser opens, and Anka keeps the sign-in in
+`~/.anka/mcp-sign-ins`, readable only by you, and renews it by itself. In an open console,
+`/mcp restart` starts using it. `anka mcp logout docs` forgets it on this computer. Anka
+never opens the browser for this by itself.
+
+If the sign-in service does not register programs by itself, register Anka there and add
+`client_id` and, if you were given one, `client_secret: ${DOCS_SECRET}`. As the redirect
+address, enter `http://127.0.0.1/callback`; Anka uses a different port each time, which the
+service has to allow.
 
 They start with your first request. `/mcp` shows them and their tools, and
 `/mcp restart` starts them again. They are outside the sandbox, so Anka asks

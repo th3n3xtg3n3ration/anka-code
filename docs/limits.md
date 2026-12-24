@@ -1,6 +1,6 @@
 # Known limits
 
-What Anka Code cannot do yet, or where you should be careful. Version 0.15.
+What Anka Code cannot do yet, or where you should be careful. Version 0.16.
 
 | Area | Limit |
 | --- | --- |
@@ -11,7 +11,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.15.
 | Languages | Tests of Python, npm, Go, Rust, Maven, RSpec, Rake, and `make test` are found without settings; others need `validation.commands`. Packages must have been downloaded once. Gradle, .NET, and Swift are not found by themselves. |
 | Code map | Definitions in languages other than Python are recognized by patterns, so unusual formatting is missed. Uses are matched by name, not by type; after an edit, at most four changed names are followed. Renaming goes by the name alone, so the model has to put back what means something else. |
 | Own agents | They advise and cannot change files. `tools` in files made for other programs is ignored. |
-| GitHub | `anka issue` needs the GitHub CLI and works with the remote `origin`. |
+| GitHub | `anka issue` needs the GitHub CLI and works with the remote `origin`. `anka ci` reads GitHub Actions only, not checks of other services. |
 | PDF | Text only: no pictures, and tables lose their shape. |
 | Linters | Only new lines of a linter's output count as new problems, so an old problem can show up again when its text changes. |
 | Imports | After an edit, Anka names the files that import the changed one, for Python, JavaScript, and TypeScript only, judged by their import lines. |
@@ -21,7 +21,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.15.
 | `anka run`, `anka work`, API | They work on a copy without the Git history, the network, or files Git ignores, and cannot install anything. Tasks that need one of these belong in the console. |
 | Parallel tasks | Each one is its own conversation and uses your model limits; free and local models often answer only one request at a time. Their steps are shown when a task ends. The API works on one task at a time. |
 | API | One token and one workspace. Not meant for several users or a public address. |
-| MCP | Only tools. Servers on the network need a fixed token; signing in with OAuth and the older SSE transport are not supported. `/undo` does not take back what such a tool did. `anka run`, `anka work`, and the API do not use them. |
+| MCP | Only tools. Signing in (`anka mcp login`) works with services that register programs by themselves or give you a `client_id`; it has only been tested against a stand-in, not yet with real services. The older SSE transport is not supported. `/undo` does not take back what such a tool did. `anka run`, `anka work`, and the API do not use them. |
 | Programs | They run outside the sandbox and only while the console is open. One that detaches itself completely keeps running. Files they change are not covered by `/undo`. |
 | Pictures | The model must be able to see. PNG, JPEG, GIF, and WebP up to 3.5 MB; macOS shrinks larger ones. Stored conversations keep only their names. Tasks in the queue cannot have any. |
 | Web search | Without a key, only Stack Overflow. `anka run`, `anka work`, and the API do not search. |

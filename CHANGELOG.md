@@ -3,6 +3,32 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.16.0 (2026-12-24)
+
+New:
+
+- `anka ci` and `/ci` read why the GitHub checks of your branch failed, and fix it.
+- `anka mcp login <server>` signs you in to MCP servers on the network with your browser
+  (OAuth), so they no longer need a fixed token in your settings.
+- Files that Git ignores can be edited by Anka if it wrote them itself.
+
+Fixed, mostly found by a review of everything since 0.11:
+
+- A finished, tested change was thrown away when the model failed while adding more tests.
+- Renaming missed files in projects with more than 2,000 files, and did not say so for
+  files it could not read. Mixed line endings are now kept.
+- A limit per minute was taken for a used-up quota, so a substitute took over for half an
+  hour. A request that a model refuses no longer goes to a substitute, and local models are
+  not replaced by cloud models of Ollama.
+- Very long files could block Anka for more than a minute after a change.
+- Damaged or replaced coverage files could crash or block a task whose tests had passed.
+- Lines were wrongly called untested after form feeds, for `while True` on Python 3.9, and
+  when tests start Python with `-I`.
+- `anka run --continue` failed after a change to a file that Git ignores had been applied.
+- VS Code and `--approval-mode Plan` did not say when existing tests had been changed. A new
+  question in VS Code no longer loses a change that waits.
+- The installer keeps the old version when an update fails.
+
 ## 0.15.0 (2026-12-24)
 
 - `anka run --continue` builds on the last task, applied or not. In VS Code: *Go on…*.

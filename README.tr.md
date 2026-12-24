@@ -68,7 +68,7 @@ anka
   testleri geçen değişiklikler uygulanır. İşler yan yana yürüyebilir, ucuz model
   başaramazsa daha güçlüsü devralabilir.
 - **GitHub sorunlarını çözer.** `anka issue 12` ya da bir etiket, test edilmiş bir
-  pull request açar.
+  pull request açar. `anka ci`, GitHub'da başarısız olan denetimleri düzeltir.
 - **Kodda yolunu bulur.** Kod haritası neyin nerede tanımlanıp kullanıldığını gösterir;
   Anka bir düzenlemeden sonra değiştirdiği şeyin kullanıldığı yerlere de bakar.
 - **Seçtiğin modeli kullanır.** Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter
@@ -113,7 +113,7 @@ Ayrıntılı belgeler İngilizcedir.
 - [Mimari](docs/architecture.md) ve [bilinen sınırlar](docs/limits.md)
 - [Güvenlik](SECURITY.md) · [Katkı](CONTRIBUTING.md) · [Değişiklikler](CHANGELOG.md)
 
-Anka Code daha genç: 0.15 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
+Anka Code daha genç: 0.16 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
 değişiklikleri yayına almadan önce oku.
 
 ## Lisans
