@@ -14,7 +14,7 @@ import threading
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Tuple
 
 from anka.execution.changes import FileChange, is_test_file
 from anka.execution.isolation import CommandResult, isolation_available, run_isolated
@@ -72,6 +72,8 @@ class WorkspaceValidator:
         self.commands = list(commands)
         self.timeout_seconds = timeout_seconds
         self._cancelled = threading.Event()
+        # The interpreter that worked last, and for which modules.
+        self._python: Optional[Tuple[Tuple[str, ...], str]] = None
 
     async def validate_async(self, changes: Sequence[FileChange]) -> ValidationReport:
         """Validate off the event loop, stopping the test process on cancellation."""
@@ -207,6 +209,13 @@ class WorkspaceValidator:
             str(self.root_path / directory / "bin" / "python") for directory in (".venv", "venv")
         ]
         candidates += [shutil.which("python3") or "", sys.executable]
+        if self._python is not None and self._python[0] == tuple(modules):
+            known = self._python[1]
+            # A .venv made in the meantime comes first.
+            if Path(known).exists() and known == next(
+                (item for item in candidates if item and Path(item).exists()), None
+            ):
+                return known
         for candidate in candidates:
             if not candidate or not Path(candidate).exists():
                 continue
@@ -220,5 +229,6 @@ class WorkspaceValidator:
             except (OSError, subprocess.SubprocessError):
                 continue
             if probe.returncode == 0:
+                self._python = (tuple(modules), candidate)
                 return candidate
         return None

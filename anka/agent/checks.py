@@ -20,6 +20,18 @@ LAX_TESTS = (
     "behavior is all they should cover, leave them. Then give your complete final answer again.]"
 )
 
+MAX_LEFTOVERS = 20
+
+
+def leftovers_request(files: Sequence[str]) -> str:
+    more = f" and {len(files) - MAX_LEFTOVERS} more" if len(files) > MAX_LEFTOVERS else ""
+    return (
+        f"[Automatic check: your commands left new files behind: {', '.join(files[:MAX_LEFTOVERS])}"
+        f"{more}. Delete those that only come from trying things out. If all of them belong to the "
+        "request, change nothing. Then give your complete final answer again.]"
+    )
+
+
 # After RETRACE (arXiv:2608.08950): whoever knows the request reads its answer into
 # the patch, so the first step sees only the patch.
 RECONSTRUCT_PROMPT = """\

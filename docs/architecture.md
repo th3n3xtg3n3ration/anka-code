@@ -81,6 +81,13 @@ while they work. `AutonomousExecutor` therefore gives the agent a copy:
 8. Files changed in the meantime are rejected. The rest is written through a
    `RollingCheckpoint`, and all of it is rolled back if one file fails.
 
+## Benchmark
+
+`anka bench` (`bench.py`) runs `AutonomousExecutor` on the projects in
+`bench_tasks.py`. Hidden tests decide, or, when the task is to write tests, broken
+versions of the code that these tests have to notice. `test_bench.py` proves for
+every task that a right solution passes and the starting point does not.
+
 ## Trust boundaries
 
 ```mermaid

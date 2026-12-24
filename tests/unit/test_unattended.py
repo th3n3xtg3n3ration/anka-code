@@ -137,7 +137,7 @@ async def test_commands_run_in_the_copy_and_their_files_arrive(project):
     command = "printf 'x = 1\\n' > made.py && rm test_calc.py && git log --oneline"
     executor, gateway = make(project, call("run_command", command=command), look, statuses=[PASSED])
     before = content(project)
-    assert await executor.execute_autonomous_task("Generate", "Autonomous") is False
+    assert await executor.execute_autonomous_task("Generate made.py", "Autonomous") is False
     # Deleting the tests is what makes them "pass".
     assert "[exit code 0]" in gateway.results()[0]
     assert seen["during"] == before == content(project)
@@ -148,7 +148,7 @@ async def test_commands_run_in_the_copy_and_their_files_arrive(project):
         "Done.",
         statuses=[PASSED],
     )
-    assert await executor.execute_autonomous_task("Generate", "Autonomous")
+    assert await executor.execute_autonomous_task("Generate made.py", "Autonomous")
     assert (project / "gen/made.py").read_text() == "x = 1\n"
 
 
@@ -254,6 +254,15 @@ async def test_weaker_tests_are_not_accepted(project, cheat):
     assert "existing tests or their settings were changed" in executor.last_outcome.error
     assert executor.validator.tested[-1] == ["calc.py"]
     assert content(project) == {"calc.py": OLD.encode(), "test_calc.py": TEST.encode()}
+
+
+async def test_changed_tests_are_accepted_when_that_was_allowed(project):
+    executor, _gateway = make(
+        project, [*BREAK, call("delete_file", path="test_calc.py")], "Ok", statuses=[PASSED, FAILED]
+    )
+    executor.allow_test_changes = True
+    assert await executor.execute_autonomous_task("Implement add", "Autonomous")
+    assert executor.last_outcome.tests_replaced  # Still reported.
 
 
 async def test_additional_tests_are_tried_on_the_old_code_only(project):

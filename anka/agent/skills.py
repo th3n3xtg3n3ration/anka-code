@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
+from anka.conversation.tools import SENSITIVE_NAMES
 from anka.workspace import config_root
 
 FOLDERS = (".anka/skills", ".agents/skills", ".claude/skills")
@@ -31,6 +32,8 @@ class Skill:
         path = (root / (relative or "SKILL.md")).resolve()
         if root != path and root not in path.parents:
             raise RuntimeError(f"{relative} is outside the skill")
+        if SENSITIVE_NAMES.search(path.name):
+            raise RuntimeError(f"{relative} may hold secrets and cannot be read")
         if not path.is_file():
             raise RuntimeError(f"the skill {self.name} has no file {relative}")
         data = path.read_bytes()

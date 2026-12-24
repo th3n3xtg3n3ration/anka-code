@@ -43,7 +43,7 @@ def _pattern(relative: str) -> Tuple[Optional[Pattern[str]], Set[str]]:
         return (
             re.compile(
                 rf"^[ \t]*(?:from[ \t]+(?:\S*\.)?{name}[ \t]+import\b"
-                rf"|from[ \t]+\S*{near}[ \t]+import\b[^\n#]*\b{name}\b"
+                rf"|from[ \t]+\S*{near}[ \t]+import\b[ \t]*(?:\([^)]*|[^\n#(]*)\b{name}\b"
                 rf"|import[ \t]+[^\n#]*\b{name}\b)",
                 re.MULTILINE,
             ),

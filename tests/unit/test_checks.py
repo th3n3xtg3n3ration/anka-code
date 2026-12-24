@@ -83,6 +83,23 @@ async def test_unattended_tasks_say_whether_their_tests_prove_the_change(signs, 
     assert outcome["tests_prove_change"] is proven and outcome["validation"] == "passed"
 
 
+@pytest.mark.parametrize("breaks", [True, False])
+async def test_better_tests_that_fail_do_not_cost_the_work(signs, breaks):
+    wrong = LAX.replace("== 1", "== 5")
+    again = [[call("read_file", path="test_m.py"), write_test(wrong)], "Oops."]
+    if not breaks:  # It goes in circles instead.
+        again = [call("read_file", path="m.py")] * 5
+    first = [call("read_file", path="m.py"), FIX, write_test(LAX)]
+    executor = AutonomousExecutor(
+        root_path=signs, gateway=ScriptedGateway(first, "Done.", *again), model_name=MODEL
+    )
+    executor.live = False
+    assert await executor.execute_autonomous_task("fix sign", approval_mode="Autonomous")
+    outcome = executor.last_outcome
+    assert (outcome.text, outcome.tests_prove_change) == ("Done.", False)
+    assert (signs / "test_m.py").read_text(encoding="utf-8") == LAX
+
+
 # The second look -----------------------------------------------------------
 
 CHANGE = [FileChange("m.py", b"a\n", b"b\n")]
@@ -134,6 +151,36 @@ async def test_a_failed_second_look_does_not_lose_the_work(signs):
     )
     assert (await agent.run("fix sign", model=MODEL, mode="auto")).status == "done"
     assert any("busy" in note for note in events.notes)
+
+
+# Traces of trying things out -----------------------------------------------
+
+
+@needs_sandbox
+async def test_files_that_commands_left_behind_are_asked_about_once(signs):
+    agent, gateway, _events = make(
+        signs,
+        [
+            call("run_command", command="echo x > trace.json; echo y > wanted.txt; echo >> m.py"),
+            call("write_file", path="new.py", content="x = 1"),
+        ],
+        "Done.",
+        call("run_command", command="rm trace.json; echo z > other.txt"),
+        "Clean.",
+    )
+    report = await agent.run("go", model=MODEL, mode="auto")
+    told = gateway.requests[2].messages[-1].content
+    assert "left new files behind: trace.json, wanted.txt." in told
+    assert report.text == "Clean." and len(gateway.requests) == 4
+    assert "trace.json" not in report.changed and "wanted.txt" in report.changed
+
+
+@needs_sandbox
+async def test_commands_that_leave_nothing_cost_no_request(signs):
+    trial = call("run_command", command="echo x > trace.json; rm trace.json; echo > asked.txt")
+    agent, gateway, _events = make(signs, trial, "Done.")
+    await agent.run("Create asked.txt", model=MODEL, mode="auto")
+    assert len(gateway.requests) == 2
 
 
 # What is left out ----------------------------------------------------------
@@ -200,6 +247,8 @@ def test_users_are_found_by_their_imports(tmp_path):
         "c.py": "import pkg.cart as c\n",
         "pkg/d.py": "from .cart import total\n",
         "pkg/e.py": "from . import cart\n",
+        "f.py": "from pkg import (\n    store,\n    cart,\n)\n",
+        "no3.py": "from pkg import (\n    store,\n)\ncart = 1\n",
         "no1.py": "cart = 1  # from pkg.cart\nfrom other import cart_total\n",
         "no2.py": "from shop import cart\n",
         "web/util.ts": "",
@@ -212,7 +261,7 @@ def test_users_are_found_by_their_imports(tmp_path):
         (tmp_path / name).write_text(text, encoding="utf-8")
     names = list(files)
     found = users_of("pkg/cart.py", names, tmp_path)
-    assert found == ["a.py", "b.py", "c.py", "pkg/d.py", "pkg/e.py"]
+    assert found == ["a.py", "b.py", "c.py", "pkg/d.py", "pkg/e.py", "f.py"]
     assert users_of("web/util.ts", names, tmp_path) == ["web/x.tsx", "web/y.js"]
     assert users_of("README.md", names, tmp_path) == []
 
@@ -244,6 +293,7 @@ def home(tmp_path, monkeypatch):
 async def test_skills_are_offered_and_read_when_needed(signs, home):
     skill = make_skill(signs / ".claude" / "skills", "release", "Publish: a version")
     (skill / "steps.md").write_text("Tag it.", encoding="utf-8")
+    (skill / ".env").write_text("TOKEN=1", encoding="utf-8")
     (skill / "SKILL.md").write_text(
         "---\nname: release\ndescription: >\n  Publish\n  a version\n---\nRead steps.md --- now.",
         encoding="utf-8",
@@ -253,12 +303,14 @@ async def test_skills_are_offered_and_read_when_needed(signs, home):
         call("use_skill", name="release", file="steps.md"),
         call("use_skill", name="release", file="../../../m.py"),
         call("use_skill", name="other"),
+        call("use_skill", name="release", file=".env"),
     ]
     agent, gateway, _events = make(signs, calls, "Done.")
     await agent.run("release it", model=MODEL)
     assert "- release: Publish a version" in gateway.requests[0].system_prompt
     assert "Read steps.md" not in gateway.requests[0].system_prompt
-    body, steps, outside, unknown = gateway.results()
+    body, steps, outside, unknown, secret = gateway.results()
+    assert "may hold secrets" in secret
     assert body.startswith("Read steps.md --- now.") and "steps.md" in body.splitlines()
     assert steps == "Tag it."
     assert "outside the skill" in outside and "Known: release" in unknown

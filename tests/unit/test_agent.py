@@ -153,7 +153,7 @@ async def test_commands_are_sandboxed_and_their_changes_can_be_undone(project, t
         call("run_command", command="echo changed > cart.py; echo new > made.txt; rm tests/*.py"),
         "Done.",
     )
-    report = await agent.run("go", model=MODEL, mode="auto")
+    report = await agent.run("write made.txt", model=MODEL, mode="auto")
     results = gateway.results()
     assert "hunter2" not in results[0]
     assert not outside.exists() and not (project / ".git/hooks/post-commit").exists()

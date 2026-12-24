@@ -24,6 +24,8 @@ from rich.table import Table
 
 from anka import __version__
 from anka.agent.images import load_image
+from anka.bench import BenchResult, as_dict, run_bench, summary
+from anka.bench_tasks import TASKS
 from anka.cli.config import ConfigManager
 from anka.cli.config.manager import ConfigError
 from anka.cli.context import WorkspaceDetector
@@ -56,6 +58,11 @@ if HAS_TYPER:
 
     ATTEMPTS_OPTION = typer.Option(
         None, "--attempts", min=1, max=5, help="Start from scratch when the tests still fail"
+    )
+    TEST_CHANGES_OPTION = typer.Option(
+        False,
+        "--allow-test-changes",
+        help="Without asking, also apply changes to existing tests that the old ones reject",
     )
     RETRY_MODEL_OPTION = typer.Option(
         None, "--retry-model", help="Model for the attempts after the first"
@@ -199,6 +206,7 @@ if HAS_TYPER:
             False, "--stdin", help="Add what is piped in, such as a log or a diff"
         ),
         image: List[Path] = typer.Option([], "--image", "-i", help="A picture to look at"),
+        allow_test_changes: bool = TEST_CHANGES_OPTION,
         attempts: Optional[int] = ATTEMPTS_OPTION,
         retry_model: Optional[str] = RETRY_MODEL_OPTION,
         second_look: bool = typer.Option(
@@ -238,6 +246,7 @@ if HAS_TYPER:
             input_reader=_ask_terminal if stdin or as_json else None,
         )
         executor.second_look = executor.second_look or second_look
+        executor.allow_test_changes = allow_test_changes
         executor.attempts = attempts or executor.attempts
         executor.retry_model = retry_model or executor.retry_model
         succeeded = asyncio.run(
@@ -252,6 +261,63 @@ if HAS_TYPER:
             typer.echo(json.dumps(executor.last_outcome.to_dict(), indent=2, ensure_ascii=False))
         if not succeeded:
             raise typer.Exit(code=1)
+
+    @app.command("bench")
+    def bench_cmd(
+        model: List[str] = typer.Option([], "--model", "-m", help="Model ID; can be repeated"),
+        task: List[str] = typer.Option([], "--task", "-t", help="Only this task; can be repeated"),
+        rounds: int = typer.Option(1, "--rounds", min=1, max=10, help="How often to run each task"),
+        parallel: int = typer.Option(1, "--parallel", "-p", min=1, max=8, help="Tasks at once"),
+        budget: float = typer.Option(0.5, "--budget", "-b", help="Max USD per task"),
+        second_look: bool = typer.Option(
+            False, "--second-look", help="Try it with the second look turned on"
+        ),
+        timeout: float = typer.Option(300.0, "--timeout", min=10, help="Max seconds per task"),
+        as_json: bool = typer.Option(False, "--json", help="Print the results as JSON"),
+    ) -> None:
+        """Measure how well models work with Anka, on small tasks with hidden tests."""
+        known = {item.name: item for item in TASKS}
+        if unknown := [name for name in task if name not in known]:
+            raise typer.BadParameter(f"Unknown task {unknown[0]}. Known: {', '.join(known)}")
+        if budget <= 0:
+            raise typer.BadParameter("Budget must be greater than zero")
+        console = make_console(sys.stderr) if as_json else make_console()
+
+        def show(result: BenchResult) -> None:
+            mark = "[green]✓[/green]" if result.solved else "[red]✗[/red]"
+            facts = f"{result.seconds:.0f}s · {result.tokens:,} tokens · ${result.cost_usd:.4f}"
+            console.print(f"{mark} {result.task} [dim]{escape(result.model)} · {facts}[/dim]")
+            if result.reason:
+                console.print(f"  [dim]{escape(result.reason)}[/dim]")
+
+        results = asyncio.run(
+            run_bench(
+                model or [None],
+                [known[name] for name in task] or TASKS,
+                rounds=rounds,
+                parallel=parallel,
+                budget_usd=budget,
+                timeout_seconds=timeout,
+                second_look=second_look,
+                on_result=show,
+            )
+        )
+        if as_json:
+            typer.echo(json.dumps(as_dict(results), indent=2, ensure_ascii=False))
+            return
+        table = Table(box=None, padding=(0, 2, 0, 0))
+        for name in ("Model", "Solved", "Time", "Tokens", "Cost"):
+            table.add_column(name)
+        for line in summary(results):
+            table.add_row(
+                escape(line["model"]),
+                f"{line['solved']}/{line['tasks']}",
+                f"{line['seconds']:.0f}s",
+                f"{line['tokens']:,}",
+                f"${line['cost_usd']:.4f}",
+            )
+        console.print()
+        console.print(table)
 
     @queue_app.command("add")
     def queue_add_cmd(
@@ -317,6 +383,7 @@ if HAS_TYPER:
             False, "--allow-untested", help="Also apply changes that no test could check"
         ),
         model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),
+        allow_test_changes: bool = TEST_CHANGES_OPTION,
         attempts: Optional[int] = ATTEMPTS_OPTION,
         retry_model: Optional[str] = RETRY_MODEL_OPTION,
         parallel: Optional[int] = typer.Option(
@@ -342,6 +409,7 @@ if HAS_TYPER:
                 live=side_by_side is None,
                 lane=lane,
             )
+            executor.allow_test_changes = allow_test_changes
             executor.attempts = attempts or executor.attempts
             executor.retry_model = retry_model or executor.retry_model
             return executor

@@ -32,7 +32,8 @@ How to work
   check fails, read the error and fix the cause. Never weaken a test to make it pass.
 - To fix a bug, first see it fail: write a small test for the reported behavior, run it on the
   unchanged code, and only then fix the cause. Think of other cases the same cause affects. Keep
-  the test if the project has tests; otherwise delete it.
+  the test if the project has tests; otherwise delete it. Once the cause is fixed, leave its
+  callers and the data that passes through alone.
 - If something fails twice in the same way, stop and think about another approach.
 - Never claim that something works or was done unless a tool result shows it.
 - Git: do not commit, push, or discard work unless the user asks for exactly that.

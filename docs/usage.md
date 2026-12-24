@@ -187,6 +187,9 @@ is applied only if:
 - no affected file was edited in the meantime;
 - the task and total budgets were respected.
 
+A task that has to change existing tests, such as renaming a function, needs
+`--allow-test-changes`. Look at its diff afterwards: nothing else then notices weaker tests.
+
 Tasks survive restarts. If a worker crashes, its task is retried once.
 
 ### Trying again
@@ -316,6 +319,22 @@ most recently updated Ollama model.
 If a model fails, another configured provider may take over, with two exceptions:
 a local model is never replaced by one in the cloud, and `openrouter/free` only
 by a local one. How well Anka works depends on the model; free ones vary a lot.
+
+### Which model is good enough?
+
+`anka bench` lets models do six small tasks, such as finding the cause of a crash,
+renaming a function everywhere, and writing tests, and checks the results with tests
+they never see:
+
+```bash
+anka bench --model openrouter/free --model qwen3:8b --rounds 3
+```
+
+It shows how many tasks each model solved, and the time, tokens, and cost. Models
+vary from run to run, so use `--rounds` before you rely on small differences.
+`--second-look` shows what that setting is worth with your model. `--budget` limits what one task may cost, `--task` picks single ones, and `--json`
+prints everything for further use. The tasks run in temporary folders without your
+hooks and new attempts.
 
 ## Pictures
 

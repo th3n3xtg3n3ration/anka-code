@@ -188,6 +188,8 @@ class TurnContext:
     revision: int = 0
     tested_revision: int = -1
     commands: List[str] = field(default_factory=list)
+    # New files that no tool wrote on purpose; commands left them behind.
+    leftovers: set[str] = field(default_factory=set)
     # Files whose users the model was told about.
     announced: set[str] = field(default_factory=set)
 
@@ -489,6 +491,7 @@ class Toolbox(WorkspaceTools):
             if (target.read_bytes() if target.is_file() else None) != before:
                 raise ToolError(f"{relative} changed while the user was deciding; read it again")
         turn.checkpoint.write(relative, after)
+        turn.leftovers.discard(relative)
         turn.revision += 1
         if after is None:
             self._seen.pop(relative, None)
@@ -563,7 +566,9 @@ class Toolbox(WorkspaceTools):
         snapshot = self._snapshot() if access != "read" else {}
         result = await self._execute(command, access, float(timeout))
         if access != "read":
+            known = {*snapshot, *turn.checkpoint.changed}
             self._record_side_effects(snapshot, turn)
+            turn.leftovers.update(set(turn.checkpoint.changed) - known)
         turn.commands.append(command)
         if result.returncode == 0 and _looks_like_tests(command):
             turn.tested_revision = turn.revision

@@ -3,6 +3,21 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.10.0 (2026-12-24)
+
+- `anka bench` measures how well models work with Anka, on small tasks with hidden tests.
+- Files that only come from trying a program out no longer end up in the change: the
+  model is asked once to look at what its commands left behind.
+- `--allow-test-changes` for tasks such as renaming a function, which `anka run` without
+  questions and `anka work` could not finish because existing tests have to change.
+- Fixed: `use_skill` could show files such as `.env` from a skill's folder to the model.
+- Fixed: when improving weak tests went wrong, `anka run` and `anka work` lost the
+  change that had already passed.
+- Fixed: text in languages such as Turkish counted several times its size in edits, so
+  conversations were summarized too early.
+- Imports written over several lines are noticed when Anka names a file's users.
+- Tests start faster after the first run, because the interpreter is remembered.
+
 ## 0.9.0 (2026-12-24)
 
 - New attempts: when the tests still fail after all repairs, a task can start from

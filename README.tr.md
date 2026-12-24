@@ -44,7 +44,8 @@ anka
 ## Neler yapar
 
 - **Yaptığını test eder.** Değişiklikten sonra testlerini projenin bir kopyasında
-  çalıştırır, kendi bozduğunu onarır.
+  çalıştırır, kendi bozduğunu onarır. Yeni testlerinin değişiklik olmadan
+  başarısız olduğunu da denetler.
 - **Önce sorar.** Dosya değişmeden önce farkı görürsün. `Shift+Tab` serbest
   düzenlemeye ya da yalnızca planlamaya geçirir.
 - **Korumalı alanda kalır.** Komutlar internetsiz, şifrelerine ve proje dışına
@@ -53,13 +54,17 @@ anka
 - **Geri döner.** `/undo`, son isteğin değiştirdiği her şeyi geri alır.
 - **Çalışırken dinler.** İstediğin an yaz; Anka sonraki adımında okur.
 - **Sen yokken çalışır.** İşleri sıraya koyup `anka work` çalıştır: yalnızca
-  testleri geçen değişiklikler uygulanır.
+  testleri geçen değişiklikler uygulanır. İşler yan yana yürüyebilir, ucuz model
+  başaramazsa daha güçlüsü devralabilir.
 - **Seçtiğin modeli kullanır.** Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter
   Ollama ile kendi bilgisayarındaki bir model ya da OpenAI protokolünü konuşan
   herhangi bir sunucu.
 - **Resimlere bakar.** Ekran görüntüsünü terminale sürükle ya da `Ctrl+V` yap.
 - **Webde arar.** Stack Overflow kurulumsuz, bütün web bir anahtarla.
 - **Yeni araçlar öğrenir.** MCP sunucuları bağla; Anka kullanmadan önce sorar.
+- **Kurallarına uyar.** Her değişiklikten sonra linter, her adımda kendi komutların
+  ve açık Agent Skills biçiminde beceriler.
+- **Ölçülebilir.** `anka bench` hangi modelin sana yettiğini gösterir.
 - **Betiklere uyar.** `anka run --json` yama ve test sonucuyla yanıt verir.
 - **Türkçe ve İngilizce konuşur.** `/language` ile değiştirirsin.
 
@@ -91,7 +96,7 @@ Ayrıntılı belgeler İngilizcedir.
 - [Mimari](docs/architecture.md) ve [bilinen sınırlar](docs/limits.md)
 - [Güvenlik](SECURITY.md) · [Katkı](CONTRIBUTING.md) · [Değişiklikler](CHANGELOG.md)
 
-Anka Code daha genç: 0.9 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
+Anka Code daha genç: 0.10 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
 değişiklikleri yayına almadan önce oku.
 
 ## Lisans

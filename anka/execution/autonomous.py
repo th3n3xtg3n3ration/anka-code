@@ -7,7 +7,7 @@ import tempfile
 import webbrowser
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Set, TypeVar
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Set, Tuple, TypeVar
 
 from rich.console import Console
 from rich.text import Text
@@ -149,6 +149,8 @@ class AutonomousExecutor:
             self.root_path, settings.commands, settings.timeout_seconds
         )
         self.require_tests = require_tests
+        # Some tasks, such as renaming a function, have to change existing tests.
+        self.allow_test_changes = False
         self.attempts = config.unattended.attempts
         # Takes over from the second attempt on; empty means the same model again.
         self.retry_model = config.unattended.retry_model
@@ -229,15 +231,14 @@ class AutonomousExecutor:
         self.images = images  # In case all of it has to be repeated.
         return changes
 
-    @staticmethod
-    def _why_again(outcome: TaskOutcome, changes: List[FileChange], unattended: bool) -> str:
+    def _why_again(self, outcome: TaskOutcome, changes: List[FileChange], unattended: bool) -> str:
         """Return what is wrong with an attempt, or nothing."""
         report = outcome.validation
         if not changes:
             return f"The model changed nothing\n{outcome.text}" if unattended else ""
         if report is not None and report.status is ValidationStatus.FAILED:
             return f"Tests failed: {report.reason}\n{report.failure_excerpt}"
-        if outcome.tests_replaced:
+        if outcome.tests_replaced and not self.allow_test_changes:
             return "Tests pass only because existing tests or their settings were changed"
         return ""
 
@@ -273,8 +274,10 @@ class AutonomousExecutor:
             raise RuntimeError(f"Tests failed, so nothing was applied: {report.reason}")
         if outcome.tests_replaced:
             message = "Tests pass only because existing tests or their settings were changed"
-            if unattended:
-                raise RuntimeError(f"{message}; review this change with `anka run`")
+            if unattended and not self.allow_test_changes:
+                raise RuntimeError(
+                    f"{message}; review this change with `anka run`, or use --allow-test-changes"
+                )
             self.console.print(Text(f"! {t(message)}\n", style=LOOK.warn))
         if unattended and self.require_tests and report.status is not ValidationStatus.PASSED:
             raise RuntimeError(f"The change could not be tested: {report.reason}")
@@ -349,17 +352,20 @@ class AutonomousExecutor:
     ) -> List[FileChange]:
         written: Set[str] = set()
         baseline: Optional[ValidationReport] = None
-        told_lax = False
+        # A change that passed, kept in case improving its tests breaks it.
+        good: Optional[Tuple[List[FileChange], ValidationReport, str]] = None
         while True:
             turn = await agent.run(request, model=model, mode=UNATTENDED, images=self.images)
             self.images = []  # They are part of the conversation now.
             agent.second_look = False  # Only the first request is the user's.
             outcome.text = turn.text
+            if turn.status == "stopped" and good is not None:
+                break
             if turn.status == "stopped" and unattended:
                 raise UnfinishedError("The model stopped before the task was done")
             written.update(turn.changed)
             changes = await _in_thread(lambda: copy.changes(written))
-            if not changes:
+            if not changes and good is None:
                 return []
             self.view.working("Testing the change")
             report = await self.validator.validate_async(changes)
@@ -369,10 +375,10 @@ class AutonomousExecutor:
                 tests = [change for change in changes if decides_tests(change.path)]
                 proven = await tests_need_the_change(self.validator, tests)
                 outcome.tests_prove_change = proven
-                if proven is False and not told_lax and turn.status != "stopped":
-                    told_lax, request = True, LAX_TESTS
+                if proven is False and good is None and turn.status != "stopped":
+                    good, request = (changes, report, turn.text), LAX_TESTS
                     continue
-            if report.status is not ValidationStatus.FAILED:
+            if report.status is not ValidationStatus.FAILED or good is not None:
                 break
             if baseline is None:
                 self.view.working("Checking whether the tests passed before")
@@ -393,6 +399,11 @@ class AutonomousExecutor:
             outcome.repairs += 1
             request = repair_request(report.failure_excerpt)
 
+        if good is not None and (
+            turn.status == "stopped" or report.status is not ValidationStatus.PASSED
+        ):
+            changes, report, outcome.text = good
+            outcome.validation, outcome.tests_prove_change = report, False
         self.view.tests(report, outcome.repairs)
         if report.status is ValidationStatus.PASSED:
             if outcome.tests_prove_change is not None:
