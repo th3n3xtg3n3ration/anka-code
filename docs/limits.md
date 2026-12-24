@@ -1,6 +1,6 @@
 # Known limits
 
-What Anka Code cannot do yet, or where you should be careful. Version 0.17.
+What Anka Code cannot do yet, or where you should be careful. Version 0.18.
 
 | Area | Limit |
 | --- | --- |
@@ -25,6 +25,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.17.
 | Programs | They run outside the sandbox and only while the console is open. One that detaches itself completely keeps running. Files they change are not covered by `/undo`. |
 | Pictures | The model must be able to see. PNG, JPEG, GIF, and WebP up to 3.5 MB; macOS shrinks larger ones. Stored conversations keep only their names. Tasks in the queue cannot have any. |
 | Web search | Without a key, only Stack Overflow. `anka run`, `anka work`, and the API do not search. |
+| `anka usage` | Requests that fail or are stopped midway are not counted, although a provider may bill them. It is no invoice. |
 | Own model servers | They count as free unless you state their prices, so a budget does not stop them. |
 
 Security boundaries are described in [SECURITY.md](../SECURITY.md).

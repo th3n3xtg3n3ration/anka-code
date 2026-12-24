@@ -65,7 +65,7 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `/compact` | Summarize the conversation to free up context |
 | `/copy` | Copy the last answer to the clipboard |
 | `/export [file]` | Save the conversation as a Markdown file |
-| `/usage` | Tokens, cost, and context of this session |
+| `/usage` | Tokens, cost, and context of this session, and the totals of today and this month |
 | `/clear` | Clear the screen |
 | `/queue [add\|cancel] …` | List tasks for later, or add / cancel one |
 | `/work [1-8]` | Work through the queue without questions |
@@ -193,6 +193,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka mcp login\|logout <server>` | Sign in to an MCP server on the network |
 | `anka queue add\|list\|show\|cancel` | Manage queued tasks |
 | `anka work` | Run queued tasks without questions |
+| `anka usage` | Requests, tokens, and cost per day and per model (`--days`, `--json`) |
 | `anka undo` | Revert the last applied task |
 | `anka login --provider <name>` | Store a provider key |
 | `anka status`, `config`, `doctor` | Inspect the project, the settings, the installation |
@@ -493,6 +494,19 @@ anka bench --model openrouter/free --agent 'opencode run -m opencode/big-pickle 
 For a fair result, give both the same model. The other agent runs with your settings and
 rights, outside Anka's sandbox, so name only programs you trust. Its tokens and cost are
 unknown to Anka. With `--agent` alone, Anka itself does not take part.
+
+### What it cost
+
+`anka usage` shows what the last 30 days used, per day and per model, and the share of the
+current project; `--days 7` changes the period and `--json` prints the numbers for scripts.
+It counts every finished request since version 0.18. Costs are worked out from list prices
+unless the provider reports them, so the invoice may differ. `–` means that a cost is not
+known, and `+` that a sum contains such requests. Your own model servers count as free
+unless you set prices.
+
+The numbers stay on your computer in `~/.anka/usage`, one file per month: time, project
+folder, model, tokens, and cost, never requests or code. Files older than 14 months are
+deleted; you can delete the folder at any time.
 
 ## PDF files
 
