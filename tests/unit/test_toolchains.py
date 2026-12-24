@@ -70,6 +70,21 @@ def test_packages_that_were_never_downloaded_do_not_blame_the_change(tmp_path, c
     assert report.status is ValidationStatus.NOT_RUN and "not downloaded" in report.reason
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "you may wish to retry without the offline flag.",
+        "you may wish to retry without `--offline`",
+        "module lookup disabled by GOPROXY=off",
+        "Cannot access central in offline mode and the artifact x:y:1 has not been downloaded",
+        "Could not find gem 'rspec' in locally installed gems.",
+    ],
+)
+def test_wordings_of_missing_downloads(text):
+    assert toolchains.NOT_DOWNLOADED.search(text)
+    assert not toolchains.NOT_DOWNLOADED.search("assertion failed: expected 3, got -1")
+
+
 def test_only_projects_with_tests_get_a_command(tmp_path, monkeypatch):
     monkeypatch.setattr(toolchains.shutil, "which", lambda name: f"/bin/{name}")
 

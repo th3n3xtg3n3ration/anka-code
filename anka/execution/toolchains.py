@@ -21,7 +21,7 @@ UNUSED_DAYS = 30
 # What the tools say when a package would have to be downloaded first.
 NOT_DOWNLOADED = re.compile(
     r"offline mode and the artifact|module lookup disabled by GOPROXY=off"
-    r"|you may wish to retry without the offline flag|when `?--offline"
+    r"|you may wish to retry without (?:the offline flag|`?--offline)|when `?--offline"
     r"|Could not find .* in (?:any of the sources|locally installed gems)"
 )
 MAX_SOURCE_BYTES = 1_000_000
