@@ -94,6 +94,9 @@ class Meeting:
             await self.other.execute_autonomous_task("Other", "Autonomous")
         return ValidationReport(self.statuses.pop(0), "scripted", ["pytest"], "no")
 
+    async def untested_async(self, _changes, _passed):
+        return None
+
 
 def pair(root, others_change, replies, statuses):
     lane = Lane()

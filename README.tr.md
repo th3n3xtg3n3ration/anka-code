@@ -55,7 +55,7 @@ anka
 - **Yaptığını test eder.** Değişiklikten sonra testlerini (Python, JavaScript, Go,
   Rust, Java, Ruby ya da kendi komutun) projenin bir kopyasında
   çalıştırır, kendi bozduğunu onarır. Yeni testlerinin değişiklik olmadan
-  başarısız olduğunu da denetler.
+  başarısız olduğunu da denetler, hiçbir testin çalıştırmadığı yeni Python satırlarını söyler.
 - **Önce sorar.** Dosya değişmeden önce farkı görürsün. `Shift+Tab` serbest
   düzenlemeye ya da yalnızca planlamaya geçirir.
 - **Korumalı alanda kalır.** Komutlar internetsiz, şifrelerine ve proje dışına
@@ -78,7 +78,8 @@ anka
 - **Yeni araçlar öğrenir.** MCP sunucuları bağla; Anka kullanmadan önce sorar.
 - **Kurallarına uyar.** Her değişiklikten sonra linter, her adımda kendi komutların
   ve bir metin dosyasında tarif ettiğin beceriler ile ajanlar.
-- **Ölçülebilir.** `anka bench` hangi modelin sana yettiğini gösterir.
+- **Ölçülebilir.** `anka bench` hangi modelin sana yettiğini gösterir, Anka'yı başka
+  ajanlarla karşılaştırır.
 - **VS Code'da çalışır.** [Eklenti](editors/vscode), test edilen her değişikliği fark olarak gösterir.
 - **Betiklere uyar.** `anka run --json` yama ve test sonucuyla yanıt verir.
 - **Türkçe ve İngilizce konuşur.** `/language` ile değiştirirsin.
@@ -111,7 +112,7 @@ Ayrıntılı belgeler İngilizcedir.
 - [Mimari](docs/architecture.md) ve [bilinen sınırlar](docs/limits.md)
 - [Güvenlik](SECURITY.md) · [Katkı](CONTRIBUTING.md) · [Değişiklikler](CHANGELOG.md)
 
-Anka Code daha genç: 0.12 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
+Anka Code daha genç: 0.13 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
 değişiklikleri yayına almadan önce oku.
 
 ## Lisans

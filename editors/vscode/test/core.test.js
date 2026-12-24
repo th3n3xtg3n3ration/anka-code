@@ -91,6 +91,8 @@ test('the verdict never hides missing or failing tests', () => {
   const about = (rest) => verdict({ files: ['a'], ...rest })
   assert.equal(about({ validation: 'passed' }), '1 file · tests pass')
   assert.match(about({ validation: 'passed', tests_prove_change: true }), /fail without it/)
+  const open = { validation: 'passed', untested_lines: { 'a.py': [1, 2] } }
+  assert.match(about(open), /2 new lines no test runs/)
   assert.match(about({ validation: 'failed' }), /TESTS FAIL/)
   assert.match(about({ validation: 'not_run', validation_reason: 'no tests' }), /not tested: no tests/)
 })

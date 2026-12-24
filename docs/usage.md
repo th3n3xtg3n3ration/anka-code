@@ -340,6 +340,14 @@ code. Tests that pass there too do not show that the change works, so the model
 is asked once to improve them. `anka run --json` reports the result as
 `tests_prove_change`.
 
+For Python, Anka also follows which new lines the tests run, including those that run in
+programs the tests start. Lines that no test runs are shown to you, such as
+`calc.py:12-14`. If the change came with tests, the model is asked once to cover them.
+`anka run --json` reports them as `untested_lines`; `null` means unknown, for example
+because the tests take longer than 20 seconds or a coverage tool of the project was at
+work. Lines in which only a name changed are left out. That a line ran does not mean that
+its result was checked.
+
 For an additional check of the change itself, turn on the second look, or use
 `anka run --second-look` for one task:
 
@@ -440,8 +448,18 @@ vary from run to run, so use `--rounds` before you rely on small differences.
 one each in Go and JavaScript, which need `go` and `node`; `--level all` runs both.
 `--second-look` shows what that setting is worth with your model. `--budget` limits what
 one task may cost, `--task` picks single ones, and `--json` prints everything for further
-use. The tasks run in temporary folders without your
-hooks and new attempts.
+use. The tasks run in temporary folders without your hooks and new attempts.
+
+To compare Anka with another agent, let it do the same tasks. `{request}` stands for the
+task:
+
+```bash
+anka bench --model openrouter/free --agent 'opencode run -m opencode/big-pickle {request}'
+```
+
+For a fair result, give both the same model. The other agent runs with your settings and
+rights, outside Anka's sandbox, so name only programs you trust. Its tokens and cost are
+unknown to Anka. With `--agent` alone, Anka itself does not take part.
 
 ## PDF files
 

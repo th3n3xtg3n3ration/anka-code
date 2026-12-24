@@ -5,9 +5,10 @@ from __future__ import annotations
 import asyncio
 import re
 from pathlib import Path
-from typing import Any, Awaitable, Callable, List, Optional, Sequence
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
 
 from anka.execution.changes import FileChange, as_patch, decides_tests, is_test_file
+from anka.execution.untested import places
 from anka.execution.validation import ValidationStatus
 
 PROOF_SECONDS = 60.0
@@ -19,6 +20,16 @@ LAX_TESTS = (
     "exactly that, so that they fail on the old code. If it is a pure refactoring, or existing "
     "behavior is all they should cover, leave them. Then give your complete final answer again.]"
 )
+
+
+def untested_request(untested: Dict[str, List[int]]) -> str:
+    return (
+        f"[Automatic check: the tests pass, but none of them runs these new lines: "
+        f"{places(untested)}. Add tests for the behavior there that matters, and fix what they "
+        "find. Remove lines that nothing can ever reach. If a test would not be worth it, leave "
+        "it. Then give your complete final answer again.]"
+    )
+
 
 MAX_LEFTOVERS = 20
 

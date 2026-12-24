@@ -346,3 +346,54 @@ def test_a_report_that_was_not_run_proves_nothing():
     import asyncio
 
     assert asyncio.run(checks.tests_need_the_change(Validator(), [])) is None
+
+
+HALF = call(
+    "edit_file",
+    path="m.py",
+    old_text="    return 1",
+    new_text="    if x > 9:\n        return 9\n    return 1 if x > 0 else -1",
+)
+MORE = REAL + "    assert sign(10) == 9\n"
+
+
+@needs_sandbox
+@pytest.mark.parametrize("insist", [False, True])
+async def test_new_lines_without_a_test_are_sent_back_once(signs, insist):
+    more = [call("read_file", path="test_m.py"), write_test(REAL if insist else MORE)]
+    agent, gateway, events = make(
+        signs, [HALF, write_test(REAL)], "Done.", more, "Better.", validate=True
+    )
+    told = []
+    events.untested = told.append
+    await agent.run("fix sign", model=MODEL, mode="auto")
+    asked = gateway.requests[2].messages[-1].content
+    assert "none of them runs these new lines: m.py:3." in asked
+    assert told == (["m.py:3"] if insist else []) and len(gateway.requests) == 4
+
+
+@needs_sandbox
+@pytest.mark.parametrize("wrong", [False, True])
+async def test_unattended_tasks_report_new_lines_without_a_test(signs, wrong):
+    text = MORE.replace("== 9", "== 8") if wrong else MORE
+    more = [call("read_file", path="test_m.py"), write_test(text)]
+    first = [call("read_file", path="m.py"), HALF, write_test(REAL)]
+    executor = AutonomousExecutor(
+        root_path=signs, gateway=ScriptedGateway(first, "Done.", more, "Better."), model_name=MODEL
+    )
+    executor.live, executor.max_repairs = False, 0
+    assert await executor.execute_autonomous_task("fix sign", approval_mode="Autonomous")
+    outcome = executor.last_outcome.to_dict()
+    # When the better tests fail, the change that passed stays, with what was known about it.
+    assert outcome["untested_lines"] == ({"m.py": [3]} if wrong else {})
+    assert outcome["tests_prove_change"] is True and outcome["validation"] == "passed"
+
+
+@needs_sandbox
+async def test_a_change_without_tests_is_only_told(signs):
+    (signs / "test_m.py").write_text(REAL, encoding="utf-8")
+    agent, gateway, events = make(signs, HALF, "Done.", validate=True)
+    told = []
+    events.untested = told.append
+    await agent.run("fix sign", model=MODEL, mode="auto")
+    assert told == ["m.py:3"] and len(gateway.requests) == 2

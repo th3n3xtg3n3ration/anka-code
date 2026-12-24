@@ -1,0 +1,222 @@
+"""Which new lines of Python no test runs."""
+
+from __future__ import annotations
+
+import ast
+import difflib
+import json
+import os
+import re
+from pathlib import Path
+from typing import Dict, Iterator, List, Optional, Sequence, Set, Tuple
+
+from anka.execution.changes import FileChange, decides_tests
+
+MAX_RESULT_BYTES = 5_000_000
+# Python loads this by itself in every process that has the folder on its path, so
+# programs that tests start are followed as well. Each line is noted at once: a server
+# that gets killed has no chance to do it at its end.
+TRACER = """\
+import importlib.machinery, importlib.util, json, os, sys, threading
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(HERE, "files.json"), encoding="utf-8") as source:
+    WANTED = set(json.load(source))
+OUT = os.open(os.path.join(HERE, "out"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+KNOWN, SEEN = {}, set()
+
+
+def follow(name):
+    def local(frame, event, _argument):
+        if event == "line" and (name, frame.f_lineno) not in SEEN:
+            SEEN.add((name, frame.f_lineno))
+            note([name, frame.f_lineno])
+        return local
+
+    return local
+
+
+def note(what):
+    try:
+        os.write(OUT, (json.dumps(what) + "\\n").encode())
+    except OSError:
+        pass
+
+
+def trace(frame, _event, _argument):
+    name = frame.f_code.co_filename
+    if name not in KNOWN:
+        real = os.path.realpath(name)
+        KNOWN[name] = follow(real) if real in WANTED else None
+    return KNOWN[name]
+
+
+threading.settrace(trace)
+sys.settrace(trace)
+# The interpreter's own file of this name comes afterwards.
+others = [path for path in sys.path if os.path.abspath(path) != HERE]
+spec = importlib.machinery.PathFinder.find_spec("sitecustomize", others)
+if spec is not None and spec.loader is not None:
+    spec.loader.exec_module(importlib.util.module_from_spec(spec))
+"""
+# Says whether anything else, such as a coverage tool, took the place of the tracer.
+PLUGIN = """\
+import sys
+
+import sitecustomize
+
+
+def pytest_unconfigure():
+    own = sys.gettrace() is getattr(sitecustomize, "trace", 0)
+    sitecustomize.note("complete" if own else "replaced")
+"""
+WORD = re.compile(r"[^\W\d]\w*")
+SKIPPED = (ast.Pass, ast.Break, ast.Continue, ast.Global, ast.Nonlocal, ast.Try)
+
+
+class LineTrace:
+    """Follow the changed files through one run of the tests."""
+
+    def __init__(self, folder: Path, project: Path, changes: Sequence[FileChange]) -> None:
+        self.folder = folder
+        self.files = {str((project / item.path).resolve()): item.path for item in changes}
+        folder.mkdir()
+        (folder / "files.json").write_text(json.dumps(list(self.files)), encoding="utf-8")
+        (folder / "sitecustomize.py").write_text(TRACER, encoding="utf-8")
+        (folder / "anka_lines.py").write_text(PLUGIN, encoding="utf-8")
+
+    def environment(self, env: Dict[str, str]) -> Dict[str, str]:
+        path = os.pathsep.join(item for item in (str(self.folder), env.get("PYTHONPATH")) if item)
+        return {**env, "PYTHONPATH": path, "PYTEST_ADDOPTS": "-p anka_lines"}
+
+    def lines(self) -> Optional[Dict[str, Set[int]]]:
+        """Return the lines that ran, or None if that is not known for sure."""
+        try:
+            with open(self.folder / "out", "rb") as source:
+                data = source.read(MAX_RESULT_BYTES + 1)
+        except OSError:
+            return None
+        if len(data) > MAX_RESULT_BYTES:
+            return None
+        ran: Dict[str, Set[int]] = {name: set() for name in self.files.values()}
+        complete = False
+        for line in data.splitlines():
+            try:
+                item = json.loads(line)
+            except ValueError:
+                return None
+            if item == "complete":
+                complete = True
+            elif (
+                isinstance(item, list)
+                and len(item) == 2
+                and isinstance(item[0], str)
+                and isinstance(item[1], int)
+                and item[0] in self.files
+            ):
+                ran[self.files[item[0]]].add(item[1])
+            else:
+                return None
+        return ran if complete else None
+
+
+def followed(changes: Sequence[FileChange]) -> List[FileChange]:
+    """Return the changes whose new lines can be followed."""
+    return [
+        item
+        for item in changes
+        if item.path.endswith(".py")
+        and item.after
+        and not decides_tests(item.path)
+        and new_statements(item)
+    ]
+
+
+def not_run(changes: Sequence[FileChange], ran: Dict[str, Set[int]]) -> Dict[str, List[int]]:
+    """Return the first lines of new statements that did not run, by file."""
+    found = {
+        item.path: [
+            first
+            for first, last in new_statements(item)
+            if not ran.get(item.path, set()).intersection(range(first, last + 1))
+        ]
+        for item in changes
+    }
+    return {path: lines for path, lines in found.items() if lines}
+
+
+def new_statements(change: FileChange) -> List[Tuple[int, int]]:
+    """Return first and last line of each statement with new text, without its body."""
+    try:
+        tree = ast.parse(change.after or b"")
+    except (SyntaxError, ValueError):  # Such as syntax newer than Anka's own Python.
+        return []
+    lines = change.content.splitlines()
+    new: Set[int] = set()
+    before, after = _without_renames(change.original, change.content)
+    matcher = difflib.SequenceMatcher(None, before, after, autojunk=False)
+    for kind, _, _, start, end in matcher.get_opcodes():
+        if kind != "equal":
+            new.update(range(start + 1, end + 1))
+    return [
+        span for span in _statements(tree, lines) if new.intersection(range(span[0], span[1] + 1))
+    ]
+
+
+def _without_renames(before: str, after: str) -> Tuple[List[str], List[str]]:
+    """Return the lines of both, with the same mark for names that only one of them has.
+
+    A line in which nothing but a name changed throughout the file is no new behavior.
+    """
+    old, new = set(WORD.findall(before)), set(WORD.findall(after))
+
+    def marked(text: str, gone: Set[str]) -> List[str]:
+        return WORD.sub(lambda word: "\0" if word[0] in gone else word[0], text).splitlines()
+
+    return marked(before, old - new), marked(after, new - old)
+
+
+def _statements(node: ast.AST, lines: List[str]) -> Iterator[Tuple[int, int]]:
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.If) and _never_tested(child.test):
+            continue
+        if isinstance(child, ast.stmt) and _has_code(child):
+            last = child.end_lineno or child.lineno
+            body = getattr(child, "body", None) or getattr(child, "cases", None)
+            if body:
+                inner = getattr(body[0], "pattern", body[0])
+                last = max(child.lineno, inner.lineno - 1)
+            if "pragma: no cover" in "".join(lines[child.lineno - 1 : last]):
+                continue
+            yield child.lineno, last
+        yield from _statements(child, lines)
+
+
+def _has_code(node: ast.stmt) -> bool:
+    if isinstance(node, SKIPPED) or type(node).__name__ == "TryStar":
+        return False
+    if isinstance(node, ast.AnnAssign) and node.value is None:
+        return False
+    return not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant))
+
+
+def _never_tested(test: ast.expr) -> bool:
+    names = {getattr(item, "id", getattr(item, "attr", "")) for item in ast.walk(test)}
+    return bool(names & {"__name__", "TYPE_CHECKING"})
+
+
+def places(untested: Dict[str, List[int]], limit: int = 8) -> str:
+    """Write lines the way people look them up: a.py:3, 7-9."""
+    parts = []
+    for path, lines in untested.items():
+        ranges: List[List[int]] = []
+        for line in lines:
+            if ranges and line == ranges[-1][1] + 1:
+                ranges[-1][1] = line
+            else:
+                ranges.append([line, line])
+        shown = [str(a) if a == b else f"{a}-{b}" for a, b in ranges[:limit]]
+        more = [f"+{len(ranges) - limit}"] if len(ranges) > limit else []
+        parts.append(f"{path}:{', '.join(shown + more)}")
+    more = [f"+{len(parts) - limit}"] if len(parts) > limit else []
+    return "; ".join(parts[:limit] + more)

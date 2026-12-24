@@ -234,7 +234,7 @@ def run_isolated(
     cpu_seconds = max(1, int(timeout_seconds))
     limits = f'ulimit -t {cpu_seconds}; ulimit -f {MAX_FILE_BYTES // 512}; exec "$@"'
     argv = [*wrapper, "/bin/sh", "-c", limits, "sh", *command]
-    return _run(argv, cwd, env, timeout_seconds, cancelled, on_output, home)
+    return run_command(argv, cwd, env, timeout_seconds, cancelled, on_output, home)
 
 
 def user_environment() -> Dict[str, str]:
@@ -259,19 +259,22 @@ def run_unrestricted(
 ) -> CommandResult:
     """Run a command the user approved with their own access, minus provider keys."""
     argv = shell_command(command)
-    return _run(argv, cwd, user_environment(), timeout_seconds, cancelled, on_output, None, data)
+    return run_command(
+        argv, cwd, user_environment(), timeout_seconds, cancelled, on_output, None, data
+    )
 
 
-def _run(
+def run_command(
     argv: Sequence[str],
     cwd: Path,
     env: Dict[str, str],
     timeout_seconds: float,
-    cancelled: Optional[threading.Event],
-    on_output: Optional[Callable[[str], None]],
-    home: Optional[Path],
+    cancelled: Optional[threading.Event] = None,
+    on_output: Optional[Callable[[str], None]] = None,
+    home: Optional[Path] = None,
     data: bytes = b"",
 ) -> CommandResult:
+    """Run a program with everything it starts; no sandbox is added here."""
     started = time.monotonic()
     timed_out = False
     forwarded = 0

@@ -3,6 +3,18 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.13.0 (2026-12-24)
+
+- New lines of Python that no test runs are named after each change, and as
+  `untested_lines` in `anka run --json`. If the change came with tests, the model is asked
+  once to cover them.
+- `anka bench --agent '… {request}'` lets other agents do the same tasks, judged by the
+  same hidden tests.
+- `rename_symbol`: the model renames a function, class, or constant in all code files in one
+  step, instead of editing file by file. You still see each file first if Anka asks before
+  edits, and hooks for `edit_file` run for each of them.
+- Fixed: model names such as `…:free` could appear as a small picture in messages.
+
 ## 0.12.0 (2026-12-24)
 
 - An extension for VS Code: ask about the selection, get a tested change as a diff, and

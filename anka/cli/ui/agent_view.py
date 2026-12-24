@@ -39,6 +39,7 @@ MOODS = {
     "edit_file": "writing",
     "write_file": "writing",
     "delete_file": "writing",
+    "rename_symbol": "writing",
     "run_command": "running",
     "start_program": "running",
     "read_program": "running",
@@ -73,6 +74,7 @@ BUSY_LABELS = {
     "research": "Researching",
     "use_skill": "Reading a skill",
     "code_map": "Looking at the code",
+    "rename_symbol": "Renaming",
     "ask_agent": "Asking an agent",
     "start_program": "Starting a program",
     "read_program": "Looking at a program",
@@ -311,6 +313,11 @@ class AgentView(AgentEvents):
                 self._change(outcome.change)
             if outcome.note and outcome.note != "no change":
                 self.console.print(Text(f"  ⎿ {outcome.note}", style=LOOK.warn))
+        elif name == "rename_symbol" and not outcome.failed:
+            for change in outcome.changes:
+                self._change(change)
+            subject = f"{args['old']} → {args['new']}"
+            self._block(self._headline("Renamed", subject, note=outcome.note))
         elif outcome.command is not None:
             self._show_command(str(args["command"]), outcome, elapsed)
         elif name in {"list_files", "read_file", "search", "code_map"}:
@@ -495,6 +502,10 @@ class AgentView(AgentEvents):
         else:
             text, color = "The changed tests also pass without this change", LOOK.warn
         self.console.print(Text(f"  ⎿ {t(text)}", style=color))
+
+    def untested(self, places: str) -> None:
+        text = f"{t('No test runs these new lines')}: {printable(places)}"
+        self.console.print(Text(f"  ⎿ {text}", style=LOOK.warn))
 
     # Questions ----------------------------------------------------------
 

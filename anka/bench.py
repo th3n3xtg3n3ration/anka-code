@@ -3,23 +3,32 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import subprocess
 import tempfile
+import threading
 import time
 from dataclasses import asdict, dataclass
+from functools import partial
 from io import StringIO
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
 
 from anka.agent.hooks import Hooks
 from anka.bench_task import BenchTask
 from anka.bench_tasks import TASKS
+from anka.cli.ui.screen import plain
 from anka.cli.ui.style import make_console
 from anka.execution.autonomous import AutonomousExecutor
-from anka.execution.changes import FileChange
+from anka.execution.changes import FileChange, as_patch
+from anka.execution.isolation import run_command
+from anka.execution.process import shell_command
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
+from anka.execution.workspace_copy import IGNORED_DIRECTORIES
 
 HIDDEN_SECONDS = 60.0
+MAX_DIFF_BYTES = 200_000
+REQUEST = "{request}"
 # Only a name for the build cache; nothing is written there.
 BENCH_CACHE = Path("/anka-bench")
 
@@ -32,10 +41,11 @@ class BenchResult:
     # Why not, in a few words.
     reason: str
     seconds: float
-    requests: int
-    tokens: int
-    cost_usd: float
-    repairs: int
+    # Unknown for other agents.
+    requests: Optional[int]
+    tokens: Optional[int]
+    cost_usd: Optional[float]
+    repairs: Optional[int]
     # What the model did, as a patch.
     diff: str = ""
 
@@ -53,10 +63,7 @@ async def run_task(
     with tempfile.TemporaryDirectory(prefix="anka-bench-") as directory:
         root = Path(directory).resolve() / task.name
         root.mkdir()
-        for name, text in task.files.items():
-            (root / name).parent.mkdir(parents=True, exist_ok=True)
-            (root / name).write_text(text, encoding="utf-8")
-        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        _set_up(task, root)
         executor = AutonomousExecutor(
             root_path=root,
             console=make_console(StringIO()),
@@ -100,6 +107,73 @@ async def run_task(
         )
 
 
+def _set_up(task: BenchTask, root: Path) -> None:
+    for name, text in task.files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+
+
+async def run_other_agent(task: BenchTask, command: str, *, timeout_seconds: float) -> BenchResult:
+    """Let another program do the task, and judge its work in the same way.
+
+    ``{request}`` in the command stands for what to do. The program runs as the user
+    would start it: with their settings and rights, outside Anka's sandbox.
+    """
+    with tempfile.TemporaryDirectory(prefix="anka-bench-") as directory:
+        root = Path(directory).resolve() / task.name
+        root.mkdir()
+        _set_up(task, root)
+        before = _contents(root)
+        # Through the environment, so that no shell reads the request as code.
+        line = command.replace(REQUEST, '"$BENCH_REQUEST"')
+        env = {**os.environ, "BENCH_REQUEST": task.request}
+        cancelled = threading.Event()
+        try:
+            result = await asyncio.to_thread(
+                run_command, shell_command(line), root, env, timeout_seconds, cancelled
+            )
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        after = _contents(root)
+        if result.timed_out:
+            reason = f"not finished after {timeout_seconds:.0f}s"
+        elif result.returncode:
+            said = " ".join(plain(result.output).split())[-300:]
+            reason = f"ended with exit code {result.returncode}" + (f": {said}" if said else "")
+        else:
+            reason = await judge(task, root)
+        changes = [
+            FileChange(name, before.get(name), after.get(name))
+            for name in sorted({*before, *after})
+            if before.get(name) != after.get(name)
+        ]
+        return BenchResult(
+            task=task.name,
+            model=" ".join(command.replace(REQUEST, "").split()),
+            solved=not reason,
+            reason=reason,
+            seconds=round(result.duration_seconds, 1),
+            requests=None,
+            tokens=None,
+            cost_usd=None,
+            repairs=None,
+            diff=as_patch(changes),
+        )
+
+
+def _contents(root: Path) -> Dict[str, bytes]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in root.rglob("*")
+        if path.is_file()
+        and not path.is_symlink()
+        and path.stat().st_size < MAX_DIFF_BYTES
+        and not IGNORED_DIRECTORIES.intersection(path.relative_to(root).parts)
+    }
+
+
 async def judge(task: BenchTask, root: Path) -> str:
     """Return what is wrong with the finished project, or nothing."""
     for name in task.keep:
@@ -135,26 +209,33 @@ async def run_bench(
     second_look: bool = False,
     on_result: Callable[[BenchResult], None] = lambda _result: None,
     gateway: Any = None,
+    agents: Sequence[str] = (),
 ) -> List[BenchResult]:
-    """Run every task with every model; results come in the order of the work."""
+    """Run every task with every model and agent; results come in the order of the work."""
     free = asyncio.Semaphore(parallel)
 
-    async def one(model: Optional[str], task: BenchTask) -> BenchResult:
+    async def anka(model: Optional[str], task: BenchTask) -> BenchResult:
+        return await run_task(
+            task,
+            model,
+            budget_usd=budget_usd,
+            timeout_seconds=timeout_seconds,
+            second_look=second_look,
+            gateway=gateway,
+        )
+
+    async def other(command: str, task: BenchTask) -> BenchResult:
+        return await run_other_agent(task, command, timeout_seconds=timeout_seconds)
+
+    async def one(work: Callable[[], Awaitable[BenchResult]]) -> BenchResult:
         async with free:
-            result = await run_task(
-                task,
-                model,
-                budget_usd=budget_usd,
-                timeout_seconds=timeout_seconds,
-                second_look=second_look,
-                gateway=gateway,
-            )
+            result = await work()
         on_result(result)
         return result
 
     work = [
-        asyncio.ensure_future(one(model, task))
-        for model in models
+        asyncio.ensure_future(one(partial(how, who, task)))
+        for how, who in [*((anka, model) for model in models), *((other, name) for name in agents)]
         for _ in range(rounds)
         for task in tasks
     ]
@@ -178,11 +259,16 @@ def summary(results: Sequence[BenchResult]) -> List[Dict[str, Any]]:
                 "solved": solved,
                 "tasks": len(mine),
                 "seconds": round(sum(result.seconds for result in mine), 1),
-                "tokens": sum(result.tokens for result in mine),
-                "cost_usd": round(sum(result.cost_usd for result in mine), 6),
+                "tokens": _total([result.tokens for result in mine]),
+                "cost_usd": _total([result.cost_usd for result in mine]),
             }
         )
-    return sorted(lines, key=lambda line: (-line["solved"] / line["tasks"], line["cost_usd"]))
+    return sorted(lines, key=lambda line: (-line["solved"] / line["tasks"], line["cost_usd"] or 0))
+
+
+def _total(values: Sequence[Optional[float]]) -> Optional[float]:
+    known = [value for value in values if value is not None]
+    return round(sum(known), 6) if known else None
 
 
 def as_dict(results: Sequence[BenchResult]) -> Dict[str, Any]:

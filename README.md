@@ -54,7 +54,8 @@ anka
 
 - **Tests its work.** After a change, Anka runs your tests (Python, JavaScript, Go,
   Rust, Java, Ruby, or your own command) on a copy of the project and repairs
-  failures it caused. It also checks that its new tests fail without the change.
+  failures it caused. It also checks that its new tests fail
+  without the change, and names new Python lines that no test runs.
 - **Asks first.** You see the diff before a file changes. `Shift+Tab` switches to
   editing freely, or to planning only.
 - **Stays in a sandbox.** Commands run without network, without your credentials,
@@ -76,7 +77,8 @@ anka
 - **Learns new tools.** Connect MCP servers; Anka asks before it uses them.
 - **Follows your rules.** Linters after each change, hooks around each step, and
   skills and agents that you describe in a text file.
-- **Can be measured.** `anka bench` shows which model is good enough for you.
+- **Can be measured.** `anka bench` shows which model is good enough for you, and compares
+  Anka with other agents.
 - **Works in VS Code.** [An extension](editors/vscode) shows each tested change as a diff.
 - **Fits into scripts.** `anka run --json` answers with a patch and a test result.
 - **Speaks English and Turkish.** `/language` switches.
@@ -107,7 +109,7 @@ The small phoenix in the corner shows what Anka is doing.
 - [Architecture](docs/architecture.md) and [known limits](docs/limits.md)
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-Anka Code is young: version 0.12 is an alpha. Use it in projects under version
+Anka Code is young: version 0.13 is an alpha. Use it in projects under version
 control, and read its changes before you ship them.
 
 ## License

@@ -61,6 +61,9 @@ class AgentEvents:
     def proof(self, proven: bool) -> None:
         """Whether the changed tests fail without the change to the code."""
 
+    def untested(self, places: str) -> None:
+        """New lines that no test runs, such as "a.py:3, 7-9"."""
+
     async def approve(self, request: Approval) -> Decision:
         """Ask for permission."""
         return Decision(allowed=False)

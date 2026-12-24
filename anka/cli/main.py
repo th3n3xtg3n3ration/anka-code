@@ -41,6 +41,7 @@ from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.lane import Lane
 from anka.execution.process import WINDOWS
+from anka.execution.untested import places
 from anka.execution.validation import ValidationStatus
 from anka.execution.worker import TaskWorker
 from anka.gateway import resolve_default_model
@@ -335,6 +336,8 @@ if HAS_TYPER:
                 tests = f"`{', '.join(report.commands)}` pass" if passed else "none could be run"
                 if outcome.tests_prove_change:
                     tests += "; the new ones fail without this change"
+                if outcome.untested_lines:
+                    tests += f"; no test runs these new lines: {places(outcome.untested_lines)}"
                 if outcome.tests_replaced:
                     tests += "; **existing tests were changed, look at them closely**"
                 address = open_pull_request(
@@ -351,6 +354,12 @@ if HAS_TYPER:
     def bench_cmd(
         model: List[str] = typer.Option([], "--model", "-m", help="Model ID; can be repeated"),
         task: List[str] = typer.Option([], "--task", "-t", help="Only this task; can be repeated"),
+        agent: List[str] = typer.Option(
+            [],
+            "--agent",
+            help="Another agent to compare with, such as 'aider --yes -m {request}'; it runs "
+            "with your rights, outside the sandbox. Can be repeated",
+        ),
         level: str = typer.Option("basic", "--level", "-l", help="basic, hard, or all"),
         rounds: int = typer.Option(1, "--rounds", min=1, max=10, help="How often to run each task"),
         parallel: int = typer.Option(1, "--parallel", "-p", min=1, max=8, help="Tasks at once"),
@@ -367,6 +376,8 @@ if HAS_TYPER:
             raise typer.BadParameter(f"Unknown task {unknown[0]}. Known: {', '.join(known)}")
         if level not in {"basic", "hard", "all"}:
             raise typer.BadParameter("Level must be basic, hard, or all")
+        if wrong := [command for command in agent if "{request}" not in command]:
+            raise typer.BadParameter(f"{wrong[0]!r} needs {{request}} where the task belongs")
         if budget <= 0:
             raise typer.BadParameter("Budget must be greater than zero")
         console = make_console(sys.stderr) if as_json else make_console()
@@ -379,15 +390,19 @@ if HAS_TYPER:
 
         def show(result: BenchResult) -> None:
             mark = "[green]✓[/green]" if result.solved else "[red]✗[/red]"
-            facts = f"{result.seconds:.0f}s · {result.tokens:,} tokens · ${result.cost_usd:.4f}"
+            facts = f"{result.seconds:.0f}s"
+            if result.tokens is not None:
+                facts += f" · {result.tokens:,} tokens · ${result.cost_usd:.4f}"
             console.print(f"{mark} {result.task} [dim]{escape(result.model)} · {facts}[/dim]")
             if result.reason:
                 console.print(f"  [dim]{escape(result.reason)}[/dim]")
 
         results = asyncio.run(
             run_bench(
-                model or [None],
+                # Naming only other agents leaves Anka out.
+                model or ([] if agent else [None]),
                 chosen,
+                agents=agent,
                 rounds=rounds,
                 parallel=parallel,
                 budget_usd=budget,
@@ -407,8 +422,8 @@ if HAS_TYPER:
                 escape(line["model"]),
                 f"{line['solved']}/{line['tasks']}",
                 f"{line['seconds']:.0f}s",
-                f"{line['tokens']:,}",
-                f"${line['cost_usd']:.4f}",
+                "–" if line["tokens"] is None else f"{line['tokens']:,}",
+                "–" if line["cost_usd"] is None else f"${line['cost_usd']:.4f}",
             )
         console.print()
         console.print(table)

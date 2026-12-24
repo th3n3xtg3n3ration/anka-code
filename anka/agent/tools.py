@@ -14,7 +14,17 @@ import threading
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import (
+    Any,
+    Awaitable,
+    Callable,
+    Dict,
+    List,
+    Optional,
+    Pattern,
+    Sequence,
+    Tuple,
+)
 from urllib.parse import urlsplit
 
 from anka.agent.documents import read_pdf
@@ -28,7 +38,15 @@ from anka.agent.research import MAX_QUESTIONS, RESEARCH_SPEC, read_questions
 from anka.agent.review import CodeReviewer
 from anka.agent.skills import SKILL_SPEC, Skill
 from anka.agent.specialists import Specialist, specialist_spec
-from anka.agent.symbols import CODE_MAP_SPEC, MAX_USES, CodeMap, changed_symbols
+from anka.agent.symbols import (
+    CODE,
+    CODE_MAP_SPEC,
+    MAX_FILE_BYTES,
+    MAX_USES,
+    WORD,
+    CodeMap,
+    changed_symbols,
+)
 from anka.agent.usages import users_of
 from anka.agent.websearch import SearchError, WebSearch
 from anka.conversation.tools import (
@@ -54,6 +72,7 @@ MAX_MAPPED = 20_000
 MAX_COMMAND_SECONDS = 600
 MAX_USERS = 12
 MAX_CHANGED_NAMES = 4
+MAX_RENAMED_LINES = 100
 FORMAT_SECONDS = 60.0
 MAX_SNAPSHOT_FILE_BYTES = 1_000_000
 MAX_SNAPSHOT_BYTES = 64_000_000
@@ -123,6 +142,15 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     ),
     _tool("delete_file", "Delete a file.", ["path"], path=PATH),
     _tool(
+        "rename_symbol",
+        "Rename a function, class, method, or constant in all code files at once, with imports, "
+        "strings, and comments, and see every changed line. Do this instead of single edits.",
+        ["old", "new"],
+        old=_string("The exact name now, such as parse_config"),
+        new=_string("The new name"),
+        files=_string("Optional glob that limits the files, if the name has several meanings"),
+    ),
+    _tool(
         "run_command",
         "Run a shell command in the project folder and return its output. Commands have no "
         "keyboard input and are stopped after the timeout, so servers and watchers do not belong here.",
@@ -183,6 +211,8 @@ class ToolOutcome:
     declined: bool = False
     note: str = ""
     change: Optional[FileChange] = None
+    # Of a tool that changes several files: those the user was not shown before.
+    changes: List[FileChange] = field(default_factory=list)
     command: Optional[CommandResult] = None
 
 
@@ -522,6 +552,106 @@ class Toolbox(WorkspaceTools):
         relative, target = self._readable(args["path"])
         return await self._change(relative, target.read_bytes(), None, "\n", turn)
 
+    async def _tool_rename_symbol(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
+        old, new = str(args["old"]).strip(), str(args["new"]).strip()
+        limited = str(args.get("files") or "").strip()
+        if not (WORD.fullmatch(old) and WORD.fullmatch(new)) or old == new:
+            raise ToolError("old and new must be two different names, without dots or brackets")
+        defined, _uses = await asyncio.to_thread(self.code_map.find, old, self._mapped())
+        taken, used = await asyncio.to_thread(self.code_map.find, new, self._mapped())
+        if taken or used:
+            raise ToolError(f"{new} exists already: {(taken + used)[0]}. Use edit_file instead")
+        if len(defined) != 1 and not limited:
+            places = "\n".join(defined) or "(nowhere)"
+            raise ToolError(
+                f"{old} is defined {len(defined)} times, so it is unclear what is meant; limit "
+                f"files, or use edit_file. Defined:\n{places}"
+            )
+        word = re.compile(rf"(?<![\w$]){re.escape(old)}(?![\w$])")
+        candidates = matching(limited, self._mapped()) if limited else self._mapped()
+        code, others = await asyncio.to_thread(self._mentions, word, candidates)
+        if not code:
+            raise ToolError(f"{old} is not in these files")
+        lines: List[str] = []
+        changes: List[FileChange] = []
+        problems: List[str] = []
+        done = 0
+        for relative in code:
+            # For the user's hooks this is what it stands for: an edit of each file.
+            edit = {"path": relative, "old_text": old, "new_text": new, "replace_all": True}
+            refusal = await self.hooks.before("edit_file", edit, self.root_path, turn.mode)
+            if refusal:
+                problems.append(f"{relative} was left out; a hook of the user says: {refusal}")
+                continue
+            _relative, target = self._readable(relative)
+            before = target.read_bytes()
+            text = self._read_text(target)
+            read = relative in self._seen
+            asked = turn.mode == "ask"
+            newline = "\r\n" if b"\r\n" in before else "\n"
+            after = word.sub(lambda _match: new, text)
+            try:
+                outcome = await self._change(relative, before, after, newline, turn, check=False)
+            except ToolError as exc:
+                if not done:
+                    raise
+                problems.append(f"{relative} still has the old name: {exc}")
+                continue
+            if outcome.declined:
+                outcome.content += f"\n{done} of {len(code)} files were changed before."
+                return outcome
+            if not read:
+                self._seen.pop(relative, None)  # The model saw only some lines of it.
+            done += 1
+            if outcome.note:
+                problems.append(f"{relative}: {outcome.note}")
+            if outcome.change is not None and not asked:
+                changes.append(outcome.change)
+            lines += [
+                f"{relative}:{number}: {line.strip()[:160]}"
+                for number, line in enumerate(after.split("\n"), start=1)
+                if new in line
+            ]
+            remark = await self.hooks.after("edit_file", edit, self.root_path, turn.mode, False)
+            if remark:
+                problems.append(f"A hook of the user says about {relative}: {remark}")
+        shown = lines[:MAX_RENAMED_LINES]
+        if len(lines) > len(shown):
+            shown.append(f"[{len(lines) - len(shown)} more]")
+        content = (
+            f"Renamed {old} to {new} in {_count(done, 'file')}:\n" + "\n".join(shown) + "\n"
+            "This went by the name alone. Put back lines that mean something else. The list is "
+            "complete, so there is no need to read or search these files again."
+        )
+        if others:
+            content += "\nNot changed, but mentioned in:\n" + "\n".join(others[:20])
+        if problems:
+            content += "\n" + "\n".join(problems)
+        return ToolOutcome(content, changes=changes, note=_count(done, "file"), failed=not done)
+
+    def _mentions(self, word: Pattern[str], files: List[str]) -> Tuple[List[str], List[str]]:
+        """Return code files with a name, and lines with it in all others."""
+        code, others = [], []
+        for relative in files:
+            path = self.root_path / relative
+            try:
+                if path.is_symlink() or path.stat().st_size > MAX_FILE_BYTES:
+                    continue
+                text = path.read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            if not word.search(text):
+                continue
+            if Path(relative).suffix in CODE:
+                code.append(relative)
+                continue
+            others += [
+                f"{relative}:{number}: {line.strip()[:160]}"
+                for number, line in enumerate(text.splitlines(), start=1)
+                if word.search(line)
+            ]
+        return code, others
+
     async def _change(
         self,
         relative: str,
@@ -529,6 +659,7 @@ class Toolbox(WorkspaceTools):
         text: Optional[str],
         newline: str,
         turn: TurnContext,
+        check: bool = True,
     ) -> ToolOutcome:
         after = None if text is None else text.replace("\n", newline).encode("utf-8")
         if after == before:
@@ -557,7 +688,7 @@ class Toolbox(WorkspaceTools):
             return ToolOutcome(f"Deleted {relative}", change=change)
         self._seen[relative] = after
         users = ""
-        if before is not None:
+        if before is not None and check:
             users = await self._broken_uses(relative, _decoded(before), change.content, turn)
             users = users or await self._users(relative, turn)
         valid, problem = self.reviewer.review_file_with_feedback(relative, change.content)

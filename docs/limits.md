@@ -1,15 +1,15 @@
 # Known limits
 
-What Anka Code cannot do yet, or where you should be careful. Version 0.12.
+What Anka Code cannot do yet, or where you should be careful. Version 0.13.
 
 | Area | Limit |
 | --- | --- |
-| Tests | A change is as good as the project's tests. Behavior no test covers is not checked, and Anka does not report coverage. New tests are only checked for failing on the old code, not for covering every case. |
+| Tests | A change is as good as the project's tests. Behavior no test covers is not checked, and Anka only names new lines of Python that no test runs. New tests are only checked for failing on the old code, not for covering every case. |
 | Models | Results depend on the model. Free models can be slow, busy, or wrong; the test run catches only some of it. |
 | Second look | The same model judges its own patch, so it can miss mistakes or raise false alarms. Off by default. |
-| Benchmark | Twelve small tasks, ten of them in Python. They tell weak models from capable ones, not good ones from the best, and are not comparable with public benchmarks. |
+| Benchmark | Twelve small tasks, ten of them in Python. They tell weak models from capable ones, not good ones from the best, and are not comparable with public benchmarks. Other agents (`--agent`) are not sandboxed. |
 | Languages | Tests of Python, npm, Go, Rust, Maven, RSpec, Rake, and `make test` are found without settings; others need `validation.commands`. Packages must have been downloaded once. Gradle, .NET, and Swift are not found by themselves. |
-| Code map | Definitions in languages other than Python are recognized by patterns, so unusual formatting is missed. Uses are matched by name, not by type; after an edit, at most four changed names are followed. |
+| Code map | Definitions in languages other than Python are recognized by patterns, so unusual formatting is missed. Uses are matched by name, not by type; after an edit, at most four changed names are followed. Renaming goes by the name alone, so the model has to put back what means something else. |
 | Own agents | They advise and cannot change files. `tools` in files made for other programs is ignored. |
 | GitHub | `anka issue` needs the GitHub CLI and works with the remote `origin`. |
 | PDF | Text only: no pictures, and tables lose their shape. |

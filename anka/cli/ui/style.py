@@ -49,6 +49,7 @@ def make_console(file: Any = None) -> Console:
         options = {"file": file, "force_terminal": False, "color_system": colors}
     return Console(
         **options,
+        emoji=False,  # "model:free: busy" is no picture.
         theme=_theme(),
     )
 

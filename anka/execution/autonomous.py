@@ -13,7 +13,12 @@ from rich.console import Console
 from rich.text import Text
 
 from anka.agent import Agent
-from anka.agent.checks import LAX_TESTS, tests_and_code, tests_need_the_change
+from anka.agent.checks import (
+    LAX_TESTS,
+    tests_and_code,
+    tests_need_the_change,
+    untested_request,
+)
 from anka.agent.engine import repair_request
 from anka.agent.hooks import Hooks
 from anka.agent.permissions import Permissions
@@ -31,6 +36,7 @@ from anka.conversation.session import SessionManager
 from anka.execution.changes import FileChange, as_patch, decides_tests, is_test_file
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.lane import Lane
+from anka.execution.untested import places
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
 from anka.execution.workspace_copy import WorkspaceCopy
 from anka.gateway import AIGateway, MeteredGateway, TaskUsage
@@ -61,6 +67,8 @@ class TaskOutcome:
     tests_replaced: bool = False
     # Whether changed tests fail without the change; None when that was not checked.
     tests_prove_change: Optional[bool] = None
+    # New lines of Python that no test runs, by file; None when that is not known.
+    untested_lines: Optional[Dict[str, List[int]]] = None
     checkpoint_id: Optional[str] = None
     usage: TaskUsage = field(default_factory=TaskUsage)
 
@@ -84,6 +92,7 @@ class TaskOutcome:
             "attempts": self.attempts,
             "tests_replaced": self.tests_replaced,
             "tests_prove_change": self.tests_prove_change,
+            "untested_lines": self.untested_lines,
             "checkpoint_id": self.checkpoint_id,
             "requests": self.usage.requests,
             "tokens": self.usage.total_tokens,
@@ -215,6 +224,7 @@ class AutonomousExecutor:
             self.images = list(images)
             outcome.validation, outcome.tests_prove_change = None, None
             outcome.tests_replaced, outcome.repairs = False, 0
+            outcome.untested_lines = None
             model = self.retry_model if outcome.attempts > 1 else ""
             try:
                 changes = await self._work_on_a_copy(outcome, request, unattended, model)
@@ -364,6 +374,7 @@ class AutonomousExecutor:
         baseline: Optional[ValidationReport] = None
         # A change that passed, kept in case improving its tests breaks it.
         good: Optional[Tuple[List[FileChange], ValidationReport, str]] = None
+        known: Tuple[Optional[bool], Optional[Dict[str, List[int]]]] = (None, None)
         while True:
             turn = await agent.run(request, model=model, mode=UNATTENDED, images=self.images)
             self.images = []  # They are part of the conversation now.
@@ -379,7 +390,7 @@ class AutonomousExecutor:
                 return []
             self.view.working("Testing the change")
             report = await self.validator.validate_async(changes)
-            outcome.validation = report
+            outcome.validation, outcome.untested_lines = report, None
             if report.status is ValidationStatus.PASSED and tests_and_code(changes):
                 self.view.working("Trying the tests without the change")
                 tests = [change for change in changes if decides_tests(change.path)]
@@ -387,6 +398,16 @@ class AutonomousExecutor:
                 outcome.tests_prove_change = proven
                 if proven is False and good is None and turn.status != "stopped":
                     good, request = (changes, report, turn.text), LAX_TESTS
+                    known = proven, None
+                    continue
+            if report.status is ValidationStatus.PASSED:
+                self.view.working("Looking for new lines without a test")
+                untested = await self.validator.untested_async(changes, report)
+                outcome.untested_lines = untested
+                asks = tests_and_code(changes) and good is None and turn.status != "stopped"
+                if untested and asks:
+                    good, request = (changes, report, turn.text), untested_request(untested)
+                    known = outcome.tests_prove_change, untested
                     continue
             if report.status is not ValidationStatus.FAILED or good is not None:
                 break
@@ -413,11 +434,14 @@ class AutonomousExecutor:
             turn.status == "stopped" or report.status is not ValidationStatus.PASSED
         ):
             changes, report, outcome.text = good
-            outcome.validation, outcome.tests_prove_change = report, False
+            outcome.validation = report
+            outcome.tests_prove_change, outcome.untested_lines = known
         self.view.tests(report, outcome.repairs)
         if report.status is ValidationStatus.PASSED:
             if outcome.tests_prove_change is not None:
                 self.view.proof(outcome.tests_prove_change)
+            if outcome.untested_lines:
+                self.view.untested(places(outcome.untested_lines))
             outcome.tests_replaced = await self._needs_other_tests(changes)
         return changes
 

@@ -114,7 +114,9 @@ function verdict(outcome) {
   const files = `${count} ${count === 1 ? 'file' : 'files'}`
   if (outcome.validation === 'passed') {
     const proof = outcome.tests_prove_change ? ', and the new ones fail without it' : ''
-    return `${files} · tests pass${proof}`
+    const count = Object.values(outcome.untested_lines || {}).flat().length
+    const open = count ? ` · ${count} new ${count === 1 ? 'line' : 'lines'} no test runs` : ''
+    return `${files} · tests pass${proof}${open}`
   }
   if (outcome.validation === 'failed') return `${files} · TESTS FAIL`
   return `${files} · not tested: ${outcome.validation_reason || 'no tests'}`

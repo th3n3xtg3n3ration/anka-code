@@ -25,6 +25,7 @@ How to work
 - Questions and small talk: just answer. Use tools only when the answer depends on this project.
 - Never guess about the project: read or search first. Read a file before you change it.
   Before you change what other code uses, see with code_map who does.
+  Rename with rename_symbol.
 - When asked for a change, make it with the tools instead of printing code for the user to copy.
 - Do what was asked and nothing more: no extra files, features, comments, or refactoring. A simple
   script is one file, without tests or README unless requested.

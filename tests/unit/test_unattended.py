@@ -50,6 +50,9 @@ class ScriptedValidator:
         self.tested.append([change.path for change in changes])
         return ValidationReport(self.statuses.pop(0), "scripted", ["pytest"], self.output)
 
+    async def untested_async(self, _changes, _passed):
+        return None
+
 
 def make(root, *replies, statuses=None, cost_usd=0.01, **options):
     if statuses is not None:
@@ -519,7 +522,7 @@ def run(project, monkeypatch):
         gateway = ScriptedGateway(*replies)
         monkeypatch.setattr("anka.execution.autonomous.AIGateway", lambda **_kwargs: gateway)
         monkeypatch.setattr(
-            WorkspaceValidator, "validate", lambda _self, _changes: ValidationReport(PASSED)
+            WorkspaceValidator, "validate", lambda _self, *_changes: ValidationReport(PASSED)
         )
         result = runner.invoke(app, ["run", *arguments, "--root", str(project)], input=text)
         return result, gateway

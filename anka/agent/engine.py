@@ -19,6 +19,7 @@ from anka.agent.checks import (
     second_look,
     tests_and_code,
     tests_need_the_change,
+    untested_request,
 )
 from anka.agent.events import AgentEvents
 from anka.agent.hooks import Hooks
@@ -41,6 +42,7 @@ from anka.agent.websearch import WebSearch
 from anka.conversation.session import ConversationTurn, SessionManager
 from anka.execution.changes import FileChange, decides_tests
 from anka.execution.checkpoint import CheckpointStore
+from anka.execution.untested import places
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
 from anka.gateway import BudgetExceededError, GatewayRequest, GatewayResponse, TaskUsage
 from anka.gateway.router import FREE_MODEL
@@ -416,6 +418,8 @@ class Agent:
                 note = None if checked else await self._check_further(request, model, turn, report)
                 checked = True
                 if note is None:
+                    if untested := await self._untested(turn, report):
+                        self.events.untested(places(untested))
                     return
                 self._add(MessageRole.USER, note)
                 continue
@@ -462,10 +466,7 @@ class Agent:
             return None
         if self.second_look:
             self.events.working("Comparing the change with the request")
-            changes = [
-                FileChange(path, checkpoint.before[path], checkpoint.after[path])
-                for path in checkpoint.changed
-            ]
+            changes = self._changes(turn)
 
             async def ask(system: str, text: str) -> str:
                 return await self._ask_once(system, text, model, report.usage)
@@ -482,7 +483,33 @@ class Agent:
                 return revise_request(problem)
         if await self._tests_are_lax(turn, report):
             return LAX_TESTS
+        # Whoever asked for no tests is only told; see _loop.
+        if tests_and_code(self._changes(turn)):
+            if untested := await self._untested(turn, report):
+                return untested_request(untested)
         return None
+
+    @staticmethod
+    def _changes(turn: TurnContext) -> List[FileChange]:
+        checkpoint = turn.checkpoint
+        return [
+            FileChange(path, checkpoint.before[path], checkpoint.after[path])
+            for path in checkpoint.changed
+        ]
+
+    async def _untested(self, turn: TurnContext, report: TurnReport) -> Dict[str, List[int]]:
+        """Return new lines no test runs, as far as that is known."""
+        passed = report.validation
+        if (
+            self.validator is None
+            or passed is None
+            or passed.status is not ValidationStatus.PASSED
+            or not self._has_work_to_check(turn)
+        ):
+            return {}
+        self.events.working("Looking for new lines without a test")
+        # The files are in place already.
+        return await self.validator.untested_async(self._changes(turn), passed) or {}
 
     async def _ask_once(self, system: str, text: str, model: str, usage: TaskUsage) -> str:
         """One question outside the conversation."""
@@ -502,11 +529,7 @@ class Agent:
 
     async def _tests_are_lax(self, turn: TurnContext, report: TurnReport) -> bool:
         """Run changed tests on the old code, where they should fail."""
-        checkpoint = turn.checkpoint
-        changes = [
-            FileChange(path, checkpoint.before[path], checkpoint.after[path])
-            for path in checkpoint.changed
-        ]
+        changes = self._changes(turn)
         passed = report.validation is None or report.validation.status is ValidationStatus.PASSED
         if self.validator is None or not passed or not tests_and_code(changes):
             return False

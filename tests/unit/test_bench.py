@@ -279,3 +279,34 @@ def test_text_in_other_languages_is_not_counted_as_escapes():
     message = AnkaMessage(MessageRole.ASSISTANT, "", {"tool_calls": turkish})
     assert _estimate([message]) < 2_000
     assert "çğışöü" in _plain([message])[0].content
+
+
+FIXER = """
+import pathlib, sys
+assert sys.argv[1].startswith("Users say") or len(sys.argv[1]) > 20
+path = pathlib.Path("pages.py")
+text = path.read_text().replace("total // size", "-(-total // size)")
+path.write_text(text.replace("number * size", "(number - 1) * size"))
+"""
+
+
+@needs_sandbox
+async def test_other_agents_do_the_same_tasks(tmp_path):
+    (tmp_path / "fixer.py").write_text(FIXER, encoding="utf-8")
+    python = shutil.which("python3")
+    good = f"{python} {tmp_path / 'fixer.py'} {{request}}"
+    lazy = "echo {request} > /dev/null"
+    broken = "echo out of credit {request} >/dev/null; echo no credit; exit 3"
+    results = await run_bench([], [BY_NAME["fix-pages"]], agents=[good, lazy, broken])
+    assert [item.solved for item in results] == [True, False, False]
+    assert "+    " in results[0].diff and "pages.py" in results[0].diff and not results[1].diff
+    assert results[2].reason == "ended with exit code 3: no credit"
+    lines = summary(results)
+    assert lines[0]["solved"] == 1 and lines[0]["tokens"] is None
+
+
+async def test_an_agent_that_hangs_is_stopped():
+    [result] = await run_bench(
+        [], [BY_NAME["fix-pages"]], agents=["sleep 60 # {request}"], timeout_seconds=0.5
+    )
+    assert "not finished" in result.reason and result.seconds < 10

@@ -9,6 +9,7 @@ from rich.console import Console
 from anka.cli.ui.approval import ApprovalManager
 from anka.cli.ui.plan import PlanRenderer
 from anka.cli.ui.run import RunGuidanceRenderer
+from anka.cli.ui.style import make_console
 from anka.cli.ui.task_view import TaskView
 from anka.execution.changes import FileChange
 
@@ -103,3 +104,9 @@ async def test_menu_approval_needs_an_explicit_yes(answers, approved):
     patch = FileChange("hello.py", None, b"print(1)\n")
     assert await manager.prompt_approval([patch]) is approved
     assert asked[0] == ["apply", "review", "cancel"]
+
+
+def test_model_names_do_not_turn_into_pictures():
+    out = StringIO()
+    make_console(out).print("[dim]z-ai/glm-5.3:free: busy[/dim]")
+    assert out.getvalue() == "z-ai/glm-5.3:free: busy\n"
