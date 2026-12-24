@@ -226,8 +226,17 @@ code --install-extension anka-code.vsix
 
 `Cmd+Alt+A` or `Ctrl+Alt+A` asks for a change, about the selection if there is one. Anka
 works on a copy, runs the tests, and opens a diff; nothing is written before you choose
-*Apply*. *Go on…* asks for something else about the change you see. The light bulb on an error offers *Fix with Anka*. If VS Code does not find
-`anka`, put its full path into the setting `anka.command`.
+*Apply*. *Go on…* asks for something else about the change you see. The light bulb on an
+error offers *Fix with Anka*. If VS Code does not find `anka`, put its full path into the
+setting `anka.command`.
+
+The Anka panel in the side bar shows the conversation of this session, one for each folder.
+`Enter` sends, `Shift+Enter` starts a new line. *Go on* builds on the last request, *Start
+anew* does not. The open file or the selected code is named above the field; clear the box
+to leave it out. You see each step while Anka works, and can stop it. A change appears as a
+card with its files, what the tests say, and *Show diff*, *Apply*, and *Discard*. It waits
+there until you decide, even if you ask for something else. The conversation ends when the
+window is closed or reloaded, and so do changes that you have not applied.
 
 ## Working without you
 

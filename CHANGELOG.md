@@ -3,6 +3,15 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.19.0 (2026-12-25)
+
+- VS Code has an Anka panel in the side bar: ask, watch the steps, go on or start anew, and
+  apply or discard each change from its card. Requests from the commands and the light bulb
+  appear there too.
+- In VS Code, a new change replaced one that still waited for a decision. Now both wait in
+  the panel.
+- In VS Code, the buttons of an old notification could apply or discard a newer change.
+
 ## 0.18.0 (2026-12-25)
 
 - `anka usage` shows requests, tokens, and cost per day and per model, and the share of the

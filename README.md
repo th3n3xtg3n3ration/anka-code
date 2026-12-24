@@ -82,7 +82,8 @@ anka
   skills and agents that you describe in a text file.
 - **Can be measured.** `anka bench` shows which model is good enough for you, and compares
   Anka with other agents.
-- **Works in VS Code.** [An extension](editors/vscode) shows each tested change as a diff.
+- **Works in VS Code.** [An extension](editors/vscode) has a panel to ask and go on, and
+  shows each tested change as a diff.
 - **Fits into scripts.** `anka run --json` answers with a patch and a test result.
 - **Speaks English and Turkish.** `/language` switches.
 
@@ -112,7 +113,7 @@ The small phoenix in the corner shows what Anka is doing.
 - [Architecture](docs/architecture.md) and [known limits](docs/limits.md)
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-Anka Code is young: version 0.18 is an alpha. Use it in projects under version
+Anka Code is young: version 0.19 is an alpha. Use it in projects under version
 control, and read its changes before you ship them.
 
 ## License

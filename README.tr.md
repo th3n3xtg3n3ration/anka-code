@@ -81,7 +81,8 @@ anka
   ve bir metin dosyasında tarif ettiğin beceriler ile ajanlar.
 - **Ölçülebilir.** `anka bench` hangi modelin sana yettiğini gösterir, Anka'yı başka
   ajanlarla karşılaştırır.
-- **VS Code'da çalışır.** [Eklenti](editors/vscode), test edilen her değişikliği fark olarak gösterir.
+- **VS Code'da çalışır.** [Eklenti](editors/vscode), sorup sürdürmek için bir panel açar ve test
+  edilen her değişikliği fark olarak gösterir.
 - **Betiklere uyar.** `anka run --json` yama ve test sonucuyla yanıt verir.
 - **Türkçe ve İngilizce konuşur.** `/language` ile değiştirirsin.
 
@@ -113,7 +114,7 @@ Ayrıntılı belgeler İngilizcedir.
 - [Mimari](docs/architecture.md) ve [bilinen sınırlar](docs/limits.md)
 - [Güvenlik](SECURITY.md) · [Katkı](CONTRIBUTING.md) · [Değişiklikler](CHANGELOG.md)
 
-Anka Code daha genç: 0.18 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
+Anka Code daha genç: 0.19 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
 değişiklikleri yayına almadan önce oku.
 
 ## Lisans
