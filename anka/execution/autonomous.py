@@ -198,6 +198,7 @@ class AutonomousExecutor:
         self.view.begin()
         try:
             self.gateway.start_task(max_budget_usd)
+            self.gateway.project = str(self.project)
             outcome.usage = self.gateway.usage
             self.earlier = recall(self.root_path) if follow_up else None
             await self._execute(outcome, user_prompt, approval_mode.lower())

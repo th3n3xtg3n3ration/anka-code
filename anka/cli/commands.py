@@ -44,7 +44,12 @@ COMMAND_LIST = (
     Command("/compact", "Summarize the conversation to free up context", "Conversation"),
     Command("/copy", "Copy the last answer to the clipboard", "Conversation", anytime=True),
     Command("/export", "Save the conversation as a Markdown file", "Conversation", "[file]"),
-    Command("/usage", "Tokens, cost, and context of this session", "Conversation", anytime=True),
+    Command(
+        "/usage",
+        "Tokens, cost, and context of this session, and the month so far",
+        "Conversation",
+        anytime=True,
+    ),
     Command("/clear", "Clear the screen", "Conversation", anytime=True),
     Command(
         "/queue", "List tasks for later, or add / cancel one", "Unattended", "[add|every|cancel] …"

@@ -105,18 +105,22 @@ class OpenRouterAdapter(ModelAdapter):
         input_tokens = int(usage.get("prompt_tokens", 0))
         output_tokens = int(usage.get("completion_tokens", 0))
         reported_cost = usage.get("cost")
+        cost_known = True
         if isinstance(reported_cost, (int, float)):
             cost_usd = float(reported_cost)
         elif self.model_name == "openrouter/free":
             cost_usd = 0.0
         else:
+            # A guess, so that the budget still counts; the price depends on the model.
             cost_usd = self.calculate_cost(input_tokens, output_tokens)
+            cost_known = False
         resolved_model = result.get("model")
         return ModelResponse(
             content=choice,
             tokens_input=input_tokens,
             tokens_output=output_tokens,
             cost_usd=cost_usd,
+            cost_known=cost_known,
             model_name=resolved_model if isinstance(resolved_model, str) else self.model_name,
             tool_calls=calls,
             finish_reason=str(choices[0].get("finish_reason") or "stop"),

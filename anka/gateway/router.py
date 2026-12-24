@@ -13,6 +13,7 @@ from typing import Any, Awaitable, Dict, List, Optional, Set
 
 from anka.cli.config.manager import ConfigManager, EndpointConfig
 from anka.cli.credentials import CredentialManager
+from anka.gateway import ledger
 from anka.gateway.base import GatewayRequest, GatewayResponse
 from anka.models.adapters.anthropic import AnthropicAdapter
 from anka.models.adapters.compatible import CompatibleAdapter, is_local, list_endpoint_models
@@ -175,6 +176,8 @@ class AIGateway:
         self.cred_mgr = credential_manager or CredentialManager()
         self.endpoints = load_endpoints()
         self.fallback_models = load_fallbacks()
+        # Whose requests these are, unless a request says so itself.
+        self.project = ""
         self._installed_models: Set[str] = set()
         self._slow_until: Dict[str, float] = {}
 
@@ -269,6 +272,7 @@ class AIGateway:
                         attempt_limit,
                     )
                     response = await self._invoke_model_adapter(model_request, creds)
+                    self._record(request, model, response)
                     return response
                 except asyncio.CancelledError:
                     logger.debug("Gateway execution cancelled for model '%s'", model)
@@ -347,6 +351,21 @@ class AIGateway:
             self._installed_models.update(list_local_models(host))
         return model in self._installed_models
 
+    def _record(self, request: GatewayRequest, model: str, response: GatewayResponse) -> None:
+        """Note what a finished request used; every way to run Anka passes here."""
+        own = self.resolve_provider_for_model(model) in self.endpoints
+        ledger.record(
+            ledger.UsageEntry(
+                time=time.time(),
+                project=request.project or self.project,
+                # Own servers do not say their name; OpenRouter says whom it picked.
+                model=model if own else response.model_name,
+                prompt_tokens=response.prompt_tokens,
+                completion_tokens=response.completion_tokens,
+                cost_usd=max(0.0, response.cost_usd) if response.cost_known else None,
+            )
+        )
+
     @staticmethod
     def _retry_delay(error: Exception, attempt: int, backoff_base_s: float) -> float:
         """Follow the provider's Retry-After, within reason, or back off exponentially."""
@@ -397,12 +416,18 @@ class AIGateway:
         else:
             res = await self._watch(adapter, reply, request)
 
+        cost_known = res.cost_known
+        if cost_known is None:
+            prices = adapter.capabilities()
+            free = not (prices.input_cost_per_1m or prices.output_cost_per_1m)
+            cost_known = free or bool(res.tokens_input or res.tokens_output)
         return GatewayResponse(
             text=res.content,
             model_name=res.model_name,
             prompt_tokens=res.tokens_input,
             completion_tokens=res.tokens_output,
             cost_usd=res.cost_usd,
+            cost_known=cost_known,
             finish_reason=res.finish_reason,
             tool_calls=res.tool_calls,
             native=res.native,

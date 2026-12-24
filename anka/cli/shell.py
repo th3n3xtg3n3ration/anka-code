@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import time
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
@@ -51,6 +51,7 @@ from anka.cli.ui.diff import render_diff_lines
 from anka.cli.ui.palette import LOOK, MASCOTS, PALETTES
 from anka.cli.ui.screen import Screen, ScreenWriter
 from anka.cli.ui.select import Option
+from anka.cli.ui.spending import totals
 from anka.cli.ui.style import apply_look, duration, make_console, printable
 from anka.cli.ui.task_view import SideBySide
 from anka.conversation.export import as_markdown, export_name, write_new
@@ -61,7 +62,7 @@ from anka.execution.isolation import isolation_available
 from anka.execution.lane import Lane
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.execution.worker import TaskWorker
-from anka.gateway import AIGateway, resolve_default_model
+from anka.gateway import AIGateway, ledger, resolve_default_model
 from anka.gateway.router import FREE_MODEL, endpoint_models, save_model
 from anka.github import read_failed_checks
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
@@ -123,6 +124,7 @@ class AnkaInteractiveShell:
         self.cfg = self.config_mgr.load_config()
         self.cred_mgr = CredentialManager()
         self.gateway = AIGateway(credential_manager=self.cred_mgr)
+        self.gateway.project = str(self.root_path)
         self.detector = WorkspaceDetector(self.root_path)
         self.store = TaskStore()
         self.permissions = Permissions(self.root_path)
@@ -807,12 +809,20 @@ class AnkaInteractiveShell:
     async def _command_usage(self, _argument: str) -> None:
         window = self.gateway.context_window(self._model_name())
         used = self.agent.context_tokens
+        today = date.today()
+        # Reading a busy month takes a moment; the box stays alive meanwhile.
+        month = await asyncio.to_thread(ledger.overview, today.day)
         self._facts(
             {
                 "This session": t(
                     "{tokens} tokens, {cost}",
                     tokens=f"{self.state.tokens:,}",
                     cost=f"${self.state.cost_usd:.4f}",
+                ),
+                "All sessions": t(
+                    "today {today}; this month {month}",
+                    today=totals(month.days.get(today, ledger.Spending())),
+                    month=totals(month.total),
                 ),
                 "Context": t(
                     "{used} of about {all} tokens ({share})",

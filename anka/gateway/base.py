@@ -27,6 +27,8 @@ class GatewayRequest:
     timeout_seconds: float = 60.0
     max_attempts: int = 3
     allow_fallbacks: bool = True
+    # The folder the request is counted for; empty means the gateway's own.
+    project: str = ""
     # Receives ("replaced", model) when a substitute is asked, ("start", model) per attempt, then what ``ModelAdapter.on_stream`` does.
     on_stream: Optional[Callable[[str, str], None]] = None
 
@@ -43,3 +45,5 @@ class GatewayResponse:
     finish_reason: str = "stop"
     tool_calls: List[Dict[str, Any]] = field(default_factory=list)
     native: Dict[str, Any] = field(default_factory=dict)
+    # False when ``cost_usd`` is a guess, or 0 only because nobody named a price.
+    cost_known: bool = True

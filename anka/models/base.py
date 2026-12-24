@@ -33,6 +33,8 @@ class ModelResponse:
     raw_response: Dict[str, Any] = field(default_factory=dict)
     # What the provider needs back verbatim: {"provider": ..., "content": ...}.
     native: Dict[str, Any] = field(default_factory=dict)
+    # None: known if the provider counted the tokens, because the price is.
+    cost_known: Optional[bool] = None
 
 
 class ModelAdapter(ABC):

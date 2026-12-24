@@ -40,6 +40,7 @@ from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, Credentia
 from anka.cli.diagnostics import render_checks, run_checks
 from anka.cli.language import t
 from anka.cli.shell import AnkaInteractiveShell
+from anka.cli.ui.spending import render_overview, shares
 from anka.cli.ui.style import make_console
 from anka.cli.ui.task_view import SideBySide
 from anka.execution.autonomous import AutonomousExecutor
@@ -49,7 +50,7 @@ from anka.execution.process import WINDOWS
 from anka.execution.untested import places
 from anka.execution.validation import ValidationStatus
 from anka.execution.worker import TaskWorker
-from anka.gateway import resolve_default_model
+from anka.gateway import ledger, resolve_default_model
 from anka.github import (
     GitHubError,
     comment,
@@ -712,6 +713,38 @@ if HAS_TYPER:
                 "Queue": f"{counts.get(QUEUED, 0)} queued, {counts.get(RUNNING, 0)} running",
             }
         )
+
+    @app.command("usage")
+    def usage_cmd(
+        days: int = typer.Option(
+            30, "--days", "-d", min=1, max=ledger.MAX_DAYS, help="How many days, up to today"
+        ),
+        as_json: bool = typer.Option(False, "--json", help="Print the numbers as JSON"),
+    ) -> None:
+        """Show requests, tokens, and cost per day and per model."""
+        workspace = resolve_workspace(None)
+        seen = ledger.overview(days, workspace)
+        if not as_json:
+            language.load()
+            render_overview(make_console(), seen)
+            return
+        part = shares(seen)
+        document = {
+            "from": seen.first.isoformat(),
+            "to": seen.last.isoformat(),
+            "complete": not seen.incomplete,
+            "total": seen.total.to_dict(),
+            "project": {
+                "path": str(workspace),
+                **seen.project.to_dict(),
+                "share_of_tokens": part.get("tokens"),
+                "share_of_cost": part.get("cost"),
+            },
+            "days": [{"day": day.isoformat(), **s.to_dict()} for day, s in seen.days.items()],
+            "models": [{"model": name, **s.to_dict()} for name, s in seen.models.items()],
+        }
+        # Escaped, because a path may hold bytes that are no text.
+        typer.echo(json.dumps(document, indent=2))
 
     @app.command("doctor")
     def doctor_cmd() -> None:

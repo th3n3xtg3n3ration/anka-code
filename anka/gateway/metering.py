@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Optional
 
 from anka.gateway.base import GatewayRequest, GatewayResponse
@@ -50,6 +50,8 @@ class MeteredGateway:
         self.gateway = gateway
         self.usage = TaskUsage()
         self.max_budget_usd: Optional[float] = None
+        # The project the requests are counted for, not the copy they work on.
+        self.project = ""
 
     def start_task(self, max_budget_usd: Optional[float]) -> None:
         if max_budget_usd is not None and max_budget_usd <= 0:
@@ -61,6 +63,8 @@ class MeteredGateway:
         return int(self.gateway.context_window(model))
 
     async def execute_request(self, request: GatewayRequest) -> GatewayResponse:
+        if self.project:
+            request = replace(request, project=self.project)
         response = await self.gateway.execute_request(request)
         self.usage.record(response)
         if self.max_budget_usd is not None and self.usage.cost_usd > self.max_budget_usd:

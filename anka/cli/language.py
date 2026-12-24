@@ -276,7 +276,9 @@ TURKISH: Dict[str, str] = {
     "Continue an earlier conversation": "Önceki bir konuşmayı sürdür",
     "Summarize the conversation to free up context": "Yer açmak için konuşmayı özetle",
     "Copy the last answer to the clipboard": "Son yanıtı panoya kopyala",
-    "Tokens, cost, and context of this session": "Bu oturumun token, ücret ve bağlam bilgisi",
+    "Tokens, cost, and context of this session, and the month so far": (
+        "Bu oturumun token, ücret ve bağlam bilgisi, bir de bu ayın toplamı"
+    ),
     "Clear the screen": "Ekranı temizle",
     "List tasks for later, or add / cancel one": "Sonraki işleri listele, ekle ya da iptal et",
     "Work through the queue without questions": "Sıradaki işleri soru sormadan yap",
@@ -358,6 +360,28 @@ TURKISH: Dict[str, str] = {
     "Copied": "Kopyalandı",
     "{count} characters": "{count} karakter",
     "This session": "Bu oturum",
+    "All sessions": "Tüm oturumlar",
+    "today {today}; this month {month}": "bugün {today}; bu ay {month}",
+    "Today": "Bugün",
+    "Last {count} days": "Son {count} gün",
+    "Day": "Gün",
+    "Requests": "İstek",
+    "Tokens": "Token",
+    "Cost": "Ücret",
+    "Total": "Toplam",
+    "This project": "Bu proje",
+    "{share} of the cost": "ücretin {share} kadarı",
+    "{share} of the tokens": "tokenlerin {share} kadarı",
+    "No requests were recorded in this time.": "Bu sürede kayıtlı istek yok.",
+    "– or +: the cost of {count} request is not known.": (
+        "– ya da +: {count} isteğin ücreti bilinmiyor."
+    ),
+    "– or +: the cost of {count} requests is not known.": (
+        "– ya da +: {count} isteğin ücreti bilinmiyor."
+    ),
+    "A month had more requests than Anka records; the real numbers are higher.": (
+        "Bir ayda Anka'nın kaydettiğinden çok istek vardı; gerçek sayılar daha yüksek."
+    ),
     "Context": "Bağlam",
     "{tokens} tokens, {cost}": "{tokens} token, {cost}",
     "{used} of about {all} tokens ({share})": "yaklaşık {all} tokenin {used} kadarı ({share})",
