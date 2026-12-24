@@ -144,6 +144,7 @@ TURKISH: Dict[str, str] = {
     "Formatting": "Biçimlendiriyor",
     "Researching": "Araştırıyor",
     "Researched": "Araştırıldı",
+    "Checking the code": "Kod denetleniyor",
     "Reading a skill": "Beceri okunuyor",
     "Read skill": "Beceri okundu",
     "Trying the tests without the change": "Testler değişiklik olmadan deneniyor",

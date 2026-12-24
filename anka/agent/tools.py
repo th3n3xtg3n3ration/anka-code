@@ -8,18 +8,18 @@ import html.parser
 import json
 import os
 import re
-import shlex
 import subprocess
 import tempfile
 import threading
 import urllib.request
 from dataclasses import dataclass, field
-from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
 from anka.agent.events import AgentEvents, Approval, FileChange
+from anka.agent.hooks import Hooks
+from anka.agent.lint import matching, only_new, run_linter, with_files
 from anka.agent.mcp import McpHub
 from anka.agent.permissions import Permissions, command_rule, fetch_rule
 from anka.agent.programs import PROGRAM_SPECS, Program, Programs
@@ -41,6 +41,7 @@ from anka.execution.isolation import (
     run_isolated,
     run_unrestricted,
 )
+from anka.execution.validation import ValidationStatus
 from anka.workspace import resolve_workspace_path
 
 MAX_RESULT_CHARS = 16_000
@@ -55,6 +56,8 @@ MAX_FETCH_BYTES = 2_000_000
 READ_ONLY_MODES = {"plan", "review", "research"}
 # Work on a copy of the project while nobody can be asked.
 UNATTENDED = "unattended"
+# The shell could not start the command, or it took too long.
+NOT_STARTED = re.compile(r"code 12[67]$|exceeded \d+s$")
 ACCESS_LEVELS = ("read", "write", "full")
 
 
@@ -214,6 +217,7 @@ class Toolbox(WorkspaceTools):
         self.research: Optional[Callable[[List[str]], Awaitable[str]]] = None
         self.only: Optional[Sequence[str]] = None
         self.skills: Dict[str, Skill] = {}
+        self.hooks = Hooks()
         self._seen: Dict[str, bytes] = {}
         self._scratch: Optional[tempfile.TemporaryDirectory[str]] = None
         self._tools: Dict[str, Callable[..., Awaitable[ToolOutcome]]] = {
@@ -260,7 +264,11 @@ class Toolbox(WorkspaceTools):
         if missing:
             return ToolOutcome(f"Error: missing argument {', '.join(missing)}", failed=True)
         self.events.tool_started(name, args)
+        refusal = ""
         try:
+            refusal = await self.hooks.before(name, args, self.root_path, turn.mode)
+            if refusal:
+                raise ToolError(f"a hook of the user stopped this: {refusal}")
             tool = self._tools.get(name)
             outcome = await (tool(args, turn) if tool else self._call_mcp(name, args, turn))
         except (ToolError, RuntimeError, OSError) as exc:
@@ -274,6 +282,10 @@ class Toolbox(WorkspaceTools):
                 f"{outcome.content[:head]}\n[... {cut} characters left out ...]\n"
                 f"{outcome.content[-tail:]}"
             )
+        if not outcome.declined and not refusal:
+            remark = await self.hooks.after(name, args, self.root_path, turn.mode, outcome.failed)
+            if remark:
+                outcome.content += f"\n[A hook of the user says: {remark}]"
         self.events.tool_finished(name, args, outcome)
         return outcome
 
@@ -571,22 +583,45 @@ class Toolbox(WorkspaceTools):
             command=result,
         )
 
+    def _changed_files(self, patterns: str, turn: TurnContext) -> List[str]:
+        changed = [path for path in turn.checkpoint.changed if (self.root_path / path).is_file()]
+        return matching(patterns, changed)
+
+    async def lint_files(self, linters: Dict[str, str], turn: TurnContext) -> Tuple[str, str]:
+        """Return the first linter that finds new problems in this turn's work, and those."""
+        before = turn.checkpoint.before
+        for patterns, template in linters.items():
+            files = self._changed_files(patterns, turn)
+            if not files or not isolation_available():
+                continue
+            result = await run_linter(with_files(template, files), self.root_path)
+            if result.status is not ValidationStatus.FAILED:
+                continue
+            if NOT_STARTED.search(result.reason):
+                why = (result.output.splitlines() or [result.reason.rpartition(" ")[2]])[-1]
+                self.events.notice(f"Checking failed: {template}: {why[-200:]}")
+                continue
+            problems = result.output or "(no output)"
+            existed = [path for path in files if before[path] is not None]
+            if existed:
+                old_code = [
+                    FileChange(path, None, before[path]) for path in turn.checkpoint.changed
+                ]
+                command = with_files(template, existed)
+                old = await run_linter(command, self.root_path, old_code)
+                if old.status is ValidationStatus.FAILED:
+                    problems = only_new(result.output, old.output)
+            if problems:
+                return template, problems
+        return "", ""
+
     async def format_files(self, formatters: Dict[str, str], turn: TurnContext) -> None:
         """Run the project's formatters on what this turn changed."""
         for patterns, template in formatters.items():
-            wanted = [pattern.strip() for pattern in patterns.split(",")]
-            files = [
-                path
-                for path in turn.checkpoint.changed
-                if (self.root_path / path).is_file()
-                and any(fnmatch(path, item) or fnmatch(Path(path).name, item) for item in wanted)
-            ]
+            files = self._changed_files(patterns, turn)
             if not files or template in self._unwanted or not isolation_available():
                 continue
-            # "./" keeps a file named like an option from being one.
-            names = " ".join(shlex.quote(f"./{path}") for path in files)
-            has_place = "{files}" in template
-            command = template.replace("{files}", names) if has_place else f"{template} {names}"
+            command = with_files(template, files)
             rule = f"format:{template}"
             if turn.mode == "ask" and not self.permissions.allows(rule):
                 detail = "In the sandbox: may change project files, no network"

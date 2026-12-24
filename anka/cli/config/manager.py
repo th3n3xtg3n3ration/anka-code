@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 
 class ConfigError(RuntimeError):
@@ -72,6 +72,17 @@ class SearchConfig(BaseModel):
     url: str = Field(default="", pattern=r"^(https?://.+)?$")
 
 
+class HooksConfig(BaseModel):
+    """The user's own commands around the work; see ``anka.agent.hooks``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Names of tools, such as "run_command" or "mcp_*", and the command to run.
+    before_tool: Dict[str, str] = Field(default_factory=dict)
+    after_tool: Dict[str, str] = Field(default_factory=dict)
+    done: List[str] = Field(default_factory=list)
+
+
 class AnkaCLIConfig(BaseModel):
     """Root configuration schema for anka.yaml."""
 
@@ -79,14 +90,17 @@ class AnkaCLIConfig(BaseModel):
     validation: ValidationConfig = Field(default_factory=ValidationConfig)
     # File patterns such as "*.py", and the command that formats them.
     format: Dict[str, str] = Field(default_factory=dict)
+    # The same for linters and type checkers.
+    lint: Dict[str, str] = Field(default_factory=dict)
     # Only from the global file; see PERSONAL_SETTINGS.
     endpoints: Dict[str, EndpointConfig] = Field(default_factory=dict)
     mcp_servers: Dict[str, McpServerConfig] = Field(default_factory=dict)
     search: SearchConfig = Field(default_factory=SearchConfig)
+    hooks: HooksConfig = Field(default_factory=HooksConfig)
 
 
 # A repository must not choose where code is sent or which programs start.
-PERSONAL_SETTINGS = ("endpoints", "mcp_servers", "search")
+PERSONAL_SETTINGS = ("endpoints", "mcp_servers", "search", "hooks")
 
 
 class ConfigManager:

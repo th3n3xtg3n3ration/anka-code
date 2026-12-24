@@ -234,6 +234,49 @@ format:
 Formatters run in the sandbox. While Anka asks before edits, it also asks before
 the first use of one.
 
+## Linters and type checkers
+
+`lint` works like `format`, but the commands only look:
+
+```yaml
+lint:
+  "*.py": ruff check {files}
+  "*.ts, *.tsx": npx tsc --noEmit #
+```
+
+They run before the tests, in the sandbox and on a copy. Problems go back to the
+model, but only those that its change brought in. Without `{files}`, the changed
+files are added at the end; the `#` above keeps them away from a tool that checks
+the whole project.
+
+## Hooks
+
+Your own commands around the work, set in `~/.anka/anka.yaml`:
+
+```yaml
+hooks:
+  before_tool:
+    "run_command": ~/.anka/guard.sh
+  after_tool:
+    "edit_file, write_file": ~/.anka/log-change.sh
+  done:
+    - osascript -e 'display notification "Anka is done"'
+```
+
+Each hook reads a JSON object from its standard input. It holds `event`,
+`project`, and for tools `tool`, `arguments`, `mode`, and after them `failed`; for
+`done` it holds `status`, `changed`, and `text`.
+
+- `before_tool`: exit code 0 lets the call happen. Anything else stops it, also when
+  the hook is broken or takes longer than 60 seconds, and the model reads what the hook printed.
+- `after_tool`: with an exit code other than 0, the model reads what the hook printed.
+- `done` runs after each request in the console, and after each task of `anka run`,
+  `anka work`, and the API.
+
+Names of tools can hold `*`, and several are separated by commas. Hooks run
+outside the sandbox with your access, but without your model keys. They apply to
+unattended tasks as well, where `project` is the copy during the work.
+
 ## Models and keys
 
 `anka login` keeps a key in the operating system's keyring, or in
@@ -334,7 +377,7 @@ validation:
   max_repairs: 2
 ```
 
-`endpoints`, `mcp_servers`, and `search` are ignored in a project, so that a repository cannot
+`endpoints`, `mcp_servers`, `search`, and `hooks` are ignored in a project, so that a repository cannot
 choose where your code and searches are sent or which programs start.
 
 Conversations, the queue, restore points, and history are kept in `~/.anka`.

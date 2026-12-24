@@ -214,6 +214,9 @@ class AIGateway:
                 continue
 
             attempted = True
+            if model != request.model_name and request.on_stream is not None:
+                # A local model may take minutes; waiting without a word looks like a hang.
+                request.on_stream("replaced", model)
             for attempt in range(1, attempt_limit + 1):
                 try:
                     logger.info(

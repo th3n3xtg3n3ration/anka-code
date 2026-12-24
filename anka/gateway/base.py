@@ -27,7 +27,7 @@ class GatewayRequest:
     timeout_seconds: float = 60.0
     max_attempts: int = 3
     allow_fallbacks: bool = True
-    # Receives ("start", model) per attempt, then what ``ModelAdapter.on_stream`` does.
+    # Receives ("replaced", model) when a substitute is asked, ("start", model) per attempt, then what ``ModelAdapter.on_stream`` does.
     on_stream: Optional[Callable[[str, str], None]] = None
 
 

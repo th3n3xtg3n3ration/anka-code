@@ -20,6 +20,7 @@ from rich.table import Table
 from rich.text import Text
 
 from anka.agent import Agent, TurnReport
+from anka.agent.hooks import Hooks
 from anka.agent.images import find_images, image_names
 from anka.agent.mcp import McpHub
 from anka.agent.permissions import Permissions
@@ -163,6 +164,8 @@ class AnkaInteractiveShell:
             programs=self.programs,
             formatters=self.cfg.format,
             second_look=validation.second_look,
+            linters=self.cfg.lint,
+            hooks=Hooks(**self.cfg.hooks.model_dump()),
             web=WebSearch(self.cfg.search.engine, self.cfg.search.url, self.cred_mgr.get_key),
         )
         self.handlers: Dict[str, Callable[[str], Awaitable[None]]] = {

@@ -236,10 +236,11 @@ def run_unrestricted(
     timeout_seconds: float,
     cancelled: Optional[threading.Event] = None,
     on_output: Optional[Callable[[str], None]] = None,
+    data: bytes = b"",
 ) -> CommandResult:
     """Run a command the user approved with their own access, minus provider keys."""
     argv = ["/bin/sh", "-c", command]
-    return _run(argv, cwd, user_environment(), timeout_seconds, cancelled, on_output, None)
+    return _run(argv, cwd, user_environment(), timeout_seconds, cancelled, on_output, None, data)
 
 
 def _run(
@@ -250,17 +251,20 @@ def _run(
     cancelled: Optional[threading.Event],
     on_output: Optional[Callable[[str], None]],
     home: Optional[Path],
+    data: bytes = b"",
 ) -> CommandResult:
     started = time.monotonic()
     timed_out = False
     forwarded = 0
     # A file rather than a pipe: a detached grandchild cannot keep us waiting.
-    with tempfile.TemporaryFile() as output:
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as given:
+        given.write(data)
+        given.seek(0)
         process = subprocess.Popen(
             list(argv),
             cwd=str(cwd),
             env=env,
-            stdin=subprocess.DEVNULL,
+            stdin=given if data else subprocess.DEVNULL,
             stdout=output,
             stderr=subprocess.STDOUT,
             start_new_session=True,

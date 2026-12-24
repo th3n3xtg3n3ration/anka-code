@@ -20,7 +20,9 @@ from anka.agent.checks import (
     tests_need_the_change,
 )
 from anka.agent.events import AgentEvents
+from anka.agent.hooks import Hooks
 from anka.agent.images import find_images, image_names
+from anka.agent.lint import lint_request
 from anka.agent.mcp import McpHub
 from anka.agent.permissions import Permissions
 from anka.agent.programs import Programs
@@ -32,7 +34,7 @@ from anka.agent.research import (
     HelperEvents,
 )
 from anka.agent.skills import find_skills
-from anka.agent.tools import READ_ONLY_MODES, Toolbox, TurnContext
+from anka.agent.tools import READ_ONLY_MODES, UNATTENDED, Toolbox, TurnContext
 from anka.agent.websearch import WebSearch
 from anka.conversation.session import ConversationTurn, SessionManager
 from anka.execution.changes import FileChange, decides_tests
@@ -49,7 +51,8 @@ COMPACT_AT = 0.7
 REPEAT_WARNING = 3
 REPEAT_LIMIT = 5
 RECENT_STEPS = 10
-LEAVE_OUT_CHARS = 40_000
+# Measured: with half of this, short conversations cost more where a cache is cheap.
+LEAVE_OUT_CHARS = 80_000
 KEPT_RESULT_CHARS = 600
 THINKING = re.compile(r"\A\s*<think>.*?</think>\s*", re.DOTALL)
 TEXT_CALL = re.compile(r"^\s*(?:```\w*\s*)?TOOL\s*:?\s*(?=\{)|<tool_call>\s*(?=\{)", re.MULTILINE)
@@ -115,6 +118,8 @@ class Agent:
         programs: Optional[Programs] = None,
         formatters: Optional[Dict[str, str]] = None,
         second_look: bool = False,
+        linters: Optional[Dict[str, str]] = None,
+        hooks: Optional[Hooks] = None,
     ) -> None:
         self.gateway = gateway
         self.root_path = root_path.resolve()
@@ -126,6 +131,8 @@ class Agent:
         self.toolbox = Toolbox(self.root_path, self.events, permissions, mcp, web, programs)
         self.formatters = formatters or {}
         self.second_look = second_look
+        self.linters = linters or {}
+        self.toolbox.hooks = hooks or Hooks()
         self.checkpoints = checkpoints or CheckpointStore(self.root_path)
         self.messages: List[AnkaMessage] = []
         self.system_prompt = ""
@@ -138,6 +145,8 @@ class Agent:
         self._left_out_before = 0
         self.points: List[RewindPoint] = []
         self.max_steps = MAX_STEPS
+        # The model that last stood in for the chosen one.
+        self._replacement = ""
 
     # Conversation -------------------------------------------------------
 
@@ -234,7 +243,14 @@ class Agent:
             report.changed = point.changed = checkpoint.changed
             report.seconds = time.monotonic() - started
             self._save(request, model, report)
+        if mode not in {UNATTENDED, "research"}:  # Whoever started those tells about the end.
+            await self.tell_hooks(report.status, report.changed, report.text)
         return report
+
+    async def tell_hooks(self, status: str, changed: List[str], text: str) -> None:
+        problems = await self.toolbox.hooks.finished(self.root_path, status, changed, text)
+        for problem in problems:
+            self.events.notice(f"A hook failed: {problem}")
 
     async def _research(self, questions: List[str], model: str, report: TurnReport) -> str:
         """Let one helper per question work at the same time."""
@@ -254,6 +270,7 @@ class Agent:
                         session_manager=SessionManager(Path(folder) / "sessions"),
                         checkpoints=CheckpointStore(self.root_path, Path(folder) / "checkpoints"),
                         max_budget_usd=left,
+                        hooks=self.toolbox.hooks,
                     )
                     helper.toolbox.only = HELPER_TOOLS
                     helper.max_steps = MAX_HELPER_STEPS
@@ -297,6 +314,7 @@ class Agent:
         repairs = 0
         nudged = False
         checked = False
+        lints, linted_revision = 0, -1
         for _step in range(self.max_steps):
             self._take_messages()
             await self._compact_if_needed(model, request, report)
@@ -344,6 +362,14 @@ class Agent:
                 nudged = True
                 self._add(MessageRole.USER, "[Note: your reply was empty. Continue.]")
                 continue
+            await self._format(turn)
+            if self._has_work_to_check(turn) and turn.revision != linted_revision:
+                linted_revision = turn.revision
+                problems = await self._lint(turn, last=lints >= self.max_repairs)
+                if problems:
+                    lints += 1
+                    self._add(MessageRole.USER, problems)
+                    continue
             failure = await self._verify(turn, report, repairs)
             if failure is None:
                 note = None if checked else await self._check_further(request, model, turn, report)
@@ -430,13 +456,34 @@ class Agent:
             self.events.proof(True)
         return proven is False
 
+    @staticmethod
+    def _has_work_to_check(turn: TurnContext) -> bool:
+        return bool(turn.checkpoint.changed) and turn.mode not in READ_ONLY_MODES
+
+    async def _format(self, turn: TurnContext) -> None:
+        if self.formatters and self._has_work_to_check(turn):
+            self.events.working("Formatting")
+            await self.toolbox.format_files(self.formatters, turn)
+
+    async def _lint(self, turn: TurnContext, last: bool) -> str:
+        """Let the linters look at the change; return what to tell the model."""
+        if not self.linters:
+            return ""
+        self.events.working("Checking the code")
+        template, problems = await self.toolbox.lint_files(self.linters, turn)
+        if not problems:
+            return ""
+        template = " ".join(template.replace("{files}", "").split())
+        if last:
+            self.events.notice(f"{template} still reports problems:\n{problems[-1_000:]}")
+            return ""
+        self.events.notice(f"{template} found problems; Anka looks at them")
+        return lint_request(template, problems)
+
     async def _verify(self, turn: TurnContext, report: TurnReport, repairs: int) -> Optional[str]:
         """Test the change; return the failure when the model should fix it."""
         checkpoint = turn.checkpoint
-        if self.formatters and checkpoint.changed and turn.mode not in READ_ONLY_MODES:
-            self.events.working("Formatting")
-            await self.toolbox.format_files(self.formatters, turn)
-        if self.validator is None or not checkpoint.changed or turn.mode in READ_ONLY_MODES:
+        if self.validator is None or not self._has_work_to_check(turn):
             return None
         if turn.tested_revision == turn.revision:
             return None  # The model has just run them itself.
@@ -462,6 +509,13 @@ class Agent:
         return None
 
     # The model ----------------------------------------------------------
+
+    def _stream(self, kind: str, fragment: str) -> None:
+        if kind != "replaced":
+            self.events.stream(kind, fragment)
+        elif fragment != self._replacement:
+            self._replacement = fragment
+            self.events.notice(f"The chosen model is not available; {fragment} answers instead")
 
     async def _request(self, model: str, report: TurnReport) -> GatewayResponse:
         if self.max_budget_usd is not None and report.usage.cost_usd >= self.max_budget_usd:
@@ -490,7 +544,7 @@ class Agent:
                         max_attempts=2,
                         # The gateway replaces a free model only with a local one.
                         allow_fallbacks=model == FREE_MODEL,
-                        on_stream=self.events.stream,
+                        on_stream=self._stream,
                     )
                 )
             except RuntimeError as exc:

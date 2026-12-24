@@ -375,3 +375,18 @@ async def test_half_a_call_in_markup_changes_nothing(project):
     )
     await agent.run("fix", model=MODEL)
     assert "cut off" in gateway.results()[-1] and not events.asked
+
+
+async def test_a_replaced_model_is_named_once(project):
+    def busy(request):
+        request.on_stream("replaced", "llama3:8b")
+        return call("read_file", path="cart.py")
+
+    def busy_again(request):
+        request.on_stream("replaced", "llama3:8b")
+        return "Done."
+
+    agent, _gateway, events = make(project, busy, busy_again)
+    await agent.run("look", model=MODEL)
+    assert [note for note in events.notes if "llama3:8b answers instead" in note] == events.notes
+    assert len(events.notes) == 1

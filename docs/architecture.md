@@ -32,10 +32,12 @@ call reaches does not belong in the repository.
 2. `Toolbox` runs the calls. Edits replace exact text; whole files can only be
    overwritten after reading them. Problems are returned as text, so the model
    can correct itself.
+   `hooks.py` asks the user's own commands before and after each call.
 3. `run_command` has three access levels. `read` and `write` run in the sandbox;
    `full` runs outside it and always needs an approval or a rule in
    `Permissions`. Files changed by commands are recorded like edits.
-4. When the model is done and files changed, `WorkspaceValidator` tests a copy.
+4. When the model is done and files changed, formatters run, then linters
+   (`lint.py`), whose old findings are left out. After that, `WorkspaceValidator` tests a copy.
    Failures go back to the model at most `max_repairs` times, unless the tests
    already failed with the original files.
 5. `checks.py` looks for what passing tests do not show: changed tests also run on

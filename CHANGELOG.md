@@ -3,6 +3,17 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.8.0 (2026-12-24)
+
+- Hooks: your own commands before and after each tool, and when a request is done.
+  They can stop a call, comment on it for the model, or notify you.
+- Linters and type checkers: name them under `lint`, and the model fixes the
+  problems that its change brought in. Older ones are left alone.
+- Anka says so when a local model answers because the chosen one is not available.
+- Old tool results are left out later than in 0.7. Measured on simulated
+  conversations, 0.7 could make short ones more expensive for models with a
+  prompt cache.
+
 ## 0.7.0 (2026-12-24)
 
 - Tests that Anka writes are also run on the old code. If they pass there, they

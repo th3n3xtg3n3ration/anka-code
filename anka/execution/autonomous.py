@@ -15,6 +15,7 @@ from rich.text import Text
 from anka.agent import Agent
 from anka.agent.checks import LAX_TESTS, tests_and_code, tests_need_the_change
 from anka.agent.engine import repair_request
+from anka.agent.hooks import Hooks
 from anka.agent.permissions import Permissions
 from anka.agent.tools import UNATTENDED
 from anka.cli.config import ConfigManager
@@ -127,6 +128,8 @@ class AutonomousExecutor:
         settings = config.validation
         self.formatters = config.format
         self.second_look = settings.second_look
+        self.linters = config.lint
+        self.hooks = Hooks(**config.hooks.model_dump())
         self.max_repairs = settings.max_repairs
         self.validator = validator or WorkspaceValidator(
             self.root_path, settings.commands, settings.timeout_seconds
@@ -160,6 +163,11 @@ class AutonomousExecutor:
             self.view.end()
         if outcome.status == "failed":
             self.view.failed(outcome.error or "Unknown error")
+        said = outcome.error or outcome.text
+        for problem in await self.hooks.finished(
+            self.root_path, outcome.status, outcome.files, said
+        ):
+            self.view.notice(f"A hook failed: {problem}")
         return outcome.succeeded
 
     async def _execute(self, outcome: TaskOutcome, user_prompt: str, approval_mode: str) -> None:
@@ -234,6 +242,8 @@ class AutonomousExecutor:
                 checkpoints=CheckpointStore(copy.root, scratch / "checkpoints"),
                 formatters=self.formatters,
                 second_look=self.second_look,
+                linters=self.linters,
+                hooks=self.hooks,
             )
             try:
                 return await self._work_and_test(
