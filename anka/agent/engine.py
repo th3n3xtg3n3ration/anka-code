@@ -12,6 +12,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
+from anka.agent.checks import (
+    LAX_TESTS,
+    revise_request,
+    second_look,
+    tests_and_code,
+    tests_need_the_change,
+)
 from anka.agent.events import AgentEvents
 from anka.agent.images import find_images, image_names
 from anka.agent.mcp import McpHub
@@ -24,10 +31,11 @@ from anka.agent.research import (
     MAX_QUESTIONS,
     HelperEvents,
 )
+from anka.agent.skills import find_skills
 from anka.agent.tools import READ_ONLY_MODES, Toolbox, TurnContext
 from anka.agent.websearch import WebSearch
 from anka.conversation.session import ConversationTurn, SessionManager
-from anka.execution.changes import FileChange
+from anka.execution.changes import FileChange, decides_tests
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
 from anka.gateway import BudgetExceededError, GatewayRequest, GatewayResponse, TaskUsage
@@ -40,6 +48,9 @@ MAX_OUTPUT_TOKENS = 8_192
 COMPACT_AT = 0.7
 REPEAT_WARNING = 3
 REPEAT_LIMIT = 5
+RECENT_STEPS = 10
+LEAVE_OUT_CHARS = 40_000
+KEPT_RESULT_CHARS = 600
 THINKING = re.compile(r"\A\s*<think>.*?</think>\s*", re.DOTALL)
 TEXT_CALL = re.compile(r"^\s*(?:```\w*\s*)?TOOL\s*:?\s*(?=\{)|<tool_call>\s*(?=\{)", re.MULTILINE)
 # The markup some models use inside; it reaches the text when a provider misses it.
@@ -103,6 +114,7 @@ class Agent:
         web: Optional[WebSearch] = None,
         programs: Optional[Programs] = None,
         formatters: Optional[Dict[str, str]] = None,
+        second_look: bool = False,
     ) -> None:
         self.gateway = gateway
         self.root_path = root_path.resolve()
@@ -113,6 +125,7 @@ class Agent:
         self.max_budget_usd = max_budget_usd
         self.toolbox = Toolbox(self.root_path, self.events, permissions, mcp, web, programs)
         self.formatters = formatters or {}
+        self.second_look = second_look
         self.checkpoints = checkpoints or CheckpointStore(self.root_path)
         self.messages: List[AnkaMessage] = []
         self.system_prompt = ""
@@ -121,6 +134,8 @@ class Agent:
         self.turn: Optional[TurnContext] = None
         # Models that turned out to lack native tool calling.
         self._text_models: set[str] = set()
+        # Tool results before this message are sent without their content.
+        self._left_out_before = 0
         self.points: List[RewindPoint] = []
         self.max_steps = MAX_STEPS
 
@@ -134,6 +149,7 @@ class Agent:
     def _reset(self) -> None:
         self.messages, self.system_prompt, self.context_tokens = [], "", 0
         self.points = []
+        self._left_out_before = 0
         self.toolbox.forget()
 
     def rewind(self, index: int, *, files: bool) -> RewindPoint:
@@ -142,6 +158,7 @@ class Agent:
         if files:
             self.checkpoints.undo_all([item.checkpoint_id for item in self.points[index:]])
         del self.messages[point.messages :]
+        self._left_out_before = min(self._left_out_before, len(self.messages))
         del self.points[index:]
         session = self.sessions.get_or_create_session()
         del session.turns[point.turns :]
@@ -192,7 +209,7 @@ class Agent:
         checkpoint = self.checkpoints.begin(" ".join(request.split())[:200])
         turn = self.turn = TurnContext(mode=mode, checkpoint=checkpoint)
         if not self.system_prompt:
-            self.system_prompt = build_system_prompt(self.root_path, self.toolbox._files())
+            self._write_system_prompt()
         point = RewindPoint(
             request,
             len(self.messages),
@@ -279,6 +296,7 @@ class Agent:
         repeats: Dict[str, int] = {}
         repairs = 0
         nudged = False
+        checked = False
         for _step in range(self.max_steps):
             self._take_messages()
             await self._compact_if_needed(model, request, report)
@@ -328,7 +346,12 @@ class Agent:
                 continue
             failure = await self._verify(turn, report, repairs)
             if failure is None:
-                return
+                note = None if checked else await self._check_further(request, model, turn, report)
+                checked = True
+                if note is None:
+                    return
+                self._add(MessageRole.USER, note)
+                continue
             repairs += 1
             self._add(
                 MessageRole.USER,
@@ -336,6 +359,76 @@ class Agent:
             )
         report.status = "stopped"
         self.events.notice("Paused: this took very many steps. Say continue to go on")
+
+    async def _check_further(
+        self, request: str, model: str, turn: TurnContext, report: TurnReport
+    ) -> Optional[str]:
+        """Look for what passing tests do not show; return what to tell the model."""
+        checkpoint = turn.checkpoint
+        if not checkpoint.changed or turn.mode in READ_ONLY_MODES:
+            return None
+        if report.validation is not None and report.validation.status is ValidationStatus.FAILED:
+            return None
+        if self.second_look:
+            self.events.working("Comparing the change with the request")
+            changes = [
+                FileChange(path, checkpoint.before[path], checkpoint.after[path])
+                for path in checkpoint.changed
+            ]
+
+            async def ask(system: str, text: str) -> str:
+                return await self._ask_once(system, text, model, report.usage)
+
+            try:
+                problem = await second_look(request, changes, ask)
+            except BudgetExceededError:
+                raise
+            except RuntimeError as exc:
+                self.events.notice(f"The second look did not work: {exc}")
+                problem = ""
+            if problem:
+                self.events.notice(f"Second look: {problem}")
+                return revise_request(problem)
+        if await self._tests_are_lax(turn, report):
+            return LAX_TESTS
+        return None
+
+    async def _ask_once(self, system: str, text: str, model: str, usage: TaskUsage) -> str:
+        """One question outside the conversation."""
+        response = await self.gateway.execute_request(
+            GatewayRequest(
+                prompt=text,
+                system_prompt=system,
+                model_name=model,
+                max_tokens=4_096,
+                timeout_seconds=300.0 if _is_local(model) else 120.0,
+                allow_fallbacks=model == FREE_MODEL,
+                on_stream=lambda _kind, _fragment: None,
+            )
+        )
+        usage.record(response)
+        return THINKING.sub("", response.text).strip()
+
+    async def _tests_are_lax(self, turn: TurnContext, report: TurnReport) -> bool:
+        """Run changed tests on the old code, where they should fail."""
+        checkpoint = turn.checkpoint
+        changes = [
+            FileChange(path, checkpoint.before[path], checkpoint.after[path])
+            for path in checkpoint.changed
+        ]
+        passed = report.validation is None or report.validation.status is ValidationStatus.PASSED
+        if self.validator is None or not passed or not tests_and_code(changes):
+            return False
+        self.events.working("Trying the tests without the change")
+        old_code = [
+            FileChange(item.path, item.after, item.before)
+            for item in changes
+            if not decides_tests(item.path)
+        ]
+        proven = await tests_need_the_change(self.validator, old_code)
+        if proven and report.validation is not None:
+            self.events.proof(True)
+        return proven is False
 
     async def _verify(self, turn: TurnContext, report: TurnReport, repairs: int) -> Optional[str]:
         """Test the change; return the failure when the model should fix it."""
@@ -377,6 +470,7 @@ class Agent:
                 "(budget.max_usd_per_task in the configuration)"
             )
         is_local = _is_local(model)
+        messages = self._to_send()
         for _attempt in range(3):
             as_text = model in self._text_models
             tools = self.toolbox.specs
@@ -386,7 +480,7 @@ class Agent:
             try:
                 response = await self.gateway.execute_request(
                     GatewayRequest(
-                        messages=_plain(self.messages) if as_text else list(self.messages),
+                        messages=_plain(messages) if as_text else messages,
                         system_prompt=system,
                         model_name=model,
                         max_tokens=4_096 if is_local else MAX_OUTPUT_TOKENS,
@@ -425,7 +519,7 @@ class Agent:
 
     async def _compact_if_needed(self, model: str, request: str, report: TurnReport) -> None:
         window = self.gateway.context_window(model)
-        size = max(self.context_tokens, _estimate(self.messages))
+        size = max(self.context_tokens, _estimate(self._to_send()))
         if size > window * COMPACT_AT and len(self.messages) > 2:
             self.events.working("Summarizing the conversation to make room")
             await self.compact(model, report.usage, current_request=request)
@@ -468,8 +562,51 @@ class Agent:
             metadata = {"images": with_images[-1].metadata["images"]} if with_images else {}
         self.messages = [AnkaMessage(MessageRole.USER, text, metadata)]
         self.points = []  # What came before them no longer exists.
-        self.system_prompt = build_system_prompt(self.root_path, self.toolbox._files())
+        self._left_out_before = 0
+        self._write_system_prompt()
         self.context_tokens = _estimate(self.messages)
+
+    def _write_system_prompt(self) -> None:
+        if self.toolbox.only is None:
+            self.toolbox.skills = find_skills(self.root_path)
+        self.system_prompt = build_system_prompt(
+            self.root_path, self.toolbox._files(), self.toolbox.skills
+        )
+
+    def _to_send(self) -> List[AnkaMessage]:
+        """Leave out what older tool calls returned; the model can call again.
+
+        Tool output is most of a conversation, and dropping the old part costs no
+        quality (arXiv:2508.21433). It happens in larger portions, because every
+        change makes the provider's cache useless. Signed reasoning is only valid
+        after exactly what it was written for, so from then on nothing more is left out.
+        """
+        steps = [
+            index
+            for index, message in enumerate(self.messages)
+            if message.role is MessageRole.ASSISTANT
+        ]
+        signed = any(message.metadata.get("native") for message in self.messages)
+        if len(steps) > RECENT_STEPS and not signed:
+            end = steps[-RECENT_STEPS]
+            waiting = sum(
+                len(message.content)
+                for message in self.messages[self._left_out_before : end]
+                if _can_be_left_out(message)
+            )
+            if waiting >= LEAVE_OUT_CHARS:
+                self._left_out_before = end
+        return [
+            AnkaMessage(
+                message.role,
+                f"[{len(message.content)} characters left out here to save room. "
+                "Call the tool again if you need them.]",
+                message.metadata,
+            )
+            if index < self._left_out_before and _can_be_left_out(message)
+            else message
+            for index, message in enumerate(self.messages)
+        ]
 
     # Bookkeeping --------------------------------------------------------
 
@@ -533,6 +670,15 @@ def repair_request(failure: str) -> str:
     return (
         "[Automatic check: the project's tests fail after your change. Fix the cause in "
         f"the code, do not weaken the tests.]\n{failure}"
+    )
+
+
+def _can_be_left_out(message: AnkaMessage) -> bool:
+    # What the user said, and the plan, stay. Short results are not worth it.
+    return (
+        message.role is MessageRole.TOOL
+        and len(message.content) > KEPT_RESULT_CHARS
+        and message.metadata.get("name") not in {"ask_user", "use_skill", "research"}
     )
 
 

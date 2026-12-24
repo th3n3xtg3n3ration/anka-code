@@ -41,7 +41,7 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | Command | Purpose |
 | --- | --- |
 | `/plan [request]` | Think a change through first, without touching files |
-| `/review [focus]` | Look for bugs in the uncommitted changes |
+| `/review [branch] [focus]` | Look for bugs in the uncommitted changes, or in all since a branch |
 | `/commit [hint]` | Commit the current changes with a fitting message |
 | `/pr [hint]` | Open a pull request for the work on this branch |
 | `/init` | Write AGENTS.md: what Anka should know about this project |
@@ -115,6 +115,26 @@ creates something before it runs, unless you allowed exactly that one for good.
 A Markdown file in `.anka/commands/` or `~/.anka/commands/` becomes a command:
 `explain.md` is `/explain`, and `$ARGUMENTS` stands for what you type after it.
 
+## Skills
+
+A skill is a folder with instructions for one kind of task, in the open
+[Agent Skills](https://agentskills.io) format. Anka knows only the name and the
+description until a task fits; then it reads the rest.
+
+```markdown
+---
+name: release
+description: Publish a new version. Use when asked to release or tag.
+---
+1. Update CHANGELOG.md ...
+```
+
+Save this as `.anka/skills/release/SKILL.md` in a project, or in
+`~/.anka/skills/release/` for all projects. Folders in `.agents/skills` and
+`.claude/skills` work too. `/skills` lists them, and `/release` uses one directly.
+Skills come with a repository, so read those of projects you do not trust; what
+they ask for needs the same approvals as anything else.
+
 ## One task from the command line
 
 ```bash
@@ -182,6 +202,23 @@ validation:
 ```
 
 Tests that need the network fail in the sandbox.
+
+If Anka wrote or changed tests along with the code, it also runs them on the old
+code. Tests that pass there too do not show that the change works, so the model
+is asked once to improve them. `anka run --json` reports the result as
+`tests_prove_change`.
+
+For an additional check of the change itself, turn on the second look, or use
+`anka run --second-look` for one task:
+
+```yaml
+validation:
+  second_look: true
+```
+
+The model then describes the patch without knowing your request, compares that
+description with the request, and revises the change if something is missing. This
+takes at least two more requests per change.
 
 ## Formatters
 

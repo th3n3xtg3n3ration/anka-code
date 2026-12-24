@@ -38,12 +38,17 @@ call reaches does not belong in the repository.
 4. When the model is done and files changed, `WorkspaceValidator` tests a copy.
    Failures go back to the model at most `max_repairs` times, unless the tests
    already failed with the original files.
-5. `RollingCheckpoint` collects everything the turn changed, so `/undo` reverts
+5. `checks.py` looks for what passing tests do not show: changed tests also run on
+   the old code, where they should fail, and the optional second look compares the
+   patch with the request. Each finding goes to the model once.
+6. `RollingCheckpoint` collects everything the turn changed, so `/undo` reverts
    it as a whole, also after an interruption.
 
 The conversation only grows at its end: some providers sign reasoning together
 with everything before it and reject edited histories. Changes of mode or
-undone work are therefore told in new messages. When the context is 70% full,
+undone work are therefore told in new messages. For all other models,
+`Agent._to_send` leaves out the content of long tool results older than ten steps,
+in portions, so that the provider's cache keeps working. When the context is 70% full,
 `Agent.compact` replaces the whole conversation by a summary.
 
 `Screen` keeps one prompt_toolkit application open for the whole session and
@@ -65,7 +70,7 @@ while they work. `AutonomousExecutor` therefore gives the agent a copy:
    rely on what the agent reports.
 4. `WorkspaceValidator` tests the change against the real project. Failures go
    back to the same conversation at most `max_repairs` times.
-5. If tests or their settings changed, the original ones have to pass as well.
+5. Changed tests are tried on the old code. If tests or their settings changed, the original ones have to pass as well.
 6. Safe mode asks. Unattended runs stop here unless the tests passed.
 7. Files changed in the meantime are rejected. The rest is written through a
    `RollingCheckpoint`, and all of it is rolled back if one file fails.

@@ -24,7 +24,9 @@ class Command:
 
 COMMAND_LIST = (
     Command("/plan", "Think a change through first, without touching files", "Work", "[request]"),
-    Command("/review", "Look for bugs in the uncommitted changes", "Work", "[focus]"),
+    Command(
+        "/review", "Look for bugs in your changes, or since a branch", "Work", "[branch] [focus]"
+    ),
     Command("/commit", "Commit the current changes with a fitting message", "Work", "[hint]"),
     Command("/pr", "Open a pull request for the work on this branch", "Work", "[hint]"),
     Command("/init", "Write AGENTS.md: what Anka should know about this project", "Work"),
@@ -51,6 +53,9 @@ COMMAND_LIST = (
     Command("/language", "Language of the console", "Settings", "[en|tr]", anytime=True),
     Command("/login", "Save a provider API key", "Settings", "[provider]"),
     Command("/mcp", "Tools from MCP servers, and starting them again", "Settings", "[restart]"),
+    Command(
+        "/skills", "Instructions for certain tasks that Anka can use", "Settings", anytime=True
+    ),
     Command("/permissions", "What you allowed for good, and taking it back", "Settings"),
     Command("/config", "Configuration files and limits", "Settings", anytime=True),
     Command("/doctor", "Diagnose the installation", "Settings"),

@@ -190,6 +190,9 @@ if HAS_TYPER:
             False, "--stdin", help="Add what is piped in, such as a log or a diff"
         ),
         image: List[Path] = typer.Option([], "--image", "-i", help="A picture to look at"),
+        second_look: bool = typer.Option(
+            False, "--second-look", help="Let the model compare its change with the task once more"
+        ),
         as_json: bool = typer.Option(
             False, "--json", help="Print the result as JSON; the steps go to stderr"
         ),
@@ -223,6 +226,7 @@ if HAS_TYPER:
             # Standard input or output has another purpose then.
             input_reader=_ask_terminal if stdin or as_json else None,
         )
+        executor.second_look = executor.second_look or second_look
         succeeded = asyncio.run(
             executor.execute_autonomous_task(
                 f"{task}{_piped_input()}" if stdin else task,

@@ -28,6 +28,8 @@ class ValidationConfig(BaseModel):
     commands: List[str] = Field(default_factory=list)
     timeout_seconds: float = Field(default=300.0, gt=0)
     max_repairs: int = Field(default=2, ge=0, le=10)
+    # Let the model compare each finished change with the request once more.
+    second_look: bool = False
 
 
 class EndpointConfig(BaseModel):

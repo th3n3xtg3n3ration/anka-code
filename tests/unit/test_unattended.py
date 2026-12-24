@@ -256,12 +256,18 @@ async def test_weaker_tests_are_not_accepted(project, cheat):
     assert content(project) == {"calc.py": OLD.encode(), "test_calc.py": TEST.encode()}
 
 
-async def test_additional_tests_need_no_second_run(project):
+async def test_additional_tests_are_tried_on_the_old_code_only(project):
     executor, _gateway = make(
-        project, [*FIX, write("test_more.py", "def test_x():\n    pass\n")], "Ok", statuses=[PASSED]
+        project,
+        [*FIX, write("test_more.py", "def test_x():\n    pass\n")],
+        "Ok",
+        statuses=[PASSED, FAILED],
     )
     assert await executor.execute_autonomous_task("Implement add", "Autonomous")
     assert executor.last_outcome.files == ["calc.py", "test_more.py"]
+    # The original tests were not run once more: new ones cannot weaken them.
+    assert executor.validator.tested[1:] == [["test_more.py"]]
+    assert executor.last_outcome.tests_prove_change is True
 
 
 async def test_unrelated_failure_is_not_blamed_on_a_new_file(project):

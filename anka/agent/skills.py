@@ -1,0 +1,96 @@
+"""Skills: folders with instructions for one kind of task, read only when needed.
+
+The format is the open one of agentskills.io, so skills made for other agents work.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import yaml
+
+from anka.workspace import config_root
+
+FOLDERS = (".anka/skills", ".agents/skills", ".claude/skills")
+MAX_SKILLS = 60
+MAX_LISTED_FILES = 50
+MAX_FILE_BYTES = 200_000
+
+
+@dataclass(frozen=True)
+class Skill:
+    name: str
+    description: str
+    folder: Path
+
+    def read(self, relative: str = "") -> str:
+        """Return the instructions, or another text file of the skill."""
+        root = self.folder.resolve()
+        path = (root / (relative or "SKILL.md")).resolve()
+        if root != path and root not in path.parents:
+            raise RuntimeError(f"{relative} is outside the skill")
+        if not path.is_file():
+            raise RuntimeError(f"the skill {self.name} has no file {relative}")
+        data = path.read_bytes()
+        if len(data) > MAX_FILE_BYTES or b"\0" in data:
+            raise RuntimeError(f"{relative} is too large or not text")
+        text = data.decode("utf-8", errors="replace")
+        if relative:
+            return text
+        _head, body = _split(text)
+        others = sorted(
+            item.relative_to(root).as_posix()
+            for item in root.rglob("*")
+            if item.is_file() and item != path and not item.name.startswith(".")
+        )[:MAX_LISTED_FILES]
+        listing = f"\n\nFiles of this skill, in {root}:\n" + "\n".join(others) if others else ""
+        return f"{body.strip()}{listing}"
+
+
+def find_skills(root_path: Path) -> Dict[str, Skill]:
+    """Return all skills by name; the project's own come first."""
+    places = [root_path / name for name in FOLDERS]
+    places += [config_root() / "skills", Path.home() / FOLDERS[1], Path.home() / FOLDERS[2]]
+    found: Dict[str, Skill] = {}
+    for place in places:
+        for folder in sorted(place.iterdir()) if place.is_dir() else []:
+            skill = _load(folder)
+            if skill is not None and len(found) < MAX_SKILLS:
+                found.setdefault(skill.name, skill)
+    return found
+
+
+def _load(folder: Path) -> Optional[Skill]:
+    try:
+        head, _body = _split((folder / "SKILL.md").read_text(encoding="utf-8"))
+        fields: Any = yaml.safe_load(head)
+        description = " ".join(str(fields["description"]).split())[:1024]
+        name = str(fields.get("name") or folder.name).strip()
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError, AttributeError):
+        return None
+    if not description or not name.replace("-", "").isalnum() or len(name) > 64:
+        return None
+    return Skill(name.lower(), description, folder)
+
+
+def _split(text: str) -> List[str]:
+    """Separate the YAML at the top from the instructions."""
+    parts = text.lstrip("\ufeff").split("---", 2)
+    return [parts[1], parts[2]] if len(parts) == 3 and not parts[0].strip() else ["", text]
+
+
+SKILL_SPEC: Dict[str, Any] = {
+    "name": "use_skill",
+    "description": "Read the instructions of a skill listed in the system prompt, before you do "
+    "the kind of task it describes. With file, read another file that the skill mentions.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "The skill's name"},
+            "file": {"type": "string", "description": "Path of another file in the skill"},
+        },
+        "required": ["name"],
+    },
+}

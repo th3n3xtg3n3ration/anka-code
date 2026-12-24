@@ -3,6 +3,21 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.7.0 (2026-12-24)
+
+- Tests that Anka writes are also run on the old code. If they pass there, they
+  prove nothing, and the model is asked to improve them.
+- Second look (`validation.second_look`, `anka run --second-look`): the model
+  describes its patch without knowing the request, then compares the two.
+- Skills: folders with instructions for one kind of task, in the open Agent Skills
+  format. `/skills` lists them, `/name` uses one.
+- After an edit, the model is told which files import the changed one.
+- Long results of old tool calls are no longer sent again and again, which saves
+  tokens in long conversations. Claude and Gemini models are excepted, because
+  their signed reasoning does not allow it.
+- `/review main` reviews everything since a branch.
+- Bugs are reproduced with a failing test before they are fixed.
+
 ## 0.6.0 (2026-12-24)
 
 - Helpers: for questions that need much reading, Anka sends up to four helpers that

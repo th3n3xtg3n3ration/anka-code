@@ -1,11 +1,13 @@
 # Known limits
 
-What Anka Code cannot do yet, or where you should be careful. Version 0.6.
+What Anka Code cannot do yet, or where you should be careful. Version 0.7.
 
 | Area | Limit |
 | --- | --- |
-| Tests | A change is as good as the project's tests. Behavior no test covers is not checked, and Anka does not report coverage. |
+| Tests | A change is as good as the project's tests. Behavior no test covers is not checked, and Anka does not report coverage. New tests are only checked for failing on the old code, not for covering every case. |
 | Models | Results depend on the model. Free models can be slow, busy, or wrong; the test run catches only some of it. |
+| Second look | The same model judges its own patch, so it can miss mistakes or raise false alarms. Off by default. |
+| Imports | After an edit, Anka names the files that import the changed one, for Python, JavaScript, and TypeScript only, judged by their import lines. |
 | Linux | The sandbox needs bubblewrap. Ubuntu 24.04 blocks it by default (`kernel.apparmor_restrict_unprivileged_userns`); `anka doctor` shows whether it works. |
 | Windows | Not supported. |
 | `anka run`, `anka work`, API | They work on a copy without the Git history, the network, or files Git ignores, and cannot install anything. Tasks that need one of these belong in the console. |

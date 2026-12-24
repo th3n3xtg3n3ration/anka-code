@@ -680,3 +680,30 @@ def test_going_back_offers_the_request_again(console_shell, monkeypatch):
     assert "You are back" in console_shell.run("/rewind")
     assert not Path("a.txt").exists() and console_shell.agent.messages == []
     assert console_shell.screen.buffer.text == "make a file"
+
+
+def test_a_review_can_start_from_a_branch(console_shell, requests):
+    console_shell.run_in_git("/status")
+    Path("a.txt").write_text("x", encoding="utf-8")
+    git = ["git", "-c", "user.name=x", "-c", "user.email=x@example.com"]
+    subprocess.run([*git, "add", "a.txt"], check=True)
+    subprocess.run([*git, "commit", "-qm", "x"], check=True)
+    subprocess.run(["git", "branch", "base"], check=True)
+    console_shell.run("/review base error handling")
+    text, mode = requests[-1]
+    assert "--merge-base base" in text and "Focus on: error handling" in text
+    assert "git diff HEAD" not in text and mode == "review"
+    assert "No uncommitted" in console_shell.run("/review --output=x")
+
+
+def test_skills_are_commands_too(console_shell, requests, monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    assert "No skills yet" in console_shell.run("/skills")
+    folder = Path(".agents/skills/release")
+    folder.mkdir(parents=True)
+    text = "---\nname: release\ndescription: Publish a version\n---\nTag it."
+    (folder / "SKILL.md").write_text(text, encoding="utf-8")
+    assert "Publish a version" in console_shell.run("/skills")
+    console_shell.run("/release 1.2")
+    assert requests[-1] == ("Use the skill release. 1.2", "")
+    assert "/release" in console_shell._own_command_names()

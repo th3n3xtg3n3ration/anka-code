@@ -58,6 +58,9 @@ class AgentEvents:
     def tests(self, report: Any, attempt: int) -> None:
         """The project's tests ran against the change."""
 
+    def proof(self, proven: bool) -> None:
+        """Whether the changed tests fail without the change to the code."""
+
     async def approve(self, request: Approval) -> Decision:
         """Ask for permission."""
         return Decision(allowed=False)

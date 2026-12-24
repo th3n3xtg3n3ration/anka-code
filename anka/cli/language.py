@@ -144,6 +144,15 @@ TURKISH: Dict[str, str] = {
     "Formatting": "Biçimlendiriyor",
     "Researching": "Araştırıyor",
     "Researched": "Araştırıldı",
+    "Reading a skill": "Beceri okunuyor",
+    "Read skill": "Beceri okundu",
+    "Trying the tests without the change": "Testler değişiklik olmadan deneniyor",
+    "Comparing the change with the request": "Değişiklik istekle karşılaştırılıyor",
+    "The tests fail without this change, so they check it": "Testler bu değişiklik olmadan geçmiyor, yani onu gerçekten sınıyor",
+    "The changed tests also pass without this change": "Değişen testler bu değişiklik olmadan da geçiyor",
+    "Look for bugs in your changes, or since a branch": "Değişikliklerinde ya da bir daldan bu yana hata ara",
+    "Instructions for certain tasks that Anka can use": "Anka'nın kullanabildiği, belirli işlere özel yönergeler",
+    "No skills yet. They go into {path}": "Henüz beceri yok. Yeri: {path}",
     "{count} question": "{count} soru",
     "{count} questions": "{count} soru",
     "Go back to before an earlier request": "Önceki bir isteğin öncesine dön",
@@ -215,7 +224,6 @@ TURKISH: Dict[str, str] = {
     "Keys": "Tuşlar",
     "Your commands": "Senin komutların",
     "Think a change through first, without touching files": "Dosyalara dokunmadan önce planla",
-    "Look for bugs in the uncommitted changes": "Commit edilmemiş değişikliklerde hata ara",
     "Commit the current changes with a fitting message": (
         "Değişiklikleri uygun bir mesajla commit et"
     ),

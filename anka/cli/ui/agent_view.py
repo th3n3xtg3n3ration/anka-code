@@ -71,6 +71,7 @@ BUSY_LABELS = {
     "update_plan": "Planning",
     "ask_user": "Asking",
     "research": "Researching",
+    "use_skill": "Reading a skill",
     "start_program": "Starting a program",
     "read_program": "Looking at a program",
     "stop_program": "Stopping a program",
@@ -349,9 +350,14 @@ class AgentView(AgentEvents):
                 or args.get("query")
                 or args.get("path")
                 or args.get("command")
+                or args.get("name")
                 or ""
             )
-            verb = {"fetch_url": "Fetched", "web_search": "Searched"}.get(name, name)
+            verb = {
+                "fetch_url": "Fetched",
+                "web_search": "Searched",
+                "use_skill": "Read skill",
+            }.get(name, name)
             if outcome.failed:
                 reason = outcome.content.splitlines()[0].replace("Error: ", "")
                 self._block(
@@ -476,6 +482,13 @@ class AgentView(AgentEvents):
             self._remember(plain(report.output))
         elif "no runnable tests" not in report.reason:
             self._block(self._headline("Not tested", note=t(report.reason), color=LOOK.muted))
+
+    def proof(self, proven: bool) -> None:
+        if proven:
+            text, color = "The tests fail without this change, so they check it", LOOK.muted
+        else:
+            text, color = "The changed tests also pass without this change", LOOK.warn
+        self.console.print(Text(f"  ⎿ {t(text)}", style=color))
 
     # Questions ----------------------------------------------------------
 

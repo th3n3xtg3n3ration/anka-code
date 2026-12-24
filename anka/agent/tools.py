@@ -25,6 +25,8 @@ from anka.agent.permissions import Permissions, command_rule, fetch_rule
 from anka.agent.programs import PROGRAM_SPECS, Program, Programs
 from anka.agent.research import MAX_QUESTIONS, RESEARCH_SPEC, read_questions
 from anka.agent.review import CodeReviewer
+from anka.agent.skills import SKILL_SPEC, Skill
+from anka.agent.usages import users_of
 from anka.agent.websearch import SearchError, WebSearch
 from anka.conversation.tools import (
     MAX_READ_LINES,
@@ -44,6 +46,7 @@ from anka.workspace import resolve_workspace_path
 MAX_RESULT_CHARS = 16_000
 MAX_LISTED_FILES = 300
 MAX_COMMAND_SECONDS = 600
+MAX_USERS = 12
 FORMAT_SECONDS = 60.0
 MAX_SNAPSHOT_FILE_BYTES = 1_000_000
 MAX_SNAPSHOT_BYTES = 64_000_000
@@ -182,6 +185,8 @@ class TurnContext:
     revision: int = 0
     tested_revision: int = -1
     commands: List[str] = field(default_factory=list)
+    # Files whose users the model was told about.
+    announced: set[str] = field(default_factory=set)
 
 
 class Toolbox(WorkspaceTools):
@@ -208,6 +213,7 @@ class Toolbox(WorkspaceTools):
         # Set by the agent; helpers have none, and only the tools named in "only".
         self.research: Optional[Callable[[List[str]], Awaitable[str]]] = None
         self.only: Optional[Sequence[str]] = None
+        self.skills: Dict[str, Skill] = {}
         self._seen: Dict[str, bytes] = {}
         self._scratch: Optional[tempfile.TemporaryDirectory[str]] = None
         self._tools: Dict[str, Callable[..., Awaitable[ToolOutcome]]] = {
@@ -215,6 +221,7 @@ class Toolbox(WorkspaceTools):
         }
         self._tools["web_search"] = self._web_search
         self._tools["research"] = self._research
+        self._tools["use_skill"] = self._use_skill
         for spec in PROGRAM_SPECS:
             self._tools[spec["name"]] = getattr(self, f"_{spec['name']}")
 
@@ -225,6 +232,7 @@ class Toolbox(WorkspaceTools):
         return [
             *TOOL_SPECS,
             *([RESEARCH_SPEC] if self.research is not None else []),
+            *([SKILL_SPEC] if self.skills else []),
             *([self.web.spec] if self.web is not None else []),
             *(PROGRAM_SPECS if self.programs is not None else []),
             *(self.mcp.specs if self.mcp is not None else []),
@@ -474,11 +482,27 @@ class Toolbox(WorkspaceTools):
             self._seen.pop(relative, None)
             return ToolOutcome(f"Deleted {relative}", change=change)
         self._seen[relative] = after
+        users = await self._users(relative, turn) if before is not None else ""
         valid, problem = self.reviewer.review_file_with_feedback(relative, change.content)
         done = f"{'Created' if before is None else 'Updated'} {relative}"
         if not valid and text:
-            return ToolOutcome(f"{done}, but: {problem}. Fix it.", change=change, note=problem)
-        return ToolOutcome(done, change=change)
+            content = f"{done}, but: {problem}. Fix it.{users}"
+            return ToolOutcome(content, change=change, note=problem)
+        return ToolOutcome(f"{done}{users}", change=change)
+
+    async def _users(self, relative: str, turn: TurnContext) -> str:
+        """Name the files that may depend on a changed one.
+
+        Models rarely ask for this by themselves (arXiv:2602.20048), so they are told.
+        """
+        if relative in turn.announced:
+            return ""
+        turn.announced.add(relative)
+        users = await asyncio.to_thread(users_of, relative, self._files(), self.root_path)
+        if not users:
+            return ""
+        more = f" and {len(users) - MAX_USERS} more" if len(users) > MAX_USERS else ""
+        return f"\nImported by: {', '.join(users[:MAX_USERS])}{more}. Check that they still fit."
 
     # Commands -----------------------------------------------------------
 
@@ -809,6 +833,13 @@ class Toolbox(WorkspaceTools):
         ]
         self.events.plan(plan)
         return ToolOutcome("Plan updated.")
+
+    async def _use_skill(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
+        name = str(args["name"]).strip().lower()
+        skill = self.skills.get(name)
+        if skill is None:
+            raise ToolError(f"there is no skill {name}. Known: {', '.join(self.skills)}")
+        return ToolOutcome(skill.read(str(args.get("file") or "").strip()))
 
     async def _research(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         questions = read_questions(args["questions"])

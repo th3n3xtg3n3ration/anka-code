@@ -13,6 +13,7 @@ from rich.console import Console
 from rich.text import Text
 
 from anka.agent import Agent
+from anka.agent.checks import LAX_TESTS, tests_and_code, tests_need_the_change
 from anka.agent.engine import repair_request
 from anka.agent.permissions import Permissions
 from anka.agent.tools import UNATTENDED
@@ -53,6 +54,8 @@ class TaskOutcome:
     validation: Optional[ValidationReport] = None
     repairs: int = 0
     tests_replaced: bool = False
+    # Whether changed tests fail without the change; None when that was not checked.
+    tests_prove_change: Optional[bool] = None
     checkpoint_id: Optional[str] = None
     usage: TaskUsage = field(default_factory=TaskUsage)
 
@@ -74,6 +77,7 @@ class TaskOutcome:
             "validation_commands": validation.commands if validation else [],
             "repairs": self.repairs,
             "tests_replaced": self.tests_replaced,
+            "tests_prove_change": self.tests_prove_change,
             "checkpoint_id": self.checkpoint_id,
             "requests": self.usage.requests,
             "tokens": self.usage.total_tokens,
@@ -122,6 +126,7 @@ class AutonomousExecutor:
         config = ConfigManager(workspace_path=self.root_path).load_config()
         settings = config.validation
         self.formatters = config.format
+        self.second_look = settings.second_look
         self.max_repairs = settings.max_repairs
         self.validator = validator or WorkspaceValidator(
             self.root_path, settings.commands, settings.timeout_seconds
@@ -228,6 +233,7 @@ class AutonomousExecutor:
                 permissions=Permissions(copy.root, scratch / "permissions.json"),
                 checkpoints=CheckpointStore(copy.root, scratch / "checkpoints"),
                 formatters=self.formatters,
+                second_look=self.second_look,
             )
             try:
                 return await self._work_and_test(
@@ -247,9 +253,11 @@ class AutonomousExecutor:
     ) -> List[FileChange]:
         written: Set[str] = set()
         baseline: Optional[ValidationReport] = None
+        told_lax = False
         while True:
             turn = await agent.run(request, model=model, mode=UNATTENDED, images=self.images)
             self.images = []  # They are part of the conversation now.
+            agent.second_look = False  # Only the first request is the user's.
             outcome.text = turn.text
             if turn.status == "stopped" and unattended:
                 raise RuntimeError("The model stopped before the task was done")
@@ -260,6 +268,14 @@ class AutonomousExecutor:
             self.view.working("Testing the change")
             report = await self.validator.validate_async(changes)
             outcome.validation = report
+            if report.status is ValidationStatus.PASSED and tests_and_code(changes):
+                self.view.working("Trying the tests without the change")
+                tests = [change for change in changes if decides_tests(change.path)]
+                proven = await tests_need_the_change(self.validator, tests)
+                outcome.tests_prove_change = proven
+                if proven is False and not told_lax and turn.status != "stopped":
+                    told_lax, request = True, LAX_TESTS
+                    continue
             if report.status is not ValidationStatus.FAILED:
                 break
             if baseline is None:
@@ -283,6 +299,8 @@ class AutonomousExecutor:
 
         self.view.tests(report, outcome.repairs)
         if report.status is ValidationStatus.PASSED:
+            if outcome.tests_prove_change is not None:
+                self.view.proof(outcome.tests_prove_change)
             outcome.tests_replaced = await self._needs_other_tests(changes)
         return changes
 

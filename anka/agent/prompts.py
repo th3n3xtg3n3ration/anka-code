@@ -6,8 +6,9 @@ import json
 import platform
 from datetime import date
 from pathlib import Path
-from typing import Any, Dict, List, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
+from anka.agent.skills import Skill
 from anka.workspace import config_root
 
 INSTRUCTION_FILES = ("AGENTS.md", "ANKA.md", "CLAUDE.md")
@@ -29,6 +30,9 @@ How to work
   dependencies the user did not ask for.
 - After a change, check it: run the related tests, or run the program when that is safe. When a
   check fails, read the error and fix the cause. Never weaken a test to make it pass.
+- To fix a bug, first see it fail: write a small test for the reported behavior, run it on the
+  unchanged code, and only then fix the cause. Think of other cases the same cause affects. Keep
+  the test if the project has tests; otherwise delete it.
 - If something fails twice in the same way, stop and think about another approach.
 - Never claim that something works or was done unless a tool result shows it.
 - Git: do not commit, push, or discard work unless the user asks for exactly that.
@@ -87,7 +91,9 @@ def remember(path: Path, note: str) -> bool:
     return True
 
 
-def build_system_prompt(root_path: Path, files: Sequence[str]) -> str:
+def build_system_prompt(
+    root_path: Path, files: Sequence[str], skills: Optional[Dict[str, Skill]] = None
+) -> str:
     """Compose the prompt once per conversation; later changes go into messages."""
     parts = [SYSTEM_PROMPT]
     shown = list(files[:MAX_LISTED])
@@ -99,6 +105,12 @@ def build_system_prompt(root_path: Path, files: Sequence[str]) -> str:
         f"- Date: {date.today().isoformat()}\n"
         f"- Files:\n{chr(10).join(shown) or '(the folder is empty)'}{more}"
     )
+    if skills:
+        listed = "\n".join(f"- {skill.name}: {skill.description}" for skill in skills.values())
+        parts.append(
+            "Skills\nInstructions for certain kinds of tasks. If one fits, read it with use_skill "
+            f"before you start.\n{listed}"
+        )
     for path in project_instructions(root_path):
         try:
             text = path.read_text(encoding="utf-8").strip()

@@ -6,7 +6,7 @@ from anka.protocols.messages import MessageRole
 MODEL = "scripted"
 
 
-def call(name, **arguments):
+def call(name, /, **arguments):
     return name, arguments
 
 

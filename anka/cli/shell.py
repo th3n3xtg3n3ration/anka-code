@@ -25,6 +25,7 @@ from anka.agent.mcp import McpHub
 from anka.agent.permissions import Permissions
 from anka.agent.programs import Programs
 from anka.agent.prompts import INSTRUCTION_FILES, project_instructions, remember
+from anka.agent.skills import find_skills
 from anka.agent.websearch import WebSearch
 from anka.cli import language
 from anka.cli.commands import (
@@ -72,8 +73,15 @@ Write AGENTS.md in the project folder: a short guide for coding agents that work
 project first. Cover only what cannot be seen at a glance: how to install, run, test, and lint (the
 exact commands, verified in the configuration files), how the code is organized, and conventions
 that differ from the usual. At most 60 lines, no generic advice. If AGENTS.md exists, improve it."""
-REVIEW_REQUEST = """\
-Review the uncommitted changes in this project (git diff HEAD, plus untracked files). Read the
+REVIEW_SCOPE = (
+    "Review the uncommitted changes in this project (git diff HEAD, plus untracked files)."
+)
+BRANCH_SCOPE = (
+    "Review everything that changed in this project since it left {base} "
+    "(git diff --merge-base {base}, plus untracked files)."
+)
+REVIEW_REQUEST = f"""\
+{REVIEW_SCOPE} Read the
 surrounding code where needed. Report only real problems: bugs, security issues, broken edge cases,
 missing error handling that matters. For each, give path:line, what goes wrong and when, and the
 fix, most serious first. If there are none, say so. Do not change any files."""
@@ -154,6 +162,7 @@ class AnkaInteractiveShell:
             mcp=self.mcp,
             programs=self.programs,
             formatters=self.cfg.format,
+            second_look=validation.second_look,
             web=WebSearch(self.cfg.search.engine, self.cfg.search.url, self.cred_mgr.get_key),
         )
         self.handlers: Dict[str, Callable[[str], Awaitable[None]]] = {
@@ -301,6 +310,10 @@ class AnkaInteractiveShell:
                 await self.handlers[command.name](argument)
                 return
             own = own_commands(self.root_path).get(name.lower())
+            if own is None and name[1:].lower() in find_skills(self.root_path):
+                request = f"Use the skill {name[1:].lower()}. {argument}".strip()
+                await self._run_agent(request, typed=argument)
+                return
             if own is None:
                 suggestion = suggest_command(name)
                 hint = (
@@ -461,11 +474,23 @@ class AnkaInteractiveShell:
             self.console.print(t("Plan mode: nothing gets changed. ⇧Tab leaves it."))
 
     async def _command_review(self, argument: str) -> None:
-        if not self._git("status", "--short"):
+        request = REVIEW_REQUEST
+        first, _, rest = argument.partition(" ")
+        if first and self._is_revision(first):
+            argument = rest.strip()
+            request = request.replace(REVIEW_SCOPE, BRANCH_SCOPE.format(base=first))
+        elif not self._git("status", "--short"):
             self.console.print(f"[dim]{t('No uncommitted changes to review.')}[/dim]")
             return
         focus = f"\nFocus on: {argument}" if argument else ""
-        await self._run_agent(REVIEW_REQUEST + focus, mode="review")
+        await self._run_agent(request + focus, mode="review")
+
+    def _is_revision(self, name: str) -> bool:
+        try:
+            self._git("rev-parse", "--verify", "--quiet", "--end-of-options", f"{name}^{{commit}}")
+        except RuntimeError:
+            return False
+        return True
 
     async def _command_commit(self, argument: str) -> None:
         if not self._git("status", "--short"):
@@ -1017,6 +1042,18 @@ class AnkaInteractiveShell:
                 line.append(printable(" ".join(tool.description.split())), LOOK.muted)
                 self.console.print(line, no_wrap=True, overflow="ellipsis")
 
+    async def _command_skills(self, _argument: str) -> None:
+        skills = find_skills(self.root_path)
+        if not skills:
+            folder = self.root_path / ".anka" / "skills"
+            self.console.print(
+                Text(t("No skills yet. They go into {path}", path=folder), LOOK.muted)
+            )
+        for skill in skills.values():
+            line = Text.assemble((f"/{skill.name}", "bold"), "  ")
+            line.append(printable(skill.description), LOOK.muted)
+            self.console.print(line, no_wrap=True, overflow="ellipsis")
+
     async def _command_permissions(self, _argument: str) -> None:
         if not self.permissions.rules:
             self.console.print(
@@ -1106,7 +1143,11 @@ class AnkaInteractiveShell:
     # Helpers ------------------------------------------------------------
 
     def _own_command_names(self) -> Dict[str, str]:
-        return {name: own.description for name, own in own_commands(self.root_path).items()}
+        skills = find_skills(self.root_path).values()
+        return {
+            **{f"/{skill.name}": skill.description[:80] for skill in skills},
+            **{name: own.description for name, own in own_commands(self.root_path).items()},
+        }
 
     def _facts(self, facts: Dict[str, Any]) -> None:
         table = Table.grid(padding=(0, 2))
