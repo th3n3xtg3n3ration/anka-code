@@ -9,7 +9,7 @@ import signal
 import sys
 from dataclasses import asdict
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from rich.markup import escape
 
@@ -23,10 +23,11 @@ except ImportError:
 from rich.table import Table
 
 from anka import __version__
+from anka.agent.images import load_image
 from anka.cli.config import ConfigManager
 from anka.cli.config.manager import ConfigError
 from anka.cli.context import WorkspaceDetector
-from anka.cli.credentials import SUPPORTED_PROVIDERS, CredentialManager
+from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, CredentialManager
 from anka.cli.diagnostics import render_checks, run_checks
 from anka.cli.shell import AnkaInteractiveShell
 from anka.cli.ui.style import make_console
@@ -133,9 +134,9 @@ if HAS_TYPER:
         cred_mgr = CredentialManager()
         p = provider.lower().strip()
 
-        if p not in SUPPORTED_PROVIDERS:
+        if p not in {*SUPPORTED_PROVIDERS, *SEARCH_SERVICES}:
             console.print(
-                f"[bold red]Unknown provider '{provider}'. Supported: {', '.join(sorted(SUPPORTED_PROVIDERS))}[/bold red]"
+                f"[bold red]Unknown provider '{provider}'. Supported: {', '.join([*sorted(SUPPORTED_PROVIDERS), *SEARCH_SERVICES])}[/bold red]"
             )
             return
 
@@ -183,6 +184,7 @@ if HAS_TYPER:
         stdin: bool = typer.Option(
             False, "--stdin", help="Add what is piped in, such as a log or a diff"
         ),
+        image: List[Path] = typer.Option([], "--image", "-i", help="A picture to look at"),
         as_json: bool = typer.Option(
             False, "--json", help="Print the result as JSON; the steps go to stderr"
         ),
@@ -196,6 +198,10 @@ if HAS_TYPER:
         if normalized_mode not in {"Safe", "Autonomous", "Plan"}:
             raise typer.BadParameter("Approval mode must be Safe, Autonomous, or Plan")
         workspace = resolve_workspace(root)
+        try:
+            images = [load_image(path.expanduser()) for path in image]
+        except (OSError, RuntimeError) as exc:
+            raise typer.BadParameter(str(exc)) from exc
 
         console.print()
         console.print("[bold cyan]Task[/bold cyan]")
@@ -217,6 +223,7 @@ if HAS_TYPER:
                 f"{task}{_piped_input()}" if stdin else task,
                 approval_mode=normalized_mode,
                 max_budget_usd=budget,
+                images=images,
             )
         )
         if as_json and executor.last_outcome is not None:

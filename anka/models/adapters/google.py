@@ -143,6 +143,9 @@ class GoogleAdapter(ModelAdapter):
                 parts = [
                     {"functionResponse": {"name": name, "response": {"result": message.content}}}
                 ]
+            for image in message.metadata.get("images") or []:
+                data = {"mimeType": image["media_type"], "data": image["data"]}
+                parts = [*parts, {"inlineData": data}]
             if contents and contents[-1]["role"] == role == "user":
                 contents[-1]["parts"].extend(parts)
             else:

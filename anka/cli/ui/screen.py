@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Sequence
+from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 from prompt_toolkit.application import in_terminal
 from prompt_toolkit.filters import Condition
@@ -24,9 +24,12 @@ from prompt_toolkit.layout import (
 )
 from prompt_toolkit.layout.controls import FormattedTextControl
 from rich.console import Console, RenderableType
+from rich.text import Text
 
+from anka.agent.images import clipboard_image
 from anka.cli.language import t
 from anka.cli.ui.composer import ComposerState, Status, TerminalComposer, _clip, rounded
+from anka.cli.ui.palette import LOOK
 from anka.cli.ui.select import MenuView, Option
 
 FRAME_SECONDS = 0.1
@@ -87,7 +90,8 @@ class Screen(TerminalComposer):
         self.on_interrupt: Callable[[], bool] = lambda: False
         self.on_mode: Callable[[], None] = lambda: None
         self.on_details: Callable[[], None] = lambda: None
-        self._pastes: List[str] = []
+        # What stands for a long text or a picture, and what it stands for.
+        self._pastes: List[Tuple[str, str]] = []
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._scheduled = False
         self._typed_at = float("-inf")
@@ -275,8 +279,8 @@ class Screen(TerminalComposer):
         self.buffer.append_to_history()
         self.buffer.reset()
         self._typed_at = float("-inf")  # Done typing.
-        for number, paste in enumerate(self._pastes, start=1):
-            text = text.replace(_paste_label(number, paste), paste)
+        for label, paste in self._pastes:
+            text = text.replace(label, paste)
         self._pastes.clear()
         self.on_submit(text.strip())
 
@@ -313,11 +317,25 @@ class Screen(TerminalComposer):
         def _paste(event) -> None:
             text = event.data.replace("\r\n", "\n").replace("\r", "\n")
             if text.count("\n") >= PASTE_LINES:
-                self._pastes.append(text)
-                text = _paste_label(len(self._pastes), text)
+                label = _paste_label(len(self._pastes) + 1, text)
+                self._pastes.append((label, text))
+                text = label
             self.buffer.insert_text(text)
 
+        @bindings.add("c-v")
+        def _picture(event) -> None:
+            event.app.create_background_task(self._paste_image())
+
         return bindings
+
+    async def _paste_image(self) -> None:
+        path = await asyncio.to_thread(clipboard_image)
+        if path is None:
+            self.console.print(Text(t("There is no picture in the clipboard"), LOOK.muted))
+            return
+        label = f"[{t('picture')} {len(self._pastes) + 1}]"
+        self._pastes.append((label, f"'{path}'"))
+        self.buffer.insert_text(f"{label} ")
 
     async def _search_history(self) -> None:
         entries = list(dict.fromkeys(reversed(list(self.buffer.history.get_strings()))))[:500]

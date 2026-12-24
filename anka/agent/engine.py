@@ -11,10 +11,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from anka.agent.events import AgentEvents
+from anka.agent.images import find_images, image_names
 from anka.agent.mcp import McpHub
 from anka.agent.permissions import Permissions
 from anka.agent.prompts import COMPACT_PROMPT, MODE_NOTES, build_system_prompt, text_protocol
 from anka.agent.tools import READ_ONLY_MODES, Toolbox, TurnContext
+from anka.agent.websearch import WebSearch
 from anka.conversation.session import ConversationTurn, SessionManager
 from anka.execution.changes import FileChange
 from anka.execution.checkpoint import CheckpointStore
@@ -32,6 +34,9 @@ REPEAT_LIMIT = 5
 THINKING = re.compile(r"\A\s*<think>.*?</think>\s*", re.DOTALL)
 TEXT_CALL = re.compile(r"^\s*(?:```\w*\s*)?TOOL\s*:?\s*(?=\{)|<tool_call>\s*(?=\{)", re.MULTILINE)
 NO_TOOL_SUPPORT = re.compile(r"support\w* tool|tool use|tools? (?:is|are) not", re.IGNORECASE)
+NO_IMAGE_SUPPORT = re.compile(r"image|vision|multimodal", re.IGNORECASE)
+# About what providers count for a screenshot.
+IMAGE_TOKENS = 1_500
 CHANGED_HISTORY = "bound to a different conversation"
 
 
@@ -64,6 +69,7 @@ class Agent:
         max_budget_usd: Optional[float] = None,
         checkpoints: Optional[CheckpointStore] = None,
         mcp: Optional[McpHub] = None,
+        web: Optional[WebSearch] = None,
     ) -> None:
         self.gateway = gateway
         self.root_path = root_path.resolve()
@@ -72,7 +78,7 @@ class Agent:
         self.validator = validator
         self.max_repairs = max_repairs
         self.max_budget_usd = max_budget_usd
-        self.toolbox = Toolbox(self.root_path, self.events, permissions, mcp)
+        self.toolbox = Toolbox(self.root_path, self.events, permissions, mcp, web)
         self.checkpoints = checkpoints or CheckpointStore(self.root_path)
         self.messages: List[AnkaMessage] = []
         self.system_prompt = ""
@@ -115,7 +121,14 @@ class Agent:
 
     # One request --------------------------------------------------------
 
-    async def run(self, request: str, *, model: str, mode: str = "ask") -> TurnReport:
+    async def run(
+        self,
+        request: str,
+        *,
+        model: str,
+        mode: str = "ask",
+        images: Sequence[Dict[str, str]] = (),
+    ) -> TurnReport:
         """Work on one request until it is answered, declined, or stopped."""
         started = time.monotonic()
         await self._start_mcp()
@@ -125,7 +138,11 @@ class Agent:
         if not self.system_prompt:
             self.system_prompt = build_system_prompt(self.root_path, self.toolbox._files())
         note = MODE_NOTES.get(mode)
-        self._add(MessageRole.USER, f"{note}\n\n{request}" if note else request)
+        self._add(
+            MessageRole.USER,
+            f"{note}\n\n{request}" if note else request,
+            **({"images": list(images)} if images else {}),
+        )
         try:
             await self._loop(request, model, turn, report)
         finally:
@@ -270,6 +287,13 @@ class Agent:
                 if not as_text and NO_TOOL_SUPPORT.search(str(exc)):
                     self._text_models.add(model)
                     continue
+                if self._has_images() and NO_IMAGE_SUPPORT.search(str(exc)):
+                    # Otherwise every later request would fail in the same way.
+                    for message in self.messages:
+                        message.metadata.pop("images", None)
+                    raise RuntimeError(
+                        f"The model could not use the image ({exc}). Choose another with /model"
+                    ) from exc
                 if CHANGED_HISTORY in str(exc):
                     for message in self.messages:
                         message.metadata.pop("native", None)
@@ -279,6 +303,9 @@ class Agent:
             self.context_tokens = response.prompt_tokens + response.completion_tokens
             return response
         raise RuntimeError("The model rejected the conversation; /new starts over")
+
+    def _has_images(self) -> bool:
+        return any(message.metadata.get("images") for message in self.messages)
 
     async def _compact_if_needed(self, model: str, request: str, report: TurnReport) -> None:
         window = self.gateway.context_window(model)
@@ -318,7 +345,12 @@ class Agent:
         text = f"[Summary of the conversation so far]\n{summary}"
         if current_request:
             text += f"\n\n[Continue with the current request]\n{current_request}"
-        self.messages = [AnkaMessage(MessageRole.USER, text)]
+        metadata = {}
+        if current_request:
+            # The model may not have looked at them yet.
+            with_images = [item for item in self.messages if item.metadata.get("images")]
+            metadata = {"images": with_images[-1].metadata["images"]} if with_images else {}
+        self.messages = [AnkaMessage(MessageRole.USER, text, metadata)]
         self.system_prompt = build_system_prompt(self.root_path, self.toolbox._files())
         self.context_tokens = _estimate(self.messages)
 
@@ -340,7 +372,10 @@ class Agent:
         """Add what the user typed meanwhile; return whether there was anything."""
         typed = self.events.take_messages()
         for text in typed:
-            self._add(MessageRole.USER, text)
+            images, problems = find_images(text, self.root_path)
+            self._add(MessageRole.USER, text, **({"images": images} if images else {}))
+            for problem in problems:
+                self.events.notice(problem)
         return bool(typed)
 
     def _answer_open_calls(self) -> None:
@@ -359,10 +394,7 @@ class Agent:
 
     def _save(self, request: str, model: str, report: TurnReport) -> None:
         session = self.sessions.get_or_create_session()
-        session.messages = [
-            {"role": item.role.value, "content": item.content, "metadata": item.metadata}
-            for item in self.messages
-        ]
+        session.messages = [_stored(item) for item in self.messages]
         session.model_name = next(reversed(report.usage.models), model)
         session.workspace = str(self.root_path)
         session.add_turn(
@@ -387,9 +419,20 @@ def repair_request(failure: str) -> str:
     )
 
 
+def _stored(message: AnkaMessage) -> Dict[str, Any]:
+    """Leave pictures out of the files that keep conversations."""
+    metadata, content = dict(message.metadata), message.content
+    images = metadata.pop("images", None)
+    if images:
+        content += f"\n[Attached then, no longer available: {image_names(images)}]"
+    return {"role": message.role.value, "content": content, "metadata": metadata}
+
+
 def _estimate(messages: Sequence[AnkaMessage]) -> int:
     size = sum(
-        len(item.content) + len(json.dumps(item.metadata.get("tool_calls", []), default=str))
+        len(item.content)
+        + len(json.dumps(item.metadata.get("tool_calls", []), default=str))
+        + 4 * IMAGE_TOKENS * len(item.metadata.get("images", []))
         for item in messages
     )
     return size // 4
@@ -407,10 +450,11 @@ def _plain(messages: Sequence[AnkaMessage]) -> List[AnkaMessage]:
         for call in message.metadata.get("tool_calls", []):
             line = json.dumps({"name": call["name"], "arguments": call["arguments"]})
             text = f"{text}\nTOOL {line}".strip()
+        images = message.metadata.get("images", [])
         if result and result[-1].role is role:
-            result[-1] = AnkaMessage(role, f"{result[-1].content}\n\n{text}")
-        else:
-            result.append(AnkaMessage(role, text))
+            text = f"{result[-1].content}\n\n{text}"
+            images = [*result.pop().metadata.get("images", []), *images]
+        result.append(AnkaMessage(role, text, {"images": images} if images else {}))
     return result
 
 

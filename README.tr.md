@@ -56,6 +56,8 @@ anka
 - **Seçtiğin modeli kullanır.** Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter
   Ollama ile kendi bilgisayarındaki bir model ya da OpenAI protokolünü konuşan
   herhangi bir sunucu.
+- **Resimlere bakar.** Ekran görüntüsünü terminale sürükle ya da `Ctrl+V` yap.
+- **Webde arar.** Stack Overflow kurulumsuz, bütün web bir anahtarla.
 - **Yeni araçlar öğrenir.** MCP sunucuları bağla; Anka kullanmadan önce sorar.
 - **Betiklere uyar.** `anka run --json` yama ve test sonucuyla yanıt verir.
 - **Türkçe ve İngilizce konuşur.** `/language` ile değiştirirsin.
@@ -67,7 +69,7 @@ anka
 | Yaz | Ne yapar |
 | --- | --- |
 | `bozuk testi düzelt` | Ne istersen kendi cümlenle iste |
-| `@src/app.py` | Bir dosyayı gösterir |
+| `@src/app.py` · `@ekran.png` | Bir dosyayı ya da resmi gösterir |
 | `!git status` | Komutu kendin çalıştırırsın |
 | `/plan` | Dosyalara dokunmadan önce planlar |
 | `/review` · `/commit` | Değişiklikleri inceler, sonra commit eder |
@@ -87,7 +89,7 @@ Ayrıntılı belgeler İngilizcedir.
 - [Mimari](docs/architecture.md) ve [bilinen sınırlar](docs/limits.md)
 - [Güvenlik](SECURITY.md) · [Katkı](CONTRIBUTING.md) · [Değişiklikler](CHANGELOG.md)
 
-Anka Code daha genç: 0.3 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
+Anka Code daha genç: 0.4 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
 değişiklikleri yayına almadan önce oku.
 
 ## Lisans

@@ -34,6 +34,7 @@ MOODS = {
     "read_file": "reading",
     "search": "searching",
     "fetch_url": "searching",
+    "web_search": "searching",
     "edit_file": "writing",
     "write_file": "writing",
     "delete_file": "writing",
@@ -57,6 +58,7 @@ BUSY_LABELS = {
     "search": "Searching",
     "run_command": "Preparing a command",
     "fetch_url": "Fetching",
+    "web_search": "Searching the web",
     "update_plan": "Planning",
     "ask_user": "Asking",
 }
@@ -311,9 +313,18 @@ class AgentView(AgentEvents):
                 self._headline("Used", f"{server} · {tool} {summary}", color=color, limit=160)
             )
             self._show_result(outcome.note or outcome.content)
+        elif name == "web_search" and not outcome.failed:
+            self._block(self._headline("Searched", str(args["query"]), limit=100))
+            self._show_result(outcome.note or outcome.content)
         elif name != "update_plan":
-            subject = str(args.get("url") or args.get("path") or args.get("command") or "")
-            verb = "Fetched" if name == "fetch_url" else name
+            subject = str(
+                args.get("url")
+                or args.get("query")
+                or args.get("path")
+                or args.get("command")
+                or ""
+            )
+            verb = {"fetch_url": "Fetched", "web_search": "Searched"}.get(name, name)
             if outcome.failed:
                 reason = outcome.content.splitlines()[0].replace("Error: ", "")
                 self._block(
@@ -454,13 +465,15 @@ class AgentView(AgentEvents):
             command, _, meaning = request.detail.partition("\n")
             if request.kind == "command":
                 command, _, meaning = request.detail.rpartition("\n")
-            wish = {"command": "Wants to run", "mcp": "Wants to use"}.get(
-                request.kind, "Wants to fetch"
-            )
+            wish = {
+                "command": "Wants to run",
+                "mcp": "Wants to use",
+                "search": "Wants to search",
+            }.get(request.kind, "Wants to fetch")
             if request.kind == "mcp":
                 command, meaning = request.detail, "Outside the sandbox: this program is your own"
             self._block(
-                self._headline(wish, request.title if request.kind == "mcp" else ""),
+                self._headline(wish, request.title if request.kind in {"mcp", "search"} else ""),
                 gutter(Text(printable(command), style="bold"), " "),
                 *([Text(f"  {t(meaning)}", style=LOOK.warn)] if meaning else []),
             )
@@ -473,7 +486,11 @@ class AgentView(AgentEvents):
         if request.change is not None:
             title = t(f"{request.change.verb} {{subject}}?", subject=request.change.path)
         else:
-            question = {"command": "Run this command?", "mcp": "Use this tool?"}
+            question = {
+                "command": "Run this command?",
+                "mcp": "Use this tool?",
+                "search": "Search for this?",
+            }
             title = t(question.get(request.kind, "Fetch this page?"))
         answer = await self._question(title, [yes, always, no])
         if answer == "always" and request.kind == "edit":

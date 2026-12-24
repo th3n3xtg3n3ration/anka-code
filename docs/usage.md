@@ -9,6 +9,8 @@ The command is `anka`, and Anka is what this guide calls the agent.
 - [Working without you](#working-without-you)
 - [Tests](#tests)
 - [Models and keys](#models-and-keys)
+- [Pictures](#pictures)
+- [Web search](#web-search)
 - [Your own model server](#your-own-model-server)
 - [MCP servers](#mcp-servers)
 - [Settings and files](#settings-and-files)
@@ -26,7 +28,8 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `Esc` | Stop the current work |
 | `Shift+Tab` | Ask before edits, edit without asking, or plan only |
 | `/` | Command list; `Tab` or `Enter` inserts, `Esc` closes |
-| `@path` | Mention a file |
+| `@path` | Mention a file; pictures are attached |
+| `Ctrl+V` | Attach the picture in the clipboard |
 | `!command` | Run a shell command yourself |
 | `Ctrl+O` | Show the last shortened output or diff in full |
 | `Ctrl+R` | Search earlier requests |
@@ -78,7 +81,7 @@ project is read-only for commands as well.
 
 A command that needs more is shown to you first. "Always allow" is stored per
 project but outside of it, so a repository cannot grant itself anything;
-`/permissions` takes it back. Web pages are fetched only after you agree.
+`/permissions` takes it back. Web pages are fetched, and searches sent, only after you agree.
 
 The sandbox is `sandbox-exec` on macOS and `bwrap` (bubblewrap) on Linux. Without
 either, every command needs your approval and changes are not tested.
@@ -108,7 +111,7 @@ sandbox, so nothing can be downloaded or installed.
 | Command | Purpose |
 | --- | --- |
 | `anka` | Start the console |
-| `anka run "<task>"` | Run one task (`--model`, `--budget`, `--approval-mode`, `--root`, `--stdin`, `--json`) |
+| `anka run "<task>"` | Run one task (`--model`, `--budget`, `--approval-mode`, `--root`, `--stdin`, `--image`, `--json`) |
 | `anka queue add\|list\|show\|cancel` | Manage queued tasks |
 | `anka work` | Run queued tasks without questions |
 | `anka undo` | Revert the last applied task |
@@ -174,6 +177,29 @@ If a model fails, another configured provider may take over, with two exceptions
 a local model is never replaced by one in the cloud, and `openrouter/free` only
 by a local one. How well Anka works depends on the model; free ones vary a lot.
 
+## Pictures
+
+Show Anka a screenshot of a bug or a design:
+
+- `@shot.png` or `@"My Shot.png"` mentions a picture in the project,
+- a picture dropped into the terminal is attached from wherever it is,
+- `Ctrl+V` attaches the picture in the clipboard (Linux needs `wl-paste` or `xclip`),
+- `anka run "Fix this layout" --image shot.png` does the same in scripts.
+
+The model has to support pictures; Anka says so when it does not.
+
+## Web search
+
+Anka can look things up while it works. Without any setup it searches Stack
+Overflow. To search the whole web, add a key with `/login brave` or
+`/login tavily`, or name your own SearXNG server in `~/.anka/anka.yaml`:
+
+```yaml
+search:
+  url: http://localhost:8080     # its JSON format must be enabled
+  # engine: tavily               # picks one if several are set up
+```
+
 ## Your own model server
 
 Any server that speaks the OpenAI chat protocol works. Add it to
@@ -226,8 +252,8 @@ validation:
   max_repairs: 2
 ```
 
-`endpoints` and `mcp_servers` are ignored in a project, so that a repository cannot
-choose where your code is sent or which programs start.
+`endpoints`, `mcp_servers`, and `search` are ignored in a project, so that a repository cannot
+choose where your code and searches are sent or which programs start.
 
 Conversations, the queue, restore points, and history are kept in `~/.anka`.
 `ANKA_CONFIG_DIR` moves that folder, `ANKA_LANG=en|tr` sets the first language.

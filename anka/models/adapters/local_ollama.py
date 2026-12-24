@@ -21,13 +21,18 @@ logger = logging.getLogger("anka.models.adapters.local_ollama")
 
 
 def list_local_models(host: str = "http://localhost:11434", timeout: float = 5.0) -> List[str]:
-    """Return installed models, most recently modified first, or an empty list.
+    """Return installed chat models, most recently modified first, or an empty list.
 
     A stopped server refuses at once; only one that is busy generating is slow.
     """
     try:
         models = get_json(f"{host.rstrip('/')}/api/tags", timeout=timeout).get("models", [])
-        return [str(model["name"]) for model in models]
+        return [
+            str(model["name"])
+            for model in models
+            # Embedding models cannot chat. Older servers do not say what a model can do.
+            if "completion" in (model.get("capabilities") or ["completion"])
+        ]
     except (ProviderError, ValueError, KeyError, TypeError):
         return []
 
@@ -62,6 +67,12 @@ class OllamaAdapter(ModelAdapter):
     ) -> ModelResponse:
         payload_messages = chat_messages(messages, system_prompt)
         for entry in payload_messages:
+            if isinstance(entry["content"], list):  # Pictures go beside the text.
+                text, *pictures = entry["content"]
+                entry["content"] = text["text"]
+                entry["images"] = [
+                    picture["image_url"]["url"].partition("base64,")[2] for picture in pictures
+                ]
             entry["content"] = entry["content"] or ""
             for call in entry.get("tool_calls", []):
                 # Ollama takes the arguments as an object, not as encoded JSON.

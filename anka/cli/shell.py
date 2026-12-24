@@ -11,7 +11,7 @@ import shutil
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Optional
+from typing import Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
 from rich.console import RenderableType
 from rich.markup import escape
@@ -19,8 +19,10 @@ from rich.table import Table
 from rich.text import Text
 
 from anka.agent import Agent, TurnReport
+from anka.agent.images import find_images, image_names
 from anka.agent.mcp import McpHub
 from anka.agent.permissions import Permissions
+from anka.agent.websearch import WebSearch
 from anka.cli import language
 from anka.cli.commands import (
     COMMAND_LIST,
@@ -31,7 +33,7 @@ from anka.cli.commands import (
 )
 from anka.cli.config import ConfigManager
 from anka.cli.context import WorkspaceDetector
-from anka.cli.credentials import SUPPORTED_PROVIDERS, CredentialManager
+from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, CredentialManager
 from anka.cli.diagnostics import render_checks, run_checks
 from anka.cli.language import counted, t
 from anka.cli.ui import ComposerState
@@ -97,7 +99,8 @@ class AnkaInteractiveShell:
         self.permissions = Permissions(self.root_path)
         # Set by /model, so that the choice also beats ANKA_MODEL.
         self.model_override = ""
-        self.last_request = ""
+        # What was sent, and the part of it that the user typed.
+        self.last_request: Tuple[str, str] = ("", "")
         self.screen = Screen(
             ComposerState(
                 workspace_name=self.root_path.name,
@@ -134,6 +137,7 @@ class AnkaInteractiveShell:
             max_repairs=validation.max_repairs,
             max_budget_usd=self.cfg.budget.max_usd_per_task,
             mcp=self.mcp,
+            web=WebSearch(self.cfg.search.engine, self.cfg.search.url, self.cred_mgr.get_key),
         )
         self.handlers: Dict[str, Callable[[str], Awaitable[None]]] = {
             name: getattr(self, f"_command_{name[1:]}") for name in COMMANDS
@@ -280,7 +284,8 @@ class AnkaInteractiveShell:
                 message = t("Unknown command {command}.", command=name) + hint
                 self.console.print(f"[yellow]{escape(message)}[/yellow]")
                 return
-            text = own.request(argument)
+            await self._run_agent(own.request(argument), typed=argument)
+            return
         await self._run_agent(text)
 
     def _refresh_state(self) -> None:
@@ -311,14 +316,24 @@ class AnkaInteractiveShell:
 
     # Requests -----------------------------------------------------------
 
-    async def _run_agent(self, text: str, mode: str = "") -> TurnReport:
-        self.last_request = text
+    async def _run_agent(
+        self, text: str, mode: str = "", typed: Optional[str] = None
+    ) -> TurnReport:
+        # A template from the project must not attach the user's files.
+        typed = text if typed is None else typed
+        self.last_request = (text, typed)
+        images, problems = await asyncio.to_thread(find_images, typed, self.root_path)
+        if images:
+            names = t("Attached: {names}", names=printable(image_names(images)))
+            self.console.print(Text(f"  ⎿ {names}\n", style=LOOK.muted))
+        for problem in problems:
+            self.console.print(Text(f"! {printable(problem)}\n", style=LOOK.warn))
         mode = mode or self.state.mode
         model = await asyncio.to_thread(self._model_name)
         self.view.begin()
         try:
             with self._busy(self.view.render, self.view.status):
-                report = await self.agent.run(text, model=model, mode=mode)
+                report = await self.agent.run(text, model=model, mode=mode, images=images)
         finally:
             self.view.end()
             window = self.gateway.context_window(model)
@@ -434,9 +449,10 @@ class AnkaInteractiveShell:
         await self._run_agent(INIT_REQUEST)
 
     async def _command_retry(self, _argument: str) -> None:
-        if not self.last_request:
+        if not self.last_request[0]:
             raise RuntimeError(t("There is no earlier request in this session"))
-        await self._run_agent(self.last_request)
+        text, typed = self.last_request
+        await self._run_agent(text, typed=typed)
 
     # Commands: project --------------------------------------------------
 
@@ -801,7 +817,16 @@ class AnkaInteractiveShell:
         provider = argument.lower()
         if not provider:
             options = [
-                Option(name, name, t("configured") if name in self._configured() else "")
+                Option(
+                    name,
+                    name,
+                    t("configured")
+                    if name in self._configured()
+                    or (name in SEARCH_SERVICES and self.cred_mgr.get_key(name))
+                    else t("web search")
+                    if name in SEARCH_SERVICES
+                    else "",
+                )
                 for name in self._login_providers()
             ]
             provider = await self.screen.choose_async(t("Which provider?"), options) or ""
@@ -869,6 +894,7 @@ class AnkaInteractiveShell:
             "full": t("outside the sandbox"),
             "fetch": "web",
             "mcp": "MCP",
+            "search": t("web search"),
         }
         options = [
             Option(rule, rule.partition(":")[2][:60], t(meanings.get(rule.partition(":")[0], "")))
@@ -924,7 +950,8 @@ class AnkaInteractiveShell:
             ("Ctrl+R", "Search earlier requests"),
             ("Ctrl+G", "Write the request in your editor"),
             ("Ctrl+J", "New line"),
-            ("@path", "Mention a file"),
+            ("@path", "Mention a file; pictures are attached"),
+            ("Ctrl+V", "Attach the picture in the clipboard"),
             ("!command", "Run a shell command yourself"),
             ("Ctrl+C twice, Ctrl+D", "Leave"),
         ):
@@ -950,7 +977,7 @@ class AnkaInteractiveShell:
 
     @staticmethod
     def _login_providers() -> Iterable[str]:
-        return sorted(SUPPORTED_PROVIDERS - {"ollama"})
+        return [*sorted(SUPPORTED_PROVIDERS - {"ollama"}), *SEARCH_SERVICES]
 
     @staticmethod
     def _require(argument: Optional[str], command: str) -> None:

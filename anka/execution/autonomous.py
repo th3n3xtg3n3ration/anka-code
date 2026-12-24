@@ -7,7 +7,7 @@ import tempfile
 import webbrowser
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, TypeVar
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Set, TypeVar
 
 from rich.console import Console
 from rich.text import Text
@@ -125,6 +125,8 @@ class AutonomousExecutor:
             self.root_path, settings.commands, settings.timeout_seconds
         )
         self.require_tests = require_tests
+        # Pictures that belong to the current task.
+        self.images: List[Dict[str, str]] = []
         self.checkpoints = CheckpointStore(self.root_path)
         self.last_outcome: Optional[TaskOutcome] = None
 
@@ -133,10 +135,12 @@ class AutonomousExecutor:
         user_prompt: str,
         approval_mode: str = "Safe",
         max_budget_usd: Optional[float] = None,
+        images: Sequence[Dict[str, str]] = (),
     ) -> bool:
         """Run one task; details are left in ``last_outcome``."""
         outcome = TaskOutcome(status="failed")
         self.last_outcome = outcome
+        self.images = list(images)
         self.view.begin()
         try:
             self.gateway.start_task(max_budget_usd)
@@ -241,7 +245,8 @@ class AutonomousExecutor:
         written: Set[str] = set()
         baseline: Optional[ValidationReport] = None
         while True:
-            turn = await agent.run(request, model=model, mode=UNATTENDED)
+            turn = await agent.run(request, model=model, mode=UNATTENDED, images=self.images)
+            self.images = []  # They are part of the conversation now.
             outcome.text = turn.text
             if turn.status == "stopped" and unattended:
                 raise RuntimeError("The model stopped before the task was done")

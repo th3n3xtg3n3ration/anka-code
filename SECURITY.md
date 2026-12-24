@@ -54,6 +54,9 @@ The following controls are enforced:
   the Anka configuration directory, readable only by your account.
 - Editing without asking, `--approval-mode Autonomous`, `anka work`, and API `auto_apply=true` intentionally bypass
   interactive approval.
+- A search query goes to the search service. Anka shows it to you until you allow
+  searching for the project.
+- Pictures you attach are sent to the model provider.
 - MCP servers run outside the sandbox with your permissions, without the keys of model
   providers. What their tools return is sent to the model.
 - A command you allow outside the sandbox, or start with `!`, runs with your own

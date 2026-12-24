@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 import yaml
 from pydantic import BaseModel, Field, ValidationError
@@ -53,6 +53,14 @@ class McpServerConfig(BaseModel):
     enabled: bool = True
 
 
+class SearchConfig(BaseModel):
+    """Where web searches go. "auto" takes what is set up, else Stack Overflow."""
+
+    engine: Literal["auto", "brave", "tavily", "searxng", "stackoverflow"] = "auto"
+    # The address of a SearXNG server.
+    url: str = Field(default="", pattern=r"^(https?://.+)?$")
+
+
 class AnkaCLIConfig(BaseModel):
     """Root configuration schema for anka.yaml."""
 
@@ -61,10 +69,11 @@ class AnkaCLIConfig(BaseModel):
     # Only from the global file; see PERSONAL_SETTINGS.
     endpoints: Dict[str, EndpointConfig] = Field(default_factory=dict)
     mcp_servers: Dict[str, McpServerConfig] = Field(default_factory=dict)
+    search: SearchConfig = Field(default_factory=SearchConfig)
 
 
 # A repository must not choose where code is sent or which programs start.
-PERSONAL_SETTINGS = ("endpoints", "mcp_servers")
+PERSONAL_SETTINGS = ("endpoints", "mcp_servers", "search")
 
 
 class ConfigManager:

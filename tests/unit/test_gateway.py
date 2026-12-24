@@ -193,3 +193,15 @@ async def test_missing_configuration_has_an_actionable_message():
     gateway = AIGateway(credential_manager=StaticCredentialManager(Credentials()))
     with pytest.raises(NoProviderError, match="anka login"):
         await gateway.execute_request(GatewayRequest(prompt="x"))
+
+
+def test_local_models_that_cannot_chat_are_left_out(monkeypatch):
+    from anka.models.adapters import local_ollama
+
+    models = [
+        {"name": "embed", "capabilities": ["embedding"]},
+        {"name": "chat", "capabilities": ["completion", "tools"]},
+        {"name": "older"},
+    ]
+    monkeypatch.setattr(local_ollama, "get_json", lambda _url, **_options: {"models": models})
+    assert local_ollama.list_local_models() == ["chat", "older"]

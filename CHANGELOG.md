@@ -3,6 +3,15 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.4.0 (2026-12-24)
+
+- Pictures: mention one with `@shot.png`, drop it into the terminal, or press
+  `Ctrl+V` to attach the one in the clipboard. `anka run` takes `--image`.
+- Web search: works without a key on Stack Overflow, and on the whole web with
+  Brave Search, Tavily, or your own SearXNG server. Anka shows you the query first.
+- Local models that cannot chat, such as embedding models, are no longer offered
+  or used as a replacement.
+
 ## 0.3.0 (2026-12-24)
 
 - MCP: tools of other programs can be used in the console. Anka asks before each

@@ -55,6 +55,8 @@ anka
   whose tests pass are applied.
 - **Uses the model you choose.** Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter,
   a local model through Ollama, or any server that speaks the OpenAI protocol.
+- **Looks at pictures.** Drop a screenshot into the terminal or press `Ctrl+V`.
+- **Searches the web.** Stack Overflow without any setup, everything with a key.
 - **Learns new tools.** Connect MCP servers; Anka asks before it uses them.
 - **Fits into scripts.** `anka run --json` answers with a patch and a test result.
 - **Speaks English and Turkish.** `/language` switches.
@@ -66,7 +68,7 @@ anka
 | Type | To |
 | --- | --- |
 | `fix the failing test` | Ask for anything in your own words |
-| `@src/app.py` | Mention a file |
+| `@src/app.py` · `@shot.png` | Mention a file or a picture |
 | `!git status` | Run a command yourself |
 | `/plan` | Think a change through before touching files |
 | `/review` · `/commit` | Check your changes, then commit them |
@@ -84,7 +86,7 @@ The small phoenix in the corner shows what Anka is doing.
 - [Architecture](docs/architecture.md) and [known limits](docs/limits.md)
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-Anka Code is young: version 0.3 is an alpha. Use it in projects under version
+Anka Code is young: version 0.4 is an alpha. Use it in projects under version
 control, and read its changes before you ship them.
 
 ## License

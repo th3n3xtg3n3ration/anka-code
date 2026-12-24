@@ -78,7 +78,22 @@ def chat_messages(
                 }
             )
         else:
-            result.append({"role": role, "content": message.content})
+            content: Any = message.content
+            images = message.metadata.get("images")
+            if images:
+                content = [
+                    {"type": "text", "text": message.content},
+                    *(
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": f"data:{image['media_type']};base64,{image['data']}"
+                            },
+                        }
+                        for image in images
+                    ),
+                ]
+            result.append({"role": role, "content": content})
     return result
 
 

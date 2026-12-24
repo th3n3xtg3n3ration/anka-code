@@ -27,6 +27,8 @@ logger = logging.getLogger("anka.cli.credentials")
 # The former name stays: saved keys are stored under it.
 KEYRING_SERVICE_NAME = "anka_aios_credentials"
 SUPPORTED_PROVIDERS = {"openai", "anthropic", "openrouter", "gemini", "ollama", "deepseek"}
+# Not for models: their keys are only used for web searches.
+SEARCH_SERVICES = ("brave", "tavily")
 
 
 @dataclass
@@ -116,7 +118,7 @@ class CredentialManager:
     def set_key(self, provider: str, api_key: str) -> None:
         """Store API key for a provider in OS Keyring or File Storage."""
         p = provider.lower()
-        if p not in SUPPORTED_PROVIDERS:
+        if p not in SUPPORTED_PROVIDERS and p not in SEARCH_SERVICES:
             raise ValueError(f"Unsupported provider '{provider}'. Supported: {SUPPORTED_PROVIDERS}")
 
         if HAS_KEYRING and p != "ollama":

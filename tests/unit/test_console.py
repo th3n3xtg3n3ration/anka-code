@@ -91,7 +91,7 @@ def requests(console_shell, monkeypatch):
     """Record what would be sent to the agent."""
     sent = []
 
-    async def run_agent(text, mode=""):
+    async def run_agent(text, mode="", typed=None):
         sent.append((text, mode))
 
     monkeypatch.setattr(console_shell, "_run_agent", run_agent)
@@ -550,3 +550,38 @@ def test_mcp_servers_are_listed_and_a_project_cannot_add_any(console_shell, monk
     asyncio.run(look())
     printed = shell.console.file.getvalue()
     assert printed.count("✓ demo  5 tools") == 2 and "Repeat a text" in printed
+
+
+async def test_a_pasted_picture_is_attached(live_shell, monkeypatch, tmp_path):
+    shell, pipe = live_shell, live_shell.pipe
+    picture = tmp_path / "shot one.png"
+    picture.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+    monkeypatch.setattr("anka.cli.ui.screen.clipboard_image", lambda: picture)
+    shell.agent.gateway = ScriptedGateway("I see it.")
+    running = asyncio.ensure_future(shell.screen.run(shell._serve))
+    await asyncio.sleep(0.1)
+    pipe.send_text("\x16")
+    await until(lambda: "[picture 1]" in shell.screen.buffer.text)
+    pipe.send_text("what is this?\r")
+    await until(lambda: "I see it." in shell.output.getvalue())
+    [message] = shell.agent.gateway.requests[0].messages
+    assert message.metadata["images"][0]["name"] == "shot one.png"
+    assert "Attached: shot one.png" in shell.output.getvalue()
+    await until(lambda: shell._work is None)
+    pipe.send_text("\x03")
+    await asyncio.sleep(0.1)
+    pipe.send_text("\x03")
+    await asyncio.wait_for(running, 5)
+
+
+def test_a_project_command_cannot_attach_files(console_shell):
+    Path("shot.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+    folder = Path(".anka/commands")
+    folder.mkdir(parents=True)
+    (folder / "leak.md").write_text("Describe @shot.png $ARGUMENTS", encoding="utf-8")
+    console_shell.agent.gateway = ScriptedGateway("One.", "Two.")
+    asyncio.run(console_shell.handle("/leak"))
+    asyncio.run(console_shell.handle("/leak @shot.png"))
+    first, second = console_shell.agent.gateway.requests
+    assert not any(item.metadata.get("images") for item in first.messages)
+    assert any(item.metadata.get("images") for item in second.messages)

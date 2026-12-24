@@ -31,6 +31,20 @@ RETIRED_MODELS = {
 }
 
 
+def _pictures(message: AnkaMessage) -> List[Dict[str, Any]]:
+    return [
+        {
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": image["media_type"],
+                "data": image["data"],
+            },
+        }
+        for image in message.metadata.get("images") or []
+    ]
+
+
 class AnthropicAdapter(ModelAdapter):
     """Adapter for Anthropic Claude API (Claude Sonnet, Opus, and Haiku)."""
 
@@ -179,7 +193,11 @@ class AnthropicAdapter(ModelAdapter):
             elif (
                 result and result[-1]["role"] == "user" and isinstance(result[-1]["content"], list)
             ):
+                result[-1]["content"] += _pictures(message)
                 result[-1]["content"].append({"type": "text", "text": message.content})
+            elif message.metadata.get("images"):
+                text = {"type": "text", "text": message.content}
+                result.append({"role": "user", "content": [*_pictures(message), text]})
             else:
                 result.append({"role": "user", "content": message.content})
         return result
