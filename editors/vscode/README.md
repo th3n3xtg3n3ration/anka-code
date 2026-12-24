@@ -5,6 +5,7 @@ project, runs your tests, and shows you the result as a diff. Nothing touches yo
 before you press **Apply**, and one Undo takes it back.
 
 - `Cmd+Alt+A` / `Ctrl+Alt+A`: a question or a change, about the selection or the file
+- *Go on…*: ask for something else about the change you see, before or after applying it
 - The light bulb on an error: *Fix with Anka*
 - *Anka: Review My Changes*: looks for bugs in what you have not committed yet
 - *Anka: Open the Console*: the full agent beside your code

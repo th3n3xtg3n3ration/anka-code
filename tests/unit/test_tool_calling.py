@@ -156,3 +156,13 @@ async def test_streamed_calls_are_assembled(monkeypatch):
 
 async def _value(value):
     return value
+
+
+@pytest.mark.parametrize(
+    "model, asked", [("anthropic/claude-sonnet-5.6", True), ("deepseek/deepseek-v3", False)]
+)
+async def test_claude_behind_openrouter_is_asked_to_cache(sent, model, asked):
+    sent["reply"] = {"choices": [{"message": {"content": "ok"}}]}
+    adapter = openrouter.OpenRouterAdapter(model, api_key="k")
+    await adapter.complete(conversation(), system_prompt="S", tools=TOOLS)
+    assert ("cache_control" in sent["payloads"][0]) is asked

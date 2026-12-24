@@ -19,9 +19,10 @@ function describe(request, place) {
 }
 
 // Run one task without touching the project. Returns { promise, stop }.
-function startTask({ command, model, budget, root, request, onOutput = () => {} }) {
+function startTask({ command, model, budget, root, request, followUp = false, onOutput = () => {} }) {
   const options = ['--approval-mode', 'Plan', '--json', '--budget', String(budget), '--root', root]
   if (model) options.push('--model', model)
+  if (followUp) options.push('--continue')
   // After "--", a request can start with a dash.
   const child = spawn(command, ['run', ...options, '--', request], {
     cwd: root,

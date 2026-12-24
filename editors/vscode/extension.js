@@ -6,6 +6,7 @@ const { contentsOf, describe, reviewRequest, startTask, uncommitted, verdict } =
 const SCHEME = 'anka'
 let change = null // { root, items, outcome } while one waits for a decision
 let running = null
+let last = null // The folder of the last request, which can be continued.
 let output
 let status
 
@@ -18,6 +19,7 @@ function activate(context) {
   const commands = {
     'anka.ask': ask,
     'anka.console': openConsole,
+    'anka.continue': followUp,
     'anka.review': review,
     'anka.apply': apply,
     'anka.discard': discard,
@@ -74,6 +76,19 @@ async function ask(given) {
   if (request?.trim()) await work(root, describe(request.trim(), place))
 }
 
+async function followUp(given) {
+  if (!last) return ask()
+  const request =
+    typeof given === 'string'
+      ? given
+      : await vscode.window.showInputBox({
+          title: 'Anka: go on',
+          prompt: change ? 'What should be different about this change?' : 'What comes next?',
+          placeHolder: 'also handle negative numbers',
+        })
+  if (request?.trim()) await work(last, request.trim(), true)
+}
+
 async function review() {
   const root = rootOf(vscode.window.activeTextEditor?.document.uri)
   if (!root) return vscode.window.showWarningMessage('Anka needs an open folder.')
@@ -104,8 +119,9 @@ function provideCodeActions(document, _range, { diagnostics }) {
     })
 }
 
-async function work(root, request) {
+async function work(root, request, followUp = false) {
   if (running) return vscode.window.showInformationMessage('Anka is still working.')
+  const waiting = change // It comes back if nothing better takes its place.
   await discard()
   await vscode.workspace.saveAll(false) // Anka reads what is on the disk.
   const settings = vscode.workspace.getConfiguration('anka')
@@ -124,6 +140,7 @@ async function work(root, request) {
         budget: settings.get('budget'),
         root,
         request,
+        followUp,
         onOutput(text) {
           output.append(text)
           const step = text.match(/^● (.+)$/m)
@@ -135,13 +152,18 @@ async function work(root, request) {
       return running.promise
     })
   } catch (error) {
+    await showAgain(waiting, followUp)
     return failed(error.message)
   } finally {
     running = null
     idle()
   }
-  if (outcome.status === 'stopped') return
-  if (outcome.status === 'failed') return failed(outcome.error || 'The task failed')
+  if (outcome.status === 'stopped') return showAgain(waiting, followUp)
+  if (outcome.status === 'failed') {
+    await showAgain(waiting, followUp)
+    return failed(outcome.error || 'The task failed')
+  }
+  last = root
   if (!outcome.files.length) return showAnswer(outcome.text)
   if (!outcome.diff) return failed('The change is too large to show; use the console')
   try {
@@ -149,6 +171,12 @@ async function work(root, request) {
   } catch (error) {
     return failed(`The change does not fit the files any more: ${error.message}`)
   }
+  await showChange()
+}
+
+async function showAgain(waiting, followUp) {
+  if (!waiting || !followUp) return
+  change = waiting
   await showChange()
 }
 
@@ -187,8 +215,9 @@ async function showChange() {
     change.outcome.validation === 'passed'
       ? vscode.window.showInformationMessage
       : vscode.window.showWarningMessage
-  show(`Anka: ${summary}`, 'Apply', 'Discard').then((choice) => {
+  show(`Anka: ${summary}`, 'Apply', 'Go on…', 'Discard').then((choice) => {
     if (choice === 'Apply') return apply()
+    if (choice === 'Go on…') return followUp()
     if (choice === 'Discard') return discard()
   })
 }

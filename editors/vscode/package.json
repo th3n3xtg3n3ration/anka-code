@@ -2,7 +2,7 @@
   "name": "anka-code",
   "displayName": "Anka Code",
   "description": "A coding agent that tests its work. See each change as a diff before it touches your files.",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "publisher": "anka-code",
   "license": "MIT",
   "private": true,
@@ -19,6 +19,7 @@
   "contributes": {
     "commands": [
       { "command": "anka.ask", "title": "Ask or Change Something…", "category": "Anka", "icon": "$(sparkle)" },
+      { "command": "anka.continue", "title": "Go On with the Last Request…", "category": "Anka", "icon": "$(comment-discussion)" },
       { "command": "anka.console", "title": "Open the Console", "category": "Anka", "icon": "$(terminal)" },
       { "command": "anka.review", "title": "Review My Changes", "category": "Anka" },
       { "command": "anka.apply", "title": "Apply the Change", "category": "Anka", "icon": "$(check)" },
@@ -30,7 +31,8 @@
       ],
       "editor/title": [
         { "command": "anka.apply", "group": "navigation@1", "when": "anka.hasChange" },
-        { "command": "anka.discard", "group": "navigation@2", "when": "anka.hasChange" }
+        { "command": "anka.continue", "group": "navigation@2", "when": "anka.hasChange" },
+        { "command": "anka.discard", "group": "navigation@3", "when": "anka.hasChange" }
       ],
       "commandPalette": [
         { "command": "anka.apply", "when": "anka.hasChange" },

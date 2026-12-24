@@ -57,6 +57,8 @@ test('requests are passed on as they are, and never as options', async () => {
   assert.deepEqual(given.slice(0, 4), ['run', '--approval-mode', 'Plan', '--json'])
   assert.deepEqual(given.slice(-4), ['--model', 'a/b', '--', '-x'])
   assert.match(seen.join(''), /Read a.txt/)
+  await start({ outcome: { status: 'answered' }, log }, { followUp: true }).promise
+  assert.ok(JSON.parse(fs.readFileSync(log)).includes('--continue'))
 })
 
 test('problems are explained, and a task can be stopped', async () => {

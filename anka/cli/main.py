@@ -231,6 +231,9 @@ if HAS_TYPER:
         second_look: bool = typer.Option(
             False, "--second-look", help="Let the model compare its change with the task once more"
         ),
+        follow_up: bool = typer.Option(
+            False, "--continue", "-c", help="Build on the last task of `anka run` in this project"
+        ),
         as_json: bool = typer.Option(
             False, "--json", help="Print the result as JSON; the steps go to stderr"
         ),
@@ -271,6 +274,7 @@ if HAS_TYPER:
         executor.allow_test_changes = allow_test_changes
         executor.attempts = attempts or executor.attempts
         executor.retry_model = retry_model or executor.retry_model
+        executor.remembers = True
         succeeded = asyncio.run(
             executor.execute_autonomous_task(
                 "\n\n".join(
@@ -279,6 +283,7 @@ if HAS_TYPER:
                 approval_mode=normalized_mode,
                 max_budget_usd=budget,
                 images=images,
+                follow_up=follow_up,
             )
         )
         if as_json and executor.last_outcome is not None:

@@ -73,6 +73,10 @@ class OpenRouterAdapter(ModelAdapter):
 
         if tools:
             payload["tools"] = chat_tools(tools)
+            if model_id.lstrip("~").startswith("anthropic/"):
+                # An agent resends a growing conversation. Others cache it by themselves;
+                # Claude has to be asked, or every step costs the full price again.
+                payload["cache_control"] = {"type": "ephemeral"}
 
         if self.on_stream is not None:
             result = await stream_chat_completion(

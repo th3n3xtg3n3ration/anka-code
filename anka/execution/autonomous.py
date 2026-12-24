@@ -35,6 +35,7 @@ from anka.cli.ui.task_view import TaskView
 from anka.conversation.session import SessionManager
 from anka.execution.changes import FileChange, as_patch, decides_tests, is_test_file
 from anka.execution.checkpoint import CheckpointStore
+from anka.execution.followup import LastTask, recall, remember
 from anka.execution.lane import Lane
 from anka.execution.untested import places
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
@@ -173,6 +174,9 @@ class AutonomousExecutor:
         # Pictures that belong to the current task.
         self.images: List[Dict[str, str]] = []
         self.checkpoints = CheckpointStore(self.root_path)
+        # What the current request continues, and whether it may be continued itself.
+        self.earlier: Optional[LastTask] = None
+        self.remembers = False
         self.last_outcome: Optional[TaskOutcome] = None
 
     async def execute_autonomous_task(
@@ -181,8 +185,12 @@ class AutonomousExecutor:
         approval_mode: str = "Safe",
         max_budget_usd: Optional[float] = None,
         images: Sequence[Dict[str, str]] = (),
+        follow_up: bool = False,
     ) -> bool:
-        """Run one task; details are left in ``last_outcome``."""
+        """Run one task; details are left in ``last_outcome``.
+
+        With ``follow_up`` it continues the last remembered task of the project.
+        """
         outcome = TaskOutcome(status="failed")
         self.last_outcome = outcome
         self.images = list(images)
@@ -190,6 +198,7 @@ class AutonomousExecutor:
         try:
             self.gateway.start_task(max_budget_usd)
             outcome.usage = self.gateway.usage
+            self.earlier = recall(self.root_path) if follow_up else None
             await self._execute(outcome, user_prompt, approval_mode.lower())
         except Exception as exc:
             outcome.status = "failed"
@@ -270,6 +279,12 @@ class AutonomousExecutor:
         outcome.files = [change.path for change in changes]
         diff = as_patch(changes)
         outcome.diff = diff if len(diff) <= MAX_DIFF_CHARS else ""
+        if self.remembers:
+            asked = [*(self.earlier.requests if self.earlier else []), user_prompt]
+            try:
+                remember(self.root_path, LastTask(asked, outcome.text, changes))
+            except OSError as exc:
+                self.view.notice(f"The task cannot be continued later: {exc}")
         if not changes:
             if unattended and not self.nothing_is_fine:
                 said = f": {outcome.text.splitlines()[0]}" if outcome.text else ""
@@ -371,6 +386,9 @@ class AutonomousExecutor:
         unattended: bool,
     ) -> List[FileChange]:
         written: Set[str] = set()
+        if self.earlier is not None:
+            written.update(self.earlier.put_into(copy.root))
+            request = self.earlier.as_context(request)
         baseline: Optional[ValidationReport] = None
         # A change that passed, kept in case improving its tests breaks it.
         good: Optional[Tuple[List[FileChange], ValidationReport, str]] = None

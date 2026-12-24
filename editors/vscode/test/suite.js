@@ -64,6 +64,20 @@ exports.run = async () => {
   assert.deepEqual(files.map(read), ['mine\n', 'bye\n', null])
   await run('anka.discard')
 
+  // Going on replaces the waiting change; if that fails, it stays.
+  fs.writeFileSync(path.join(root, 'a.txt'), 'one\ntwo\n')
+  await run('anka.ask', 'Again')
+  const log = path.join(root, '..', `anka-log-${process.pid}`)
+  process.env.FAKE_ANKA = JSON.stringify({ crash: true, log })
+  await Promise.race([run('anka.continue', 'And more'), new Promise((done) => setTimeout(done, 5000))])
+  assert.ok(JSON.parse(fs.readFileSync(log, 'utf8')).includes('--continue'))
+  assert.equal(current().items.length, 3)
+  const better = { ...outcome, files: ['new.txt'], diff: PATCH.slice(PATCH.indexOf('diff --git a/new')) }
+  process.env.FAKE_ANKA = JSON.stringify({ outcome: better })
+  await run('anka.continue', 'Only the new file')
+  assert.equal(current().items.length, 1)
+  await run('anka.discard')
+
   // An answer opens beside the code.
   process.env.FAKE_ANKA = JSON.stringify({ outcome: { status: 'answered', files: [], text: '# Yes' } })
   await run('anka.ask', 'Is it?')
