@@ -10,7 +10,7 @@ import shutil
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from anka.workspace import atomic_write, config_root, resolve_workspace_path
 
@@ -37,6 +37,29 @@ class CheckpointStore:
         """Forget the oldest checkpoints."""
         for stale in self._list()[:-MAX_CHECKPOINTS_PER_WORKSPACE]:
             shutil.rmtree(stale, ignore_errors=True)
+
+    def undo_all(self, checkpoint_ids: Sequence[str]) -> List[str]:
+        """Revert several checkpoints, or none of them; return the paths.
+
+        Ids that are gone were undone before.
+        """
+        available = {path.name: path for path in self._list()}
+        chosen = sorted((name for name in set(checkpoint_ids) if name in available), reverse=True)
+        state: Dict[str, Optional[str]] = {}
+        for name in chosen:
+            manifest = json.loads((available[name] / "manifest.json").read_text(encoding="utf-8"))
+            for entry in manifest["files"]:
+                relative = entry["path"]
+                if relative not in state:
+                    path = resolve_workspace_path(self.root_path, relative)
+                    state[relative] = sha256(path.read_bytes()) if path.is_file() else None
+                if state[relative] != entry["after"]:
+                    raise RuntimeError(f"{relative} was changed by someone else in between")
+                blob = entry["blob"]
+                state[relative] = sha256((available[name] / blob).read_bytes()) if blob else None
+        for name in chosen:
+            self.undo(name)
+        return sorted(state)
 
     def undo(self, checkpoint_id: Optional[str] = None) -> Dict[str, Any]:
         """Revert one checkpoint (the latest by default) unless files changed since."""

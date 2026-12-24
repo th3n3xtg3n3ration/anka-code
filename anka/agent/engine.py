@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import tempfile
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -16,13 +18,19 @@ from anka.agent.mcp import McpHub
 from anka.agent.permissions import Permissions
 from anka.agent.programs import Programs
 from anka.agent.prompts import COMPACT_PROMPT, MODE_NOTES, build_system_prompt, text_protocol
+from anka.agent.research import (
+    HELPER_TOOLS,
+    MAX_HELPER_STEPS,
+    MAX_QUESTIONS,
+    HelperEvents,
+)
 from anka.agent.tools import READ_ONLY_MODES, Toolbox, TurnContext
 from anka.agent.websearch import WebSearch
 from anka.conversation.session import ConversationTurn, SessionManager
 from anka.execution.changes import FileChange
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
-from anka.gateway import GatewayRequest, GatewayResponse, TaskUsage
+from anka.gateway import BudgetExceededError, GatewayRequest, GatewayResponse, TaskUsage
 from anka.gateway.router import FREE_MODEL
 from anka.models.adapters.chat_format import tool_call
 from anka.protocols.messages import AnkaMessage, MessageRole
@@ -65,6 +73,17 @@ class TurnReport:
     seconds: float = 0.0
 
 
+@dataclass
+class RewindPoint:
+    """The state before one request, to which the user can return."""
+
+    request: str
+    messages: int
+    turns: int
+    checkpoint_id: str
+    changed: List[str] = field(default_factory=list)
+
+
 class Agent:
     """One conversation about one project."""
 
@@ -102,6 +121,8 @@ class Agent:
         self.turn: Optional[TurnContext] = None
         # Models that turned out to lack native tool calling.
         self._text_models: set[str] = set()
+        self.points: List[RewindPoint] = []
+        self.max_steps = MAX_STEPS
 
     # Conversation -------------------------------------------------------
 
@@ -112,7 +133,23 @@ class Agent:
 
     def _reset(self) -> None:
         self.messages, self.system_prompt, self.context_tokens = [], "", 0
+        self.points = []
         self.toolbox.forget()
+
+    def rewind(self, index: int, *, files: bool) -> RewindPoint:
+        """Return to before a request; put its and all later changes back if wanted."""
+        point = self.points[index]
+        if files:
+            self.checkpoints.undo_all([item.checkpoint_id for item in self.points[index:]])
+        del self.messages[point.messages :]
+        del self.points[index:]
+        session = self.sessions.get_or_create_session()
+        del session.turns[point.turns :]
+        session.messages = [_stored(item) for item in self.messages]
+        self.sessions.save_session(session)
+        self.context_tokens = _estimate(self.messages)
+        self.toolbox.forget()
+        return point
 
     def resume(self, session_id: str) -> int:
         """Continue a stored conversation; return its number of turns."""
@@ -143,15 +180,28 @@ class Agent:
         model: str,
         mode: str = "ask",
         images: Sequence[Dict[str, str]] = (),
+        into: Optional[TaskUsage] = None,
     ) -> TurnReport:
-        """Work on one request until it is answered, declined, or stopped."""
+        """Work on one request until it is answered, declined, or stopped.
+
+        ``into`` collects the usage, also when the request fails.
+        """
         started = time.monotonic()
         await self._start_mcp()
-        report = TurnReport()
+        report = TurnReport(usage=into or TaskUsage())
         checkpoint = self.checkpoints.begin(" ".join(request.split())[:200])
         turn = self.turn = TurnContext(mode=mode, checkpoint=checkpoint)
         if not self.system_prompt:
             self.system_prompt = build_system_prompt(self.root_path, self.toolbox._files())
+        point = RewindPoint(
+            request,
+            len(self.messages),
+            len(self.sessions.get_or_create_session().turns),
+            checkpoint.id,
+        )
+        self.points.append(point)
+        if self.toolbox.only is None:
+            self.toolbox.research = lambda questions: self._research(questions, model, report)
         note = MODE_NOTES.get(mode)
         self._add(
             MessageRole.USER,
@@ -164,10 +214,57 @@ class Agent:
             self.turn = None
             self._answer_open_calls()
             checkpoint.finish()
-            report.changed = checkpoint.changed
+            report.changed = point.changed = checkpoint.changed
             report.seconds = time.monotonic() - started
             self._save(request, model, report)
         return report
+
+    async def _research(self, questions: List[str], model: str, report: TurnReport) -> str:
+        """Let one helper per question work at the same time."""
+        # A local server answers one after the other; waiting there would time out.
+        free = asyncio.Semaphore(1 if _is_local(model) else MAX_QUESTIONS)
+        left = None
+        if self.max_budget_usd is not None:
+            left = max(0.0, self.max_budget_usd - report.usage.cost_usd) / len(questions)
+
+        async def ask(number: int, question: str) -> str:
+            async with free:
+                with tempfile.TemporaryDirectory(prefix="anka-helper-") as folder:
+                    helper = Agent(
+                        self.gateway,
+                        self.root_path,
+                        HelperEvents(number, self.events.tool_output),
+                        session_manager=SessionManager(Path(folder) / "sessions"),
+                        checkpoints=CheckpointStore(self.root_path, Path(folder) / "checkpoints"),
+                        max_budget_usd=left,
+                    )
+                    helper.toolbox.only = HELPER_TOOLS
+                    helper.max_steps = MAX_HELPER_STEPS
+                    helper._text_models = self._text_models
+                    usage = TaskUsage()
+                    try:
+                        found = await helper.run(question, model=model, mode="research", into=usage)
+                        answer = found.text or "(no answer)"
+                        if found.status == "stopped":
+                            answer = f"(unfinished) {answer}"
+                    except BudgetExceededError:
+                        raise
+                    except RuntimeError as exc:
+                        answer = f"(failed: {exc})"
+                    finally:
+                        report.usage.add(usage)
+            return f"Question {number}: {question}\n{answer}"
+
+        tasks = [
+            asyncio.ensure_future(ask(number, question))
+            for number, question in enumerate(questions, start=1)
+        ]
+        try:
+            return "\n\n".join(await asyncio.gather(*tasks))
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _start_mcp(self) -> None:
         """Start the user's tool servers with the first request that could need them."""
@@ -182,7 +279,7 @@ class Agent:
         repeats: Dict[str, int] = {}
         repairs = 0
         nudged = False
-        for _step in range(MAX_STEPS):
+        for _step in range(self.max_steps):
             self._take_messages()
             await self._compact_if_needed(model, request, report)
             response = await self._request(model, report)
@@ -279,7 +376,7 @@ class Agent:
                 f"This request has used its budget of ${self.max_budget_usd:.2f} "
                 "(budget.max_usd_per_task in the configuration)"
             )
-        is_local = ":" in model and "/" not in model
+        is_local = _is_local(model)
         for _attempt in range(3):
             as_text = model in self._text_models
             tools = self.toolbox.specs
@@ -370,6 +467,7 @@ class Agent:
             with_images = [item for item in self.messages if item.metadata.get("images")]
             metadata = {"images": with_images[-1].metadata["images"]} if with_images else {}
         self.messages = [AnkaMessage(MessageRole.USER, text, metadata)]
+        self.points = []  # What came before them no longer exists.
         self.system_prompt = build_system_prompt(self.root_path, self.toolbox._files())
         self.context_tokens = _estimate(self.messages)
 
@@ -436,6 +534,10 @@ def repair_request(failure: str) -> str:
         "[Automatic check: the project's tests fail after your change. Fix the cause in "
         f"the code, do not weaken the tests.]\n{failure}"
     )
+
+
+def _is_local(model: str) -> bool:
+    return ":" in model and "/" not in model
 
 
 def _stored(message: AnkaMessage) -> Dict[str, Any]:

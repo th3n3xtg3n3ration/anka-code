@@ -33,6 +33,15 @@ class TaskUsage:
         self.cost_usd += max(0.0, response.cost_usd)
         self.models[response.model_name] = self.models.get(response.model_name, 0) + 1
 
+    def add(self, other: "TaskUsage") -> None:
+        """Include what a part of the task used."""
+        self.requests += other.requests
+        self.prompt_tokens += other.prompt_tokens
+        self.completion_tokens += other.completion_tokens
+        self.cost_usd += other.cost_usd
+        for name, count in other.models.items():
+            self.models[name] = self.models.get(name, 0) + count
+
 
 class MeteredGateway:
     """Wrap a gateway so that no stage can spend outside the task budget."""

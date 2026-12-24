@@ -640,3 +640,43 @@ def test_the_latest_conversation_is_continued(console_shell, monkeypatch):
     shell.start(resume=True)
     assert "Last: hi there" in shell.console.file.getvalue()
     assert [item.content for item in shell.agent.messages] == ["hi there", "Hello."]
+
+
+def choosing(monkeypatch, shell, *values):
+    answers = list(values)
+
+    async def choose(_title, options, *_rest, **_named):
+        answer = answers.pop(0)
+        assert answer in [option.value for option in options]
+        return answer
+
+    monkeypatch.setattr(shell.screen, "choose_async", choose)
+
+
+def test_notes_go_into_the_file_the_project_has(console_shell, monkeypatch):
+    Path("CLAUDE.md").write_text("# Rules\n\nBe kind.\n", encoding="utf-8")
+    choosing(monkeypatch, console_shell, "project", "project", "project", "personal")
+    assert "Noted in" in console_shell.run("/remember use tabs")
+    assert "noted already" in console_shell.run("/remember use tabs")
+    console_shell.run("/remember run   make check")
+    text = Path("CLAUDE.md").read_text(encoding="utf-8")
+    assert text == "# Rules\n\nBe kind.\n\n## Notes\n\n- use tabs\n- run make check\n"
+    console_shell.run("/remember answer briefly")
+    assert "- answer briefly" in (config_root() / "AGENTS.md").read_text(encoding="utf-8")
+    assert not Path("AGENTS.md").exists()
+    with pytest.raises(RuntimeError, match="Usage"):
+        console_shell.run("/remember")
+
+
+def test_going_back_offers_the_request_again(console_shell, monkeypatch):
+    with pytest.raises(RuntimeError, match="no earlier request"):
+        console_shell.run("/rewind")
+    console_shell.state.mode = "auto"
+    console_shell.agent.gateway = ScriptedGateway(
+        call("write_file", path="a.txt", content="x"), "Made."
+    )
+    console_shell.run("make a file")
+    choosing(monkeypatch, console_shell, "0", "yes")
+    assert "You are back" in console_shell.run("/rewind")
+    assert not Path("a.txt").exists() and console_shell.agent.messages == []
+    assert console_shell.screen.buffer.text == "make a file"

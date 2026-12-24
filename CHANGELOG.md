@@ -3,6 +3,15 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.6.0 (2026-12-24)
+
+- Helpers: for questions that need much reading, Anka sends up to four helpers that
+  search the project at the same time and return only their answers.
+- `/rewind` goes back to before any earlier request, with or without the files.
+- `/remember` notes something for all later conversations, in this project or in all.
+- MCP servers can be reached by an address, not only started as a program.
+- Of very long project instructions, the end is read as well.
+
 ## 0.5.0 (2026-12-24)
 
 - Anka can start programs that keep running, such as a development server, read

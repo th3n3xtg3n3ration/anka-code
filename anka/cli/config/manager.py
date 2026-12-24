@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 
 class ConfigError(RuntimeError):
@@ -44,13 +44,22 @@ class EndpointConfig(BaseModel):
 
 
 class McpServerConfig(BaseModel):
-    """A program that offers tools over the Model Context Protocol."""
+    """Tools over the Model Context Protocol: a program to start, or an address."""
 
-    command: str = Field(min_length=1)
+    command: str = ""
+    url: str = Field(default="", pattern=r"^(https?://.+)?$")
+    # Sent to the address; ${NAME} works as in env.
+    headers: Dict[str, str] = Field(default_factory=dict)
     args: List[str] = Field(default_factory=list)
     # ${NAME} stands for a variable of the user's environment.
     env: Dict[str, str] = Field(default_factory=dict)
     enabled: bool = True
+
+    @model_validator(mode="after")
+    def _one_way(self) -> "McpServerConfig":
+        if bool(self.command) == bool(self.url):
+            raise ValueError("needs either command or url")
+        return self
 
 
 class SearchConfig(BaseModel):

@@ -13,6 +13,7 @@ from anka.workspace import config_root
 INSTRUCTION_FILES = ("AGENTS.md", "ANKA.md", "CLAUDE.md")
 MAX_INSTRUCTION_CHARS = 20_000
 MAX_LISTED = 60
+NOTES_HEADING = "## Notes"
 
 SYSTEM_PROMPT = """\
 You are Anka, a coding agent working in the user's terminal, in their project folder.
@@ -48,6 +49,10 @@ what is done, and what is still open. Leave out pleasantries and abandoned attem
 user's language, as short as possible without losing facts."""
 
 MODE_NOTES = {
+    "research": "[You are a helper of another agent. Find the answer to the question below by "
+    "searching and reading this project; you cannot change or run anything. Answer in a few "
+    "sentences or a short list, with path:line for every fact, and say what you could not find. "
+    "Nobody can answer questions.]",
     "plan": "[Plan mode is on: change nothing. Explore the project, then present a short plan of "
     "the steps and files, and end by asking whether to carry it out.]",
     "unattended": "[Nobody can answer questions during this task: decide yourself and finish it. "
@@ -66,6 +71,22 @@ def project_instructions(root_path: Path) -> List[Path]:
     return [path for path in candidates if path.is_file()]
 
 
+def remember(path: Path, note: str) -> bool:
+    """Add a note to an instruction file; return False if it is there already."""
+    line = f"- {' '.join(note.split())}"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    if line in text.splitlines():
+        return False
+    lines = text.rstrip().splitlines()
+    headings = [item for item in lines if item.startswith("#")]
+    if not headings or headings[-1] != NOTES_HEADING:
+        lines += ["", NOTES_HEADING, ""] if lines else [NOTES_HEADING, ""]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # In place, so that a link stays a link.
+    path.write_text("\n".join([*lines, line]) + "\n", encoding="utf-8")
+    return True
+
+
 def build_system_prompt(root_path: Path, files: Sequence[str]) -> str:
     """Compose the prompt once per conversation; later changes go into messages."""
     parts = [SYSTEM_PROMPT]
@@ -80,7 +101,10 @@ def build_system_prompt(root_path: Path, files: Sequence[str]) -> str:
     )
     for path in project_instructions(root_path):
         try:
-            text = path.read_text(encoding="utf-8")[:MAX_INSTRUCTION_CHARS].strip()
+            text = path.read_text(encoding="utf-8").strip()
+            if len(text) > MAX_INSTRUCTION_CHARS:  # Notes are at the end.
+                half = MAX_INSTRUCTION_CHARS // 2
+                text = f"{text[:half]}\n[... shortened ...]\n{text[-half:]}"
         except (OSError, UnicodeDecodeError):
             continue
         if text:

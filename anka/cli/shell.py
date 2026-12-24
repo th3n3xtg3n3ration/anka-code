@@ -24,6 +24,7 @@ from anka.agent.images import find_images, image_names
 from anka.agent.mcp import McpHub
 from anka.agent.permissions import Permissions
 from anka.agent.programs import Programs
+from anka.agent.prompts import INSTRUCTION_FILES, project_instructions, remember
 from anka.agent.websearch import WebSearch
 from anka.cli import language
 from anka.cli.commands import (
@@ -158,6 +159,8 @@ class AnkaInteractiveShell:
         self.handlers: Dict[str, Callable[[str], Awaitable[None]]] = {
             name: getattr(self, f"_command_{name[1:]}") for name in COMMANDS
         }
+        # Requests as the user typed them, unlike those that commands write.
+        self._plain: set[str] = set()
         self._work: Optional[asyncio.Task[None]] = None
         self._inbox: Optional[asyncio.Queue[str]] = None
 
@@ -310,6 +313,7 @@ class AnkaInteractiveShell:
                 return
             await self._run_agent(own.request(argument), typed=argument)
             return
+        self._plain.add(text)
         await self._run_agent(text)
 
     def _refresh_state(self) -> None:
@@ -479,6 +483,34 @@ class AnkaInteractiveShell:
     async def _command_init(self, _argument: str) -> None:
         await self._run_agent(INIT_REQUEST)
 
+    async def _command_remember(self, argument: str) -> None:
+        self._require(argument, "/remember")
+        found = [path for path in project_instructions(self.root_path) if self._is_ours(path)]
+        project = found[0] if found else self.root_path / INSTRUCTION_FILES[0]
+        personal = config_root() / INSTRUCTION_FILES[0]
+        choice = await self.screen.choose_async(
+            t("Where does this apply?"),
+            [
+                Option("project", t("In this project"), project.name),
+                Option("personal", t("In all my projects"), str(personal)),
+            ],
+        )
+        if not choice:
+            return
+        path = project if choice == "project" else personal
+        if not remember(path, argument):
+            self.console.print(Text(t("That is noted already."), LOOK.muted))
+            return
+        # The instructions are read once per conversation.
+        self.agent.tell(f"the user wants you to remember from now on: {argument}")
+        self.agent.toolbox.forget()
+        self.console.print(
+            Text.assemble(("✓ ", LOOK.good), t("Noted in {path}", path=printable(str(path))))
+        )
+
+    def _is_ours(self, path: Path) -> bool:
+        return path.parent == self.root_path
+
     async def _command_retry(self, _argument: str) -> None:
         if not self.last_request[0]:
             raise RuntimeError(t("There is no earlier request in this session"))
@@ -551,6 +583,44 @@ class AnkaInteractiveShell:
         names = ", ".join(entry["path"] for entry in manifest["files"])
         self.agent.tell(f"the user undid your changes to {names}")
         self.agent.toolbox.forget()
+
+    async def _command_rewind(self, _argument: str) -> None:
+        points = self.agent.points
+        if not points:
+            raise RuntimeError(t("There is no earlier request in this session"))
+        options = [
+            Option(
+                str(index),
+                printable(" ".join(point.request.split()))[:60],
+                counted(len(point.changed), "{count} file changed", "{count} files changed")
+                if point.changed
+                else "",
+            )
+            for index, point in reversed(list(enumerate(points)))
+        ]
+        choice = await self.screen.choose_async(t("Go back to before which request?"), options)
+        if not choice:
+            return
+        index = int(choice)
+        changed = sorted({path for point in points[index:] for path in point.changed})
+        files = "yes"
+        if changed:
+            files = await self.screen.choose_async(
+                t("Put the files back as well?"),
+                [
+                    Option("yes", t("Yes, files and conversation"), ", ".join(changed)[:60], "y"),
+                    Option("no", t("No, only the conversation"), key="n"),
+                ],
+            )
+            if not files:
+                return
+        point = self.agent.rewind(index, files=files == "yes")
+        if files == "no":
+            self.agent.tell(f"files changed since then, look at them again: {', '.join(changed)}")
+        if point.request in self._plain:  # To be changed and sent again.
+            self.screen.buffer.text = point.request
+            self.screen.buffer.cursor_position = len(point.request)
+        self.console.print(f"[green]✓[/green] {t('You are back before that request.')}")
 
     async def _command_programs(self, _argument: str) -> None:
         running = self.programs.running

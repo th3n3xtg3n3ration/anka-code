@@ -74,7 +74,8 @@ anka
 | `!git status` | Komutu kendin çalıştırırsın |
 | `/plan` | Dosyalara dokunmadan önce planlar |
 | `/review` · `/commit` · `/pr` | Değişiklikleri inceler, commit eder, pull request açar |
-| `/undo` | Son isteği geri alır |
+| `/undo` · `/rewind` | Son isteği geri alır ya da daha geriye döner |
+| `/remember` | Sonraki konuşmalar için not alır |
 | `/model` · `/theme` | Modeli, renkleri ve maskotu seçer |
 | `/help` | Geri kalan her şeyi gösterir |
 
@@ -90,7 +91,7 @@ Ayrıntılı belgeler İngilizcedir.
 - [Mimari](docs/architecture.md) ve [bilinen sınırlar](docs/limits.md)
 - [Güvenlik](SECURITY.md) · [Katkı](CONTRIBUTING.md) · [Değişiklikler](CHANGELOG.md)
 
-Anka Code daha genç: 0.5 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
+Anka Code daha genç: 0.6 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
 değişiklikleri yayına almadan önce oku.
 
 ## Lisans

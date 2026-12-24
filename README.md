@@ -74,7 +74,8 @@ anka
 | `!git status` | Run a command yourself |
 | `/plan` | Think a change through before touching files |
 | `/review` · `/commit` · `/pr` | Check your changes, commit them, open a pull request |
-| `/undo` | Take the last request back |
+| `/undo` · `/rewind` | Take back the last request, or go back further |
+| `/remember` | Note something for all later conversations |
 | `/model` · `/theme` | Choose the model, the colors, and the mascot |
 | `/help` | See everything else |
 
@@ -88,7 +89,7 @@ The small phoenix in the corner shows what Anka is doing.
 - [Architecture](docs/architecture.md) and [known limits](docs/limits.md)
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-Anka Code is young: version 0.5 is an alpha. Use it in projects under version
+Anka Code is young: version 0.6 is an alpha. Use it in projects under version
 control, and read its changes before you ship them.
 
 ## License

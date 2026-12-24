@@ -34,6 +34,7 @@ MOODS = {
     "read_file": "reading",
     "search": "searching",
     "fetch_url": "searching",
+    "research": "searching",
     "web_search": "searching",
     "edit_file": "writing",
     "write_file": "writing",
@@ -69,6 +70,7 @@ BUSY_LABELS = {
     "web_search": "Searching the web",
     "update_plan": "Planning",
     "ask_user": "Asking",
+    "research": "Researching",
     "start_program": "Starting a program",
     "read_program": "Looking at a program",
     "stop_program": "Stopping a program",
@@ -324,6 +326,15 @@ class AgentView(AgentEvents):
                 self._headline("Used", f"{server} · {tool} {summary}", color=color, limit=160)
             )
             self._show_result(outcome.note or outcome.content)
+        elif name == "research" and not outcome.failed:
+            questions = outcome.note.splitlines()
+            self._block(
+                self._headline(
+                    "Researched", counted(len(questions), "{count} question", "{count} questions")
+                ),
+                *(Text(f"  │ {printable(item)}", style=LOOK.muted) for item in questions),
+            )
+            self._remember(outcome.content)
         elif name in PROGRAM_VERBS and not outcome.content.startswith("Error:"):
             subject = str(args.get("command") or f"#{args.get('number')}")
             color = LOOK.bad if outcome.failed else ""

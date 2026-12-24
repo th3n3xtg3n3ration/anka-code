@@ -99,7 +99,7 @@ class McpServer:
             await self.close()
             self.error = error
 
-    async def _start(self) -> None:
+    async def _connect(self) -> None:
         self._log = tempfile.TemporaryFile()
         self._process = await asyncio.create_subprocess_exec(
             self.config.command,
@@ -113,6 +113,9 @@ class McpServer:
             start_new_session=True,
         )
         self._reader = asyncio.ensure_future(self._read())
+
+    async def _start(self) -> None:
+        await self._connect()
         await self._request(
             "initialize",
             {
@@ -141,10 +144,7 @@ class McpServer:
             if not name.startswith("ANKA_") and not name.endswith("_API_KEY")
         }
         for name, value in self.config.env.items():
-            missing = [word for word in VARIABLE.findall(value) if word not in own]
-            if missing:
-                raise McpError(f"the environment variable {', '.join(missing)} is not set")
-            env[name] = VARIABLE.sub(lambda match: own[match.group(1)], value)
+            env[name] = filled_in(value, own)
         return env
 
     def _tool(self, item: Any) -> Optional[McpTool]:
@@ -286,12 +286,24 @@ class McpServer:
         self.tools = []
 
 
+def filled_in(value: str, variables: Mapping[str, str] = os.environ) -> str:
+    """Replace ${NAME} by the user's variables."""
+    missing = [word for word in VARIABLE.findall(value) if word not in variables]
+    if missing:
+        raise McpError(f"the environment variable {', '.join(missing)} is not set")
+    return VARIABLE.sub(lambda match: variables[match.group(1)], value)
+
+
 class McpHub:
     """All configured servers, started when they are first needed."""
 
     def __init__(self, servers: Dict[str, McpServerConfig], root_path: Path) -> None:
+        from anka.agent.mcp_http import HttpMcpServer
+
         self.servers = [
-            McpServer(name, config, root_path) for name, config in servers.items() if config.enabled
+            (HttpMcpServer if config.url else McpServer)(name, config, root_path)
+            for name, config in servers.items()
+            if config.enabled
         ]
         self.started = False
         self._tools: Dict[str, Tuple[McpServer, McpTool]] = {}

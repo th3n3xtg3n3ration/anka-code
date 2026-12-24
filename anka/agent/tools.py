@@ -16,13 +16,14 @@ import urllib.request
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
 from anka.agent.events import AgentEvents, Approval, FileChange
 from anka.agent.mcp import McpHub
 from anka.agent.permissions import Permissions, command_rule, fetch_rule
 from anka.agent.programs import PROGRAM_SPECS, Program, Programs
+from anka.agent.research import MAX_QUESTIONS, RESEARCH_SPEC, read_questions
 from anka.agent.review import CodeReviewer
 from anka.agent.websearch import SearchError, WebSearch
 from anka.conversation.tools import (
@@ -48,7 +49,7 @@ MAX_SNAPSHOT_FILE_BYTES = 1_000_000
 MAX_SNAPSHOT_BYTES = 64_000_000
 MAX_FETCH_BYTES = 2_000_000
 # "review" is "plan" without the request to present a plan.
-READ_ONLY_MODES = {"plan", "review"}
+READ_ONLY_MODES = {"plan", "review", "research"}
 # Work on a copy of the project while nobody can be asked.
 UNATTENDED = "unattended"
 ACCESS_LEVELS = ("read", "write", "full")
@@ -204,19 +205,26 @@ class Toolbox(WorkspaceTools):
         self.programs = programs
         # Formatters the user did not want in this session.
         self._unwanted: set[str] = set()
+        # Set by the agent; helpers have none, and only the tools named in "only".
+        self.research: Optional[Callable[[List[str]], Awaitable[str]]] = None
+        self.only: Optional[Sequence[str]] = None
         self._seen: Dict[str, bytes] = {}
         self._scratch: Optional[tempfile.TemporaryDirectory[str]] = None
         self._tools: Dict[str, Callable[..., Awaitable[ToolOutcome]]] = {
             spec["name"]: getattr(self, f"_tool_{spec['name']}") for spec in TOOL_SPECS
         }
         self._tools["web_search"] = self._web_search
+        self._tools["research"] = self._research
         for spec in PROGRAM_SPECS:
             self._tools[spec["name"]] = getattr(self, f"_{spec['name']}")
 
     @property
     def specs(self) -> List[Dict[str, Any]]:
+        if self.only is not None:
+            return [spec for spec in TOOL_SPECS if spec["name"] in self.only]
         return [
             *TOOL_SPECS,
+            *([RESEARCH_SPEC] if self.research is not None else []),
             *([self.web.spec] if self.web is not None else []),
             *(PROGRAM_SPECS if self.programs is not None else []),
             *(self.mcp.specs if self.mcp is not None else []),
@@ -801,6 +809,13 @@ class Toolbox(WorkspaceTools):
         ]
         self.events.plan(plan)
         return ToolOutcome("Plan updated.")
+
+    async def _research(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
+        questions = read_questions(args["questions"])
+        if not questions or len(questions) > MAX_QUESTIONS:
+            raise ToolError(f"send one to {MAX_QUESTIONS} questions")
+        assert self.research is not None
+        return ToolOutcome(await self.research(questions), note="\n".join(questions))
 
     async def _tool_ask_user(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         options = args["options"] if isinstance(args["options"], list) else []

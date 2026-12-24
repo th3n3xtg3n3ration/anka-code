@@ -45,9 +45,11 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `/commit [hint]` | Commit the current changes with a fitting message |
 | `/pr [hint]` | Open a pull request for the work on this branch |
 | `/init` | Write AGENTS.md: what Anka should know about this project |
+| `/remember <note>` | Note something for all later conversations |
 | `/retry` | Send the last request again |
 | `/diff` | Show uncommitted changes |
 | `/undo` | Revert everything the last request changed |
+| `/rewind` | Go back to before an earlier request |
 | `/test` | Run the project's tests in the sandbox |
 | `/programs` | Programs Anka started, and stopping them |
 | `/status` | Project, model, and safety at a glance |
@@ -77,6 +79,13 @@ in English. `/language tr` and `/language en` switch, and the choice is
 remembered. Windows under 60 columns and terminals without colors show the
 console without the mascot.
 
+`/rewind` lists the requests of this session. Choosing one brings back the
+conversation as it was before it and, if you want, the files. It refuses if you have
+edited one of those files since. There is no way back behind `/compact`.
+
+For questions that need much reading, Anka sends helpers. They work at the same
+time, can only search and read, and count towards the budget.
+
 ## What Anka may do
 
 Commands run in a sandbox: no network, no credentials, no `.env` files, and no
@@ -97,7 +106,8 @@ either, every command needs your approval and changes are not tested.
 ## Project instructions and your own commands
 
 Anka reads `AGENTS.md` (or `ANKA.md`, `CLAUDE.md`) in the project folder and
-`~/.anka/AGENTS.md`. `/init` writes a first version.
+`~/.anka/AGENTS.md`. `/init` writes a first version, and
+`/remember always use tabs` adds a note to the project's file or to your own.
 
 `/pr` needs the GitHub CLI (`gh`), signed in. You see every command that pushes or
 creates something before it runs, unless you allowed exactly that one for good.
@@ -260,8 +270,18 @@ mcp_servers:
       TOKEN: ${ISSUES_TOKEN}         # taken from your environment
 ```
 
+A server on the network has an address instead:
+
+```yaml
+mcp_servers:
+  docs:
+    url: https://example.com/mcp
+    headers:
+      Authorization: Bearer ${DOCS_TOKEN}
+```
+
 They start with your first request. `/mcp` shows them and their tools, and
-`/mcp restart` starts them again. They run outside the sandbox, so Anka asks
+`/mcp restart` starts them again. They are outside the sandbox, so Anka asks
 before using a tool until you allow it for this project.
 
 ## Settings and files

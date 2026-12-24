@@ -99,7 +99,7 @@ def _request_json(
     return result
 
 
-async def _in_daemon_thread(work: Callable[[threading.Event], Any]) -> Any:
+async def in_daemon_thread(work: Callable[[threading.Event], Any]) -> Any:
     """Run blocking I/O without tying the event loop's shutdown to it.
 
     The loop joins its own executor on shutdown, so Ctrl+C would hang there
@@ -145,7 +145,7 @@ async def post_json(
     timeout: float = 60.0,
 ) -> Dict[str, Any]:
     """POST a JSON payload without blocking the asyncio event loop."""
-    return await _in_daemon_thread(lambda _abandoned: _request_json(url, headers, payload, timeout))
+    return await in_daemon_thread(lambda _abandoned: _request_json(url, headers, payload, timeout))
 
 
 async def stream_json(
@@ -191,7 +191,7 @@ async def stream_json(
                 except RuntimeError:
                     return
 
-    await _in_daemon_thread(work)
+    await in_daemon_thread(work)
     if failures:
         raise failures[0]
 
