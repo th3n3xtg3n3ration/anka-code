@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -16,6 +15,7 @@ from anka.cli.config.manager import McpServerConfig
 from anka.models.adapters.google import _declaration
 from tests.scripted import MODEL, call
 from tests.unit.test_agent import make
+from tests.unit.test_programs import alive, gone
 
 SERVER = str(Path(__file__).parent.parent / "mcp_server.py")
 
@@ -87,15 +87,9 @@ async def test_closing_ends_everything_a_server_started(tmp_path):
     hub = McpHub({"demo": config("child", env={"CHILD_FILE": str(noted)})}, tmp_path)
     await hub.start()
     child = int(noted.read_text())
-    os.kill(child, 0)
+    assert alive(child)
     await hub.close()
-    for _ in range(50):
-        try:
-            os.kill(child, 0)
-        except ProcessLookupError:
-            return
-        await asyncio.sleep(0.05)
-    raise AssertionError("still running")
+    assert await gone(child)
 
 
 # In a conversation --------------------------------------------------------

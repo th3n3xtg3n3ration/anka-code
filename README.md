@@ -21,11 +21,20 @@ broke. You see every step, and one command takes it all back.
 
 ## Install
 
-Anka runs on macOS and Linux with Python 3.9 or newer.
+On macOS and Linux, with Git and either Python 3.9 or newer or [uv](https://docs.astral.sh/uv):
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/th3n3xtg3n3ration/anka-code/main/install.sh | sh
+```
+
+Or with pipx, which also works on Windows:
 
 ```bash
 pipx install git+https://github.com/th3n3xtg3n3ration/anka-code.git
 ```
+
+On Windows, Anka cannot test its changes yet, because there is no sandbox. Install it
+inside WSL to get everything.
 
 Pick a model. OpenRouter has free ones, and models in a running
 [Ollama](https://ollama.com) are found without any setup:
@@ -44,8 +53,8 @@ anka
 ## What it does
 
 - **Tests its work.** After a change, Anka runs your tests (Python, JavaScript, Go,
-  Rust, Java, Ruby, or your own command) on a copy of the project and repairs failures it caused. It also checks that its new tests
-  fail without the change.
+  Rust, Java, Ruby, or your own command) on a copy of the project and repairs
+  failures it caused. It also checks that its new tests fail without the change.
 - **Asks first.** You see the diff before a file changes. `Shift+Tab` switches to
   editing freely, or to planning only.
 - **Stays in a sandbox.** Commands run without network, without your credentials,
@@ -58,7 +67,8 @@ anka
   whose tests pass are applied. Tasks can run side by side, and a stronger model
   can take over when a cheap one fails.
 - **Solves GitHub issues.** `anka issue 12`, or a label, leads to a tested pull request.
-- **Knows its way around.** A code map shows where things are defined and used.
+- **Knows its way around.** A code map shows where things are defined and used, and
+  after an edit, Anka looks at the places that use what it changed.
 - **Uses the model you choose.** Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter,
   a local model through Ollama, or any server that speaks the OpenAI protocol.
 - **Looks at pictures and PDF files.** Drop them into the terminal, or press `Ctrl+V`.
@@ -67,6 +77,7 @@ anka
 - **Follows your rules.** Linters after each change, hooks around each step, and
   skills and agents that you describe in a text file.
 - **Can be measured.** `anka bench` shows which model is good enough for you.
+- **Works in VS Code.** [An extension](editors/vscode) shows each tested change as a diff.
 - **Fits into scripts.** `anka run --json` answers with a patch and a test result.
 - **Speaks English and Turkish.** `/language` switches.
 
@@ -96,7 +107,7 @@ The small phoenix in the corner shows what Anka is doing.
 - [Architecture](docs/architecture.md) and [known limits](docs/limits.md)
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-Anka Code is young: version 0.11 is an alpha. Use it in projects under version
+Anka Code is young: version 0.12 is an alpha. Use it in projects under version
 control, and read its changes before you ship them.
 
 ## License

@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import subprocess
 import sys
 
@@ -38,7 +39,8 @@ def test_pictures_are_found_however_they_are_written(project):
     spaced = str(project / "Ekran Resmi 1.png")
     assert names("why does @a.png look like this?", project) == ["a.png"]
     assert names(f"see {project}/a.png, and @a.png.", project) == ["a.png"]
-    assert names(spaced.replace(" ", "\\ ") + " fix", project) == ["Ekran Resmi 1.png"]
+    if os.name != "nt":
+        assert names(spaced.replace(" ", "\\ ") + " fix", project) == ["Ekran Resmi 1.png"]
     assert names(f"'{spaced}' fix", project) == ["Ekran Resmi 1.png"]
     assert names(f'@"{spaced}"', project) == ["Ekran Resmi 1.png"]
     assert names(f"{project}/10.05.12\u202fPM.png", project) == ["10.05.12\u202fPM.png"]

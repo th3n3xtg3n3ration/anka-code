@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import List, Tuple
+
+from anka.agent.mentions import mention, mentioned_path
 
 MAX_DOCUMENT_BYTES = 50_000_000
 MAX_PAGES_AT_ONCE = 20
@@ -12,14 +13,7 @@ MAX_PAGE_CHARS = 14_000
 # What a request may carry; the rest is read with read_file, if the file is in the project.
 MAX_ATTACHED_CHARS = 60_000
 MAX_DOCUMENTS = 5
-MENTION = re.compile(
-    r"""(?:^|(?<=[\s(]))(?:
-        @?'(?P<single>[^'\n]+\.pdf)' |
-        @?"(?P<double>[^"\n]+\.pdf)" |
-        (?P<plain>(?:@|~/|/)(?:\\.|[^\\ \t\n'"])*?\.pdf)(?!\w)
-    )""",
-    re.IGNORECASE | re.VERBOSE,
-)
+MENTION = mention(r"\.pdf")
 
 
 def read_pdf(path: Path, first: int = 1, limit: int = MAX_PAGE_CHARS) -> Tuple[str, int, int]:
@@ -64,9 +58,7 @@ def find_documents(text: str, root_path: Path) -> Tuple[str, List[str], List[str
     problems: List[str] = []
     seen = set()
     for match in MENTION.finditer(text):
-        plain = match["plain"]
-        name = re.sub(r"\\(.)", r"\1", plain) if plain else match["single"] or match["double"]
-        path = root_path / Path(name[1:] if name.startswith("@") else name).expanduser()
+        path = mentioned_path(match, root_path)
         if path in seen or not path.is_file() or len(seen) == MAX_DOCUMENTS:
             continue
         seen.add(path)

@@ -107,6 +107,8 @@ def test_the_cache_is_used_only_where_needed_and_does_not_grow_forever(tmp_path,
     root = build(tmp_path / "go", GO)
     env, [folder] = build_environment(root)
     assert env["GOPROXY"] == "off" and env["GOCACHE"].startswith(str(folder))
+    # A copy uses what was built for the project.
+    assert build_environment(build(tmp_path / "copy", GO), root)[1] == [folder]
     old = folder.parent / "old"
     build(old, {"used": "", "big": ""})
     month = time.time() - 31 * 86_400

@@ -2,8 +2,10 @@
 
 import asyncio
 import os
+import subprocess
 import sys
 import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -15,8 +17,10 @@ from tests.scripted import MODEL, call
 from tests.unit.test_agent import make
 
 YES, NO = Decision(True), Decision(False)
+PYTHON = Path(sys.executable).as_posix()
+SLEEPER = f"{PYTHON} -c 'import os, time; print(os.getpid(), flush=True); time.sleep(300)'"
 SERVER = (
-    f'{sys.executable} -uc \'import http.server as h; s = h.HTTPServer(("127.0.0.1", 0), '
+    f'{PYTHON} -uc \'import http.server as h; s = h.HTTPServer(("127.0.0.1", 0), '
     'h.SimpleHTTPRequestHandler); print("port", s.server_port, flush=True); s.serve_forever()\''
 )
 
@@ -29,6 +33,9 @@ def programs(tmp_path):
 
 
 def alive(pid):
+    if os.name == "nt":
+        listing = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True)
+        return str(pid).encode() in listing.stdout
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -59,7 +66,8 @@ async def test_a_server_runs_until_it_is_stopped(programs, tmp_path):
 
 
 async def test_stopping_reaches_what_a_program_started(programs, tmp_path):
-    program = await programs.start("trap '' TERM; sleep 300 & echo $!; wait; sleep 300")
+    program = await programs.start(f"trap '' TERM; {SLEEPER} & wait; sleep 300")
+    await programs.wait(program, 10)
     child = int(program.news())
     assert alive(child)
     await program.stop()
@@ -67,7 +75,8 @@ async def test_stopping_reaches_what_a_program_started(programs, tmp_path):
 
 
 async def test_leaving_ends_everything_even_after_the_first_process(programs):
-    program = await programs.start("sleep 300 & echo $!")
+    program = await programs.start(f"{SLEEPER} &")
+    await asyncio.sleep(1)
     assert not program.running
     child = int(program.news())
     programs.close()

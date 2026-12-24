@@ -1,6 +1,7 @@
 """Durable queue and unattended worker tests."""
 
 import asyncio
+import os
 import stat
 
 import pytest
@@ -178,4 +179,4 @@ def test_crashed_task_is_retried_once_then_failed(store, tmp_path, monkeypatch):
 def test_idempotency_key_and_private_file(store, tmp_path):
     first = store.submit(tmp_path, "task", idempotency_key="k")
     assert store.submit(tmp_path, "task", idempotency_key="k").id == first.id
-    assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
+    assert os.name == "nt" or stat.S_IMODE(store.path.stat().st_mode) == 0o600

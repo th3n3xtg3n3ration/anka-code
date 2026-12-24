@@ -6,7 +6,6 @@ import asyncio
 import json
 import os
 import re
-import signal
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,6 +13,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from anka import __version__
 from anka.cli.config.manager import McpServerConfig
+from anka.execution.process import NEW_GROUP, WINDOWS, end_group, watch_group
 
 PROTOCOL_VERSION = "2025-06-18"
 START_SECONDS = 60.0
@@ -89,6 +89,8 @@ class McpServer:
             await asyncio.wait_for(self._start(), START_SECONDS)
         except asyncio.TimeoutError:
             self.error = f"no answer within {START_SECONDS:.0f}s"
+        except FileNotFoundError:
+            self.error = f"{self.config.command} was not found"
         except (McpError, OSError, ValueError) as exc:
             self.error = str(exc) or type(exc).__name__
         except asyncio.CancelledError:
@@ -110,8 +112,9 @@ class McpServer:
             stdout=asyncio.subprocess.PIPE,
             stderr=self._log,
             limit=MAX_MESSAGE_BYTES,
-            start_new_session=True,
+            **NEW_GROUP,
         )
+        watch_group(self._process.pid)
         self._reader = asyncio.ensure_future(self._read())
 
     async def _start(self) -> None:
@@ -143,6 +146,8 @@ class McpServer:
             for name, value in own.items()
             if not name.startswith("ANKA_") and not name.endswith("_API_KEY")
         }
+        if WINDOWS:  # Python would write in an old code page there.
+            env.setdefault("PYTHONUTF8", "1")
         for name, value in self.config.env.items():
             env[name] = filled_in(value, own)
         return env
@@ -271,10 +276,7 @@ class McpServer:
                 await asyncio.wait_for(process.wait(), 1.0)
             except asyncio.TimeoutError:
                 pass
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+            end_group(process.pid)
             await process.wait()
         if self._reader is not None:
             self._reader.cancel()

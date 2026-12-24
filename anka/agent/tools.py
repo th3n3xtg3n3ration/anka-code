@@ -28,7 +28,7 @@ from anka.agent.research import MAX_QUESTIONS, RESEARCH_SPEC, read_questions
 from anka.agent.review import CodeReviewer
 from anka.agent.skills import SKILL_SPEC, Skill
 from anka.agent.specialists import Specialist, specialist_spec
-from anka.agent.symbols import CODE_MAP_SPEC, MAX_USES, CodeMap
+from anka.agent.symbols import CODE_MAP_SPEC, MAX_USES, CodeMap, changed_symbols
 from anka.agent.usages import users_of
 from anka.agent.websearch import SearchError, WebSearch
 from anka.conversation.tools import (
@@ -53,6 +53,7 @@ MAX_LISTED_FILES = 300
 MAX_MAPPED = 20_000
 MAX_COMMAND_SECONDS = 600
 MAX_USERS = 12
+MAX_CHANGED_NAMES = 4
 FORMAT_SECONDS = 60.0
 MAX_SNAPSHOT_FILE_BYTES = 1_000_000
 MAX_SNAPSHOT_BYTES = 64_000_000
@@ -199,6 +200,8 @@ class TurnContext:
     leftovers: set[str] = field(default_factory=set)
     # Files whose users the model was told about.
     announced: set[str] = field(default_factory=set)
+    # Uses of changed definitions the model has seen.
+    shown_uses: set[Tuple[str, Tuple[str, ...]]] = field(default_factory=set)
 
 
 class Toolbox(WorkspaceTools):
@@ -229,6 +232,8 @@ class Toolbox(WorkspaceTools):
         self.specialists: Dict[str, Specialist] = {}
         self.ask_specialist: Optional[Callable[[Specialist, str], Awaitable[str]]] = None
         self.code_map = CodeMap(self.root_path)
+        # What this folder is a copy of, if it is one.
+        self.project: Optional[Path] = None
         self.hooks = Hooks()
         self._seen: Dict[str, bytes] = {}
         self._scratch: Optional[tempfile.TemporaryDirectory[str]] = None
@@ -412,9 +417,7 @@ class Toolbox(WorkspaceTools):
     async def _tool_code_map(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         symbol = str(args.get("symbol") or "").strip()
         path = str(args.get("path") or "").strip()
-        files = [
-            item for item in self.index.list_files(limit=MAX_MAPPED) if not self._is_sensitive(item)
-        ]
+        files = self._mapped()
         if symbol:
             defined, uses = await asyncio.to_thread(self.code_map.find, symbol, files)
             if not defined and not uses:
@@ -553,13 +556,35 @@ class Toolbox(WorkspaceTools):
             self._seen.pop(relative, None)
             return ToolOutcome(f"Deleted {relative}", change=change)
         self._seen[relative] = after
-        users = await self._users(relative, turn) if before is not None else ""
+        users = ""
+        if before is not None:
+            users = await self._broken_uses(relative, _decoded(before), change.content, turn)
+            users = users or await self._users(relative, turn)
         valid, problem = self.reviewer.review_file_with_feedback(relative, change.content)
         done = f"{'Created' if before is None else 'Updated'} {relative}"
         if not valid and text:
             content = f"{done}, but: {problem}. Fix it.{users}"
             return ToolOutcome(content, change=change, note=problem)
         return ToolOutcome(f"{done}{users}", change=change)
+
+    async def _broken_uses(self, relative: str, old: str, new: str, turn: TurnContext) -> str:
+        """Show where definitions are used whose signature or value this edit changed."""
+        names = changed_symbols(relative, old, new)
+        lines: List[str] = []
+        for name in names[:MAX_CHANGED_NAMES]:
+            _defined, uses = await asyncio.to_thread(self.code_map.find, name, self._mapped())
+            if uses and (name, tuple(uses)) not in turn.shown_uses:
+                turn.shown_uses.add((name, tuple(uses)))
+                more = [f"[{len(uses) - MAX_USERS} more]"] if len(uses) > MAX_USERS else []
+                lines += [f"{name} is used here:", *uses[:MAX_USERS], *more]
+        if not lines:
+            return ""
+        return "\n" + "\n".join(lines) + "\nCheck each of them, unless you already did."
+
+    def _mapped(self) -> List[str]:
+        return [
+            item for item in self.index.list_files(limit=MAX_MAPPED) if not self._is_sensitive(item)
+        ]
 
     async def _users(self, relative: str, turn: TurnContext) -> str:
         """Name the files that may depend on a changed one.
@@ -766,7 +791,7 @@ class Toolbox(WorkspaceTools):
                 for name in (".venv/bin", "venv/bin", "node_modules/.bin")
                 if (self.root_path / name).is_dir()
             ]
-            env, caches = build_environment(self.root_path)
+            env, caches = build_environment(self.root_path, self.project)
             env["PATH"] = os.pathsep.join([*paths, os.environ.get("PATH", os.defpath)])
             if access == "read":
                 env["PYTEST_ADDOPTS"] = "-p no:cacheprovider"
@@ -973,6 +998,10 @@ def _looks_like_tests(command: str) -> bool:
     return (
         re.search(r"\b(?:pytest|unittest|tests?|jest|vitest|rspec|tox|nox)\b", command) is not None
     )
+
+
+def _decoded(data: bytes) -> str:
+    return data.decode("utf-8", errors="replace")
 
 
 def _count(number: int, one: str, many: str = "") -> str:

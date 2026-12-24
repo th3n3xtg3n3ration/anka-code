@@ -168,7 +168,8 @@ async def test_nothing_reaches_the_project_or_the_settings_meanwhile(project):
     folder = next(
         line for line in gateway.requests[0].system_prompt.splitlines() if "Project folder" in line
     )
-    assert folder.endswith("/project") and not Path(folder.split(": ")[1]).exists()
+    copy = Path(folder.split(": ")[1])
+    assert copy.name == "project" and not copy.exists()
     for name in ("sessions", "checkpoints", "permissions"):
         assert not list((config_root() / name).rglob("*.json"))
 
@@ -431,7 +432,8 @@ def test_build_output_is_left_behind_but_written_files_are_not(copied):
     (copied.root / "build/out.js").write_text("x")
     (copied.root / "run.sh").write_text("x")
     (copied.root / "run.sh").chmod(0o755)
-    assert [(item.path, item.mode) for item in copied.changes()] == [("run.sh", 0o755)]
+    mode = 0o644 if os.name == "nt" else 0o755  # Windows has no such mark.
+    assert [(item.path, item.mode) for item in copied.changes()] == [("run.sh", mode)]
     assert [item.path for item in copied.changes(["build/out.js"])] == ["build/out.js", "run.sh"]
 
 
@@ -494,7 +496,10 @@ def test_the_patch_is_one_that_git_applies(project):
         for path, data in after.items()
     ]
     result = subprocess.run(
-        ["git", "apply", "-"], cwd=project, input=as_patch(changes).encode(), capture_output=True
+        ["git", "-c", "core.autocrlf=false", "apply", "-"],
+        cwd=project,
+        input=as_patch(changes).encode(),
+        capture_output=True,
     )
     assert result.returncode == 0, result.stderr
     for path, data in after.items():

@@ -77,6 +77,8 @@ class WorkspaceValidator:
         self.root_path = root_path.resolve()
         self.commands = list(commands)
         self.timeout_seconds = timeout_seconds
+        # What this folder is a copy of, if it is one.
+        self.project: Optional[Path] = None
         self._cancelled = threading.Event()
         # The interpreter that worked last, and for which modules.
         self._python: Optional[Tuple[Tuple[str, ...], str]] = None
@@ -127,7 +129,7 @@ class WorkspaceValidator:
 
     def _run(self, commands: List[_Command], project: Path, scratch: Path) -> ValidationReport:
         report = ValidationReport(ValidationStatus.NOT_RUN, "no tests were collected")
-        env, writable = build_environment(self.root_path)
+        env, writable = build_environment(self.root_path, self.project)
         env["PYTHONPATH"] = os.pathsep.join([str(project / "src"), str(project)])
         for command in commands:
             result = run_isolated(

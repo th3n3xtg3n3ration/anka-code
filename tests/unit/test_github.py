@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import os
 import subprocess
 
 import pytest
@@ -13,6 +14,7 @@ from tests.scripted import ScriptedGateway, call
 from tests.unit.test_agent import needs_sandbox
 
 main = importlib.import_module("anka.cli.main")
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="the stand-in for gh is a shell script")
 GH = """#!/bin/sh
 printf '%s\\n' "$@" >> "$GH_LOG"
 echo --- >> "$GH_LOG"

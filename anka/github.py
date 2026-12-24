@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator, List, Sequence
 
+from anka.execution.process import link_folder
 from anka.execution.workspace_copy import LINKED_DIRECTORIES
 
 # Whose comments may add to the task; anybody can write on a public repository.
@@ -95,7 +96,7 @@ def fresh_checkout(root: Path, branch: str, remote: str = "origin") -> Iterator[
         try:
             for name in LINKED_DIRECTORIES:  # Installed packages, for the tests.
                 if (root / name).is_dir() and not (checkout / name).exists():
-                    (checkout / name).symlink_to((root / name).resolve())
+                    link_folder(checkout / name, (root / name).resolve())
             yield checkout
         finally:
             _run(["git", "worktree", "remove", "--force", str(checkout)], root)

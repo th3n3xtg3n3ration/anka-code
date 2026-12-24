@@ -1,0 +1,138 @@
+"""What differs between operating systems when running commands."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import signal
+import subprocess
+import tempfile
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+WINDOWS = os.name == "nt"
+# Keep a Ctrl+C in the console from reaching the command, and no window from opening.
+NEW_GROUP: Dict[str, Any] = (
+    {"creationflags": 0x00000200 | 0x08000000} if WINDOWS else {"start_new_session": True}
+)
+
+
+@lru_cache(maxsize=1)
+def git_bash() -> Optional[str]:
+    """Find the shell that comes with Git for Windows; WSL's bash sees other paths."""
+    git = shutil.which("git")
+    for folder in Path(git).resolve().parents if git else []:
+        for relative in ("bin/bash.exe", "usr/bin/bash.exe"):
+            if (folder / relative).is_file():
+                return str(folder / relative)
+    return None
+
+
+def shell_command(command: str) -> List[str]:
+    """Return how to run a line of shell."""
+    if not WINDOWS:
+        return ["/bin/sh", "-c", command]
+    bash = git_bash()
+    if bash:
+        return [bash, "-c", command]
+    return ["powershell", "-NoProfile", "-NonInteractive", "-Command", command]
+
+
+def shell_name() -> str:
+    if not WINDOWS:
+        return "sh"
+    return "bash (Git for Windows)" if git_bash() else "PowerShell"
+
+
+# Windows: a job holds a process and whatever it starts, even after it has ended itself.
+_JOBS: Dict[int, int] = {}
+
+
+def watch_group(pid: int) -> None:
+    """Call this right after starting a process with NEW_GROUP."""
+    if not WINDOWS:
+        return
+    kernel = _kernel()
+    job = kernel.CreateJobObjectW(None, None)
+    process = kernel.OpenProcess(0x0101, False, pid)  # May be put into a job, and ended.
+    if job and process and kernel.AssignProcessToJobObject(job, process):
+        _JOBS[pid] = job
+    elif job:
+        kernel.CloseHandle(job)
+    if process:
+        kernel.CloseHandle(process)
+
+
+def _kernel() -> Any:
+    import ctypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    for name in ("CreateJobObjectW", "OpenProcess"):
+        getattr(kernel, name).restype = ctypes.c_void_p
+    kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+    kernel.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    kernel.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    kernel.TerminateJobObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    return kernel
+
+
+def end_group(pid: int, force: bool = True) -> None:
+    """End a process started with NEW_GROUP, and everything it started."""
+    if WINDOWS:
+        job = _JOBS.pop(pid, None)
+        if job is not None:
+            kernel = _kernel()
+            kernel.TerminateJobObject(job, 1)
+            kernel.CloseHandle(job)
+            return
+        command = ["taskkill", "/T", "/F", "/PID", str(pid)]
+        subprocess.run(command, capture_output=True, check=False)
+        return
+    try:
+        os.killpg(pid, signal.SIGKILL if force else signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def link_folder(link: Path, target: Path) -> None:
+    """Make another folder appear here, without copying it."""
+    if WINDOWS:  # Symbolic links need special rights there; junctions do not.
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+        return
+    link.symlink_to(target)
+
+
+class OutputFile:
+    """What a command prints, readable while it runs.
+
+    A file rather than a pipe: a detached grandchild cannot keep us waiting. Reading
+    goes through a handle of its own, because the command shares the other's position.
+    """
+
+    def __init__(self) -> None:
+        handle, self._name = tempfile.mkstemp(prefix="anka-output-")
+        self.target = os.fdopen(handle, "wb")
+        self._source = open(self._name, "rb")
+        if not WINDOWS:
+            os.unlink(self._name)
+
+    @property
+    def size(self) -> int:
+        return os.fstat(self._source.fileno()).st_size
+
+    def read(self, start: int, limit: int) -> bytes:
+        self._source.seek(start)
+        return self._source.read(limit)
+
+    def close(self) -> None:
+        self.target.close()
+        self._source.close()
+        if WINDOWS:
+            try:
+                os.unlink(self._name)
+            except OSError:  # Something the command started still has it open.
+                pass

@@ -193,7 +193,7 @@ def test_exit_and_empty_arguments(console_shell):
 
 def test_history_file_is_private(console_shell):
     path = Path(os.environ["ANKA_CONFIG_DIR"]) / "history"
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert os.name == "nt" or stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 def make_composer(tmp_path, pipe):

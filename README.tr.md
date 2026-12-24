@@ -21,11 +21,20 @@ bozduğunu düzeltir. Her adımı görürsün, tek komutla da hepsini geri alır
 
 ## Kurulum
 
-Anka, Python 3.9 veya üstüyle macOS ve Linux'ta çalışır.
+macOS ve Linux'ta, Git ve Python 3.9 veya üstüyle (ya da [uv](https://docs.astral.sh/uv) ile):
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/th3n3xtg3n3ration/anka-code/main/install.sh | sh
+```
+
+Ya da Windows'ta da çalışan pipx ile:
 
 ```bash
 pipx install git+https://github.com/th3n3xtg3n3ration/anka-code.git
 ```
+
+Windows'ta korumalı alan olmadığı için Anka değişikliklerini henüz test edemez. Her
+şeyiyle kullanmak için WSL içine kur.
 
 Bir model seç. OpenRouter'da ücretsiz modeller var; çalışan
 [Ollama](https://ollama.com) modelleri ise kendiliğinden bulunur:
@@ -59,7 +68,8 @@ anka
   başaramazsa daha güçlüsü devralabilir.
 - **GitHub sorunlarını çözer.** `anka issue 12` ya da bir etiket, test edilmiş bir
   pull request açar.
-- **Kodda yolunu bulur.** Kod haritası neyin nerede tanımlanıp kullanıldığını gösterir.
+- **Kodda yolunu bulur.** Kod haritası neyin nerede tanımlanıp kullanıldığını gösterir;
+  Anka bir düzenlemeden sonra değiştirdiği şeyin kullanıldığı yerlere de bakar.
 - **Seçtiğin modeli kullanır.** Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter
   Ollama ile kendi bilgisayarındaki bir model ya da OpenAI protokolünü konuşan
   herhangi bir sunucu.
@@ -69,6 +79,7 @@ anka
 - **Kurallarına uyar.** Her değişiklikten sonra linter, her adımda kendi komutların
   ve bir metin dosyasında tarif ettiğin beceriler ile ajanlar.
 - **Ölçülebilir.** `anka bench` hangi modelin sana yettiğini gösterir.
+- **VS Code'da çalışır.** [Eklenti](editors/vscode), test edilen her değişikliği fark olarak gösterir.
 - **Betiklere uyar.** `anka run --json` yama ve test sonucuyla yanıt verir.
 - **Türkçe ve İngilizce konuşur.** `/language` ile değiştirirsin.
 
@@ -100,7 +111,7 @@ Ayrıntılı belgeler İngilizcedir.
 - [Mimari](docs/architecture.md) ve [bilinen sınırlar](docs/limits.md)
 - [Güvenlik](SECURITY.md) · [Katkı](CONTRIBUTING.md) · [Değişiklikler](CHANGELOG.md)
 
-Anka Code daha genç: 0.11 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
+Anka Code daha genç: 0.12 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
 değişiklikleri yayına almadan önce oku.
 
 ## Lisans

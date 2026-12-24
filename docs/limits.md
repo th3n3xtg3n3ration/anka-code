@@ -1,22 +1,23 @@
 # Known limits
 
-What Anka Code cannot do yet, or where you should be careful. Version 0.11.
+What Anka Code cannot do yet, or where you should be careful. Version 0.12.
 
 | Area | Limit |
 | --- | --- |
 | Tests | A change is as good as the project's tests. Behavior no test covers is not checked, and Anka does not report coverage. New tests are only checked for failing on the old code, not for covering every case. |
 | Models | Results depend on the model. Free models can be slow, busy, or wrong; the test run catches only some of it. |
 | Second look | The same model judges its own patch, so it can miss mistakes or raise false alarms. Off by default. |
-| Benchmark | Six small Python tasks. They tell weak models from capable ones, not good ones from the best, and are not comparable with public benchmarks. |
+| Benchmark | Twelve small tasks, ten of them in Python. They tell weak models from capable ones, not good ones from the best, and are not comparable with public benchmarks. |
 | Languages | Tests of Python, npm, Go, Rust, Maven, RSpec, Rake, and `make test` are found without settings; others need `validation.commands`. Packages must have been downloaded once. Gradle, .NET, and Swift are not found by themselves. |
-| Code map | Definitions in languages other than Python are recognized by patterns, so unusual formatting is missed. Uses are matched by name, not by type. |
+| Code map | Definitions in languages other than Python are recognized by patterns, so unusual formatting is missed. Uses are matched by name, not by type; after an edit, at most four changed names are followed. |
 | Own agents | They advise and cannot change files. `tools` in files made for other programs is ignored. |
 | GitHub | `anka issue` needs the GitHub CLI and works with the remote `origin`. |
 | PDF | Text only: no pictures, and tables lose their shape. |
 | Linters | Only new lines of a linter's output count as new problems, so an old problem can show up again when its text changes. |
 | Imports | After an edit, Anka names the files that import the changed one, for Python, JavaScript, and TypeScript only, judged by their import lines. |
 | Linux | The sandbox needs bubblewrap. Ubuntu 24.04 blocks it by default (`kernel.apparmor_restrict_unprivileged_userns`); `anka doctor` shows whether it works. |
-| Windows | Not supported. |
+| Windows | No sandbox, so changes are not tested, every command needs your approval, and `anka run` and `anka work` apply nothing without asking. Tested automatically, but hardly used by people yet. Use WSL for everything. |
+| VS Code | One task at a time. Changes to existing tests, web search, and commands that need approval belong in the console. Not in the Marketplace yet. |
 | `anka run`, `anka work`, API | They work on a copy without the Git history, the network, or files Git ignores, and cannot install anything. Tasks that need one of these belong in the console. |
 | Parallel tasks | Each one is its own conversation and uses your model limits; free and local models often answer only one request at a time. Their steps are shown when a task ends. The API works on one task at a time. |
 | API | One token and one workspace. Not meant for several users or a public address. |

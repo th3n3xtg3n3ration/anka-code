@@ -1,17 +1,18 @@
 """The benchmark's own tasks have to be fair: solvable, and not solved already."""
 
 import json
+import shutil
 
 import pytest
 
 from anka.agent.engine import _estimate, _plain
 from anka.bench import judge, run_bench, summary
-from anka.bench_tasks import TASKS
+from anka.bench_tasks import ALL_TASKS
 from anka.protocols.messages import AnkaMessage, MessageRole
 from tests.scripted import MODEL, ScriptedGateway, call
 from tests.unit.test_agent import needs_sandbox
 
-BY_NAME = {task.name: task for task in TASKS}
+BY_NAME = {task.name: task for task in ALL_TASKS}
 
 
 def changed(task, name, *replacements):
@@ -71,16 +72,172 @@ SOLUTIONS = {
     ),
 }
 
+SOLUTIONS.update(
+    {
+        "expression": {
+            "expression.py": """\
+import operator
+import re
+
+
+class ExpressionError(ValueError):
+    pass
+
+
+LEVELS = [
+    {"+": operator.add, "-": operator.sub},
+    {"*": operator.mul, "/": operator.truediv, "%": operator.mod},
+]
+
+
+def evaluate(text, variables=None):
+    tokens = re.findall(r"\\d+\\.?\\d*|\\.\\d+|[A-Za-z_]\\w*|\\*\\*|\\S", text)[::-1]
+
+    def binary(level):
+        if level == len(LEVELS):
+            return unary()
+        value = binary(level + 1)
+        while tokens and tokens[-1] in LEVELS[level]:
+            value = LEVELS[level][tokens.pop()](value, binary(level + 1))
+        return value
+
+    def unary():
+        if tokens[-1] == "-":
+            tokens.pop()
+            return -unary()
+        value = atom()
+        if tokens and tokens[-1] == "**":
+            tokens.pop()
+            return value ** unary()
+        return value
+
+    def atom():
+        token = tokens.pop()
+        if token == "(":
+            value = binary(0)
+            if tokens.pop() != ")":
+                raise ValueError("no )")
+            return value
+        return (variables or {})[token] if re.match(r"[A-Za-z_]", token) else float(token)
+
+    try:
+        value = binary(0)
+        if tokens:
+            raise ValueError("too much")
+        return value
+    except (ValueError, IndexError, KeyError, ZeroDivisionError) as exc:
+        raise ExpressionError(text) from exc
+"""
+        },
+        "pool": {
+            "pool.py": """\
+import asyncio
+
+
+class Pool:
+    def __init__(self, size):
+        self.free = size
+        self.waiting = []
+
+    def _next(self):
+        while self.waiting:
+            turn = self.waiting.pop(0)
+            if not turn.done():
+                turn.set_result(None)
+                return
+        self.free += 1
+
+    async def run(self, job):
+        if self.free:
+            self.free -= 1
+        else:
+            turn = asyncio.get_running_loop().create_future()
+            self.waiting.append(turn)
+            try:
+                await turn
+            except asyncio.CancelledError:
+                if turn.done() and not turn.cancelled():
+                    self._next()
+                raise
+        try:
+            return await job()
+        finally:
+            self._next()
+"""
+        },
+        "far-away": changed(
+            "far-away",
+            "shop/rounding.py",
+            (
+                "def money(amount):\n    return round(amount)",
+                "import math\n\n\ndef money(amount):\n    return math.floor(amount + 0.5)",
+            ),
+        ),
+        "change-the-unit": {
+            **changed(
+                "change-the-unit",
+                "net.py",
+                ("5000", "5"),
+                ("timeout / 1000", "timeout"),
+                ("milliseconds", "seconds"),
+            ),
+            **changed("change-the-unit", "jobs/nightly.py", ("30000", "30")),
+            **changed("change-the-unit", "jobs/hourly.py", ("1500", "1.5")),
+            **changed("change-the-unit", "jobs/quick.py", ("250", "0.25")),
+            **changed("change-the-unit", "settings.py", ("2000", "2"), ("60000", "60")),
+            **changed("change-the-unit", "services.py", (" / 1000", "")),
+        },
+        "go-spans": changed(
+            "go-spans",
+            "spans.go",
+            ("\tsort.Slice", "\tspans = append([]Span{}, spans...)\n\tsort.Slice"),
+            ("span.From < result[last].To {", "span.From <= result[last].To+1 {"),
+            (
+                "\t\t\tresult[last].To = span.To\n",
+                "\t\t\tif span.To > result[last].To {\n\t\t\t\tresult[last].To = span.To\n\t\t\t}\n",
+            ),
+        ),
+        "js-emitter": changed(
+            "js-emitter",
+            "emitter.js",
+            ("this.listeners = {}", "this.listeners = new Map()"),
+            (
+                "    this.listeners[name] = this.listeners[name] || []\n",
+                "    const own = { listener }\n",
+            ),
+            (
+                "    this.listeners[name].push(listener)\n",
+                "    this.listeners.set(name, [...(this.listeners.get(name) || []), own])\n",
+            ),
+            (
+                "() => this.listeners[name].splice(this.listeners[name].indexOf(listener), 1)",
+                "() => this.listeners.set(name, this.listeners.get(name).filter((x) => x !== own))",
+            ),
+            (
+                "    if (!this.listeners[name]) return false\n",
+                "    const all = this.listeners.get(name) || []\n    if (!all.length) return false\n",
+            ),
+            (
+                "const listener of this.listeners[name]) listener(...args)",
+                "const own of all) own.listener(...args)",
+            ),
+        ),
+    }
+)
+
 
 def build(task, folder, changes=()):
     for name, text in {**task.files, **dict(changes)}.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_text(text, encoding="utf-8")
     return folder
 
 
 @needs_sandbox
-@pytest.mark.parametrize("task", TASKS, ids=lambda task: task.name)
+@pytest.mark.parametrize("task", ALL_TASKS, ids=lambda task: task.name)
 async def test_a_right_solution_counts_and_the_start_does_not(task, tmp_path):
+    if task.needs and shutil.which(task.needs) is None:
+        pytest.skip(f"{task.needs} is not installed")
     (tmp_path / "start").mkdir()
     assert await judge(task, build(task, tmp_path / "start"))
     (tmp_path / "end").mkdir()

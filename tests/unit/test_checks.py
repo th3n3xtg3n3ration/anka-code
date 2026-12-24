@@ -83,6 +83,7 @@ async def test_unattended_tasks_say_whether_their_tests_prove_the_change(signs, 
     assert outcome["tests_prove_change"] is proven and outcome["validation"] == "passed"
 
 
+@needs_sandbox
 @pytest.mark.parametrize("breaks", [True, False])
 async def test_better_tests_that_fail_do_not_cost_the_work(signs, breaks):
     wrong = LAX.replace("== 1", "== 5")

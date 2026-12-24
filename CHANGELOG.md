@@ -3,6 +3,18 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.12.0 (2026-12-24)
+
+- An extension for VS Code: ask about the selection, get a tested change as a diff, and
+  apply it as one step; *Fix with Anka* on errors.
+- After an edit that changes how something is called or what it is worth, the model sees
+  where it is used, so that callers are not forgotten.
+- Several of your own agents can work at the same time.
+- `anka bench --level hard`: six harder tasks, also in Go and JavaScript.
+- Go and Rust tests on copies of a project share one build cache, so they start faster.
+- An install script for macOS and Linux.
+- Windows: the console works, but without a sandbox, so changes are not tested there.
+
 ## 0.11.0 (2026-12-24)
 
 - Tests of Go, Rust, Maven, RSpec, Rake, and `make test` run without configuration, with a

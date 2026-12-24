@@ -14,11 +14,16 @@ from rich.markup import escape
 from anka.cli.credentials import CredentialManager
 from anka.cli.language import t
 from anka.execution.isolation import isolation_available
+from anka.execution.process import WINDOWS
 from anka.gateway.router import load_endpoints
 from anka.models.adapters.compatible import list_endpoint_models
 from anka.models.adapters.local_ollama import list_local_models
 
 Check = Tuple[bool, str, str]
+
+UNTESTED = "Unavailable: changes cannot be tested before applying" + (
+    "; install Anka inside WSL for that" if WINDOWS else ""
+)
 
 
 def run_checks(workspace: Path, credentials: CredentialManager) -> List[Check]:
@@ -51,7 +56,7 @@ def run_checks(workspace: Path, credentials: CredentialManager) -> List[Check]:
         (
             sandbox,
             "Test sandbox",
-            "Available" if sandbox else "Unavailable: changes cannot be tested before applying",
+            "Available" if sandbox else UNTESTED,
         )
     )
     providers = credentials.list_configured_providers()

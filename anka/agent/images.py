@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -12,21 +11,14 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from anka.agent.mentions import mention, mentioned_path
+
 # Providers accept 5 MB of base64, which grows by a third.
 MAX_IMAGE_BYTES = 3_500_000
 MAX_IMAGES = 10
 SHRUNK_PIXELS = 1_800
 ENDING = r"\.(?:png|jpe?g|gif|webp)"
-# A name in quotes, or one whose spaces are escaped, as terminals write dropped
-# files. Only plain spaces separate words: macOS puts others into file names.
-MENTION = re.compile(
-    rf"""(?:^|(?<=[\s(]))(?:
-        @?'(?P<single>[^'\n]+{ENDING})' |
-        @?"(?P<double>[^"\n]+{ENDING})" |
-        (?P<plain>(?:@|~/|/)(?:\\.|[^\\ \t\n'"])*?{ENDING})(?!\w)
-    )""",
-    re.IGNORECASE | re.VERBOSE,
-)
+MENTION = mention(ENDING)
 SIGNATURES = (
     (b"\x89PNG\r\n\x1a\n", "image/png"),
     (b"\xff\xd8\xff", "image/jpeg"),
@@ -83,9 +75,7 @@ def find_images(text: str, root_path: Path) -> Tuple[List[Dict[str, str]], List[
     problems: List[str] = []
     seen = set()
     for match in MENTION.finditer(text):
-        plain = match["plain"]
-        name = re.sub(r"\\(.)", r"\1", plain) if plain else match["single"] or match["double"]
-        path = root_path / Path(name[1:] if name.startswith("@") else name).expanduser()
+        path = mentioned_path(match, root_path)
         if path in seen or not path.is_file():
             continue  # Perhaps a file that is still to be made.
         seen.add(path)

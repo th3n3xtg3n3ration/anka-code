@@ -12,13 +12,16 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from anka.agent.hooks import Hooks
-from anka.bench_tasks import TASKS, BenchTask
+from anka.bench_task import BenchTask
+from anka.bench_tasks import TASKS
 from anka.cli.ui.style import make_console
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.changes import FileChange
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 
 HIDDEN_SECONDS = 60.0
+# Only a name for the build cache; nothing is written there.
+BENCH_CACHE = Path("/anka-bench")
 
 
 @dataclass
@@ -51,6 +54,7 @@ async def run_task(
         root = Path(directory).resolve() / task.name
         root.mkdir()
         for name, text in task.files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_text(text, encoding="utf-8")
         subprocess.run(["git", "init", "-q"], cwd=root, check=True)
         executor = AutonomousExecutor(
@@ -62,6 +66,7 @@ async def run_task(
         )
         # Personal settings would make results of two people differ.
         executor.hooks = Hooks()
+        executor.project = BENCH_CACHE / task.name  # Compilers start warm.
         executor.allow_test_changes = True  # The hidden tests decide.
         executor.attempts, executor.max_repairs = 1, 2
         executor.second_look = second_look
@@ -102,6 +107,7 @@ async def judge(task: BenchTask, root: Path) -> str:
         if not path.is_file() or path.read_text(encoding="utf-8") != task.files[name]:
             return f"{name} was changed"
     validator = WorkspaceValidator(root, timeout_seconds=HIDDEN_SECONDS)
+    validator.project = BENCH_CACHE / task.name
     report = await validator.validate_async(_files(task.hidden))
     if report.status is ValidationStatus.NOT_RUN:
         return report.reason

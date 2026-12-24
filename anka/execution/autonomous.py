@@ -149,6 +149,8 @@ class AutonomousExecutor:
             self.root_path, settings.commands, settings.timeout_seconds
         )
         self.require_tests = require_tests
+        # Copies share the build cache of the project they come from.
+        self.project = self.root_path
         # Some tasks, such as renaming a function, have to change existing tests.
         self.allow_test_changes = False
         # A repeated task, such as "fix what broke", often finds nothing to do.
@@ -340,6 +342,8 @@ class AutonomousExecutor:
                 linters=self.linters,
                 hooks=self.hooks,
             )
+            agent.toolbox.project = self.project
+            self.validator.project = self.project
             try:
                 return await self._work_and_test(
                     outcome, agent, copy, user_prompt, model, unattended

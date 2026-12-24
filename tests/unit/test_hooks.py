@@ -30,6 +30,7 @@ def root(tmp_path):
 # Hooks ---------------------------------------------------------------------
 
 
+@needs_sandbox
 async def test_a_hook_can_stop_a_call_and_say_why(root):
     calls = [call("run_command", command="rm -rf x"), call("run_command", command="echo hello")]
     hooks = Hooks(before_tool={"run_*, fetch_url": NO_RM})
@@ -49,7 +50,9 @@ async def test_a_broken_guard_stops_the_call(root, monkeypatch, broken):
 
 async def test_a_hook_sees_the_call_and_can_comment_on_it(root, tmp_path):
     log = tmp_path / "log"
-    hooks = Hooks(after_tool={"write_file": f"cat > {log}; echo 'mind the tone'; exit 1"})
+    hooks = Hooks(
+        after_tool={"write_file": f"cat > {log.as_posix()}; echo 'mind the tone'; exit 1"}
+    )
     quoted = call("write_file", path="new.txt", content="$(touch hacked) 'ş'")
     agent, gateway, _events = make(root, quoted, "Done.", hooks=hooks)
     await agent.run("go", model=MODEL, mode="auto")
@@ -61,7 +64,7 @@ async def test_a_hook_sees_the_call_and_can_comment_on_it(root, tmp_path):
 
 
 async def test_a_declined_call_is_not_reported_as_done(root, tmp_path):
-    hooks = Hooks(after_tool={"*": f"touch {tmp_path / 'ran'}"})
+    hooks = Hooks(after_tool={"*": f"touch {(tmp_path / 'ran').as_posix()}"})
     agent, _gateway, _events = make(root, WRITE, answers=[Decision(False)], hooks=hooks)
     await agent.run("go", model=MODEL)
     assert not (tmp_path / "ran").exists()
@@ -69,7 +72,7 @@ async def test_a_declined_call_is_not_reported_as_done(root, tmp_path):
 
 async def test_the_end_of_a_request_is_told_once(root, tmp_path):
     log = tmp_path / "log"
-    hooks = Hooks(done=[f"cat >> {log}; echo >> {log}", "echo oops; exit 3"])
+    hooks = Hooks(done=[f"cat >> {log.as_posix()}; echo >> {log.as_posix()}", "echo oops; exit 3"])
     agent, _gateway, events = make(root, WRITE, "All done.", hooks=hooks)
     await agent.run("go", model=MODEL, mode="auto")
     [event] = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]

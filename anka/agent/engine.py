@@ -36,7 +36,7 @@ from anka.agent.research import (
 )
 from anka.agent.skills import find_skills
 from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists
-from anka.agent.tools import READ_ONLY_MODES, UNATTENDED, Toolbox, TurnContext
+from anka.agent.tools import READ_ONLY_MODES, UNATTENDED, Toolbox, ToolOutcome, TurnContext
 from anka.agent.websearch import WebSearch
 from anka.conversation.session import ConversationTurn, SessionManager
 from anka.execution.changes import FileChange, decides_tests
@@ -147,6 +147,7 @@ class Agent:
         self._left_out_before = 0
         self.points: List[RewindPoint] = []
         self.max_steps = MAX_STEPS
+        self._asked = 1  # How many agents share what is left of the budget.
         self.instructions = ""  # What a specialized agent has to add to the system prompt.
         # The model that last stood in for the chosen one.
         self._replacement = ""
@@ -287,7 +288,7 @@ class Agent:
     ) -> str:
         left = None
         if self.max_budget_usd is not None:
-            left = max(0.0, self.max_budget_usd - report.usage.cost_usd)
+            left = max(0.0, self.max_budget_usd - report.usage.cost_usd) / self._asked
         return await self._help(task, agent.model or model, report, agent.name, left, agent)
 
     async def _help(
@@ -364,8 +365,9 @@ class Agent:
                 self.events.message(text)
 
             if calls:
+                early = await self._ask_together(calls, turn, model)
                 for call in calls:
-                    outcome = await self.toolbox.call(call, turn)
+                    outcome = early.get(id(call)) or await self.toolbox.call(call, turn)
                     self._add_result(call, outcome.content, outcome.failed)
                     if outcome.declined:
                         report.status = "declined"
@@ -424,6 +426,30 @@ class Agent:
             )
         report.status = "stopped"
         self.events.notice("Paused: this took very many steps. Say continue to go on")
+
+    async def _ask_together(
+        self, calls: Sequence[Dict[str, Any]], turn: TurnContext, model: str
+    ) -> Dict[int, ToolOutcome]:
+        """Let agents that were asked in one reply work at the same time."""
+        asked = [call for call in calls if call["name"] == "ask_agent"]
+        if len(asked) < 2 or len(asked) != len(calls):
+            return {}
+        free = asyncio.Semaphore(1 if _is_local(model) else MAX_QUESTIONS)
+        self._asked = len(asked)
+
+        async def ask(call: Dict[str, Any]) -> ToolOutcome:
+            async with free:
+                return await self.toolbox.call(call, turn)
+
+        tasks = [asyncio.ensure_future(ask(call)) for call in asked]
+        try:
+            outcomes = await asyncio.gather(*tasks)
+        finally:
+            self._asked = 1
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        return {id(call): outcome for call, outcome in zip(asked, outcomes)}
 
     async def _check_further(
         self, request: str, model: str, turn: TurnContext, report: TurnReport

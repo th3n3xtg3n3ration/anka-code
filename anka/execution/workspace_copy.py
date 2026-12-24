@@ -10,6 +10,7 @@ from typing import Dict, Iterable, List, Optional
 
 from anka.execution.changes import FileChange
 from anka.execution.checkpoint import sha256
+from anka.execution.process import link_folder
 from anka.workspace import resolve_workspace_path
 
 MAX_COPY_BYTES = 500 * 1024 * 1024
@@ -79,7 +80,7 @@ def link_dependencies(source_root: Path, destination: Path) -> None:
     for name in LINKED_DIRECTORIES:
         source = source_root / name
         if source.is_dir() and not (destination / name).exists():
-            (destination / name).symlink_to(source.resolve())
+            link_folder(destination / name, source.resolve())
 
 
 class WorkspaceCopy:

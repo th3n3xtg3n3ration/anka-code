@@ -64,11 +64,16 @@ def make_test_command(project: Path) -> Optional[TestCommand]:
     return None
 
 
-def build_environment(root: Path) -> Tuple[Dict[str, str], List[Path]]:
-    """Return variables and writable folders that this project's build tools need."""
+def build_environment(
+    root: Path, project: Optional[Path] = None
+) -> Tuple[Dict[str, str], List[Path]]:
+    """Return variables and writable folders that this project's build tools need.
+
+    ``project`` is what ``root`` is a copy of; both share what was built.
+    """
     home = Path.home()
     env: Dict[str, str] = {}
-    cache = _cache_folder(root)
+    cache = _cache_folder(project or root)
     if (root / "go.mod").is_file():
         modules = os.environ.get("GOMODCACHE") or str(
             Path((os.environ.get("GOPATH") or str(home / "go")).split(os.pathsep)[0]) / "pkg/mod"

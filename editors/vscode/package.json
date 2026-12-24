@@ -1,0 +1,58 @@
+{
+  "name": "anka-code",
+  "displayName": "Anka Code",
+  "description": "A coding agent that tests its work. See each change as a diff before it touches your files.",
+  "version": "0.12.0",
+  "publisher": "anka-code",
+  "license": "MIT",
+  "private": true,
+  "repository": { "type": "git", "url": "https://github.com/th3n3xtg3n3ration/anka-code.git", "directory": "editors/vscode" },
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["AI", "Programming Languages", "Testing"],
+  "keywords": ["ai", "agent", "coding", "ollama", "openrouter"],
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false, "description": "Anka reads the project and runs its tests." },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      { "command": "anka.ask", "title": "Ask or Change Something…", "category": "Anka", "icon": "$(sparkle)" },
+      { "command": "anka.console", "title": "Open the Console", "category": "Anka", "icon": "$(terminal)" },
+      { "command": "anka.review", "title": "Review My Changes", "category": "Anka" },
+      { "command": "anka.apply", "title": "Apply the Change", "category": "Anka", "icon": "$(check)" },
+      { "command": "anka.discard", "title": "Discard the Change", "category": "Anka", "icon": "$(close)" }
+    ],
+    "menus": {
+      "editor/context": [
+        { "command": "anka.ask", "group": "1_modification", "when": "editorTextFocus" }
+      ],
+      "editor/title": [
+        { "command": "anka.apply", "group": "navigation@1", "when": "anka.hasChange" },
+        { "command": "anka.discard", "group": "navigation@2", "when": "anka.hasChange" }
+      ],
+      "commandPalette": [
+        { "command": "anka.apply", "when": "anka.hasChange" },
+        { "command": "anka.discard", "when": "anka.hasChange" }
+      ]
+    },
+    "keybindings": [
+      { "command": "anka.ask", "key": "ctrl+alt+a", "mac": "cmd+alt+a" }
+    ],
+    "configuration": {
+      "title": "Anka Code",
+      "properties": {
+        "anka.command": { "type": "string", "default": "anka", "scope": "machine", "description": "The program to run, if it is not on the PATH." },
+        "anka.model": { "type": "string", "default": "", "scope": "machine", "description": "Model ID; empty means the one Anka uses in the terminal." },
+        "anka.budget": { "type": "number", "default": 2, "minimum": 0.01, "scope": "machine", "description": "Most USD one request may cost." }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test test/core.test.js",
+    "test:editor": "node test/run.js",
+    "package": "npx --yes @vscode/vsce package --no-dependencies --skip-license --out anka-code.vsix"
+  },
+  "devDependencies": { "@vscode/test-electron": "^2.4.0" }
+}

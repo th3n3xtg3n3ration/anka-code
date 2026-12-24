@@ -1,0 +1,123 @@
+// What the extension does apart from the editor: run Anka and read its answer.
+const { execFile, spawn } = require('node:child_process')
+const fs = require('node:fs/promises')
+const os = require('node:os')
+const path = require('node:path')
+const { promisify } = require('node:util')
+
+const MAX_DIFF_CHARS = 60_000
+const run = promisify(execFile)
+
+// Word a request about a file or a selection.
+function describe(request, place) {
+  if (!place) return request
+  const where = place.text
+    ? `lines ${place.start} to ${place.end} of ${place.file}`
+    : place.file
+  const code = place.text ? `\n\nThose lines are:\n${place.text}` : ''
+  return `${request}\n\nThis is about ${where}.${code}`
+}
+
+// Run one task without touching the project. Returns { promise, stop }.
+function startTask({ command, model, budget, root, request, onOutput = () => {} }) {
+  const options = ['--approval-mode', 'Plan', '--json', '--budget', String(budget), '--root', root]
+  if (model) options.push('--model', model)
+  // After "--", a request can start with a dash.
+  const child = spawn(command, ['run', ...options, '--', request], {
+    cwd: root,
+    env: { ...process.env, NO_COLOR: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let answer = ''
+  let log = ''
+  child.stdout.setEncoding('utf8').on('data', (text) => (answer += text))
+  child.stderr.setEncoding('utf8').on('data', (text) => {
+    log += text
+    onOutput(text)
+  })
+  let stopped = false
+  const promise = new Promise((resolve, reject) => {
+    child.on('error', (error) =>
+      reject(error.code === 'ENOENT' ? new Error(`${command} was not found`) : error),
+    )
+    child.on('close', () => {
+      if (stopped) return resolve({ status: 'stopped' })
+      try {
+        resolve(JSON.parse(answer))
+      } catch {
+        const last = log.trim().split('\n').slice(-3).join(' ')
+        reject(new Error(last || 'Anka gave no answer'))
+      }
+    })
+  })
+  return {
+    promise,
+    stop() {
+      stopped = true
+      child.kill('SIGINT')
+      setTimeout(() => child.exitCode === null && child.kill('SIGKILL'), 5000).unref()
+    },
+  }
+}
+
+// Return [{ file, before, after }] for a patch; null means that there is no such file.
+async function contentsOf(root, files, patch) {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'anka-vscode-'))
+  try {
+    const before = new Map()
+    for (const file of files) {
+      const source = path.join(root, file)
+      const inside = path.relative(root, source)
+      if (path.isAbsolute(file) || inside.startsWith('..')) throw new Error(`${file} is outside`)
+      const text = await fs.readFile(source).catch(() => null)
+      before.set(file, text)
+      if (text === null) continue
+      await fs.mkdir(path.dirname(path.join(folder, file)), { recursive: true })
+      await fs.writeFile(path.join(folder, file), text)
+    }
+    const patchFile = path.join(folder, '.anka-patch')
+    await fs.writeFile(patchFile, patch)
+    const env = { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(folder) }
+    for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete env[name]
+    await run('git', ['-c', 'core.autocrlf=false', 'apply', '--whitespace=nowarn', patchFile], { cwd: folder, env })
+    return await Promise.all(
+      files.map(async (file) => ({
+        file,
+        before: before.get(file),
+        after: await fs.readFile(path.join(folder, file)).catch(() => null),
+      })),
+    )
+  } finally {
+    await fs.rm(folder, { recursive: true, force: true })
+  }
+}
+
+async function uncommitted(root) {
+  const options = { cwd: root, maxBuffer: 50_000_000 }
+  const command = ['-c', 'core.quotepath=false', 'diff', '--no-ext-diff', 'HEAD', '--', '.']
+  return (await run('git', command, options)).stdout.trim()
+}
+
+function reviewRequest(diff) {
+  const shown = diff.slice(0, MAX_DIFF_CHARS)
+  const cut = diff.length > shown.length ? '\n[The rest is left out.]' : ''
+  return (
+    'Review these uncommitted changes for bugs. The files already contain them. Read the code ' +
+    'around them, and change nothing. List each real problem with path:line and when it shows, ' +
+    `the worst first, or say that you found none.\n\n${shown}${cut}`
+  )
+}
+
+// Tell in one line what is known about a change.
+function verdict(outcome) {
+  const count = outcome.files.length
+  const files = `${count} ${count === 1 ? 'file' : 'files'}`
+  if (outcome.validation === 'passed') {
+    const proof = outcome.tests_prove_change ? ', and the new ones fail without it' : ''
+    return `${files} · tests pass${proof}`
+  }
+  if (outcome.validation === 'failed') return `${files} · TESTS FAIL`
+  return `${files} · not tested: ${outcome.validation_reason || 'no tests'}`
+}
+
+module.exports = { contentsOf, describe, reviewRequest, startTask, uncommitted, verdict }

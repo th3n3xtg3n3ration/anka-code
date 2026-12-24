@@ -1,9 +1,19 @@
 """Keep the test suite away from the developer's real credentials and state."""
 
+import os
+from pathlib import Path
+
 import pytest
 
 from anka.cli import credentials, language
 from anka.gateway import router
+
+if os.name == "nt":  # Tests compare bytes, so line ends must be the same everywhere.
+
+    def write_text(self, data, encoding="utf-8", errors=None, newline=None):
+        return self.write_bytes(data.encode(encoding or "utf-8", errors or "strict"))
+
+    Path.write_text = write_text
 
 PROVIDER_VARIABLES = (
     "ANTHROPIC_API_KEY",

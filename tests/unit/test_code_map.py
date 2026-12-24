@@ -1,5 +1,7 @@
 """Finding definitions and uses, and agents the user describes."""
 
+import asyncio
+
 import pytest
 
 from anka.agent.specialists import find_specialists
@@ -116,6 +118,44 @@ async def test_an_own_agent_works_with_its_instructions_and_cannot_change_anythi
     spec = next(item for item in gateway.requests[0].tools if item["name"] == "ask_agent")
     assert "auditor: Finds security holes" in spec["description"]
     assert "broken" not in spec["description"]
+
+
+async def test_agents_asked_together_work_together(project):  # noqa: F811
+    (project / ".anka" / "agents").mkdir(parents=True)
+    (project / ".anka" / "agents" / "a.md").write_text(AUDITOR)
+    both, waiting = asyncio.Event(), []
+
+    async def helper(first, count):
+        waiting.append(first)
+        if len(waiting) == 2:
+            both.set()
+        await asyncio.wait_for(both.wait(), 5)
+        return "One." if "first" in first else "Two."
+
+    agent, _gateway, _events = make(project)
+    asks = [call("ask_agent", agent="auditor", task=task) for task in ("first", "second")]
+    agent.gateway = gateway = ByConversation(asks, "Done.", helper=helper)
+    await agent.run("check it", model=MODEL)
+    assert gateway.results() == ["One.", "Two."]
+
+
+async def test_an_edit_shows_who_uses_what_changed(project):  # noqa: F811
+    (project / "cart.py").write_text("def total(items):\n    return 0\n\nLIMIT = 5\n")
+    (project / "app.py").write_text("import cart\n\ndef go():\n    return cart.total([1])\n")
+    gateway_calls = [
+        call("read_file", path="cart.py"),
+        call("edit_file", path="cart.py", old_text="return 0", new_text="return 1"),
+        call("edit_file", path="cart.py", old_text="(items)", new_text="(items, tax)"),
+        call("edit_file", path="cart.py", old_text="LIMIT = 5", new_text="LIMIT = 6"),
+        call("edit_file", path="cart.py", old_text="total", new_text="sum_up"),
+    ]
+    agent, gateway, _events = make(project, gateway_calls, "Done.")
+    await agent.run("go", model=MODEL, mode="auto")
+    _read, inside, signature, constant, renamed = gateway.results()
+    assert "is used here" not in inside  # Only the inside changed.
+    assert "total is used here:\napp.py:4 (in go): return cart.total([1])" in signature
+    assert "is used here" not in constant  # Nobody uses it.
+    assert "is used here" not in renamed  # The same places were shown before.
 
 
 def test_a_personal_agent_may_name_its_model(project, tmp_path, monkeypatch):  # noqa: F811

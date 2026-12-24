@@ -16,11 +16,20 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import closing
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence
 
+from anka.execution.process import (
+    NEW_GROUP,
+    WINDOWS,
+    OutputFile,
+    end_group,
+    shell_command,
+    watch_group,
+)
 from anka.workspace import PROTECTED_NAMES, config_root
 
 MAX_OUTPUT_BYTES = 200_000
@@ -230,11 +239,14 @@ def run_isolated(
 
 def user_environment() -> Dict[str, str]:
     """The user's own environment, minus the keys of model providers."""
-    return {
+    env = {
         name: value
         for name, value in os.environ.items()
         if not name.startswith("ANKA_") and not name.endswith("_API_KEY")
     }
+    if WINDOWS:  # Python would print in an old code page there.
+        env.setdefault("PYTHONUTF8", "1")
+    return env
 
 
 def run_unrestricted(
@@ -246,7 +258,7 @@ def run_unrestricted(
     data: bytes = b"",
 ) -> CommandResult:
     """Run a command the user approved with their own access, minus provider keys."""
-    argv = ["/bin/sh", "-c", command]
+    argv = shell_command(command)
     return _run(argv, cwd, user_environment(), timeout_seconds, cancelled, on_output, None, data)
 
 
@@ -263,8 +275,7 @@ def _run(
     started = time.monotonic()
     timed_out = False
     forwarded = 0
-    # A file rather than a pipe: a detached grandchild cannot keep us waiting.
-    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as given:
+    with closing(OutputFile()) as output, tempfile.TemporaryFile() as given:
         given.write(data)
         given.seek(0)
         process = subprocess.Popen(
@@ -272,10 +283,11 @@ def _run(
             cwd=str(cwd),
             env=env,
             stdin=given if data else subprocess.DEVNULL,
-            stdout=output,
+            stdout=output.target,
             stderr=subprocess.STDOUT,
-            start_new_session=True,
+            **NEW_GROUP,
         )
+        watch_group(process.pid)
         try:
             while process.poll() is None:
                 if cancelled is not None and cancelled.is_set():
@@ -284,23 +296,18 @@ def _run(
                     timed_out = True
                     break
                 if on_output is not None:
-                    # pread leaves the offset alone, which the child shares.
-                    fresh = os.pread(output.fileno(), MAX_OUTPUT_BYTES, forwarded)
+                    fresh = output.read(forwarded, MAX_OUTPUT_BYTES)
                     forwarded += len(fresh)
                     if fresh:
                         on_output(fresh.decode("utf-8", errors="replace"))
                 time.sleep(0.05)
         finally:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+            end_group(process.pid)
             process.wait()
             if home is not None:
                 _kill_detached(home)
-        size = output.seek(0, os.SEEK_END)
-        output.seek(max(0, size - MAX_OUTPUT_BYTES))
-        text = output.read().decode("utf-8", errors="replace")
+        start = max(0, output.size - MAX_OUTPUT_BYTES)
+        text = output.read(start, MAX_OUTPUT_BYTES).decode("utf-8", errors="replace")
     return CommandResult(
         returncode=None if timed_out else process.returncode,
         output=text,

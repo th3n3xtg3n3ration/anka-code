@@ -5,6 +5,7 @@ The `anka` command line.
 import asyncio
 import json
 import os
+import shutil
 import signal
 import sys
 from dataclasses import asdict
@@ -27,7 +28,7 @@ from anka import __version__
 from anka.agent.documents import find_documents
 from anka.agent.images import load_image
 from anka.bench import BenchResult, as_dict, run_bench, summary
-from anka.bench_tasks import TASKS
+from anka.bench_tasks import ALL_TASKS
 from anka.cli.config import ConfigManager
 from anka.cli.config.manager import ConfigError
 from anka.cli.context import WorkspaceDetector
@@ -39,6 +40,7 @@ from anka.cli.ui.task_view import SideBySide
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.lane import Lane
+from anka.execution.process import WINDOWS
 from anka.execution.validation import ValidationStatus
 from anka.execution.worker import TaskWorker
 from anka.gateway import resolve_default_model
@@ -111,6 +113,11 @@ async def _ask_terminal(prompt: str) -> str:
 
     def ask() -> str:
         try:
+            if WINDOWS:
+                with open("CONOUT$", "w", encoding="utf-8") as screen:
+                    screen.write(prompt)
+                with open("CONIN$", encoding="utf-8") as keyboard:
+                    return keyboard.readline()
             with open("/dev/tty", "r+b", buffering=0) as terminal:
                 terminal.write(prompt.encode("utf-8"))
                 return terminal.readline().decode("utf-8", errors="replace")
@@ -307,6 +314,7 @@ if HAS_TYPER:
                     model_name=model,
                     require_tests=not allow_untested,
                 )
+                executor.project = workspace
                 executor.allow_test_changes = allow_test_changes
                 executor.attempts = attempts or executor.attempts
                 executor.retry_model = retry_model or executor.retry_model
@@ -343,6 +351,7 @@ if HAS_TYPER:
     def bench_cmd(
         model: List[str] = typer.Option([], "--model", "-m", help="Model ID; can be repeated"),
         task: List[str] = typer.Option([], "--task", "-t", help="Only this task; can be repeated"),
+        level: str = typer.Option("basic", "--level", "-l", help="basic, hard, or all"),
         rounds: int = typer.Option(1, "--rounds", min=1, max=10, help="How often to run each task"),
         parallel: int = typer.Option(1, "--parallel", "-p", min=1, max=8, help="Tasks at once"),
         budget: float = typer.Option(0.5, "--budget", "-b", help="Max USD per task"),
@@ -353,12 +362,20 @@ if HAS_TYPER:
         as_json: bool = typer.Option(False, "--json", help="Print the results as JSON"),
     ) -> None:
         """Measure how well models work with Anka, on small tasks with hidden tests."""
-        known = {item.name: item for item in TASKS}
+        known = {item.name: item for item in ALL_TASKS}
         if unknown := [name for name in task if name not in known]:
             raise typer.BadParameter(f"Unknown task {unknown[0]}. Known: {', '.join(known)}")
+        if level not in {"basic", "hard", "all"}:
+            raise typer.BadParameter("Level must be basic, hard, or all")
         if budget <= 0:
             raise typer.BadParameter("Budget must be greater than zero")
         console = make_console(sys.stderr) if as_json else make_console()
+        chosen = [known[name] for name in task]
+        for item in [] if chosen else ALL_TASKS:
+            if item.needs and shutil.which(item.needs) is None:
+                console.print(f"[dim]- {item.name} left out: {item.needs} is missing[/dim]")
+            elif level in {item.level, "all"}:
+                chosen.append(item)
 
         def show(result: BenchResult) -> None:
             mark = "[green]✓[/green]" if result.solved else "[red]✗[/red]"
@@ -370,7 +387,7 @@ if HAS_TYPER:
         results = asyncio.run(
             run_bench(
                 model or [None],
-                [known[name] for name in task] or TASKS,
+                chosen,
                 rounds=rounds,
                 parallel=parallel,
                 budget_usd=budget,

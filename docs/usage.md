@@ -8,6 +8,7 @@ The command is `anka`, and Anka is what this guide calls the agent.
 - [Skills](#skills)
 - [Your own agents](#your-own-agents)
 - [One task from the command line](#one-task-from-the-command-line)
+- [In VS Code](#in-vs-code)
 - [Working without you](#working-without-you)
 - [Tests](#tests)
 - [Formatters](#formatters)
@@ -106,7 +107,9 @@ only after you agree. Anka reads their output and can open their pages. They end
 when Anka stops them, when you do with `/programs`, or when you leave.
 
 The sandbox is `sandbox-exec` on macOS and `bwrap` (bubblewrap) on Linux. Without
-either, every command needs your approval and changes are not tested.
+either, every command needs your approval and changes are not tested. That is also the
+case on Windows, where commands run in the Bash of Git for Windows, or in PowerShell if
+there is none. Inside WSL, Anka works as on Linux.
 
 ## Project instructions and your own commands
 
@@ -163,6 +166,9 @@ can read, search, and run commands in the sandbox, but changes nothing. In
 `~/.anka/agents/` a line `model: <model-id>` chooses its model; projects cannot, since
 that could cost you money.
 
+When the model asks several agents in one step, they work at the same time and share the
+rest of the budget. With a local model, they take turns.
+
 ## One task from the command line
 
 ```bash
@@ -196,6 +202,21 @@ stderr. The exit code is 0 only when the task succeeded.
 pytest 2>&1 | anka run "Why do these fail?" --stdin
 anka run "Add type hints to utils.py" --approval-mode Plan --json | jq -r .diff > hints.patch
 ```
+
+## In VS Code
+
+The [extension](../editors/vscode) is not in the Marketplace yet. Download
+`anka-code.vsix` from the [latest release](https://github.com/th3n3xtg3n3ration/anka-code/releases/latest)
+and install it:
+
+```bash
+code --install-extension anka-code.vsix
+```
+
+`Cmd+Alt+A` or `Ctrl+Alt+A` asks for a change, about the selection if there is one. Anka
+works on a copy, runs the tests, and opens a diff; nothing is written before you choose
+*Apply*. The light bulb on an error offers *Fix with Anka*. If VS Code does not find
+`anka`, put its full path into the setting `anka.command`.
 
 ## Working without you
 
@@ -405,7 +426,7 @@ by a local one. How well Anka works depends on the model; free ones vary a lot.
 
 ### Which model is good enough?
 
-`anka bench` lets models do six small tasks, such as finding the cause of a crash,
+`anka bench` lets models do small tasks, such as finding the cause of a crash,
 renaming a function everywhere, and writing tests, and checks the results with tests
 they never see:
 
@@ -415,8 +436,11 @@ anka bench --model openrouter/free --model qwen3:8b --rounds 3
 
 It shows how many tasks each model solved, and the time, tokens, and cost. Models
 vary from run to run, so use `--rounds` before you rely on small differences.
-`--second-look` shows what that setting is worth with your model. `--budget` limits what one task may cost, `--task` picks single ones, and `--json`
-prints everything for further use. The tasks run in temporary folders without your
+`--level hard` runs six harder tasks instead, among them a parser, a race condition, and
+one each in Go and JavaScript, which need `go` and `node`; `--level all` runs both.
+`--second-look` shows what that setting is worth with your model. `--budget` limits what
+one task may cost, `--task` picks single ones, and `--json` prints everything for further
+use. The tasks run in temporary folders without your
 hooks and new attempts.
 
 ## PDF files

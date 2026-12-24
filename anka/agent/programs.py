@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import os
-import signal
 import subprocess
-import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, List
 
 from anka.execution.isolation import user_environment
+from anka.execution.process import NEW_GROUP, OutputFile, end_group, shell_command, watch_group
 
 MAX_RUNNING = 5
 MAX_FRESH_BYTES = 16_000
@@ -30,16 +28,17 @@ class Program:
         self.started = time.monotonic()
         self._read = 0
         # Closed only with the program, so that late output can still be read.
-        self._output = tempfile.TemporaryFile()
+        self._output = OutputFile()
         self._process = subprocess.Popen(
-            ["/bin/sh", "-c", command],
+            shell_command(command),
             cwd=root_path,
             env=user_environment(),
             stdin=subprocess.DEVNULL,
-            stdout=self._output,
+            stdout=self._output.target,
             stderr=subprocess.STDOUT,
-            start_new_session=True,
+            **NEW_GROUP,
         )
+        watch_group(self._process.pid)
 
     @property
     def running(self) -> bool:
@@ -50,22 +49,21 @@ class Program:
         return "running" if self.running else f"ended with exit code {self._process.returncode}"
 
     def has_news(self) -> bool:
-        return os.fstat(self._output.fileno()).st_size > self._read
+        return self._output.size > self._read
 
     def news(self) -> str:
         """Return what was printed since the last call; of very much, only the end."""
-        size = os.fstat(self._output.fileno()).st_size
+        size = self._output.size
         start = max(self._read, size - MAX_FRESH_BYTES)
         skipped = start - self._read
-        # pread leaves the offset alone, which the program shares.
-        text = os.pread(self._output.fileno(), size - start, start).decode("utf-8", "replace")
+        text = self._output.read(start, size - start).decode("utf-8", "replace")
         self._read = size
         return f"[... {skipped} bytes left out ...]\n{text}" if skipped else text
 
     async def stop(self) -> None:
         """Ask it to end, then make sure."""
         if self.running:
-            self._signal(signal.SIGTERM)
+            end_group(self._process.pid, force=False)
             deadline = time.monotonic() + STOP_SECONDS
             while self.running and time.monotonic() < deadline:
                 await asyncio.sleep(0.05)
@@ -73,14 +71,8 @@ class Program:
 
     def kill(self) -> None:
         # Also what a program that has ended itself left behind.
-        self._signal(signal.SIGKILL)
+        end_group(self._process.pid)
         self._process.wait()
-
-    def _signal(self, number: int) -> None:
-        try:
-            os.killpg(self._process.pid, number)
-        except (ProcessLookupError, PermissionError):
-            pass
 
 
 class Programs:

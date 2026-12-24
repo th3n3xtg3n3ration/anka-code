@@ -218,6 +218,20 @@ def symbols_of(relative: str, text: str) -> List[Symbol]:
     return result
 
 
+def changed_symbols(relative: str, old: str, new: str) -> List[str]:
+    """Name what an edit removed, or gave another signature or value."""
+    after = {(item.name, " ".join(item.signature.split())) for item in symbols_of(relative, new)}
+    if not after and new.strip():
+        return []  # Not code, or broken right now.
+    return list(
+        dict.fromkeys(
+            item.name
+            for item in symbols_of(relative, old)
+            if (item.name, " ".join(item.signature.split())) not in after
+        )
+    )
+
+
 def _python(tree: ast.AST, lines: List[str], depth: int = 0) -> List[Symbol]:
     found = []
     for node in ast.iter_child_nodes(tree):

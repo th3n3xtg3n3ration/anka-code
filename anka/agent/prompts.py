@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from anka.agent.skills import Skill
+from anka.execution.process import shell_name
 from anka.workspace import config_root
 
 INSTRUCTION_FILES = ("AGENTS.md", "ANKA.md", "CLAUDE.md")
@@ -103,7 +104,7 @@ def build_system_prompt(
     parts.append(
         "Environment\n"
         f"- Project folder: {root_path}\n"
-        f"- System: {platform.system()} {platform.machine()}\n"
+        f"- System: {platform.system()} {platform.machine()}, commands run in {shell_name()}\n"
         f"- Date: {date.today().isoformat()}\n"
         f"- Files:\n{chr(10).join(shown) or '(the folder is empty)'}{more}"
     )
