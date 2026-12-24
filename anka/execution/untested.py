@@ -8,17 +8,23 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Sequence, Set, Tuple
+from typing import Dict, Iterator, List, Optional, Pattern, Sequence, Set, Tuple
 
 from anka.execution.changes import FileChange, decides_tests
-from anka.execution.untested_ranges import SCRIPTS, go_ranges, lines_not_run, script_ranges
+from anka.execution.untested_ranges import (
+    SCRIPTS,
+    go_ranges,
+    lines_not_run,
+    read_record,
+    script_ranges,
+)
 
 MAX_RESULT_BYTES = 5_000_000
 # Python loads this by itself in every process that has the folder on its path, so
 # programs that tests start are followed as well. Each line is noted at once: a server
 # that gets killed has no chance to do it at its end.
-TRACER = """\
-import importlib.machinery, importlib.util, json, os, sys, threading
+TRACER = r"""\
+import importlib.machinery, importlib.util, json, os, re, sys, threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(HERE, "files.json"), encoding="utf-8") as source:
@@ -39,7 +45,7 @@ def follow(name):
 
 def note(what):
     try:
-        os.write(OUT, (json.dumps(what) + "\\n").encode())
+        os.write(OUT, (json.dumps(what) + "\n").encode())
     except OSError:
         pass
 
@@ -52,6 +58,27 @@ def trace(frame, _event, _argument):
     return KNOWN[name]
 
 
+def escapes(command, env):
+    words = [os.fsdecode(word) for word in ([command] if isinstance(command, str) else command)]
+    if not any("python" in word.lower() for word in words):
+        return False
+    # Such a Python does not load this file, so what it runs is unknown.
+    if env is not None and HERE not in str(env.get("PYTHONPATH", "")):
+        return True
+    return any(re.match(r"-[A-Za-z]*[IES]", word) for text in words for word in text.split())
+
+
+def watch(event, arguments):
+    if event != "subprocess.Popen":
+        return
+    try:
+        if escapes(arguments[1], arguments[3]):
+            note("escaped")
+    except Exception:
+        pass
+
+
+sys.addaudithook(watch)
 threading.settrace(trace)
 sys.settrace(trace)
 # The interpreter's own file of this name comes afterwards.
@@ -72,6 +99,9 @@ def pytest_unconfigure():
     sitecustomize.note("complete" if own else "replaced")
 """
 WORD = re.compile(r"[^\W\d]\w*")
+# Line ends as the languages count them; splitlines() knows more, such as form feeds.
+ROWS, PYTHON_ROWS = re.compile(r"\n"), re.compile(r"\r\n|\r|\n")
+LONG_FILE = 2_000
 SKIPPED = (ast.Pass, ast.Break, ast.Continue, ast.Global, ast.Nonlocal, ast.Try)
 
 
@@ -111,6 +141,12 @@ class LineTrace:
 
     def untested(self) -> Optional[Dict[str, List[int]]]:
         """Return new lines that did not run, by file; None if no file could be followed."""
+        try:
+            return self._untested()
+        except (ArithmeticError, LookupError, TypeError, ValueError, RecursionError, MemoryError):
+            return None  # The tests can write anything into these files.
+
+    def _untested(self) -> Optional[Dict[str, List[int]]]:
         found: Dict[str, List[int]] = {}
         ran = self.lines() if self.files else None
         if ran is not None:
@@ -135,12 +171,8 @@ class LineTrace:
 
     def lines(self) -> Optional[Dict[str, Set[int]]]:
         """Return the lines that ran, or None if that is not known for sure."""
-        try:
-            with open(self.folder / "out", "rb") as source:
-                data = source.read(MAX_RESULT_BYTES + 1)
-        except OSError:
-            return None
-        if len(data) > MAX_RESULT_BYTES:
+        data = read_record(self.folder / "out", MAX_RESULT_BYTES)
+        if data is None:
             return None
         ran: Dict[str, Set[int]] = {name: set() for name in self.files.values()}
         complete = False
@@ -187,17 +219,20 @@ def _go_module(project: Path) -> str:
 
 def not_run(change: FileChange, ran: Set[int]) -> List[int]:
     """Return the first lines of new Python statements that did not run."""
-    return [
+    missed = {
         first
         for first, last in new_statements(change)
         if not ran.intersection(range(first, last + 1))
-    ]
+    }
+    return sorted(missed)
 
 
 def new_lines(change: FileChange) -> Set[int]:
     new: Set[int] = set()
-    before, after = _without_renames(change.original, change.content)
-    matcher = difflib.SequenceMatcher(None, before, after, autojunk=False)
+    rows = PYTHON_ROWS if change.path.endswith(".py") else ROWS
+    before, after = _without_renames(change.original, change.content, rows)
+    # Comparing every blank line with every other takes minutes in a very long file.
+    matcher = difflib.SequenceMatcher(None, before, after, autojunk=len(after) > LONG_FILE)
     for kind, _, _, start, end in matcher.get_opcodes():
         if kind != "equal":
             new.update(range(start + 1, end + 1))
@@ -210,14 +245,14 @@ def new_statements(change: FileChange) -> List[Tuple[int, int]]:
         tree = ast.parse(change.after or b"")
     except (SyntaxError, ValueError):  # Such as syntax newer than Anka's own Python.
         return []
-    lines = change.content.splitlines()
+    lines = PYTHON_ROWS.split(change.content)
     new = new_lines(change)
     return [
         span for span in _statements(tree, lines) if new.intersection(range(span[0], span[1] + 1))
     ]
 
 
-def _without_renames(before: str, after: str) -> Tuple[List[str], List[str]]:
+def _without_renames(before: str, after: str, rows: Pattern[str]) -> Tuple[List[str], List[str]]:
     """Return the lines of both, with the same mark for names that only one of them has.
 
     A line in which nothing but a name changed throughout the file is no new behavior.
@@ -225,7 +260,7 @@ def _without_renames(before: str, after: str) -> Tuple[List[str], List[str]]:
     old, new = set(WORD.findall(before)), set(WORD.findall(after))
 
     def marked(text: str, gone: Set[str]) -> List[str]:
-        return WORD.sub(lambda word: "\0" if word[0] in gone else word[0], text).splitlines()
+        return rows.split(WORD.sub(lambda word: "\0" if word[0] in gone else word[0], text))
 
     return marked(before, old - new), marked(after, new - old)
 
@@ -234,7 +269,9 @@ def _statements(node: ast.AST, lines: List[str]) -> Iterator[Tuple[int, int]]:
     for child in ast.iter_child_nodes(node):
         if isinstance(child, ast.If) and _never_tested(child.test):
             continue
-        if isinstance(child, ast.stmt) and _has_code(child):
+        # Python 3.9 leaves out the test of "while True".
+        constant = isinstance(getattr(child, "test", None), ast.Constant)
+        if isinstance(child, ast.stmt) and _has_code(child) and not constant:
             last = child.end_lineno or child.lineno
             body = getattr(child, "body", None) or getattr(child, "cases", None)
             if body:

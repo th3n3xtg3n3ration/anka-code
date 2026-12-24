@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from anka.agent.mentions import mention, mentioned_path
+from anka.agent.mentions import is_existing_file, mention, mentioned_path
 
 # Providers accept 5 MB of base64, which grows by a third.
 MAX_IMAGE_BYTES = 3_500_000
@@ -76,7 +76,7 @@ def find_images(text: str, root_path: Path) -> Tuple[List[Dict[str, str]], List[
     seen = set()
     for match in MENTION.finditer(text):
         path = mentioned_path(match, root_path)
-        if path in seen or not path.is_file():
+        if path in seen or not is_existing_file(path):
             continue  # Perhaps a file that is still to be made.
         seen.add(path)
         if len(images) == MAX_IMAGES:

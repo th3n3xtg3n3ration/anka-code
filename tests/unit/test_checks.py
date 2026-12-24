@@ -348,12 +348,8 @@ def test_a_report_that_was_not_run_proves_nothing():
     assert asyncio.run(checks.tests_need_the_change(Validator(), [])) is None
 
 
-HALF = call(
-    "edit_file",
-    path="m.py",
-    old_text="    return 1",
-    new_text="    if x > 9:\n        return 9\n    return 1 if x > 0 else -1",
-)
+HALF_NEW = "    if x > 9:\n        return 9\n    return 1 if x > 0 else -1"
+HALF = call("edit_file", path="m.py", old_text="    return 1", new_text=HALF_NEW)
 MORE = REAL + "    assert sign(10) == 9\n"
 
 
@@ -397,3 +393,24 @@ async def test_a_change_without_tests_is_only_told(signs):
     events.untested = told.append
     await agent.run("fix sign", model=MODEL, mode="auto")
     assert told == ["m.py:3"] and len(gateway.requests) == 2
+
+
+@needs_sandbox
+@pytest.mark.parametrize("second", ["fails", "reverts", "deletes"])
+async def test_a_finished_change_survives_the_wish_for_more_tests(signs, second):
+    first = [call("read_file", path="m.py"), HALF, write_test(REAL)]
+    back = [
+        call("edit_file", path="m.py", old_text=HALF_NEW, new_text="    return 1"),
+        call("delete_file", path="test_m.py"),
+    ]
+    more = {"fails": [], "reverts": [back, "Back."], "deletes": [back[1:], "Gone."]}[second]
+    if second == "deletes":
+        (signs / "test_other.py").write_text("def test_other():\n    pass\n", encoding="utf-8")
+    gateway = ScriptedGateway(first, "Done.", *more)
+    executor = AutonomousExecutor(root_path=signs, gateway=gateway, model_name=MODEL)
+    executor.live, executor.max_repairs = False, 0
+    done = await executor.execute_autonomous_task("fix sign", approval_mode="Autonomous")
+    outcome = executor.last_outcome
+    assert done, outcome.error
+    assert "x > 9" in (signs / "m.py").read_text(encoding="utf-8")
+    assert outcome.tests_prove_change is (None if second == "deletes" else True)

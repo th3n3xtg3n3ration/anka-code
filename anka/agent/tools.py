@@ -366,9 +366,14 @@ class Toolbox(WorkspaceTools):
             raise ToolError(f"{relative} does not exist.{hint}")
         if target.is_dir():
             raise ToolError(f"{relative} is a folder; use list_files with {relative}/*")
-        if self._is_ignored(relative):
+        # What the model wrote itself holds nothing that is new to it.
+        if self._seen.get(relative) != target.read_bytes() and self._is_ignored(relative):
             raise ToolError(f"{relative} is ignored by Git and cannot be read")
         return relative, target
+
+    def knows(self, relative: str, content: bytes) -> None:
+        """Remember that the model wrote this file in an earlier conversation."""
+        self._seen[relative] = content
 
     def _is_ignored(self, relative: str) -> bool:
         try:
@@ -557,8 +562,13 @@ class Toolbox(WorkspaceTools):
         limited = str(args.get("files") or "").strip()
         if not (WORD.fullmatch(old) and WORD.fullmatch(new)) or old == new:
             raise ToolError("old and new must be two different names, without dots or brackets")
-        defined, _uses = await asyncio.to_thread(self.code_map.find, old, self._mapped())
-        taken, used = await asyncio.to_thread(self.code_map.find, new, self._mapped())
+        every = await asyncio.to_thread(self.index.every_file)
+        every = [item for item in every if not self._is_sensitive(item)]
+        word, wanted = _whole_word(old), _whole_word(new)
+        found, unread = await asyncio.to_thread(self._mentions, (word, wanted), every)
+        with_old, with_new = found
+        defined, _uses = await asyncio.to_thread(self.code_map.find, old, list(with_old))
+        taken, used = await asyncio.to_thread(self.code_map.find, new, list(with_new))
         if taken or used:
             raise ToolError(f"{new} exists already: {(taken + used)[0]}. Use edit_file instead")
         if len(defined) != 1 and not limited:
@@ -567,14 +577,19 @@ class Toolbox(WorkspaceTools):
                 f"{old} is defined {len(defined)} times, so it is unclear what is meant; limit "
                 f"files, or use edit_file. Defined:\n{places}"
             )
-        word = re.compile(rf"(?<![\w$]){re.escape(old)}(?![\w$])")
-        candidates = matching(limited, self._mapped()) if limited else self._mapped()
-        code, others = await asyncio.to_thread(self._mentions, word, candidates)
+        chosen = set(matching(limited, every)) if limited else set(every)
+        code = [item for item in with_old if item in chosen and Path(item).suffix in CODE]
+        others = [
+            line
+            for item, lines_with_it in with_old.items()
+            if item in chosen and Path(item).suffix not in CODE
+            for line in lines_with_it
+        ]
         if not code:
             raise ToolError(f"{old} is not in these files")
         lines: List[str] = []
         changes: List[FileChange] = []
-        problems: List[str] = []
+        problems = [f"{item} may still have the old name: {why}" for item, why in unread.items()]
         done = 0
         for relative in code:
             # For the user's hooks this is what it stands for: an edit of each file.
@@ -585,14 +600,13 @@ class Toolbox(WorkspaceTools):
                 continue
             _relative, target = self._readable(relative)
             before = target.read_bytes()
-            text = self._read_text(target)
             read = relative in self._seen
             asked = turn.mode == "ask"
-            newline = "\r\n" if b"\r\n" in before else "\n"
-            after = word.sub(lambda _match: new, text)
+            # Line ends stay as they are, even where a file mixes them.
+            after = word.sub(lambda _match: new, before.decode("utf-8"))
             try:
-                outcome = await self._change(relative, before, after, newline, turn, check=False)
-            except ToolError as exc:
+                outcome = await self._change(relative, before, after, "\n", turn, check=False)
+            except (ToolError, OSError) as exc:
                 if not done:
                     raise
                 problems.append(f"{relative} still has the old name: {exc}")
@@ -620,37 +634,51 @@ class Toolbox(WorkspaceTools):
             shown.append(f"[{len(lines) - len(shown)} more]")
         content = (
             f"Renamed {old} to {new} in {_count(done, 'file')}:\n" + "\n".join(shown) + "\n"
-            "This went by the name alone. Put back lines that mean something else. The list is "
-            "complete, so there is no need to read or search these files again."
+            "This went by the name alone. Put back lines that mean something else."
         )
+        if not problems:
+            content += (
+                " The list is complete, so there is no need to read or search these files again."
+            )
         if others:
             content += "\nNot changed, but mentioned in:\n" + "\n".join(others[:20])
         if problems:
             content += "\n" + "\n".join(problems)
         return ToolOutcome(content, changes=changes, note=_count(done, "file"), failed=not done)
 
-    def _mentions(self, word: Pattern[str], files: List[str]) -> Tuple[List[str], List[str]]:
-        """Return code files with a name, and lines with it in all others."""
-        code, others = [], []
+    def _mentions(
+        self, words: Sequence[Pattern[str]], files: List[str]
+    ) -> Tuple[List[Dict[str, List[str]]], Dict[str, str]]:
+        """Return for each word the files with it and those lines, and code that was not read."""
+        found: List[Dict[str, List[str]]] = [{} for _word in words]
+        unread: Dict[str, str] = {}
         for relative in files:
-            path = self.root_path / relative
+            path, is_code = self.root_path / relative, Path(relative).suffix in CODE
             try:
-                if path.is_symlink() or path.stat().st_size > MAX_FILE_BYTES:
+                if path.is_symlink() or not path.is_file():
                     continue
-                text = path.read_bytes().decode("utf-8")
-            except (OSError, UnicodeDecodeError):
+                if path.stat().st_size > MAX_FILE_BYTES:
+                    if is_code:
+                        unread[relative] = "it is too large"
+                    continue
+                data = path.read_bytes()
+                text = data.decode("utf-8")
+            except UnicodeDecodeError:
+                if is_code and words[0].search(data.decode("latin-1")):
+                    unread[relative] = "it is not UTF-8"
                 continue
-            if not word.search(text):
+            except OSError as exc:
+                if is_code:
+                    unread[relative] = str(exc)
                 continue
-            if Path(relative).suffix in CODE:
-                code.append(relative)
-                continue
-            others += [
-                f"{relative}:{number}: {line.strip()[:160]}"
-                for number, line in enumerate(text.splitlines(), start=1)
-                if word.search(line)
-            ]
-        return code, others
+            for word, places in zip(words, found):
+                if word.search(text):
+                    places[relative] = [
+                        f"{relative}:{number}: {line.strip()[:160]}"
+                        for number, line in enumerate(text.splitlines(), start=1)
+                        if word.search(line)
+                    ]
+        return found, unread
 
     async def _change(
         self,
@@ -1133,6 +1161,10 @@ def _looks_like_tests(command: str) -> bool:
 
 def _decoded(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
+
+
+def _whole_word(name: str) -> Pattern[str]:
+    return re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])")
 
 
 def _count(number: int, one: str, many: str = "") -> str:

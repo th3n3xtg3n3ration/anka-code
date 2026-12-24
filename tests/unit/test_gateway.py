@@ -263,3 +263,45 @@ async def test_without_substitutes_the_message_says_what_to_do(monkeypatch):
 def test_projects_cannot_choose_substitutes(tmp_path):
     (tmp_path / ".anka.yaml").write_text("fallback_models: [gpt-4o]\n", encoding="utf-8")
     assert ConfigManager(workspace_path=tmp_path).load_config().fallback_models == []
+
+
+@pytest.mark.parametrize(
+    "error, used_up",
+    [
+        (ProviderError(DAILY, status=429), True),
+        (ProviderError("You exceeded your current quota. Please retry in 1.2s", status=429), False),
+        (ProviderError("Quota reached", status=429, retry_after=2.0), False),
+        (ProviderError("You exceeded your current quota, check your billing", status=429), True),
+        (ProviderError("Insufficient credits", status=402, retryable=False), True),
+        (ProviderError("daily is no valid field", status=400, retryable=False), False),
+        (RuntimeError("daily"), False),
+    ],
+)
+def test_only_limits_that_last_are_used_up(error, used_up):
+    assert router.is_used_up(error) is used_up
+
+
+async def test_a_resting_model_is_asked_when_no_substitute_can_be_used(monkeypatch):
+    gateway, seen = limited(monkeypatch, ["gpt-4o"], ["a/one"], openrouter_api_key="k")
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="free-models-per-day|Model request failed"):
+            await gateway.execute_request(chosen("a/one"))
+    assert seen == ["a/one"] * 2
+
+
+async def test_a_refused_request_is_no_reason_for_a_substitute(monkeypatch):
+    gateway, seen = limited(monkeypatch, ["gpt-4o"], [], openrouter_api_key="k", openai_api_key="k")
+
+    async def refuse(request, _credentials):
+        seen.append(request.model_name)
+        raise ProviderError("does not support tools", status=400, retryable=False)
+
+    gateway._invoke_model_adapter = refuse
+    with pytest.raises(RuntimeError, match="support tools"):
+        await gateway.execute_request(chosen("a/one"))
+    assert seen == ["a/one"]
+
+
+def test_ollama_models_in_the_cloud_do_not_replace_local_ones(monkeypatch):
+    gateway, _seen = limited(monkeypatch, ["gpt-oss:120b-cloud", "qwen3:4b"], [])
+    assert gateway._chosen_fallbacks("mine:1b") == ["qwen3:4b"]

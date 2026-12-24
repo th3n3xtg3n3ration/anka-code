@@ -104,18 +104,21 @@ class WorkspaceValidator:
         ``passed`` is the result of the same tests. They run once more, because following
         every line slows them down and could make them fail.
         """
-        code = followed(changes)
-        if not code or passed.duration_seconds > MAX_TRACED_SECONDS:
+        if passed.duration_seconds > MAX_TRACED_SECONDS:
+            return None
+        code = await asyncio.to_thread(followed, changes)
+        if not code:
             return None
         found: List[Dict[str, List[int]]] = []
         self._cancelled.clear()
+        work = asyncio.ensure_future(asyncio.to_thread(self.validate, changes, code, found))
         try:
-            await asyncio.wait_for(
-                asyncio.to_thread(self.validate, changes, code, found), TRACE_SECONDS
-            )
-        except asyncio.TimeoutError:
-            self._cancelled.set()
-            return None
+            await asyncio.wait({work}, timeout=TRACE_SECONDS)
+            if not work.done():
+                # Wait until it has really ended, or it would run beside the next tests.
+                self._cancelled.set()
+                found = []
+            await work
         except asyncio.CancelledError:
             self._cancelled.set()
             raise

@@ -30,8 +30,22 @@ else
     say "$bin/anka is something else; move it away first"
     exit 1
   fi
-  "$python" -m venv --clear "$home"
-  "$home/bin/python" -m pip install --quiet --disable-pip-version-check "$SOURCE"
+  # The old version stays until the new one works; its paths allow only one place.
+  if [ -e "$home.old" ] && [ ! -e "$home" ]; then mv "$home.old" "$home"; fi
+  rm -rf "$home.old"
+  if [ -e "$home" ]; then mv "$home" "$home.old"; fi
+  put_back() {
+    rm -rf "$home"
+    if [ -e "$home.old" ]; then mv "$home.old" "$home"; fi
+    say "The installation failed; what was there before is unchanged"
+    exit 1
+  }
+  trap put_back INT TERM
+  "$python" -m venv "$home" &&
+    "$home/bin/python" -m pip install --quiet --disable-pip-version-check "$SOURCE" &&
+    "$home/bin/anka" --version >/dev/null || put_back
+  trap - INT TERM
+  rm -rf "$home.old"
   mkdir -p "$bin"
   ln -sf "$home/bin/anka" "$bin/anka"
 fi

@@ -1,5 +1,6 @@
 """Renaming in all files at once, without touching what the user would not expect."""
 
+import os
 import subprocess
 
 import pytest
@@ -101,3 +102,37 @@ async def test_seeing_some_lines_is_not_reading_a_file(root):
     agent, gateway, _events = make(root, RENAME, overwrite, "Done.")
     await agent.run("rename", model=MODEL, mode="auto")
     assert "read it first" in gateway.results()[1]
+
+
+async def test_no_file_is_missed_however_many_there_are(root):
+    for number in range(2_100):
+        (root / f"f{number}.py").write_text("", encoding="utf-8")
+    (root / "z.py").write_text("from a import calc\n", encoding="utf-8")
+    await rename(root)
+    assert (root / "z.py").read_text(encoding="utf-8") == "from a import total\n"
+    (root / "zz.py").write_text("fresh = 1\n", encoding="utf-8")
+    _agent, result, _events, _report = await rename(
+        root, call("rename_symbol", old="total", new="fresh")
+    )
+    assert "exists already" in result
+
+
+async def test_files_that_cannot_be_read_are_named(root):
+    (root / "old.py").write_bytes("from a import calc  # é\n".encode("latin-1"))
+    (root / "mixed.py").write_bytes(b"import a\r\na.calc(1)\nx = 1\n")
+    _agent, result, _events, _report = await rename(root)
+    assert "old.py may still have the old name: it is not UTF-8" in result
+    assert "list is complete" not in result
+    assert (root / "mixed.py").read_bytes() == b"import a\r\na.total(1)\nx = 1\n"
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs folder permissions")
+async def test_a_file_that_cannot_be_written_is_named_and_undo_still_works(root):
+    (root / "sub").chmod(0o500)
+    try:
+        agent, result, _events, _report = await rename(root)
+    finally:
+        (root / "sub").chmod(0o700)
+    assert "sub/c.py still has the old name" in result and "in 2 files" in result
+    agent.checkpoints.undo()
+    assert contents(root) == FILES

@@ -122,6 +122,8 @@ function provideCodeActions(document, _range, { diagnostics }) {
 async function work(root, request, followUp = false) {
   if (running) return vscode.window.showInformationMessage('Anka is still working.')
   const waiting = change // It comes back if nothing better takes its place.
+  // Nothing that waits is lost: the next result contains it.
+  followUp = followUp || waiting?.root === root
   await discard()
   await vscode.workspace.saveAll(false) // Anka reads what is on the disk.
   const settings = vscode.workspace.getConfiguration('anka')
@@ -239,7 +241,7 @@ async function apply() {
     else {
       const document = await vscode.workspace.openTextDocument(uri)
       const all = new vscode.Range(0, 0, document.lineCount, 0)
-      edit.replace(uri, document.validateRange(all), after.toString('utf8'))
+      edit.replace(uri, document.validateRange(all), after.toString('utf8').replace(/^\uFEFF/, ''))
     }
   }
   // One edit, so that one "Undo" in the editor takes it back.

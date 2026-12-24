@@ -22,12 +22,20 @@ class WorkspaceIndex:
             return []
         return self._index_files()[:limit]
 
+    def every_file(self) -> List[str]:
+        """Return all paths, however many, for work that must not miss one."""
+        listed = self._git_files()
+        return self._walk(None) if listed is None else listed
+
     def _index_files(self) -> List[str]:
         """Return deterministic repository paths, preferring Git's own index."""
         git_files = self._git_files()
         if git_files is not None:
             return git_files[:MAX_INDEXED_FILES]
+        return self._walk(MAX_INDEXED_FILES)
 
+    def _walk(self, limit: Optional[int]) -> List[str]:
+        """Look for files; with a limit, only near the top."""
         ignored = {
             ".git",
             ".anka",
@@ -50,7 +58,7 @@ class WorkspaceIndex:
                     if directory not in ignored and not directory.startswith(".")
                 )
                 rel_root = Path(root).relative_to(self.root_path)
-                if len(rel_root.parts) > 3:
+                if limit is not None and len(rel_root.parts) > 3:
                     dirs.clear()
                     continue
 
@@ -59,7 +67,7 @@ class WorkspaceIndex:
                         continue
                     path = rel_root / filename if rel_root.parts else Path(filename)
                     file_list.append(path.as_posix())
-                    if len(file_list) >= MAX_INDEXED_FILES:
+                    if len(file_list) == limit:
                         return file_list
         except OSError:
             return file_list

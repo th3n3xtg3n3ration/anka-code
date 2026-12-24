@@ -27,6 +27,14 @@ def mention(ending: str) -> Pattern[str]:
     )
 
 
+def is_existing_file(path: Path) -> bool:
+    """Say whether a file is there; quoted text can be too long for a name."""
+    try:
+        return path.is_file()
+    except (OSError, ValueError):
+        return False
+
+
 def mentioned_path(match: Match[str], root_path: Path) -> Path:
     """Return the file a match means."""
     name = match["single"] or match["double"] or match["plain"]

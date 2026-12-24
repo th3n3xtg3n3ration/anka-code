@@ -44,6 +44,7 @@ from anka.gateway import AIGateway, MeteredGateway, TaskUsage
 from anka.workspace import resolve_workspace_path
 
 UNATTENDED_MODES = {"autonomous", "unrestricted"}
+TESTS_CHANGED = "Tests pass only because existing tests or their settings were changed"
 PLAN_MODES = {"plan", "planonly", "plan-only"}
 MAX_PROBLEM_CHARS = 3_000
 MAX_DIFF_CHARS = 200_000
@@ -266,7 +267,7 @@ class AutonomousExecutor:
         if report is not None and report.status is ValidationStatus.FAILED:
             return f"Tests failed: {report.reason}\n{report.failure_excerpt}"
         if outcome.tests_replaced and not self.allow_test_changes:
-            return "Tests pass only because existing tests or their settings were changed"
+            return TESTS_CHANGED
         return ""
 
     async def _work_and_deliver(
@@ -299,6 +300,8 @@ class AutonomousExecutor:
             self.plan.render_plan(changes)
         if approval_mode in PLAN_MODES:
             self.plan.render_plan(changes, preview=True)
+            if outcome.tests_replaced:
+                self.console.print(Text(f"! {t(TESTS_CHANGED)}\n", style=LOOK.warn))
             self.console.print(Text(t("Plan only: no files were changed."), style=LOOK.muted))
             outcome.status = "planned"
             return
@@ -306,7 +309,7 @@ class AutonomousExecutor:
         if unattended and report.status is ValidationStatus.FAILED:
             raise RuntimeError(f"Tests failed, so nothing was applied: {report.reason}")
         if outcome.tests_replaced:
-            message = "Tests pass only because existing tests or their settings were changed"
+            message = TESTS_CHANGED
             if unattended and not self.allow_test_changes:
                 raise RuntimeError(
                     f"{message}; review this change with `anka run`, or use --allow-test-changes"
@@ -387,18 +390,32 @@ class AutonomousExecutor:
     ) -> List[FileChange]:
         written: Set[str] = set()
         if self.earlier is not None:
+            for change in self.earlier.changes:
+                copy.admit(change.path, change.after)
+                if change.after is not None:
+                    agent.toolbox.knows(change.path, change.after)
             written.update(self.earlier.put_into(copy.root))
             request = self.earlier.as_context(request)
         baseline: Optional[ValidationReport] = None
         # A change that passed, kept in case improving its tests breaks it.
         good: Optional[Tuple[List[FileChange], ValidationReport, str]] = None
         known: Tuple[Optional[bool], Optional[Dict[str, List[int]]]] = (None, None)
+        keep_good = False
         while True:
-            turn = await agent.run(request, model=model, mode=UNATTENDED, images=self.images)
+            try:
+                turn = await agent.run(request, model=model, mode=UNATTENDED, images=self.images)
+            except Exception as exc:
+                if good is None:
+                    raise
+                # Better tests were a wish; the change itself is done and paid for.
+                self.view.notice(f"The tests were not improved: {exc}")
+                keep_good = True
+                break
             self.images = []  # They are part of the conversation now.
             agent.second_look = False  # Only the first request is the user's.
             outcome.text = turn.text
             if turn.status == "stopped" and good is not None:
+                keep_good = True
                 break
             if turn.status == "stopped" and unattended:
                 raise UnfinishedError("The model stopped before the task was done")
@@ -406,9 +423,13 @@ class AutonomousExecutor:
             changes = await _in_thread(lambda: copy.changes(written))
             if not changes and good is None:
                 return []
+            if not changes:
+                keep_good = True
+                break
             self.view.working("Testing the change")
             report = await self.validator.validate_async(changes)
             outcome.validation, outcome.untested_lines = report, None
+            outcome.tests_prove_change = None
             if report.status is ValidationStatus.PASSED and tests_and_code(changes):
                 self.view.working("Trying the tests without the change")
                 tests = [change for change in changes if decides_tests(change.path)]
@@ -448,9 +469,7 @@ class AutonomousExecutor:
             outcome.repairs += 1
             request = repair_request(report.failure_excerpt)
 
-        if good is not None and (
-            turn.status == "stopped" or report.status is not ValidationStatus.PASSED
-        ):
+        if good is not None and (keep_good or report.status is not ValidationStatus.PASSED):
             changes, report, outcome.text = good
             outcome.validation = report
             outcome.tests_prove_change, outcome.untested_lines = known

@@ -40,8 +40,26 @@ STALL_SECONDS = 45.0
 FREE_CONTEXT_WINDOW = 100_000
 SLOW_MODEL_COOLDOWN_SECONDS = 300.0
 # Waiting a few seconds does not help here, unlike with "too many requests per minute".
-USED_UP = re.compile(r"per[-_ ]?day|daily|quota|insufficient[-_ ](?:credit|balance|fund)", re.I)
+USED_UP = re.compile(
+    r"per[-_ ]?day|daily|insufficient[-_ ](?:quota|credit|balance|fund)", re.IGNORECASE
+)
+# "Quota" alone can mean either; these say that it comes back soon.
+QUOTA = re.compile(r"quota", re.IGNORECASE)
+SOON = re.compile(r"per[-_ ]?(?:minute|second)|retry in|try again in", re.IGNORECASE)
+# The request itself was refused. The agent knows how to change it, for example for
+# a model without tools; another model would only hide that.
+REFUSED_REQUEST = {400, 413, 422}
 USED_UP_COOLDOWN_SECONDS = 1_800.0
+
+
+def is_used_up(error: Exception) -> bool:
+    """Return whether a limit was reached that does not come back within a minute."""
+    if not isinstance(error, ProviderError):
+        return False
+    if error.status == 402 or USED_UP.search(str(error)):
+        return error.status not in REFUSED_REQUEST
+    unclear = error.retryable and QUOTA.search(str(error))
+    return bool(unclear) and error.retry_after is None and not SOON.search(str(error))
 
 
 def _selection_path() -> Path:
@@ -200,13 +218,16 @@ class AIGateway:
         attempted_models = list(dict.fromkeys(attempted_models))
         # Some just kept the user waiting; do not repeat that for every request.
         rested = [m for m in attempted_models if self._slow_until.get(m, 0) <= time.time()]
-        attempted_models = rested or attempted_models[:1]
+        # The others are only asked if none of these can be used at all.
+        attempted_models = rested + [m for m in attempted_models if m not in rested]
         failures: List[str] = []
         attempted = False
         unavailable_local = ""
-        used_up = False
+        used_up = refused = False
 
         for model in attempted_models:
+            if attempted and model not in rested:
+                break
             provider_name = self.resolve_provider_for_model(model)
             model_request = replace(request, model_name=model)
             # An installed local model the caller named needs no credentials.
@@ -249,20 +270,23 @@ class AIGateway:
                 except Exception as e:
                     failures.append(f"{model}: {e}")
                     logger.info("Attempt %d failed for model '%s': %s", attempt, model, e)
-                    if isinstance(e, ProviderError) and not e.retryable:
-                        break
-                    if isinstance(e, ProviderError) and USED_UP.search(str(e)):
+                    if is_used_up(e):
                         self._slow_until[model] = time.time() + USED_UP_COOLDOWN_SECONDS
                         used_up = True
                         break
+                    if isinstance(e, ProviderError) and not e.retryable:
+                        refused = e.status in REFUSED_REQUEST and model == request.model_name
+                        break
                     if isinstance(e, NoOutputError):
                         self._slow_until[model] = time.time() + SLOW_MODEL_COOLDOWN_SECONDS
-                        if len(attempted_models) > 1:
+                        if len(rested) > 1:
                             break
                     if attempt < attempt_limit:
                         await asyncio.sleep(self._retry_delay(e, attempt, backoff_base_s))
 
             logger.info("Giving up on model '%s'", model)
+            if refused and not request.allow_fallbacks:
+                break
 
         if not attempted and unavailable_local:
             raise NoProviderError(
@@ -292,7 +316,10 @@ class AIGateway:
     def _stays_here(self, model: str) -> bool:
         provider = self.resolve_provider_for_model(model)
         endpoint = self.endpoints.get(provider)
-        return provider == "ollama" if endpoint is None else is_local(endpoint)
+        if endpoint is not None:
+            return is_local(endpoint)
+        # Ollama passes these on to its own cloud.
+        return provider == "ollama" and not model.endswith((":cloud", "-cloud"))
 
     def _fallbacks(self, model: str, creds: Any) -> List[str]:
         """Choose substitutes that respect why the model was chosen.

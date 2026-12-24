@@ -22,6 +22,8 @@ NEW_GROUP: Dict[str, Any] = (
 def git_bash() -> Optional[str]:
     """Find the shell that comes with Git for Windows; WSL's bash sees other paths."""
     git = shutil.which("git")
+    if git and not Path(git).is_absolute():
+        git = None  # Windows also looks in the current folder, which is the project.
     for folder in Path(git).resolve().parents if git else []:
         for relative in ("bin/bash.exe", "usr/bin/bash.exe"):
             if (folder / relative).is_file():

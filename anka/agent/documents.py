@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import List, Tuple
 
-from anka.agent.mentions import mention, mentioned_path
+from anka.agent.mentions import is_existing_file, mention, mentioned_path
 
 MAX_DOCUMENT_BYTES = 50_000_000
 MAX_PAGES_AT_ONCE = 20
@@ -59,7 +59,7 @@ def find_documents(text: str, root_path: Path) -> Tuple[str, List[str], List[str
     seen = set()
     for match in MENTION.finditer(text):
         path = mentioned_path(match, root_path)
-        if path in seen or not path.is_file() or len(seen) == MAX_DOCUMENTS:
+        if path in seen or not is_existing_file(path) or len(seen) == MAX_DOCUMENTS:
             continue
         seen.add(path)
         left = MAX_ATTACHED_CHARS // MAX_DOCUMENTS if len(seen) > 1 else MAX_ATTACHED_CHARS

@@ -390,3 +390,19 @@ async def test_a_replaced_model_is_named_once(project):
     await agent.run("look", model=MODEL)
     assert [note for note in events.notes if "llama3:8b answers instead" in note] == events.notes
     assert len(events.notes) == 1
+
+
+async def test_ignored_files_are_only_open_to_who_wrote_them(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".gitignore").write_text("gen/\n", encoding="utf-8")
+    (tmp_path / "gen").mkdir()
+    (tmp_path / "gen" / "private.py").write_text("x = 1\n", encoding="utf-8")
+    steps = [
+        call("write_file", path="gen/own.py", content="x = 1\n"),
+        call("edit_file", path="gen/own.py", old_text="x = 1", new_text="x = 2"),
+        call("edit_file", path="gen/private.py", old_text="x = 1", new_text="x = 2"),
+    ]
+    agent, gateway, _events = make(tmp_path, steps, "Done.")
+    await agent.run("go", model=MODEL, mode="auto")
+    assert (tmp_path / "gen" / "own.py").read_text(encoding="utf-8") == "x = 2\n"
+    assert "ignored by Git" in gateway.results()[2]

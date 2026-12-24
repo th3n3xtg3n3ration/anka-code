@@ -96,6 +96,20 @@ class WorkspaceCopy:
             self._start_history()
         link_dependencies(self.source_root, self.root)
 
+    def admit(self, relative: str, content: Optional[bytes]) -> None:
+        """Let the copy know a file that Git ignores, because an earlier task wrote it."""
+        target = resolve_workspace_path(self.source_root, relative)
+        if relative in self.base or not target.is_file():
+            return
+        if target.read_bytes() != content:
+            raise RuntimeError(
+                f"{relative} was changed since the last task, so it cannot be continued"
+            )
+        place = resolve_workspace_path(self.root, relative)
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.write_bytes(content)
+        self.base[relative] = sha256(content)
+
     def _start_history(self) -> None:
         """Give the copy its own repository, so ignore rules and diffs work in it."""
         # Variables such as GIT_DIR would redirect these commands to the project itself.

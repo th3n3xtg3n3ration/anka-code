@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -22,7 +23,7 @@ from anka.cli.ui.style import make_console
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.changes import FileChange, as_patch
 from anka.execution.isolation import run_command
-from anka.execution.process import shell_command
+from anka.execution.process import shell_command, shell_name
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.execution.workspace_copy import IGNORED_DIRECTORIES
 
@@ -128,7 +129,10 @@ async def run_other_agent(task: BenchTask, command: str, *, timeout_seconds: flo
         _set_up(task, root)
         before = _contents(root)
         # Through the environment, so that no shell reads the request as code.
-        line = command.replace(REQUEST, '"$BENCH_REQUEST"')
+        variable = "$env:BENCH_REQUEST" if shell_name() == "PowerShell" else "$BENCH_REQUEST"
+        # Quotes of the user around it would undo the ones that are needed.
+        quoted = re.compile(rf"([\"']?){re.escape(REQUEST)}\1")
+        line = quoted.sub(lambda _match: f'"{variable}"', command)
         env = {**os.environ, "BENCH_REQUEST": task.request}
         cancelled = threading.Event()
         try:

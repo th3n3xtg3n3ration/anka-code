@@ -1,13 +1,16 @@
 """New lines that no test runs are named, and nothing is claimed without knowing."""
 
 import json
+import os
 import shutil
 import sys
+import time
 
 import pytest
 
 from anka.execution.changes import FileChange
-from anka.execution.untested import new_statements, places
+from anka.execution.untested import LineTrace, new_lines, new_statements, not_run, places
+from anka.execution.untested_ranges import lines_not_run
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from tests.unit.test_agent import needs_sandbox
 
@@ -223,3 +226,62 @@ async def test_go_is_followed_across_packages(root):
             encoding="utf-8",
         )
     assert await untested(root, [change(GO, path="a/a.go")]) == {"a/a.go": [8, 12]}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="named pipes")
+def test_records_the_tests_replaced_neither_crash_nor_block(tmp_path):
+    def trace(name, path="m.py"):
+        item = change("x = 1\n", "y = 2\n", path)
+        return LineTrace(tmp_path / name, tmp_path, [item])
+
+    deep = trace("deep")
+    (deep.folder / "out").write_text("[" * 200_000)
+    pipe = trace("pipe")
+    os.mkfifo(pipe.folder / "out")
+    assert deep.untested() is None and pipe.untested() is None
+    (tmp_path / "go.mod").write_text("module x\n")
+    go = trace("go", "m.go")
+    (go.folder / "go").write_text("mode: set\nx/m.go:999.1,1.2 1 0\nx/m.go:0.1,1.2 1 0\n")
+    assert go.untested() is None
+    for number, start in enumerate(["-5", "Infinity", "1e400"]):
+        node = trace(f"node{number}", "m.js")
+        (node.folder / "node").mkdir()
+        parts = f'{{"startOffset":0,"endOffset":6,"count":1}},{{"startOffset":{start},"endOffset":3,"count":0}}'
+        place = (tmp_path / "m.js").as_uri()
+        record = f'{{"result":[{{"url":"{place}","functions":[{{"ranges":[{parts}]}}]}}]}}'
+        (node.folder / "node" / "a.json").write_text(record)
+        node.untested()
+
+
+def test_lines_are_counted_as_python_does():
+    before = "a = 1\f\nb = 2\f\nc = 3\n"
+    assert new_lines(change(before + "d = 4\n", before)) == {4}
+    text = "def f(x):\n    while True:\n        if x: return 5\n        x = 1\n"
+    assert not_run(change(text), {1, 4}) == [3]
+
+
+def test_a_very_long_file_is_compared_quickly():
+    lines = ["" if n % 4 == 0 else f"x{n % 50} = {n % 7}" for n in range(12_000)]
+    after = [f"new{n} = 1" if n % 60 == 1 else line for n, line in enumerate(lines)]
+    started = time.monotonic()
+    new = new_lines(change("\n".join(after), "\n".join(lines)))
+    assert {n + 1 for n in range(12_000) if n % 60 == 1} <= new
+    assert time.monotonic() - started < 20
+
+
+def test_a_pattern_is_no_comment():
+    text = "const g = 'src/**/*.js'\n/* a\n b */ const h = 1\nrun(h)\n"
+    assert lines_not_run(text, {1, 4}, [[(0, len(text), False)]], "utf-16-le") == [1, 4]
+
+
+@needs_sandbox
+@pytest.mark.parametrize("flags, known", [("[]", True), ("['-I']", False)])
+async def test_a_python_that_cannot_be_followed_makes_no_claims(root, flags, known):
+    (root / "test_m.py").write_text(
+        "import subprocess, sys\nimport m\n\n\ndef test_m():\n"
+        f"    subprocess.run([sys.executable, *{flags}, 'm.py'], check=True)\n",
+        encoding="utf-8",
+    )
+    text = "import sys\n\n\ndef f():\n    return 1\n\n\nif len(sys.argv) > 5:\n    f()\n"
+    result = await untested(root, [change(text)])
+    assert result == ({"m.py": [5, 9]} if known else None)

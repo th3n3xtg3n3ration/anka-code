@@ -149,7 +149,21 @@ class RollingCheckpoint:
         exists = path.is_file()
         before = path.read_bytes() if exists else None
         mode = path.stat().st_mode & 0o777 if exists else new_mode
+        known, earlier = relative in self.before, self.after.get(relative)
         self.record(relative, before, content, mode)
+        try:
+            self._put(path, content, mode)
+        except OSError:
+            if (path.read_bytes() if path.is_file() else None) == before:
+                # Nothing happened, and nothing must stand in the way of an undo.
+                if known:
+                    self.record(relative, None, earlier)
+                else:
+                    del self.before[relative], self.after[relative], self._entries[relative]
+                    self._save()
+            raise
+
+    def _put(self, path: Path, content: Optional[bytes], mode: int) -> None:
         if content is None:
             path.unlink(missing_ok=True)
             return

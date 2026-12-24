@@ -74,6 +74,24 @@ async def test_without_an_earlier_task_nothing_is_guessed(project):  # noqa: F81
     assert "no earlier task" in executor.last_outcome.error and not gateway.requests
 
 
+async def test_an_applied_file_that_git_ignores_is_continued(project):  # noqa: F811
+    first, _gateway = make(project, write("gen/b.py", "x = 1\n"), "Made.", statuses=[PASSED] * 4)
+    first.remembers = True
+    assert await first.execute_autonomous_task("Make it", "PlanOnly")
+    (project / ".gitignore").write_text("gen/\n", encoding="utf-8")
+    (project / "gen").mkdir()
+    (project / "gen" / "b.py").write_bytes(b"x = 1\n")
+    second, gateway = make(
+        project, edit("x = 1", "x = 2", "gen/b.py"), "Changed.", statuses=[PASSED] * 4
+    )
+    done = await second.execute_autonomous_task("Two", "PlanOnly", follow_up=True)
+    assert done and second.last_outcome.files == ["gen/b.py"], gateway.results()
+    (project / "gen" / "b.py").write_bytes(b"mine\n")
+    third, gateway = make(project, "x")
+    assert not await third.execute_autonomous_task("Three", follow_up=True)
+    assert "changed since the last task" in third.last_outcome.error and not gateway.requests
+
+
 def test_the_memory_is_private_and_checked(project):  # noqa: F811
     from anka.execution.changes import FileChange
 
