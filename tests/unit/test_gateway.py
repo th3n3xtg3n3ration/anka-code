@@ -6,6 +6,8 @@ from anka.cli.config.manager import ConfigManager
 from anka.cli.credentials import Credentials
 from anka.gateway import AIGateway, GatewayRequest, GatewayResponse, NoProviderError, router
 from anka.models.adapters.http import ProviderError
+from anka.models.adapters.local_ollama import OllamaAdapter
+from anka.models.base import ModelResponse
 
 
 class StaticCredentialManager:
@@ -306,3 +308,19 @@ async def test_a_refused_request_is_no_reason_for_a_substitute(monkeypatch):
 def test_ollama_models_in_the_cloud_do_not_replace_local_ones(monkeypatch):
     gateway, _seen = limited(monkeypatch, ["gpt-oss:120b-cloud", "qwen3:4b"], [])
     assert gateway._chosen_fallbacks("mine:1b") == ["qwen3:4b"]
+
+
+@pytest.mark.asyncio
+async def test_a_local_model_can_be_named_the_way_other_tools_do(monkeypatch):
+    monkeypatch.setattr(router, "list_local_models", lambda _host: ["qwen3:4b"])
+    gateway = AIGateway(credential_manager=StaticCredentialManager(Credentials()))
+    sent = []
+
+    async def complete(self, *_args, **_options):
+        sent.append(self.model_name)
+        return ModelResponse("Hi", 1, 1, 0.0, self.model_name)
+
+    monkeypatch.setattr(OllamaAdapter, "complete", complete)
+    request = GatewayRequest(prompt="hello", model_name="ollama/qwen3:4b")
+    assert (await gateway.execute_request(request)).model_name == "qwen3:4b"
+    assert sent == ["qwen3:4b"] and gateway.is_known_model("ollama/other:1b")

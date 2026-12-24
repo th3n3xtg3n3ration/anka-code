@@ -20,6 +20,10 @@ from anka.protocols.messages import AnkaMessage
 logger = logging.getLogger("anka.models.adapters.local_ollama")
 
 
+# Many tools write local models as "ollama/qwen3:4b"; Ollama itself does not.
+LOCAL_PREFIX = "ollama/"
+
+
 def list_local_models(host: str = "http://localhost:11434", timeout: float = 5.0) -> List[str]:
     """Return installed chat models, most recently modified first, or an empty list.
 
@@ -43,7 +47,7 @@ class OllamaAdapter(ModelAdapter):
     def __init__(
         self, model_name: str = "llama3.3:70b", host: str = "http://localhost:11434"
     ) -> None:
-        super().__init__(model_name, api_key=None)
+        super().__init__(model_name.removeprefix(LOCAL_PREFIX), api_key=None)
         self.host = host
 
     def capabilities(self) -> ModelCapabilities:

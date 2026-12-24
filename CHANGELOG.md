@@ -3,11 +3,12 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
-## 0.18.0 (2026-12-24)
+## 0.18.0 (2026-12-25)
 
 - `anka usage` shows requests, tokens, and cost per day and per model, and the share of the
   current project (`--days`, `--json`). `/usage` also names the totals of today and this
   month. The numbers are kept only on your computer, without requests or code.
+- Local models can also be written the way other tools do, such as `ollama/qwen3:4b`.
 
 ## 0.17.0 (2026-12-24)
 

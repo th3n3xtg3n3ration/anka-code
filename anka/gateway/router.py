@@ -20,7 +20,7 @@ from anka.models.adapters.compatible import CompatibleAdapter, is_local, list_en
 from anka.models.adapters.deepseek import DeepSeekAdapter
 from anka.models.adapters.google import GoogleAdapter
 from anka.models.adapters.http import ProviderError
-from anka.models.adapters.local_ollama import OllamaAdapter, list_local_models
+from anka.models.adapters.local_ollama import LOCAL_PREFIX, OllamaAdapter, list_local_models
 from anka.models.adapters.openai import OpenAIAdapter
 from anka.models.adapters.openrouter import OpenRouterAdapter
 from anka.models.base import ModelAdapter, ModelResponse
@@ -200,6 +200,8 @@ class AIGateway:
         """Resolve provider name for a given model string."""
         if model_name.partition("/")[0] in self.endpoints:
             return model_name.partition("/")[0]
+        if model_name.startswith(LOCAL_PREFIX):
+            return "ollama"
         if "openrouter" in model_name.lower() or "/" in model_name:
             return "openrouter"
         if ":" in model_name:  # Ollama tags look like "qwen3:4b"
@@ -347,6 +349,7 @@ class AIGateway:
 
     def _is_installed(self, model: str, host: str) -> bool:
         """Remember models once seen, so a busy server cannot end a running task."""
+        model = model.removeprefix(LOCAL_PREFIX)
         if model not in self._installed_models:
             self._installed_models.update(list_local_models(host))
         return model in self._installed_models
