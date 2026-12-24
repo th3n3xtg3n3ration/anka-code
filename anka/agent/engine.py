@@ -47,6 +47,7 @@ from anka.execution.validation import ValidationReport, ValidationStatus, Worksp
 from anka.gateway import BudgetExceededError, GatewayRequest, GatewayResponse, TaskUsage
 from anka.gateway.router import FREE_MODEL
 from anka.models.adapters.chat_format import tool_call
+from anka.models.adapters.local_ollama import LOCAL_PREFIX
 from anka.protocols.messages import AnkaMessage, MessageRole
 
 MAX_STEPS = 80
@@ -835,7 +836,8 @@ def _can_be_left_out(message: AnkaMessage) -> bool:
 
 
 def _is_local(model: str) -> bool:
-    return ":" in model and "/" not in model
+    name = model.removeprefix(LOCAL_PREFIX)
+    return ":" in name and "/" not in name
 
 
 def _stored(message: AnkaMessage) -> Dict[str, Any]:

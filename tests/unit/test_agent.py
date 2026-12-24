@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from anka.agent import Agent, AgentEvents, Decision
+from anka.agent import Agent, AgentEvents, Decision, engine
 from anka.agent.permissions import Permissions, command_rule
 from anka.conversation.session import SessionManager
 from anka.execution.checkpoint import CheckpointStore
@@ -406,3 +406,8 @@ async def test_ignored_files_are_only_open_to_who_wrote_them(tmp_path):
     await agent.run("go", model=MODEL, mode="auto")
     assert (tmp_path / "gen" / "own.py").read_text(encoding="utf-8") == "x = 2\n"
     assert "ignored by Git" in gateway.results()[2]
+
+
+def test_local_models_are_known_by_both_ways_to_write_them():
+    assert engine._is_local("qwen3:4b") and engine._is_local("ollama/qwen3:4b")
+    assert not engine._is_local("qwen/qwen3-coder:free")
