@@ -1,30 +1,43 @@
 // Anka Code for VS Code: ask, look at the change as a diff, apply it or not.
+const crypto = require('node:crypto')
 const path = require('node:path')
 const vscode = require('vscode')
 const { contentsOf, describe, reviewRequest, startTask, uncommitted, verdict } = require('./core')
+const { Conversation, accept, addStep, nameOf, page, stepReader, viewOf } = require('./conversation')
 
 const SCHEME = 'anka'
-let change = null // { root, items, outcome } while one waits for a decision
-let running = null
-let last = null // The folder of the last request, which can be continued.
+const VIEW = 'anka.conversation'
+const talks = new Map() // The conversation of each folder.
+let change = null // The change that the commands are about: { id, entry, root, items, outcome, state }
+let busy = null // The one task at a time: { root, stop() }
+let deciding = false // While a change is being applied.
+let shown = null // The folder whose conversation the panel shows.
+let view = null
+let ready = false // Whether the script in the panel runs.
+let media
 let output
 let status
 
 function activate(context) {
+  media = vscode.Uri.joinPath(context.extensionUri, 'media')
   output = vscode.window.createOutputChannel('Anka')
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 90)
-  idle()
+  shown = rootOf(vscode.window.activeTextEditor?.document.uri)
+  refresh()
   status.show()
   const provider = { provideTextDocumentContent: (uri) => textFor(uri) }
+  // A menu passes on what it was opened on, which is not for these.
   const commands = {
     'anka.ask': ask,
     'anka.console': openConsole,
     'anka.continue': followUp,
     'anka.review': review,
-    'anka.apply': apply,
-    'anka.discard': discard,
+    'anka.apply': () => apply(),
+    'anka.discard': () => discard(),
     'anka.fix': fix,
+    'anka.waiting': showWaiting, // For the status bar.
   }
+  let soon
   context.subscriptions.push(
     output,
     status,
@@ -32,27 +45,156 @@ function activate(context) {
     vscode.languages.registerCodeActionsProvider({ scheme: 'file' }, { provideCodeActions }, {
       providedCodeActionKinds: [vscode.CodeActionKind.QuickFix],
     }),
+    vscode.window.registerWebviewViewProvider(VIEW, { resolveWebviewView }),
+    vscode.window.onDidChangeActiveTextEditor((editor) => {
+      const folder = editor && vscode.workspace.getWorkspaceFolder(editor.document.uri)
+      if (folder) shown = folder.uri.fsPath
+      push()
+    }),
+    vscode.window.onDidChangeTextEditorSelection(() => {
+      clearTimeout(soon)
+      soon = setTimeout(() => send({ type: 'about', about: nameOf(placeShown()) }), 100)
+    }),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => push()),
     ...Object.entries(commands).map(([name, work]) => vscode.commands.registerCommand(name, work)),
-    { dispose: () => running?.stop() },
+    { dispose: () => busy?.stop() },
   )
-  return { current: () => change } // For the tests.
+  // For the tests.
+  return { current: () => change, isReady: () => ready, receive, state: stateOfPanel }
 }
 
-function idle() {
-  status.text = change ? '$(diff) Anka: apply?' : '$(sparkle) Anka'
-  status.tooltip = change ? 'Apply the change' : 'Ask, or change something'
-  status.command = change ? 'anka.apply' : 'anka.ask'
+const waiting = () => [...talks.values()].flatMap((talk) => talk.waiting())
+
+// Bring everything outside the diff in line with what is true now.
+function refresh() {
+  const count = waiting().length
+  if (busy) {
+    status.text = '$(sync~spin) Anka'
+    status.tooltip = 'Anka is working'
+    status.command = `${VIEW}.focus`
+  } else if (change?.seen) {
+    status.text = '$(diff) Anka: apply?'
+    status.tooltip = 'Apply the change'
+    status.command = 'anka.apply'
+  } else if (count) {
+    status.text = `$(diff) Anka: ${count} waiting`
+    status.tooltip = 'Look at what waits for a decision'
+    status.command = 'anka.waiting'
+  } else {
+    status.text = '$(sparkle) Anka'
+    status.tooltip = 'Ask, or change something'
+    status.command = 'anka.ask'
+  }
+  if (view) {
+    const tooltip = `${count} ${count === 1 ? 'change waits' : 'changes wait'} for a decision`
+    view.badge = count ? { value: count, tooltip } : undefined
+  }
+  push()
+  return vscode.commands.executeCommand('setContext', 'anka.hasChange', Boolean(change && !busy))
+}
+
+async function showWaiting() {
+  const entry = change?.entry || waiting()[0]
+  if (entry) shown = entry.change.root
+  push()
+  await vscode.commands.executeCommand(`${VIEW}.focus`)
+}
+
+function resolveWebviewView(given) {
+  view = given
+  ready = false
+  view.webview.options = { enableScripts: true, localResourceRoots: [media] }
+  view.webview.onDidReceiveMessage(receive)
+  view.onDidDispose(() => {
+    if (view === given) view = null
+  })
+  view.webview.html = page({
+    nonce: crypto.randomBytes(16).toString('base64'),
+    source: view.webview.cspSource,
+    media: (name) => view.webview.asWebviewUri(vscode.Uri.joinPath(media, name)),
+  })
+  refresh()
+}
+
+// The panel asks for everything when it opens, so nothing is lost while it is hidden.
+function send(message) {
+  view?.webview.postMessage(message)
+}
+
+const push = () => send({ type: 'state', state: stateOfPanel() })
+
+function folders() {
+  const open = (vscode.workspace.workspaceFolders || []).map((folder) => folder.uri.fsPath)
+  // A folder that was closed is still listed while a change waits there.
+  const left = [...talks].filter(([, talk]) => talk.waiting().length).map(([root]) => root)
+  return [...new Set([...open, ...left])]
+}
+
+function stateOfPanel() {
+  const root = rootOf() || ''
+  const talk = talks.get(root) || new Conversation()
+  return {
+    root,
+    folders: folders().map((one) => ({ root: one, name: path.basename(one) })),
+    about: nameOf(placeShown()),
+    entries: talk.entries.map(viewOf),
+    busy: Boolean(busy),
+    elsewhere: busy && busy.root !== root ? path.basename(busy.root) : '',
+    canGoOn: Boolean(talk.base),
+    next: talk.next(),
+    basis: `${talk.base?.id} ${talk.next()}`,
+    hint: talk.hint(),
+  }
+}
+
+async function receive(given) {
+  const message = accept(given)
+  if (!message) return
+  const { type, id, text } = message
+  if (type === 'ready') {
+    ready = true
+    return push()
+  }
+  if (type === 'stop') return busy?.stop()
+  if (type === 'details') return output.show()
+  if (type === 'open') return vscode.env.openExternal(vscode.Uri.parse(message.url, true))
+  if (type === 'folder') {
+    if (folders().includes(message.root)) shown = message.root
+    return push()
+  }
+  if (type === 'send') {
+    const root = rootOf()
+    if (!root || busy || deciding) return push()
+    const place = message.about ? placeShown() : null
+    const options = { asked: text, about: nameOf(place), panel: true }
+    options.followUp = message.mode === 'continue' && Boolean(talks.get(root)?.base)
+    send({ type: 'sent', text })
+    return work(root, describe(text, place), options)
+  }
+  const entry = [...talks.values()].flatMap((talk) => talk.entries).find((one) => one.id === id)
+  if (type === 'document') return entry?.text ? showAnswer(entry.text) : undefined
+  if (entry?.change?.state !== 'waiting' || busy || deciding) return push()
+  if (type === 'show') return showChange(entry.change)
+  if (type === 'apply') return apply(entry.change)
+  if (type === 'discard') return discard(entry.change)
 }
 
 function rootOf(uri) {
   const folder = uri && vscode.workspace.getWorkspaceFolder(uri)
-  return (folder || vscode.workspace.workspaceFolders?.[0])?.uri.fsPath
+  return folder?.uri.fsPath || (folders().includes(shown) ? shown : folders()[0])
+}
+
+// What a request from the panel would be about.
+function placeShown() {
+  const editor = vscode.window.activeTextEditor
+  const root = rootOf()
+  return editor && root && rootOf(editor.document.uri) === root ? placeOf(editor, root) : null
 }
 
 function placeOf(editor, root) {
   if (!editor || editor.document.uri.scheme !== 'file') return null
   const file = path.relative(root, editor.document.uri.fsPath)
-  if (file.startsWith('..')) return null
+  if (file.startsWith('..') || path.isAbsolute(file)) return null
   const { selection, document } = editor
   if (selection.isEmpty) return { file }
   const [start, end] = [selection.start.line + 1, selection.end.line + 1]
@@ -73,12 +215,16 @@ async function ask(given) {
           prompt: `A question or a change, about ${about}`,
           placeHolder: 'handle an empty list and add a test',
         })
-  if (request?.trim()) await work(root, describe(request.trim(), place))
+  if (!request?.trim()) return
+  const options = { asked: request.trim(), about: nameOf(place) }
+  await work(root, describe(request.trim(), place), options)
 }
 
 async function followUp(given) {
-  if (!last) return ask()
-  if (change?.passed) {
+  const root = change?.root || rootOf(vscode.window.activeTextEditor?.document.uri)
+  const talk = talks.get(root)
+  if (!talk?.base) return ask(given)
+  if (change && change.entry !== talk.base) {
     const why = 'Anka: apply or discard this change first; you asked something else since.'
     return void vscode.window.showWarningMessage(why)
   }
@@ -90,7 +236,7 @@ async function followUp(given) {
           prompt: change ? 'What should be different about this change?' : 'What comes next?',
           placeHolder: 'also handle negative numbers',
         })
-  if (request?.trim()) await work(last, request.trim(), true)
+  if (request?.trim()) await work(root, request.trim(), { followUp: true })
 }
 
 async function review() {
@@ -99,7 +245,7 @@ async function review() {
   await vscode.workspace.saveAll(false)
   const diff = await uncommitted(root).catch(() => '')
   if (!diff) return vscode.window.showInformationMessage('Anka: there are no uncommitted changes.')
-  await work(root, reviewRequest(diff))
+  await work(root, reviewRequest(diff), { asked: 'Review my changes' })
 }
 
 async function fix(uri, message, line) {
@@ -123,80 +269,108 @@ function provideCodeActions(document, _range, { diagnostics }) {
     })
 }
 
-async function work(root, request, followUp = false) {
-  if (running) return vscode.window.showInformationMessage('Anka is still working.')
-  const waiting = change // It comes back if nothing better takes its place.
-  await discard()
-  await vscode.workspace.saveAll(false) // Anka reads what is on the disk.
-  const settings = vscode.workspace.getConfiguration('anka')
-  output.appendLine(`\n> ${request.split('\n')[0]}`)
-  const options = {
-    location: vscode.ProgressLocation.Notification,
-    title: 'Anka',
-    cancellable: true,
+async function work(root, request, { asked = request, about = '', followUp = false, panel = false } = {}) {
+  if (busy || deciding) return vscode.window.showInformationMessage('Anka is still working.')
+  if (!talks.has(root)) talks.set(root, new Conversation())
+  const talk = talks.get(root)
+  const { base } = talk
+  const entry = talk.add({ asked, about, followUp })
+  let task = null
+  let stopped = false
+  busy = {
+    root,
+    stop() {
+      stopped = true
+      task?.stop()
+    },
   }
-  let outcome
-  try {
-    outcome = await vscode.window.withProgress(options, async (progress, token) => {
-      running = startTask({
-        command: settings.get('command'),
-        model: settings.get('model'),
-        budget: settings.get('budget'),
-        root,
-        request,
-        followUp,
-        onOutput(text) {
-          output.append(text)
-          const step = text.match(/^● (.+)$/m)
-          if (step) progress.report({ message: step[1].trim().slice(0, 80) })
-        },
-      })
-      token.onCancellationRequested(() => running?.stop())
-      status.text = '$(sync~spin) Anka'
-      return running.promise
+  const held = change // It comes back if nothing better takes its place.
+  change = null
+  shown = root
+  refresh()
+  output.appendLine(`\n> ${asked.split('\n')[0]}`)
+  const start = async (progress, token) => {
+    token?.onCancellationRequested(() => busy?.stop())
+    await vscode.workspace.saveAll(false) // Anka reads what is on the disk.
+    if (stopped) return { status: 'stopped' }
+    const settings = vscode.workspace.getConfiguration('anka')
+    const read = stepReader((step) => {
+      addStep(entry, step)
+      progress.report({ message: step.slice(0, 80) })
+      if (rootOf() === root) send({ type: 'step', id: entry.id, text: step })
     })
-  } catch (error) {
-    await showAgain(waiting)
-    return failed(error.message)
-  } finally {
-    running = null
-    idle()
+    task = startTask({
+      command: settings.get('command'),
+      model: settings.get('model'),
+      budget: settings.get('budget'),
+      root,
+      request,
+      followUp,
+      onOutput(text) {
+        output.append(text)
+        read(text)
+      },
+    })
+    return task.promise
   }
-  if (outcome.status === 'stopped') return showAgain(waiting)
-  if (outcome.status === 'failed') {
-    await showAgain(waiting)
-    return failed(outcome.error || 'The task failed')
-  }
-  last = root
-  if (!outcome.files.length) {
-    // Anka continues what came last, and that is the answer now, not the waiting change.
-    if (waiting && !followUp) await showAgain({ ...waiting, passed: true })
-    return showAnswer(outcome.text)
-  }
-  // Anka continues what came last, and that is no longer the waiting change.
-  const old = waiting && { ...waiting, passed: true }
-  if (!outcome.diff) {
-    await showAgain(old)
-    return failed('The change is too large to show; use the console')
-  }
+  const options = panel
+    ? { location: { viewId: VIEW } } // The steps and "Stop" are in the panel.
+    : { location: vscode.ProgressLocation.Notification, title: 'Anka', cancellable: true }
+  let next = held
   try {
-    change = { root, outcome, items: await contentsOf(root, outcome.files, outcome.diff) }
+    const outcome = await vscode.window.withProgress(options, start)
+    if (outcome.status === 'failed') throw new Error(outcome.error || 'The task failed')
+    if (outcome.status === 'stopped') entry.state = 'stopped'
+    else {
+      entry.text = outcome.text || ''
+      talk.base = entry // Anka continues what came last, whether or not it can be shown.
+      if (outcome.files?.length) {
+        const items = await itemsOf(root, outcome)
+        entry.change = { id: entry.id, entry, root, outcome, items, state: 'waiting', note: '' }
+        // The new change contains the one that it continues. Any other waits on its card.
+        if (followUp && base?.change?.state === 'waiting') settle(base.change, 'replaced')
+        next = entry.change
+      } else if (followUp && held && held === base?.change) next = null // It stays on its card, for the answer may have taken it back.
+      entry.state = 'answered'
+    }
   } catch (error) {
-    await showAgain(old)
-    return failed(`The change does not fit the files any more: ${error.message}`)
+    entry.state = 'failed'
+    entry.error = error.message
   }
-  await showChange()
+  busy = null
+  change = next
+  // A diff that is not about the present change any more would only mislead.
+  if (held && held !== change) await closeDiffs()
+  await refresh()
+  if (panel) return tellIfHidden(entry)
+  if (change && (change !== held || !diffs().length)) await showChange(change)
+  if (change) announce(change)
+  if (entry.state === 'failed') return failed(entry.error)
+  if (entry.state === 'answered' && !entry.change) await showAnswer(entry.text)
 }
 
-async function showAgain(waiting) {
-  if (!waiting) return
-  change = waiting
-  await showChange()
+async function itemsOf(root, { files, diff }) {
+  if (!diff) throw new Error('The change is too large to show; use the console')
+  try {
+    return await contentsOf(root, files, diff)
+  } catch (error) {
+    throw new Error(`The change does not fit the files any more: ${error.message}`)
+  }
 }
 
-async function failed(message) {
-  const choice = await vscode.window.showErrorMessage(`Anka: ${message}`, 'Details')
-  if (choice) output.show()
+// None of these waits for the user, who may never press a button.
+function failed(message) {
+  vscode.window.showErrorMessage(`Anka: ${message}`, 'Details').then((choice) => {
+    if (choice) output.show()
+  })
+}
+
+function tellIfHidden({ state, error, change: made }) {
+  if (view?.visible || state === 'stopped') return
+  const news = made ? verdict(made.outcome) : state === 'failed' ? error : 'the answer is there'
+  vscode.window.showInformationMessage(`Anka: ${news}`, 'Show').then((choice) => {
+    if (choice) return vscode.commands.executeCommand(`${VIEW}.focus`)
+  })
 }
 
 async function showAnswer(text) {
@@ -204,50 +378,80 @@ async function showAnswer(text) {
   await vscode.window.showTextDocument(document, vscode.ViewColumn.Beside, true)
 }
 
-const uriOf = (file, side) =>
-  vscode.Uri.from({ scheme: SCHEME, path: `/${file}`, query: `${side}-${Date.now()}` })
+const uriOf = (file, side, id) =>
+  vscode.Uri.from({ scheme: SCHEME, path: `/${file}`, query: `${side}-${id}` })
 
 function textFor(uri) {
-  const item = change?.items.find((one) => `/${one.file}` === uri.path)
-  const data = uri.query.startsWith('before') ? item?.before : item?.after
-  return data?.toString('utf8') ?? ''
+  const [side, id] = uri.query.split('-')
+  const made = waiting().find((entry) => entry.id === Number(id))?.change
+  const item = made?.items.find((one) => `/${one.file}` === uri.path)
+  return item?.[side === 'before' ? 'before' : 'after']?.toString('utf8') ?? ''
 }
 
-async function showChange() {
-  idle()
-  await vscode.commands.executeCommand('setContext', 'anka.hasChange', true)
-  const sides = change.items.map(({ file }) => [
-    vscode.Uri.file(path.join(change.root, file)),
-    uriOf(file, 'before'),
-    uriOf(file, 'after'),
+const diffs = () =>
+  vscode.window.tabGroups.all
+    .flatMap((group) => group.tabs)
+    .filter((tab) => tab.label.startsWith('Anka: '))
+
+const closeDiffs = () => vscode.window.tabGroups.close(diffs())
+
+async function showChange(which) {
+  await closeDiffs()
+  if (which.state !== 'waiting') return
+  change = which
+  change.seen = true
+  await refresh()
+  const sides = which.items.map(({ file }) => [
+    vscode.Uri.file(path.join(which.root, file)),
+    uriOf(file, 'before', which.id),
+    uriOf(file, 'after', which.id),
   ])
-  const summary = verdict(change.outcome)
-  await vscode.commands.executeCommand('vscode.changes', `Anka: ${summary}`, sides)
-  output.appendLine(change.outcome.text || '')
+  await vscode.commands.executeCommand('vscode.changes', `Anka: ${verdict(which.outcome)}`, sides)
+}
+
+function announce(which) {
+  output.appendLine(which.outcome.text || '')
+  const more = waiting().length - 1
+  const others = more ? ` · ${more} earlier ${more === 1 ? 'change waits' : 'changes wait'} in the Anka panel` : ''
   // Not awaited: the diff can be read as long as one likes.
   const show =
-    change.outcome.validation === 'passed'
+    which.outcome.validation === 'passed'
       ? vscode.window.showInformationMessage
       : vscode.window.showWarningMessage
-  show(`Anka: ${summary}`, 'Apply', 'Go on…', 'Discard').then((choice) => {
-    if (choice === 'Apply') return apply()
-    if (choice === 'Go on…') return followUp()
-    if (choice === 'Discard') return discard()
+  const summary = `Anka: ${verdict(which.outcome)}${others}`
+  show(summary, 'Apply', 'Go on…', 'Discard').then(async (choice) => {
+    // By now another change may be the present one; this is about the one it names.
+    if (!choice || which.state !== 'waiting') return
+    if (choice === 'Apply') return apply(which)
+    if (choice === 'Discard') return discard(which)
+    if (!busy && change !== which) await showChange(which)
+    return followUp()
   })
 }
 
-async function apply() {
-  if (!change) return
-  const { root, items } = change
+async function apply(which = change) {
+  if (which?.state !== 'waiting' || busy || deciding) return
+  deciding = true
+  try {
+    const problem = await write(which)
+    if (!problem) return await finish(which, 'applied')
+    which.note = problem
+    push()
+    vscode.window.showErrorMessage(`Anka: ${problem}`)
+  } finally {
+    deciding = false
+  }
+}
+
+// Put a change into the files, or return why not.
+async function write({ root, items }) {
   const edit = new vscode.WorkspaceEdit()
   for (const { file, before, after } of items) {
     const uri = vscode.Uri.file(path.join(root, file))
     const now = await vscode.workspace.fs.readFile(uri).then((data) => Buffer.from(data), () => null)
     const open = vscode.workspace.textDocuments.find((one) => one.uri.fsPath === uri.fsPath)
     const same = now === null ? before === null : before !== null && now.equals(before)
-    if (!same || open?.isDirty) {
-      return void vscode.window.showErrorMessage(`Anka: ${file} was changed meanwhile. Ask again.`)
-    }
+    if (!same || open?.isDirty) return `${file} was changed meanwhile. Ask again.`
     if (after === null) edit.deleteFile(uri)
     else if (before === null) edit.createFile(uri, { contents: after })
     else {
@@ -257,24 +461,31 @@ async function apply() {
     }
   }
   // One edit, so that one "Undo" in the editor takes it back.
-  if (!(await vscode.workspace.applyEdit(edit))) {
-    return void vscode.window.showErrorMessage('Anka: the editor refused the change.')
-  }
+  if (!(await vscode.workspace.applyEdit(edit))) return 'The editor refused the change.'
   for (const { file } of items) {
     const name = path.join(root, file)
     await vscode.workspace.textDocuments.find((one) => one.uri.fsPath === name)?.save()
   }
-  await discard()
+  return ''
 }
 
-async function discard() {
-  if (!change) return
-  change = null
-  idle()
-  await vscode.commands.executeCommand('setContext', 'anka.hasChange', false)
-  const ours = (tab) => tab.label.startsWith('Anka: ')
-  const tabs = vscode.window.tabGroups.all.flatMap((group) => group.tabs).filter(ours)
-  await vscode.window.tabGroups.close(tabs)
+async function discard(which = change) {
+  if (which?.state !== 'waiting' || busy || deciding) return
+  await finish(which, 'discarded')
+}
+
+function settle(which, state) {
+  which.state = state
+  which.note = ''
+  which.items = [] // The contents are not needed any more.
+}
+
+async function finish(which, state) {
+  settle(which, state)
+  const present = change === which
+  if (present) change = null
+  await refresh()
+  if (present) await closeDiffs()
 }
 
 function openConsole() {

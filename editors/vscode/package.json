@@ -17,6 +17,12 @@
     "virtualWorkspaces": false
   },
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [{ "id": "anka", "title": "Anka", "icon": "media/icon.svg" }]
+    },
+    "views": {
+      "anka": [{ "type": "webview", "id": "anka.conversation", "name": "Conversation", "icon": "media/icon.svg" }]
+    },
     "commands": [
       { "command": "anka.ask", "title": "Ask or Change Something…", "category": "Anka", "icon": "$(sparkle)" },
       { "command": "anka.continue", "title": "Go On with the Last Request…", "category": "Anka", "icon": "$(comment-discussion)" },
@@ -26,6 +32,10 @@
       { "command": "anka.discard", "title": "Discard the Change", "category": "Anka", "icon": "$(close)" }
     ],
     "menus": {
+      "view/title": [
+        { "command": "anka.review", "when": "view == anka.conversation" },
+        { "command": "anka.console", "when": "view == anka.conversation" }
+      ],
       "editor/context": [
         { "command": "anka.ask", "group": "1_modification", "when": "editorTextFocus" }
       ],
@@ -52,7 +62,7 @@
     }
   },
   "scripts": {
-    "test": "node --test test/core.test.js",
+    "test": "node --test test/core.test.js test/conversation.test.js",
     "test:editor": "node test/run.js",
     "package": "npx --yes @vscode/vsce package --no-dependencies --skip-license --out anka-code.vsix"
   },

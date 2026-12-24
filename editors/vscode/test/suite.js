@@ -37,7 +37,9 @@ exports.run = async () => {
   const tabs = () => vscode.window.tabGroups.all.flatMap((group) => group.tabs)
   const ours = () => tabs().filter((tab) => tab.label.startsWith('Anka: '))
   const extension = vscode.extensions.all.find((item) => item.id.endsWith('.anka-code'))
-  const { current } = await extension.activate()
+  const { current, isReady, receive, state } = await extension.activate()
+
+  const wait = (time) => new Promise((done) => setTimeout(done, time))
 
   // A change is shown, and nothing is written before it is applied.
   process.env.FAKE_ANKA = JSON.stringify({ outcome })
@@ -109,5 +111,78 @@ exports.run = async () => {
   await vscode.workspace.openTextDocument(uri)
   const actions = await run('vscode.executeCodeActionProvider', uri, range)
   assert.ok(actions.some((item) => item.title === 'Fix with Anka: mine is not defined'))
+  // The panel opens, and its script runs under its content security policy.
+  await run('anka.conversation.focus')
+  for (let tries = 0; !isReady() && tries < 100; tries++) await wait(100)
+  assert.ok(isReady())
+
+  // What the commands did is part of the conversation.
+  assert.ok(state().entries.some((one) => one.asked === 'Is it?' && one.text === '# Yes'))
+  const latest = () => state().entries[state().entries.length - 1]
+  const act = (type) => receive({ type, id: latest().id })
+  const say = (text, mode = 'new', about = false) => receive({ type: 'send', text, mode, about })
+  const given = () => JSON.parse(fs.readFileSync(log, 'utf8'))
+
+  // An answer stays in the panel, and going on is passed on.
+  process.env.FAKE_ANKA = JSON.stringify({ outcome: { ...reply, text: 'In the panel.' }, log })
+  await say('And now?', 'continue')
+  assert.ok(given().includes('--continue'))
+  assert.deepEqual([latest().state, latest().text], ['answered', 'In the panel.'])
+  assert.ok(!vscode.workspace.textDocuments.some((one) => one.getText() === 'In the panel.'))
+
+  // An open document follows the disk a little later.
+  const follows = async (text) => {
+    for (let tries = 0; tries < 50; tries++) {
+      if ((await vscode.workspace.openTextDocument(uri)).getText() === text) return
+      await wait(100)
+    }
+  }
+
+  // The open file is named, unless it is left out.
+  await vscode.window.showTextDocument(uri)
+  assert.equal(state().about, 'a.txt')
+  await say('What is this?', 'new', true)
+  assert.match(given().pop(), /This is about a\.txt\./)
+  assert.equal(latest().about, 'a.txt')
+  await say('What is this?')
+  assert.equal(given().pop(), 'What is this?')
+
+  // A change waits on its card until someone decides, even if another one comes.
+  process.env.FAKE_ANKA = JSON.stringify({ outcome })
+  await say('Change it')
+  const first = latest()
+  assert.deepEqual([first.change.state, first.change.files], ['waiting', files])
+  assert.equal(ours().length, 0)
+  await act('show')
+  assert.equal(ours().length, 1)
+  await say('Another one')
+  assert.equal(state().entries.find((one) => one.id === first.id).change.state, 'waiting')
+  await act('discard')
+  assert.equal(latest().change.state, 'discarded')
+  assert.equal(read('a.txt'), 'one\ntwo\n')
+  await receive({ type: 'show', id: first.id })
+  assert.equal(current().id, first.id)
+  fs.writeFileSync(path.join(root, 'a.txt'), 'mine\n')
+  await follows('mine\n')
+  await receive({ type: 'apply', id: first.id })
+  assert.match(state().entries.find((one) => one.id === first.id).change.note, /changed meanwhile/)
+  fs.writeFileSync(path.join(root, 'a.txt'), 'one\ntwo\n')
+  await follows('one\ntwo\n')
+  await receive({ type: 'apply', id: first.id })
+  assert.deepEqual(files.map(read), ['one\nzwei\n', null, 'hello\n'])
+  assert.equal(current(), null)
+  assert.equal(ours().length, 0)
+
+  // Only one task runs at a time, and it can be stopped.
+  process.env.FAKE_ANKA = JSON.stringify({ wait: true })
+  const working = say('Take your time')
+  await wait(1000)
+  assert.deepEqual([latest().state, latest().steps], ['working', ['Read a.txt']])
+  const count = state().entries.length
+  await say('Me too')
+  assert.equal(state().entries.length, count)
+  await receive({ type: 'stop' })
+  await working
+  assert.equal(latest().state, 'stopped')
   console.log('all checks in the editor passed')
 }
