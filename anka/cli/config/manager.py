@@ -83,6 +83,17 @@ class HooksConfig(BaseModel):
     done: List[str] = Field(default_factory=list)
 
 
+class UnattendedConfig(BaseModel):
+    """How hard Anka tries when nobody watches."""
+
+    # A new attempt starts from scratch when the tests still fail.
+    attempts: int = Field(default=1, ge=1, le=5)
+    # The model for all attempts after the first.
+    retry_model: str = ""
+    # Queued tasks to work on at the same time.
+    parallel: int = Field(default=1, ge=1, le=8)
+
+
 class AnkaCLIConfig(BaseModel):
     """Root configuration schema for anka.yaml."""
 
@@ -97,10 +108,11 @@ class AnkaCLIConfig(BaseModel):
     mcp_servers: Dict[str, McpServerConfig] = Field(default_factory=dict)
     search: SearchConfig = Field(default_factory=SearchConfig)
     hooks: HooksConfig = Field(default_factory=HooksConfig)
+    unattended: UnattendedConfig = Field(default_factory=UnattendedConfig)
 
 
-# A repository must not choose where code is sent or which programs start.
-PERSONAL_SETTINGS = ("endpoints", "mcp_servers", "search", "hooks")
+# A repository must not choose where code is sent, what is spent, or which programs start.
+PERSONAL_SETTINGS = ("endpoints", "mcp_servers", "search", "hooks", "unattended")
 
 
 class ConfigManager:

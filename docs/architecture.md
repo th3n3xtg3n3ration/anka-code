@@ -74,7 +74,11 @@ while they work. `AutonomousExecutor` therefore gives the agent a copy:
    back to the same conversation at most `max_repairs` times.
 5. Changed tests are tried on the old code. If tests or their settings changed, the original ones have to pass as well.
 6. Safe mode asks. Unattended runs stop here unless the tests passed.
-7. Files changed in the meantime are rejected. The rest is written through a
+7. If this fails and `unattended.attempts` allows it, the task starts over with a
+   new copy. Tasks that run side by side share a `Lane`: only one at a time copies
+   the project or writes to it, and a change is tested again when another one was
+   applied since its copy was made.
+8. Files changed in the meantime are rejected. The rest is written through a
    `RollingCheckpoint`, and all of it is rolled back if one file fails.
 
 ## Trust boundaries

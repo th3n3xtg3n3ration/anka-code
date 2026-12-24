@@ -64,6 +64,72 @@ async def test_total_budget_stops_the_worker_and_caps_each_task(store, tmp_path)
     assert store.counts(tmp_path) == {"succeeded": 2, "queued": 1}
 
 
+class Together:
+    """Executors that wait until enough of them run at the same time."""
+
+    def __init__(self, needed, cost=0.0):
+        self.needed, self.cost = needed, cost
+        self.running, self.most, self.budgets = 0, 0, []
+        self.last_outcome = None
+
+    def __call__(self):
+        twin = Together.__new__(Together)
+        twin.shared, twin.last_outcome = self, None
+        return twin
+
+    async def execute_autonomous_task(self, _description, approval_mode, max_budget_usd):
+        shared = self.shared
+        shared.budgets.append(max_budget_usd)
+        shared.running += 1
+        shared.most = max(shared.most, shared.running)
+        for _ in range(100):
+            if shared.most >= shared.needed:
+                break
+            await asyncio.sleep(0.01)
+        self.last_outcome = TaskOutcome(status="applied", usage=TaskUsage(cost_usd=shared.cost))
+        await asyncio.sleep(0.02)
+        shared.running -= 1
+        return True
+
+
+async def test_tasks_run_side_by_side_up_to_the_limit(store, tmp_path):
+    for number in range(5):
+        store.submit(tmp_path, f"task {number}")
+    executors, started = Together(needed=3), []
+    worker = TaskWorker(
+        store,
+        tmp_path,
+        executors,
+        parallel=3,
+        on_started=lambda task, _executor: started.append(task.description),
+    )
+    await worker.run()
+    assert executors.most == 3 and worker.completed == 5
+    assert started == [f"task {number}" for number in range(5)]
+
+
+async def test_parallel_tasks_cannot_promise_the_same_money_twice(store, tmp_path):
+    for name in ("one", "two", "three"):
+        store.submit(tmp_path, name, budget_usd=5.0)
+    executors = Together(needed=2, cost=1.0)
+    worker = TaskWorker(store, tmp_path, executors, max_total_usd=8.0, parallel=2)
+    await worker.run()
+    assert executors.budgets[:2] == [5.0, 3.0] and worker.spent_usd <= 8.0
+
+
+async def test_stopping_gives_every_parallel_task_back(store, tmp_path):
+    for name in ("one", "two", "three"):
+        store.submit(tmp_path, name)
+    worker = TaskWorker(store, tmp_path, lambda: FakeExecutor([], [], block=True), parallel=2)
+    running = asyncio.ensure_future(worker.run())
+    while store.counts(tmp_path).get("running", 0) < 2:
+        await asyncio.sleep(0.01)
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    assert store.counts(tmp_path) == {"queued": 3}
+
+
 async def test_running_task_can_be_cancelled(store, tmp_path, monkeypatch):
     monkeypatch.setattr(worker_module, "HEARTBEAT_SECONDS", 0.02)
     task = store.submit(tmp_path, "long")

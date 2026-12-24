@@ -31,8 +31,10 @@ from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, Credentia
 from anka.cli.diagnostics import render_checks, run_checks
 from anka.cli.shell import AnkaInteractiveShell
 from anka.cli.ui.style import make_console
+from anka.cli.ui.task_view import SideBySide
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
+from anka.execution.lane import Lane
 from anka.execution.worker import TaskWorker
 from anka.gateway import resolve_default_model
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
@@ -50,6 +52,13 @@ if HAS_TYPER:
     app.add_typer(queue_app, name="queue")
     ROOT_OPTION = typer.Option(
         None, "--root", "-r", help="Workspace root directory (defaults to the current directory)"
+    )
+
+    ATTEMPTS_OPTION = typer.Option(
+        None, "--attempts", min=1, max=5, help="Start from scratch when the tests still fail"
+    )
+    RETRY_MODEL_OPTION = typer.Option(
+        None, "--retry-model", help="Model for the attempts after the first"
     )
 
     def resolve_workspace(root: Optional[Path]) -> Path:
@@ -190,6 +199,8 @@ if HAS_TYPER:
             False, "--stdin", help="Add what is piped in, such as a log or a diff"
         ),
         image: List[Path] = typer.Option([], "--image", "-i", help="A picture to look at"),
+        attempts: Optional[int] = ATTEMPTS_OPTION,
+        retry_model: Optional[str] = RETRY_MODEL_OPTION,
         second_look: bool = typer.Option(
             False, "--second-look", help="Let the model compare its change with the task once more"
         ),
@@ -227,6 +238,8 @@ if HAS_TYPER:
             input_reader=_ask_terminal if stdin or as_json else None,
         )
         executor.second_look = executor.second_look or second_look
+        executor.attempts = attempts or executor.attempts
+        executor.retry_model = retry_model or executor.retry_model
         succeeded = asyncio.run(
             executor.execute_autonomous_task(
                 f"{task}{_piped_input()}" if stdin else task,
@@ -304,6 +317,11 @@ if HAS_TYPER:
             False, "--allow-untested", help="Also apply changes that no test could check"
         ),
         model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),
+        attempts: Optional[int] = ATTEMPTS_OPTION,
+        retry_model: Optional[str] = RETRY_MODEL_OPTION,
+        parallel: Optional[int] = typer.Option(
+            None, "--parallel", "-p", min=1, max=8, help="Tasks to work on at the same time"
+        ),
     ) -> None:
         """Run queued tasks unattended, applying only changes whose tests pass."""
         if total_budget <= 0:
@@ -311,15 +329,26 @@ if HAS_TYPER:
         workspace = resolve_workspace(root)
         console = make_console()
 
+        together = parallel or ConfigManager(workspace).load_config().unattended.parallel
+        side_by_side = SideBySide(console) if together > 1 else None
+        lane = Lane()
+
         def make_executor() -> AutonomousExecutor:
-            return AutonomousExecutor(
+            executor = AutonomousExecutor(
                 root_path=workspace,
-                console=console,
+                console=side_by_side.console_for_one() if side_by_side else console,
                 model_name=model,
                 require_tests=not allow_untested,
+                live=side_by_side is None,
+                lane=lane,
             )
+            executor.attempts = attempts or executor.attempts
+            executor.retry_model = retry_model or executor.retry_model
+            return executor
 
         def report(record: TaskRecord) -> None:
+            if side_by_side is not None:
+                side_by_side.finished(record)
             color = "green" if record.status == "succeeded" else "red"
             console.print(f"[{color}]{record.id} {record.status}[/{color}]")
 
@@ -329,6 +358,8 @@ if HAS_TYPER:
             executor_factory=make_executor,
             max_total_usd=total_budget,
             on_finished=report,
+            on_started=side_by_side.started if side_by_side else None,
+            parallel=together,
         )
 
         async def run_worker() -> None:

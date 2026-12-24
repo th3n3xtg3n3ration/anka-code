@@ -139,6 +139,25 @@ async def test_only_new_problems_go_to_the_model(root):
 
 
 @needs_sandbox
+async def test_full_paths_of_the_copy_do_not_make_old_problems_new(root):
+    linter = {"*.txt": 'grep -n BAD "$PWD/old.txt" /dev/null; exit 1 #'}
+    agent, gateway, _events = make(
+        root,
+        [call("read_file", path="old.txt"), edit("good", "first")],
+        "Done.",
+        edit("first", "BAD first"),
+        "Done.",
+        "It must be.",
+        linters=linter,
+    )
+    await agent.run("go", model=MODEL, mode="auto")
+    assert len(gateway.requests) == 2
+    await agent.run("again", model=MODEL, mode="auto")
+    told = gateway.requests[-1].messages[-1].content
+    assert "\nold.txt:2:BAD first" in told and "anka-validate" not in told
+
+
+@needs_sandbox
 async def test_a_model_that_insists_is_not_asked_forever(root):
     bad = call("write_file", path="new.txt", content="BAD")
     agent, gateway, _events = make(root, bad, "Done.", "It must be.", linters=LINT)

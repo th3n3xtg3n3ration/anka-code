@@ -1,6 +1,6 @@
 # Known limits
 
-What Anka Code cannot do yet, or where you should be careful. Version 0.8.
+What Anka Code cannot do yet, or where you should be careful. Version 0.9.
 
 | Area | Limit |
 | --- | --- |
@@ -12,6 +12,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.8.
 | Linux | The sandbox needs bubblewrap. Ubuntu 24.04 blocks it by default (`kernel.apparmor_restrict_unprivileged_userns`); `anka doctor` shows whether it works. |
 | Windows | Not supported. |
 | `anka run`, `anka work`, API | They work on a copy without the Git history, the network, or files Git ignores, and cannot install anything. Tasks that need one of these belong in the console. |
+| Parallel tasks | Each one is its own conversation and uses your model limits; free and local models often answer only one request at a time. Their steps are shown when a task ends. The API works on one task at a time. |
 | API | One token and one workspace. Not meant for several users or a public address. |
 | MCP | Only tools. Servers on the network need a fixed token; signing in with OAuth and the older SSE transport are not supported. `/undo` does not take back what such a tool did. `anka run`, `anka work`, and the API do not use them. |
 | Programs | They run outside the sandbox and only while the console is open. One that detaches itself completely keeps running. Files they change are not covered by `/undo`. |

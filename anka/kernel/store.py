@@ -122,16 +122,16 @@ class TaskStore:
             return self._fetch(db, task_id)
 
     def claim_next(self, workspace: Path, owner: str) -> Optional[TaskRecord]:
-        """Take the oldest queued task unless this workspace already has one running."""
+        """Take the oldest queued task unless another worker is busy in this workspace."""
         root = str(workspace.resolve())
         now = time.time()
         with self._transaction() as db:
             self._recover_abandoned(db, root, now)
             row = db.execute(
                 "SELECT id FROM tasks WHERE workspace = ? AND status = ? AND NOT EXISTS"
-                " (SELECT 1 FROM tasks WHERE workspace = ? AND status = ?)"
+                " (SELECT 1 FROM tasks WHERE workspace = ? AND status = ? AND owner != ?)"
                 " ORDER BY sequence LIMIT 1",
-                (root, QUEUED, root, RUNNING),
+                (root, QUEUED, root, RUNNING, owner),
             ).fetchone()
             if row is None:
                 return None

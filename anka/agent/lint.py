@@ -14,6 +14,8 @@ from anka.execution.validation import ValidationReport, WorkspaceValidator
 
 LINT_SECONDS = 120.0
 MAX_REPORT_CHARS = 6_000
+# Tools that print full paths would name another folder each time.
+COPY_FOLDER = re.compile(r"(?:/[^\s/:]+)*/anka-validate-[^/\s]+/project/")
 # Quoted code, places, and totals. They change around an old problem as well.
 NO_FINDING = re.compile(r"\s*(\d+\s*[|+-]|\||-->|Found \d|\[\*\] \d|✖ \d|$)")
 
@@ -46,7 +48,7 @@ async def run_linter(
     )
     report = await validator.validate_async(old_code)
     # The first line repeats the command.
-    report.output = report.output.partition("\n")[2].strip()
+    report.output = COPY_FOLDER.sub("", report.output.partition("\n")[2]).strip()
     return report
 
 

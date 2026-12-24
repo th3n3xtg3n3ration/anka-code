@@ -61,7 +61,7 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `/usage` | Tokens, cost, and context of this session |
 | `/clear` | Clear the screen |
 | `/queue [add\|cancel] …` | List tasks for later, or add / cancel one |
-| `/work` | Work through the queue without questions |
+| `/work [1-8]` | Work through the queue without questions |
 | `/mode [ask\|auto\|plan]` | Ask before edits, edit freely, or only plan |
 | `/model [model-id]` | Choose the model; the choice is remembered |
 | `/theme [name]` | Colors and mascot, with a preview |
@@ -188,6 +188,31 @@ is applied only if:
 - the task and total budgets were respected.
 
 Tasks survive restarts. If a worker crashes, its task is retried once.
+
+### Trying again
+
+Set in `~/.anka/anka.yaml` how hard Anka should try:
+
+```yaml
+unattended:
+  attempts: 3
+  retry_model: claude-sonnet-5-6
+  parallel: 2
+```
+
+- `attempts`: when the tests still fail after all repairs, the change is thrown away
+  and the task starts from scratch, with a note about what went wrong.
+- `retry_model`: the model for every attempt after the first. A free model can try
+  first, and a stronger one is only paid for when it is needed.
+- `parallel`: how many queued tasks run at the same time.
+
+`anka run` and `anka work` take `--attempts` and `--retry-model`, `anka work` also
+takes `--parallel`, and `/work 3` works on three tasks at once. All attempts share
+the budget of the task.
+
+Parallel tasks each have their own copy and are applied one after the other. If
+another task was applied in the meantime, the change is tested again together
+with it. If the two do not fit, the later task starts again from the new state.
 
 ## Tests
 
@@ -377,8 +402,8 @@ validation:
   max_repairs: 2
 ```
 
-`endpoints`, `mcp_servers`, `search`, and `hooks` are ignored in a project, so that a repository cannot
-choose where your code and searches are sent or which programs start.
+`endpoints`, `mcp_servers`, `search`, `hooks`, and `unattended` are ignored in a project, so that a repository cannot
+choose where your code and searches are sent, what you spend, or which programs start.
 
 Conversations, the queue, restore points, and history are kept in `~/.anka`.
 `ANKA_CONFIG_DIR` moves that folder, `ANKA_LANG=en|tr` sets the first language.

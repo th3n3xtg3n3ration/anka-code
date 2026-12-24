@@ -46,7 +46,7 @@ COMMAND_LIST = (
     Command("/usage", "Tokens, cost, and context of this session", "Conversation", anytime=True),
     Command("/clear", "Clear the screen", "Conversation", anytime=True),
     Command("/queue", "List tasks for later, or add / cancel one", "Unattended", "[add|cancel] …"),
-    Command("/work", "Work through the queue without questions", "Unattended"),
+    Command("/work", "Work through the queue without questions", "Unattended", "[tasks at once]"),
     Command("/mode", "Ask before edits, edit freely, or only plan", "Settings", "[ask|auto|plan]"),
     Command("/model", "Choose the model; the choice is remembered", "Settings", "[model-id]"),
     Command("/theme", "Colors and mascot, with a preview", "Settings", "[name]"),

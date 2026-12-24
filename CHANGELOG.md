@@ -3,6 +3,14 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.9.0 (2026-12-24)
+
+- New attempts: when the tests still fail after all repairs, a task can start from
+  scratch, if you like with a stronger model (`--attempts`, `--retry-model`).
+- Queued tasks can run side by side (`anka work --parallel 3`, `/work 3`). Changes
+  are applied one by one and tested again together with those that came first.
+- Linters that print full paths, such as ESLint, no longer report old problems as new.
+
 ## 0.8.0 (2026-12-24)
 
 - Hooks: your own commands before and after each tool, and when a request is done.

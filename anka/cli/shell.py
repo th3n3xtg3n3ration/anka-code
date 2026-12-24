@@ -49,11 +49,13 @@ from anka.cli.ui.palette import LOOK, MASCOTS, PALETTES
 from anka.cli.ui.screen import Screen, ScreenWriter
 from anka.cli.ui.select import Option
 from anka.cli.ui.style import apply_look, duration, make_console, printable
+from anka.cli.ui.task_view import SideBySide
 from anka.conversation.export import as_markdown, export_name, write_new
 from anka.conversation.session import ConversationSession
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import isolation_available
+from anka.execution.lane import Lane
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.execution.worker import TaskWorker
 from anka.gateway import AIGateway, resolve_default_model
@@ -846,28 +848,44 @@ class AnkaInteractiveShell:
             )
         self.console.print(table)
 
-    async def _command_work(self, _argument: str) -> None:
+    async def _command_work(self, argument: str) -> None:
+        together = self.cfg.unattended.parallel
+        if argument:
+            if not argument.isdigit() or not 1 <= int(argument) <= 8:
+                raise RuntimeError(t("Usage: {usage}", usage="/work [1-8]"))
+            together = int(argument)
+        side_by_side = SideBySide(self.console) if together > 1 else None
+        lane = Lane()
         running: List[AutonomousExecutor] = []
 
         def make_executor() -> AutonomousExecutor:
             executor = AutonomousExecutor(
                 root_path=self.root_path,
-                console=self.console,
+                console=side_by_side.console_for_one() if side_by_side else self.console,
                 gateway=self.gateway,
                 model_name=self._model_name(),
                 require_tests=True,
                 live=False,  # Drawn above the prompt instead.
+                lane=lane,
             )
             running[:] = [executor]
             return executor
 
         def live() -> Optional[RenderableType]:
+            if side_by_side is not None:
+                return side_by_side.render()
             return running[0].view.render() if running else None
 
         def progress() -> Status:
+            if side_by_side is not None:
+                return Status(
+                    "running", "Working", f"{len(side_by_side.running)} · {t('esc stops')}"
+                )
             return running[0].view.status() if running else Status("running", "Working")
 
         def report(task: TaskRecord) -> None:
+            if side_by_side is not None:
+                side_by_side.finished(task)
             self._count(int(task.result.get("tokens", 0)), float(task.result.get("cost_usd", 0)))
             color = STATUS_COLORS.get(task.status, "white")
             self.console.print(f"[{color}]{task.id} {t(task.status)}[/{color}]")
@@ -875,7 +893,14 @@ class AnkaInteractiveShell:
         if not self.store.counts(self.root_path).get(QUEUED):
             self.console.print(f"[dim]{t('The queue is empty. /queue add <task>')}[/dim]")
             return
-        worker = TaskWorker(self.store, self.root_path, make_executor, on_finished=report)
+        worker = TaskWorker(
+            self.store,
+            self.root_path,
+            make_executor,
+            on_finished=report,
+            on_started=side_by_side.started if side_by_side else None,
+            parallel=together,
+        )
         with self._busy(live, progress):
             await worker.run()
         self.console.print(

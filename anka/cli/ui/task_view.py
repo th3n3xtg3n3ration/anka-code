@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import time
+from io import StringIO
 from types import SimpleNamespace
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from rich.console import Console, Group, RenderableType
 from rich.text import Text
@@ -14,10 +15,58 @@ from anka.cli.language import t
 from anka.cli.ui.agent_view import AgentView
 from anka.cli.ui.live import LiveRegion
 from anka.cli.ui.palette import LOOK
-from anka.cli.ui.style import printable
+from anka.cli.ui.style import make_console, printable
 from anka.execution.validation import ValidationStatus
 
 FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+
+class SideBySide:
+    """Keep the steps of parallel tasks apart: each is shown as a whole at its end."""
+
+    def __init__(self, console: Console) -> None:
+        self.console = console
+        self.running: Dict[str, Tuple[str, Any]] = {}
+
+    def console_for_one(self) -> Console:
+        quiet = make_console(StringIO())
+        quiet.width = self.console.width
+        return quiet
+
+    def started(self, task: Any, executor: Any) -> None:
+        self.running[task.id] = (task.description, executor)
+        self.console.print(
+            Text.assemble(
+                ("▸ ", LOOK.accent), (f"{task.id} ", LOOK.muted), _short(task.description)
+            )
+        )
+
+    def finished(self, task: Any) -> None:
+        _description, executor = self.running.pop(task.id)
+        title = Text.assemble((f"{task.id} ", LOOK.muted), (_short(task.description), "bold"))
+        self.console.print()
+        self.console.print(title)
+        self.console.print(Text.from_ansi(executor.console.file.getvalue()))
+
+    def render(self) -> Optional[RenderableType]:
+        lines = []
+        for description, executor in self.running.values():
+            status = executor.view.status()
+            lines.append(
+                Text.assemble(
+                    ("● ", LOOK.accent),
+                    _short(description),
+                    (f"  {status.title} {status.detail}", LOOK.muted),
+                    no_wrap=True,
+                    overflow="ellipsis",
+                )
+            )
+        return Group(*lines) if lines else None
+
+
+def _short(description: str) -> str:
+    text = " ".join(printable(description).split())
+    return text if len(text) <= 50 else f"{text[:49]}…"
 
 
 class TaskView(AgentView):

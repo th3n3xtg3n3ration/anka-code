@@ -15,7 +15,7 @@ HEARTBEAT_SECONDS = 2.0
 
 
 class TaskWorker:
-    """Claim, run, and record tasks one at a time."""
+    """Claim, run, and record tasks, by default one at a time."""
 
     def __init__(
         self,
@@ -24,6 +24,8 @@ class TaskWorker:
         executor_factory: Optional[Callable[[], Any]] = None,
         max_total_usd: Optional[float] = None,
         on_finished: Optional[Callable[[TaskRecord], None]] = None,
+        on_started: Optional[Callable[[TaskRecord, Any], None]] = None,
+        parallel: int = 1,
     ) -> None:
         self.store = store
         self.workspace = workspace.resolve()
@@ -32,6 +34,10 @@ class TaskWorker:
         )
         self.max_total_usd = max_total_usd
         self.on_finished = on_finished
+        self.on_started = on_started
+        self.parallel = parallel
+        # What running tasks may still spend.
+        self.reserved_usd = 0.0
         self.owner = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
         self.spent_usd = 0.0
         self.completed = 0
@@ -41,10 +47,23 @@ class TaskWorker:
     def budget_left(self) -> Optional[float]:
         if self.max_total_usd is None:
             return None
-        return self.max_total_usd - self.spent_usd
+        return self.max_total_usd - self.spent_usd - self.reserved_usd
 
     async def run(self, watch: bool = False, poll_seconds: float = 2.0) -> None:
         """Drain the queue; with ``watch``, keep waiting for new tasks."""
+        workers = [
+            asyncio.ensure_future(self._work_through(watch, poll_seconds))
+            for _ in range(self.parallel)
+        ]
+        try:
+            await asyncio.gather(*workers)
+        finally:
+            for worker in workers:
+                worker.cancel()
+            # Each one still has to give its task back.
+            await asyncio.gather(*workers, return_exceptions=True)
+
+    async def _work_through(self, watch: bool, poll_seconds: float) -> None:
         while self.budget_left is None or self.budget_left > 0:
             task = self.store.claim_next(self.workspace, self.owner)
             if task is not None:
@@ -59,7 +78,16 @@ class TaskWorker:
         budget = task.budget_usd
         if self.budget_left is not None:
             budget = min(budget, self.budget_left)
+        self.reserved_usd += budget
+        try:
+            return await self._run_within(task, budget)
+        finally:
+            self.reserved_usd -= budget
+
+    async def _run_within(self, task: TaskRecord, budget: float) -> TaskRecord:
         executor = self.executor_factory()
+        if self.on_started is not None:
+            self.on_started(task, executor)
         execution = asyncio.ensure_future(
             executor.execute_autonomous_task(
                 task.description,
