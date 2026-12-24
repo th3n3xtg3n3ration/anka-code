@@ -49,6 +49,8 @@ anka
   editing freely, or to planning only.
 - **Stays in a sandbox.** Commands run without network, without your credentials,
   and without access outside the project, unless you allow one.
+- **Tries things out.** Anka starts your development server, reads its output, and
+  stops it again.
 - **Goes back.** `/undo` reverts everything the last request changed.
 - **Listens while it works.** Type at any time; Anka reads it at its next step.
 - **Works while you are away.** Queue tasks and run `anka work`: only changes
@@ -71,7 +73,7 @@ anka
 | `@src/app.py` · `@shot.png` | Mention a file or a picture |
 | `!git status` | Run a command yourself |
 | `/plan` | Think a change through before touching files |
-| `/review` · `/commit` | Check your changes, then commit them |
+| `/review` · `/commit` · `/pr` | Check your changes, commit them, open a pull request |
 | `/undo` | Take the last request back |
 | `/model` · `/theme` | Choose the model, the colors, and the mascot |
 | `/help` | See everything else |
@@ -86,7 +88,7 @@ The small phoenix in the corner shows what Anka is doing.
 - [Architecture](docs/architecture.md) and [known limits](docs/limits.md)
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-Anka Code is young: version 0.4 is an alpha. Use it in projects under version
+Anka Code is young: version 0.5 is an alpha. Use it in projects under version
 control, and read its changes before you ship them.
 
 ## License

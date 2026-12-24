@@ -66,6 +66,8 @@ class AnkaCLIConfig(BaseModel):
 
     budget: BudgetConfig = Field(default_factory=BudgetConfig)
     validation: ValidationConfig = Field(default_factory=ValidationConfig)
+    # File patterns such as "*.py", and the command that formats them.
+    format: Dict[str, str] = Field(default_factory=dict)
     # Only from the global file; see PERSONAL_SETTINGS.
     endpoints: Dict[str, EndpointConfig] = Field(default_factory=dict)
     mcp_servers: Dict[str, McpServerConfig] = Field(default_factory=dict)

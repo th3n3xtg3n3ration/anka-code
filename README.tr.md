@@ -49,6 +49,7 @@ anka
   düzenlemeye ya da yalnızca planlamaya geçirir.
 - **Korumalı alanda kalır.** Komutlar internetsiz, şifrelerine ve proje dışına
   erişmeden çalışır; istersen tek tek izin verirsin.
+- **Çalıştırıp dener.** Geliştirme sunucunu başlatır, çıktısını okur, sonra durdurur.
 - **Geri döner.** `/undo`, son isteğin değiştirdiği her şeyi geri alır.
 - **Çalışırken dinler.** İstediğin an yaz; Anka sonraki adımında okur.
 - **Sen yokken çalışır.** İşleri sıraya koyup `anka work` çalıştır: yalnızca
@@ -72,7 +73,7 @@ anka
 | `@src/app.py` · `@ekran.png` | Bir dosyayı ya da resmi gösterir |
 | `!git status` | Komutu kendin çalıştırırsın |
 | `/plan` | Dosyalara dokunmadan önce planlar |
-| `/review` · `/commit` | Değişiklikleri inceler, sonra commit eder |
+| `/review` · `/commit` · `/pr` | Değişiklikleri inceler, commit eder, pull request açar |
 | `/undo` | Son isteği geri alır |
 | `/model` · `/theme` | Modeli, renkleri ve maskotu seçer |
 | `/help` | Geri kalan her şeyi gösterir |
@@ -89,7 +90,7 @@ Ayrıntılı belgeler İngilizcedir.
 - [Mimari](docs/architecture.md) ve [bilinen sınırlar](docs/limits.md)
 - [Güvenlik](SECURITY.md) · [Katkı](CONTRIBUTING.md) · [Değişiklikler](CHANGELOG.md)
 
-Anka Code daha genç: 0.4 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
+Anka Code daha genç: 0.5 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
 değişiklikleri yayına almadan önce oku.
 
 ## Lisans

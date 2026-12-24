@@ -1,6 +1,6 @@
 # Known limits
 
-What Anka Code cannot do yet, or where you should be careful. Version 0.4.
+What Anka Code cannot do yet, or where you should be careful. Version 0.5.
 
 | Area | Limit |
 | --- | --- |
@@ -11,6 +11,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.4.
 | `anka run`, `anka work`, API | They work on a copy without the Git history, the network, or files Git ignores, and cannot install anything. Tasks that need one of these belong in the console. |
 | API | One token and one workspace. Not meant for several users or a public address. |
 | MCP | Only servers that are started as a program, and only their tools. `/undo` does not take back what such a tool did. `anka run`, `anka work`, and the API do not use them. |
+| Programs | They run outside the sandbox and only while the console is open. One that detaches itself completely keeps running. Files they change are not covered by `/undo`. |
 | Pictures | The model must be able to see. PNG, JPEG, GIF, and WebP up to 3.5 MB; macOS shrinks larger ones. Stored conversations keep only their names. Tasks in the queue cannot have any. |
 | Web search | Without a key, only Stack Overflow. `anka run`, `anka work`, and the API do not search. |
 | Own model servers | They count as free unless you state their prices, so a budget does not stop them. |

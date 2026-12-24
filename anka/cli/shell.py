@@ -9,6 +9,7 @@ import logging
 import re
 import shutil
 import subprocess
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
@@ -22,6 +23,7 @@ from anka.agent import Agent, TurnReport
 from anka.agent.images import find_images, image_names
 from anka.agent.mcp import McpHub
 from anka.agent.permissions import Permissions
+from anka.agent.programs import Programs
 from anka.agent.websearch import WebSearch
 from anka.cli import language
 from anka.cli.commands import (
@@ -44,6 +46,8 @@ from anka.cli.ui.palette import LOOK, MASCOTS, PALETTES
 from anka.cli.ui.screen import Screen, ScreenWriter
 from anka.cli.ui.select import Option
 from anka.cli.ui.style import apply_look, duration, make_console, printable
+from anka.conversation.export import as_markdown, export_name, write_new
+from anka.conversation.session import ConversationSession
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import isolation_available
@@ -76,6 +80,15 @@ COMMIT_REQUEST = """\
 Commit the current changes. Look at git status, git diff HEAD, and the recent git log first. Leave
 out files that clearly do not belong in a commit, such as secrets or build output, and say so. Write
 one commit message in the style of the log. Do not push, and do not amend earlier commits."""
+
+PR_REQUEST = """\
+Open a pull request for the work on this branch. Look at git status, the current branch, the remotes,
+and the log and diff against the remote's default branch first. If the current branch is the default
+branch, create a fitting branch. Commit uncommitted changes that belong to the work; leave out secrets
+and build output, and say so. Never force-push and never push to the default branch. Push the branch,
+then create the pull request with `gh pr create`, with a short title and a body that says what changed
+and why, and how it was tested, if it was. If one exists for this branch, only push. Commands that use
+the network or change .git need access full. End with the address of the pull request."""
 
 
 class ExitConsole(Exception):
@@ -127,6 +140,7 @@ class AnkaInteractiveShell:
         self.validator = WorkspaceValidator(
             self.root_path, validation.commands, validation.timeout_seconds
         )
+        self.programs = Programs(self.root_path)
         self.mcp = McpHub(self.cfg.mcp_servers, self.root_path)
         self.agent = Agent(
             self.gateway,
@@ -137,6 +151,8 @@ class AnkaInteractiveShell:
             max_repairs=validation.max_repairs,
             max_budget_usd=self.cfg.budget.max_usd_per_task,
             mcp=self.mcp,
+            programs=self.programs,
+            formatters=self.cfg.format,
             web=WebSearch(self.cfg.search.engine, self.cfg.search.url, self.cred_mgr.get_key),
         )
         self.handlers: Dict[str, Callable[[str], Awaitable[None]]] = {
@@ -151,10 +167,17 @@ class AnkaInteractiveShell:
 
     # Loop ---------------------------------------------------------------
 
-    def start(self) -> None:
+    def start(self, *, resume: bool = False) -> None:
         """Run the console until /exit, Ctrl+D, or Ctrl+C twice."""
         self._refresh_state()
         self._welcome()
+        if resume:
+            sessions = self._earlier_sessions()
+            if sessions:
+                self._resume(sessions[0].session_id)
+            else:
+                missing = t("There are no earlier conversations in this project")
+                self.console.print(Text(missing, LOOK.muted))
         self.screen.on_submit = self._submitted
         self.screen.on_interrupt = self._interrupt
         self.screen.on_details = self.view.show_details
@@ -173,6 +196,7 @@ class AnkaInteractiveShell:
         try:
             await self.screen.run(self._serve)
         finally:
+            self.programs.close()
             await self.mcp.close()
 
     async def _serve(self) -> None:
@@ -445,6 +469,13 @@ class AnkaInteractiveShell:
             return
         await self._run_agent(COMMIT_REQUEST + (f"\nHint: {argument}" if argument else ""))
 
+    async def _command_pr(self, argument: str) -> None:
+        if not self._git("remote").strip():
+            raise RuntimeError(t("This project has no Git remote to send a pull request to"))
+        if not shutil.which("gh"):
+            raise RuntimeError(t("Pull requests need the GitHub CLI: https://cli.github.com"))
+        await self._run_agent(PR_REQUEST + (f"\nHint: {argument}" if argument else ""))
+
     async def _command_init(self, _argument: str) -> None:
         await self._run_agent(INIT_REQUEST)
 
@@ -521,6 +552,26 @@ class AnkaInteractiveShell:
         self.agent.tell(f"the user undid your changes to {names}")
         self.agent.toolbox.forget()
 
+    async def _command_programs(self, _argument: str) -> None:
+        running = self.programs.running
+        if not running:
+            self.console.print(Text(t("No program is running."), LOOK.muted))
+            return
+        options = [
+            Option(
+                str(program.number),
+                printable(" ".join(program.command.split()))[:60],
+                duration(time.monotonic() - program.started),
+            )
+            for program in running
+        ]
+        choice = await self.screen.choose_async(t("Running programs. Stop one?"), options)
+        if choice:
+            program = self.programs.find(choice)
+            await program.stop()
+            self.agent.tell(f"the user stopped program {choice} ({program.command})")
+            self.console.print(f"[green]✓[/green] {t('Stopped.')}")
+
     async def _command_status(self, _argument: str) -> None:
         workspace = await asyncio.to_thread(self.detector.detect)
         counts = self.store.counts(self.root_path)
@@ -555,11 +606,7 @@ class AnkaInteractiveShell:
 
     async def _command_resume(self, argument: str) -> None:
         if not argument:
-            sessions = [
-                session
-                for session in self.agent.sessions.list_sessions(limit=50)
-                if session.workspace in {"", str(self.root_path)}
-            ]
+            sessions = self._earlier_sessions()
             if not sessions:
                 raise RuntimeError(t("There are no earlier conversations in this project"))
             options = [
@@ -574,10 +621,20 @@ class AnkaInteractiveShell:
             argument = await self.screen.choose_async(t("Which conversation?"), options) or ""
             if not argument:
                 return
+        self._resume(argument)
+
+    def _earlier_sessions(self) -> List[ConversationSession]:
+        return [
+            session
+            for session in self.agent.sessions.list_sessions(limit=50)
+            if session.workspace in {"", str(self.root_path)}
+        ]
+
+    def _resume(self, session_id: str) -> None:
         try:
-            turns = self.agent.resume(argument)
+            turns = self.agent.resume(session_id)
         except (KeyError, ValueError) as exc:
-            raise RuntimeError(t("Unknown conversation: {name}", name=argument)) from exc
+            raise RuntimeError(t("Unknown conversation: {name}", name=session_id)) from exc
         last = self.agent.sessions.get_or_create_session().turns[-1:]
         self.console.print(
             f"[green]✓ {t('Resumed')}[/green] "
@@ -612,6 +669,19 @@ class AnkaInteractiveShell:
             self.screen.app.output.flush()
         self.console.print(
             f"[green]✓ {t('Copied')}[/green] [dim]{t('{count} characters', count=len(text))}[/dim]"
+        )
+
+    async def _command_export(self, argument: str) -> None:
+        session = self.agent.sessions.get_or_create_session()
+        if not session.turns:
+            raise RuntimeError(t("There is nothing to export yet"))
+        path = self.root_path / Path(argument or export_name(session)).expanduser()
+        try:
+            write_new(path, as_markdown(session, self.root_path.name))
+        except FileExistsError as exc:
+            raise RuntimeError(t("{path} already exists", path=path)) from exc
+        self.console.print(
+            Text.assemble(("✓ ", LOOK.good), t("Saved: {path}", path=printable(str(path))))
         )
 
     async def _command_usage(self, _argument: str) -> None:
@@ -894,6 +964,8 @@ class AnkaInteractiveShell:
             "full": t("outside the sandbox"),
             "fetch": "web",
             "mcp": "MCP",
+            "program": t("keeps running, outside the sandbox"),
+            "format": t("formats changed files"),
             "search": t("web search"),
         }
         options = [

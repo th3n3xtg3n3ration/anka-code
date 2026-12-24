@@ -585,3 +585,58 @@ def test_a_project_command_cannot_attach_files(console_shell):
     first, second = console_shell.agent.gateway.requests
     assert not any(item.metadata.get("images") for item in first.messages)
     assert any(item.metadata.get("images") for item in second.messages)
+
+
+def test_a_conversation_is_exported_once(console_shell):
+    with pytest.raises(RuntimeError, match="nothing to export"):
+        console_shell.run("/export")
+    console_shell.agent.gateway = ScriptedGateway("Use `sum`.")
+    console_shell.run("How do I add?\nQuickly")
+    assert "Saved" in console_shell.run("/export talk.md")
+    text = Path("talk.md").read_text(encoding="utf-8")
+    assert "> How do I add?\n> Quickly" in text and "Use `sum`." in text
+    with pytest.raises(RuntimeError, match="already exists"):
+        console_shell.run("/export talk.md")
+    console_shell.run("/export")
+    assert [path.name.partition("-how")[2] for path in Path(".").glob("anka-*.md")] == [
+        "-do-i-add-quickly.md"
+    ]
+
+
+def test_pull_requests_need_a_remote_and_the_tool(console_shell, requests, monkeypatch):
+    with pytest.raises(RuntimeError, match="no Git remote"):
+        console_shell.run_in_git("/pr")
+    subprocess.run(["git", "remote", "add", "origin", "https://example.com/x.git"], check=True)
+    monkeypatch.setattr(shell_module.shutil, "which", lambda _name: None)
+    with pytest.raises(RuntimeError, match="GitHub CLI"):
+        console_shell.run("/pr")
+    assert requests == []
+    monkeypatch.setattr(shell_module.shutil, "which", lambda name: name)
+    console_shell.run("/pr only the parser")
+    assert "Never force-push" in requests[0][0] and "only the parser" in requests[0][0]
+
+
+def test_running_programs_can_be_stopped(console_shell, monkeypatch):
+    assert "No program" in console_shell.run("/programs")
+
+    async def first(_title, options, *_rest):
+        return options[0].value
+
+    monkeypatch.setattr(console_shell.screen, "choose_async", first)
+    asyncio.run(console_shell.programs.start("sleep 300"))
+    assert "Stopped" in console_shell.run("/programs")
+    assert console_shell.programs.running == []
+
+
+def test_the_latest_conversation_is_continued(console_shell, monkeypatch):
+    console_shell.agent.gateway = ScriptedGateway("Hello.")
+    console_shell.run("hi there")
+    shell = AnkaInteractiveShell()
+
+    async def nothing():
+        pass
+
+    monkeypatch.setattr(shell, "_run_screen", nothing)
+    shell.start(resume=True)
+    assert "Last: hi there" in shell.console.file.getvalue()
+    assert [item.content for item in shell.agent.messages] == ["hi there", "Hello."]

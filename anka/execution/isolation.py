@@ -221,6 +221,15 @@ def run_isolated(
     return _run(argv, cwd, env, timeout_seconds, cancelled, on_output, home)
 
 
+def user_environment() -> Dict[str, str]:
+    """The user's own environment, minus the keys of model providers."""
+    return {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith("ANKA_") and not name.endswith("_API_KEY")
+    }
+
+
 def run_unrestricted(
     command: str,
     cwd: Path,
@@ -229,13 +238,8 @@ def run_unrestricted(
     on_output: Optional[Callable[[str], None]] = None,
 ) -> CommandResult:
     """Run a command the user approved with their own access, minus provider keys."""
-    env = {
-        name: value
-        for name, value in os.environ.items()
-        if not name.startswith("ANKA_") and not name.endswith("_API_KEY")
-    }
     argv = ["/bin/sh", "-c", command]
-    return _run(argv, cwd, env, timeout_seconds, cancelled, on_output, None)
+    return _run(argv, cwd, user_environment(), timeout_seconds, cancelled, on_output, None)
 
 
 def _run(

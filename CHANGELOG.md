@@ -3,6 +3,17 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.5.0 (2026-12-24)
+
+- Anka can start programs that keep running, such as a development server, read
+  their output, and try them out. It asks before each start; `/programs` lists and
+  stops them, and leaving Anka ends them.
+- Formatters: name them in `.anka.yaml` under `format`, and Anka runs them on the
+  files it changed, before the tests.
+- `/pr` opens a pull request for the work on the current branch.
+- `/export` saves the conversation as a Markdown file.
+- `anka --continue` picks up the latest conversation in the folder.
+
 ## 0.4.1 (2026-12-24)
 
 - Tool calls that some free models write in their own markup are carried out

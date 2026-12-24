@@ -57,6 +57,8 @@ The following controls are enforced:
 - A search query goes to the search service. Anka shows it to you until you allow
   searching for the project.
 - Pictures you attach are sent to the model provider.
+- Programs that keep running, such as a development server, are outside the sandbox.
+  Anka shows each command before it starts.
 - MCP servers run outside the sandbox with your permissions, without the keys of model
   providers. What their tools return is sent to the model.
 - A command you allow outside the sandbox, or start with `!`, runs with your own

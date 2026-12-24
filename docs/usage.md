@@ -8,6 +8,7 @@ The command is `anka`, and Anka is what this guide calls the agent.
 - [One task from the command line](#one-task-from-the-command-line)
 - [Working without you](#working-without-you)
 - [Tests](#tests)
+- [Formatters](#formatters)
 - [Models and keys](#models-and-keys)
 - [Pictures](#pictures)
 - [Web search](#web-search)
@@ -42,16 +43,19 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `/plan [request]` | Think a change through first, without touching files |
 | `/review [focus]` | Look for bugs in the uncommitted changes |
 | `/commit [hint]` | Commit the current changes with a fitting message |
+| `/pr [hint]` | Open a pull request for the work on this branch |
 | `/init` | Write AGENTS.md: what Anka should know about this project |
 | `/retry` | Send the last request again |
 | `/diff` | Show uncommitted changes |
 | `/undo` | Revert everything the last request changed |
 | `/test` | Run the project's tests in the sandbox |
+| `/programs` | Programs Anka started, and stopping them |
 | `/status` | Project, model, and safety at a glance |
 | `/new` | Start a new conversation |
 | `/resume [session-id]` | Continue an earlier conversation |
 | `/compact` | Summarize the conversation to free up context |
 | `/copy` | Copy the last answer to the clipboard |
+| `/export [file]` | Save the conversation as a Markdown file |
 | `/usage` | Tokens, cost, and context of this session |
 | `/clear` | Clear the screen |
 | `/queue [add\|cancel] …` | List tasks for later, or add / cancel one |
@@ -83,6 +87,10 @@ A command that needs more is shown to you first. "Always allow" is stored per
 project but outside of it, so a repository cannot grant itself anything;
 `/permissions` takes it back. Web pages are fetched, and searches sent, only after you agree.
 
+Programs that keep running, such as `npm run dev`, start outside the sandbox and
+only after you agree. Anka reads their output and can open their pages. They end
+when Anka stops them, when you do with `/programs`, or when you leave.
+
 The sandbox is `sandbox-exec` on macOS and `bwrap` (bubblewrap) on Linux. Without
 either, every command needs your approval and changes are not tested.
 
@@ -90,6 +98,9 @@ either, every command needs your approval and changes are not tested.
 
 Anka reads `AGENTS.md` (or `ANKA.md`, `CLAUDE.md`) in the project folder and
 `~/.anka/AGENTS.md`. `/init` writes a first version.
+
+`/pr` needs the GitHub CLI (`gh`), signed in. You see every command that pushes or
+creates something before it runs, unless you allowed exactly that one for good.
 
 A Markdown file in `.anka/commands/` or `~/.anka/commands/` becomes a command:
 `explain.md` is `/explain`, and `$ARGUMENTS` stands for what you type after it.
@@ -110,7 +121,7 @@ sandbox, so nothing can be downloaded or installed.
 
 | Command | Purpose |
 | --- | --- |
-| `anka` | Start the console |
+| `anka` | Start the console (`--continue` picks up the latest conversation) |
 | `anka run "<task>"` | Run one task (`--model`, `--budget`, `--approval-mode`, `--root`, `--stdin`, `--image`, `--json`) |
 | `anka queue add\|list\|show\|cancel` | Manage queued tasks |
 | `anka work` | Run queued tasks without questions |
@@ -161,6 +172,20 @@ validation:
 ```
 
 Tests that need the network fail in the sandbox.
+
+## Formatters
+
+Name a command per kind of file in `.anka.yaml`, and Anka runs it on the files it
+changed, before the tests:
+
+```yaml
+format:
+  "*.py": ruff format {files}
+  "*.js, *.ts": npx prettier --write {files}
+```
+
+Formatters run in the sandbox. While Anka asks before edits, it also asks before
+the first use of one.
 
 ## Models and keys
 

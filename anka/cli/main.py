@@ -62,10 +62,10 @@ else:
     app = None
 
 
-def run_interactive_shell() -> None:
+def run_interactive_shell(resume: bool = False) -> None:
     """Launch interactive Anka REPL shell."""
     shell = AnkaInteractiveShell()
-    shell.start()
+    shell.start(resume=resume)
 
 
 def _piped_input() -> str:
@@ -106,13 +106,18 @@ if HAS_TYPER:
     def main_callback(
         ctx: typer.Context,
         version: bool = typer.Option(False, "--version", help="Show the version and exit"),
+        resume: bool = typer.Option(
+            False, "--continue", "-c", help="Continue the latest conversation in this folder"
+        ),
     ) -> None:
         """Writes code. Runs the tests. Fixes what broke."""
         if version:
             typer.echo(f"Anka Code {__version__}")
             raise typer.Exit()
         if ctx.invoked_subcommand is None:
-            run_interactive_shell()
+            run_interactive_shell(resume)
+        elif resume:
+            raise typer.BadParameter("--continue only works with the console: anka --continue")
 
     @app.command("shell")
     def shell_cmd() -> None:

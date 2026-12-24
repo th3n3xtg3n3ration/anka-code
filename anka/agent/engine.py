@@ -14,6 +14,7 @@ from anka.agent.events import AgentEvents
 from anka.agent.images import find_images, image_names
 from anka.agent.mcp import McpHub
 from anka.agent.permissions import Permissions
+from anka.agent.programs import Programs
 from anka.agent.prompts import COMPACT_PROMPT, MODE_NOTES, build_system_prompt, text_protocol
 from anka.agent.tools import READ_ONLY_MODES, Toolbox, TurnContext
 from anka.agent.websearch import WebSearch
@@ -81,6 +82,8 @@ class Agent:
         checkpoints: Optional[CheckpointStore] = None,
         mcp: Optional[McpHub] = None,
         web: Optional[WebSearch] = None,
+        programs: Optional[Programs] = None,
+        formatters: Optional[Dict[str, str]] = None,
     ) -> None:
         self.gateway = gateway
         self.root_path = root_path.resolve()
@@ -89,7 +92,8 @@ class Agent:
         self.validator = validator
         self.max_repairs = max_repairs
         self.max_budget_usd = max_budget_usd
-        self.toolbox = Toolbox(self.root_path, self.events, permissions, mcp, web)
+        self.toolbox = Toolbox(self.root_path, self.events, permissions, mcp, web, programs)
+        self.formatters = formatters or {}
         self.checkpoints = checkpoints or CheckpointStore(self.root_path)
         self.messages: List[AnkaMessage] = []
         self.system_prompt = ""
@@ -239,6 +243,9 @@ class Agent:
     async def _verify(self, turn: TurnContext, report: TurnReport, repairs: int) -> Optional[str]:
         """Test the change; return the failure when the model should fix it."""
         checkpoint = turn.checkpoint
+        if self.formatters and checkpoint.changed and turn.mode not in READ_ONLY_MODES:
+            self.events.working("Formatting")
+            await self.toolbox.format_files(self.formatters, turn)
         if self.validator is None or not checkpoint.changed or turn.mode in READ_ONLY_MODES:
             return None
         if turn.tested_revision == turn.revision:

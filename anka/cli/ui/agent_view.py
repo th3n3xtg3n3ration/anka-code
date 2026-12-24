@@ -39,6 +39,8 @@ MOODS = {
     "write_file": "writing",
     "delete_file": "writing",
     "run_command": "running",
+    "start_program": "running",
+    "read_program": "running",
     "update_plan": "planning",
 }
 # A reply that starts like this may be a tool call or reasoning written as text.
@@ -53,6 +55,11 @@ TEXT_CALL = re.compile(
     re.DOTALL | re.MULTILINE,
 )
 EDITING = {"edit_file": "Editing", "write_file": "Writing", "delete_file": "Deleting"}
+PROGRAM_VERBS = {
+    "start_program": "Started",
+    "read_program": "Looked at program",
+    "stop_program": "Stopped program",
+}
 BUSY_LABELS = {
     "list_files": "Listing files",
     "read_file": "Reading",
@@ -62,6 +69,9 @@ BUSY_LABELS = {
     "web_search": "Searching the web",
     "update_plan": "Planning",
     "ask_user": "Asking",
+    "start_program": "Starting a program",
+    "read_program": "Looking at a program",
+    "stop_program": "Stopping a program",
 }
 
 
@@ -314,6 +324,11 @@ class AgentView(AgentEvents):
                 self._headline("Used", f"{server} · {tool} {summary}", color=color, limit=160)
             )
             self._show_result(outcome.note or outcome.content)
+        elif name in PROGRAM_VERBS and not outcome.content.startswith("Error:"):
+            subject = str(args.get("command") or f"#{args.get('number')}")
+            color = LOOK.bad if outcome.failed else ""
+            self._block(self._headline(PROGRAM_VERBS[name], subject, color=color, limit=160))
+            self._show_result(outcome.note)
         elif name == "web_search" and not outcome.failed:
             self._block(self._headline("Searched", str(args["query"]), limit=100))
             self._show_result(outcome.note or outcome.content)
@@ -470,9 +485,13 @@ class AgentView(AgentEvents):
                 "command": "Wants to run",
                 "mcp": "Wants to use",
                 "search": "Wants to search",
+                "program": "Wants to start",
             }.get(request.kind, "Wants to fetch")
             if request.kind == "mcp":
                 command, meaning = request.detail, "Outside the sandbox: this program is your own"
+            if request.kind == "program":
+                command = request.detail
+                meaning = "Outside the sandbox. Keeps running until it is stopped or you leave Anka"
             self._block(
                 self._headline(wish, request.title if request.kind in {"mcp", "search"} else ""),
                 gutter(Text(printable(command), style="bold"), " "),
@@ -491,6 +510,7 @@ class AgentView(AgentEvents):
                 "command": "Run this command?",
                 "mcp": "Use this tool?",
                 "search": "Search for this?",
+                "program": "Start this program?",
             }
             title = t(question.get(request.kind, "Fetch this page?"))
         answer = await self._question(title, [yes, always, no])

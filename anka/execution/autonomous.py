@@ -119,7 +119,9 @@ class AutonomousExecutor:
         self.guidance = RunGuidanceRenderer(self.console)
         self.gateway = MeteredGateway(gateway or AIGateway(credential_manager=CredentialManager()))
         self.model_name = model_name
-        settings = ConfigManager(workspace_path=self.root_path).load_config().validation
+        config = ConfigManager(workspace_path=self.root_path).load_config()
+        settings = config.validation
+        self.formatters = config.format
         self.max_repairs = settings.max_repairs
         self.validator = validator or WorkspaceValidator(
             self.root_path, settings.commands, settings.timeout_seconds
@@ -225,6 +227,7 @@ class AutonomousExecutor:
                 session_manager=SessionManager(scratch / "sessions"),
                 permissions=Permissions(copy.root, scratch / "permissions.json"),
                 checkpoints=CheckpointStore(copy.root, scratch / "checkpoints"),
+                formatters=self.formatters,
             )
             try:
                 return await self._work_and_test(
