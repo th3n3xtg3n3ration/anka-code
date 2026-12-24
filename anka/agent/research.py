@@ -6,13 +6,13 @@ its context small, and independent questions do not wait for each other.
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Union
 
 from anka.agent.events import AgentEvents
 
 MAX_QUESTIONS = 4
 MAX_HELPER_STEPS = 30
-HELPER_TOOLS = ("list_files", "read_file", "search")
+HELPER_TOOLS = ("list_files", "read_file", "search", "code_map")
 RESEARCH_SPEC: Dict[str, Any] = {
     "name": "research",
     "description": "Let helpers look into independent questions about this project at the same "
@@ -37,12 +37,18 @@ RESEARCH_SPEC: Dict[str, Any] = {
 class HelperEvents(AgentEvents):
     """Show what a helper looks at; everything else about it stays quiet."""
 
-    def __init__(self, number: int, show: Callable[[str], None]) -> None:
+    def __init__(self, number: Union[int, str], show: Callable[[str], None]) -> None:
         self.number = number
         self.show = show
 
     def tool_started(self, name: str, args: Dict[str, Any]) -> None:
-        subject = args.get("path") or args.get("pattern") or ""
+        subject = (
+            args.get("path")
+            or args.get("pattern")
+            or args.get("symbol")
+            or args.get("command")
+            or ""
+        )
         self.show(f"{self.number} · {name.replace('_', ' ')} {subject}\n")
 
 

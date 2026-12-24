@@ -81,6 +81,23 @@ while they work. `AutonomousExecutor` therefore gives the agent a copy:
 8. Files changed in the meantime are rejected. The rest is written through a
    `RollingCheckpoint`, and all of it is rolled back if one file fails.
 
+## Finding the way
+
+`agent/symbols.py` knows what each file defines: Python through its syntax tree, other
+languages through patterns. The tool `code_map` answers from it where something is
+defined and used, what is in a file, and which definitions most files refer to. A file
+is read again only after it changed.
+
+`agent/specialists.py` finds the user's own agents. They run like research helpers
+(`Agent._help`): in mode `research`, with reading tools and read-only commands.
+
+`execution/toolchains.py` knows how languages run their tests in the sandbox: where
+downloaded packages are, and where build results may go
+(`~/.cache/anka/builds/<project>`, dropped after 30 days without use).
+
+`github.py` turns an issue into a pull request in a separate Git worktree.
+`kernel/schedule.py` computes when repeated tasks are due; `TaskWorker` queues them.
+
 ## Benchmark
 
 `anka bench` (`bench.py`) runs `AutonomousExecutor` on the projects in

@@ -1,0 +1,78 @@
+"""Agents the user describes in a file: their own instructions, and a look at the project.
+
+They read, search, and run commands that change nothing; what they find goes to the
+agent that asked. The files have the format other coding agents use for theirs.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, Optional, Sequence
+
+import yaml
+
+from anka.agent.skills import split_head
+from anka.workspace import config_root
+
+FOLDERS = (".anka/agents", ".agents/agents", ".claude/agents")
+MAX_AGENTS = 40
+MAX_PROMPT_CHARS = 20_000
+SPECIALIST_TOOLS = ("list_files", "read_file", "search", "code_map", "run_command")
+
+
+@dataclass(frozen=True)
+class Specialist:
+    name: str
+    description: str
+    instructions: str
+    path: Path
+    # Only from the user's own folder: a project must not choose who gets paid.
+    model: str = ""
+
+
+def find_specialists(root_path: Path) -> Dict[str, Specialist]:
+    """Return all agents by name; the project's own come first."""
+    own = config_root() / "agents"
+    found: Dict[str, Specialist] = {}
+    for place in [*(root_path / name for name in FOLDERS), own, Path.home() / FOLDERS[2]]:
+        for path in sorted(place.glob("*.md")) if place.is_dir() else []:
+            item = _load(path, with_model=place == own)
+            if item is not None and len(found) < MAX_AGENTS:
+                found.setdefault(item.name, item)
+    return found
+
+
+def _load(path: Path, with_model: bool) -> Optional[Specialist]:
+    try:
+        head, body = split_head(path.read_text(encoding="utf-8"))
+        fields: Any = yaml.safe_load(head)
+        description = " ".join(str(fields["description"]).split())[:500]
+        name = str(fields.get("name") or path.stem).strip().lower()
+        model = str(fields.get("model") or "") if with_model else ""
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError, AttributeError):
+        return None
+    if not description or not body.strip() or len(name) > 64:
+        return None
+    if not name.replace("-", "").isalnum():
+        return None
+    return Specialist(name, description, body.strip()[:MAX_PROMPT_CHARS], path, model)
+
+
+def specialist_spec(agents: Sequence[Specialist]) -> Dict[str, Any]:
+    listed = "\n".join(f"- {item.name}: {item.description}" for item in agents)
+    return {
+        "name": "ask_agent",
+        "description": "Give a task to a specialized agent the user set up, and get its report. "
+        "It can read the project and run commands that change nothing, but knows nothing about "
+        "this conversation, so the task must be complete. Use one when its description fits, or "
+        f"when the user names it. Available:\n{listed}",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "agent": {"type": "string", "enum": [item.name for item in agents]},
+                "task": {"type": "string", "description": "What to do, with all it must know"},
+            },
+            "required": ["agent", "task"],
+        },
+    }

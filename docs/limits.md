@@ -1,6 +1,6 @@
 # Known limits
 
-What Anka Code cannot do yet, or where you should be careful. Version 0.10.
+What Anka Code cannot do yet, or where you should be careful. Version 0.11.
 
 | Area | Limit |
 | --- | --- |
@@ -8,6 +8,11 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.10.
 | Models | Results depend on the model. Free models can be slow, busy, or wrong; the test run catches only some of it. |
 | Second look | The same model judges its own patch, so it can miss mistakes or raise false alarms. Off by default. |
 | Benchmark | Six small Python tasks. They tell weak models from capable ones, not good ones from the best, and are not comparable with public benchmarks. |
+| Languages | Tests of Python, npm, Go, Rust, Maven, RSpec, Rake, and `make test` are found without settings; others need `validation.commands`. Packages must have been downloaded once. Gradle, .NET, and Swift are not found by themselves. |
+| Code map | Definitions in languages other than Python are recognized by patterns, so unusual formatting is missed. Uses are matched by name, not by type. |
+| Own agents | They advise and cannot change files. `tools` in files made for other programs is ignored. |
+| GitHub | `anka issue` needs the GitHub CLI and works with the remote `origin`. |
+| PDF | Text only: no pictures, and tables lose their shape. |
 | Linters | Only new lines of a linter's output count as new problems, so an old problem can show up again when its text changes. |
 | Imports | After an edit, Anka names the files that import the changed one, for Python, JavaScript, and TypeScript only, judged by their import lines. |
 | Linux | The sandbox needs bubblewrap. Ubuntu 24.04 blocks it by default (`kernel.apparmor_restrict_unprivileged_userns`); `anka doctor` shows whether it works. |

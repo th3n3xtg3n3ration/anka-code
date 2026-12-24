@@ -18,6 +18,12 @@ from typing import List, Optional, Sequence, Tuple
 
 from anka.execution.changes import FileChange, is_test_file
 from anka.execution.isolation import CommandResult, isolation_available, run_isolated
+from anka.execution.toolchains import (
+    NOT_DOWNLOADED,
+    build_environment,
+    find_test_commands,
+    make_test_command,
+)
 from anka.execution.workspace_copy import (
     IGNORED_DIRECTORIES,
     copy_workspace,
@@ -121,16 +127,31 @@ class WorkspaceValidator:
 
     def _run(self, commands: List[_Command], project: Path, scratch: Path) -> ValidationReport:
         report = ValidationReport(ValidationStatus.NOT_RUN, "no tests were collected")
-        env = {"PYTHONPATH": os.pathsep.join([str(project / "src"), str(project)])}
+        env, writable = build_environment(self.root_path)
+        env["PYTHONPATH"] = os.pathsep.join([str(project / "src"), str(project)])
         for command in commands:
             result = run_isolated(
-                command.argv, project, scratch, self.timeout_seconds, env, self._cancelled
+                command.argv,
+                project,
+                scratch,
+                self.timeout_seconds,
+                env,
+                self._cancelled,
+                writable=writable,
             )
             report.commands.append(command.label)
             report.output += f"$ {command.label}\n{result.output}\n"
             report.duration_seconds += result.duration_seconds
             if command.no_tests_code is not None and result.returncode == command.no_tests_code:
                 continue
+            if result.returncode != 0 and NOT_DOWNLOADED.search(result.output):
+                # That says nothing about the change.
+                report.status = ValidationStatus.NOT_RUN
+                report.reason = (
+                    f"{command.label} needs packages that are not downloaded yet; "
+                    "run it once yourself"
+                )
+                return report
             if result.returncode != 0:
                 report.status = ValidationStatus.FAILED
                 report.reason = self._describe_failure(command, result)
@@ -161,6 +182,10 @@ class WorkspaceValidator:
                 )
         if self._has_npm_tests(project) and shutil.which("npm"):
             detected.append(_Command("npm test", ["npm", "test", "--silent"]))
+        detected += [_Command(item.label, item.argv) for item in find_test_commands(project)]
+        if not detected and not self._has_python_tests(project):
+            fallback = make_test_command(project)
+            detected += [_Command(fallback.label, fallback.argv)] if fallback else []
         return detected
 
     @staticmethod

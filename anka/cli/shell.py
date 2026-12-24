@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import time
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
@@ -20,6 +21,7 @@ from rich.table import Table
 from rich.text import Text
 
 from anka.agent import Agent, TurnReport
+from anka.agent.documents import find_documents
 from anka.agent.hooks import Hooks
 from anka.agent.images import find_images, image_names
 from anka.agent.mcp import McpHub
@@ -27,6 +29,7 @@ from anka.agent.permissions import Permissions
 from anka.agent.programs import Programs
 from anka.agent.prompts import INSTRUCTION_FILES, project_instructions, remember
 from anka.agent.skills import find_skills
+from anka.agent.specialists import find_specialists
 from anka.agent.websearch import WebSearch
 from anka.cli import language
 from anka.cli.commands import (
@@ -319,6 +322,11 @@ class AnkaInteractiveShell:
                 request = f"Use the skill {name[1:].lower()}. {argument}".strip()
                 await self._run_agent(request, typed=argument)
                 return
+            if own is None and name[1:].lower() in find_specialists(self.root_path):
+                self._require(argument, name)
+                request = f"Let the agent {name[1:].lower()} do this: {argument}"
+                await self._run_agent(request, typed=argument)
+                return
             if own is None:
                 suggestion = suggest_command(name)
                 hint = (
@@ -369,8 +377,14 @@ class AnkaInteractiveShell:
         typed = text if typed is None else typed
         self.last_request = (text, typed)
         images, problems = await asyncio.to_thread(find_images, typed, self.root_path)
+        documents, attached, unread = await asyncio.to_thread(find_documents, typed, self.root_path)
+        problems += unread
         if images:
-            names = t("Attached: {names}", names=printable(image_names(images)))
+            attached = [image_names(images), *attached]
+        if documents:
+            text = f"{text}\n\n{documents}"
+        if attached:
+            names = t("Attached: {names}", names=printable(", ".join(attached)))
             self.console.print(Text(f"  ⎿ {names}\n", style=LOOK.muted))
         for problem in problems:
             self.console.print(Text(f"! {printable(problem)}\n", style=LOOK.warn))
@@ -819,8 +833,25 @@ class AnkaInteractiveShell:
             self.console.print(
                 f"[green]✓ {t('Queued')}[/green] {task.id} [dim]· {t('/work runs it')}[/dim]"
             )
+        elif action == "every":
+            rule, _, task_text = value.partition(" ")
+            if rule[:1].isalpha() and ":" in task_text.partition(" ")[0]:  # "mon,fri 03:00 ..."
+                clock, _, task_text = task_text.partition(" ")
+                rule = f"{rule} {clock}"
+            self._require(task_text, "/queue every 1d")
+            plan = self.store.repeat(
+                self.root_path, task_text, rule, self.cfg.budget.max_usd_per_task
+            )
+            when = datetime.fromtimestamp(plan.next_at).strftime("%Y-%m-%d %H:%M")
+            self.console.print(
+                f"[green]✓ {t('Planned')}[/green] {plan.id} [dim]· {when} · "
+                f"{t('needs a running anka work --watch')}[/dim]"
+            )
         elif action == "cancel":
             self._require(value, "/queue cancel")
+            if self.store.stop_repeating(value):
+                self.console.print(f"{value}: {t('no longer repeated')}")
+                return
             try:
                 task = self.store.cancel(value)
             except KeyError as exc:
@@ -829,12 +860,18 @@ class AnkaInteractiveShell:
                 f"{task.id}: {t('stopping' if task.cancel_requested else task.status)}"
             )
         elif action:
-            raise RuntimeError(t("Use /queue, /queue add <task>, or /queue cancel <id>"))
+            raise RuntimeError(
+                t("Use /queue, /queue add <task>, /queue every 1d <task>, or /queue cancel <id>")
+            )
         else:
             self._show_queue()
 
     def _show_queue(self) -> None:
         tasks = self.store.list(self.root_path, limit=20)
+        for plan in self.store.schedules(self.root_path):
+            when = datetime.fromtimestamp(plan.next_at).strftime("%Y-%m-%d %H:%M")
+            line = Text.assemble(f"{plan.id}  {plan.rule}  ", (when, LOOK.muted), "  ")
+            self.console.print(line.append(printable(plan.description)))
         if not tasks:
             self.console.print(f"[dim]{t('Nothing queued. /queue add <task>')}[/dim]")
             return
@@ -1082,6 +1119,18 @@ class AnkaInteractiveShell:
             line.append(printable(skill.description), LOOK.muted)
             self.console.print(line, no_wrap=True, overflow="ellipsis")
 
+    async def _command_agents(self, _argument: str) -> None:
+        agents = find_specialists(self.root_path)
+        if not agents:
+            folder = self.root_path / ".anka" / "agents"
+            self.console.print(
+                Text(t("No agents yet. They go into {path}", path=folder), LOOK.muted)
+            )
+        for agent in agents.values():
+            line = Text.assemble((f"/{agent.name}", "bold"), "  ")
+            line.append(printable(agent.description), LOOK.muted)
+            self.console.print(line, no_wrap=True, overflow="ellipsis")
+
     async def _command_permissions(self, _argument: str) -> None:
         if not self.permissions.rules:
             self.console.print(
@@ -1172,7 +1221,9 @@ class AnkaInteractiveShell:
 
     def _own_command_names(self) -> Dict[str, str]:
         skills = find_skills(self.root_path).values()
+        agents = find_specialists(self.root_path).values()
         return {
+            **{f"/{agent.name}": agent.description[:80] for agent in agents},
             **{f"/{skill.name}": skill.description[:80] for skill in skills},
             **{name: own.description for name, own in own_commands(self.root_path).items()},
         }

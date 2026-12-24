@@ -43,8 +43,8 @@ anka
 
 ## What it does
 
-- **Tests its work.** After a change, Anka runs your tests on a copy of the
-  project and repairs failures it caused. It also checks that its new tests
+- **Tests its work.** After a change, Anka runs your tests (Python, JavaScript, Go,
+  Rust, Java, Ruby, or your own command) on a copy of the project and repairs failures it caused. It also checks that its new tests
   fail without the change.
 - **Asks first.** You see the diff before a file changes. `Shift+Tab` switches to
   editing freely, or to planning only.
@@ -57,13 +57,15 @@ anka
 - **Works while you are away.** Queue tasks and run `anka work`: only changes
   whose tests pass are applied. Tasks can run side by side, and a stronger model
   can take over when a cheap one fails.
+- **Solves GitHub issues.** `anka issue 12`, or a label, leads to a tested pull request.
+- **Knows its way around.** A code map shows where things are defined and used.
 - **Uses the model you choose.** Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter,
   a local model through Ollama, or any server that speaks the OpenAI protocol.
-- **Looks at pictures.** Drop a screenshot into the terminal or press `Ctrl+V`.
+- **Looks at pictures and PDF files.** Drop them into the terminal, or press `Ctrl+V`.
 - **Searches the web.** Stack Overflow without any setup, everything with a key.
 - **Learns new tools.** Connect MCP servers; Anka asks before it uses them.
 - **Follows your rules.** Linters after each change, hooks around each step, and
-  skills in the open Agent Skills format.
+  skills and agents that you describe in a text file.
 - **Can be measured.** `anka bench` shows which model is good enough for you.
 - **Fits into scripts.** `anka run --json` answers with a patch and a test result.
 - **Speaks English and Turkish.** `/language` switches.
@@ -94,7 +96,7 @@ The small phoenix in the corner shows what Anka is doing.
 - [Architecture](docs/architecture.md) and [known limits](docs/limits.md)
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-Anka Code is young: version 0.10 is an alpha. Use it in projects under version
+Anka Code is young: version 0.11 is an alpha. Use it in projects under version
 control, and read its changes before you ship them.
 
 ## License

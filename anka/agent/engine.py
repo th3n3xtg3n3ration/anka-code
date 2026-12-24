@@ -10,7 +10,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Union
 
 from anka.agent.checks import (
     LAX_TESTS,
@@ -35,6 +35,7 @@ from anka.agent.research import (
     HelperEvents,
 )
 from anka.agent.skills import find_skills
+from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists
 from anka.agent.tools import READ_ONLY_MODES, UNATTENDED, Toolbox, TurnContext
 from anka.agent.websearch import WebSearch
 from anka.conversation.session import ConversationTurn, SessionManager
@@ -146,6 +147,7 @@ class Agent:
         self._left_out_before = 0
         self.points: List[RewindPoint] = []
         self.max_steps = MAX_STEPS
+        self.instructions = ""  # What a specialized agent has to add to the system prompt.
         # The model that last stood in for the chosen one.
         self._replacement = ""
 
@@ -229,6 +231,9 @@ class Agent:
         self.points.append(point)
         if self.toolbox.only is None:
             self.toolbox.research = lambda questions: self._research(questions, model, report)
+            self.toolbox.ask_specialist = lambda agent, task: self._ask_specialist(
+                agent, task, model, report
+            )
         note = MODE_NOTES.get(mode)
         self._add(
             MessageRole.USER,
@@ -263,31 +268,7 @@ class Agent:
 
         async def ask(number: int, question: str) -> str:
             async with free:
-                with tempfile.TemporaryDirectory(prefix="anka-helper-") as folder:
-                    helper = Agent(
-                        self.gateway,
-                        self.root_path,
-                        HelperEvents(number, self.events.tool_output),
-                        session_manager=SessionManager(Path(folder) / "sessions"),
-                        checkpoints=CheckpointStore(self.root_path, Path(folder) / "checkpoints"),
-                        max_budget_usd=left,
-                        hooks=self.toolbox.hooks,
-                    )
-                    helper.toolbox.only = HELPER_TOOLS
-                    helper.max_steps = MAX_HELPER_STEPS
-                    helper._text_models = self._text_models
-                    usage = TaskUsage()
-                    try:
-                        found = await helper.run(question, model=model, mode="research", into=usage)
-                        answer = found.text or "(no answer)"
-                        if found.status == "stopped":
-                            answer = f"(unfinished) {answer}"
-                    except BudgetExceededError:
-                        raise
-                    except RuntimeError as exc:
-                        answer = f"(failed: {exc})"
-                    finally:
-                        report.usage.add(usage)
+                answer = await self._help(question, model, report, number, left)
             return f"Question {number}: {question}\n{answer}"
 
         tasks = [
@@ -300,6 +281,53 @@ class Agent:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _ask_specialist(
+        self, agent: Specialist, task: str, model: str, report: TurnReport
+    ) -> str:
+        left = None
+        if self.max_budget_usd is not None:
+            left = max(0.0, self.max_budget_usd - report.usage.cost_usd)
+        return await self._help(task, agent.model or model, report, agent.name, left, agent)
+
+    async def _help(
+        self,
+        request: str,
+        model: str,
+        report: TurnReport,
+        label: Union[int, str],
+        budget: Optional[float],
+        specialist: Optional[Specialist] = None,
+    ) -> str:
+        """Let another agent with a conversation of its own answer."""
+        with tempfile.TemporaryDirectory(prefix="anka-helper-") as folder:
+            helper = Agent(
+                self.gateway,
+                self.root_path,
+                HelperEvents(label, self.events.tool_output),
+                session_manager=SessionManager(Path(folder) / "sessions"),
+                checkpoints=CheckpointStore(self.root_path, Path(folder) / "checkpoints"),
+                max_budget_usd=budget,
+                hooks=self.toolbox.hooks,
+            )
+            helper.toolbox.only = SPECIALIST_TOOLS if specialist else HELPER_TOOLS
+            helper.instructions = specialist.instructions if specialist else ""
+            helper.max_steps = MAX_HELPER_STEPS
+            helper._text_models = self._text_models
+            usage = TaskUsage()
+            try:
+                found = await helper.run(request, model=model, mode="research", into=usage)
+                answer = found.text or "(no answer)"
+                if found.status == "stopped":
+                    answer = f"(unfinished) {answer}"
+            except BudgetExceededError:
+                raise
+            except RuntimeError as exc:
+                answer = f"(failed: {exc})"
+            finally:
+                report.usage.add(usage)
+                helper.toolbox.close()
+        return answer
 
     async def _start_mcp(self) -> None:
         """Start the user's tool servers with the first request that could need them."""
@@ -634,9 +662,12 @@ class Agent:
     def _write_system_prompt(self) -> None:
         if self.toolbox.only is None:
             self.toolbox.skills = find_skills(self.root_path)
+            self.toolbox.specialists = find_specialists(self.root_path)
         self.system_prompt = build_system_prompt(
             self.root_path, self.toolbox._files(), self.toolbox.skills
         )
+        if self.instructions:
+            self.system_prompt += f"\n\nYour special role\n{self.instructions}"
 
     def _to_send(self) -> List[AnkaMessage]:
         """Leave out what older tool calls returned; the model can call again.
@@ -743,7 +774,7 @@ def _can_be_left_out(message: AnkaMessage) -> bool:
     return (
         message.role is MessageRole.TOOL
         and len(message.content) > KEPT_RESULT_CHARS
-        and message.metadata.get("name") not in {"ask_user", "use_skill", "research"}
+        and message.metadata.get("name") not in {"ask_user", "use_skill", "research", "ask_agent"}
     )
 
 

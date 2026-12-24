@@ -147,6 +147,18 @@ TURKISH: Dict[str, str] = {
     "Testing together with the other task": "Diğer görevle birlikte test ediliyor",
     "Checking the code": "Kod denetleniyor",
     "Reading a skill": "Beceri okunuyor",
+    "Looking at the code": "Koda bakıyor",
+    "Asking an agent": "Ajana soruyor",
+    "Looked up {name} ({note})": "{name} koda bakılarak bulundu ({note})",
+    "the project": "proje",
+    "{count} page": "{count} sayfa",
+    "{count} pages": "{count} sayfa",
+    "Planned": "Planlandı",
+    "needs a running anka work --watch": "anka work --watch çalışırken yürür",
+    "no longer repeated": "artık yinelenmiyor",
+    "Asked agent": "Ajana soruldu",
+    "Your own agents for certain tasks": "Belirli işler için kendi ajanların",
+    "No agents yet. They go into {path}": "Henüz ajan yok. Yeri: {path}",
     "Read skill": "Beceri okundu",
     "Trying the tests without the change": "Testler değişiklik olmadan deneniyor",
     "Comparing the change with the request": "Değişiklik istekle karşılaştırılıyor",
@@ -330,8 +342,8 @@ TURKISH: Dict[str, str] = {
     "Queued": "Sıraya eklendi",
     "/work runs it": "/work başlatır",
     "Unknown task: {name}": "Böyle bir iş yok: {name}",
-    "Use /queue, /queue add <task>, or /queue cancel <id>": (
-        "/queue, /queue add <iş> ya da /queue cancel <no> yaz"
+    "Use /queue, /queue add <task>, /queue every 1d <task>, or /queue cancel <id>": (
+        "/queue, /queue add <iş>, /queue every 1d <iş> ya da /queue cancel <no> yaz"
     ),
     "Nothing queued. /queue add <task>": "Sırada iş yok. /queue add <iş>",
     "The queue is empty. /queue add <task>": "Sıra boş. /queue add <iş>",

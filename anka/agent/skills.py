@@ -42,7 +42,7 @@ class Skill:
         text = data.decode("utf-8", errors="replace")
         if relative:
             return text
-        _head, body = _split(text)
+        _head, body = split_head(text)
         others = sorted(
             item.relative_to(root).as_posix()
             for item in root.rglob("*")
@@ -67,7 +67,7 @@ def find_skills(root_path: Path) -> Dict[str, Skill]:
 
 def _load(folder: Path) -> Optional[Skill]:
     try:
-        head, _body = _split((folder / "SKILL.md").read_text(encoding="utf-8"))
+        head, _body = split_head((folder / "SKILL.md").read_text(encoding="utf-8"))
         fields: Any = yaml.safe_load(head)
         description = " ".join(str(fields["description"]).split())[:1024]
         name = str(fields.get("name") or folder.name).strip()
@@ -78,7 +78,7 @@ def _load(folder: Path) -> Optional[Skill]:
     return Skill(name.lower(), description, folder)
 
 
-def _split(text: str) -> List[str]:
+def split_head(text: str) -> List[str]:
     """Separate the YAML at the top from the instructions."""
     parts = text.lstrip("\ufeff").split("---", 2)
     return [parts[1], parts[2]] if len(parts) == 3 and not parts[0].strip() else ["", text]

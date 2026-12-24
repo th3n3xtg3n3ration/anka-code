@@ -3,6 +3,18 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.11.0 (2026-12-24)
+
+- Tests of Go, Rust, Maven, RSpec, Rake, and `make test` run without configuration, with a
+  build cache per project. Missing downloads are named instead of blamed on the change.
+- `code_map` tells the model where something is defined and used, what a file contains, and
+  which parts of a project matter most, without reading whole files.
+- Your own agents in `.anka/agents`, `.agents/agents`, or `.claude/agents`: `/agents`, `/<name>`.
+- `anka issue <number>` solves a GitHub issue and opens a pull request; also as a GitHub Action.
+- Repeated tasks: `anka queue add "…" --every 03:00`, `/queue every 1d …`.
+- PDF files in requests and in the project.
+- The sandbox also hides the credentials of Cargo, Maven, Gradle, NuGet, and RubyGems.
+
 ## 0.10.0 (2026-12-24)
 
 - `anka bench` measures how well models work with Anka, on small tasks with hidden tests.

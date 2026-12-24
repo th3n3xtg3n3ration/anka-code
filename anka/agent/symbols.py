@@ -1,0 +1,268 @@
+"""Where things are defined and used, so that finding out does not mean reading files."""
+
+from __future__ import annotations
+
+import ast
+import re
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any, Dict, FrozenSet, List, Optional, Pattern, Sequence, Tuple
+
+from anka.execution.changes import is_test_file
+
+MAX_FILES = 20_000
+MAX_FILE_BYTES = 500_000
+MAX_USES = 60
+MAX_LISTED = 120
+WORD = re.compile(r"[A-Za-z_$][\w$]*")
+MODIFIERS = (
+    r"(?:(?:export|default|declare|public|private|protected|internal|static|final|abstract|sealed"
+    r"|override|virtual|open|data|suspend|inline|async|unsafe|partial|readonly|fileprivate"
+    r"|mutating|const|extern|pub(?:\([^)]*\))?)\s+)*"
+)
+
+
+def _patterns(*sources: str) -> List[Pattern[str]]:
+    return [re.compile(rf"^(\s*){MODIFIERS}{source}") for source in sources]
+
+
+SCRIPT = _patterns(
+    r"(?:class|interface|enum|namespace|function\*?)\s+(?P<name>[\w$]+)",
+    r"type\s+(?P<name>[\w$]+)\s*(?:<[^=]*>)?\s*=",
+    r"(?:const|let|var)?\s*(?P<name>[\w$]+)\s*(?::[^=]+)?=\s*(?:async\s*)?"
+    r"(?:function\b|\([^)]*\)\s*(?::[^=]+)?=>|[\w$]+\s*=>)",
+    r"(?:get\s+|set\s+)?(?P<name>[\w$]+)\s*(?:<[^>]*>)?\([^;]*\)\s*(?::[^{]+)?\{\s*$",
+)
+JAVA = _patterns(
+    r"(?:class|interface|enum|record|struct|object|@interface|trait)\s+(?P<name>\w+)",
+    r"(?:fun|def)\s+(?:<[^>]*>\s*)?(?:\w+\.)?(?P<name>\w+)\s*[(\[<]",
+    r"(?:<[^>]*>\s*)?[\w.]+(?:<[^()]*>)?(?:\[\])*\??\s+(?P<name>\w+)\s*\([^;]*(?:\{|=>|,)\s*.*$",
+)
+LANGUAGES: Dict[str, List[Pattern[str]]] = {
+    **dict.fromkeys((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte"), SCRIPT),
+    **dict.fromkeys((".java", ".kt", ".kts", ".cs", ".scala"), JAVA),
+    ".go": _patterns(
+        r"func\s+(?:\([^)]*\)\s*)?(?P<name>\w+)\s*[(\[]", r"type\s+(?P<name>\w+)\s+\S"
+    ),
+    ".rs": _patterns(
+        r"(?:fn|struct|enum|trait|union|mod|type)\s+(?P<name>\w+)",
+        r"impl(?:<[^>]*>)?\s+(?:.*\bfor\s+)?(?P<name>\w+)",
+        r"macro_rules!\s+(?P<name>\w+)",
+    ),
+    ".rb": _patterns(r"(?:def|class|module)\s+(?:self\.)?(?P<name>[\w:]+[?!]?)"),
+    ".php": _patterns(r"(?:function|class|interface|trait|enum)\s+&?(?P<name>\w+)"),
+    ".swift": _patterns(
+        r"(?:func|class|struct|enum|protocol|actor|extension|typealias)\s+(?P<name>\w+)"
+    ),
+    **dict.fromkeys(
+        (".c", ".h", ".cc", ".cpp", ".hpp", ".m"),
+        _patterns(
+            r"(?:typedef\s+)?(?:class|struct|enum|union|namespace)\s+(?P<name>\w+)[^;]*$",
+            r"[\w:]+(?:<[^()]*>)?[\s*&]+(?:\w+::)?(?P<name>\w+)\s*\([^;]*$",
+            r"#define\s+(?P<name>\w+)",
+        ),
+    ),
+}
+# Read like a definition by the loose patterns above, but none.
+KEYWORDS = frozenset(
+    "if else for while switch catch return new throw await do try with function case using lock "
+    "when match sizeof typeof delete yield synchronized constructor".split()
+)
+CODE = frozenset({".py", *LANGUAGES})
+
+
+@dataclass(frozen=True)
+class Symbol:
+    name: str
+    line: int
+    # The last line that belongs to it, or where the next one starts.
+    end: int
+    signature: str
+    depth: int
+
+
+@dataclass(frozen=True)
+class _File:
+    stamp: Tuple[int, int]
+    symbols: List[Symbol]
+    words: FrozenSet[str]
+
+
+class CodeMap:
+    """Know the symbols of a project; files are read again only after they changed."""
+
+    def __init__(self, root_path: Path) -> None:
+        self.root_path = root_path
+        self._files: Dict[str, _File] = {}
+
+    def _load(self, files: Sequence[str]) -> Dict[str, _File]:
+        known = {}
+        for relative in files:
+            if PurePosixPath(relative).suffix not in CODE or len(known) >= MAX_FILES:
+                continue
+            path = self.root_path / relative
+            try:
+                info = path.lstat()
+                stamp = (info.st_mtime_ns, info.st_size)
+                item = self._files.get(relative)
+                if item is None or item.stamp != stamp:
+                    if path.is_symlink() or info.st_size > MAX_FILE_BYTES:
+                        continue
+                    text = path.read_text(encoding="utf-8", errors="replace")
+                    words = frozenset(WORD.findall(text))
+                    item = _File(stamp, symbols_of(relative, text), words)
+            except OSError:
+                continue
+            known[relative] = item
+        self._files = known
+        return known
+
+    def find(self, name: str, files: Sequence[str]) -> Tuple[List[str], List[str]]:
+        """Return where a name is defined, and where else it appears."""
+        wanted = re.split(r"\.|::|#|->", name.strip().rstrip("()"))[-1]
+        known = self._load(files)
+        defined, uses, places = [], [], set()
+        for relative, item in known.items():
+            for symbol in item.symbols:
+                if symbol.name == wanted:
+                    places.add((relative, symbol.line))
+                    until = f"-{symbol.end}" if symbol.end > symbol.line else ""
+                    defined.append(f"{relative}:{symbol.line}{until}: {symbol.signature}")
+        word = re.compile(rf"(?<![\w$]){re.escape(wanted)}(?![\w$])")
+        # Real code first; tests come last.
+        for relative in sorted(known, key=lambda path: (is_test_file(path), path)):
+            if wanted not in known[relative].words:
+                continue
+            try:
+                text = (self.root_path / relative).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for number, line in enumerate(text.splitlines(), start=1):
+                if (relative, number) not in places and word.search(line):
+                    inside = _around(known[relative].symbols, number)
+                    where = f" (in {inside})" if inside else ""
+                    uses.append(f"{relative}:{number}{where}: {line.strip()[:160]}")
+        return defined, uses
+
+    def similar(self, name: str) -> List[str]:
+        """Return known names that contain this one."""
+        part = name.casefold()
+        names = {symbol.name for item in self._files.values() for symbol in item.symbols}
+        return sorted((item for item in names if part in item.casefold()), key=len)[:10]
+
+    def outline(self, relative: str) -> List[str]:
+        """Return what one file defines."""
+        item = self._load([*self._files, relative]).get(relative)
+        return [
+            f"{symbol.line}: {'  ' * symbol.depth}{symbol.signature}"
+            for symbol in (item.symbols if item else [])
+        ]
+
+    def overview(self, folder: str, files: Sequence[str]) -> List[str]:
+        """Return the definitions of a folder that most other files refer to."""
+        known = self._load(files)
+        counts = Counter(word for item in known.values() for word in item.words)
+        prefix = f"{folder.strip('/')}/" if folder.strip("/.") else ""
+        ranked = [
+            (counts[symbol.name] - 1, relative, symbol)
+            for relative, item in known.items()
+            if relative.startswith(prefix) and not is_test_file(relative)
+            for symbol in item.symbols
+            if not symbol.name.startswith("_") and symbol.depth == 0
+        ]
+        # A name defined in many places says little about any one of them.
+        twins = Counter(symbol.name for _count, _relative, symbol in ranked)
+        ranked.sort(key=lambda entry: (-entry[0] / twins[entry[2].name], entry[1], entry[2].line))
+        chosen = sorted(ranked[:MAX_LISTED], key=lambda entry: (entry[1], entry[2].line))
+        lines, last = [], ""
+        for count, relative, symbol in chosen:
+            if relative != last:
+                lines.append(relative)
+                last = relative
+            used = f"  [{count} files]" if count > 0 else ""
+            lines.append(f"  {symbol.line}: {symbol.signature}{used}")
+        return lines
+
+
+def symbols_of(relative: str, text: str) -> List[Symbol]:
+    """List what a file defines, in order."""
+    suffix = PurePosixPath(relative).suffix
+    if suffix == ".py":
+        try:
+            return _python(ast.parse(text), text.splitlines())
+        except (SyntaxError, ValueError, RecursionError):
+            return []
+    lines = text.splitlines()
+    loose = suffix not in {".go", ".rs", ".rb", ".php", ".swift"}
+    found: List[Tuple[int, int, str, str]] = []
+    for number, line in enumerate(lines, start=1):
+        if len(line) > 1_000:
+            continue
+        for pattern in LANGUAGES.get(suffix, []):
+            match = pattern.match(line)
+            if match and not (loose and {match["name"], line.split()[0]} & KEYWORDS):
+                indent = len(match[1].expandtabs(4))
+                found.append((number, indent, match["name"], line.strip().rstrip("{ ")[:160]))
+                break
+    result = []
+    parents: List[int] = []
+    for position, (number, indent, name, signature) in enumerate(found):
+        while parents and parents[-1] >= indent:
+            parents.pop()
+        following = (item[0] for item in found[position + 1 :] if item[1] <= indent)
+        result.append(
+            Symbol(name, number, next(following, len(lines) + 1) - 1, signature, len(parents))
+        )
+        parents.append(indent)
+    return result
+
+
+def _python(tree: ast.AST, lines: List[str], depth: int = 0) -> List[Symbol]:
+    found = []
+    for node in ast.iter_child_nodes(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            until = node.body[0].lineno if node.body else node.lineno
+            head = " ".join(part.strip() for part in lines[node.lineno - 1 : max(until - 1, 1)])
+            head = head or lines[node.lineno - 1].strip()
+            if until <= node.lineno:
+                head = lines[node.lineno - 1].strip()
+            signature = head.split('"""')[0].strip().rstrip(":")[:200]
+            end = getattr(node, "end_lineno", None) or node.lineno
+            found.append(Symbol(node.name, node.lineno, end, signature, depth))
+            found.extend(_python(node, lines, depth + 1))
+        elif depth == 0 and isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    end = getattr(node, "end_lineno", None) or node.lineno
+                    text = lines[node.lineno - 1].strip()[:120]
+                    found.append(Symbol(target.id, node.lineno, end, text, depth))
+    return found
+
+
+def _around(symbols: Sequence[Symbol], line: int) -> str:
+    """Name the innermost definition a line belongs to."""
+    inside: Optional[Symbol] = None
+    for symbol in symbols:
+        if symbol.line <= line <= symbol.end and (inside is None or symbol.line >= inside.line):
+            inside = symbol
+    return inside.name if inside else ""
+
+
+CODE_MAP_SPEC: Dict[str, Any] = {
+    "name": "code_map",
+    "description": "Find your way in the code without reading whole files. With symbol: where a "
+    "function, class, or constant is defined, and every place that uses it, with the function "
+    "around it; better than search before you change or rename something. With path of a file: what "
+    "it defines, with line numbers. With path of a folder, or nothing: the definitions that most "
+    "other files use.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "symbol": {"type": "string", "description": "One exact name, such as parse_config"},
+            "path": {"type": "string", "description": "A file or folder of the project"},
+        },
+        "required": [],
+    },
+}

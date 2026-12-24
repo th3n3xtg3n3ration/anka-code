@@ -49,7 +49,7 @@ async def test_helpers_answer_side_by_side(project):  # noqa: F811
     assert "return 0" not in result and len(agent.messages) == 4
     assert report.usage.requests == 6 and report.usage.cost_usd == pytest.approx(0.4)
     tools = {spec["name"] for spec in gateway.helpers[0].tools}
-    assert tools == {"list_files", "read_file", "search"}
+    assert tools == {"list_files", "read_file", "search", "code_map"}
     assert not events.asked and len(agent.sessions.list_sessions()) == 1
 
 

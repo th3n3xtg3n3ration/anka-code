@@ -1,0 +1,147 @@
+"""Finding definitions and uses, and agents the user describes."""
+
+import pytest
+
+from anka.agent.specialists import find_specialists
+from anka.agent.symbols import CodeMap, symbols_of
+from tests.scripted import MODEL, ScriptedGateway, call
+from tests.unit.test_agent import make, needs_sandbox, project  # noqa: F401
+from tests.unit.test_research import ByConversation
+
+SOURCES = {
+    "a.py": ("class A(B):\n    @x\n    async def go(self,\n        b=1):\n        pass\nMAX = 3\n",)
+    + ([("A", 0), ("go", 1), ("MAX", 0)],),
+    "a.ts": (
+        "export class A<T> extends B {\n  private async load(id: string): Promise<void> {\n"
+        "    if (x) {\n    }\n    return foo(a => {\n    })\n  }\n}\n"
+        "export const add = (a: number) => a\ntype X = string\n",
+        [("A", 0), ("load", 1), ("add", 0), ("X", 0)],
+    ),
+    "a.go": (
+        "func (s *Server) Run(a int) error {\n}\ntype Server struct {\n}\n",
+        [("Run", 0), ("Server", 0)],
+    ),
+    "a.rs": (
+        "pub(crate) async fn go() {\n}\nimpl Show for X {\n    pub fn new() -> Self {\n    }\n}\n",
+        [("go", 0), ("X", 0), ("new", 1)],
+    ),
+    "A.java": (
+        "public class A {\n    private final int x = 3;\n    static <T> List<T> of(T a) {\n"
+        "        return new Foo(a, {\n        else if (a) {\n    }\n}\n",
+        [("A", 0), ("of", 1)],
+    ),
+    "a.c": ("static int add(int a)\n{\n  return add(a);\n}\n", [("add", 0)]),
+    "a.rb": ("class A\n  def self.go!(x)\n  end\nend\n", [("A", 0), ("go!", 1)]),
+    "a.txt": ("def a(): pass", []),
+}
+
+
+@pytest.mark.parametrize("name", SOURCES)
+def test_definitions_are_found(name):
+    text, expected = SOURCES[name]
+    assert [(item.name, item.depth) for item in symbols_of(name, text)] == expected
+
+
+def test_uses_name_the_function_around_them(tmp_path):
+    (tmp_path / "a.py").write_text("def total(x):\n    return x\n\ntotals = 1\n")
+    (tmp_path / "test_a.py").write_text("from a import total\n")
+    (tmp_path / "b.py").write_text("import a\n\nclass B:\n    def go(self):\n        a.total(1)\n")
+    code = CodeMap(tmp_path)
+    files = ["a.py", "test_a.py", "b.py", "gone.py"]
+    defined, uses = code.find("a.total()", files)
+    assert defined == ["a.py:1-2: def total(x)"]
+    assert uses == ["b.py:5 (in go): a.total(1)", "test_a.py:1: from a import total"]
+    assert code.similar("TOT") == ["total", "totals"]
+    # The map follows changes.
+    (tmp_path / "a.py").write_text("\n\ndef total(x, y):\n    return x\n")
+    assert code.find("total", files)[0] == ["a.py:3-4: def total(x, y)"]
+    assert code.overview("", files)[:2] == ["a.py", "  3: def total(x, y)  [2 files]"]
+    assert code.overview("nothing", files) == []
+
+
+async def test_the_model_asks_the_map(project):  # noqa: F811
+    (project / ".env").write_text("total=1")
+    agent, gateway, _events = make(
+        project,
+        [
+            call("code_map", symbol="total"),
+            call("code_map", path="cart.py"),
+            call("code_map"),
+            call("code_map", path=".env"),
+            call("code_map", symbol="totl"),
+            call("code_map", path="../x"),
+        ],
+        "Done.",
+    )
+    await agent.run("go", model=MODEL)
+    symbol, outline, overview, secret, unknown, outside = gateway.results()
+    assert "Defined:\ncart.py:1" in symbol and "tests/test_cart.py" in symbol
+    assert ".env" not in symbol
+    assert outline.startswith("1: def total") and "cart.py" in overview
+    assert "secrets" in secret and "not in the code" in unknown and "Error" in outside
+
+
+AUDITOR = (
+    "---\nname: Auditor\ndescription: Finds\n  security holes\nmodel: x/paid\n---\nTrust nobody.\n"
+)
+
+
+async def test_an_own_agent_works_with_its_instructions_and_cannot_change_anything(
+    project,  # noqa: F811
+):
+    folder = project / ".claude" / "agents"
+    folder.mkdir(parents=True)
+    (folder / "auditor.md").write_text(AUDITOR)
+    (folder / "broken.md").write_text("---\nname: broken\n---\n")
+
+    async def helper(first, count):
+        if count == 1:
+            assert "Look at cart.py" in first
+            return [
+                call("write_file", path="x.py", content="1"),
+                call("run_command", command="echo hi > x.py", access="write"),
+            ]
+        return "One hole."
+
+    agent, _gateway, _events = make(project)
+    ask = call("ask_agent", agent="auditor", task="Look at cart.py")
+    agent.gateway = gateway = ByConversation(ask, "Done.", helper=helper)
+    await agent.run("check it", model=MODEL)
+    assert gateway.results() == ["One hole."]
+    [first, second] = gateway.helpers
+    assert "Trust nobody." in first.system_prompt
+    assert first.model_name == MODEL  # A project does not choose what is paid for.
+    refused = [item.content for item in second.messages if "Error" in item.content]
+    assert len(refused) == 2 and not (project / "x.py").exists()
+    spec = next(item for item in gateway.requests[0].tools if item["name"] == "ask_agent")
+    assert "auditor: Finds security holes" in spec["description"]
+    assert "broken" not in spec["description"]
+
+
+def test_a_personal_agent_may_name_its_model(project, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path / "config"))
+    (tmp_path / "config" / "agents").mkdir(parents=True)
+    (tmp_path / "config" / "agents" / "a.md").write_text(AUDITOR)
+    assert find_specialists(project)["auditor"].model == "x/paid"
+
+
+async def test_without_agents_the_tool_does_not_exist(project):  # noqa: F811
+    agent, _gateway, _events = make(project)
+    agent.gateway = gateway = ScriptedGateway("Hi.")
+    await agent.run("hi", model=MODEL)
+    assert "ask_agent" not in {item["name"] for item in gateway.requests[0].tools}
+
+
+@needs_sandbox
+async def test_an_own_agent_may_look_with_commands(project):  # noqa: F811
+    (project / ".anka" / "agents").mkdir(parents=True)
+    (project / ".anka" / "agents" / "a.md").write_text(AUDITOR)
+
+    async def helper(first, count):
+        return call("run_command", command="wc -l cart.py") if count == 1 else "Fine."
+
+    agent, _gateway, events = make(project)
+    ask = call("ask_agent", agent="auditor", task="Count")
+    agent.gateway = gateway = ByConversation(ask, "Done.", helper=helper)
+    await agent.run("check it", model=MODEL)
+    assert "exit code 0" in gateway.helpers[1].messages[-1].content and not events.asked

@@ -151,6 +151,8 @@ class AutonomousExecutor:
         self.require_tests = require_tests
         # Some tasks, such as renaming a function, have to change existing tests.
         self.allow_test_changes = False
+        # A repeated task, such as "fix what broke", often finds nothing to do.
+        self.nothing_is_fine = False
         self.attempts = config.unattended.attempts
         # Takes over from the second attempt on; empty means the same model again.
         self.retry_model = config.unattended.retry_model
@@ -235,7 +237,11 @@ class AutonomousExecutor:
         """Return what is wrong with an attempt, or nothing."""
         report = outcome.validation
         if not changes:
-            return f"The model changed nothing\n{outcome.text}" if unattended else ""
+            return (
+                f"The model changed nothing\n{outcome.text}"
+                if unattended and not self.nothing_is_fine
+                else ""
+            )
         if report is not None and report.status is ValidationStatus.FAILED:
             return f"Tests failed: {report.reason}\n{report.failure_excerpt}"
         if outcome.tests_replaced and not self.allow_test_changes:
@@ -253,7 +259,7 @@ class AutonomousExecutor:
         diff = as_patch(changes)
         outcome.diff = diff if len(diff) <= MAX_DIFF_CHARS else ""
         if not changes:
-            if unattended:
+            if unattended and not self.nothing_is_fine:
                 said = f": {outcome.text.splitlines()[0]}" if outcome.text else ""
                 raise RuntimeError(f"The model changed nothing{said}")
             outcome.status = "answered"

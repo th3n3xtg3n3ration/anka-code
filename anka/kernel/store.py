@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
+from anka.kernel.schedule import next_time
 from anka.workspace import config_root
 
 # A running task whose worker has been silent this long is presumed crashed.
@@ -45,6 +46,15 @@ CREATE TABLE IF NOT EXISTS tasks (
     result TEXT,
     UNIQUE (workspace, idempotency_key)
 );
+CREATE TABLE IF NOT EXISTS schedules (
+    id TEXT PRIMARY KEY,
+    workspace TEXT NOT NULL,
+    description TEXT NOT NULL,
+    budget_usd REAL NOT NULL,
+    rule TEXT NOT NULL,
+    next_at REAL NOT NULL,
+    created_at REAL NOT NULL
+);
 CREATE INDEX IF NOT EXISTS tasks_by_status ON tasks (workspace, status, sequence);
 """
 
@@ -66,6 +76,19 @@ class TaskRecord:
     finished_at: Optional[float]
     error: Optional[str]
     result: Dict[str, Any]
+    # Whether a schedule queued it.
+    repeated: bool = False
+
+
+@dataclass
+class Schedule:
+    """A task that is queued again and again."""
+
+    id: str
+    description: str
+    budget_usd: float
+    rule: str
+    next_at: float
 
 
 class TaskStore:
@@ -120,6 +143,87 @@ class TaskStore:
                 ),
             )
             return self._fetch(db, task_id)
+
+    def repeat(
+        self, workspace: Path, description: str, rule: str, budget_usd: float = 5.0
+    ) -> Schedule:
+        """Queue a task whenever its rule says so, while a worker is running."""
+        if not description.strip():
+            raise ValueError("Task description must not be empty")
+        if budget_usd <= 0:
+            raise ValueError("Budget must be greater than zero")
+        now = time.time()
+        schedule = Schedule(
+            f"every-{uuid.uuid4().hex[:8]}",
+            description.strip(),
+            budget_usd,
+            " ".join(rule.lower().split()),
+            next_time(rule, now),
+        )
+        with self._transaction() as db:
+            db.execute(
+                "INSERT INTO schedules (id, workspace, description, budget_usd, rule, next_at,"
+                " created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    schedule.id,
+                    str(workspace.resolve()),
+                    schedule.description,
+                    schedule.budget_usd,
+                    schedule.rule,
+                    schedule.next_at,
+                    now,
+                ),
+            )
+        return schedule
+
+    def schedules(self, workspace: Path) -> List[Schedule]:
+        with self._transaction() as db:
+            rows = db.execute(
+                "SELECT * FROM schedules WHERE workspace = ? ORDER BY next_at",
+                (str(workspace.resolve()),),
+            ).fetchall()
+        return [
+            Schedule(row["id"], row["description"], row["budget_usd"], row["rule"], row["next_at"])
+            for row in rows
+        ]
+
+    def stop_repeating(self, schedule_id: str) -> bool:
+        with self._transaction() as db:
+            done = db.execute("DELETE FROM schedules WHERE id = ?", (schedule_id,))
+            return done.rowcount > 0
+
+    def queue_due(self, workspace: Path) -> None:
+        """Queue what is due: once, however often it was missed, and never on top of itself."""
+        root, now = str(workspace.resolve()), time.time()
+        with self._transaction() as db:
+            due = db.execute(
+                "SELECT * FROM schedules WHERE workspace = ? AND next_at <= ?", (root, now)
+            ).fetchall()
+            for row in due:
+                db.execute(
+                    "UPDATE schedules SET next_at = ? WHERE id = ?",
+                    (next_time(row["rule"], now), row["id"]),
+                )
+                db.execute(
+                    "INSERT INTO tasks (id, workspace, description, budget_usd, approval_mode,"
+                    " status, idempotency_key, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?"
+                    " WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE workspace = ?"
+                    " AND status IN (?, ?) AND idempotency_key LIKE ?)",
+                    (
+                        f"task-{uuid.uuid4().hex[:10]}",
+                        root,
+                        row["description"],
+                        row["budget_usd"],
+                        "Autonomous",
+                        QUEUED,
+                        f"{row['id']}:{now}",
+                        now,
+                        root,
+                        QUEUED,
+                        RUNNING,
+                        f"{row['id']}:%",
+                    ),
+                )
 
     def claim_next(self, workspace: Path, owner: str) -> Optional[TaskRecord]:
         """Take the oldest queued task unless another worker is busy in this workspace."""
@@ -275,4 +379,5 @@ class TaskStore:
             finished_at=row["finished_at"],
             error=row["error"],
             result=json.loads(row["result"] or "{}"),
+            repeated=(row["idempotency_key"] or "").startswith("every-"),
         )

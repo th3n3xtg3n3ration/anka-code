@@ -8,6 +8,7 @@ import os
 import signal
 import sys
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -23,6 +24,7 @@ except ImportError:
 from rich.table import Table
 
 from anka import __version__
+from anka.agent.documents import find_documents
 from anka.agent.images import load_image
 from anka.bench import BenchResult, as_dict, run_bench, summary
 from anka.bench_tasks import TASKS
@@ -37,8 +39,17 @@ from anka.cli.ui.task_view import SideBySide
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.lane import Lane
+from anka.execution.validation import ValidationStatus
 from anka.execution.worker import TaskWorker
 from anka.gateway import resolve_default_model
+from anka.github import (
+    GitHubError,
+    comment,
+    default_branch,
+    fresh_checkout,
+    open_pull_request,
+    read_issue,
+)
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
 
 MAX_PIPED_CHARS = 100_000
@@ -229,6 +240,9 @@ if HAS_TYPER:
             images = [load_image(path.expanduser()) for path in image]
         except (OSError, RuntimeError) as exc:
             raise typer.BadParameter(str(exc)) from exc
+        documents, _names, problems = find_documents(task, workspace)
+        for problem in problems:
+            console.print(f"[yellow]! {escape(problem)}[/yellow]")
 
         console.print()
         console.print("[bold cyan]Task[/bold cyan]")
@@ -251,7 +265,9 @@ if HAS_TYPER:
         executor.retry_model = retry_model or executor.retry_model
         succeeded = asyncio.run(
             executor.execute_autonomous_task(
-                f"{task}{_piped_input()}" if stdin else task,
+                "\n\n".join(
+                    part for part in (task + (_piped_input() if stdin else ""), documents) if part
+                ),
                 approval_mode=normalized_mode,
                 max_budget_usd=budget,
                 images=images,
@@ -261,6 +277,67 @@ if HAS_TYPER:
             typer.echo(json.dumps(executor.last_outcome.to_dict(), indent=2, ensure_ascii=False))
         if not succeeded:
             raise typer.Exit(code=1)
+
+    @app.command("issue")
+    def issue_cmd(
+        number: int = typer.Argument(..., min=1, help="Number of the GitHub issue"),
+        budget: float = typer.Option(5.0, "--budget", "-b", help="Max budget in USD"),
+        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),
+        allow_untested: bool = typer.Option(
+            False, "--allow-untested", help="Open it even if no test could check the change"
+        ),
+        allow_test_changes: bool = TEST_CHANGES_OPTION,
+        attempts: Optional[int] = ATTEMPTS_OPTION,
+        retry_model: Optional[str] = RETRY_MODEL_OPTION,
+        say: bool = typer.Option(False, "--comment", help="Tell on the issue how it went"),
+        root: Optional[Path] = ROOT_OPTION,
+    ) -> None:
+        """Solve a GitHub issue and open a pull request, leaving your checkout alone."""
+        if budget <= 0:
+            raise typer.BadParameter("Budget must be greater than zero")
+        console, workspace = make_console(), resolve_workspace(root)
+        try:
+            issue = read_issue(workspace, number)
+            base = default_branch(workspace)
+            console.print(f"[bold cyan]Issue {number}[/bold cyan] {escape(issue.title)}\n")
+            with fresh_checkout(workspace, base) as checkout:
+                executor = AutonomousExecutor(
+                    root_path=checkout,
+                    console=console,
+                    model_name=model,
+                    require_tests=not allow_untested,
+                )
+                executor.allow_test_changes = allow_test_changes
+                executor.attempts = attempts or executor.attempts
+                executor.retry_model = retry_model or executor.retry_model
+                done = asyncio.run(
+                    executor.execute_autonomous_task(
+                        issue.request, approval_mode="Autonomous", max_budget_usd=budget
+                    )
+                )
+                outcome = executor.last_outcome
+                assert outcome is not None
+                if not done:
+                    problem = (outcome.error or outcome.status).splitlines()[0]
+                    if say:
+                        comment(workspace, issue, f"Anka Code could not solve this: {problem}")
+                    raise typer.Exit(code=1)
+                report = outcome.validation
+                passed = report is not None and report.status is ValidationStatus.PASSED
+                tests = f"`{', '.join(report.commands)}` pass" if passed else "none could be run"
+                if outcome.tests_prove_change:
+                    tests += "; the new ones fail without this change"
+                if outcome.tests_replaced:
+                    tests += "; **existing tests were changed, look at them closely**"
+                address = open_pull_request(
+                    checkout, issue, outcome.files, outcome.text, tests, base
+                )
+                if say:
+                    comment(workspace, issue, f"Anka Code opened {address}")
+        except GitHubError as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(code=1) from exc
+        console.print(f"[green]✓ Pull request[/green] {address}")
 
     @app.command("bench")
     def bench_cmd(
@@ -323,10 +400,20 @@ if HAS_TYPER:
     def queue_add_cmd(
         task: str = typer.Argument(..., help="Task to run unattended"),
         budget: float = typer.Option(5.0, "--budget", "-b", help="Max budget in USD"),
+        every: str = typer.Option(
+            "",
+            "--every",
+            help='Repeat while `anka work --watch` runs: 6h, 1d, 03:00, or "mon,fri 03:00"',
+        ),
         root: Optional[Path] = ROOT_OPTION,
     ) -> None:
         """Queue a task for `anka work`."""
         try:
+            if every:
+                schedule = TaskStore().repeat(resolve_workspace(root), task, every, budget)
+                when = datetime.fromtimestamp(schedule.next_at).strftime("%Y-%m-%d %H:%M")
+                make_console().print(f"[green]✓ Planned[/green] {schedule.id} · next: {when}")
+                return
             record = TaskStore().submit(resolve_workspace(root), task, budget)
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
@@ -336,7 +423,14 @@ if HAS_TYPER:
     def queue_list_cmd(root: Optional[Path] = ROOT_OPTION) -> None:
         """List recent tasks of a workspace."""
         console = make_console()
-        records = TaskStore().list(resolve_workspace(root))
+        store, workspace = TaskStore(), resolve_workspace(root)
+        for schedule in store.schedules(workspace):
+            when = datetime.fromtimestamp(schedule.next_at).strftime("%Y-%m-%d %H:%M")
+            console.print(
+                f"{schedule.id}  {schedule.rule}  [dim]next: {when}[/dim]  "
+                f"{escape(schedule.description)}"
+            )
+        records = store.list(workspace)
         if not records:
             console.print("[dim]No tasks have been queued for this workspace.[/dim]")
             return
@@ -364,7 +458,10 @@ if HAS_TYPER:
 
     @queue_app.command("cancel")
     def queue_cancel_cmd(task_id: str = typer.Argument(..., help="Task ID")) -> None:
-        """Cancel a queued task or stop a running one."""
+        """Cancel a queued task, stop a running one, or stop repeating one."""
+        if TaskStore().stop_repeating(task_id):
+            make_console().print(f"{task_id}: no longer repeated")
+            return
         try:
             record = TaskStore().cancel(task_id)
         except KeyError as exc:

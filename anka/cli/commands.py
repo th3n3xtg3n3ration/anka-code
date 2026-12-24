@@ -45,7 +45,9 @@ COMMAND_LIST = (
     Command("/export", "Save the conversation as a Markdown file", "Conversation", "[file]"),
     Command("/usage", "Tokens, cost, and context of this session", "Conversation", anytime=True),
     Command("/clear", "Clear the screen", "Conversation", anytime=True),
-    Command("/queue", "List tasks for later, or add / cancel one", "Unattended", "[add|cancel] …"),
+    Command(
+        "/queue", "List tasks for later, or add / cancel one", "Unattended", "[add|every|cancel] …"
+    ),
     Command("/work", "Work through the queue without questions", "Unattended", "[tasks at once]"),
     Command("/mode", "Ask before edits, edit freely, or only plan", "Settings", "[ask|auto|plan]"),
     Command("/model", "Choose the model; the choice is remembered", "Settings", "[model-id]"),
@@ -56,6 +58,7 @@ COMMAND_LIST = (
     Command(
         "/skills", "Instructions for certain tasks that Anka can use", "Settings", anytime=True
     ),
+    Command("/agents", "Your own agents for certain tasks", "Settings", anytime=True),
     Command("/permissions", "What you allowed for good, and taking it back", "Settings"),
     Command("/config", "Configuration files and limits", "Settings", anytime=True),
     Command("/doctor", "Diagnose the installation", "Settings"),

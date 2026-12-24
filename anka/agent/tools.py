@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
+from anka.agent.documents import read_pdf
 from anka.agent.events import AgentEvents, Approval, FileChange
 from anka.agent.hooks import Hooks
 from anka.agent.lint import matching, only_new, run_linter, with_files
@@ -26,6 +27,8 @@ from anka.agent.programs import PROGRAM_SPECS, Program, Programs
 from anka.agent.research import MAX_QUESTIONS, RESEARCH_SPEC, read_questions
 from anka.agent.review import CodeReviewer
 from anka.agent.skills import SKILL_SPEC, Skill
+from anka.agent.specialists import Specialist, specialist_spec
+from anka.agent.symbols import CODE_MAP_SPEC, MAX_USES, CodeMap
 from anka.agent.usages import users_of
 from anka.agent.websearch import SearchError, WebSearch
 from anka.conversation.tools import (
@@ -41,11 +44,13 @@ from anka.execution.isolation import (
     run_isolated,
     run_unrestricted,
 )
+from anka.execution.toolchains import build_environment
 from anka.execution.validation import ValidationStatus
 from anka.workspace import resolve_workspace_path
 
 MAX_RESULT_CHARS = 16_000
 MAX_LISTED_FILES = 300
+MAX_MAPPED = 20_000
 MAX_COMMAND_SECONDS = 600
 MAX_USERS = 12
 FORMAT_SECONDS = 60.0
@@ -90,7 +95,8 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     ),
     _tool(
         "read_file",
-        f"Read a file with line numbers, up to {MAX_READ_LINES} lines per call.",
+        f"Read a file with line numbers, up to {MAX_READ_LINES} lines per call. "
+        "PDF files come as text, and start is a page.",
         ["path"],
         path=PATH,
         start={"type": "integer", "description": "First line, counted from 1"},
@@ -162,7 +168,8 @@ TOOL_SPECS: List[Dict[str, Any]] = [
         options={"type": "array", "items": {"type": "string"}, "description": "2 to 4 answers"},
     ),
 ]
-EXPLORING = {"list_files", "search", "read_file"}
+TOOL_SPECS.insert(2, CODE_MAP_SPEC)
+EXPLORING = {"list_files", "search", "read_file", "code_map"}
 
 
 @dataclass
@@ -219,6 +226,9 @@ class Toolbox(WorkspaceTools):
         self.research: Optional[Callable[[List[str]], Awaitable[str]]] = None
         self.only: Optional[Sequence[str]] = None
         self.skills: Dict[str, Skill] = {}
+        self.specialists: Dict[str, Specialist] = {}
+        self.ask_specialist: Optional[Callable[[Specialist, str], Awaitable[str]]] = None
+        self.code_map = CodeMap(self.root_path)
         self.hooks = Hooks()
         self._seen: Dict[str, bytes] = {}
         self._scratch: Optional[tempfile.TemporaryDirectory[str]] = None
@@ -228,6 +238,7 @@ class Toolbox(WorkspaceTools):
         self._tools["web_search"] = self._web_search
         self._tools["research"] = self._research
         self._tools["use_skill"] = self._use_skill
+        self._tools["ask_agent"] = self._ask_agent
         for spec in PROGRAM_SPECS:
             self._tools[spec["name"]] = getattr(self, f"_{spec['name']}")
 
@@ -239,6 +250,7 @@ class Toolbox(WorkspaceTools):
             *TOOL_SPECS,
             *([RESEARCH_SPEC] if self.research is not None else []),
             *([SKILL_SPEC] if self.skills else []),
+            *([specialist_spec(list(self.specialists.values()))] if self.specialists else []),
             *([self.web.spec] if self.web is not None else []),
             *(PROGRAM_SPECS if self.programs is not None else []),
             *(self.mcp.specs if self.mcp is not None else []),
@@ -362,6 +374,15 @@ class Toolbox(WorkspaceTools):
 
     async def _tool_read_file(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         relative, target = self._readable(args["path"])
+        if target.suffix.lower() == ".pdf":
+            try:
+                first = max(1, int(args.get("start") or 1))
+            except (TypeError, ValueError) as exc:
+                raise ToolError("start must be a page number") from exc
+            text, last, count = await asyncio.to_thread(read_pdf, target, first)
+            if last < count:
+                text += f"\n\n[{count - last} more pages; continue with start={last + 1}]"
+            return ToolOutcome(text, note=_count(last - first + 1, "page"))
         text = self._read_text(target)
         self._seen[relative] = target.read_bytes()
         lines = text.splitlines()
@@ -387,6 +408,41 @@ class Toolbox(WorkspaceTools):
         if len(lines) > len(shown):
             shown.append(f"[{len(lines) - len(shown)} more matches; narrow the search]")
         return ToolOutcome("\n".join(shown) or "No matches", note=note)
+
+    async def _tool_code_map(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
+        symbol = str(args.get("symbol") or "").strip()
+        path = str(args.get("path") or "").strip()
+        files = [
+            item for item in self.index.list_files(limit=MAX_MAPPED) if not self._is_sensitive(item)
+        ]
+        if symbol:
+            defined, uses = await asyncio.to_thread(self.code_map.find, symbol, files)
+            if not defined and not uses:
+                near = ", ".join(self.code_map.similar(symbol))
+                hint = f" Similar names: {near}." if near else ""
+                return ToolOutcome(f"{symbol} is not in the code.{hint}", note="0 matches")
+            shown = uses[:MAX_USES]
+            more = f"\n[{len(uses) - len(shown)} more; use search]" if len(uses) > MAX_USES else ""
+            return ToolOutcome(
+                f"Defined:\n{chr(10).join(defined) or '(not in this project)'}\n\n"
+                f"Used:\n{chr(10).join(shown) or '(nowhere)'}{more}",
+                note=_count(len(defined) + len(uses), "match", "matches"),
+            )
+        if path not in {"", "."}:
+            relative, target = self._relative(path)
+            if target.is_file():
+                relative, target = self._readable(path)
+                lines = await asyncio.to_thread(self.code_map.outline, relative)
+                text = "\n".join(lines) or "Nothing found; read the file."
+                return ToolOutcome(text, note=_count(len(lines), "line"))
+            if not target.is_dir():
+                raise ToolError(f"{path} does not exist")
+            path = relative
+        lines = await asyncio.to_thread(self.code_map.overview, path, files)
+        return ToolOutcome(
+            "\n".join(lines) or "No definitions found; use list_files.",
+            note=_count(len(lines), "line"),
+        )
 
     def _grep(self, pattern: str, files: str) -> List[str]:
         try:
@@ -710,7 +766,8 @@ class Toolbox(WorkspaceTools):
                 for name in (".venv/bin", "venv/bin", "node_modules/.bin")
                 if (self.root_path / name).is_dir()
             ]
-            env = {"PATH": os.pathsep.join([*paths, os.environ.get("PATH", os.defpath)])}
+            env, caches = build_environment(self.root_path)
+            env["PATH"] = os.pathsep.join([*paths, os.environ.get("PATH", os.defpath)])
             if access == "read":
                 env["PYTEST_ADDOPTS"] = "-p no:cacheprovider"
             return run_isolated(
@@ -721,7 +778,7 @@ class Toolbox(WorkspaceTools):
                 env,
                 cancelled,
                 hidden=self._secret_files(),
-                writable=[self.root_path] if access == "write" else [],
+                writable=[self.root_path, *caches] if access == "write" else caches,
                 on_output=forward,
             )
 
@@ -887,6 +944,15 @@ class Toolbox(WorkspaceTools):
             raise ToolError(f"send one to {MAX_QUESTIONS} questions")
         assert self.research is not None
         return ToolOutcome(await self.research(questions), note="\n".join(questions))
+
+    async def _ask_agent(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
+        agent = self.specialists.get(str(args["agent"]).strip().lower())
+        task = str(args["task"]).strip()
+        if agent is None or self.ask_specialist is None:
+            raise ToolError(f"there is no agent {args['agent']}")
+        if not task:
+            raise ToolError("the task must not be empty")
+        return ToolOutcome(await self.ask_specialist(agent, task), note=f"{agent.name}: {task}")
 
     async def _tool_ask_user(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         options = args["options"] if isinstance(args["options"], list) else []

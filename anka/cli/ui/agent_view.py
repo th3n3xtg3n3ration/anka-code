@@ -72,6 +72,8 @@ BUSY_LABELS = {
     "ask_user": "Asking",
     "research": "Researching",
     "use_skill": "Reading a skill",
+    "code_map": "Looking at the code",
+    "ask_agent": "Asking an agent",
     "start_program": "Starting a program",
     "read_program": "Looking at a program",
     "stop_program": "Stopping a program",
@@ -311,7 +313,7 @@ class AgentView(AgentEvents):
                 self.console.print(Text(f"  ⎿ {outcome.note}", style=LOOK.warn))
         elif outcome.command is not None:
             self._show_command(str(args["command"]), outcome, elapsed)
-        elif name in {"list_files", "read_file", "search"}:
+        elif name in {"list_files", "read_file", "search", "code_map"}:
             self.explored.append(self._exploration(name, args, outcome))
         elif name == "ask_user":
             answer = outcome.note or t("no answer")
@@ -357,6 +359,7 @@ class AgentView(AgentEvents):
                 "fetch_url": "Fetched",
                 "web_search": "Searched",
                 "use_skill": "Read skill",
+                "ask_agent": "Asked agent",
             }.get(name, name)
             if outcome.failed:
                 reason = outcome.content.splitlines()[0].replace("Error: ", "")
@@ -387,6 +390,9 @@ class AgentView(AgentEvents):
             if not outcome.failed:
                 return path, ""
             text = t("Could not read {files}", files=path)
+        elif name == "code_map":
+            subject = str(args.get("symbol") or args.get("path") or t("the project"))
+            text = t("Looked up {name} ({note})", name=subject, note=note)
         elif name == "search":
             where = str(args.get("files") or "")
             text = t(

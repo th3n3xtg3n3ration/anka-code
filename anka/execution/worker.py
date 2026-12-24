@@ -65,6 +65,7 @@ class TaskWorker:
 
     async def _work_through(self, watch: bool, poll_seconds: float) -> None:
         while self.budget_left is None or self.budget_left > 0:
+            self.store.queue_due(self.workspace)
             task = self.store.claim_next(self.workspace, self.owner)
             if task is not None:
                 await self.run_task(task)
@@ -86,6 +87,7 @@ class TaskWorker:
 
     async def _run_within(self, task: TaskRecord, budget: float) -> TaskRecord:
         executor = self.executor_factory()
+        executor.nothing_is_fine = task.repeated
         if self.on_started is not None:
             self.on_started(task, executor)
         execution = asyncio.ensure_future(

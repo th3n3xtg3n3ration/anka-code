@@ -5,11 +5,16 @@ The command is `anka`, and Anka is what this guide calls the agent.
 - [The console](#the-console)
 - [What Anka may do](#what-anka-may-do)
 - [Project instructions and your own commands](#project-instructions-and-your-own-commands)
+- [Skills](#skills)
+- [Your own agents](#your-own-agents)
 - [One task from the command line](#one-task-from-the-command-line)
 - [Working without you](#working-without-you)
 - [Tests](#tests)
 - [Formatters](#formatters)
+- [Linters and type checkers](#linters-and-type-checkers)
+- [Hooks](#hooks)
 - [Models and keys](#models-and-keys)
+- [PDF files](#pdf-files)
 - [Pictures](#pictures)
 - [Web search](#web-search)
 - [Your own model server](#your-own-model-server)
@@ -135,6 +140,29 @@ Save this as `.anka/skills/release/SKILL.md` in a project, or in
 Skills come with a repository, so read those of projects you do not trust; what
 they ask for needs the same approvals as anything else.
 
+## Your own agents
+
+An agent is a file with a role: what it is for, and how it should work. Anka gives it
+a task when its description fits, and gets a report back:
+
+```markdown
+---
+name: auditor
+description: Looks for security holes in changed code
+---
+You review code for security. Look for injection, missing checks of rights, and secrets
+in logs. Report each finding with path:line, how to exploit it, and how to fix it.
+```
+
+Save it as `.anka/agents/auditor.md` in a project, or in `~/.anka/agents/` for all
+projects; `.agents/agents` and `.claude/agents` work too. `/agents` lists them, and
+`/auditor look at the login` uses one directly.
+
+Such an agent has a conversation of its own, so what it reads does not fill yours. It
+can read, search, and run commands in the sandbox, but changes nothing. In
+`~/.anka/agents/` a line `model: <model-id>` chooses its model; projects cannot, since
+that could cost you money.
+
 ## One task from the command line
 
 ```bash
@@ -153,6 +181,7 @@ sandbox, so nothing can be downloaded or installed.
 | --- | --- |
 | `anka` | Start the console (`--continue` picks up the latest conversation) |
 | `anka run "<task>"` | Run one task (`--model`, `--budget`, `--approval-mode`, `--root`, `--stdin`, `--image`, `--json`) |
+| `anka issue <number>` | Solve a GitHub issue and open a pull request |
 | `anka queue add\|list\|show\|cancel` | Manage queued tasks |
 | `anka work` | Run queued tasks without questions |
 | `anka undo` | Revert the last applied task |
@@ -192,6 +221,59 @@ A task that has to change existing tests, such as renaming a function, needs
 
 Tasks survive restarts. If a worker crashes, its task is retried once.
 
+### Again and again
+
+```bash
+anka queue add "Run the tests and fix what fails" --every 03:00
+anka work --watch
+```
+
+`--every` takes a time span (`6h`, `1d`, `1w`), a time (`03:00`), or days and a time
+(`"mon,fri 03:00"`). Tasks are queued while `anka work --watch` runs. One that was
+missed runs once, and never while the previous one is unfinished. In the console,
+write `/queue every 1d <task>`. `anka queue list` shows them, `anka queue cancel <id>`
+ends one.
+
+### From a GitHub issue to a pull request
+
+```bash
+anka issue 12
+```
+
+Anka reads the issue with the [GitHub CLI](https://cli.github.com), works on the
+newest state of the default branch in a folder of its own, and opens a pull request
+once the tests pass. Your checkout stays as it is. Only comments of the project's
+maintainers count, and changes to workflows are refused, because those run with your
+secrets.
+
+To start it with a label, add `.github/workflows/anka.yml` to your project:
+
+```yaml
+name: Anka
+on:
+  issues:
+    types: [labeled]
+jobs:
+  solve:
+    if: github.event.label.name == 'anka'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+      # Install what your tests need here.
+      - uses: th3n3xtg3n3ration/anka-code@v0.11.0
+        with:
+          model: openrouter/free
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+```
+
+Allow GitHub Actions to create pull requests in the repository's settings. Whoever may
+set labels can start it, so issues from strangers wait for you.
+
 ### Trying again
 
 Set in `~/.anka/anka.yaml` how hard Anka should try:
@@ -219,17 +301,18 @@ with it. If the two do not fit, the later task starts again from the new state.
 
 ## Tests
 
-pytest and `npm test` are detected. For anything else, name the commands in
-`.anka.yaml`:
+Anka finds the tests of Python (pytest), npm, Go, Rust, Maven, RSpec, and Rake, or runs
+`make test`. For anything else, name the commands in `.anka.yaml`:
 
 ```yaml
 validation:
-  commands: ["go test ./..."]
+  commands: ["./gradlew --offline test"]
   timeout_seconds: 300
   max_repairs: 2
 ```
 
-Tests that need the network fail in the sandbox.
+Tests that need the network fail in the sandbox. So do tests that talk to a server
+of their own on macOS, which includes `dotnet test`.
 
 If Anka wrote or changed tests along with the code, it also runs them on the old
 code. Tests that pass there too do not show that the change works, so the model
@@ -335,6 +418,12 @@ vary from run to run, so use `--rounds` before you rely on small differences.
 `--second-look` shows what that setting is worth with your model. `--budget` limits what one task may cost, `--task` picks single ones, and `--json`
 prints everything for further use. The tasks run in temporary folders without your
 hooks and new attempts.
+
+## PDF files
+
+Name a PDF file in your request, such as `@spec.pdf` or a path outside the project, and
+its text comes along, up to about 60,000 characters. Anka reads longer ones page by page
+if they are in the project. Scanned pages without text cannot be read.
 
 ## Pictures
 
