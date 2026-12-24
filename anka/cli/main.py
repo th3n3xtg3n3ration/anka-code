@@ -56,6 +56,7 @@ from anka.github import (
     default_branch,
     fresh_checkout,
     open_pull_request,
+    read_failed_checks,
     read_issue,
 )
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
@@ -133,6 +134,13 @@ async def _ask_terminal(prompt: str) -> str:
             return ""
 
     return await asyncio.to_thread(ask)
+
+
+def _approval_mode(given: str) -> str:
+    mode = given.strip().capitalize()
+    if mode not in {"Safe", "Autonomous", "Plan"}:
+        raise typer.BadParameter("Approval mode must be Safe, Autonomous, or Plan")
+    return mode
 
 
 def _at_terminal() -> bool:
@@ -254,9 +262,7 @@ if HAS_TYPER:
 
         if budget <= 0:
             raise typer.BadParameter("Budget must be greater than zero")
-        normalized_mode = approval_mode.strip().capitalize()
-        if normalized_mode not in {"Safe", "Autonomous", "Plan"}:
-            raise typer.BadParameter("Approval mode must be Safe, Autonomous, or Plan")
+        normalized_mode = _approval_mode(approval_mode)
         workspace = resolve_workspace(root)
         try:
             images = [load_image(path.expanduser()) for path in image]
@@ -365,6 +371,41 @@ if HAS_TYPER:
             console.print(f"[red]{escape(str(exc))}[/red]")
             raise typer.Exit(code=1) from exc
         console.print(f"[green]✓ Pull request[/green] {address}")
+
+    @app.command("ci")
+    def ci_cmd(
+        budget: float = typer.Option(5.0, "--budget", "-b", help="Max budget in USD"),
+        approval_mode: str = typer.Option(
+            "Safe", "--approval-mode", help="Safe, Autonomous, or Plan"
+        ),
+        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),
+        attempts: Optional[int] = ATTEMPTS_OPTION,
+        retry_model: Optional[str] = RETRY_MODEL_OPTION,
+        root: Optional[Path] = ROOT_OPTION,
+    ) -> None:
+        """Fix what the failed GitHub checks of this branch complain about."""
+        mode = _approval_mode(approval_mode)
+        if budget <= 0:
+            raise typer.BadParameter("Budget must be greater than zero")
+        console, workspace = make_console(), resolve_workspace(root)
+        try:
+            checks = read_failed_checks(workspace)
+        except GitHubError as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(code=1) from exc
+        console.print(f"[bold cyan]Failed[/bold cyan] {escape(', '.join(checks.names))}")
+        console.print(f"[dim]{escape(checks.address)}[/dim]\n")
+        executor = AutonomousExecutor(root_path=workspace, console=console, model_name=model)
+        executor.attempts = attempts or executor.attempts
+        executor.retry_model = retry_model or executor.retry_model
+        executor.remembers = True
+        done = asyncio.run(
+            executor.execute_autonomous_task(
+                checks.request, approval_mode=mode, max_budget_usd=budget
+            )
+        )
+        if not done:
+            raise typer.Exit(code=1)
 
     @app.command("bench")
     def bench_cmd(

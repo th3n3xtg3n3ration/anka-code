@@ -184,6 +184,9 @@ TURKISH: Dict[str, str] = {
     "In all my projects": "Bütün projelerimde",
     "That is noted already.": "Bu zaten not edilmiş.",
     "Noted in {path}": "Not edildi: {path}",
+    "Fix what the failed GitHub checks of this branch complain about": (
+        "Bu dalın GitHub'da başarısız olan denetimlerini düzelt"
+    ),
     "Open a pull request for the work on this branch": "Bu daldaki iş için pull request aç",
     "Programs Anka started, and stopping them": "Anka'nın başlattığı programlar ve durdurma",
     "Save the conversation as a Markdown file": "Konuşmayı Markdown dosyası olarak kaydet",

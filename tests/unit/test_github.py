@@ -9,7 +9,15 @@ import pytest
 from typer.testing import CliRunner
 
 from anka.execution.autonomous import AutonomousExecutor
-from anka.github import GitHubError, Issue, fresh_checkout, open_pull_request, read_issue
+from anka.github import (
+    GitHubError,
+    Issue,
+    fresh_checkout,
+    open_pull_request,
+    read_failed_checks,
+    read_issue,
+    readable_log,
+)
 from tests.scripted import ScriptedGateway, call
 from tests.unit.test_agent import needs_sandbox
 
@@ -21,6 +29,8 @@ echo --- >> "$GH_LOG"
 case "$1 $2" in
   "issue view") cat "$GH_ISSUE" ;;
   "repo view") echo main ;;
+  "run list") cat "$GH_RUNS" ;;
+  "run view") cat "$GH_FAILED" ;;
   "pr create") echo "Creating"; echo "https://github.com/o/r/pull/7" ;;
 esac
 """
@@ -143,3 +153,85 @@ def test_workflows_and_hooks_are_out_of_reach(repository, tmp_path):
         open_pull_request(checkout, issue, ["hooks/pre-commit"], "Done", "pass", "main")
     assert not (tmp_path / "ran").exists()
     assert "anka/issue-12" in git(tmp_path / "remote.git", "branch")
+
+
+LOG = (
+    "quality\tRun tests\t\ufeff2026-12-24T03:29:30.0802532Z ##[group]Run pytest\n"
+    "quality\tRun tests\t2026-12-24T03:29:30.1Z \x1b[31mE  assert add(1, 2) == 3^[[0m\n"
+)
+
+
+@pytest.fixture
+def checks(repository, tmp_path, monkeypatch):
+    """Let GitHub report these runs, newest first."""
+    (tmp_path / "failed").write_text(LOG, encoding="utf-8")
+    monkeypatch.setenv("GH_FAILED", str(tmp_path / "failed"))
+    monkeypatch.setenv("GH_RUNS", str(tmp_path / "runs"))
+    head = git(repository, "rev-parse", "HEAD")
+
+    def report(*runs):
+        listing = [
+            {
+                "databaseId": number,
+                "headSha": sha or head,
+                "workflowName": name,
+                "status": "completed" if conclusion else "in_progress",
+                "conclusion": conclusion,
+                "url": f"https://github.com/o/r/actions/runs/{number}",
+            }
+            for number, (name, conclusion, sha) in enumerate(runs)
+        ]
+        (tmp_path / "runs").write_text(json.dumps(listing))
+
+    return report
+
+
+def test_the_newest_failed_checks_of_this_branch_are_read(repository, checks):
+    checks(
+        ("Tests", "failure", "f" * 40),  # A fork's branch of the same name.
+        ("Lint", "success", ""),
+        ("Tests", "failure", ""),
+        ("Lint", "failure", ""),
+    )
+    found = read_failed_checks(repository)
+    assert found.names == ["Tests"] and found.address.endswith("/2") and not found.behind
+    assert found.log == "## quality / Run tests\nE  assert add(1, 2) == 3"
+    git(repository, "commit", "-q", "--allow-empty", "-m", "More")
+    assert "an earlier commit" in read_failed_checks(repository).request
+
+
+@pytest.mark.parametrize(
+    "runs, message",
+    [
+        ([("Tests", "success", ""), ("Tests", "failure", "")], "passed"),
+        ([("Tests", "", ""), ("Tests", "success", "")], "still running"),
+        ([("Tests", "failure", "f" * 40)], "have not run yet"),
+    ],
+)
+def test_without_a_failure_there_is_nothing_to_fix(repository, checks, runs, message):
+    checks(*runs)
+    with pytest.raises(GitHubError, match=message):
+        read_failed_checks(repository)
+
+
+def test_the_end_of_a_long_log_is_kept_for_every_step():
+    text = "".join(f"{job}\tstep\tline {n}\n" for job in "ab" for n in range(1000))
+    shown = readable_log(text, 400)
+    assert shown.count("line 999") == 2 and "characters left out" in shown and len(shown) < 600
+
+
+@needs_sandbox
+def test_a_failed_check_is_fixed_in_the_project(repository, checks, monkeypatch):
+    git(repository, "checkout", "-q", "--", ".")
+    checks(("Tests", "failure", ""))
+    gateway = ScriptedGateway(FIX, "Fixed.")
+
+    def make(**arguments):
+        return AutonomousExecutor(**{**arguments, "gateway": gateway, "live": False})
+
+    monkeypatch.setattr(main, "AutonomousExecutor", make)
+    command = ["ci", "--root", str(repository), "--model", "m", "--approval-mode", "Autonomous"]
+    done = CliRunner().invoke(main.app, command)
+    assert done.exit_code == 0, done.output
+    assert "a + b" in (repository / "calc.py").read_text()
+    assert "assert add(1, 2) == 3" in gateway.requests[0].messages[0].content

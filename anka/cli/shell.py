@@ -63,6 +63,7 @@ from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.execution.worker import TaskWorker
 from anka.gateway import AIGateway, resolve_default_model
 from anka.gateway.router import FREE_MODEL, endpoint_models, save_model
+from anka.github import read_failed_checks
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
 from anka.models.adapters.local_ollama import list_local_models
 from anka.workspace import config_root
@@ -523,6 +524,11 @@ class AnkaInteractiveShell:
         if not shutil.which("gh"):
             raise RuntimeError(t("Pull requests need the GitHub CLI: https://cli.github.com"))
         await self._run_agent(PR_REQUEST + (f"\nHint: {argument}" if argument else ""))
+
+    async def _command_ci(self, _argument: str) -> None:
+        checks = await asyncio.to_thread(read_failed_checks, self.root_path)
+        self.console.print(Text(f"{', '.join(checks.names)}  {checks.address}", LOOK.muted))
+        await self._run_agent(checks.request)
 
     async def _command_init(self, _argument: str) -> None:
         await self._run_agent(INIT_REQUEST)
