@@ -507,9 +507,12 @@ class Agent:
             or not self._has_work_to_check(turn)
         ):
             return {}
-        self.events.working("Looking for new lines without a test")
-        # The files are in place already.
-        return await self.validator.untested_async(self._changes(turn), passed) or {}
+        if turn.untested[0] != turn.revision:
+            self.events.working("Looking for new lines without a test")
+            # The files are in place already.
+            found = await self.validator.untested_async(self._changes(turn), passed) or {}
+            turn.untested = (turn.revision, found)
+        return turn.untested[1]
 
     async def _ask_once(self, system: str, text: str, model: str, usage: TaskUsage) -> str:
         """One question outside the conversation."""

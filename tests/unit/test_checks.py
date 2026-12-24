@@ -11,7 +11,7 @@ from anka.agent.skills import find_skills
 from anka.agent.usages import users_of
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.changes import FileChange
-from anka.execution.validation import ValidationReport, ValidationStatus
+from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
 from anka.protocols.messages import MessageRole
 from anka.workspace import config_root
 from tests.scripted import MODEL, ScriptedGateway, call
@@ -414,3 +414,18 @@ async def test_a_finished_change_survives_the_wish_for_more_tests(signs, second)
     assert done, outcome.error
     assert "x > 9" in (signs / "m.py").read_text(encoding="utf-8")
     assert outcome.tests_prove_change is (None if second == "deletes" else True)
+
+
+@needs_sandbox
+async def test_lines_are_followed_once_for_the_same_change(signs, monkeypatch):
+    asked = []
+    original = WorkspaceValidator.untested_async
+
+    async def counted(self, *arguments):
+        asked.append(1)
+        return await original(self, *arguments)
+
+    monkeypatch.setattr(WorkspaceValidator, "untested_async", counted)
+    agent, _gateway, _events = make(signs, [HALF, write_test(MORE)], "Done.", validate=True)
+    await agent.run("fix sign", model=MODEL, mode="auto")
+    assert asked == [1]

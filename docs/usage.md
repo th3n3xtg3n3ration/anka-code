@@ -349,6 +349,12 @@ validation:
   max_repairs: 2
 ```
 
+When a project's tests take 10 seconds or more, Anka first runs only those a change
+affects: changed test files and those that import the changed Python modules, directly or
+indirectly, or the changed Go packages. If they fail, the model learns about it at once and
+repairs the change. A change still counts as passed only when all tests have passed.
+Commands from your settings always run as they are.
+
 Tests that need the network fail in the sandbox. So do tests that talk to a server
 of their own on macOS, which includes `dotnet test`.
 
@@ -358,8 +364,8 @@ is asked once to improve them. `anka run --json` reports the result as
 `tests_prove_change`.
 
 For Python, JavaScript, and Go, Anka also follows which new lines the tests run, including
-those that run in Python and Node programs the tests start. Lines that no test runs are shown to you, such as
-`calc.py:12-14`. If the change came with tests, the model is asked once to cover them.
+those that run in Python and Node programs the tests start. Lines that
+no test runs are shown to you, such as `calc.py:12-14`. If the change came with tests, the model is asked once to cover them.
 `anka run --json` reports them as `untested_lines`; `null` means unknown, for example
 because the tests take longer than 20 seconds or a coverage tool of the project was at
 work. Files that could not be followed are left out, such as JavaScript that was compiled

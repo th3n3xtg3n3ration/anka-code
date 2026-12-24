@@ -3,6 +3,13 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.17.0 (2026-12-24)
+
+- Faster repairs in projects with slow tests: the pytest files and Go packages that a change
+  affects run first, and their failure goes to the model right away. A change still passes
+  only with all tests.
+- Tests no longer run once more than needed after a change without new untested lines.
+
 ## 0.16.0 (2026-12-24)
 
 New:
