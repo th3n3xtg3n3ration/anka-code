@@ -3,6 +3,50 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.23.0 (2026-12-26)
+
+New for programs and scripts:
+
+- `anka run --events` prints one JSON object per line on stdout (task start, text, tool calls,
+  tests, the result). Rich output goes to stderr. Exit codes tell the outcomes apart: 0 success,
+  1 error, 3 tests, 4 budget, 5 declined, 6 overtaken, 7 timeout, 8 schema.
+- `--timeout SECONDS`, and `--output-schema FILE` asks for the answer also as JSON in that
+  schema. A schema that cannot be checked in full is refused with the reason.
+- `--continue --task ID` continues any recent task, not only the last one. Kept tasks hide
+  secrets in their texts and are kept only when they applied, planned or answered.
+- `anka run --until "COMMAND"` works until the command succeeds in the sandbox; `--max-rounds N`
+  limits the rounds. The command comes only from your command line.
+- `anka acp` is a server for editors that speak the Agent Client Protocol (protocol version 1).
+  It has not been tried in a real editor yet.
+
+New for you:
+
+- `/fork`, `/rename`, `/compact <what to keep>`, and `anka sessions --search/--limit/--root`.
+- `anka comments [number] [--everyone]` and `/comments` read the comments of a pull request.
+  Members whose membership is private may be left out.
+- Untested lines and affected tests for Jest, Vitest and node:test projects.
+- `--effort` and `/effort` set the reasoning effort for one task or the session.
+- `permissions: {deny, ask, allow}` in settings, `--deny` and `--allow` on the command line,
+  and `anka permissions list|check`. Your own settings decide; a project can only forbid or ask.
+- Hooks: `session_start`, `prompt` (can refuse or add context), `needs_input`, `compact`. A hook
+  that fails to answer a guard refuses; a hook gets no provider keys; what a hook adds to a request
+  is shown. Only your own settings define hooks, and `notify` (bell or desktop notification).
+- The agent can keep notes about a project with `remember` and `forget`, shown to you when written,
+  and listed with `/memory`. Notes are never written in unattended runs, the queue, the API or by
+  helper agents. `memory: false` turns them off.
+- `/spec new|list|run` and `anka spec list|run`: spec-driven work in `specs/<name>/`.
+- `anka update [--check]`, and a daily notice when a newer release exists. `update_check` turns
+  the notice off.
+- Project instructions: `AGENTS.md` in parent and nested folders, and the rule files of other tools
+  (Cursor, Copilot, Gemini, Kiro, Windsurf, Cline). `instructions: {others: false}` turns the other
+  tools' files off. Files that are links to secrets are not sent.
+
+Fixes: a damaged task queue is set aside and rebuilt instead of stopping Anka; a permission for
+`fetch` now covers one port; a redirect to another port asks again.
+
+Known limits: `anka bench` runs with its own permission rules, not yours; kept tasks store the
+file contents of the project as undo copies do; notes are keyed by the resolved project path.
+
 ## 0.22.0 (2026-12-25)
 
 - `/undo` brings back files of any size that a command changed or deleted, where the disk can
