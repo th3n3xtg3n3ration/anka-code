@@ -62,7 +62,8 @@ class WorkspaceIndex:
                     return sorted(found[:limit], key=_files_first)
                 try:
                     with os.scandir(self.root_path / folder) as entries:
-                        for entry in entries:
+                        # Systems list them in any order, but a limit should always cut the same.
+                        for entry in sorted(entries, key=lambda entry: entry.name):
                             if entry.name.startswith("."):
                                 continue
                             path = f"{folder}{entry.name}"
