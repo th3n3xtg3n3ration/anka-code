@@ -4,18 +4,20 @@ import asyncio
 import json
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 import pytest
 
 import anka
 from anka.agent.events import AgentEvents
-from anka.agent.permissions import Permissions, command_rule
+from anka.agent.permissions import Permissions, command_rule, fetch_rule
 from anka.agent.prompts import build_system_prompt, project_instructions
-from anka.agent.tools import Toolbox
+from anka.agent.tools import Toolbox, ToolError, _SameHost
 from anka.api.server import AnkaAPIServer, LimitBody
 from anka.cli.commands import own_commands
 from anka.cli.config import ConfigManager
@@ -515,7 +517,7 @@ ONE_TASK = """
 import asyncio
 from pathlib import Path
 from anka.agent.events import AgentEvents
-from anka.agent.tools import Toolbox
+from anka.agent.tools import Toolbox, ToolError, _SameHost
 from anka.cli.main import _end_like_ctrl_c
 _end_like_ctrl_c()
 asyncio.run(Toolbox(Path("."), AgentEvents())._execute(
@@ -589,3 +591,50 @@ def test_closing_the_terminal_ends_what_anka_started(project, tmp_path, code, nu
         process.wait()
         if pid and is_running(pid):
             os.kill(pid, signal.SIGKILL)
+
+
+# What an audit left open -----------------------------------------------------
+
+
+def test_a_damaged_queue_is_set_aside_and_not_thrown_away(project, tmp_path):
+    path = tmp_path / "tasks.db"
+    path.write_bytes(b"no database at all" * 100)
+    store = TaskStore(path)
+    assert store.submit(project, "Work").status == "queued"
+    (aside,) = tmp_path.glob("tasks.db.damaged-*")
+    assert aside.read_bytes().startswith(b"no database")
+    assert TaskStore(path).counts(project) and len(list(tmp_path.glob("*.damaged-*"))) == 1
+
+
+def test_a_locked_queue_is_not_taken_for_a_damaged_one(tmp_path, monkeypatch):
+    def locked(_self):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(TaskStore, "_create", locked)
+    with pytest.raises(sqlite3.OperationalError):
+        TaskStore(tmp_path / "tasks.db")
+
+
+def test_allowing_one_port_allows_no_other():
+    assert fetch_rule("http://localhost:3000/a") == "fetch:localhost:3000"
+    assert fetch_rule("http://localhost:9000/a") != fetch_rule("http://localhost:3000/a")
+    assert fetch_rule("https://docs.example/x") == "fetch:docs.example"
+
+
+@pytest.mark.parametrize(
+    "target, followed",
+    [
+        ("https://a.example/x", True),
+        ("http://a.example/x", True),
+        ("http://a.example:8080/x", False),
+        ("http://b.example/x", False),
+    ],
+)
+def test_a_redirect_stays_with_the_program_that_was_allowed(target, followed):
+    request = urllib.request.Request("http://a.example/")
+    arguments = (request, None, 302, "Found", {}, target)
+    if followed:
+        assert _SameHost("a.example").redirect_request(*arguments).full_url == target
+    else:
+        with pytest.raises(ToolError, match="redirects"):
+            _SameHost("a.example").redirect_request(*arguments)

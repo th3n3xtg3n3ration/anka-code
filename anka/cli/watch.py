@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import signal
 import time
 from datetime import datetime
@@ -334,6 +335,8 @@ class Watcher:
         if report.status is FAILED:
             lines = [line for line in printable(plain(report.output)).splitlines() if line.strip()]
             for line in lines[-EXCERPT_LINES:]:
+                # Rulers as wide as another terminal would wrap here.
+                line = re.sub(r"([=_!-])\1{7,}", r"\1\1\1", line)
                 self._print(("  │ ", LOOK.faint), (line, LOOK.muted))
 
     def _offer(self) -> None:

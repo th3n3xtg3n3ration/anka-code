@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sqlite3
 import time
@@ -14,6 +15,8 @@ from typing import Any, Dict, Iterator, List, Optional
 
 from anka.kernel.schedule import next_time
 from anka.workspace import config_root
+
+logger = logging.getLogger(__name__)
 
 # A running task whose worker has been silent this long is presumed crashed.
 HEARTBEAT_TIMEOUT_SECONDS = 60.0
@@ -98,6 +101,21 @@ class TaskStore:
         self.path = path or config_root() / "tasks.db"
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # Created here so that task text is never world-readable, even briefly.
+        try:
+            self._create()
+        except sqlite3.OperationalError:
+            raise  # Such as a full disk; the file itself may be fine.
+        except sqlite3.DatabaseError as exc:
+            # Without a queue the console would not even start. Nothing is thrown away.
+            aside = self.path.with_name(f"{self.path.name}.damaged-{time.time_ns()}")
+            for ending in ("", "-wal", "-shm"):
+                file = Path(f"{self.path}{ending}")
+                if file.exists():
+                    file.rename(f"{aside}{ending}")
+            logger.warning("The task queue was damaged (%s) and is now %s", exc, aside)
+            self._create()
+
+    def _create(self) -> None:
         os.close(os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600))
         connection = self._connect()
         try:

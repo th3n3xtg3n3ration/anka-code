@@ -1414,7 +1414,8 @@ class _SameHost(urllib.request.HTTPRedirectHandler):
         self.host = host
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
-        if urlsplit(newurl).hostname != self.host:
+        new = urlsplit(newurl)
+        if new.hostname != self.host or new.port != urlsplit(req.full_url).port:
             raise ToolError(f"the page redirects to {newurl}; fetch that address instead")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 

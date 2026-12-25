@@ -58,7 +58,9 @@ def _only_names(words: List[str]) -> bool:
 
 
 def fetch_rule(url: str) -> str:
-    return f"fetch:{urlsplit(url).hostname or ''}"
+    parts = urlsplit(url)
+    # On one computer, every port is another program.
+    return f"fetch:{parts.hostname or ''}{f':{parts.port}' if parts.port else ''}"
 
 
 class Permissions:
