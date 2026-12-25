@@ -97,6 +97,9 @@ class Meeting:
     async def untested_async(self, _changes, _passed):
         return None
 
+    async def unnoticed_async(self, _changes, _passed, _untested):
+        return []
+
 
 def pair(root, others_change, replies, statuses):
     lane = Lane()

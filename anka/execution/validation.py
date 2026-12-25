@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -24,6 +25,7 @@ from anka.execution.affected import (
     ProjectTests,
     seconds_allowed,
 )
+from anka.execution.boundaries import Twist, twists
 from anka.execution.changes import FileChange, is_test_file
 from anka.execution.isolation import CommandResult, isolation_available, run_isolated
 from anka.execution.toolchains import (
@@ -47,6 +49,10 @@ PYTEST_NO_TESTS = 5
 # Tests that take longer are not followed line by line.
 MAX_TRACED_SECONDS = 20.0
 TRACE_SECONDS = 60.0
+# Trying other limits takes one run each.
+MAX_TWISTED_SECONDS = 5.0
+TWIST_SECONDS = 30.0
+MAX_UNNOTICED = 3
 ONLY_AFFECTED = "\n[Only tests that the change affects ran. All tests run as soon as these pass.]\n"
 
 
@@ -158,6 +164,40 @@ class WorkspaceValidator:
             self._cancelled.set()
             raise
         return found[0] if found else None
+
+    async def unnoticed_async(
+        self,
+        changes: Sequence[FileChange],
+        passed: ValidationReport,
+        untested: Optional[Dict[str, List[int]]] = None,
+    ) -> List[Twist]:
+        """Return limits in new lines that could be the other way without a test failing."""
+        if passed.duration_seconds > MAX_TWISTED_SECONDS:
+            return []
+        found: List[Twist] = []
+        # A limit turned around can make a loop endless; that counts as noticed.
+        patience = 4 * passed.duration_seconds + 5
+        known, end = dict(self._seconds), time.monotonic() + TWIST_SECONDS
+        try:
+            for twist in await asyncio.to_thread(twists, changes, untested or {}):
+                if time.monotonic() >= end or len(found) >= MAX_UNNOTICED:
+                    break
+                twisted = [twist.change if item.path == twist.path else item for item in changes]
+                self._cancelled = threading.Event()
+                work = asyncio.ensure_future(asyncio.to_thread(self.validate, twisted, whole=True))
+                await asyncio.wait({work}, timeout=patience)
+                if not work.done():
+                    self._cancelled.set()
+                    await asyncio.wait({work})
+                    work.exception()
+                elif (await work).status is ValidationStatus.PASSED:
+                    found.append(twist)
+        except asyncio.CancelledError:
+            self._cancelled.set()
+            raise
+        finally:
+            self._seconds = known  # Of runs with real code.
+        return found
 
     def validate(
         self,

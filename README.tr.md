@@ -56,7 +56,8 @@ anka
   Rust, Java, Ruby, Swift ya da kendi komutun) projenin bir kopyasında
   çalıştırır, kendi bozduğunu onarır. Yeni testlerinin değişiklik olmadan
   başarısız olduğunu da denetler, hiçbir testin çalıştırmadığı yeni satırları
-  (Python, JavaScript, Go) söyler.
+  söyler ve `<` gibi sınırları tersine çevirip testlerin bunu fark edip etmediğine
+  bakar (Python, JavaScript, Go).
 - **Önce sorar.** Dosya değişmeden önce farkı görürsün. `Shift+Tab` serbest
   düzenlemeye ya da yalnızca planlamaya geçirir.
 - **Korumalı alanda kalır.** Komutlar internetsiz, şifrelerine ve proje dışına
@@ -114,7 +115,7 @@ Ayrıntılı belgeler İngilizcedir.
 - [Mimari](docs/architecture.md) ve [bilinen sınırlar](docs/limits.md)
 - [Güvenlik](SECURITY.md) · [Katkı](CONTRIBUTING.md) · [Değişiklikler](CHANGELOG.md)
 
-Anka Code daha genç: 0.19 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
+Anka Code daha genç: 0.20 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
 değişiklikleri yayına almadan önce oku.
 
 ## Lisans

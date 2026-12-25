@@ -41,8 +41,9 @@ call reaches does not belong in the repository.
    Failures go back to the model at most `max_repairs` times, unless the tests
    already failed with the original files.
 5. `checks.py` looks for what passing tests do not show: changed tests also run on
-   the old code, where they should fail, and the optional second look compares the
-   patch with the request. Each finding goes to the model once.
+   the old code, where they should fail, `untested.py` follows which new lines run,
+   `boundaries.py` turns limits in them the other way, and the optional second look
+   compares the patch with the request. Each finding goes to the model once.
 6. `RollingCheckpoint` collects everything the turn changed, so `/undo` reverts
    it as a whole, also after an interruption.
 

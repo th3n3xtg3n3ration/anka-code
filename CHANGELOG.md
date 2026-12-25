@@ -3,6 +3,12 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.20.0 (2026-12-25)
+
+- Anka checks whether tests notice the limits in new code: it turns `<` into `<=`, `and` into
+  `or`, or lets 0 count in `count or 1`, and runs the tests again. If they still pass, the
+  model has to decide the case, such as 0, an empty value, or exactly the limit.
+
 ## 0.19.0 (2026-12-25)
 
 - VS Code has an Anka panel in the side bar: ask, watch the steps, go on or start anew, and

@@ -17,6 +17,7 @@ from anka.agent.checks import (
     LAX_TESTS,
     tests_and_code,
     tests_need_the_change,
+    unnoticed_request,
     untested_request,
 )
 from anka.agent.engine import repair_request
@@ -446,8 +447,13 @@ class AutonomousExecutor:
                 untested = await self.validator.untested_async(changes, report)
                 outcome.untested_lines = untested
                 asks = tests_and_code(changes) and good is None and turn.status != "stopped"
-                if untested and asks:
-                    good, request = (changes, report, turn.text), untested_request(untested)
+                notes = [untested_request(untested)] if untested and asks else []
+                if asks:
+                    self.view.working("Trying the limits in new lines the other way")
+                    unnoticed = await self.validator.unnoticed_async(changes, report, untested)
+                    notes += [unnoticed_request(unnoticed)] if unnoticed else []
+                if notes:
+                    good, request = (changes, report, turn.text), "\n\n".join(notes)
                     known = outcome.tests_prove_change, untested
                     continue
             if report.status is not ValidationStatus.FAILED or good is not None:

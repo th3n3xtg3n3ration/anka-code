@@ -382,8 +382,14 @@ no test runs are shown to you, such as `calc.py:12-14`. If the change came with 
 `anka run --json` reports them as `untested_lines`; `null` means unknown, for example
 because the tests take longer than 20 seconds or a coverage tool of the project was at
 work. Files that could not be followed are left out, such as JavaScript that was compiled
-for the tests or never loaded. Lines in which only a name changed are left out. That a line ran does not mean that
-its result was checked.
+for the tests or never loaded. Lines in which only a name changed are left out.
+
+That a line ran does not mean that its result was checked. If a change came with tests, Anka
+therefore also turns limits in the new lines the other way in a copy: `<` becomes `<=`, `and`
+becomes `or`, and `count or 1` treats 0 as a number. If all tests still pass, nobody has
+decided which is right, so the model is asked once to think about that case, fix the code if
+it is wrong, and add a test if it matters. This is done for Python, JavaScript, TypeScript,
+and Go when the tests take 5 seconds or less, with at most 6 tries and 30 seconds or so.
 
 For an additional check of the change itself, turn on the second look, or use
 `anka run --second-look` for one task:

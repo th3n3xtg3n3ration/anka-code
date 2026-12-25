@@ -1,11 +1,12 @@
 # Known limits
 
-What Anka Code cannot do yet, or where you should be careful. Version 0.19.
+What Anka Code cannot do yet, or where you should be careful. Version 0.20.
 
 | Area | Limit |
 | --- | --- |
 | Tests | A change is as good as the project's tests. Behavior no test covers is not checked, and Anka only names new lines of Python, JavaScript, and Go that no test runs. JavaScript that is compiled for the tests, as Jest and most TypeScript setups do, is left out, and what ran in a Node process that was killed counts as not run. New tests are only checked for failing on the old code, not for covering every case. |
 | Models | Results depend on the model. Free models can be slow, busy, or wrong; the test run catches only some of it. |
+| Limits in new code | Only comparisons, `and`/`or`, and defaults are tried the other way, a few per change. Some tries mean the same as the code, which costs a needless question to the model. |
 | Second look | The same model judges its own patch, so it can miss mistakes or raise false alarms. Off by default. |
 | Benchmark | Twelve small tasks, ten of them in Python. They tell weak models from capable ones, not good ones from the best, and are not comparable with public benchmarks. Other agents (`--agent`) are not sandboxed. |
 | Languages | Tests of Python, npm, Go, Rust, Maven, RSpec, Rake, Swift packages, and `make test` are found without settings, and Gradle on Linux; others need `validation.commands`. Packages must have been downloaded once. Gradle and .NET tests cannot run in the macOS sandbox, because they need local connections. Tests of Android projects and of Swift packages for iPhone are not run. |

@@ -43,10 +43,14 @@ def recorded(events):
 
 @needs_sandbox
 async def test_a_test_that_needs_the_change_is_a_proof(signs):
-    agent, gateway, events = make(signs, [FIX, write_test(REAL)], "Done.", validate=True)
+    agent, gateway, events = make(
+        signs, [FIX, write_test(REAL)], "Done.", "Zero is negative here.", validate=True
+    )
     proofs = recorded(events)
     await agent.run("fix sign", model=MODEL, mode="auto")
-    assert proofs == [True] and len(gateway.requests) == 2
+    assert proofs == [True] and len(gateway.requests) == 3
+    # No test says what the sign of zero is.
+    assert "`return 1 if x >= 0 else -1`" in gateway.requests[2].messages[-1].content
 
 
 @needs_sandbox
@@ -426,6 +430,6 @@ async def test_lines_are_followed_once_for_the_same_change(signs, monkeypatch):
         return await original(self, *arguments)
 
     monkeypatch.setattr(WorkspaceValidator, "untested_async", counted)
-    agent, _gateway, _events = make(signs, [HALF, write_test(MORE)], "Done.", validate=True)
+    agent, _gateway, _events = make(signs, [HALF, write_test(MORE)], "Done.", "Ok.", validate=True)
     await agent.run("fix sign", model=MODEL, mode="auto")
     assert asked == [1]

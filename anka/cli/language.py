@@ -192,6 +192,7 @@ TURKISH: Dict[str, str] = {
     "No agents yet. They go into {path}": "Henüz ajan yok. Yeri: {path}",
     "Read skill": "Beceri okundu",
     "Trying the tests without the change": "Testler değişiklik olmadan deneniyor",
+    "Trying the limits in new lines the other way": "Yeni satırlardaki sınırlar tersine deneniyor",
     "Comparing the change with the request": "Değişiklik istekle karşılaştırılıyor",
     "The tests fail without this change, so they check it": "Testler bu değişiklik olmadan geçmiyor, yani onu gerçekten sınıyor",
     "No test runs these new lines": "Bu yeni satırları hiçbir test çalıştırmıyor",

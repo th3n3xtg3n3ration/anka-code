@@ -19,6 +19,7 @@ from anka.agent.checks import (
     second_look,
     tests_and_code,
     tests_need_the_change,
+    unnoticed_request,
     untested_request,
 )
 from anka.agent.events import AgentEvents
@@ -486,8 +487,19 @@ class Agent:
             return LAX_TESTS
         # Whoever asked for no tests is only told; see _loop.
         if tests_and_code(self._changes(turn)):
-            if untested := await self._untested(turn, report):
-                return untested_request(untested)
+            untested = await self._untested(turn, report)
+            notes = [untested_request(untested)] if untested else []
+            passed = report.validation
+            if (
+                self.validator is not None
+                and passed is not None
+                and passed.status is ValidationStatus.PASSED
+            ):
+                self.events.working("Trying the limits in new lines the other way")
+                changes = self._changes(turn)
+                unnoticed = await self.validator.unnoticed_async(changes, passed, untested)
+                notes += [unnoticed_request(unnoticed)] if unnoticed else []
+            return "\n\n".join(notes) or None
         return None
 
     @staticmethod

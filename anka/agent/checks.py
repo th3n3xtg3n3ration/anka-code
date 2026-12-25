@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
 
+from anka.execution.boundaries import Twist
 from anka.execution.changes import FileChange, as_patch, decides_tests, is_test_file
 from anka.execution.untested import places
 from anka.execution.validation import ValidationStatus
@@ -28,6 +29,20 @@ def untested_request(untested: Dict[str, List[int]]) -> str:
         f"{places(untested)}. Add tests for the behavior there that matters, and fix what they "
         "find. Remove lines that nothing can ever reach. If a test would not be worth it, leave "
         "it. Then give your complete final answer again.]"
+    )
+
+
+def unnoticed_request(unnoticed: Sequence[Twist]) -> str:
+    lines = "\n".join(
+        f"- {twist.path}:{twist.line}: `{twist.was}` could also be `{twist.now}`"
+        for twist in unnoticed
+    )
+    return (
+        "[Automatic check: the tests also pass when these new lines are turned around, so they "
+        f"do not show which way is right:\n{lines}\nThink about the case in which the two differ, "
+        "such as 0, an empty value, or exactly the limit. If your code is wrong there, fix it. If "
+        "the case matters, add a test for it. If both mean the same here, leave it. Then give "
+        "your complete final answer again.]"
     )
 
 

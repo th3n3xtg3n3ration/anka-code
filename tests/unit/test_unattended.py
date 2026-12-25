@@ -53,6 +53,9 @@ class ScriptedValidator:
     async def untested_async(self, _changes, _passed):
         return None
 
+    async def unnoticed_async(self, _changes, _passed, _untested):
+        return []
+
 
 def make(root, *replies, statuses=None, cost_usd=0.01, **options):
     if statuses is not None:

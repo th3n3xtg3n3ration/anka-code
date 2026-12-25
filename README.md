@@ -55,8 +55,8 @@ anka
 - **Tests its work.** After a change, Anka runs your tests (Python, JavaScript, Go,
   Rust, Java, Ruby, Swift, or your own command) on a copy of the project and repairs
   failures it caused. It also checks that its new tests fail
-  without the change, and names new lines that no test runs
-  (Python, JavaScript, Go).
+  without the change, names new lines that no test runs, and tries limits such
+  as `<` the other way to see whether a test notices (Python, JavaScript, Go).
 - **Asks first.** You see the diff before a file changes. `Shift+Tab` switches to
   editing freely, or to planning only.
 - **Stays in a sandbox.** Commands run without network, without your credentials,
@@ -113,7 +113,7 @@ The small phoenix in the corner shows what Anka is doing.
 - [Architecture](docs/architecture.md) and [known limits](docs/limits.md)
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-Anka Code is young: version 0.19 is an alpha. Use it in projects under version
+Anka Code is young: version 0.20 is an alpha. Use it in projects under version
 control, and read its changes before you ship them.
 
 ## License
