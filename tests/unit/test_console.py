@@ -87,6 +87,19 @@ def test_information_commands_work_in_an_empty_folder(console_shell, command):
     assert console_shell.run(command).strip()
 
 
+def test_status_names_the_instruction_files_and_what_they_are_for(console_shell):
+    rules = Path(".cursor") / "rules"
+    rules.mkdir(parents=True)
+    Path("AGENTS.md").write_text("Use tabs.", encoding="utf-8")
+    (rules / "py.mdc").write_text("---\nglobs: src/**/*.py\n---\nNo prints.", encoding="utf-8")
+    shown = console_shell.run_in_git("/status")
+    assert "Instructions" in shown and "AGENTS.md" in shown
+    assert ".cursor/rules/py.mdc (src/**/*.py)" in shown
+    console_shell.cfg.instructions.others = False
+    shown = console_shell.run("/status")
+    assert "py.mdc" not in shown and "rule files of other tools are switched off" in shown
+
+
 @pytest.fixture
 def requests(console_shell, monkeypatch):
     """Record what would be sent to the agent."""

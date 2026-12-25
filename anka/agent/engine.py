@@ -25,6 +25,7 @@ from anka.agent.checks import (
 from anka.agent.events import AgentEvents
 from anka.agent.hooks import Hooks
 from anka.agent.images import find_images, image_names
+from anka.agent.instructions import Instructions
 from anka.agent.lint import lint_request
 from anka.agent.mcp import McpHub
 from anka.agent.permissions import Permissions
@@ -126,6 +127,7 @@ class Agent:
         second_look: bool = False,
         linters: Optional[Dict[str, str]] = None,
         hooks: Optional[Hooks] = None,
+        other_rules: bool = True,
     ) -> None:
         self.gateway = gateway
         self.root_path = root_path.resolve()
@@ -138,6 +140,8 @@ class Agent:
         self.formatters = formatters or {}
         self.second_look = second_look
         self.linters = linters or {}
+        # Whether the rule files of other coding tools count.
+        self.other_rules = other_rules
         self.toolbox.hooks = hooks or Hooks()
         self.checkpoints = checkpoints or CheckpointStore(self.root_path)
         self.messages: List[AnkaMessage] = []
@@ -314,6 +318,7 @@ class Agent:
                 checkpoints=CheckpointStore(self.root_path, Path(folder) / "checkpoints"),
                 max_budget_usd=budget,
                 hooks=self.toolbox.hooks,
+                other_rules=self.other_rules,
             )
             helper.toolbox.only = SPECIALIST_TOOLS if specialist else HELPER_TOOLS
             helper.instructions = specialist.instructions if specialist else ""
@@ -734,9 +739,13 @@ class Agent:
         if self.toolbox.only is None:
             self.toolbox.skills = find_skills(self.root_path)
             self.toolbox.specialists = find_specialists(self.root_path)
-        self.system_prompt = build_system_prompt(
-            self.root_path, self.toolbox._files(), self.toolbox.skills
+        self.toolbox.instructions = Instructions(
+            self.root_path, self.other_rules, self.toolbox.project
         )
+        self.system_prompt = build_system_prompt(
+            self.root_path, self.toolbox._files(), self.toolbox.skills, self.toolbox.instructions
+        )
+        self.toolbox.tell_about_instructions()
         if self.instructions:
             self.system_prompt += f"\n\nYour special role\n{self.instructions}"
 

@@ -36,6 +36,7 @@ from anka.agent.documents import read_pdf
 from anka.agent.edits import edited
 from anka.agent.events import AgentEvents, Approval, FileChange
 from anka.agent.hooks import Hooks
+from anka.agent.instructions import Instructions
 from anka.agent.lint import matching, only_new, run_linter, with_files
 from anka.agent.mcp import McpHub
 from anka.agent.permissions import Permissions, command_rule, fetch_rule
@@ -105,6 +106,8 @@ UNATTENDED = "unattended"
 # The shell could not start the command, or it took too long.
 NOT_STARTED = re.compile(r"code 12[67]$|exceeded \d+s$")
 ACCESS_LEVELS = ("read", "write", "full")
+# Their file may be in a folder, or of a kind, that has instructions of its own.
+WITH_INSTRUCTIONS = {"read_file", "edit_file", "write_file", "delete_file"}
 
 
 def _tool(name: str, description: str, required: List[str], **properties: Any) -> Dict[str, Any]:
@@ -303,6 +306,8 @@ class Toolbox(WorkspaceTools):
         # What this folder is a copy of, if it is one.
         self.project: Optional[Path] = None
         self.hooks = Hooks()
+        # Set by the agent for each conversation.
+        self.instructions: Optional[Instructions] = None
         self._seen: Dict[str, bytes] = {}
         self._copies: Optional[FileCopies] = None
         self._scratch: Optional[tempfile.TemporaryDirectory[str]] = None
@@ -333,6 +338,27 @@ class Toolbox(WorkspaceTools):
     def forget(self) -> None:
         """Start over: a new conversation has not read any file."""
         self._seen.clear()
+        if self.instructions is not None:
+            self.instructions.again()
+
+    def tell_about_instructions(self) -> None:
+        """Let the user know when the model did not get all of an instruction file."""
+        if self.instructions is None:
+            return
+        shortened, left_out = self.instructions.problems()
+        if shortened:
+            text = "Too long, so the model got only a part of it: {files}"
+            self.events.notice(t(text, files=", ".join(shortened)))
+        if left_out:
+            text = "No room left for the instructions in: {files}"
+            self.events.notice(t(text, files=", ".join(left_out)))
+
+    def _instructions_for(self, args: Dict[str, Any]) -> str:
+        try:
+            relative, _target = self._relative(args.get("path"))
+        except (ValueError, RuntimeError, OSError):
+            return ""
+        return self.instructions.for_file(relative) if self.instructions is not None else ""
 
     def close(self) -> None:
         copies, self._copies = self._copies, None
@@ -380,6 +406,10 @@ class Toolbox(WorkspaceTools):
                 f"{outcome.content[:head]}\n[... {cut} characters left out ...]\n"
                 f"{outcome.content[-tail:]}"
             )
+        if name in WITH_INSTRUCTIONS and not outcome.failed and not outcome.declined:
+            # After the cut: they have a limit of their own, and must arrive whole.
+            outcome.content += await asyncio.to_thread(self._instructions_for, args)
+            self.tell_about_instructions()
         if not outcome.declined and not refusal:
             remark = await self.hooks.after(name, args, self.root_path, turn.mode, outcome.failed)
             if remark:

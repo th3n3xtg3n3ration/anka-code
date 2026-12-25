@@ -98,6 +98,15 @@ class UnattendedConfig(BaseModel):
     parallel: int = Field(default=1, ge=1, le=8)
 
 
+class InstructionsConfig(BaseModel):
+    """Which files of a project the model is told to follow."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # The rule files of other coding tools, such as .cursor/rules or GEMINI.md.
+    others: bool = True
+
+
 class AnkaCLIConfig(BaseModel):
     """Root configuration schema for anka.yaml."""
 
@@ -115,10 +124,20 @@ class AnkaCLIConfig(BaseModel):
     search: SearchConfig = Field(default_factory=SearchConfig)
     hooks: HooksConfig = Field(default_factory=HooksConfig)
     unattended: UnattendedConfig = Field(default_factory=UnattendedConfig)
+    instructions: InstructionsConfig = Field(default_factory=InstructionsConfig)
 
 
 # A repository must not choose where code is sent, what is spent, or which programs start.
-PERSONAL_SETTINGS = ("endpoints", "fallback_models", "mcp_servers", "search", "hooks", "unattended")
+# Nor what the model is told to follow.
+PERSONAL_SETTINGS = (
+    "endpoints",
+    "fallback_models",
+    "mcp_servers",
+    "search",
+    "hooks",
+    "unattended",
+    "instructions",
+)
 
 
 class ConfigManager:

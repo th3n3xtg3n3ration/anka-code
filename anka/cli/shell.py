@@ -26,6 +26,7 @@ from anka.agent import Agent, TurnReport
 from anka.agent.documents import find_documents
 from anka.agent.hooks import Hooks
 from anka.agent.images import find_images, image_names
+from anka.agent.instructions import described
 from anka.agent.mcp import McpHub
 from anka.agent.permissions import Permissions
 from anka.agent.programs import Programs
@@ -177,6 +178,7 @@ class AnkaInteractiveShell:
             second_look=validation.second_look,
             linters=self.cfg.lint,
             hooks=Hooks(**self.cfg.hooks.model_dump()),
+            other_rules=self.cfg.instructions.others,
             web=WebSearch(self.cfg.search.engine, self.cfg.search.url, self.cred_mgr.get_key),
         )
         self.handlers: Dict[str, Callable[[str], Awaitable[None]]] = {
@@ -717,6 +719,13 @@ class AnkaInteractiveShell:
             if isolation_available()
             else t("unavailable here: every command needs your approval")
         )
+        others = self.cfg.instructions.others
+        files = await asyncio.to_thread(described, self.root_path, others)
+        given = self.agent.toolbox.instructions
+        # Of folders further down, known once the model has touched a file there.
+        files += [name for name in (given.later if given else []) if name not in files]
+        if not others:
+            files.append(t("rule files of other tools are switched off"))
         self._facts(
             {
                 "Project": str(self.root_path),
@@ -724,6 +733,7 @@ class AnkaInteractiveShell:
                 "Model": self._model_name() + ("" if self._has_model() else t(" (not available)")),
                 "Mode": t(MODES[self.state.mode]),
                 "Sandbox": sandbox,
+                "Instructions": "\n".join(files) or t("none"),
                 "Queue": t(
                     "{queued} queued, {running} running",
                     queued=counts.get(QUEUED, 0),

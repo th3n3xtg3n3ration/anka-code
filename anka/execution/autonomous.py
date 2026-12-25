@@ -147,6 +147,7 @@ class AutonomousExecutor:
         self.second_look = settings.second_look
         self.linters = config.lint
         self.hooks = Hooks(**config.hooks.model_dump())
+        self.other_rules = config.instructions.others
         self.max_repairs = settings.max_repairs
         self.validator = validator or WorkspaceValidator(
             self.root_path, settings.commands, settings.timeout_seconds
@@ -370,6 +371,7 @@ class AutonomousExecutor:
                 second_look=self.second_look,
                 linters=self.linters,
                 hooks=self.hooks,
+                other_rules=self.other_rules,
             )
             agent.toolbox.project = self.project
             self.validator.project = self.project
