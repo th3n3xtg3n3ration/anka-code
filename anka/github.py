@@ -14,7 +14,7 @@ import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Sequence
+from typing import Any, Dict, Iterator, List, Sequence, Tuple
 
 from anka.execution.process import link_folder
 from anka.execution.workspace_copy import LINKED_DIRECTORIES
@@ -175,16 +175,17 @@ def read_failed_checks(root: Path) -> FailedChecks:
     branch = _run(["git", "branch", "--show-current"], root)
     if not branch:
         raise GitHubError("No branch is checked out")
-    fields = "databaseId,headSha,workflowName,workflowDatabaseId,status,conclusion,url"
+    fields = "databaseId,headSha,workflowName,workflowDatabaseId,event,status,conclusion,url"
     listing = ["gh", "run", "list", "--branch", branch, "--limit", str(MAX_RUNS), "--json", fields]
     # A fork can have a branch of the same name; only commits of this one count.
     history = set(_run(["git", "rev-list", "--max-count=1000", "HEAD"], root).split())
-    newest: Dict[int, Dict[str, Any]] = {}
+    # A push to a pull request can start the same workflow twice; both have to pass.
+    newest: Dict[Tuple[int, str], Dict[str, Any]] = {}
     for run in json.loads(_run(listing, root)):  # The newest come first.
         running = run["status"] != "completed"
         # One that was cancelled or waits for approval says nothing.
         if run["headSha"] in history and (running or run["conclusion"] in {"success", *FAILED}):
-            newest.setdefault(run["workflowDatabaseId"], run)
+            newest.setdefault((run["workflowDatabaseId"], run["event"]), run)
     failed = [run for run in newest.values() if run["conclusion"] in FAILED]
     if not failed:
         if any(run["status"] != "completed" for run in newest.values()):
@@ -202,7 +203,7 @@ def read_failed_checks(root: Path) -> FailedChecks:
         for run in failed
     ]
     return FailedChecks(
-        [run["workflowName"] for run in failed],
+        list(dict.fromkeys(run["workflowName"] for run in failed)),
         failed[0]["url"],
         "\n\n".join(logs),
         any(run["headSha"] != head for run in failed),

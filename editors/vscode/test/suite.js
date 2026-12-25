@@ -98,6 +98,25 @@ exports.run = async () => {
   }
   await run('anka.discard')
 
+  // An old version of the file, as in a Git diff, does not hide what is not saved yet.
+  const doc = vscode.Uri.file(path.join(root, 'doc.txt'))
+  fs.writeFileSync(doc.fsPath, 'one\ntwo\n')
+  vscode.workspace.registerTextDocumentContentProvider('old', { provideTextDocumentContent: () => 'old' })
+  await vscode.workspace.openTextDocument(doc.with({ scheme: 'old' }))
+  const typed = new vscode.WorkspaceEdit()
+  await vscode.workspace.openTextDocument(doc)
+  typed.insert(doc, new vscode.Position(0, 0), 'typed ')
+  const change = PATCH.slice(0, PATCH.indexOf('diff --git a/gone')).replaceAll('a.txt', 'doc.txt')
+  process.env.FAKE_ANKA = JSON.stringify({ outcome: { ...outcome, files: ['doc.txt'], diff: change } })
+  await run('anka.ask', 'Change it')
+  await vscode.workspace.applyEdit(typed)
+  await run('anka.apply')
+  const text = () =>
+    vscode.workspace.textDocuments.find((one) => one.uri.toString() === doc.toString()).getText()
+  assert.equal(text(), 'typed one\ntwo\n')
+  assert.equal(current().items.length, 1)
+  await run('anka.discard')
+
   // An answer opens beside the code.
   process.env.FAKE_ANKA = JSON.stringify({ outcome: { status: 'answered', files: [], text: '# Yes' } })
   await run('anka.ask', 'Is it?')

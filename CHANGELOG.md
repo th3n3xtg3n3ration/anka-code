@@ -8,6 +8,22 @@ version may change commands and settings; the changes are listed here.
 - Anka checks whether tests notice the limits in new code: it turns `<` into `<=`, `and` into
   `or`, or lets 0 count in `count or 1`, and runs the tests again. If they still pass, the
   model has to decide the case, such as 0, an empty value, or exactly the limit.
+- `anka run -` reads the task from a pipe, and `anka run --continue --task ID` continues only
+  the task with the `task_id` that `--json` reported.
+
+Fixed:
+
+- *Go on* in VS Code lost a waiting change if Anka had been used in a terminal since.
+- *Apply* in VS Code could replace text that was not saved yet while a Git diff of the same
+  file was open.
+- Long requests from VS Code, such as those about a large selection, could not be started.
+- A failed test counted as "not tested" if its output contained certain words of Gradle.
+- Tests of Gradle projects with a build cache counted as "no tests" when they ran again.
+- Commands that ran no tests were named among those that passed.
+- `anka usage` showed guessed prices of models it does not know as if they were right, and
+  left out what Gemini uses for thinking.
+- `anka ci` missed a failure if the same workflow passed for another event.
+- `ollama/llama3`, without a tag, was not found.
 
 ## 0.19.0 (2026-12-25)
 

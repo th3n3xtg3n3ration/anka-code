@@ -5,8 +5,10 @@ import pytest
 from anka.cli.config.manager import ConfigManager
 from anka.cli.credentials import Credentials
 from anka.gateway import AIGateway, GatewayRequest, GatewayResponse, NoProviderError, router
+from anka.models.adapters import google
 from anka.models.adapters.http import ProviderError
 from anka.models.adapters.local_ollama import OllamaAdapter
+from anka.models.adapters.openai import OpenAIAdapter
 from anka.models.base import ModelResponse
 
 
@@ -324,3 +326,35 @@ async def test_a_local_model_can_be_named_the_way_other_tools_do(monkeypatch):
     request = GatewayRequest(prompt="hello", model_name="ollama/qwen3:4b")
     assert (await gateway.execute_request(request)).model_name == "qwen3:4b"
     assert sent == ["qwen3:4b"] and gateway.is_known_model("ollama/other:1b")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name, known", [("gpt-4o", True), ("gpt-5-nano", False)])
+async def test_a_guessed_price_is_marked_as_unknown(monkeypatch, name, known):
+    gateway = AIGateway(credential_manager=StaticCredentialManager(Credentials(openai_api_key="k")))
+
+    async def complete(self, *_args, **_options):
+        return ModelResponse("Hi", 10, 10, self.calculate_cost(10, 10), self.model_name)
+
+    monkeypatch.setattr(OpenAIAdapter, "complete", complete)
+    monkeypatch.setattr(gateway, "resolve_provider_for_model", lambda _name: "openai")
+    answer = await gateway.execute_request(GatewayRequest(prompt="hello", model_name=name))
+    assert answer.cost_known is known and answer.cost_usd > 0
+
+
+def test_a_local_model_without_a_tag_is_the_latest(monkeypatch):
+    monkeypatch.setattr(router, "list_local_models", lambda _host: ["llama3:latest"])
+    gateway = AIGateway(credential_manager=StaticCredentialManager(Credentials()))
+    assert gateway._is_installed("ollama/llama3", "") and not gateway._is_installed("ollama/x", "")
+
+
+@pytest.mark.asyncio
+async def test_what_gemini_thinks_is_counted(monkeypatch):
+    async def answer(*_arguments, **_options):
+        usage = {"promptTokenCount": 5, "candidatesTokenCount": 2, "thoughtsTokenCount": 7}
+        parts = {"content": {"parts": [{"text": "Hi"}]}}
+        return {"candidates": [parts], "usageMetadata": usage}
+
+    monkeypatch.setattr(google, "post_json", answer)
+    response = await google.GoogleAdapter("gemini-2.5-pro", api_key="k").complete([])
+    assert response.tokens_output == 9

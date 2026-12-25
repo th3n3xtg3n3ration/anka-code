@@ -111,3 +111,18 @@ def test_the_memory_is_private_and_checked(project):  # noqa: F811
     place.write_text("{", encoding="utf-8")
     with pytest.raises(RuntimeError, match="cannot be read"):
         recall(project)
+
+
+async def test_only_the_named_task_is_continued(project):  # noqa: F811
+    first, _gateway = make(project, "An answer.", statuses=[])
+    first.remembers = True
+    assert await first.execute_autonomous_task("One", "PlanOnly")
+    named = first.last_outcome.to_dict()["task_id"]
+    assert named and recall(project).id == named
+    remember(project, LastTask(["From a terminal"], "Done.", []))
+    second, gateway = make(project, "Never asked.", statuses=[])
+    second.continues = named
+    assert not await second.execute_autonomous_task("Two", "PlanOnly", follow_up=True)
+    assert "Another task ran" in second.last_outcome.error and gateway.requests == []
+    second.continues = recall(project).id
+    assert await second.execute_autonomous_task("Two", "PlanOnly", follow_up=True)

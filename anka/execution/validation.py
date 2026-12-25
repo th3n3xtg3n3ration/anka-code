@@ -31,10 +31,10 @@ from anka.execution.isolation import CommandResult, isolation_available, run_iso
 from anka.execution.toolchains import (
     NOT_DOWNLOADED,
     NOTHING_RAN,
+    Obstacles,
     build_environment,
     find_test_commands,
     make_test_command,
-    obstacle,
     why_untested,
 )
 from anka.execution.untested import LineTrace, followed
@@ -89,6 +89,8 @@ class _Command:
     no_tests_code: Optional[int] = None
     ran: Optional[Pattern[str]] = None
     no_tests: Optional[Pattern[str]] = None
+    missing: Optional[Pattern[str]] = None
+    obstacles: Obstacles = ()
 
 
 class WorkspaceValidator:
@@ -372,8 +374,12 @@ class WorkspaceValidator:
             report.output += f"$ {command.label}\n{result.output}\n"
             report.duration_seconds += result.duration_seconds
             if command.no_tests_code is not None and result.returncode == command.no_tests_code:
+                report.commands.pop()  # Only what tested something is named.
                 continue
-            if result.returncode != 0 and NOT_DOWNLOADED.search(result.output):
+            if result.returncode != 0 and (
+                NOT_DOWNLOADED.search(result.output)
+                or (command.missing is not None and command.missing.search(result.output))
+            ):
                 # That says nothing about the change.
                 report.status = ValidationStatus.NOT_RUN
                 report.reason = (
@@ -383,12 +389,13 @@ class WorkspaceValidator:
                 return report
             if result.returncode not in (0, None):
                 if command.no_tests is not None and command.no_tests.search(result.output):
+                    report.commands.pop()
                     continue
-                known = obstacle(result.output)
-                if known:
-                    report.status = ValidationStatus.NOT_RUN
-                    report.reason = known
-                    return report
+                for pattern, reason in command.obstacles:
+                    if pattern.search(result.output):
+                        report.status = ValidationStatus.NOT_RUN
+                        report.reason = reason
+                        return report
             if result.returncode != 0:
                 report.status = ValidationStatus.FAILED
                 report.reason = self._describe_failure(command, result)
@@ -396,6 +403,7 @@ class WorkspaceValidator:
             if command.ran is not None and not command.ran.search(result.output):
                 if report.status is not ValidationStatus.PASSED:
                     report.reason = NOTHING_RAN
+                report.commands.pop()
                 continue
             report.status = ValidationStatus.PASSED
             report.reason = ""
@@ -432,7 +440,14 @@ class WorkspaceValidator:
         if self._has_npm_tests(project) and shutil.which("npm"):
             detected.append(_Command("npm test", ["npm", "test", "--silent"]))
         detected += [
-            _Command(item.label, item.argv, ran=item.ran, no_tests=item.no_tests)
+            _Command(
+                item.label,
+                item.argv,
+                ran=item.ran,
+                no_tests=item.no_tests,
+                missing=item.missing,
+                obstacles=item.obstacles,
+            )
             for item in find_test_commands(project)
         ]
         if not detected and not self._has_python_tests(project):

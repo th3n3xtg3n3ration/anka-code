@@ -108,7 +108,9 @@ class GoogleAdapter(ModelAdapter):
             raise RuntimeError("Gemini returned no text content")
         usage = result.get("usageMetadata", {})
         input_tokens = int(usage.get("promptTokenCount", 0))
-        output_tokens = int(usage.get("candidatesTokenCount", 0))
+        output_tokens = sum(
+            int(usage.get(kind) or 0) for kind in ("candidatesTokenCount", "thoughtsTokenCount")
+        )
         return ModelResponse(
             content=content,
             tokens_input=input_tokens,

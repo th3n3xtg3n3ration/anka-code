@@ -518,7 +518,8 @@ unknown to Anka. With `--agent` alone, Anka itself does not take part.
 `anka usage` shows what the last 30 days used, per day and per model, and the share of the
 current project; `--days 7` changes the period and `--json` prints the numbers for scripts.
 It counts every finished request since version 0.18. Costs are worked out from list prices
-unless the provider reports them, so the invoice may differ. `–` means that a cost is not
+unless the provider reports them, so the invoice may differ; for models without a known
+list price only the tokens are certain. `–` means that a cost is not
 known, and `+` that a sum contains such requests. Your own model servers count as free
 unless you set prices.
 

@@ -233,7 +233,9 @@ async function followUp(given) {
       ? given
       : await vscode.window.showInputBox({
           title: 'Anka: go on',
-          prompt: change ? 'What should be different about this change?' : 'What comes next?',
+          prompt: change
+            ? 'What should be different about this change?'
+            : talk.hint() || 'What comes next?',
           placeHolder: 'also handle negative numbers',
         })
   if (request?.trim()) await work(root, request.trim(), { followUp: true })
@@ -306,6 +308,7 @@ async function work(root, request, { asked = request, about = '', followUp = fal
       root,
       request,
       followUp,
+      taskId: base?.taskId,
       onOutput(text) {
         output.append(text)
         read(text)
@@ -323,6 +326,7 @@ async function work(root, request, { asked = request, about = '', followUp = fal
     if (outcome.status === 'stopped') entry.state = 'stopped'
     else {
       entry.text = outcome.text || ''
+      entry.taskId = outcome.task_id
       talk.base = entry // Anka continues what came last, whether or not it can be shown.
       if (outcome.files?.length) {
         const items = await itemsOf(root, outcome)
@@ -443,13 +447,17 @@ async function apply(which = change) {
   }
 }
 
+// Not the old version that a Git diff shows, which has the same path.
+const openFile = (name) =>
+  vscode.workspace.textDocuments.find(({ uri }) => uri.scheme === 'file' && uri.fsPath === name)
+
 // Put a change into the files, or return why not.
 async function write({ root, items }) {
   const edit = new vscode.WorkspaceEdit()
   for (const { file, before, after } of items) {
     const uri = vscode.Uri.file(path.join(root, file))
     const now = await vscode.workspace.fs.readFile(uri).then((data) => Buffer.from(data), () => null)
-    const open = vscode.workspace.textDocuments.find((one) => one.uri.fsPath === uri.fsPath)
+    const open = openFile(uri.fsPath)
     const same = now === null ? before === null : before !== null && now.equals(before)
     if (!same || open?.isDirty) return `${file} was changed meanwhile. Ask again.`
     if (after === null) edit.deleteFile(uri)
@@ -463,8 +471,7 @@ async function write({ root, items }) {
   // One edit, so that one "Undo" in the editor takes it back.
   if (!(await vscode.workspace.applyEdit(edit))) return 'The editor refused the change.'
   for (const { file } of items) {
-    const name = path.join(root, file)
-    await vscode.workspace.textDocuments.find((one) => one.uri.fsPath === name)?.save()
+    await openFile(path.join(root, file))?.save()
   }
   return ''
 }

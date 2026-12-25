@@ -73,6 +73,8 @@ class TaskOutcome:
     # New lines of Python that no test runs, by file; None when that is not known.
     untested_lines: Optional[Dict[str, List[int]]] = None
     checkpoint_id: Optional[str] = None
+    # What the task is remembered as; empty when it cannot be continued.
+    task_id: str = ""
     usage: TaskUsage = field(default_factory=TaskUsage)
 
     @property
@@ -97,6 +99,7 @@ class TaskOutcome:
             "tests_prove_change": self.tests_prove_change,
             "untested_lines": self.untested_lines,
             "checkpoint_id": self.checkpoint_id,
+            "task_id": self.task_id,
             "requests": self.usage.requests,
             "tokens": self.usage.total_tokens,
             "cost_usd": round(self.usage.cost_usd, 6),
@@ -179,6 +182,8 @@ class AutonomousExecutor:
         # What the current request continues, and whether it may be continued itself.
         self.earlier: Optional[LastTask] = None
         self.remembers = False
+        # The id that the task to continue must have; empty for whichever came last.
+        self.continues = ""
         self.last_outcome: Optional[TaskOutcome] = None
 
     async def execute_autonomous_task(
@@ -202,6 +207,10 @@ class AutonomousExecutor:
             self.gateway.project = str(self.project)
             outcome.usage = self.gateway.usage
             self.earlier = recall(self.root_path) if follow_up else None
+            if self.earlier is not None and self.continues not in {"", self.earlier.id}:
+                raise RuntimeError(
+                    "Another task ran in this project since, so this one cannot be continued"
+                )
             await self._execute(outcome, user_prompt, approval_mode.lower())
         except Exception as exc:
             outcome.status = "failed"
@@ -285,7 +294,9 @@ class AutonomousExecutor:
         if self.remembers:
             asked = [*(self.earlier.requests if self.earlier else []), user_prompt]
             try:
-                remember(self.root_path, LastTask(asked, outcome.text, changes))
+                task = LastTask(asked, outcome.text, changes)
+                remember(self.root_path, task)
+                outcome.task_id = task.id
             except OSError as exc:
                 self.view.notice(f"The task cannot be continued later: {exc}")
         if not changes:

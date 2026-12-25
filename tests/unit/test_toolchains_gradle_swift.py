@@ -14,7 +14,7 @@ from anka.execution import toolchains
 from anka.execution.changes import FileChange
 from anka.execution.isolation import run_isolated
 from anka.execution.toolchains import build_environment, find_test_commands, why_untested
-from anka.execution.validation import ValidationStatus, WorkspaceValidator
+from anka.execution.validation import ValidationStatus, WorkspaceValidator, _Command
 from tests.unit.test_agent import needs_sandbox
 from tests.unit.test_toolchains import GO, build, cache  # noqa: F401
 
@@ -108,6 +108,8 @@ def test_what_gradle_says_is_understood(tmp_path, gradle_home):
     assert outcome(root, compiling) == (failed, code)
     for said in ("> Task :compileTestJava\n> Task :test NO-SOURCE\n", "BUILD SUCCESSFUL\n"):
         assert outcome(root, said) == (not_run, toolchains.NOTHING_RAN)
+    for suffix in ("FROM-CACHE", "UP-TO-DATE"):
+        assert outcome(root, f"> Task :test {suffix}\n")[0] is ValidationStatus.PASSED
     missing = "FAILED\n> No cached version of a:b:1 available for offline mode.\n"
     status, reason = outcome(root, missing)
     assert status is not_run and "not downloaded" in reason
@@ -204,7 +206,7 @@ def test_swift_packages_are_built_and_tested(tmp_path, swift):
     assert after(source, "public func add(") == failed
     assert after(tests, "let nothing = 1\n") == (ValidationStatus.NOT_RUN, toolchains.NOTHING_RAN)
     status, reason = after(source, "import UIKit\n" + SWIFT[source])
-    assert status is ValidationStatus.NOT_RUN and "iPhone" in reason
+    assert status is ValidationStatus.FAILED  # It is a package for the Mac.
     assert not (root / ".build").exists()
 
 
@@ -279,14 +281,51 @@ def test_missing_downloads_and_missing_folders_are_recognized():
         "error: Git command 'git -C /x config --get remote.origin.url' failed: fatal: no",
         "error: Couldn’t fetch updates from remote repositories:",
     ):
-        assert toolchains.NOT_DOWNLOADED.search(text)
+        found = [toolchains.GRADLE_MISSING.search(text), toolchains.SWIFT_MISSING.search(text)]
+        assert any(found) and not toolchains.NOT_DOWNLOADED.search(text)
     message = "error: 'project': the package at '/t/{}' cannot be accessed (doesn't exist)"
-    assert "outside" in toolchains.obstacle(message.format("Other"))
-    assert toolchains.obstacle(message.format("project/Other")) is None
+    [(outside, _reason)] = toolchains.SWIFT_OBSTACLES
+    assert outside.search(message.format("Other"))
+    assert not outside.search(message.format("project/Other"))
+
+
+@pytest.mark.parametrize(
+    "platforms, simulator", [("", False), (".iOS(.v16)", True), (".iOS(.v16), .macOS(.v13)", False)]
+)
+def test_only_packages_for_iphone_are_excused_for_uikit(
+    tmp_path, monkeypatch, platforms, simulator
+):
+    monkeypatch.setattr(toolchains.shutil, "which", lambda name: f"/opt/{name}")
+    bare = re.sub(r"platforms: \[.*?\], ", "", MANIFEST)
+    manifest = bare.replace("targets: [", f"platforms: [{platforms}], targets: [", 1)
+    [command] = find_test_commands(build(tmp_path, {**SWIFT, "Package.swift": manifest}))
+    assert (toolchains.SIMULATOR[0] in command.obstacles) is simulator
+
+
+@needs_sandbox
+def test_only_commands_that_tested_something_are_named(tmp_path):
+    validator = WorkspaceValidator(build(tmp_path, GRADLE), timeout_seconds=30)
+    quiet = _Command("quiet", ["/bin/sh", "-c", "echo nothing"], ran=toolchains.GRADLE_RAN)
+    real = _Command("real", ["/bin/sh", "-c", "exit 0"])
+    validator._detect_commands = lambda _project: [real, quiet]
+    report = validator.validate([])
+    assert report.status is ValidationStatus.PASSED and report.commands == ["real"]
+
+
+@needs_sandbox
+def test_words_of_gradle_in_other_tests_do_not_hide_a_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        WorkspaceValidator, "_find_python_with_pytest", lambda _self, _modules: sys.executable
+    )
+    said = "Timeout waiting to lock db. error: Git command 'x'"
+    test = f"def test_lock():\n    assert False, {said!r}\n"
+    report = WorkspaceValidator(build(tmp_path, {"test_lock.py": test})).validate([])
+    assert report.status is ValidationStatus.FAILED, report.reason
 
 
 def test_every_reason_is_translated():
-    reasons = [toolchains.NOTHING_RAN, *(reason for _, reason in toolchains.OBSTACLES)]
+    obstacles = toolchains.SIMULATOR + toolchains.SWIFT_OBSTACLES + toolchains.GRADLE_OBSTACLES
+    reasons = [toolchains.NOTHING_RAN, *(reason for _, reason in obstacles)]
     source = Path(toolchains.__file__).read_text(encoding="utf-8")
     reasons += re.findall(r'^ +return "(.+)"$', source, re.MULTILINE)
     assert len(reasons) >= 10

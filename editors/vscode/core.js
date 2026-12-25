@@ -6,6 +6,8 @@ const path = require('node:path')
 const { promisify } = require('node:util')
 
 const MAX_DIFF_CHARS = 60_000
+// Longer ones go through a pipe: Windows allows about 32,000 characters for a whole command.
+const MAX_ARGUMENT_CHARS = 8_000
 const run = promisify(execFile)
 
 // Word a request about a file or a selection.
@@ -19,16 +21,21 @@ function describe(request, place) {
 }
 
 // Run one task without touching the project. Returns { promise, stop }.
-function startTask({ command, model, budget, root, request, followUp = false, onOutput = () => {} }) {
+function startTask({ command, model, budget, root, request, followUp = false, taskId = '', onOutput = () => {} }) {
   const options = ['--approval-mode', 'Plan', '--json', '--budget', String(budget), '--root', root]
   if (model) options.push('--model', model)
   if (followUp) options.push('--continue')
+  // Someone may have used Anka in a terminal since; that is not what is continued here.
+  if (followUp && taskId) options.push('--task', taskId)
+  const piped = request.length > MAX_ARGUMENT_CHARS
   // After "--", a request can start with a dash.
-  const child = spawn(command, ['run', ...options, '--', request], {
+  const child = spawn(command, ['run', ...options, '--', piped ? '-' : request], {
     cwd: root,
     env: { ...process.env, NO_COLOR: '1' },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: [piped ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   })
+  // If Anka ends before it has read everything, its own message counts.
+  if (piped) child.stdin.on('error', () => {}).end(request)
   let answer = ''
   let log = ''
   child.stdout.setEncoding('utf8').on('data', (text) => (answer += text))

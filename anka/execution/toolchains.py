@@ -25,24 +25,33 @@ NOT_DOWNLOADED = re.compile(
     r"offline mode and the artifact|module lookup disabled by GOPROXY=off"
     r"|you may wish to retry without (?:the offline flag|`?--offline)|when `?--offline"
     r"|Could not find .* in (?:any of the sources|locally installed gems)"
-    r"|No cached (?:version of|resource) .* available for offline mode"
+)
+GRADLE_MISSING = re.compile(
+    r"No cached (?:version of|resource) .* available for offline mode"
     r"|^Plugin \[id: .*\] was not found in any of the following sources"
-    r"|^Downloading https?://\S*gradle-\S+\.zip"  # Gradle itself, by its wrapper.
-    r"|error: Failed to clone repository |error: failed downloading |error: Git command '"
-    r"|Couldn.t fetch updates from remote repositories",
+    r"|^Downloading https?://\S*gradle-\S+\.zip",  # Gradle itself, by its wrapper.
     re.MULTILINE,
 )
+SWIFT_MISSING = re.compile(
+    r"error: Failed to clone repository |error: failed downloading |error: Git command '"
+    r"|Couldn.t fetch updates from remote repositories"
+)
 # Other failures that say nothing about a change, and what to tell the user.
-OBSTACLES = (
+Obstacles = Tuple[Tuple[Pattern[str], str], ...]
+SIMULATOR: Obstacles = (
     (
         re.compile(r"no such module '(?:UIKit|WatchKit|CarPlay|ActivityKit)'"),
         "the Swift package is only for iPhone or similar devices; its tests need a simulator",
     ),
+)
+SWIFT_OBSTACLES: Obstacles = (
     (
         # The copy is called "project"; what is missing there is the change's own mistake.
         re.compile(r"error: .*the package at '(?!\S*/project/)[^']*' cannot be accessed"),
         "the Swift package needs a folder outside the project",
     ),
+)
+GRADLE_OBSTACLES: Obstacles = (
     (
         re.compile(r"Timeout waiting to lock "),
         "another Gradle run was using the same cache",
@@ -53,7 +62,9 @@ NOTHING_RAN = "the test command ran no tests"
 SWIFT_RAN = re.compile(r"Test run with [1-9]\d* tests? |Executed [1-9]\d* tests?, ")
 SWIFT_NO_TESTS = re.compile(r"^error: no tests found", re.MULTILINE)
 # ":test" or ":app:jvmTest" alone in its line; "NO-SOURCE" would follow if there are no tests.
-GRADLE_RAN = re.compile(r"^> Task (?::[\w.-]+)*:(?:test|\w+Test)$", re.MULTILINE)
+GRADLE_RAN = re.compile(
+    r"^> Task (?::[\w.-]+)*:(?:test|\w+Test)(?: FROM-CACHE| UP-TO-DATE)?$", re.MULTILINE
+)
 GRADLE_NO_TESTS = re.compile(r"[Tt]ask 'test' not found in ")
 GRADLE_TESTS = re.compile(r"(?:^|/)src/(?:test|\w+Test)/.+\.(?:java|kt|groovy|scala)$")
 GRADLE_FILES = tuple(
@@ -121,6 +132,10 @@ class TestCommand:
     ran: Optional[Pattern[str]] = None
     # What a failing tool says when there are no tests.
     no_tests: Optional[Pattern[str]] = None
+    # What this tool says when packages are not there, or something else keeps it from testing.
+    # Not looked for in what other tools print, where it could be part of a real failure.
+    missing: Optional[Pattern[str]] = None
+    obstacles: Obstacles = ()
 
 
 def find_test_commands(project: Path) -> List[TestCommand]:
@@ -139,7 +154,10 @@ def find_test_commands(project: Path) -> List[TestCommand]:
     commands = [TestCommand(text, text.split()) for tool, text in found if shutil.which(tool)]
     if _is_swift(project) and shutil.which("swift") and _obstacle_swift() is None:
         argv = ["/bin/sh", "-c", SWIFT]
-        commands.append(TestCommand("swift test", argv, SWIFT_RAN, SWIFT_NO_TESTS))
+        obstacles = SWIFT_OBSTACLES + (SIMULATOR if _needs_simulator(project) else ())
+        commands.append(
+            TestCommand("swift test", argv, SWIFT_RAN, SWIFT_NO_TESTS, SWIFT_MISSING, obstacles)
+        )
     # Projects with both files are the same project twice.
     maven = any(item.argv[0] == "mvn" for item in commands)
     if not maven and _is_gradle(project) and _obstacle_gradle(project) is None:
@@ -148,7 +166,11 @@ def find_test_commands(project: Path) -> List[TestCommand]:
             options = ["--offline", "--no-daemon", "--console=plain", "test"]
             label = f"{'./gradlew' if wrapper else 'gradle'} --offline test"
             argv = ["/bin/sh", "-c", GRADLE, "sh", *options]
-            commands.append(TestCommand(label, argv, GRADLE_RAN, GRADLE_NO_TESTS))
+            commands.append(
+                TestCommand(
+                    label, argv, GRADLE_RAN, GRADLE_NO_TESTS, GRADLE_MISSING, GRADLE_OBSTACLES
+                )
+            )
     return commands
 
 
@@ -163,22 +185,26 @@ def why_untested(project: Path) -> Optional[str]:
     return None
 
 
-def obstacle(output: str) -> Optional[str]:
-    """Say what kept a failed command from testing anything, if that is known."""
-    return next((reason for pattern, reason in OBSTACLES if pattern.search(output)), None)
-
-
 def _local_connections() -> bool:
     """On Linux the sandbox has a network of its own; on a Mac it has none at all."""
     return sys.platform != "darwin"
 
 
-def _is_swift(project: Path) -> bool:
+def _manifest(project: Path) -> str:
     try:
-        manifest = (project / "Package.swift").read_text(encoding="utf-8", errors="replace")
+        return (project / "Package.swift").read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return False
-    return ".testTarget(" in manifest
+        return ""
+
+
+def _is_swift(project: Path) -> bool:
+    return ".testTarget(" in _manifest(project)
+
+
+def _needs_simulator(project: Path) -> bool:
+    """Whether the package names other systems only; elsewhere, a missing UIKit is a mistake."""
+    named = set(re.findall(r"\.(iOS|macOS|watchOS|tvOS|visionOS)\(", _manifest(project)))
+    return bool(named) and "macOS" not in named
 
 
 def _obstacle_swift() -> Optional[str]:

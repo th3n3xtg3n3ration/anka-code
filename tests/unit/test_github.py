@@ -175,7 +175,8 @@ def checks(repository, tmp_path, monkeypatch):
                 "databaseId": number,
                 "headSha": sha or head,
                 "workflowName": name.split(":")[0],
-                "workflowDatabaseId": name,
+                "workflowDatabaseId": name.split("@")[0],
+                "event": name.partition("@")[2],
                 "status": "completed" if conclusion else "in_progress",
                 "conclusion": conclusion,
                 "url": f"https://github.com/o/r/actions/runs/{number}",
@@ -221,6 +222,11 @@ def test_without_a_failure_there_is_nothing_to_fix(repository, checks, runs, mes
 def test_workflows_of_one_name_and_cancelled_runs_hide_no_failure(repository, checks):
     checks(("CI:a", "success", ""), ("CI:b", "cancelled", ""), ("CI:b", "failure", ""))
     assert read_failed_checks(repository).address.endswith("/2")
+
+
+def test_a_push_does_not_hide_the_failure_of_its_pull_request(repository, checks):
+    checks(("CI@push", "success", ""), ("CI@pull_request", "failure", ""))
+    assert read_failed_checks(repository).address.endswith("/1")
 
 
 def test_progress_bars_and_many_steps_do_not_crowd_out_the_error():

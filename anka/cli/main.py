@@ -229,7 +229,9 @@ if HAS_TYPER:
 
     @app.command("run")
     def run_cmd(
-        task: str = typer.Argument(..., help="What to do, or a question about the project"),
+        task: str = typer.Argument(
+            ..., help="What to do, or a question about the project; - reads it from a pipe"
+        ),
         budget: float = typer.Option(5.0, "--budget", "-b", help="Max budget in USD"),
         root: Optional[Path] = typer.Option(
             None,
@@ -254,12 +256,22 @@ if HAS_TYPER:
         follow_up: bool = typer.Option(
             False, "--continue", "-c", help="Build on the last task of `anka run` in this project"
         ),
+        continues: str = typer.Option(
+            "", "--task", help="With --continue: the task_id that the last task must have"
+        ),
         as_json: bool = typer.Option(
             False, "--json", help="Print the result as JSON; the steps go to stderr"
         ),
     ) -> None:
         """Run one task on a copy, test it, and ask before applying."""
         console = make_console(sys.stderr) if as_json else make_console()
+        is_piped = task == "-"
+        if is_piped:
+            if stdin or sys.stdin.isatty():
+                raise typer.BadParameter("- reads the task itself from standard input")
+            task = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
+            if not task:
+                raise typer.BadParameter("The task is empty")
 
         if budget <= 0:
             raise typer.BadParameter("Budget must be greater than zero")
@@ -286,9 +298,10 @@ if HAS_TYPER:
             console=console,
             model_name=model,
             # Standard input or output has another purpose then.
-            input_reader=_ask_terminal if stdin or as_json else None,
+            input_reader=_ask_terminal if stdin or is_piped or as_json else None,
         )
         executor.second_look = executor.second_look or second_look
+        executor.continues = continues
         executor.allow_test_changes = allow_test_changes
         executor.attempts = attempts or executor.attempts
         executor.retry_model = retry_model or executor.retry_model

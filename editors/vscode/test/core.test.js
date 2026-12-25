@@ -98,3 +98,13 @@ test('the verdict never hides missing or failing tests', () => {
   assert.match(about({ validation: 'failed' }), /TESTS FAIL/)
   assert.match(about({ validation: 'not_run', validation_reason: 'no tests' }), /not tested: no tests/)
 })
+
+test('a long request goes through a pipe, and a task is continued by its id', async () => {
+  const log = path.join(folder(), 'log')
+  const request = 'ş'.repeat(90_000)
+  const task = start({ outcome: { status: 'answered' }, log }, { request, followUp: true, taskId: 'ab' })
+  assert.equal((await task.promise).text, request)
+  assert.deepEqual(JSON.parse(fs.readFileSync(log)).slice(-5), ['--continue', '--task', 'ab', '--', '-'])
+  await start({ outcome: { status: 'answered' }, log }, { taskId: 'ab' }).promise
+  assert.ok(!JSON.parse(fs.readFileSync(log)).includes('--task'))
+})

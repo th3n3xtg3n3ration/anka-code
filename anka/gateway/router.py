@@ -350,6 +350,8 @@ class AIGateway:
     def _is_installed(self, model: str, host: str) -> bool:
         """Remember models once seen, so a busy server cannot end a running task."""
         model = model.removeprefix(LOCAL_PREFIX)
+        if ":" not in model:
+            model += ":latest"  # As Ollama itself reads it.
         if model not in self._installed_models:
             self._installed_models.update(list_local_models(host))
         return model in self._installed_models
@@ -423,7 +425,11 @@ class AIGateway:
         if cost_known is None:
             prices = adapter.capabilities()
             free = not (prices.input_cost_per_1m or prices.output_cost_per_1m)
-            cost_known = free or bool(res.tokens_input or res.tokens_output)
+            # For other names the adapters guess, so that the budget still counts.
+            listed = request.model_name in self.SUPPORTED_MODELS or isinstance(
+                adapter, CompatibleAdapter
+            )
+            cost_known = free or (listed and bool(res.tokens_input or res.tokens_output))
         return GatewayResponse(
             text=res.content,
             model_name=res.model_name,

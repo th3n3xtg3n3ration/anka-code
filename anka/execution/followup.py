@@ -6,7 +6,8 @@ import base64
 import binascii
 import hashlib
 import json
-from dataclasses import dataclass
+import secrets
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, List, Optional
 
@@ -24,6 +25,8 @@ class LastTask:
     answer: str
     # All that these requests changed together, whether or not it was applied.
     changes: List[FileChange]
+    # Tells whether this is still the task that someone wants to continue.
+    id: str = field(default_factory=lambda: secrets.token_hex(8))
 
     def as_context(self, request: str) -> str:
         """Put the new request after what came before it."""
@@ -69,6 +72,7 @@ def remember(project: Path, task: LastTask) -> None:
         forget(project)
         return
     data = {
+        "id": task.id,
         "requests": [text[:MAX_KEPT_CHARS] for text in task.requests[-KEPT_REQUESTS:]],
         "answer": task.answer[:MAX_KEPT_CHARS],
         "changes": [
@@ -99,7 +103,8 @@ def recall(project: Path) -> LastTask:
             )
             for item in data["changes"]
         ]
-        return LastTask(data["requests"], data["answer"], changes)
+        # Versions before 0.20 kept no id.
+        return LastTask(data["requests"], data["answer"], changes, data.get("id", ""))
     except FileNotFoundError:
         raise RuntimeError("There is no earlier task in this project to continue") from None
     except (OSError, ValueError, KeyError, TypeError, binascii.Error) as exc:
