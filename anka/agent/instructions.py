@@ -11,6 +11,7 @@ import fnmatch
 import itertools
 import os
 import secrets
+import threading
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
@@ -66,11 +67,31 @@ def safe_to_send(root_path: Path, path: Path) -> bool:
 
 
 def repository_root(root_path: Path) -> Optional[Path]:
-    """The folder that holds the repository the project is part of, if it is close enough."""
+    """The folder that holds the repository the project is part of, if it is close enough.
+
+    Only a ".git" that the user owns counts: a stranger's ".git" in a shared folder would
+    otherwise make that folder's instruction files this project's own.
+    """
     for folder in [root_path, *root_path.parents][: MAX_PARENTS + 1]:
-        if os.path.lexists(folder / ".git"):
-            return folder
+        marker = folder / ".git"
+        if os.path.lexists(marker):
+            if _owned(marker):
+                return folder
+            return None
     return None
+
+
+def _owned(path: Path) -> bool:
+    """Whether a file or folder is not a link and belongs to the user who runs Anka."""
+    try:
+        status = os.lstat(path)
+    except OSError:
+        return False
+    if os.path.islink(path):
+        return False
+    if not hasattr(os, "getuid"):  # Windows: no owners to compare; the folder is not a link.
+        return True
+    return status.st_uid == os.getuid()
 
 
 def own_file(folder: Path, inside: Path, others: bool = False) -> Optional[Path]:
@@ -190,13 +211,23 @@ def patterns_of(value: Union[str, List[str], None]) -> Tuple[str, ...]:
     """Read file patterns, written as a list or with commas between them."""
     found: List[str] = []
     for item in [value] if isinstance(value, str) else (value or []):
-        depth, start = 0, 0
-        for index, char in enumerate(f"{item},"):
-            depth += (char == "{") - (char == "}")
-            if char == "," and depth <= 0:  # A comma in {a,b} is part of the pattern.
-                found.append(item[start:index].strip().strip("\"'").strip())
-                start = index + 1
-    return tuple(one for one in found if one and len(one) <= MAX_PATTERN_CHARS)[:MAX_PATTERNS]
+        found += _commas(item)
+    # Control characters would reach the terminal through /status, so such a pattern is dropped.
+    return tuple(
+        one for one in found if one and len(one) <= MAX_PATTERN_CHARS and one.isprintable()
+    )[:MAX_PATTERNS]
+
+
+def _commas(text: str) -> List[str]:
+    """Split at commas, except those inside {a,b}, and strip quotes and spaces around each part."""
+    found: List[str] = []
+    depth, start = 0, 0
+    for index, char in enumerate(f"{text},"):
+        depth += (char == "{") - (char == "}")
+        if char == "," and depth <= 0:  # A comma in {a,b} is part of the pattern.
+            found.append(text[start:index].strip().strip("\"'").strip())
+            start = index + 1
+    return found
 
 
 def split_head(text: str) -> Tuple[Optional[Fields], str]:
@@ -233,7 +264,7 @@ def split_head(text: str) -> Tuple[Optional[Fields], str]:
             name = ""
             continue
         if value.startswith("[") and value.endswith("]"):
-            fields[name] = [item.strip().strip("\"'") for item in value[1:-1].split(",")]
+            fields[name] = list(_commas(value[1:-1]))
         elif value:
             fields[name] = value.strip("\"'")
         else:
@@ -340,6 +371,7 @@ class Instructions:
         self._folders: set = set()
         # What the system prompt holds, and so stays when the conversation loses messages.
         self._kept: Tuple[set, set, int] = (set(), set(), self._room)
+        self._lock = threading.Lock()
 
     def at_start(self) -> List[Tuple[str, str]]:
         """Return name and text of what applies everywhere, the general ones first."""
@@ -359,7 +391,14 @@ class Instructions:
         self._folders.clear()
 
     def for_file(self, relative: str) -> str:
-        """Return what applies to a file the model reads or changes, if it is new to it."""
+        """Return what applies to a file the model reads or changes, if it is new to it.
+
+        Tool calls of one turn can run at the same time, so the bookkeeping is locked.
+        """
+        with self._lock:
+            return self._for_file(relative)
+
+    def _for_file(self, relative: str) -> str:
         found: List[Source] = []
         folder = self.root_path
         for part in PurePosixPath(relative).parts[:-1][:MAX_DEPTH]:

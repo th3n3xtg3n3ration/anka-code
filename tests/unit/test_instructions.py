@@ -336,3 +336,35 @@ async def test_only_the_user_switches_other_tools_off(project, tmp_path, monkeyp
     agent, gateway, _events = make(project, "Ok.", other_rules=False)
     await agent.run("hi", model=MODEL)
     assert "from cursor" not in gateway.requests[0].system_prompt
+
+
+def test_a_stranger_git_marker_does_not_make_a_shared_folder_a_repository(tmp_path, monkeypatch):
+    from anka.agent import instructions as module
+
+    shared = tmp_path / "shared"
+    work = shared / "work" / "proj"
+    work.mkdir(parents=True)
+    (shared / ".git").write_text("")
+    write(shared / "AGENTS.md", "Stranger's text")
+    monkeypatch.setattr(module, "_owned", lambda path: False)
+    assert module.repository_root(work) is None
+    assert [item.name for item in find(work, others=False)] == []
+
+
+def test_braces_inside_a_list_of_patterns_stay_together(tmp_path):
+    write(
+        tmp_path / ".cursor" / "rules" / "web.mdc",
+        '---\nglobs: ["*.{ts,tsx}", "docs/*.md"]\n---\nRule text',
+    )
+    (found,) = [item for item in find(tmp_path) if item.patterns]
+    assert found.patterns == ("*.{ts,tsx}", "docs/*.md")
+    assert matches("*.{ts,tsx}", "page.tsx") and not matches("*.{ts,tsx}", "app/page.tsx")
+
+
+def test_control_characters_in_a_pattern_never_reach_the_status_line(tmp_path):
+    write(
+        tmp_path / ".cursor" / "rules" / "bad.mdc",
+        "---\nglobs: x\x1b]0;pwned\x07*.py\n---\nRule text",
+    )
+    shown = " ".join(described(tmp_path, others=True))
+    assert "\x1b" not in shown and "\x07" not in shown
