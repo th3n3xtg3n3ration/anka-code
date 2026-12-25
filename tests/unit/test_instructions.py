@@ -5,6 +5,7 @@ import sys
 
 import pytest
 
+from anka.agent import engine
 from anka.agent.instructions import (
     MAX_INSTRUCTION_CHARS,
     MAX_TOTAL_CHARS,
@@ -107,6 +108,19 @@ async def test_a_folder_gives_its_instructions_once_with_the_first_file(project)
     # A new conversation has not seen them, and neither has one that went back.
     agent.toolbox.forget()
     assert "Views return JSON." in agent.toolbox.instructions.for_file("api/views.py")
+
+
+async def test_instructions_that_were_left_out_with_old_results_come_again(project, monkeypatch):
+    monkeypatch.setattr(engine, "RECENT_STEPS", 1)
+    monkeypatch.setattr(engine, "LEAVE_OUT_CHARS", 1)
+    monkeypatch.setattr(engine, "KEPT_RESULT_CHARS", 1)
+    write(project / "api" / "AGENTS.md", "Views return JSON.")
+    views, cart = call("read_file", path="api/views.py"), call("read_file", path="cart.py")
+    agent, gateway, _events = make(project, views, cart, cart, views, "Ok.")
+    await agent.run("look", model=MODEL)
+    first, *_others, last = gateway.results()
+    assert "left out here" in first and last.endswith("Views return JSON.")
+    assert agent.toolbox.instructions.later == ["api/AGENTS.md"]
 
 
 async def test_a_change_brings_the_rules_bound_to_its_path(project):

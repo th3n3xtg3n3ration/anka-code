@@ -772,6 +772,9 @@ class Agent:
             )
             if waiting >= LEAVE_OUT_CHARS:
                 self._left_out_before = end
+                # Instructions for folders came with such results; they come again.
+                if self.toolbox.instructions is not None:
+                    self.toolbox.instructions.again()
         return [
             AnkaMessage(
                 message.role,

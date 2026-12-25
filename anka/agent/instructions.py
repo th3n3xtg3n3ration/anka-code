@@ -357,7 +357,6 @@ class Instructions:
         self._given, self._texts = set(self._kept[0]), set(self._kept[1])
         self._room = self._kept[2]
         self._folders.clear()
-        self.later.clear()
 
     def for_file(self, relative: str) -> str:
         """Return what applies to a file the model reads or changes, if it is new to it."""
@@ -377,7 +376,7 @@ class Instructions:
         for source in found:
             text = "" if source.path in self._given else self._take(source)
             if text:
-                self.later.append(source.name)
+                self.later += [] if source.name in self.later else [source.name]
                 where = PurePosixPath(source.name).parent.as_posix()
                 scope = f"files that fit {', '.join(source.patterns)}" if source.patterns else where
                 blocks.append(
