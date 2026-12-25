@@ -87,6 +87,11 @@ def stamp_of(info: os.stat_result) -> Stamp:
     return info.st_mtime_ns, info.st_size, info.st_ino, info.st_ctime_ns
 
 
+def _look(handle: int, path: str) -> os.stat_result:
+    """Return the state of an open file, in the words of ``lstat``; on Windows those differ."""
+    return os.lstat(path) if os.name == "nt" else os.fstat(handle)
+
+
 def allocated(info: os.stat_result) -> int:
     """Return what a file takes on the disk; holes in it take nothing."""
     return min(info.st_size, getattr(info, "st_blocks", info.st_size) * 512)
@@ -306,18 +311,18 @@ class FileCopies:
             handle = os.open(path, READ_FLAGS)
             try:
                 # A change right after an earlier one could leave the same time behind.
-                age = time.time_ns() - os.fstat(handle).st_ctime_ns
+                age = time.time_ns() - _look(handle, path).st_ctime_ns
                 # Another computer's clock may be ahead; waiting would not help there.
                 if abs(age) < CLOCK_STEP_NS:
                     time.sleep((CLOCK_STEP_NS - age) / 1e9)
-                before = os.fstat(handle)
+                before = _look(handle, path)
                 if not stat.S_ISREG(before.st_mode):
                     raise NotKept(OTHER)
                 place, is_packed = self._copy(handle, before, used, packed)
                 kept = Kept(
                     stamp_of(before), before.st_mode & 0o777, place, is_packed, allocated(before)
                 )
-                if stamp_of(os.fstat(handle)) == kept.stamp:
+                if stamp_of(_look(handle, path)) == kept.stamp:
                     return kept
                 if is_packed:
                     del self._waiting[place - self._written :]

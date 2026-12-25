@@ -1154,6 +1154,8 @@ class Toolbox(WorkspaceTools):
         Undo deletes what counts as new here, so a file that may have existed before never does.
         """
         inodes = {missing.stamp[2] for missing in snapshot.missing.values() if missing.stamp[2]}
+        # Under a new name, their content is safe: it comes back under the old one.
+        held = {kept.stamp[2] for kept in snapshot.kept.values() if kept.stamp[2]}
         lost: Dict[str, List[str]] = {}
         before_revision = turn.revision
         for relative in sorted({*snapshot.kept, *snapshot.missing, *self._visible()[0]}):
@@ -1174,7 +1176,7 @@ class Toolbox(WorkspaceTools):
                 info is None
                 or not snapshot.complete
                 or info.st_ino in inodes
-                or _existed_before(path, info, snapshot.started)
+                or (info.st_ino not in held and _existed_before(path, info, snapshot.started))
             ):
                 continue  # Renamed, or only listed now: a limit or a rule of Git changed.
             if old is not None and info is not None and stamp_of(info) == old.stamp:

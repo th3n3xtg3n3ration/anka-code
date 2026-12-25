@@ -353,6 +353,7 @@ def test_copies_of_a_crashed_session_go_at_the_next_start_and_others_stay(sessio
     assert (session.root / "a.txt").read_text(encoding="utf-8") == "first\n"
 
 
+@pytest.mark.skipif(not POSIX, reason="open files cannot be deleted there")
 def test_copies_that_someone_deleted_are_made_again(session):
     session.command()
     shutil.rmtree(session.folders[0])

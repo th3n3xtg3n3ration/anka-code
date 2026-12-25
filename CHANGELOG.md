@@ -15,8 +15,6 @@ version may change commands and settings; the changes are listed here.
 - When a file cannot be covered by `/undo`, Anka says why. A full disk no longer turns a
   finished command into an error.
 
-## 0.21.1 (2026-12-25)
-
 Fixes from an audit of the older parts. Please update if you open projects of others.
 
 - A Python that a project brings along in `.venv` is only started inside the sandbox. Before,

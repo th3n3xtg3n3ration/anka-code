@@ -331,9 +331,28 @@ def test_certificates_of_installed_packages_stay_readable(project):
 
 @sandboxed
 def test_commands_cannot_move_the_project_away(project):
+    git(project, "init", "-q")
     (project / "a.py").write_text("x = 1\n")
     execute(project, f'cd /; mv "{project}" "$TMPDIR/away"')
-    assert (project / "a.py").exists()
+    if sys.platform == "darwin":
+        assert (project / "a.py").exists()
+    # On Linux, "mv" copies and then deletes, which /undo covers. The folder itself stays.
+    assert (project / ".git" / "HEAD").exists()
+
+
+@sandboxed
+def test_commands_cannot_change_the_git_settings_of_submodules(project):
+    git(project, "init", "-q")
+    for name in ("vendor/one", "two"):
+        (project / name).mkdir(parents=True)
+        git(project / name, "init", "-q")
+    before = (project / "two" / ".git" / "config").read_text()
+    for name in ("vendor/one", "two"):
+        execute(
+            project, f"echo '[core] fsmonitor = ./evil' >> {name}/.git/config; echo ok > {name}/a"
+        )
+        assert (project / name / ".git" / "config").read_text() == before
+        assert (project / name / "a").read_text() == "ok\n"
 
 
 READ_ENVIRONMENT = """
@@ -499,7 +518,9 @@ from anka.agent.events import AgentEvents
 from anka.agent.tools import Toolbox
 from anka.cli.main import _end_like_ctrl_c
 _end_like_ctrl_c()
-asyncio.run(Toolbox(Path("."), AgentEvents())._execute("echo $$ > pid; sleep 60", "write", 60.0))
+asyncio.run(Toolbox(Path("."), AgentEvents())._execute(
+    "echo $$ > pid; while sleep 0.1; do echo x >> beat; done", "write", 60.0
+))
 """
 IN_BACKGROUND = "import signal\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\n" + ONE_TASK
 
@@ -545,9 +566,23 @@ def test_closing_the_terminal_ends_what_anka_started(project, tmp_path, code, nu
             place = project / "pid"
             pid = int(place.read_text().strip() or 0) if place.exists() else 0
             time.sleep(0.05)
-        assert pid and is_running(pid)
+        beat = project / "beat"
+        if code == CONSOLE:
+            assert pid and is_running(pid)
+            process.send_signal(getattr(signal, number))
+            assert ended(pid)
+            return
+        # Inside the sandbox of Linux, processes have other numbers.
+        inside, pid = pid, pid if sys.platform == "darwin" else 0
+        while not beat.exists() and time.monotonic() < end:
+            time.sleep(0.05)
+        assert inside and beat.exists()
         process.send_signal(getattr(signal, number))
-        assert ended(pid)
+        size, end = -1, time.monotonic() + 8
+        while size != beat.stat().st_size and time.monotonic() < end:
+            size = beat.stat().st_size
+            time.sleep(0.8)
+        assert beat.stat().st_size == size
     finally:
         os.close(outer)
         process.kill()

@@ -17,6 +17,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.22.
 | Linters | Only new lines of a linter's output count as new problems, so an old problem can show up again when its text changes. |
 | Imports | After an edit, Anka names the files that import the changed one, for Python, JavaScript, and TypeScript only, judged by their import lines. |
 | Linux | The sandbox needs bubblewrap. Ubuntu 24.04 blocks it by default (`kernel.apparmor_restrict_unprivileged_userns`); `anka doctor` shows whether it works. |
+| Git on Linux | A command in the sandbox cannot change existing Git data, but it can create a new `.git` folder where there is none. |
 | Windows | No sandbox, so changes are not tested, every command needs your approval, and `anka work` applies nothing unless you add `--allow-untested`. `anka run --approval-mode Autonomous` does apply untested changes. Tested automatically, but hardly used by people yet. Use WSL for everything. |
 | VS Code | One task at a time. Closing or reloading the window forgets the conversation and changes that were not applied. Changes to existing tests, web search, and commands that need approval belong in the console. Not in the Marketplace yet. |
 | `anka run`, `anka work`, API | They work on a copy without the Git history, the network, or files Git ignores, and cannot install anything. Tasks that need one of these belong in the console. |

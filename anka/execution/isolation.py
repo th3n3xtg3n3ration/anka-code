@@ -64,6 +64,12 @@ SECRET_PATHS = (
 )
 
 
+# For the search for repositories inside the project; a command line has a limit too.
+MAX_LOOKED_AT = 5_000
+MAX_NESTED = 200
+NO_REPOSITORIES = {".git", ".venv", "venv", "node_modules", "__pycache__"}
+
+
 @dataclass
 class CommandResult:
     """Outcome of one isolated command."""
@@ -141,6 +147,33 @@ def _macos_wrapper(
     return ["/usr/bin/sandbox-exec", "-p", "\n".join(rules)]
 
 
+def _nested_repositories(roots: Sequence[Path]) -> List[Path]:
+    """Find the Git data of repositories in these folders, such as submodules.
+
+    Its settings can name programs that the user's own Git would start.
+    """
+    found: List[Path] = []
+    visited, level = 0, list(roots)
+    while level and visited < MAX_LOOKED_AT and len(found) < MAX_NESTED:
+        deeper: List[Path] = []
+        for folder in level:
+            visited += 1
+            try:
+                with os.scandir(folder) as entries:
+                    for entry in entries:
+                        if entry.name == ".git" and folder not in roots:
+                            if not entry.is_symlink():
+                                found.append(folder / ".git")
+                        elif entry.name not in NO_REPOSITORIES and entry.is_dir(
+                            follow_symlinks=False
+                        ):
+                            deeper.append(folder / entry.name)
+            except OSError:
+                continue
+        level = deeper
+    return found[:MAX_NESTED]
+
+
 def _linux_wrapper(
     scratch: Path, writable: Sequence[Path] = (), hidden: Sequence[Path] = ()
 ) -> List[str]:
@@ -167,6 +200,8 @@ def _linux_wrapper(
         for name in sorted(PROTECTED_NAMES):
             if (path / name).exists():
                 wrapper += ["--ro-bind", str(path / name), str(path / name)]
+    for path in _nested_repositories(writable):
+        wrapper += ["--ro-bind", str(path), str(path)]
     for path in hidden:
         wrapper += ["--ro-bind", "/dev/null", str(path)]
     return [*wrapper, "--bind", str(scratch), str(scratch)]
