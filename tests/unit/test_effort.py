@@ -320,6 +320,7 @@ class Task:
         self.effort, self.second_look, self.attempts, self.retry_model = "low", False, 1, ""
         self.last_outcome = None
         self.policy = Policy()
+        self.until, self.max_rounds = "", 5
         Task.made.append(self)
 
     async def execute_autonomous_task(self, *_arguments, **_options):
