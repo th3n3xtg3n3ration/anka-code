@@ -118,6 +118,18 @@ TURKISH: Dict[str, str] = {
     "Tests passed": "Testler geçti",
     "Tests passed after the repair": "Onarımdan sonra testler geçti",
     "Tests failed": "Testler başarısız",
+    "Checking the condition": "Koşula bakıyor",
+    "Condition holds": "Koşul sağlanıyor",
+    "Condition fails": "Koşul sağlanmıyor",
+    "round {number} of {count}": "{count} turun {number}.si",
+    "The condition holds already, so nothing was changed.": (
+        "Koşul zaten sağlanıyor, bu yüzden hiçbir şey değişmedi."
+    ),
+    "--until needs a command": "--until bir komut ister",
+    "until this succeeds: {command}": "şu komut başarılı olana kadar: {command}",
+    "--max-rounds only works together with --until": (
+        "--max-rounds yalnızca --until ile birlikte çalışır"
+    ),
     "Not tested": "Test edilmedi",
     "Only tests the change affects ran; all tests run once these pass": (
         "Yalnızca değişikliğin etkilediği testler çalıştı; bunlar geçince tüm testler çalışır"

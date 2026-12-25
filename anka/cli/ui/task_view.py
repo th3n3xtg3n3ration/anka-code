@@ -12,9 +12,10 @@ from rich.text import Text
 
 from anka.agent.events import Approval, Decision
 from anka.cli.language import t
-from anka.cli.ui.agent_view import AgentView
+from anka.cli.ui.agent_view import OUTPUT_LINES, AgentView
 from anka.cli.ui.live import LiveRegion
 from anka.cli.ui.palette import LOOK
+from anka.cli.ui.screen import plain
 from anka.cli.ui.style import make_console, printable
 from anka.execution.validation import ValidationStatus
 
@@ -124,6 +125,20 @@ class TaskView(AgentView):
             self._block(self._headline("Not tested", note=t(report.reason), color=LOOK.muted))
             return
         super().tests(report, attempt)
+
+    def condition(
+        self, command: str, met: bool, reason: str, output: str, number: int = 0, count: int = 0
+    ) -> None:
+        """Say how the user's own command ended, before the work or after a round."""
+        when = t("round {number} of {count}", number=number, count=count) if number else ""
+        note = " · ".join(part for part in (when, printable(reason)) if part)
+        title, color = ("Condition holds", LOOK.good) if met else ("Condition fails", LOOK.bad)
+        first, *more = command.splitlines() or [""]
+        self._block(self._headline(title, first + (" …" if more else ""), note, color, 200))
+        if met:
+            return
+        for line in printable(plain(output)).strip().splitlines()[-OUTPUT_LINES:]:
+            self._line(("  │ ", LOOK.faint), (line, LOOK.muted))
 
     def failed(self, reason: str) -> None:
         self._block(

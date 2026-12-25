@@ -45,7 +45,7 @@ from anka.cli.ui.spending import render_overview, shares
 from anka.cli.ui.style import make_console
 from anka.cli.ui.task_view import SideBySide
 from anka.cli.watch import Watcher, why_impossible
-from anka.execution.autonomous import AutonomousExecutor
+from anka.execution.autonomous import MAX_ROUNDS, AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import isolation_available
 from anka.execution.lane import Lane
@@ -262,12 +262,28 @@ if HAS_TYPER:
         continues: str = typer.Option(
             "", "--task", help="With --continue: the task_id that the last task must have"
         ),
+        until: Optional[str] = typer.Option(
+            None,
+            "--until",
+            help="A command that must succeed in the sandbox before the work counts as done",
+        ),
+        max_rounds: Optional[int] = typer.Option(
+            None,
+            "--max-rounds",
+            min=1,
+            max=20,
+            help=f"With --until: how often the model may go on with its output [{MAX_ROUNDS}]",
+        ),
         as_json: bool = typer.Option(
             False, "--json", help="Print the result as JSON; the steps go to stderr"
         ),
     ) -> None:
         """Run one task on a copy, test it, and ask before applying."""
         console = make_console(sys.stderr) if as_json else make_console()
+        if until is not None and not until.strip():
+            raise typer.BadParameter(t("--until needs a command"))
+        if max_rounds is not None and until is None:
+            raise typer.BadParameter(t("--max-rounds only works together with --until"))
         is_piped = task == "-"
         if is_piped:
             if stdin or sys.stdin.isatty():
@@ -291,6 +307,9 @@ if HAS_TYPER:
         console.print()
         console.print("[bold cyan]Task[/bold cyan]")
         console.print(f"  [bold white]{escape(task)}[/bold white]")
+        if until:
+            goal = t("until this succeeds: {command}", command=until.strip())
+            console.print(f"  [dim]{escape(goal)}[/dim]")
         console.print(
             f"  [dim]{escape(str(workspace))} · {normalized_mode} mode · "
             f"${budget:.2f} budget[/dim]\n"
@@ -309,6 +328,9 @@ if HAS_TYPER:
         executor.attempts = attempts or executor.attempts
         executor.retry_model = retry_model or executor.retry_model
         executor.remembers = True
+        # From this command line only; no file of the project can name a command.
+        executor.until = (until or "").strip()
+        executor.max_rounds = max_rounds or executor.max_rounds
         succeeded = asyncio.run(
             executor.execute_autonomous_task(
                 "\n\n".join(
