@@ -422,7 +422,7 @@ class TerminalComposer:
             and self.console.width >= MASCOT_COLUMNS
         )
 
-    def render_welcome(self, notice: str = "") -> None:
+    def render_welcome(self, notice: str = "", news: str = "") -> None:
         """Say where Anka is, what it uses, and how to begin."""
         state = self.state
         home = str(Path.home())
@@ -445,6 +445,8 @@ class TerminalComposer:
         self.console.print(Rule(style=LOOK.faint))
         if notice:
             self.console.print(Text(notice, LOOK.warn))
+        if news:
+            self.console.print(Text(news, LOOK.muted))
         self.console.print()
         for key, meaning in HINTS:
             self.console.print(Text.assemble((f"{key:<10}", LOOK.accent), (t(meaning), LOOK.muted)))

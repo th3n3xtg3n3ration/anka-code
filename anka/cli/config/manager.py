@@ -182,6 +182,13 @@ class AnkaCLIConfig(BaseModel):
 
 # A repository must not choose where code is sent, what is spent, or which programs start. Nor
 # what shows up on the user's desktop, whether notes are kept, or what the model is told to follow.
+
+    # Look once a day whether a newer Anka exists; see ``anka.cli.update``.
+    update_check: bool = True
+
+
+# A repository must not choose where code is sent, what is spent, which programs start, or
+# whether Anka asks for news about itself.
 PERSONAL_SETTINGS = (
     "endpoints",
     "fallback_models",
@@ -193,6 +200,7 @@ PERSONAL_SETTINGS = (
     "notify",
     "memory",
     "instructions",
+    "update_check",
 )
 
 

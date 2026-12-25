@@ -320,6 +320,36 @@ TURKISH: Dict[str, str] = {
     "In an open console, /mcp restart uses it.": "Açık bir konsolda /mcp restart ile kullanılır.",
     "Signed out of {name}": "Çıkış yapıldı: {name}",
     "You were not signed in": "Zaten giriş yapılmamıştı",
+    # Updates
+    "Anka Code {new} is out, you have {old}: anka update": (
+        "Anka Code {new} çıktı, sende {old} var: anka update"
+    ),
+    "You have the newest version: {version}": "En yeni sürüm sende: {version}",
+    "The newest release is {new}; this is {old}": "En yeni sürüm {new}; bu ise {old}",
+    "Could not ask for the newest version. Try again later.": (
+        "En yeni sürüm sorulamadı. Daha sonra yeniden dene."
+    ),
+    "This is a development checkout in {folder}, so nothing was changed.": (
+        "Bu, {folder} klasöründeki bir geliştirme kopyası; bu yüzden hiçbir şey değiştirilmedi."
+    ),
+    "To update it:": "Güncellemek için:",
+    "{tool} installed this Anka, but is not on your PATH, so nothing was changed. To update it:": (
+        "Bu Anka {tool} ile kurulmuş ama o PATH'inde yok; bu yüzden hiçbir şey değiştirilmedi. "
+        "Güncellemek için:"
+    ),
+    "Could not tell how this Anka was installed, so nothing was changed. "
+    "If pip installed it, this updates it:": (
+        "Bu Anka'nın nasıl kurulduğu anlaşılamadı; bu yüzden hiçbir şey değiştirilmedi. "
+        "pip ile kurulduysa şu komut günceller:"
+    ),
+    "Installed with {tool}. Updating with:": "{tool} ile kurulmuş. Şu komutla güncelleniyor:",
+    "The update did not work (exit code {code}). You have {version}.": (
+        "Güncelleme olmadı (çıkış kodu {code}). Sendeki sürüm: {version}."
+    ),
+    "Still {version}: where it was installed from has nothing newer.": (
+        "Hâlâ {version}: kurulduğu yerde daha yenisi yok."
+    ),
+    "Updated: {old} → {new}": "Güncellendi: {old} → {new}",
     "{count} tool": "{count} araç",
     "{count} tools": "{count} araç",
     "ended": "sonlandı",
