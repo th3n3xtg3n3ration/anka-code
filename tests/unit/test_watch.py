@@ -148,6 +148,26 @@ async def test_affected_files_without_a_test_are_no_success(shop):  # noqa: F811
 
 
 @needs_sandbox
+@pytest.mark.parametrize("broken", ["loaded by name", "far away", "exits"])
+async def test_what_may_miss_a_failure_is_no_success(shop, broken):  # noqa: F811
+    saved = ["shop/b.py"]
+    if broken == "loaded by name":
+        (shop / "shop/plug.py").write_text("X = 0\n", encoding="utf-8")
+        saved.append("shop/plug.py")
+    elif broken == "far away":
+        for number, before in enumerate(["b", "m0", "m1", "m2", "m3"]):
+            text = f"from shop import {before}\n"
+            (shop / f"shop/m{number}.py").write_text(text, encoding="utf-8")
+        text = "from shop import m4\ndef test_far():\n    assert 0\n"
+        (shop / "tests/test_far.py").write_text(text, encoding="utf-8")
+    else:
+        text = "import os\ndef b():\n    os._exit(1)\n"
+        (shop / "shop/b.py").write_text(text, encoding="utf-8")
+    report = await WorkspaceValidator(shop).current_async(saved)
+    assert report is None or report.status is FAILED
+
+
+@needs_sandbox
 async def test_a_cancelled_run_has_ended_when_the_cancellation_returns(shop):  # noqa: F811
     slow = "import time\n\n\ndef test_a():\n    time.sleep(60)\n"
     (shop / "tests/test_0.py").write_text(slow, encoding="utf-8")

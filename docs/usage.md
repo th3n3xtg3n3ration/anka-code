@@ -221,7 +221,7 @@ last task is kept, with its code, in `~/.anka/last-tasks`, readable by you alone
 It waits until saving has settled, and a save during a run starts it again. Files that Git
 ignores do not count. If all tests take less than 10 seconds, they all run after the affected
 ones. Otherwise Anka says that no others ran, and `a` runs all of them. When it cannot tell
-which tests are affected, all of them run.
+which tests are affected, all of them run; for other languages than Python that is always so.
 
 When tests fail, you see the end of their output. Nothing is sent to a model until you press
 `Enter`. Then Anka works on a copy like `anka run`, shows the change, and asks before applying

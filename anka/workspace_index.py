@@ -40,12 +40,12 @@ class WorkspaceIndex:
 
     def every_file(self) -> List[str]:
         """Return all paths, however many, for work that must not miss one."""
-        listed = self._git_files()
+        listed = self.git_files()
         return self._walk(None) if listed is None else listed
 
     def _index_files(self) -> List[str]:
         """Return deterministic repository paths, preferring Git's own index."""
-        git_files = self._git_files()
+        git_files = self.git_files()
         if git_files is not None:
             return git_files[:MAX_INDEXED_FILES]
         return self._walk(MAX_INDEXED_FILES)
@@ -75,7 +75,8 @@ class WorkspaceIndex:
             level = sorted(deeper)
         return sorted(found[:limit], key=_files_first)
 
-    def _git_files(self) -> Optional[List[str]]:
+    def git_files(self) -> Optional[List[str]]:
+        """Return all paths that Git lists, or None without Git."""
         try:
             result = subprocess.run(
                 ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],

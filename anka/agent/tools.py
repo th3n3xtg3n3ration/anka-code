@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import glob
 import html.parser
 import json
 import os
@@ -11,9 +12,10 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 import urllib.request
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import (
     Any,
     Awaitable,
@@ -67,6 +69,7 @@ from anka.execution.isolation import (
 from anka.execution.toolchains import build_environment
 from anka.execution.validation import ValidationStatus
 from anka.workspace import resolve_workspace_path
+from anka.workspace_index import MAX_INDEXED_FILES
 
 MAX_RESULT_CHARS = 16_000
 MAX_LISTED_FILES = 300
@@ -76,8 +79,11 @@ MAX_USERS = 12
 MAX_CHANGED_NAMES = 4
 MAX_RENAMED_LINES = 100
 FORMAT_SECONDS = 60.0
+MAX_GLOBS = 50
 MAX_SNAPSHOT_FILE_BYTES = 1_000_000
 MAX_SNAPSHOT_BYTES = 64_000_000
+# File systems round their times, and may lag a little behind the clock.
+CLOCK_STEP_NS = 20_000_000
 MAX_FETCH_BYTES = 2_000_000
 # "review" is "plan" without the request to present a plan.
 READ_ONLY_MODES = {"plan", "review", "research"}
@@ -220,6 +226,19 @@ class ToolOutcome:
 
 
 @dataclass
+class Snapshot:
+    """The project's files before a command."""
+
+    started: int = field(default_factory=time.time_ns)
+    # Whether all files are in here, so that any other one is new.
+    complete: bool = True
+    # Time, size, content, and mode.
+    kept: Dict[str, Tuple[int, int, bytes, int]] = field(default_factory=dict)
+    # Too large to keep: time, size, and inode.
+    not_kept: Dict[str, Tuple[int, int, int]] = field(default_factory=dict)
+
+
+@dataclass
 class TurnContext:
     """What tools need to know about the running turn."""
 
@@ -333,7 +352,7 @@ class Toolbox(WorkspaceTools):
             if refusal:
                 raise ToolError(f"a hook of the user stopped this: {refusal}")
             outcome = await (tool(args, turn) if tool else self._call_mcp(name, args, turn))
-        except (ToolError, RuntimeError, OSError) as exc:
+        except (ValueError, RuntimeError, OSError) as exc:  # An odd argument ends no turn.
             outcome = ToolOutcome(f"Error: {exc}", failed=True)
         outcome.content = remarks + outcome.content
         if len(outcome.content) > MAX_RESULT_CHARS:
@@ -422,15 +441,19 @@ class Toolbox(WorkspaceTools):
         return result.returncode == 0
 
     async def _tool_list_files(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
-        pattern = str(args.get("pattern") or "").strip()
-        pattern = pattern[2:] if pattern.startswith("./") else pattern
-        files = self._files(pattern if pattern not in {"", "*", "**", "**/*"} else None)
-        if not files and pattern:  # A bare folder name, or "**" that fnmatch reads literally.
-            plain = pattern.rstrip("/*").replace("**/", "")
-            files = [
+        globs = self._globs(str(args.get("pattern") or ""))
+        files = self._files()
+        if globs:
+            files = sorted({path for item in globs for path in self._files(item)})
+        if not files:  # A folder further down, a pattern only Git reads, or a folder like .github.
+            found = {
                 path
+                for item in (one.replace("**/", "") for one in globs)
                 for path in self._files()
-                if path.startswith(f"{plain}/") or Path(path).match(pattern.replace("**/", ""))
+                if Path(path).match(item) or f"/{item.rstrip('/*')}/" in f"/{path}"
+            }
+            files = sorted(found) or [
+                path for path in self._matching(globs) if (self.root_path / path).is_file()
             ]
         if len(files) <= MAX_LISTED_FILES:
             return ToolOutcome("\n".join(files) or "No files", note=_count(len(files), "file"))
@@ -541,27 +564,40 @@ class Toolbox(WorkspaceTools):
     def _globs(self, files: str) -> List[str]:
         """Read what models send to limit files: a folder, "*.{js,ts}", or "*.js, *.ts"."""
         result = []
-        for item in re.split(r",(?![^{}]*\})", files):
+        for item in _expanded(files):
             item = item.strip()
-            if Path(item).is_absolute():
+            if ".." in PurePosixPath(item).parts:
+                raise ToolError(f"{item} may lead out of the project; name its files from the root")
+            if item.strip("/") and Path(item).is_absolute():
                 item = self._relative(item)[0]
             item = item[2:] if item.startswith("./") else item
-            if item in {"", ".", "*", "**", "**/*"}:
-                continue
-            braces = re.fullmatch(r"([^{}]*)\{([^{}]*)\}([^{}]*)", item)
-            parts = braces[2].split(",") if braces else [""]
-            for part in parts:
-                glob = f"{braces[1]}{part.strip()}{braces[3]}" if braces else item
-                if glob.endswith("/") or (self.root_path / glob).is_dir():
-                    glob = f"{glob.rstrip('/')}/**"
-                result.append(glob)
+            if item.strip("/") in {"", ".", "*", "**", "**/*"}:
+                return []  # Everything, whatever else is named.
+            place = self.root_path / item
+            if place.exists():  # Its name may hold brackets, such as "app/[id]".
+                item = glob.escape(item.rstrip("/"))
+            result.append(f"{item.rstrip('/')}/**" if place.is_dir() or item[-1] == "/" else item)
         return result
 
     def _matching(self, globs: Sequence[str]) -> List[str]:
-        """Return the files that one of the globs fits, or all without any."""
+        """Return the files that one of the globs fits as Git reads it, or all without any."""
+        command = ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--"]
+        try:
+            result = subprocess.run(
+                [*command, *(_pathspecs(globs) or ["."]), *SENSITIVE_PATHSPECS],
+                cwd=self.root_path,
+                capture_output=True,
+                timeout=20,
+                check=False,
+            )
+            if result.returncode == 0:
+                paths = result.stdout.decode("utf-8", errors="replace").split("\0")
+                return sorted({path for path in paths if path and not self._is_sensitive(path)})
+        except (OSError, subprocess.SubprocessError):
+            pass
         if not globs:
             return self._files()
-        return sorted({path for glob in globs for path in self._files(glob)})
+        return sorted({path for item in globs for path in self._files(item)})
 
     def _grep(self, pattern: str, files: Sequence[str], plain: bool = False) -> List[str]:
         try:
@@ -572,12 +608,11 @@ class Toolbox(WorkspaceTools):
         # Git's own search is fast, but its dialect lacks escapes such as \d.
         simple = plain or re.search(r"\\[A-Za-z]|\(\?", pattern) is None
         if simple:
-            globs = [f":(glob){item}" if "/" in item else f":(glob)**/{item}" for item in files]
             command = ["git", "grep", "--untracked", "-nIi", "-F" if plain else "-E"]
             command += ["-e", pattern, "--"]
             try:
                 result = subprocess.run(
-                    [*command, *(globs or ["."]), *SENSITIVE_PATHSPECS],
+                    [*command, *(_pathspecs(files) or ["."]), *SENSITIVE_PATHSPECS],
                     cwd=self.root_path,
                     capture_output=True,
                     timeout=20,
@@ -887,10 +922,10 @@ class Toolbox(WorkspaceTools):
                 if not decision.allowed:
                     return _declined()
 
-        snapshot = self._snapshot() if access != "read" else {}
+        snapshot = self._snapshot() if access != "read" else Snapshot()
         result = await self._execute(command, access, float(timeout))
         if access != "read":
-            known = {*snapshot, *turn.checkpoint.changed}
+            known = {*snapshot.kept, *turn.checkpoint.changed}
             self._record_side_effects(snapshot, turn)
             turn.leftovers.update(set(turn.checkpoint.changed) - known)
         turn.commands.append(command)
@@ -1066,19 +1101,28 @@ class Toolbox(WorkspaceTools):
         found = [*self.root_path.glob("*"), *self.root_path.glob("[!.]*/*")]
         return [path for path in found if self._is_sensitive(path.name) and path.is_file()]
 
-    def _snapshot(self) -> Dict[str, Tuple[int, int, bytes, int]]:
+    def _visible(self) -> List[str]:
+        """Return the files whose changes are recorded, without a limit where Git lists them."""
+        files = self.index.git_files()
+        return self._files() if files is None else [x for x in files if not self._is_sensitive(x)]
+
+    def _snapshot(self) -> Snapshot:
         """Remember file contents, so that what a command changes can be undone."""
-        snapshot, total = {}, 0
-        for relative in self._files():
+        snapshot, total = Snapshot(), 0
+        files = self._visible()
+        snapshot.complete = len(files) < MAX_INDEXED_FILES or self.index.git_files() is not None
+        for relative in files:
             path = self.root_path / relative
             try:
                 info = path.lstat()
-                if path.is_symlink() or info.st_size > MAX_SNAPSHOT_FILE_BYTES:
+                if path.is_symlink():
+                    continue
+                too_much = total + info.st_size > MAX_SNAPSHOT_BYTES
+                if too_much or info.st_size > MAX_SNAPSHOT_FILE_BYTES:
+                    snapshot.not_kept[relative] = (info.st_mtime_ns, info.st_size, info.st_ino)
                     continue
                 total += info.st_size
-                if total > MAX_SNAPSHOT_BYTES:
-                    break
-                snapshot[relative] = (
+                snapshot.kept[relative] = (
                     info.st_mtime_ns,
                     info.st_size,
                     path.read_bytes(),
@@ -1088,20 +1132,39 @@ class Toolbox(WorkspaceTools):
                 continue
         return snapshot
 
-    def _record_side_effects(
-        self, snapshot: Dict[str, Tuple[int, int, bytes, int]], turn: TurnContext
-    ) -> None:
-        for relative in {*snapshot, *self._files()}:
+    def _record_side_effects(self, snapshot: Snapshot, turn: TurnContext) -> None:
+        """Record what a command changed.
+
+        Undo deletes what counts as new here, so a file that may have existed before never does.
+        """
+        inodes = {inode for *_, inode in snapshot.not_kept.values() if inode}
+        lost = []
+        for relative in sorted({*snapshot.kept, *snapshot.not_kept, *self._visible()}):
             path = self.root_path / relative
-            old = snapshot.get(relative)
+            old, unknown = snapshot.kept.get(relative), snapshot.not_kept.get(relative)
             try:
                 info = path.lstat()
+                if unknown is not None:
+                    if (info.st_mtime_ns, info.st_size) != unknown[:2]:
+                        lost.append(relative)
+                    continue
+                if old is None and (
+                    not snapshot.complete
+                    or info.st_ino in inodes
+                    or info.st_ctime_ns < snapshot.started - CLOCK_STEP_NS
+                ):
+                    continue  # Renamed, or only listed now: a limit or a rule of Git changed.
                 if path.is_symlink() or info.st_size > MAX_SNAPSHOT_FILE_BYTES:
+                    if old is not None:
+                        lost.append(relative)
                     continue
                 if old is not None and (info.st_mtime_ns, info.st_size) == old[:2]:
                     continue
                 after: Optional[bytes] = path.read_bytes()
             except FileNotFoundError:
+                if unknown is not None:
+                    lost.append(relative)
+                    continue
                 after = None
             except OSError:
                 continue
@@ -1109,6 +1172,10 @@ class Toolbox(WorkspaceTools):
             if after != before:
                 turn.checkpoint.record(relative, before, after, old[3] if old else 0o644)
                 turn.revision += 1
+        if lost:
+            turn.revision += 1
+            more = f" and {len(lost) - 5} more" if len(lost) > 5 else ""
+            self.events.notice(f"Too large for /undo: {', '.join(lost[:5])}{more}")
 
     # The web and the user -------------------------------------------------
 
@@ -1245,6 +1312,26 @@ def _looks_like_tests(command: str) -> bool:
 
 def _decoded(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
+
+
+def _expanded(files: str) -> List[str]:
+    """Split "*.js, *.ts" and write out every "{js,ts}"."""
+    waiting, done = re.split(r",(?![^{}]*\})", files), []
+    while waiting and len(done) + len(waiting) <= MAX_GLOBS:
+        item = waiting.pop(0)
+        braces = re.search(r"\{([^{}]*,[^{}]*)\}", item)
+        if braces is None:
+            done.append(item)
+            continue
+        head, tail = item[: braces.start()], item[braces.end() :]
+        waiting = [f"{head}{part.strip()}{tail}" for part in braces[1].split(",")] + waiting
+    if waiting:
+        raise ToolError(f"too many patterns at once; give at most {MAX_GLOBS}")
+    return done
+
+
+def _pathspecs(globs: Sequence[str]) -> List[str]:
+    return [f":(glob){item}" if "/" in item else f":(glob)**/{item}" for item in globs]
 
 
 def _only_crlf(data: bytes) -> bool:

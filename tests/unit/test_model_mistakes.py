@@ -2,13 +2,16 @@
 
 import json
 import subprocess
+import time
 
 import pytest
 
-from anka.agent import AgentEvents
+from anka import workspace_index
+from anka.agent import AgentEvents, tools
 from anka.agent.engine import _text_calls
 from anka.agent.hooks import Hooks
 from anka.agent.tools import MAX_RESULT_CHARS, Toolbox, TurnContext
+from anka.conversation import tools as conversation_tools
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import isolation_available
 from anka.models.adapters.chat_format import tool_call
@@ -315,10 +318,116 @@ def test_a_limit_leaves_out_the_deepest_files_and_links_are_not_followed(tmp_pat
         (tmp_path / path).write_text("x", encoding="utf-8")
     (tmp_path / "loop").symlink_to(tmp_path, target_is_directory=True)
     index = WorkspaceIndex(tmp_path)
-    monkeypatch.setattr(index, "_git_files", lambda: None)
+    monkeypatch.setattr(index, "git_files", lambda: None)
     assert index.list_files() == ["b.txt", "a/a.txt", "a/b/c/d/e/deep.txt", "z/z.txt"]
     assert index.every_file() == index.list_files()
     monkeypatch.setattr("anka.workspace_index.MAX_INDEXED_FILES", 3)
     assert index.list_files() == ["b.txt", "a/a.txt", "z/z.txt"]
     monkeypatch.setattr("anka.workspace_index.MAX_INDEXED_FOLDERS", 1)
     assert index.list_files() == ["b.txt"]
+
+
+async def test_text_that_begins_with_a_number_is_no_line_number(shop):
+    ports = "port 80\n  8080: web\nweb\n"
+    _outcome, now = await edit(shop, "8080: web ", "8080: api", ports)
+    assert now == ports.replace("8080: web", "8080: api")
+
+
+# Finding ----------------------------------------------------------------
+
+
+async def test_a_search_never_leaves_the_project(tmp_path):
+    root, other = tmp_path / "all" / "mine", tmp_path / "all" / "other"
+    root.mkdir(parents=True)
+    other.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path / "all", check=True)
+    for folder in (root, other):
+        (folder / "x.py").write_text("password = 1\n", encoding="utf-8")
+        (folder / ".env").write_text("password=secret\n", encoding="utf-8")
+    for files in ("..", "../other", "*.py,../other/*", "{x.py,../other/.env}", str(other)):
+        for name in ("search", "list_files"):
+            outcome = await use(root, name, {"pattern": "password", "files": files, "path": files})
+            assert "secret" not in outcome.content and "other/" not in outcome.content.split(": ")
+    for files in ("", ".", ".env", str(root)):
+        outcome = await use(root, "search", {"pattern": "password", "files": files})
+        assert "secret" not in outcome.content
+
+
+@pytest.mark.parametrize("folder", [".", "/", "./", "", "*", "ROOT"])
+async def test_listing_the_whole_project_in_other_words(shop, folder):
+    folder = str(shop) if folder == "ROOT" else folder
+    for name in ("path", "pattern"):
+        assert (await use(shop, "list_files", {name: folder})).content == "shop/cart.py"
+
+
+async def test_folders_with_brackets_or_a_dot_and_several_braces_are_found(shop):
+    for name in ("app/[id]/page.tsx", ".github/ci.yml", "shop/a.ts"):
+        (shop / name).parent.mkdir(parents=True, exist_ok=True)
+        (shop / name).write_text("needle = 1\n", encoding="utf-8")
+    for files, found in (
+        ("app/[id]", ["app/[id]/page.tsx"]),
+        ("app/[id]/page.tsx", ["app/[id]/page.tsx"]),
+        (".github", [".github/ci.yml"]),
+        ("{app,shop}/**/*.{ts,tsx}", ["app/[id]/page.tsx", "shop/a.ts"]),
+    ):
+        for pattern in ("needle", r"\bneedle\b"):
+            outcome = await use(shop, "search", {"pattern": pattern, "files": files})
+            assert [line.split(":")[0] for line in outcome.content.splitlines()] == found
+        outcome = await use(shop, "search", {"pattern": "absent", "files": files})
+        assert outcome.content == "No matches"
+    assert (await use(shop, "list_files", {"path": "app/[id]"})).content == "app/[id]/page.tsx"
+    assert (await use(shop, "search", {"pattern": "x", "files": "{a,b}" * 9})).failed
+
+
+# Undo -------------------------------------------------------------------
+
+
+@pytest.mark.skipif(not isolation_available(), reason="needs a sandbox")
+@pytest.mark.parametrize("git", [True, False])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo hi",
+        "rm a.txt",
+        "echo more >> f.txt",
+        "mv f.txt g.txt",
+        "printf x > big.bin",
+        "printf '' > .gitignore",
+        "touch new.txt",
+    ],
+)
+async def test_undo_never_deletes_what_was_there_before(tmp_path, monkeypatch, command, git):
+    root = tmp_path / "project"
+    root.mkdir()
+    for name in "abcdef":
+        (root / f"{name}.txt").write_text(name * 1000, encoding="utf-8")
+    (root / "big.bin").write_bytes(b"x" * 9000)
+    (root / "ignored.log").write_text("mine", encoding="utf-8")
+    if git:
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        (root / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    monkeypatch.setattr(tools, "MAX_SNAPSHOT_BYTES", 3_500)
+    monkeypatch.setattr(tools, "MAX_SNAPSHOT_FILE_BYTES", 8_000)
+    if not git:
+        monkeypatch.setattr(workspace_index, "MAX_INDEXED_FILES", 5)
+        monkeypatch.setattr(conversation_tools, "MAX_INDEXED_FILES", 5)
+        monkeypatch.setattr(tools, "MAX_INDEXED_FILES", 5)
+    before = {path.name: path.read_bytes() for path in root.glob("*.*") if path.is_file()}
+    time.sleep(0.05)
+    store = CheckpointStore(root, tmp_path / "state")
+    checkpoint = store.begin("test")
+    box = Toolbox(root, AgentEvents())
+    arguments = {"command": command, "access": "write"}
+    outcome = await box.call(tool_call("run_command", arguments), TurnContext("auto", checkpoint))
+    box.close()
+    assert not outcome.failed
+    contents = {path.read_bytes() for path in root.glob("*.*") if path.is_file()}
+    changed = checkpoint.changed
+    checkpoint.finish()
+    if changed:
+        store.undo()
+    after = {path.name: path.read_bytes() for path in root.glob("*.*") if path.is_file()}
+    # Whatever the command left is still there, apart from what it made itself.
+    assert contents - {b""} <= set(after.values())
+    assert after["a.txt"] == before["a.txt"] and after["ignored.log"] == b"mine"
+    assert ("new.txt" in after) is (command == "touch new.txt" and not git)

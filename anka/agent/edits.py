@@ -27,13 +27,21 @@ def edited(raw: str, old: str, new: str, replace_all: bool = False) -> str:
     """Return the file with ``old`` replaced; the line ends around it stay as they are."""
     text = LINE_END.sub("\n", raw)
     old, new = old.replace("\r\n", "\n"), new.replace("\r\n", "\n")
-    old, new = _without_numbers(old, new, text)
     if old == new:
         raise ToolError("old_text and new_text are the same")
-    return _put_in(raw, text, _find(text, old, new, replace_all))
+    spans = _find(text, old, new, replace_all)
+    if spans is None:  # Only now: a text may really begin with "80: ".
+        plain, plain_new = _without_numbers(old, new)
+        if plain != old:
+            if plain == plain_new:
+                raise ToolError("old_text and new_text are the same")
+            old, spans = plain, _find(text, plain, plain_new, replace_all)
+    if spans is None:
+        raise ToolError(_not_found(text.split("\n"), old.strip("\n").split("\n")))
+    return _put_in(raw, text, spans)
 
 
-def _find(text: str, old: str, new: str, replace_all: bool) -> List[Span]:
+def _find(text: str, old: str, new: str, replace_all: bool) -> Optional[List[Span]]:
     """Locate ``old``, forgiving only differences in trailing or leading whitespace."""
     if replace_all and old in text:
         return [(*match.span(), new) for match in re.finditer(re.escape(old), text)]
@@ -81,7 +89,7 @@ def _find(text: str, old: str, new: str, replace_all: bool) -> List[Span]:
             # Without this, a deleted line would leave an empty one behind.
             end += not new and old.endswith("\n") and end < len(text)
             return [(start, end, "\n".join(replacement))]
-    raise ToolError(_not_found(lines, wanted))
+    return None
 
 
 def _at_lines(text: str, places: Sequence[int]) -> str:
@@ -135,10 +143,8 @@ def _shown(lines: List[str], first: int, end: int) -> str:
     return "\n".join(shown)
 
 
-def _without_numbers(old: str, new: str, text: str) -> Tuple[str, str]:
+def _without_numbers(old: str, new: str) -> Tuple[str, str]:
     """Drop the "12: " prefixes of read_file when a model copied them along."""
-    if old in text:
-        return old, new
     numbers, plain = _numbers(old)
     if not numbers or None in numbers:
         return old, new

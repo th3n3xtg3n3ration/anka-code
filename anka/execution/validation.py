@@ -320,25 +320,12 @@ class WorkspaceValidator:
         cancelled = self._cancelled
         if self.commands or not isolation_available():
             return None
-        if any(
-            not path.endswith((".py", ".go")) or Path(path).name in TEST_SETTINGS for path in paths
-        ):
+        if any(not path.endswith(".py") or Path(path).name in TEST_SETTINGS for path in paths):
             return None  # Any test may read such a file.
-        tests = ProjectTests(self.root_path, {}, paths)
-        found = ValidationReport(ValidationStatus.PASSED, affected_only=True)
-        for label, ending in ((PYTEST, ".py"), (GO, ".go")):
-            if not any(path.endswith(ending) for path in paths):
-                continue
-            targets = tests.affected(label)
-            if not targets or tuple(targets) in self._unsuitable:
-                return None
-            _, report = self._run_affected(label, targets, (), self.timeout_seconds, cancelled)
-            if report is None or report.status is ValidationStatus.FAILED:
-                return report
-            found.commands += report.commands
-            found.output += report.output
-            found.duration_seconds += report.duration_seconds
-        return found if found.commands else None
+        targets = ProjectTests(self.root_path, {}, paths).affected(PYTEST, all_of_them=True)
+        if not targets:
+            return None
+        return self._run_affected(PYTEST, targets, (), self.timeout_seconds, cancelled)[1]
 
     def _run_affected(
         self,
@@ -373,8 +360,8 @@ class WorkspaceValidator:
             failed = run.failed(result)
             if failed is None or (failed and NOT_DOWNLOADED.search(result.output)):
                 return None, None
-            if run.python and result.returncode == PYTEST_NO_TESTS:
-                return False, None
+            if not failed and result.returncode != 0:
+                return False, None  # No failure to show, but no success either.
             return failed, ValidationReport(
                 ValidationStatus.FAILED if failed else ValidationStatus.PASSED,
                 f"{run.label} exited with code {result.returncode}" if failed else "",

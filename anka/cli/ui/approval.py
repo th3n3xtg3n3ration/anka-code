@@ -53,7 +53,9 @@ class ApprovalManager:
         if self.chooser is not None:
             return await self.chooser(title, options)
         if self.input_reader is None and sys.stdin.isatty() and self.console.is_terminal:
-            return await Menu(title, options).run_async()
+            menu = Menu(title, options)
+            menu.forget_keys()
+            return await menu.run_async()
         self.console.print(title)
         for option in options:
             self.console.print(f"  {option.key}  {option.label}", highlight=False)

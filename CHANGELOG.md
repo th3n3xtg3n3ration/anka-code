@@ -24,6 +24,12 @@ Fixed:
   copied line numbers along, mixed up tabs and spaces, or lost some of the indentation. What is
   clear is now put right; the rest is refused, with the lines the next try needs.
 - Replacing a whole file changed its CRLF line endings.
+- After a command in a project of more than 64 MB or 2,000 files, `/undo` could delete files
+  that the command had never touched. It now removes only what is certainly new, and Anka says
+  when a changed file was too large to keep.
+- In a project that is part of a larger Git repository, a search for `../other` could read
+  files next to the project, including `.env` files.
+- A key pressed before a change was shown could accept it.
 
 ## 0.20.0 (2026-12-25)
 

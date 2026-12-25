@@ -9,7 +9,7 @@ import json
 import os
 import re
 from pathlib import Path, PurePosixPath
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from anka.execution.isolation import CommandResult
 from anka.execution.workspace_copy import workspace_files
@@ -93,17 +93,22 @@ class ProjectTests:
         self.files = sorted(name for name in names if changed.get(name, b"") is not None)
         self.all = {PYTEST: self._python_tests(), GO: self._go_packages()}
 
-    def affected(self, label: str) -> List[str]:
-        """Return test files or Go packages that the change concerns; none if too many."""
+    def affected(self, label: str, all_of_them: bool = False) -> List[str]:
+        """Return test files or Go packages that the change concerns; none if too many.
+
+        ``all_of_them``: none either if some that it concerns may be missing.
+        """
         tests = self.all[label]
         limit = min(MAX_TARGETS, len(tests) // 2)
+        if label == GO and all_of_them:
+            return []  # Nobody looks for the packages that import these.
         if label == GO:
             packages = {_package(path) for path in self.changed if path.endswith(".go")}
             found = sorted(packages & tests)
             return found if len(found) <= limit else []
-        return self._importing(tests, limit)
+        return self._importing(tests, limit, all_of_them)
 
-    def _importing(self, tests: Set[str], limit: int) -> List[str]:
+    def _importing(self, tests: Set[str], limit: int, all_of_them: bool) -> List[str]:
         """Follow the imports from the changed files, the nearest tests first."""
         from anka.agent.usages import import_lines, users_among  # It imports the validator.
 
@@ -112,6 +117,14 @@ class ProjectTests:
         if not level or len(found) > limit:
             return []
         lines = import_lines(self.files, self.root, self.contents)
+        if all_of_them:
+            reached: Set[str] = set()
+            for path in level:
+                users = _all_users(path, lines)
+                if users is None or not users & tests:
+                    return []  # Something else must use it, in a way that is not visible.
+                reached |= users & tests
+            return sorted(reached) if len(reached) <= limit else []
         seen = set(level)
         for _ in range(MAX_DEPTH):
             if len(seen) > MAX_FOLLOWED:
@@ -192,6 +205,20 @@ class AffectedRun:
         if result.returncode == 0:
             return False
         return True if GO_FAILED.search(result.output) else None
+
+
+def _all_users(path: str, lines: Mapping[str, str]) -> Optional[Set[str]]:
+    """Return the file with all that import it, also through others; None if too many."""
+    from anka.agent.usages import users_among
+
+    seen, waiting = {path}, [path]
+    while waiting:
+        if len(seen) > MAX_FOLLOWED:
+            return None
+        users = set(users_among(waiting.pop(), lines)) - seen
+        seen |= users
+        waiting += users
+    return seen
 
 
 def _package(path: str) -> str:

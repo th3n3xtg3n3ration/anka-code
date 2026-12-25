@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from prompt_toolkit.application import Application
 from prompt_toolkit.formatted_text import StyleAndTextTuples
+from prompt_toolkit.input.typeahead import clear_typeahead
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import HSplit, Layout, Window
@@ -181,6 +182,18 @@ class Menu:
     def _done(self, value: Optional[str]) -> None:
         if not self.app.is_done:
             self.app.exit(result=value)
+
+    def forget_keys(self) -> None:
+        """Drop what was typed before: it cannot be an answer to what is shown only now."""
+        clear_typeahead(self.app.input)
+        try:
+            import termios
+        except ImportError:  # Windows
+            return
+        try:
+            termios.tcflush(self.app.input.fileno(), termios.TCIFLUSH)
+        except (OSError, ValueError, NotImplementedError, termios.error):
+            pass  # No terminal.
 
     async def run_async(self) -> Optional[str]:
         return await self.app.run_async()
