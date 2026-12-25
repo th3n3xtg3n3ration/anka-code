@@ -387,8 +387,8 @@ def check(console: Console) -> int:
 
 def update(
     console: Console,
-    run: Callable[..., Any] = subprocess.run,
-    installed_version: Callable[[], str] = _installed_version,
+    run: Optional[Callable[..., Any]] = None,
+    installed_version: Optional[Callable[[], str]] = None,
 ) -> int:
     """Renew Anka the way it was installed, or say how where that is not certain."""
     how, old = find_installation(), anka.__version__
@@ -421,10 +421,11 @@ def update(
     _show_command(console, how.command)
     try:
         # From the home folder, so that nothing in the current project is read or started.
-        code = run(list(how.command), cwd=str(Path.home()), check=False).returncode
+        start = run or subprocess.run
+        code = start(list(how.command), cwd=str(Path.home()), check=False).returncode
     except OSError:
         code = 127
-    new = installed_version() or old
+    new = (installed_version or _installed_version)() or old
     if code != 0:
         problem = t(
             "The update did not work (exit code {code}). You have {version}.",
