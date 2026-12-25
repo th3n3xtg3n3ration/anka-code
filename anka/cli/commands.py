@@ -31,6 +31,12 @@ COMMAND_LIST = (
     Command("/commit", "Commit the current changes with a fitting message", "Work", "[hint]"),
     Command("/pr", "Open a pull request for the work on this branch", "Work", "[hint]"),
     Command("/ci", "Fix what the failed GitHub checks of this branch complain about", "Work"),
+    Command(
+        "/comments",
+        "Work through the open review comments of this branch's pull request",
+        "Work",
+        "[number] [everyone]",
+    ),
     Command("/init", "Write AGENTS.md: what Anka should know about this project", "Work"),
     Command("/remember", "Note something for all later conversations", "Work", "<note>"),
     Command("/retry", "Send the last request again", "Work"),

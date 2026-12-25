@@ -41,6 +41,7 @@ from anka.cli.commands import (
     resolve_command,
     suggest_command,
 )
+from anka.cli.comments import show_answers, show_found
 from anka.cli.config import ConfigManager
 from anka.cli.context import WorkspaceDetector
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, CredentialManager
@@ -70,6 +71,7 @@ from anka.gateway.router import FREE_MODEL, endpoint_models, save_model
 from anka.github import read_failed_checks
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
 from anka.models.adapters.local_ollama import list_local_models
+from anka.pull_comments import read_pull_comments
 from anka.workspace import config_root
 
 logger = logging.getLogger("anka.cli.shell")
@@ -153,6 +155,7 @@ class AnkaInteractiveShell:
                 "/login": self._login_providers,
                 "/queue": lambda: ("add", "cancel"),
                 "/mcp": lambda: ("restart",),
+                "/comments": lambda: ("everyone",),
             },
             extra_commands=self._own_command_names,
             history_path=config_root() / "history",
@@ -541,6 +544,26 @@ class AnkaInteractiveShell:
         checks = await asyncio.to_thread(read_failed_checks, self.root_path)
         self.console.print(Text(f"{', '.join(checks.names)}  {checks.address}", LOOK.muted))
         await self._run_agent(checks.request, typed="")
+
+    async def _command_comments(self, argument: str) -> None:
+        words = argument.lower().split()
+        everyone = any(word in {"everyone", "--everyone"} for word in words)
+        numbers = [word.lstrip("#") for word in words if word not in {"everyone", "--everyone"}]
+        if len(numbers) > 1 or not all(re.fullmatch(r"[1-9][0-9]{0,8}", n) for n in numbers):
+            raise RuntimeError(t("Usage: {usage}", usage="/comments [number] [everyone]"))
+        number = int(numbers[0]) if numbers else None
+        found = await asyncio.to_thread(read_pull_comments, self.root_path, number, everyone)
+        show_found(self.console, found, "/comments everyone")
+        if not found.items:
+            return
+        if everyone and self.state.mode == "auto":
+            # Strangers may suggest a change, but the user has to see it first.
+            self.state.mode = "ask"
+            note = t("Comments of strangers are included, so Anka asks before each edit now.")
+            self.console.print(Text(f"! {note}\n", LOOK.warn))
+        report = await self._run_agent(found.request, typed="")
+        if report.status != "declined":
+            show_answers(self.console, found, self.view.said)
 
     async def _command_init(self, _argument: str) -> None:
         await self._run_agent(INIT_REQUEST)

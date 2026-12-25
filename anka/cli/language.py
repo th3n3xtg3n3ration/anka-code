@@ -217,6 +217,57 @@ TURKISH: Dict[str, str] = {
     "Fix what the failed GitHub checks of this branch complain about": (
         "Bu dalın GitHub'da başarısız olan denetimlerini düzelt"
     ),
+    "Work through the open review comments of this branch's pull request": (
+        "Bu dalın pull request'indeki açık inceleme yorumlarını ele al"
+    ),
+    "This needs the GitHub CLI: https://cli.github.com": (
+        "Bunun için GitHub CLI gerekli: https://cli.github.com"
+    ),
+    "The GitHub CLI is not signed in: gh auth login": (
+        "GitHub CLI'da oturum açılmamış: gh auth login"
+    ),
+    "No branch is checked out": "Şu an hiçbir dalda değilsin",
+    "Pull request {number} belongs to the branch {branch}, which is not checked out: gh pr checkout {number}": (
+        "Pull request {number}, {branch} dalına ait ve o dalda değilsin: gh pr checkout {number}"
+    ),
+    "There is no pull request for the branch {branch}": "{branch} dalının pull request'i yok",
+    "Pull request {number} is not open any more": "Pull request {number} artık açık değil",
+    "Pull request {number}": "Pull request {number}",
+    "outdated": "eski",
+    "Review": "İnceleme",
+    "Comment": "Yorum",
+    "Nothing is open in the review of this pull request.": (
+        "Bu pull request'in incelemesinde açık bir şey yok."
+    ),
+    "{count} more did not fit. Resolve the finished ones on GitHub, then start again.": (
+        "{count} tanesi daha sığmadı. Bitenleri GitHub'da çözüldü olarak işaretleyip yeniden başlat."
+    ),
+    "Left out: {count} from people who are not shown as members of this project ({names}). {option} includes them.": (
+        "Projenin üyesi görünmeyen kişilerin yorumları dışarıda bırakıldı: {count} ({names}). "
+        "{option} onları da katar."
+    ),
+    "What Anka says about each comment": "Anka'nın her yorum için söylediği",
+    "Anka did not say; look at it yourself": "Anka bir şey söylemedi; kendin bak",
+    "Nothing was posted, resolved, or pushed.": (
+        "Hiçbir şey yazılmadı, çözüldü diye işaretlenmedi ya da gönderilmedi."
+    ),
+    "Your branch and the pull request have different commits. `git fetch` and `git status` show how they differ; changes may not fit.": (
+        "Dalın ile pull request'in commit'leri farklı. Farkı `git fetch` ve `git status` gösterir; "
+        "değişiklikler uymayabilir."
+    ),
+    "Your branch lacks commits of the pull request: {count}. Get them with `git pull` first, or the changes may not fit.": (
+        "Dalında pull request'in bazı commit'leri eksik: {count}. Önce `git pull` ile al, yoksa "
+        "değişiklikler uymayabilir."
+    ),
+    "Your branch has commits that the pull request lacks: {count}. The reviewers have not seen them.": (
+        "Dalında pull request'te olmayan commit'ler var: {count}. İnceleyenler onları görmedi."
+    ),
+    "Comments of strangers are included, so Anka asks before each edit now.": (
+        "Yabancıların yorumları da katıldı; Anka artık her düzenlemeden önce sorar."
+    ),
+    "--everyone needs you to look at the change, so Autonomous does not go with it": (
+        "--everyone ile değişikliğe senin bakman gerekir; bu yüzden Autonomous ile kullanılamaz"
+    ),
     "Open a pull request for the work on this branch": "Bu daldaki iş için pull request aç",
     "Programs Anka started, and stopping them": "Anka'nın başlattığı programlar ve durdurma",
     "Save the conversation as a Markdown file": "Konuşmayı Markdown dosyası olarak kaydet",

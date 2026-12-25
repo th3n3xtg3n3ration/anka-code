@@ -34,6 +34,7 @@ from anka.agent.mcp_oauth import login, logout
 from anka.bench import BenchResult, as_dict, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
 from anka.cli import language
+from anka.cli.comments import show_answers, show_found
 from anka.cli.config import ConfigManager
 from anka.cli.config.manager import ConfigError, McpServerConfig
 from anka.cli.context import WorkspaceDetector
@@ -66,6 +67,7 @@ from anka.github import (
     read_issue,
 )
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
+from anka.pull_comments import read_pull_comments
 
 MAX_PIPED_CHARS = 100_000
 
@@ -425,6 +427,58 @@ if HAS_TYPER:
         )
         if not done:
             raise typer.Exit(code=1)
+
+    @app.command("comments")
+    def comments_cmd(
+        number: Optional[int] = typer.Argument(
+            None, min=1, help="Number of the pull request; its branch has to be checked out"
+        ),
+        everyone: bool = typer.Option(
+            False, "--everyone", help="Also read comments of people outside the project"
+        ),
+        budget: float = typer.Option(5.0, "--budget", "-b", help="Max budget in USD"),
+        approval_mode: str = typer.Option(
+            "Safe", "--approval-mode", help="Safe, Autonomous, or Plan"
+        ),
+        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),
+        attempts: Optional[int] = ATTEMPTS_OPTION,
+        retry_model: Optional[str] = RETRY_MODEL_OPTION,
+        root: Optional[Path] = ROOT_OPTION,
+    ) -> None:
+        """Work through the open review comments of this branch's pull request."""
+        mode = _approval_mode(approval_mode)
+        if budget <= 0:
+            raise typer.BadParameter("Budget must be greater than zero")
+        language.load()
+        if everyone and mode == "Autonomous":
+            # Anybody could then change the project's code with a comment.
+            raise typer.BadParameter(
+                t("--everyone needs you to look at the change, so Autonomous does not go with it")
+            )
+        console, workspace = make_console(), resolve_workspace(root)
+        try:
+            found = read_pull_comments(workspace, number, everyone)
+        except GitHubError as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(code=1) from exc
+        show_found(console, found, "--everyone")
+        if not found.items:
+            return
+        executor = AutonomousExecutor(root_path=workspace, console=console, model_name=model)
+        executor.attempts = attempts or executor.attempts
+        executor.retry_model = retry_model or executor.retry_model
+        # Continuing it could happen without a look at the change, see above.
+        executor.remembers = not everyone
+        # All of them can be questions, or solved already.
+        executor.nothing_is_fine = True
+        done = asyncio.run(
+            executor.execute_autonomous_task(
+                found.request, approval_mode=mode, max_budget_usd=budget
+            )
+        )
+        if not done:
+            raise typer.Exit(code=1)
+        show_answers(console, found, executor.view.said)
 
     @app.command("bench")
     def bench_cmd(

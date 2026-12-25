@@ -116,6 +116,8 @@ class AgentView(AgentEvents):
         self.started = self.step_started = self.last_output = time.monotonic()
         self.label, self.subject = "Thinking", ""
         self.model = ""
+        # Everything the model wrote to the user in this turn.
+        self.said: List[str] = []
         self.steps: List[Dict[str, str]] = []
         # The path of a file that was read, or else a sentence.
         self.explored: List[Tuple[str, str]] = []
@@ -269,6 +271,7 @@ class AgentView(AgentEvents):
 
     def message(self, text: str) -> None:
         self.last_answer = text
+        self.said.append(text)
         streamed = self.text[: self.committed].lstrip()
         rest = text[len(streamed) :] if streamed and text.startswith(streamed) else text
         if streamed and rest is text and self.committed:

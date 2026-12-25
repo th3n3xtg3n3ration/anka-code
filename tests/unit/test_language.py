@@ -18,7 +18,8 @@ FIELD = re.compile(r"\{(\w+)\}")
 
 def shown_texts():
     """Every text the source passes to ``t`` or ``counted``."""
-    for path in (Path(anka.__file__).parent / "cli").rglob("*.py"):
+    package = Path(anka.__file__).parent
+    for path in [*(package / "cli").rglob("*.py"), package / "pull_comments.py"]:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
                 continue

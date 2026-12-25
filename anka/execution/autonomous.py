@@ -234,6 +234,7 @@ class AutonomousExecutor:
             outcome.validation, outcome.tests_prove_change = None, None
             outcome.tests_replaced, outcome.repairs = False, 0
             outcome.untested_lines = None
+            self.view.said.clear()  # It was about a change that is gone.
             model = self.retry_model if outcome.attempts > 1 else ""
             try:
                 changes = await self._work_on_a_copy(outcome, request, unattended, model)
