@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
+from anka.agent.notes import as_prompt
 from anka.agent.skills import Skill
 from anka.conversation.tools import SENSITIVE_NAMES
 from anka.execution.process import shell_name
@@ -105,7 +106,10 @@ def remember(path: Path, note: str) -> bool:
 
 
 def build_system_prompt(
-    root_path: Path, files: Sequence[str], skills: Optional[Dict[str, Skill]] = None
+    root_path: Path,
+    files: Sequence[str],
+    skills: Optional[Dict[str, Skill]] = None,
+    notes: Sequence[str] = (),
 ) -> str:
     """Compose the prompt once per conversation; later changes go into messages."""
     parts = [SYSTEM_PROMPT]
@@ -134,6 +138,10 @@ def build_system_prompt(
             continue
         if text:
             parts.append(f"Project instructions from {path.name}\n{text}")
+    # Last, and marked as the agent's own: they rank below everything the user wrote.
+    own = as_prompt(notes)
+    if own:
+        parts.append(own)
     return "\n\n".join(parts)
 
 

@@ -139,9 +139,12 @@ class AnkaCLIConfig(BaseModel):
         # YAML reads a bare off as "no", and on as "yes".
         return {False: "off", True: "bell"}.get(value, value) if isinstance(value, bool) else value
 
+    # Whether Anka keeps notes about a project between conversations; see ``anka.agent.notes``.
+    memory: bool = True
 
-# A repository must not choose where code is sent, what is spent, or which programs start.
-# Nor what shows up on the user's desktop.
+
+# A repository must not choose where code is sent, what is spent, or which programs start. Nor
+# what shows up on the user's desktop, nor whether notes are kept: they hold what the user corrected.
 PERSONAL_SETTINGS = (
     "endpoints",
     "fallback_models",
@@ -151,6 +154,7 @@ PERSONAL_SETTINGS = (
     "unattended",
     "effort",
     "notify",
+    "memory",
 )
 
 

@@ -12,7 +12,7 @@ from anka.execution.changes import FileChange
 class Approval:
     """Something the user has to allow first."""
 
-    kind: str  # "edit", "command", or "fetch"
+    kind: str  # Such as "edit", "command", "fetch", or "note"
     title: str
     detail: str = ""
     change: Optional[FileChange] = None

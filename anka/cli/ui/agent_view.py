@@ -44,6 +44,8 @@ MOODS = {
     "start_program": "running",
     "read_program": "running",
     "update_plan": "planning",
+    "remember": "writing",
+    "forget": "writing",
 }
 # A reply that starts like this may be a tool call or reasoning written as text.
 HIDDEN_START = re.compile(
@@ -79,6 +81,8 @@ BUSY_LABELS = {
     "start_program": "Starting a program",
     "read_program": "Looking at a program",
     "stop_program": "Stopping a program",
+    "remember": "Noting",
+    "forget": "Removing a note",
 }
 
 
@@ -127,7 +131,7 @@ class AgentView(AgentEvents):
         self.output = ""
         self.mood = "thinking"
         self.feeling, self.feeling_until = "", 0.0
-        self._shown_change = False
+        self._shown_change = self._shown_note = False
         self._first = True
         self._clear_reply()
 
@@ -298,7 +302,7 @@ class AgentView(AgentEvents):
         self.step_started = self.last_output = time.monotonic()
         self.output = ""
         self.tool, self.tool_input = "", ""
-        self._shown_change = False
+        self._shown_change = self._shown_note = False
         subject = str(args.get("command") or args.get("path") or args.get("pattern") or "")
         verb = "Running" if name == "run_command" else EDITING.get(name, BUSY_LABELS.get(name, ""))
         self.label, self.subject = verb, " ".join(subject.split())
@@ -359,6 +363,8 @@ class AgentView(AgentEvents):
         elif name == "web_search" and not outcome.failed:
             self._block(self._headline("Searched", str(args["query"]), limit=100))
             self._show_result(outcome.note or outcome.content)
+        elif name in {"remember", "forget"}:
+            self._show_note(name == "remember", outcome)
         elif name != "update_plan":
             subject = str(
                 args.get("url")
@@ -382,6 +388,30 @@ class AgentView(AgentEvents):
                 )
             else:
                 self._block(self._headline(verb, subject, limit=100))
+
+    def _show_note(self, kept: bool, outcome: ToolOutcome) -> None:
+        """Show a note the moment it is kept or removed, in full, and how to take that back."""
+        if outcome.note == "declined":
+            self.console.print(Text("  ⎿ " + t("Declined"), style=LOOK.warn))
+            return
+        if outcome.failed:
+            reason = outcome.content.splitlines()[0].replace("Error: ", "")
+            title = t("Kept no note") if kept else t("Removed no note")
+            self._block(
+                self._headline(title, color=LOOK.muted),
+                Text(f"  ⎿ {printable(reason)}", style=LOOK.muted),
+            )
+            return
+        back = t("/memory removes or changes it") if kept else t("/memory add puts it back")
+        if self._shown_note:  # The user has just read it in the question.
+            done = t("Noted") if kept else t("Note removed")
+            self.console.print(Text(f"  ⎿ {done} · {back}", style=LOOK.muted))
+            return
+        self._block(
+            self._headline(t("Noted for later conversations") if kept else t("Removed a note")),
+            gutter(Text(printable(outcome.note), style="bold"), " "),
+            Text(f"  ⎿ {back}", style=LOOK.muted),
+        )
 
     def _show_result(self, text: str) -> None:
         """Print the start of a longer text; the rest is there on request."""
@@ -521,6 +551,8 @@ class AgentView(AgentEvents):
     async def approve(self, request: Approval) -> Decision:
         if request.kind == "edit" and self.screen.state.mode == "auto":
             return Decision(True, always=True)  # Switched with Shift+Tab meanwhile.
+        if request.kind in {"note", "note_removal"}:
+            return await self._approve_note(request)
         yes, no = Option("yes", t("Yes"), key="y"), Option("no", t("No, stop here"), key="n")
         if request.change is not None:
             # In full: nobody should approve lines they were not shown.
@@ -568,6 +600,26 @@ class AgentView(AgentEvents):
             self.on_always()
         self.step_started = self.last_output = time.monotonic()
         return Decision(answer in {"yes", "always"}, always=answer == "always")
+
+    async def _approve_note(self, request: Approval) -> Decision:
+        """Show a note in full and ask. Nothing here allows later notes without asking."""
+        kept = request.kind == "note"
+        meaning = (
+            t("Anka reads it again in every later conversation about this project")
+            if kept
+            else t("Anka wrote it in an earlier conversation")
+        )
+        self._block(
+            self._headline(t("Wants to note") if kept else t("Wants to remove a note")),
+            gutter(Text(printable(request.detail), style="bold"), " "),
+            Text(f"  {meaning}", style=LOOK.warn),
+        )
+        self._shown_note = True
+        title = t("Keep this note?") if kept else t("Remove this note?")
+        options = [Option("yes", t("Yes"), key="y"), Option("no", t("No, go on without"), key="n")]
+        answer = await self._question(title, options)
+        self.step_started = self.last_output = time.monotonic()
+        return Decision(answer == "yes")
 
     async def ask(self, question: str, options: Sequence[str]) -> Optional[str]:
         choices = [Option(o, printable(o)) for o in options]

@@ -665,6 +665,63 @@ TURKISH: Dict[str, str] = {
     "anka acp waits for an editor that speaks the Agent Client Protocol; Ctrl+C leaves": (
         "anka acp, Agent Client Protocol konuşan bir editör bekliyor; Ctrl+C ile çıkılır"
     ),
+    # Notes the agent writes itself
+    "Noting": "Not alıyor",
+    "Removing a note": "Bir notu siliyor",
+    "Wants to note": "Not almak istiyor",
+    "Wants to remove a note": "Bir notu silmek istiyor",
+    "Anka reads it again in every later conversation about this project": (
+        "Anka bunu bu projedeki sonraki her konuşmada yeniden okur"
+    ),
+    "Anka wrote it in an earlier conversation": "Anka bunu önceki bir konuşmada yazmıştı",
+    "Keep this note?": "Bu not kalsın mı?",
+    "Remove this note?": "Bu not silinsin mi?",
+    "No, go on without": "Hayır, onsuz devam et",
+    "Noted": "Not alındı",
+    "Note removed": "Not silindi",
+    "Noted for later conversations": "Sonraki konuşmalar için not alındı",
+    "Removed a note": "Bir not silindi",
+    "Kept no note": "Not alınmadı",
+    "Removed no note": "Not silinmedi",
+    "/memory removes or changes it": "/memory siler ya da değiştirir",
+    "/memory add puts it back": "/memory add geri koyar",
+    "Notes Anka wrote about this project, and removing or changing them": (
+        "Anka'nın bu proje hakkında yazdığı notlar; silme ve değiştirme"
+    ),
+    "Notes are switched off with memory: false in {path}": (
+        "Notlar kapalı: {path} içinde memory: false yazıyor"
+    ),
+    "Noted: {note}": "Not alındı: {note}",
+    "Removed: {note}": "Silindi: {note}",
+    "Changed to: {note}": "Şuna değiştirildi: {note}",
+    "There is no note {number}": "{number} numaralı not yok",
+    "Stored in {path}, outside the project": "{path} içinde, projenin dışında saklanır",
+    "This file cannot be read and is left out; a new note starts a new one": (
+        "Bu dosya okunamıyor ve kullanılmıyor; yeni bir not yeni bir dosya başlatır"
+    ),
+    "No notes about this project yet. Anka shows you each one it writes.": (
+        "Bu proje hakkında henüz not yok. Anka yazdığı her notu sana gösterir."
+    ),
+    "/memory remove <number> · /memory edit <number> <note> · /memory add <note>": (
+        "/memory remove <numara> · /memory edit <numara> <not> · /memory add <not>"
+    ),
+    "The note is empty": "Not boş",
+    "A note has at most {limit} characters; this one has {count}": (
+        "Bir not en çok {limit} karakter olabilir; bunda {count} var"
+    ),
+    "This looks like a password or a key. Notes are sent to the model in every conversation; "
+    "leave the value out": (
+        "Bu bir parolaya ya da anahtara benziyor. Notlar her konuşmada modele gönderilir; "
+        "değeri yazma"
+    ),
+    "There are {limit} notes already, and that is the most. Remove one first": (
+        "Zaten {limit} not var, daha fazlası olmaz. Önce birini sil"
+    ),
+    "There is no such note": "Böyle bir not yok",
+    "Several notes start like that; give more of the text": (
+        "Birkaç not böyle başlıyor; metnin daha fazlasını yaz"
+    ),
+    "Notes cannot be changed here": "Notlar burada değiştirilemez",
 }
 
 
