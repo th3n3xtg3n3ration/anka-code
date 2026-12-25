@@ -3,6 +3,28 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.21.0 (2026-12-25)
+
+- `anka watch` runs the tests that a change affects whenever you save, and all of them when
+  they are fast. If some fail, `Enter` lets Anka fix it on a copy and shows you the change;
+  `--fix` starts by itself but still asks before applying. No model is asked without your
+  consent. Needs the sandbox, so on Windows it works only inside WSL.
+- Large and deep projects are seen completely: the tools now look at up to 20,000 files instead
+  of 2,000, and without Git no longer stop four folders down. Before, searches and the code map
+  could say "No matches" there, and changes a command made there could not be undone.
+- Typical slips of a model no longer cost an extra request: argument names of other agents, line
+  breaks inside JSON, globs such as `*.{js,ts}`, a folder as a filter, plain text with brackets
+  in a search, and paths that lack their first folders when reading.
+- `read_file` can read just a part, and long pages end at a whole line instead of leaving a gap
+  in the middle. Errors say more, such as where a text occurs several times.
+
+Fixed:
+
+- Edits could silently write something wrong when a file mixed its line endings, or when a model
+  copied line numbers along, mixed up tabs and spaces, or lost some of the indentation. What is
+  clear is now put right; the rest is refused, with the lines the next try needs.
+- Replacing a whole file changed its CRLF line endings.
+
 ## 0.20.0 (2026-12-25)
 
 - Anka checks whether tests notice the limits in new code: it turns `<` into `<=`, `and` into

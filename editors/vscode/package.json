@@ -2,7 +2,7 @@
   "name": "anka-code",
   "displayName": "Anka Code",
   "description": "A coding agent that tests its work. See each change as a diff before it touches your files.",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "publisher": "anka-code",
   "license": "MIT",
   "private": true,

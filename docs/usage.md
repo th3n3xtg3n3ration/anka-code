@@ -189,6 +189,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka` | Start the console (`--continue` picks up the latest conversation) |
 | `anka run "<task>"` | Run one task (`--model`, `--budget`, `--approval-mode`, `--root`, `--stdin`, `--image`, `--json`) |
 | `anka issue <number>` | Solve a GitHub issue and open a pull request |
+| `anka watch` | Run the affected tests after each save, and offer to fix failures (`--fix`, `--budget`, `--model`, `--root`) |
 | `anka ci` | Fix what the failed GitHub checks of this branch complain about |
 | `anka mcp login\|logout <server>` | Sign in to an MCP server on the network |
 | `anka queue add\|list\|show\|cancel` | Manage queued tasks |
@@ -213,6 +214,23 @@ anka run "Add type hints to utils.py" --approval-mode Plan --json | jq -r .diff 
 project, whether or not its change was applied. The new result contains both changes. If
 you edited one of its files in the meantime, Anka stops instead of mixing the two. Only the
 last task is kept, with its code, in `~/.anka/last-tasks`, readable by you alone.
+
+### While you write
+
+`anka watch` runs all tests once and then, whenever you save, those that the change affects.
+It waits until saving has settled, and a save during a run starts it again. Files that Git
+ignores do not count. If all tests take less than 10 seconds, they all run after the affected
+ones. Otherwise Anka says that no others ran, and `a` runs all of them. When it cannot tell
+which tests are affected, all of them run.
+
+When tests fail, you see the end of their output. Nothing is sent to a model until you press
+`Enter`. Then Anka works on a copy like `anka run`, shows the change, and asks before applying
+it. With `--fix` it starts by itself, at most once for each save, and still asks before
+applying. `--budget` limits all fixes of the session together (5 USD by default). `Ctrl+C`
+ends it and stops the tests.
+
+Without a terminal, `anka watch` prints plain lines and asks nothing; `--fix` is not possible
+there. Tests run only in the sandbox, so it does not work on Windows outside WSL.
 
 ## In VS Code
 

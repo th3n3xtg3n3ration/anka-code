@@ -1,6 +1,6 @@
 # Known limits
 
-What Anka Code cannot do yet, or where you should be careful. Version 0.20.
+What Anka Code cannot do yet, or where you should be careful. Version 0.21.
 
 | Area | Limit |
 | --- | --- |
@@ -20,6 +20,8 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.20.
 | Windows | No sandbox, so changes are not tested, every command needs your approval, and `anka work` applies nothing unless you add `--allow-untested`. `anka run --approval-mode Autonomous` does apply untested changes. Tested automatically, but hardly used by people yet. Use WSL for everything. |
 | VS Code | One task at a time. Closing or reloading the window forgets the conversation and changes that were not applied. Changes to existing tests, web search, and commands that need approval belong in the console. Not in the Marketplace yet. |
 | `anka run`, `anka work`, API | They work on a copy without the Git history, the network, or files Git ignores, and cannot install anything. Tasks that need one of these belong in the console. |
+| `anka watch` | Affected tests are chosen for Python and Go; for other languages all tests run after each save. Tests that pass only after others have run can show a false failure; `a` shows the truth. A file that is written all the time and that Git does not ignore, such as a log, keeps restarting the tests. |
+| Large projects | The tools look at the first 20,000 files. A search for plain text in a Git project covers all of them. |
 | Parallel tasks | Each one is its own conversation and uses your model limits; free and local models often answer only one request at a time. Their steps are shown when a task ends. The API works on one task at a time. |
 | API | One token and one workspace. Not meant for several users or a public address. |
 | MCP | Only tools. Signing in (`anka mcp login`) works with services that register programs by themselves or give you a `client_id`; it has only been tested against a stand-in, not yet with real services. The older SSE transport is not supported. `/undo` does not take back what such a tool did. `anka run`, `anka work`, and the API do not use them. |

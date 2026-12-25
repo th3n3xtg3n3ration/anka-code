@@ -144,7 +144,7 @@ must never be committed to a repository.
 
 ## Performance constraints
 
-- Repository discovery is capped at 2,000 paths, of which 60 are listed to the model.
+- Repository discovery is capped at 20,000 paths, of which 60 are listed to the model.
 - Files are read in parts, and tool results are capped at 16,000 characters.
 - A project copy is capped at 500 MB, the changes of one task at 50 MB.
 - Model requests use bounded retries and exponential backoff.

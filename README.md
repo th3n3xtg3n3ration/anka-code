@@ -70,6 +70,8 @@ anka
   can take over when a cheap one fails.
 - **Solves GitHub issues.** `anka issue 12`, or a label, leads to a tested pull request.
   `anka ci` fixes what failed GitHub checks complain about.
+- **Tests while you write.** `anka watch` runs the affected tests after each save and offers to
+  fix what fails.
 - **Knows its way around.** A code map shows where things are defined and used, and
   after an edit, Anka looks at the places that use what it changed.
 - **Uses the model you choose.** Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter,
@@ -113,7 +115,7 @@ The small phoenix in the corner shows what Anka is doing.
 - [Architecture](docs/architecture.md) and [known limits](docs/limits.md)
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-Anka Code is young: version 0.20 is an alpha. Use it in projects under version
+Anka Code is young: version 0.21 is an alpha. Use it in projects under version
 control, and read its changes before you ship them.
 
 ## License
