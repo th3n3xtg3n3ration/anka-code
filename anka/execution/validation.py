@@ -56,6 +56,10 @@ MAX_TWISTED_SECONDS = 5.0
 TWIST_SECONDS = 30.0
 MAX_UNNOTICED = 3
 ONLY_AFFECTED = "\n[Only tests that the change affects ran. All tests run as soon as these pass.]\n"
+# Of what the user's own command printed, only the end is kept and goes back to the model.
+MAX_CONDITION_CHARS = 4_000
+# Where the model's own commands find the project's tools as well.
+TOOL_FOLDERS = (".venv/bin", "venv/bin", "node_modules/.bin")
 
 
 class ValidationStatus(str, Enum):
@@ -83,6 +87,22 @@ class ValidationReport:
     def failure_excerpt(self) -> str:
         """Return the tail of the output, where test runners summarize failures."""
         return self.output[-8_000:] + (ONLY_AFFECTED if self.affected_only else "")
+
+
+@dataclass
+class ConditionResult:
+    """How a command of the user ended on a copy of the project."""
+
+    met: bool
+    # Why it does not hold, in a few words.
+    reason: str = ""
+    # The end of what it printed.
+    output: str = ""
+    returncode: Optional[int] = None
+    timed_out: bool = False
+    # False when it could not be run at all, which no change to the project repairs.
+    ran: bool = True
+    duration_seconds: float = 0.0
 
 
 @dataclass
@@ -217,6 +237,63 @@ class WorkspaceValidator:
         finally:
             self._seconds = known  # Of runs with real code.
         return found
+
+    async def condition_async(self, command: str, changes: Sequence[FileChange]) -> ConditionResult:
+        """Run the user's command off the event loop, stopping it on cancellation."""
+        cancelled = threading.Event()
+        try:
+            return await asyncio.to_thread(self.condition, command, changes, cancelled)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    def condition(
+        self,
+        command: str,
+        changes: Sequence[FileChange],
+        cancelled: Optional[threading.Event] = None,
+    ) -> ConditionResult:
+        """Run a command of the user on the project with these changes, confined like tests.
+
+        Every run gets a fresh copy: what the command writes reaches neither the project
+        nor its next run, so it cannot make itself succeed. It never runs without a sandbox.
+        """
+        cancelled = cancelled or threading.Event()
+        if not isolation_available():
+            return ConditionResult(False, "no sandbox is available on this system", ran=False)
+        with tempfile.TemporaryDirectory(prefix="anka-until-") as directory:
+            scratch = Path(directory).resolve()
+            try:
+                project = self._copy(scratch, cancelled)
+            except (OSError, RuntimeError) as exc:
+                return ConditionResult(False, f"could not copy: {exc}", ran=False)
+            self._write(project, changes)
+            env, writable = self._environment(project)
+            paths = [str(project / name) for name in TOOL_FOLDERS if (project / name).is_dir()]
+            env["PATH"] = os.pathsep.join([*paths, os.environ.get("PATH", os.defpath)])
+            result = run_isolated(
+                ["/bin/sh", "-c", command],
+                project,
+                scratch,
+                self.timeout_seconds,
+                env,
+                cancelled,
+                writable=writable,
+                hidden=self._hidden(),
+            )
+        met = result.returncode == 0 and not result.timed_out
+        if result.timed_out:
+            reason = f"it did not end within {self.timeout_seconds:.0f}s"
+        else:
+            reason = "" if met else f"it ended with exit code {result.returncode}"
+        return ConditionResult(
+            met,
+            reason,
+            result.output[-MAX_CONDITION_CHARS:],
+            result.returncode,
+            result.timed_out,
+            duration_seconds=result.duration_seconds,
+        )
 
     def validate(
         self,
