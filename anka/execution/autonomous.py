@@ -197,6 +197,7 @@ class AutonomousExecutor:
         self.memory = config.memory
         # Deny, ask and allow of the user and the project; --deny and --allow narrow it.
         self.policy = policy_from(config)
+        self.other_rules = config.instructions.others
         self.max_repairs = settings.max_repairs
         self.validator = validator or WorkspaceValidator(
             self.root_path, settings.commands, settings.timeout_seconds
@@ -511,6 +512,7 @@ class AutonomousExecutor:
                 # Those of the project itself, not of this copy; nobody is there to see new ones.
                 notes=Notes(self.project, read_only=True) if self.memory else None,
                 policy=self.policy,
+                other_rules=self.other_rules,
             )
             agent.effort = self.effort
             agent.toolbox.project = self.project

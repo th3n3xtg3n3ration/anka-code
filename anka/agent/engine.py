@@ -25,6 +25,7 @@ from anka.agent.checks import (
 from anka.agent.events import AgentEvents
 from anka.agent.hooks import MAX_GO_ON, Hooks
 from anka.agent.images import find_images, image_names
+from anka.agent.instructions import Instructions
 from anka.agent.lint import lint_request
 from anka.agent.mcp import McpHub
 from anka.agent.notes import Notes
@@ -132,6 +133,7 @@ class Agent:
         hooks: Optional[Hooks] = None,
         notes: Optional[Notes] = None,
         policy: Optional[Policy] = None,
+        other_rules: bool = True,
     ) -> None:
         self.gateway = gateway
         self.root_path = root_path.resolve()
@@ -144,6 +146,8 @@ class Agent:
         self.formatters = formatters or {}
         self.second_look = second_look
         self.linters = linters or {}
+        # Whether the rule files of other coding tools count.
+        self.other_rules = other_rules
         self.toolbox.hooks = hooks or Hooks()
         # None: the user keeps no notes. Read-only ones are shown to the model, no more.
         self.toolbox.notes = notes
@@ -386,6 +390,7 @@ class Agent:
                 # It works where nobody watches, so it reads the notes and writes none.
                 notes=self.toolbox.notes.reader() if self.toolbox.notes is not None else None,
                 policy=self.toolbox.policy,
+                other_rules=self.other_rules,
             )
             helper.toolbox.only = SPECIALIST_TOOLS if specialist else HELPER_TOOLS
             helper.instructions = specialist.instructions if specialist else ""
@@ -830,10 +835,18 @@ class Agent:
         if self.toolbox.only is None:
             self.toolbox.skills = find_skills(self.root_path)
             self.toolbox.specialists = find_specialists(self.root_path)
+        self.toolbox.instructions = Instructions(
+            self.root_path, self.other_rules, self.toolbox.project
+        )
         notes = self.toolbox.notes.all() if self.toolbox.notes is not None else []
         self.system_prompt = build_system_prompt(
-            self.root_path, self.toolbox._files(), self.toolbox.skills, notes
+            self.root_path,
+            self.toolbox._files(),
+            self.toolbox.skills,
+            notes=notes,
+            instructions=self.toolbox.instructions,
         )
+        self.toolbox.tell_about_instructions()
         if self.instructions:
             self.system_prompt += f"\n\nYour special role\n{self.instructions}"
 
@@ -860,6 +873,9 @@ class Agent:
             )
             if waiting >= LEAVE_OUT_CHARS:
                 self._left_out_before = end
+                # Instructions for folders came with such results; they come again.
+                if self.toolbox.instructions is not None:
+                    self.toolbox.instructions.again()
         return [
             AnkaMessage(
                 message.role,

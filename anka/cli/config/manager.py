@@ -133,6 +133,15 @@ class ProjectPermissionsConfig(BaseModel):
     ignored: List[str] = Field(default_factory=list)
 
 
+class InstructionsConfig(BaseModel):
+    """Which files of a project the model is told to follow."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # The rule files of other coding tools, such as .cursor/rules or GEMINI.md.
+    others: bool = True
+
+
 class AnkaCLIConfig(BaseModel):
     """Root configuration schema for anka.yaml."""
 
@@ -168,9 +177,11 @@ class AnkaCLIConfig(BaseModel):
     # Filled from the "permissions" of the project's file; no file can set it by this name.
     project_permissions: ProjectPermissionsConfig = Field(default_factory=ProjectPermissionsConfig)
 
+    instructions: InstructionsConfig = Field(default_factory=InstructionsConfig)
+
 
 # A repository must not choose where code is sent, what is spent, or which programs start. Nor
-# what shows up on the user's desktop, nor whether notes are kept: they hold what the user corrected.
+# what shows up on the user's desktop, whether notes are kept, or what the model is told to follow.
 PERSONAL_SETTINGS = (
     "endpoints",
     "fallback_models",
@@ -181,6 +192,7 @@ PERSONAL_SETTINGS = (
     "effort",
     "notify",
     "memory",
+    "instructions",
 )
 
 

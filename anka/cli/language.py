@@ -40,6 +40,15 @@ TURKISH: Dict[str, str] = {
     "{number}/{count} · Tab inserts · Esc closes": "{number}/{count} · Tab ekler · Esc kapatır",
     "next: {text}": "sıradaki adıma: {text}",
     "then: {text}": "sonra: {text}",
+    # Instructions
+    "Instructions": "Talimatlar",
+    "rule files of other tools are switched off": "başka araçların kural dosyaları kapalı",
+    "Too long, so the model got only a part of it: {files}": (
+        "Çok uzun, model yalnızca bir kısmını aldı: {files}"
+    ),
+    "No room left for the instructions in: {files}": (
+        "Şu dosyalardaki talimatlara yer kalmadı: {files}"
+    ),
     # Welcome
     "commands": "komutlar",
     "mention a file": "dosya göster",
