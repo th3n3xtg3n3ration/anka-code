@@ -28,6 +28,12 @@ COMMAND_LIST = (
     Command(
         "/review", "Look for bugs in your changes, or since a branch", "Work", "[branch] [focus]"
     ),
+    Command(
+        "/spec",
+        "Requirements, design, and tasks as files, and working through them",
+        "Work",
+        "[new|list|run] …",
+    ),
     Command("/commit", "Commit the current changes with a fitting message", "Work", "[hint]"),
     Command("/pr", "Open a pull request for the work on this branch", "Work", "[hint]"),
     Command("/ci", "Fix what the failed GitHub checks of this branch complain about", "Work"),
