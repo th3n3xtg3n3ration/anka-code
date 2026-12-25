@@ -366,7 +366,7 @@ if HAS_TYPER:
         _narrowed(Policy(), deny, allow)  # Before anything is spent on a rule that is wrong.
         if as_json and as_events:
             raise typer.BadParameter(t("Use either --json or --events"))
-        if timeout is not None and timeout <= 0:
+        if timeout is not None and not (0 < timeout < float("inf")):  # Not NaN, either.
             raise typer.BadParameter(t("Timeout must be greater than zero"))
         schema = _schema(output_schema) if output_schema is not None else None
         machine = as_json or as_events
@@ -416,6 +416,7 @@ if HAS_TYPER:
         )
         executor.second_look = executor.second_look or second_look
         executor.policy = _narrowed(executor.policy, deny, allow)
+        executor.secrets = known_secrets()  # What a saved task keeps must not hold them.
         executor.continues = continues
         executor.effort = chosen_effort or executor.effort
         executor.allow_test_changes = allow_test_changes

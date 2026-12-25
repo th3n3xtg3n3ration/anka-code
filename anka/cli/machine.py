@@ -157,15 +157,30 @@ class EventView(TaskView):
     def stream(self, kind: str, fragment: str) -> None:
         super().stream(kind, fragment)
         if kind == "start":
+            self._release(final=True)
             self._sent = ""
         elif kind == "text":
             # Without reasoning and tool calls written as text, like the console shows it.
-            now = self.text
-            if now.startswith(self._sent) and len(now) > len(self._sent):
-                self.events.send("text", text=now[len(self._sent) :])
-                self._sent = now
+            self._release(final=False)
+
+    def _release(self, final: bool) -> None:
+        """Send the new text, but hold back what could be the start of a secret.
+
+        A secret split over two fragments is only hidden when it arrives whole; the held
+        part is at most as long as the longest secret minus one, so no secret straddles it.
+        """
+        now = self.text
+        if not now.startswith(self._sent):
+            return
+        longest = max((len(secret) for secret in self.events.secrets), default=1)
+        keep = 0 if final else longest - 1
+        upto = max(len(self._sent), len(now) - keep)
+        if upto > len(self._sent):
+            self.events.send("text", text=now[len(self._sent) : upto])
+            self._sent = now[:upto]
 
     def message(self, text: str) -> None:
+        self._release(final=True)
         super().message(text)
         self._sent = ""
         self.events.send("message", text=text)

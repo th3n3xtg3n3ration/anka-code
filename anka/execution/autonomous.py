@@ -40,7 +40,7 @@ from anka.cli.ui.task_view import TaskView
 from anka.conversation.session import SessionManager
 from anka.execution.changes import FileChange, as_patch, decides_tests, is_test_file
 from anka.execution.checkpoint import CheckpointStore
-from anka.execution.followup import GoneError, LastTask, new_id, recall, remember
+from anka.execution.followup import LastTask, new_id, recall, remember
 from anka.execution.lane import Lane
 from anka.execution.schema import mismatches, read_reply
 from anka.execution.threads import in_thread
@@ -214,7 +214,7 @@ class SchemaError(RuntimeError):
 FAILURES = (
     (BudgetExceededError, "budget"),
     (FailedTestsError, "tests"),
-    ((OvertakenError, GoneError), "overtaken"),
+    (OvertakenError, "overtaken"),
     (TimedOutError, "timeout"),
     (SchemaError, "schema"),
 )
@@ -285,6 +285,8 @@ class AutonomousExecutor:
         self.continues = ""
         # What the next task is remembered as; empty lets it get a name of its own.
         self.task_id = ""
+        # Keys and the like, hidden from what is kept for a later continuation.
+        self.secrets: List[str] = []
         # Seconds for a whole task; None means as long as it takes.
         self.timeout_seconds: Optional[float] = None
         # A JSON Schema that the answer has to be given in as well.
@@ -576,14 +578,6 @@ class AutonomousExecutor:
         outcome.files = [change.path for change in changes]
         diff = as_patch(changes)
         outcome.diff = diff if len(diff) <= MAX_DIFF_CHARS else ""
-        if self.remembers:
-            asked = [*(self.earlier.requests if self.earlier else []), user_prompt]
-            try:
-                task = LastTask(asked, outcome.text, changes, self.task_id or new_id())
-                if remember(self.root_path, task):
-                    outcome.task_id = task.id
-            except OSError as exc:
-                self.view.notice(f"The task cannot be continued later: {exc}")
         state = outcome.condition
         if state is not None and not state.met:
             # In every mode: a change that does not do what was asked for is not offered.
@@ -602,6 +596,8 @@ class AutonomousExecutor:
                 raise RuntimeError(f"The model changed nothing{said}")
             await self._structure(outcome, user_prompt)
             outcome.status = "answered"
+            if self.remembers:  # An answer can be continued too; nothing was written.
+                self._remember(user_prompt, changes, outcome)
             return
         report = outcome.validation
         assert report is not None
@@ -616,6 +612,8 @@ class AutonomousExecutor:
             self.console.print(Text(t("Plan only: no files were changed."), style=LOOK.muted))
             await self._structure(outcome, user_prompt)
             outcome.status = "planned"
+            if self.remembers:  # A plan can be continued; nothing was written.
+                self._remember(user_prompt, changes, outcome)
             return
 
         if unattended and report.status is ValidationStatus.FAILED:
@@ -649,6 +647,8 @@ class AutonomousExecutor:
             outcome.checkpoint_id = self._apply(user_prompt, changes)
             outcome.status = "applied"
             self.lane.version += 1
+        if self.remembers:  # Only a change that was applied can be continued.
+            self._remember(user_prompt, changes, outcome)
         count = counted(len(changes), "{count} file changed", "{count} files changed")
         names = printable(", ".join(outcome.files[:10])) + (" …" if len(changes) > 10 else "")
         self.console.print(
@@ -657,6 +657,22 @@ class AutonomousExecutor:
         self.guidance.render_guidance(changes)
         if not unattended:
             self._open_generated_page(changes)
+
+    def _remember(self, user_prompt: str, changes: List[FileChange], outcome: TaskOutcome) -> None:
+        """Keep the applied task for a later continuation, without the secrets in its texts."""
+        asked = [*(self.earlier.requests if self.earlier else []), user_prompt]
+        texts = [self._hide(text) for text in asked]
+        try:
+            task = LastTask(texts, self._hide(outcome.text), changes, self.task_id or new_id())
+            if remember(self.root_path, task):
+                outcome.task_id = task.id
+        except OSError as exc:
+            self.view.notice(f"The task cannot be continued later: {exc}")
+
+    def _hide(self, text: str) -> str:
+        for secret in sorted(self.secrets, key=len, reverse=True):
+            text = text.replace(secret, "[secret]")
+        return text
 
     async def _work_on_a_copy(
         self, outcome: TaskOutcome, user_prompt: str, unattended: bool, model: str = ""

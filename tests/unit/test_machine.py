@@ -133,8 +133,8 @@ def test_long_texts_are_cut_and_odd_values_stay_json(run):
         (["--approval-mode", "Autonomous"], {"tests": FAILED}, 3, "tests"),
         (["--approval-mode", "Plan", "--budget", "0.5"], {"cost_usd": 1.0}, 4, "budget"),
         ([], {}, 5, "declined"),
-        (["--continue", "--task", "0123456789abcdef"], {}, 6, "overtaken"),
-        (["--continue", "--task", "../../../etc/passwd"], {}, 6, "overtaken"),
+        (["--continue", "--task", "0123456789abcdef"], {}, 1, "error"),
+        (["--continue", "--task", "../../../etc/passwd"], {}, 1, "error"),
         (["--timeout", "0.3"], {"gateway": SlowGateway()}, 7, "timeout"),
     ],
 )
@@ -294,3 +294,24 @@ def test_the_one_task_of_an_older_version_is_still_found(project):  # noqa: F811
         place.unlink()
     assert recall(project).id == task.id == recall(project, task.id).id
     assert remember(project, LastTask(["new"], "ok", [])) and not old.exists()
+
+
+def test_a_secret_split_over_two_fragments_is_hidden_whole():
+    import io
+
+    from anka.cli.machine import EventStream, EventView
+
+    class Held(EventView):
+        text = property(lambda self: self._held)
+
+    out = io.StringIO()
+    view = Held.__new__(Held)
+    view.events = EventStream(out, ["tok-1234567890"])
+    view._held, view._sent, view._calls, view._count = "", "", {}, 0
+    for piece in ["The key is tok-12345", "67890 and more words to pass the hold-back"]:
+        view._held += piece
+        view._release(final=False)
+    view._release(final=True)
+    sent = out.getvalue()
+    assert "tok-1234567890" not in sent and "tok-12345" not in sent
+    assert "[secret]" in sent

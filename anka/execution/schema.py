@@ -36,7 +36,9 @@ def _is(value: Any, name: str) -> bool:
     if isinstance(value, bool):  # In Python a truth value is a number too.
         return name == "boolean"
     if name == "integer":
-        return isinstance(value, (int, float)) and float(value).is_integer()
+        if isinstance(value, int):  # Python integers have no size limit; floats do.
+            return True
+        return isinstance(value, float) and value.is_integer()
     return isinstance(value, TYPES[name])
 
 
@@ -58,7 +60,9 @@ def not_checkable(schema: Any, where: str = "$", depth: int = 0) -> List[str]:
     ]
     names = schema.get("type", [])
     names = [names] if isinstance(names, str) else names
-    if not isinstance(names, list) or any(name not in TYPES for name in names):
+    if not isinstance(names, list) or any(
+        not isinstance(name, str) or name not in TYPES for name in names
+    ):
         found.append(f"{where}: type must name string, number, integer, boolean, object, array")
     properties = schema.get("properties", {})
     if not isinstance(properties, dict):
@@ -120,12 +124,16 @@ def mismatches(value: Any, schema: Dict[str, Any], where: str = "$") -> List[str
 
 
 def _same(value: Any, other: Any) -> bool:
-    """Equal as JSON: true is not 1."""
+    """Equal as JSON, inside lists and objects too: true is not 1."""
     if isinstance(value, bool) or isinstance(other, bool):
         return value is other
-    return bool(value == other) and (
-        isinstance(value, (int, float)) == isinstance(other, (int, float))
-    )
+    if isinstance(value, (int, float)) and isinstance(other, (int, float)):
+        return value == other
+    if isinstance(value, list) and isinstance(other, list):
+        return len(value) == len(other) and all(_same(a, b) for a, b in zip(value, other))
+    if isinstance(value, dict) and isinstance(other, dict):
+        return value.keys() == other.keys() and all(_same(value[k], other[k]) for k in value)
+    return type(value) is type(other) and value == other
 
 
 def _kind(value: Any) -> str:

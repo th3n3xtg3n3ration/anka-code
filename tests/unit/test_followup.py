@@ -127,7 +127,7 @@ async def test_only_the_named_task_is_continued(project):  # noqa: F811
     second.continues = "0123456789abcdef"
     assert not await second.execute_autonomous_task("Two", "PlanOnly", follow_up=True)
     assert "not among the recent tasks" in second.last_outcome.error and gateway.requests == []
-    assert second.last_outcome.failure == "overtaken"
+    assert second.last_outcome.failure == "error"
     # Another task ran since, and the named one is continued all the same.
     second.continues = named
     assert await second.execute_autonomous_task("Two", "PlanOnly", follow_up=True)
