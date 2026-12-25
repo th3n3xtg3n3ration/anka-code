@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import shutil
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Set, Union
 
+from anka.execution.copies import Content, allocated, clear_abandoned, copy_file, digest, put_back
 from anka.workspace import atomic_write, config_root, resolve_workspace_path
 
 MAX_CHECKPOINTS_PER_WORKSPACE = 50
+# What the large files in the checkpoints of all projects may take together.
+MAX_LARGE_BYTES = 5_000_000_000
 MAX_FORGOTTEN = 5_000
 FORGOTTEN = "Restore points of the oldest requests are gone, so the files cannot go back that far"
 
@@ -29,7 +31,10 @@ class CheckpointStore:
     def __init__(self, root_path: Path, directory: Optional[Path] = None) -> None:
         self.root_path = root_path.resolve()
         workspace_key = sha256(str(self.root_path).encode("utf-8"))[:16]
-        self.directory = (directory or config_root() / "checkpoints") / workspace_key
+        self._base = directory or config_root() / "checkpoints"
+        self.directory = self._base / workspace_key
+        # Where a session keeps the files as they were before a command.
+        self.copies = self._base / "copies"
 
     def begin(self, description: str) -> RollingCheckpoint:
         """Start a checkpoint that grows while an agent works."""
@@ -37,29 +42,43 @@ class CheckpointStore:
 
     def prune(self) -> None:
         """Forget the oldest checkpoints."""
-        stale = self._list()[:-MAX_CHECKPOINTS_PER_WORKSPACE]
-        if not stale:
-            return
-        # Their ids stay known, or they would look like something that was undone.
-        names = [*self._forgotten(), *(path.name for path in stale)][-MAX_FORGOTTEN:]
-        atomic_write(self.directory / "forgotten", "\n".join(names).encode("utf-8"))
-        for path in stale:
-            shutil.rmtree(path, ignore_errors=True)
+        for stale in self._list()[:-MAX_CHECKPOINTS_PER_WORKSPACE]:
+            _forget(stale)
 
-    def _forgotten(self) -> List[str]:
+    def prune_large(self, current: str) -> None:
+        """Forget the oldest checkpoints of all projects once large files take too much."""
+        sizes: Dict[Path, int] = {}
+        for blob in self._base.glob("*/*/*.large"):
+            try:
+                sizes[blob.parent] = sizes.get(blob.parent, 0) + allocated(blob.stat())
+            except OSError:
+                continue  # Another Anka was faster.
         try:
-            return (self.directory / "forgotten").read_text(encoding="utf-8").split()
+            free = shutil.disk_usage(self._base).free
         except OSError:
-            return []
+            return
+        left = min(MAX_LARGE_BYTES, (free + sum(sizes.values())) // 2)
+        for directory in sorted(sizes, key=lambda path: path.name, reverse=True):
+            left -= sizes[directory]
+            if left >= 0 or directory.name == current:
+                continue
+            # Those before it could no longer be undone in order.
+            for older in directory.parent.glob("[0-9]*"):
+                if older.name <= directory.name and older.name != current:
+                    _forget(older)
+
+    def clear_abandoned(self) -> None:
+        """Delete what sessions that crashed have left behind."""
+        clear_abandoned(self.copies)
 
     def undo_all(self, checkpoint_ids: Sequence[str]) -> List[str]:
         """Revert several checkpoints, or none of them; return the paths.
 
-        Ids that are gone were undone before.
+        Other ids that are gone were undone before.
         """
-        if set(checkpoint_ids) & set(self._forgotten()):
-            raise RuntimeError(FORGOTTEN)
         available = {path.name: path for path in self._list()}
+        if set(checkpoint_ids) & _forgotten(self.directory):
+            raise RuntimeError(FORGOTTEN)
         chosen = sorted((name for name in set(checkpoint_ids) if name in available), reverse=True)
         state: Dict[str, Optional[str]] = {}
         for name in chosen:
@@ -68,9 +87,8 @@ class CheckpointStore:
                 relative = entry["path"]
                 if relative not in state:
                     path = resolve_workspace_path(self.root_path, relative)
-                    state[relative] = _hash_of(path)
-                blob = entry["blob"]
-                before = sha256((available[name] / blob).read_bytes()) if blob else None
+                    state[relative] = _state(path)
+                before = _before(entry, available[name])
                 if entry.get("mixed") or state[relative] not in (entry["after"], before):
                     raise RuntimeError(f"{relative} was changed by someone else in between")
                 state[relative] = before
@@ -91,28 +109,28 @@ class CheckpointStore:
                 raise RuntimeError(f"Unknown checkpoint: {checkpoint_id}")
         manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
 
-        todo = []
+        waiting = []
         for entry in manifest["files"]:
             path = resolve_workspace_path(self.root_path, entry["path"])
-            before = (directory / entry["blob"]).read_bytes() if entry["blob"] else None
-            current = _hash_of(path)
+            current = _state(path)
             if entry.get("mixed"):
                 raise RuntimeError(
                     f"{entry['path']} was also changed by someone else during the task; "
                     "undo it manually"
                 )
-            if current == (sha256(before) if before is not None else None):
+            if current == _before(entry, directory):
                 continue  # Never written, or put back by an undo that was interrupted.
             if current != entry["after"]:
                 raise RuntimeError(f"{entry['path']} changed after the task; undo it manually")
-            todo.append((path, before, entry))
-        for path, before, entry in todo:
-            if before is None:
+            if entry["blob"] and not (directory / entry["blob"]).is_file():
+                raise RuntimeError(f"The old content of {entry['path']} is gone")
+            waiting.append((path, entry))
+        for path, entry in waiting:
+            if entry["blob"] is None:
                 path.unlink(missing_ok=True)
             else:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                atomic_write(path, before)
-                os.chmod(path, entry["mode"])
+                put_back(directory / entry["blob"], path, entry["mode"])
         shutil.rmtree(directory, ignore_errors=True)
         return manifest
 
@@ -135,11 +153,20 @@ class CheckpointStore:
         )
 
 
-def _hash_of(path: Path) -> Optional[str]:
+def _state(path: Path) -> Optional[str]:
     """Return the hash of a file, or None when nothing is there."""
     if path.is_file():
-        return sha256(path.read_bytes())
+        return digest(path)
     return "a folder" if path.exists() else None
+
+
+def _before(entry: Dict[str, Any], directory: Path) -> Optional[str]:
+    """Return the hash of the old content, which older versions did not write down."""
+    if entry["blob"] is None:
+        return None
+    if "before" in entry:
+        return str(entry["before"])
+    return digest(directory / entry["blob"])
 
 
 class RollingCheckpoint:
@@ -154,6 +181,7 @@ class RollingCheckpoint:
         self.description = description
         self.id = f"{time.time_ns():020d}-{uuid.uuid4().hex[:6]}"
         self.directory = store.directory / self.id
+        # Without the content of large files, which only the disk holds.
         self.before: Dict[str, Optional[bytes]] = {}
         self.after: Dict[str, Optional[bytes]] = {}
         self._entries: Dict[str, Dict[str, Any]] = {}
@@ -162,29 +190,61 @@ class RollingCheckpoint:
     @property
     def changed(self) -> List[str]:
         """Paths whose content differs from the start of the turn."""
-        return [path for path in self.before if self.before[path] != self.after[path]]
+        return [path for path, entry in self._entries.items() if entry["before"] != entry["after"]]
+
+    @property
+    def readable(self) -> List[str]:
+        """Changed paths whose old and new content is at hand in ``before`` and ``after``."""
+        return [path for path in self.changed if path in self.before and path in self.after]
 
     def record(
-        self, relative: str, before: Optional[bytes], after: Optional[bytes], mode: int = 0o644
+        self,
+        relative: str,
+        before: Content,
+        after: Content,
+        mode: int = 0o644,
+        *,
+        save: bool = True,
     ) -> None:
-        """Note a change; None stands for "does not exist"."""
-        if relative not in self.before:
-            entry: Dict[str, Any] = {"path": relative, "blob": None}
+        """Note a change; None stands for "does not exist", and a path for large content.
+
+        Without ``save``, the caller does that once after many changes.
+        """
+        new_state = digest(after)
+        if relative not in self._entries:
+            entry: Dict[str, Any] = {"path": relative, "blob": None, "before": digest(before)}
             if before is not None:
                 self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-                entry.update(blob=f"{len(self._entries)}.blob", mode=mode)
-                blob = self.directory / entry["blob"]
-                blob.write_bytes(before)
-                blob.chmod(0o600)
+                kind = "large" if isinstance(before, Path) else "blob"
+                entry.update(blob=f"{len(self._entries)}.{kind}", mode=mode)
+                self._keep(before, self.directory / entry["blob"])
             # Only now, or a full disk would leave half a record behind.
-            self.before[relative] = before
+            if not isinstance(before, Path):
+                self.before[relative] = before
             self._entries[relative] = entry
-        elif before is not None and before != self.after[relative]:
+        elif before is not None and digest(before) != self._entries[relative]["after"]:
             # Someone else saved the file in between; an undo would throw that work away.
             self._entries[relative]["mixed"] = True
-        self.after[relative] = after
-        self._entries[relative]["after"] = None if after is None else sha256(after)
-        self._save()
+        if isinstance(after, Path):
+            self.after.pop(relative, None)
+        else:
+            self.after[relative] = after
+        self._entries[relative]["after"] = new_state
+        if save:
+            self.save()
+
+    @staticmethod
+    def _keep(content: Union[bytes, Path], blob: Path) -> None:
+        blob.unlink(missing_ok=True)
+        if isinstance(content, Path):
+            copy_file(content, blob)
+            return
+        try:
+            blob.write_bytes(content)
+            blob.chmod(0o600)
+        except OSError:
+            blob.unlink(missing_ok=True)
+            raise
 
     def write(self, relative: str, content: Optional[bytes], new_mode: int = 0o644) -> None:
         """Change one file (None deletes it) after recording what it held."""
@@ -192,18 +252,22 @@ class RollingCheckpoint:
         exists = path.is_file()
         before = path.read_bytes() if exists else None
         mode = path.stat().st_mode & 0o777 if exists else new_mode
-        known, earlier = relative in self.before, self.after.get(relative)
+        known, earlier = relative in self._entries, self.after.get(relative)
+        entry = dict(self._entries.get(relative, {}))
         self.record(relative, before, content, mode)
         try:
             self._put(path, content, mode)
         except OSError:
             if (path.read_bytes() if path.is_file() else None) == before:
                 # Nothing happened, and nothing must stand in the way of an undo.
+                del self._entries[relative], self.after[relative]
                 if known:
-                    self.record(relative, content, earlier)
+                    self._entries[relative] = entry
+                    if earlier is not None or entry["after"] is None:
+                        self.after[relative] = earlier
                 else:
-                    del self.before[relative], self.after[relative], self._entries[relative]
-                    self._save()
+                    del self.before[relative]
+                self.save()
             raise
 
     def _put(self, path: Path, content: Optional[bytes], mode: int) -> None:
@@ -235,7 +299,8 @@ class RollingCheckpoint:
                 pass  # Someone else put something there.
         shutil.rmtree(self.directory, ignore_errors=True)
 
-    def _save(self) -> None:
+    def save(self) -> None:
+        """Write down what was recorded, so that it can be undone."""
         changed = self.changed
         if not changed:
             (self.directory / "manifest.json").unlink(missing_ok=True)
@@ -252,3 +317,23 @@ class RollingCheckpoint:
         if not self.changed:
             shutil.rmtree(self.directory, ignore_errors=True)
         self.store.prune()
+        if any(str(entry["blob"]).endswith(".large") for entry in self._entries.values()):
+            self.store.prune_large(self.id)
+
+
+def _forget(directory: Path) -> None:
+    """Delete a checkpoint, and remember that it was not undone."""
+    listed = directory.parent / "forgotten"
+    try:
+        names = listed.read_text(encoding="utf-8").split() if listed.is_file() else []
+        atomic_write(listed, "\n".join([*names, directory.name][-MAX_FORGOTTEN:]).encode("utf-8"))
+    except OSError:
+        pass  # On a full disk, making room matters more.
+    shutil.rmtree(directory, ignore_errors=True)
+
+
+def _forgotten(directory: Path) -> Set[str]:
+    try:
+        return set((directory / "forgotten").read_text(encoding="utf-8").split())
+    except OSError:
+        return set()

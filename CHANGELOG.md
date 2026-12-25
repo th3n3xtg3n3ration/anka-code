@@ -3,6 +3,18 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.22.0 (2026-12-25)
+
+- `/undo` brings back files of any size that a command changed or deleted, where the disk can
+  clone files (APFS on a Mac, Btrfs and XFS on Linux). Before, files over 1 MB and those beyond
+  the first 64 MB of a project were lost.
+- `/undo` also removes large files a command created, and takes back what a command did before
+  you stopped it.
+- Commands start faster in large projects: only files that changed since the last command are
+  read again. With 20,000 files, the work around a command fell from about 1.2 to 0.2 seconds.
+- When a file cannot be covered by `/undo`, Anka says why. A full disk no longer turns a
+  finished command into an error.
+
 ## 0.21.1 (2026-12-25)
 
 Fixes from an audit of the older parts. Please update if you open projects of others.

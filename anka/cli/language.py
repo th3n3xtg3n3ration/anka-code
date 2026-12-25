@@ -359,6 +359,15 @@ TURKISH: Dict[str, str] = {
         "En eski isteklerin geri dönüş noktaları silinmiş, dosyalar o kadar geriye dönemez"
     ),
     "{path} is a link out of the project": "{path} proje dışına giden bir bağlantı",
+    "Too large for /undo: {files}": "/undo için çok büyük: {files}",
+    "Not covered by /undo: {files}": "/undo bunları geri alamaz: {files}",
+    "Not covered by /undo, because there was no room for a copy: {files}": (
+        "Kopya için yer olmadığından /undo bunları geri alamaz: {files}"
+    ),
+    "Not covered by /undo, because something else was writing to it: {files}": (
+        "Başka bir program yazmakta olduğundan /undo bunları geri alamaz: {files}"
+    ),
+    "{files} and {count} more": "{files} ve {count} dosya daha",
     "clean": "temiz",
     "uncommitted changes": "commit edilmemiş değişiklik var",
     "no git": "git yok",

@@ -507,7 +507,7 @@ class Agent:
         checkpoint = turn.checkpoint
         return [
             FileChange(path, checkpoint.before[path], checkpoint.after[path])
-            for path in checkpoint.changed
+            for path in checkpoint.readable
         ]
 
     async def _untested(self, turn: TurnContext, report: TurnReport) -> Dict[str, List[int]]:
@@ -592,7 +592,9 @@ class Agent:
         if turn.tested_revision == turn.revision:
             return None  # The model has just run them itself.
         self.events.working("Testing the change")
-        originals = [FileChange(path, None, checkpoint.before[path]) for path in checkpoint.changed]
+        originals = [
+            FileChange(path, None, checkpoint.before[path]) for path in checkpoint.readable
+        ]
         result = await self.validator.validate_async(
             [], originals, whole=repairs >= self.max_repairs
         )

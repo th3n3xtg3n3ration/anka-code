@@ -1,6 +1,6 @@
 # Known limits
 
-What Anka Code cannot do yet, or where you should be careful. Version 0.21.
+What Anka Code cannot do yet, or where you should be careful. Version 0.22.
 
 | Area | Limit |
 | --- | --- |
@@ -21,7 +21,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.21.
 | VS Code | One task at a time. Closing or reloading the window forgets the conversation and changes that were not applied. Changes to existing tests, web search, and commands that need approval belong in the console. Not in the Marketplace yet. |
 | `anka run`, `anka work`, API | They work on a copy without the Git history, the network, or files Git ignores, and cannot install anything. Tasks that need one of these belong in the console. |
 | `anka watch` | Affected tests are chosen for Python; for other languages all tests run after each save. Tests that pass only after others have run can show a false failure; `a` shows the truth. A file that is written all the time and that Git does not ignore, such as a log, keeps restarting the tests. |
-| `/undo` after commands | Of what commands change, files over 1 MB and those beyond the first 64 MB of a project cannot be restored; Anka names them. |
+| `/undo` after commands | Files over 1 MB come back only where the disk can clone files (APFS, Btrfs, XFS) and the project is on the same disk as `~/.anka`; elsewhere Anka names them, as it does beyond 256 MB of smaller files. Copies use at most half of the free space, and large files in old restore points at most 5 GB, oldest deleted first. Hidden files and files Git ignores are not covered. What you save yourself while a command runs counts as its work. |
 | Large projects | The tools look at the first 20,000 files. A search for plain text in a Git project covers all of them. |
 | Parallel tasks | Each one is its own conversation and uses your model limits; free and local models often answer only one request at a time. Their steps are shown when a task ends. The API works on one task at a time. |
 | API | One token and one workspace. Not meant for several users or a public address. |

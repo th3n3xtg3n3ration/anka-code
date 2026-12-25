@@ -1,3 +1,3 @@
 """Anka Code. Writes code. Runs the tests. Fixes what broke."""
 
-__version__ = "0.21.1"
+__version__ = "0.22.0"

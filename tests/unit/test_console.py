@@ -647,7 +647,10 @@ def test_the_latest_conversation_is_continued(console_shell, monkeypatch):
         pass
 
     monkeypatch.setattr(shell, "_run_screen", nothing)
+    left_behind = shell.agent.checkpoints.copies / "crashed"  # Nobody holds its lock.
+    left_behind.mkdir(parents=True)
     shell.start(resume=True)
+    assert not left_behind.exists()
     assert "Last: hi there" in shell.console.file.getvalue()
     assert [item.content for item in shell.agent.messages] == ["hi there", "Hello."]
 

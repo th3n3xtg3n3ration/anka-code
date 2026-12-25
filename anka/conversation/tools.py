@@ -140,7 +140,7 @@ class WorkspaceTools:
 
     @staticmethod
     def _is_sensitive(path: str) -> bool:
-        return SENSITIVE_NAMES.search(Path(path).name) is not None
+        return SENSITIVE_NAMES.search(os.path.basename(path.rstrip("/"))) is not None
 
     def _list_files(self, args: Dict[str, Any]) -> str:
         return "\n".join(self._files(args.get("pattern")))

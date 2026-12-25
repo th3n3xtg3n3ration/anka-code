@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import errno
 import glob
 import html.parser
 import json
 import os
 import re
+import stat
 import subprocess
 import tempfile
 import threading
@@ -53,6 +55,7 @@ from anka.agent.symbols import (
 )
 from anka.agent.usages import users_of
 from anka.agent.websearch import SearchError, WebSearch
+from anka.cli.language import t
 from anka.conversation.tools import (
     MAX_READ_LINES,
     SENSITIVE_PATHSPECS,
@@ -61,6 +64,18 @@ from anka.conversation.tools import (
     secret_files,
 )
 from anka.execution.checkpoint import RollingCheckpoint
+from anka.execution.copies import (
+    CLOCK_STEP_NS,
+    MAX_READ_BYTES,
+    NO_ROOM,
+    OTHER,
+    Content,
+    FileCopies,
+    Kept,
+    Missing,
+    digest,
+    stamp_of,
+)
 from anka.execution.isolation import (
     CommandResult,
     isolation_available,
@@ -82,10 +97,6 @@ MAX_CHANGED_NAMES = 4
 MAX_RENAMED_LINES = 100
 FORMAT_SECONDS = 60.0
 MAX_GLOBS = 50
-MAX_SNAPSHOT_FILE_BYTES = 1_000_000
-MAX_SNAPSHOT_BYTES = 64_000_000
-# File systems round their times, and may lag a little behind the clock.
-CLOCK_STEP_NS = 20_000_000
 MAX_FETCH_BYTES = 2_000_000
 # "review" is "plan" without the request to present a plan.
 READ_ONLY_MODES = {"plan", "review", "research"}
@@ -234,10 +245,9 @@ class Snapshot:
     started: int = field(default_factory=time.time_ns)
     # Whether all files are in here, so that any other one is new.
     complete: bool = True
-    # Time, size, content, and mode.
-    kept: Dict[str, Tuple[int, int, bytes, int]] = field(default_factory=dict)
-    # Too large to keep: time, size, and inode.
-    not_kept: Dict[str, Tuple[int, int, int]] = field(default_factory=dict)
+    kept: Dict[str, Kept] = field(default_factory=dict)
+    # Files that cannot be put back.
+    missing: Dict[str, Missing] = field(default_factory=dict)
 
 
 @dataclass
@@ -294,6 +304,7 @@ class Toolbox(WorkspaceTools):
         self.project: Optional[Path] = None
         self.hooks = Hooks()
         self._seen: Dict[str, bytes] = {}
+        self._copies: Optional[FileCopies] = None
         self._scratch: Optional[tempfile.TemporaryDirectory[str]] = None
         self._tools: Dict[str, Callable[..., Awaitable[ToolOutcome]]] = {
             spec["name"]: getattr(self, f"_tool_{spec['name']}") for spec in TOOL_SPECS
@@ -324,6 +335,9 @@ class Toolbox(WorkspaceTools):
         self._seen.clear()
 
     def close(self) -> None:
+        copies, self._copies = self._copies, None
+        if copies is not None:
+            copies.close()
         scratch, self._scratch = self._scratch, None
         if scratch is not None:
             scratch.cleanup()
@@ -926,11 +940,15 @@ class Toolbox(WorkspaceTools):
                 if not decision.allowed:
                     return _declined()
 
-        snapshot = self._snapshot() if access != "read" else Snapshot()
-        result = await self._execute(command, access, float(timeout))
-        if access != "read":
+        if access == "read":
+            result = await self._execute(command, access, float(timeout))
+        else:
+            snapshot = self._snapshot(turn)
             known = {*snapshot.kept, *turn.checkpoint.changed}
-            self._record_side_effects(snapshot, turn)
+            try:
+                result = await self._execute(command, access, float(timeout))
+            finally:  # A command the user stopped has changed files as well.
+                self._record_side_effects(snapshot, turn)
             turn.leftovers.update(set(turn.checkpoint.changed) - known)
         turn.commands.append(command)
         if result.returncode == 0 and _looks_like_tests(command):
@@ -970,10 +988,10 @@ class Toolbox(WorkspaceTools):
                 self.events.notice(f"Checking failed: {template}: {why[-200:]}")
                 continue
             problems = result.output or "(no output)"
-            existed = [path for path in files if before[path] is not None]
+            existed = [path for path in files if before.get(path) is not None]
             if existed:
                 old_code = [
-                    FileChange(path, None, before[path]) for path in turn.checkpoint.changed
+                    FileChange(path, None, before[path]) for path in turn.checkpoint.readable
                 ]
                 command = with_files(template, existed)
                 old = await run_linter(command, self.root_path, old_code)
@@ -1001,9 +1019,11 @@ class Toolbox(WorkspaceTools):
                 if not decision.allowed:
                     self._unwanted.add(template)
                     continue
-            revision, snapshot = turn.revision, self._snapshot()
-            result = await self._execute(command, "write", FORMAT_SECONDS)
-            self._record_side_effects(snapshot, turn)
+            revision, snapshot = turn.revision, self._snapshot(turn)
+            try:
+                result = await self._execute(command, "write", FORMAT_SECONDS)
+            finally:
+                self._record_side_effects(snapshot, turn)
             if result.returncode != 0:
                 lines = result.output.strip().splitlines() or ["no output"]
                 self.events.notice(f"Formatting failed: {template}: {lines[-1][:200]}")
@@ -1107,35 +1127,25 @@ class Toolbox(WorkspaceTools):
         """
         return secret_files(self.root_path, *([self.project] if self.project else []))
 
-    def _visible(self) -> List[str]:
-        """Return the files whose changes are recorded, without a limit where Git lists them."""
+    def _visible(self) -> Tuple[List[str], bool]:
+        """Return the files whose changes are recorded, and whether those are all."""
         files = self.index.git_files()
-        return self._files() if files is None else [x for x in files if not self._is_sensitive(x)]
+        if files is not None:
+            return [path for path in files if not self._is_sensitive(path)], True
+        listed = self._files()
+        return listed, len(listed) < MAX_INDEXED_FILES
 
-    def _snapshot(self) -> Snapshot:
-        """Remember file contents, so that what a command changes can be undone."""
-        snapshot, total = Snapshot(), 0
-        files = self._visible()
-        snapshot.complete = len(files) < MAX_INDEXED_FILES or self.index.git_files() is not None
-        for relative in files:
-            path = self.root_path / relative
-            try:
-                info = path.lstat()
-                if path.is_symlink():
-                    continue
-                too_much = total + info.st_size > MAX_SNAPSHOT_BYTES
-                if too_much or info.st_size > MAX_SNAPSHOT_FILE_BYTES:
-                    snapshot.not_kept[relative] = (info.st_mtime_ns, info.st_size, info.st_ino)
-                    continue
-                total += info.st_size
-                snapshot.kept[relative] = (
-                    info.st_mtime_ns,
-                    info.st_size,
-                    path.read_bytes(),
-                    info.st_mode & 0o777,
-                )
-            except OSError:
-                continue
+    def _snapshot(self, turn: TurnContext) -> Snapshot:
+        """Copy the files that changed since the last command, so that this one can be undone."""
+        directory = turn.checkpoint.store.copies
+        if self._copies is None or self._copies.directory != directory:
+            if self._copies is not None:
+                self._copies.close()
+            self._copies = FileCopies(directory)
+        snapshot = Snapshot()
+        files, snapshot.complete = self._visible()
+        snapshot.missing = self._copies.refresh(self.root_path, files)
+        snapshot.kept = self._copies.kept
         return snapshot
 
     def _record_side_effects(self, snapshot: Snapshot, turn: TurnContext) -> None:
@@ -1143,45 +1153,61 @@ class Toolbox(WorkspaceTools):
 
         Undo deletes what counts as new here, so a file that may have existed before never does.
         """
-        inodes = {inode for *_, inode in snapshot.not_kept.values() if inode}
-        lost = []
-        for relative in sorted({*snapshot.kept, *snapshot.not_kept, *self._visible()}):
-            path = self.root_path / relative
-            old, unknown = snapshot.kept.get(relative), snapshot.not_kept.get(relative)
+        inodes = {missing.stamp[2] for missing in snapshot.missing.values() if missing.stamp[2]}
+        lost: Dict[str, List[str]] = {}
+        before_revision = turn.revision
+        for relative in sorted({*snapshot.kept, *snapshot.missing, *self._visible()[0]}):
+            path = os.path.join(self.root_path, relative)
+            old, missing = snapshot.kept.get(relative), snapshot.missing.get(relative)
+            info: Optional[os.stat_result]
             try:
-                info = path.lstat()
-                if unknown is not None:
-                    if (info.st_mtime_ns, info.st_size) != unknown[:2]:
-                        lost.append(relative)
-                    continue
-                if old is None and (
-                    not snapshot.complete
-                    or info.st_ino in inodes
-                    or info.st_ctime_ns < snapshot.started - CLOCK_STEP_NS
-                ):
-                    continue  # Renamed, or only listed now: a limit or a rule of Git changed.
-                if path.is_symlink() or info.st_size > MAX_SNAPSHOT_FILE_BYTES:
-                    if old is not None:
-                        lost.append(relative)
-                    continue
-                if old is not None and (info.st_mtime_ns, info.st_size) == old[:2]:
-                    continue
-                after: Optional[bytes] = path.read_bytes()
-            except FileNotFoundError:
-                if unknown is not None:
-                    lost.append(relative)
-                    continue
-                after = None
+                info = os.lstat(path)
+            except (FileNotFoundError, NotADirectoryError):
+                info = None
             except OSError:
                 continue
-            before = old[2] if old is not None else None
-            if after != before:
-                turn.checkpoint.record(relative, before, after, old[3] if old else 0o644)
-                turn.revision += 1
-        if lost:
-            turn.revision += 1
-            more = f" and {len(lost) - 5} more" if len(lost) > 5 else ""
-            self.events.notice(f"Too large for /undo: {', '.join(lost[:5])}{more}")
+            if missing is not None:
+                if info is None or stamp_of(info)[:3] != missing.stamp[:3]:
+                    lost.setdefault(missing.reason, []).append(relative)
+                continue
+            if old is None and (
+                info is None
+                or not snapshot.complete
+                or info.st_ino in inodes
+                or _existed_before(path, info, snapshot.started)
+            ):
+                continue  # Renamed, or only listed now: a limit or a rule of Git changed.
+            if old is not None and info is not None and stamp_of(info) == old.stamp:
+                continue
+            if info is not None and not stat.S_ISREG(info.st_mode):
+                if old is not None or stat.S_ISLNK(info.st_mode):
+                    lost.setdefault(OTHER, []).append(relative)
+                continue
+            try:
+                before, after = self._held(old), _content(path, info)
+                if type(before) is not type(after) or not _same(before, after):
+                    mode = old.mode if old else 0o644
+                    turn.checkpoint.record(relative, before, after, mode, save=False)
+                    turn.revision += 1
+            except OSError as exc:
+                full = exc.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", None)}
+                lost.setdefault(NO_ROOM if full else OTHER, []).append(relative)
+        if turn.revision != before_revision:
+            try:
+                turn.checkpoint.save()
+            except OSError:
+                lost.setdefault(NO_ROOM, []).extend(turn.checkpoint.changed)
+        turn.revision += bool(lost)
+        for reason, paths in lost.items():
+            names = ", ".join(paths[:5])
+            if len(paths) > 5:
+                names = t("{files} and {count} more", files=names, count=len(paths) - 5)
+            self.events.notice(t(reason, files=names))
+
+    def _held(self, old: Optional[Kept]) -> Content:
+        if old is None or self._copies is None:
+            return None
+        return self._copies.content(old)
 
     # The web and the user -------------------------------------------------
 
@@ -1350,6 +1376,28 @@ def _whole_word(name: str) -> Pattern[str]:
 
 def _count(number: int, one: str, many: str = "") -> str:
     return f"{number} {one if number == 1 else many or one + 's'}"
+
+
+def _existed_before(path: str, info: os.stat_result, started: int) -> bool:
+    """Whether a file that was not listed was there before a command started."""
+    oldest = started - CLOCK_STEP_NS
+    if info.st_ctime_ns < oldest:
+        return True
+    # A new name changes its folder; writing to an ignored file does not. On Windows this
+    # time is that of the folder's creation.
+    return os.name != "nt" and os.stat(os.path.dirname(path)).st_ctime_ns < oldest
+
+
+def _content(path: str, info: Optional[os.stat_result]) -> Content:
+    if info is None:
+        return None
+    return Path(path) if info.st_size > MAX_READ_BYTES else Path(path).read_bytes()
+
+
+def _same(before: Content, after: Content) -> bool:
+    if not (isinstance(before, Path) and isinstance(after, Path)):
+        return before == after
+    return before.stat().st_size == after.stat().st_size and digest(before) == digest(after)
 
 
 def _declined(change: Optional[FileChange] = None) -> ToolOutcome:

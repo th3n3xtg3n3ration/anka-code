@@ -101,9 +101,9 @@ class WorkspaceIndex:
                 path = raw_path.decode("utf-8")
             except UnicodeDecodeError:
                 continue
-            parts = Path(path).parts
-            if not any(part.startswith(".") for part in parts):
-                paths.append(Path(path).as_posix())
+            # Called around every command, so without a Path for each file.
+            if not path.startswith(".") and "/." not in path:
+                paths.append(path.rstrip("/"))
         return sorted(paths)
 
 

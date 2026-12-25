@@ -1,6 +1,8 @@
 """What the tools make of typical mistakes: one meaning is put right, a guess is refused."""
 
+import errno
 import json
+import os
 import subprocess
 import time
 
@@ -12,6 +14,7 @@ from anka.agent.engine import _text_calls
 from anka.agent.hooks import Hooks
 from anka.agent.tools import MAX_RESULT_CHARS, Toolbox, TurnContext
 from anka.conversation import tools as conversation_tools
+from anka.execution import copies
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import isolation_available
 from anka.models.adapters.chat_format import tool_call
@@ -382,6 +385,14 @@ async def test_folders_with_brackets_or_a_dot_and_several_braces_are_found(shop)
 # Undo -------------------------------------------------------------------
 
 
+def stand_in(source, target):
+    target.write_bytes(os.read(source, 100_000))
+
+
+def no_clones(_source, _target):
+    raise OSError(errno.EXDEV, "another disk")
+
+
 @pytest.mark.skipif(not isolation_available(), reason="needs a sandbox")
 @pytest.mark.parametrize("git", [True, False])
 @pytest.mark.parametrize(
@@ -396,7 +407,10 @@ async def test_folders_with_brackets_or_a_dot_and_several_braces_are_found(shop)
         "touch new.txt",
     ],
 )
-async def test_undo_never_deletes_what_was_there_before(tmp_path, monkeypatch, command, git):
+@pytest.mark.parametrize("clones", [True, False])
+async def test_undo_never_deletes_what_was_there_before(
+    tmp_path, monkeypatch, command, git, clones
+):
     root = tmp_path / "project"
     root.mkdir()
     for name in "abcdef":
@@ -406,13 +420,16 @@ async def test_undo_never_deletes_what_was_there_before(tmp_path, monkeypatch, c
     if git:
         subprocess.run(["git", "init", "-q"], cwd=root, check=True)
         (root / ".gitignore").write_text("*.log\n", encoding="utf-8")
-    monkeypatch.setattr(tools, "MAX_SNAPSHOT_BYTES", 3_500)
-    monkeypatch.setattr(tools, "MAX_SNAPSHOT_FILE_BYTES", 8_000)
+    monkeypatch.setattr(copies, "MAX_PACKED_BYTES", 3_500)
+    for module in (copies, tools):
+        monkeypatch.setattr(module, "MAX_READ_BYTES", 8_000)
+    monkeypatch.setattr(copies, "clone", stand_in if clones else no_clones)
     if not git:
         monkeypatch.setattr(workspace_index, "MAX_INDEXED_FILES", 5)
         monkeypatch.setattr(conversation_tools, "MAX_INDEXED_FILES", 5)
         monkeypatch.setattr(tools, "MAX_INDEXED_FILES", 5)
     before = {path.name: path.read_bytes() for path in root.glob("*.*") if path.is_file()}
+    before.setdefault(".gitignore", b"")
     time.sleep(0.05)
     store = CheckpointStore(root, tmp_path / "state")
     checkpoint = store.begin("test")
@@ -427,7 +444,10 @@ async def test_undo_never_deletes_what_was_there_before(tmp_path, monkeypatch, c
     if changed:
         store.undo()
     after = {path.name: path.read_bytes() for path in root.glob("*.*") if path.is_file()}
-    # Whatever the command left is still there, apart from what it made itself.
-    assert contents - {b""} <= set(after.values())
+    # Whatever the command left is still there, unless everything came back.
+    del before[".gitignore"]  # Hidden files are not covered.
+    everything = clones and set(before.values()) <= set(after.values())
+    assert everything or contents - {b""} <= set(after.values())
+    assert everything or not (clones and git)
     assert after["a.txt"] == before["a.txt"] and after["ignored.log"] == b"mine"
     assert ("new.txt" in after) is (command == "touch new.txt" and not git)

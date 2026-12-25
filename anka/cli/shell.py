@@ -195,6 +195,7 @@ class AnkaInteractiveShell:
 
     def start(self, *, resume: bool = False) -> None:
         """Run the console until /exit, Ctrl+D, or Ctrl+C twice."""
+        self.agent.checkpoints.clear_abandoned()
         self._refresh_state()
         self._welcome()
         if resume:

@@ -53,6 +53,15 @@ jobs:
       - name: Run tests
         run: pytest
 
+      - name: Undo on a disk that can clone files
+        run: |
+          truncate -s 600M disk.img
+          mkfs.btrfs -q disk.img
+          mkdir /tmp/btrfs
+          sudo mount -o loop disk.img /tmp/btrfs
+          sudo chown "$USER" /tmp/btrfs
+          ANKA_TEST_CLONES=1 pytest tests/unit/test_undo_copies.py --basetemp=/tmp/btrfs/tests
+
   editor:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
