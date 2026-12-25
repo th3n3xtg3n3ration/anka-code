@@ -217,9 +217,9 @@ async def test_old_results_are_left_out_in_portions(signs):
 
 
 async def test_what_signed_reasoning_was_written_for_stays_as_it_was(signs):
-    (signs / "s.txt").write_text("word " * 4_000, encoding="utf-8")
+    (signs / "s.txt").write_text(("word " * 50 + "\n") * 100, encoding="utf-8")
     steps = [call("read_file", path="s.txt")] + [
-        call("read_file", path="s.txt", offset=number) for number in range(2, 16)
+        call("read_file", path="s.txt", start=number) for number in range(2, 17)
     ]
     agent, _gateway, _events = make(signs, *steps, "Done.", window=1_000_000)
     await agent.run("read", model=MODEL)

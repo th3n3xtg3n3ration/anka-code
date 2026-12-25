@@ -5,9 +5,25 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
-MAX_INDEXED_FILES = 2_000
+# What lies behind this limit does not exist for the tools, so it has to be generous.
+MAX_INDEXED_FILES = 20_000
+# Someone may start Anka in their home folder.
+MAX_INDEXED_FOLDERS = 5_000
+IGNORED = {
+    ".git",
+    ".anka",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".venv",
+    "__pycache__",
+    "build",
+    "dist",
+    "node_modules",
+    "venv",
+}
 
 
 class WorkspaceIndex:
@@ -35,44 +51,29 @@ class WorkspaceIndex:
         return self._walk(MAX_INDEXED_FILES)
 
     def _walk(self, limit: Optional[int]) -> List[str]:
-        """Look for files; with a limit, only near the top."""
-        ignored = {
-            ".git",
-            ".anka",
-            ".mypy_cache",
-            ".pytest_cache",
-            ".ruff_cache",
-            ".venv",
-            "__pycache__",
-            "build",
-            "dist",
-            "node_modules",
-            "venv",
-        }
-        file_list: List[str] = []
-        try:
-            for root, dirs, files in os.walk(self.root_path):
-                dirs[:] = sorted(
-                    directory
-                    for directory in dirs
-                    if directory not in ignored and not directory.startswith(".")
-                )
-                rel_root = Path(root).relative_to(self.root_path)
-                if limit is not None and len(rel_root.parts) > 3:
-                    dirs.clear()
+        """Look for files, level by level, so that a limit cuts off the deepest ones."""
+        found: List[str] = []
+        level, visited = [""], 0
+        while level:
+            deeper: List[str] = []
+            for folder in level:
+                visited += 1
+                if limit is not None and (len(found) >= limit or visited > MAX_INDEXED_FOLDERS):
+                    return sorted(found[:limit], key=_files_first)
+                try:
+                    with os.scandir(self.root_path / folder) as entries:
+                        for entry in entries:
+                            if entry.name.startswith("."):
+                                continue
+                            path = f"{folder}{entry.name}"
+                            if not entry.is_dir():
+                                found.append(path)
+                            elif not entry.is_symlink() and entry.name not in IGNORED:
+                                deeper.append(f"{path}/")
+                except OSError:
                     continue
-
-                for filename in sorted(files):
-                    if filename.startswith("."):
-                        continue
-                    path = rel_root / filename if rel_root.parts else Path(filename)
-                    file_list.append(path.as_posix())
-                    if len(file_list) == limit:
-                        return file_list
-        except OSError:
-            return file_list
-
-        return file_list
+            level = sorted(deeper)
+        return sorted(found[:limit], key=_files_first)
 
     def _git_files(self) -> Optional[List[str]]:
         try:
@@ -100,3 +101,9 @@ class WorkspaceIndex:
             if not any(part.startswith(".") for part in parts):
                 paths.append(Path(path).as_posix())
         return sorted(paths)
+
+
+def _files_first(path: str) -> List[Tuple[bool, str]]:
+    """Order files before the folders next to them."""
+    *folders, name = path.split("/")
+    return [*((True, folder) for folder in folders), (False, name)]

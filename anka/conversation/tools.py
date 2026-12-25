@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List
 
 from anka.tools.builtin.git import GitTool
 from anka.workspace import resolve_workspace_path
-from anka.workspace_index import WorkspaceIndex
+from anka.workspace_index import MAX_INDEXED_FILES, WorkspaceIndex
 
 MAX_RESULT_CHARS = 12_000
 MAX_READ_LINES = 400
@@ -84,14 +84,20 @@ class WorkspaceTools:
 
     def _files(self, pattern: Any = None) -> List[str]:
         files = [
-            path for path in self.index.list_files(limit=2_000) if not self._is_sensitive(path)
+            path
+            for path in self.index.list_files(limit=MAX_INDEXED_FILES)
+            if not self._is_sensitive(path)
         ]
         if pattern:
-            value = str(pattern)
+            # "**/" stands for any number of folders, also for none.
+            values = {str(pattern), str(pattern).replace("**/", "")}
             files = [
                 path
                 for path in files
-                if fnmatch.fnmatch(path, value) or fnmatch.fnmatch(Path(path).name, value)
+                if any(
+                    fnmatch.fnmatch(path, value) or fnmatch.fnmatch(Path(path).name, value)
+                    for value in values
+                )
             ]
         return files
 

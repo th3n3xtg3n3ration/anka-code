@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 from typing import Dict, List, Mapping, Optional, Pattern, Sequence, Set, Tuple
 
 SCRIPTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte"}
-MAX_SCANNED = 4_000
+MAX_SCANNED = 20_000
 MAX_SCANNED_BYTES = 500_000
 PYTHON_IMPORT = re.compile(r"^[ \t]*(?:from|import)\b[^\n(]*(?:\([^)]*\))?", re.MULTILINE)
 

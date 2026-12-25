@@ -27,7 +27,9 @@ from typing import (
 )
 from urllib.parse import urlsplit
 
+from anka.agent.arguments import fitted
 from anka.agent.documents import read_pdf
+from anka.agent.edits import edited
 from anka.agent.events import AgentEvents, Approval, FileChange
 from anka.agent.hooks import Hooks
 from anka.agent.lint import matching, only_new, run_linter, with_files
@@ -120,6 +122,7 @@ TOOL_SPECS: List[Dict[str, Any]] = [
         ["path"],
         path=PATH,
         start={"type": "integer", "description": "First line, counted from 1"},
+        end={"type": "integer", "description": "Last line, if a part is enough"},
     ),
     _tool(
         "edit_file",
@@ -313,19 +316,26 @@ class Toolbox(WorkspaceTools):
         if spec is None:
             known = ", ".join(item["name"] for item in self.specs)
             return ToolOutcome(f"Error: unknown tool {name!r}. Available: {known}", failed=True)
-        missing = [key for key in spec["parameters"].get("required", []) if key not in args]
-        if missing:
-            return ToolOutcome(f"Error: missing argument {', '.join(missing)}", failed=True)
+        tool, remarks = self._tools.get(name), ""
+        if tool:
+            try:
+                args, unknown = fitted(args, spec)
+            except ToolError as exc:
+                return ToolOutcome(f"Error: {exc}", failed=True)
+            if name == "read_file":  # Before the hooks, which must see what is read.
+                args, remarks = await asyncio.to_thread(self._found, args)
+            if unknown:
+                remarks += f"[Ignored, there is no argument {', '.join(unknown)}]\n"
         self.events.tool_started(name, args)
         refusal = ""
         try:
             refusal = await self.hooks.before(name, args, self.root_path, turn.mode)
             if refusal:
                 raise ToolError(f"a hook of the user stopped this: {refusal}")
-            tool = self._tools.get(name)
             outcome = await (tool(args, turn) if tool else self._call_mcp(name, args, turn))
         except (ToolError, RuntimeError, OSError) as exc:
             outcome = ToolOutcome(f"Error: {exc}", failed=True)
+        outcome.content = remarks + outcome.content
         if len(outcome.content) > MAX_RESULT_CHARS:
             # The end matters most in command output, the start everywhere else.
             head = 4_000 if name == "run_command" else MAX_RESULT_CHARS - 1_000
@@ -363,9 +373,9 @@ class Toolbox(WorkspaceTools):
         if self._is_sensitive(relative):
             raise ToolError(f"{relative} may hold secrets and cannot be read")
         if not target.exists():
-            close = difflib.get_close_matches(relative, self._files(), n=3, cutoff=0.5)
-            name = target.name
-            close += [path for path in self._files() if Path(path).name == name][:3]
+            files = self._files()
+            close = [path for path in files if Path(path).name == target.name][:3]
+            close += difflib.get_close_matches(relative, files, n=3, cutoff=0.5)
             hint = f" Similar: {', '.join(dict.fromkeys(close))}" if close else ""
             raise ToolError(f"{relative} does not exist.{hint}")
         if target.is_dir():
@@ -374,6 +384,25 @@ class Toolbox(WorkspaceTools):
         if self._seen.get(relative) != target.read_bytes() and self._is_ignored(relative):
             raise ToolError(f"{relative} is ignored by Git and cannot be read")
         return relative, target
+
+    def _found(self, args: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
+        """Correct a path that lacks its first folders, or begins with the project's own.
+
+        Only for reading, only when one file fits, and the model is told.
+        """
+        try:
+            relative, target = self._relative(args["path"])
+        except (ToolError, RuntimeError, OSError):
+            return args, ""  # The tool itself reports it.
+        if target.exists() or self._is_sensitive(relative):
+            return args, ""
+        inside = (
+            relative.partition("/")[2] if relative.startswith(f"{self.root_path.name}/") else ""
+        )
+        fits = [path for path in self._files() if path == inside or path.endswith(f"/{relative}")]
+        if len(fits) != 1:
+            return args, ""
+        return {**args, "path": fits[0]}, f"[{relative} does not exist; this is {fits[0]}]\n"
 
     def knows(self, relative: str, content: bytes) -> None:
         """Remember that the model wrote this file in an earlier conversation."""
@@ -428,25 +457,48 @@ class Toolbox(WorkspaceTools):
                 text += f"\n\n[{count - last} more pages; continue with start={last + 1}]"
             return ToolOutcome(text, note=_count(last - first + 1, "page"))
         text = self._read_text(target)
-        self._seen[relative] = target.read_bytes()
         lines = text.splitlines()
         try:
             start = max(1, int(args.get("start") or 1))
+            wanted = int(args.get("end") or 0)
         except (TypeError, ValueError) as exc:
-            raise ToolError("start must be a line number") from exc
-        selected = lines[start - 1 : start - 1 + MAX_READ_LINES]
-        body = "\n".join(f"{number}: {line}" for number, line in enumerate(selected, start))
-        end = start - 1 + len(selected)
+            raise ToolError("start and end must be line numbers") from exc
+        if start > max(1, len(lines)):
+            raise ToolError(f"{relative} has only {_count(len(lines), 'line')}")
+        if 0 < wanted < start:
+            raise ToolError("end must not be before start")
+        wanted = wanted if wanted > 0 else len(lines)
+        if wanted >= len(lines):  # Whoever asks for a part may not replace the whole.
+            self._seen[relative] = target.read_bytes()
+        # Whole lines only: a gap in the middle would have to be read again.
+        shown: List[str] = []
+        room = MAX_RESULT_CHARS - 300
+        for number, line in enumerate(lines[start - 1 : wanted][:MAX_READ_LINES], start):
+            if len(line) > room and not shown:
+                line = f"{line[:room]} [... {len(line) - room} characters more]"
+            elif len(line) + 10 > room:
+                break
+            shown.append(f"{number}: {line}")
+            room -= len(shown[-1]) + 1
+        end = start - 1 + len(shown)
+        body = "\n".join(shown)
         if end < len(lines):
             body += f"\n[{len(lines) - end} more lines; continue with start={end + 1}]"
-        return ToolOutcome(body or "(empty file)", note=_count(len(selected), "line"))
+        return ToolOutcome(body or "(empty file)", note=_count(len(shown), "line"))
 
     async def _tool_search(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         pattern = str(args["pattern"])
         if not pattern.strip():
             raise ToolError("pattern must not be empty")
-        files = str(args.get("files") or "").strip()
+        # In JSON, a lone \b is a backspace; nobody looks for one.
+        pattern = pattern.replace("\b", r"\b")
+        files = self._globs(str(args.get("files") or ""))
         lines = await asyncio.to_thread(self._grep, pattern, files)
+        if not lines and re.escape(pattern) != pattern:
+            # Such as "def total(self)", whose brackets are a group to a regular expression.
+            lines = await asyncio.to_thread(self._grep, pattern, files, True)
+        if not lines and files and not self._matching(files):
+            return ToolOutcome(f"No matches: no file fits {args['files']}", note="0 matches")
         note = _count(len(lines), "match", "matches")
         shown = [line[:300] for line in lines[:150]]
         if len(lines) > len(shown):
@@ -486,20 +538,46 @@ class Toolbox(WorkspaceTools):
             note=_count(len(lines), "line"),
         )
 
-    def _grep(self, pattern: str, files: str) -> List[str]:
+    def _globs(self, files: str) -> List[str]:
+        """Read what models send to limit files: a folder, "*.{js,ts}", or "*.js, *.ts"."""
+        result = []
+        for item in re.split(r",(?![^{}]*\})", files):
+            item = item.strip()
+            if Path(item).is_absolute():
+                item = self._relative(item)[0]
+            item = item[2:] if item.startswith("./") else item
+            if item in {"", ".", "*", "**", "**/*"}:
+                continue
+            braces = re.fullmatch(r"([^{}]*)\{([^{}]*)\}([^{}]*)", item)
+            parts = braces[2].split(",") if braces else [""]
+            for part in parts:
+                glob = f"{braces[1]}{part.strip()}{braces[3]}" if braces else item
+                if glob.endswith("/") or (self.root_path / glob).is_dir():
+                    glob = f"{glob.rstrip('/')}/**"
+                result.append(glob)
+        return result
+
+    def _matching(self, globs: Sequence[str]) -> List[str]:
+        """Return the files that one of the globs fits, or all without any."""
+        if not globs:
+            return self._files()
+        return sorted({path for glob in globs for path in self._files(glob)})
+
+    def _grep(self, pattern: str, files: Sequence[str], plain: bool = False) -> List[str]:
         try:
-            expression = re.compile(pattern, re.IGNORECASE)
+            expression = re.compile(re.escape(pattern) if plain else pattern, re.IGNORECASE)
         except re.error:
-            pattern = re.escape(pattern)
-            expression = re.compile(pattern, re.IGNORECASE)
+            plain = True
+            expression = re.compile(re.escape(pattern), re.IGNORECASE)
         # Git's own search is fast, but its dialect lacks escapes such as \d.
-        simple = re.search(r"\\[A-Za-z]|\(\?", pattern) is None
+        simple = plain or re.search(r"\\[A-Za-z]|\(\?", pattern) is None
         if simple:
-            glob = [f":(glob){files}" if "/" in files else f":(glob)**/{files}"] if files else []
-            command = ["git", "grep", "--untracked", "-nIiE", "-e", pattern, "--"]
+            globs = [f":(glob){item}" if "/" in item else f":(glob)**/{item}" for item in files]
+            command = ["git", "grep", "--untracked", "-nIi", "-F" if plain else "-E"]
+            command += ["-e", pattern, "--"]
             try:
                 result = subprocess.run(
-                    [*command, *(glob or ["."]), *SENSITIVE_PATHSPECS],
+                    [*command, *(globs or ["."]), *SENSITIVE_PATHSPECS],
                     cwd=self.root_path,
                     capture_output=True,
                     timeout=20,
@@ -511,7 +589,7 @@ class Toolbox(WorkspaceTools):
             except (OSError, subprocess.SubprocessError):
                 pass
         matches: List[str] = []
-        for relative in self._files(files or None):
+        for relative in self._matching(files):
             target = self.root_path / relative
             try:
                 if target.is_symlink():
@@ -531,16 +609,12 @@ class Toolbox(WorkspaceTools):
     async def _tool_edit_file(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         relative, target = self._readable(args["path"])
         before = target.read_bytes()
-        text = self._read_text(target)
+        self._read_text(target)  # Refuses what is no text.
         old, new = str(args["old_text"]), str(args["new_text"])
         if not old:
             raise ToolError("old_text is empty; use write_file to replace the whole file")
-        if old == new:
-            raise ToolError("old_text and new_text are the same")
-        newline = "\r\n" if b"\r\n" in before else "\n"
-        # read_text turned every line ending into \n.
-        after = _replace(text, _unnumbered(old, text), new, bool(args.get("replace_all")))
-        return await self._change(relative, before, after, newline, turn)
+        after = edited(before.decode("utf-8"), old, new, bool(args.get("replace_all")))
+        return await self._change(relative, before, after, turn)
 
     async def _tool_write_file(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         relative, target = self._relative(args["path"])
@@ -555,11 +629,18 @@ class Toolbox(WorkspaceTools):
                 raise ToolError(f"{relative} {state}; read it first, or use edit_file")
         if content and not content.endswith("\n"):
             content += "\n"
-        return await self._change(relative, before, content, "\n", turn)
+        # The model cannot see them, so it does not mean to change all line ends.
+        kept = before is not None and "\r" not in content and _only_crlf(before)
+        if kept:
+            content = content.replace("\n", "\r\n")
+        outcome = await self._change(relative, before, content, turn)
+        if kept and outcome.change is not None and not outcome.declined:
+            outcome.content += "\nIts CRLF line ends were kept."
+        return outcome
 
     async def _tool_delete_file(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         relative, target = self._readable(args["path"])
-        return await self._change(relative, target.read_bytes(), None, "\n", turn)
+        return await self._change(relative, target.read_bytes(), None, turn)
 
     async def _tool_rename_symbol(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         old, new = str(args["old"]).strip(), str(args["new"]).strip()
@@ -609,7 +690,7 @@ class Toolbox(WorkspaceTools):
             # Line ends stay as they are, even where a file mixes them.
             after = word.sub(lambda _match: new, before.decode("utf-8"))
             try:
-                outcome = await self._change(relative, before, after, "\n", turn, check=False)
+                outcome = await self._change(relative, before, after, turn, check=False)
             except (ToolError, OSError) as exc:
                 if not done:
                     raise
@@ -689,11 +770,10 @@ class Toolbox(WorkspaceTools):
         relative: str,
         before: Optional[bytes],
         text: Optional[str],
-        newline: str,
         turn: TurnContext,
         check: bool = True,
     ) -> ToolOutcome:
-        after = None if text is None else text.replace("\n", newline).encode("utf-8")
+        after = None if text is None else text.encode("utf-8")
         if after == before:
             return ToolOutcome("The file already has this content.", note="no change")
         change = FileChange(relative, before, after)
@@ -1167,6 +1247,10 @@ def _decoded(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+def _only_crlf(data: bytes) -> bool:
+    return 0 < data.count(b"\r\n") == data.count(b"\n") == data.count(b"\r")
+
+
 def _whole_word(name: str) -> Pattern[str]:
     return re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])")
 
@@ -1178,62 +1262,6 @@ def _count(number: int, one: str, many: str = "") -> str:
 def _declined(change: Optional[FileChange] = None) -> ToolOutcome:
     text = "The user declined this. Do not try it again; wait for their instructions."
     return ToolOutcome(text, failed=True, declined=True, note="declined", change=change)
-
-
-def _unnumbered(old: str, text: str) -> str:
-    """Drop the "12: " prefixes of read_file when a model copied them along."""
-    if old in text:
-        return old
-    lines = old.split("\n")
-    if all(re.match(r"\d+: ?", line) for line in lines if line.strip()):
-        return "\n".join(re.sub(r"^\d+: ?", "", line) for line in lines)
-    return old
-
-
-def _replace(text: str, old: str, new: str, replace_all: bool) -> str:
-    """Replace ``old``; forgive only differences in trailing or leading whitespace."""
-    count = text.count(old)
-    if count == 1 or (count > 1 and replace_all):
-        return text.replace(old, new)
-    if count > 1:
-        raise ToolError(
-            f"old_text occurs {count} times; include more surrounding lines or set replace_all"
-        )
-    lines, wanted = text.split("\n"), old.strip("\n").split("\n")
-    size = len(wanted)
-    windows = range(len(lines) - size + 1)
-    for normalize in (str.rstrip, str.strip):
-        target = [normalize(line) for line in wanted]
-        hits = [at for at in windows if [normalize(x) for x in lines[at : at + size]] == target]
-        if len(hits) == 1 and any(target):
-            at = hits[0]
-            replacement = new.strip("\n").split("\n")
-            if normalize is str.strip:
-                replacement = _reindent(replacement, wanted, lines[at : at + size])
-            return "\n".join([*lines[:at], *replacement, *lines[at + size :]])
-    anchor = max((line.strip() for line in wanted), key=len, default="")
-    near = difflib.get_close_matches(anchor, [line.strip() for line in lines], n=1, cutoff=0.6)
-    hint = ""
-    if near:
-        at = next(i for i, line in enumerate(lines) if line.strip() == near[0])
-        around = range(max(0, at - 2), min(len(lines), at + 3))
-        hint = " The closest part is:\n" + "\n".join(f"{i + 1}: {lines[i]}" for i in around)
-    raise ToolError(f"old_text was not found; copy it exactly from the file.{hint}")
-
-
-def _reindent(new: List[str], wanted: List[str], actual: List[str]) -> List[str]:
-    """Shift the replacement by the indentation the model left out."""
-
-    def indent(line: str) -> str:
-        return line[: len(line) - len(line.lstrip())]
-
-    pair = next(((w, a) for w, a in zip(wanted, actual) if a.strip()), ("", ""))
-    given, real = indent(pair[0]), indent(pair[1])
-    if real.startswith(given):
-        extra = real[len(given) :]
-        return [extra + line if line.strip() else line for line in new]
-    surplus = given[len(real) :]
-    return [line[len(surplus) :] if line.startswith(surplus) else line for line in new]
 
 
 class _SameHost(urllib.request.HTTPRedirectHandler):

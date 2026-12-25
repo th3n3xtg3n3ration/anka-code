@@ -15,6 +15,11 @@ from typing import Any, Dict, List, Optional, Sequence
 from anka.protocols.messages import AnkaMessage
 
 ASSISTANT_ROLES = {"agent", "assistant"}
+# Sending the same again would end at the same place.
+CUT_OFF = (
+    "the arguments were cut off, probably at the limit for one answer. Send less at once: "
+    "write a long file in several steps"
+)
 
 
 def tool_call(name: Any, arguments: Any, call_id: Any = None) -> Dict[str, Any]:
@@ -26,15 +31,35 @@ def tool_call(name: Any, arguments: Any, call_id: Any = None) -> Dict[str, Any]:
     }
     if isinstance(arguments, str):
         try:
-            arguments = json.loads(arguments) if arguments.strip() else {}
+            arguments = _parsed(arguments) if arguments.strip() else {}
         except json.JSONDecodeError as exc:
-            call["error"] = f"the arguments are not valid JSON ({exc.msg}); they may be cut off"
+            call["error"] = _json_problem(exc)
             return call
     if isinstance(arguments, dict):
         call["arguments"] = arguments
     elif arguments is not None:
         call["error"] = "the arguments must be a JSON object"
     return call
+
+
+def _parsed(text: str) -> Any:
+    """Read JSON, forgiving what cannot mean anything else."""
+    text = text.strip()
+    # Not strict: line breaks inside of strings stand for themselves.
+    value, end = json.JSONDecoder(strict=False).raw_decode(text)
+    if text[end:].strip("}] \n\r\t"):
+        raise json.JSONDecodeError("Extra data", text, end)
+    if isinstance(value, str) and value.lstrip().startswith("{"):  # Encoded twice.
+        return json.loads(value, strict=False)
+    return value
+
+
+def _json_problem(exc: json.JSONDecodeError) -> str:
+    if exc.msg.startswith("Unterminated string") or exc.pos >= len(exc.doc.rstrip()):
+        return CUT_OFF
+    advice = "; write each backslash twice" if "escape" in exc.msg else ""
+    near = exc.doc[max(0, exc.pos - 20) : exc.pos + 20]
+    return f"the arguments are not valid JSON ({exc.msg} near {near!r}{advice})"
 
 
 def native_content(message: AnkaMessage, provider: str) -> Optional[Any]:

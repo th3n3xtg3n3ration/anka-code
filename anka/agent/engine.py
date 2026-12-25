@@ -47,7 +47,7 @@ from anka.execution.untested import places
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
 from anka.gateway import BudgetExceededError, GatewayRequest, GatewayResponse, TaskUsage
 from anka.gateway.router import FREE_MODEL
-from anka.models.adapters.chat_format import tool_call
+from anka.models.adapters.chat_format import CUT_OFF, tool_call
 from anka.models.adapters.local_ollama import LOCAL_PREFIX
 from anka.protocols.messages import AnkaMessage, MessageRole
 
@@ -895,7 +895,7 @@ def _plain(messages: Sequence[AnkaMessage]) -> List[AnkaMessage]:
 
 def _markup_call(match: "re.Match[str]") -> Dict[str, Any]:
     if not match["end"]:  # Cut off: half an edit must not be carried out.
-        return tool_call(match["name"], match["body"][:200] or "{")
+        return {**tool_call(match["name"], {}), "error": CUT_OFF}
     arguments: Dict[str, Any] = {}
     for name, kind, value in MARKUP_VALUE.findall(match["body"]):
         arguments[name] = value
@@ -918,9 +918,9 @@ def _text_calls(text: str) -> List[Dict[str, Any]]:
     for match in TEXT_CALL.finditer(text):
         raw = text[match.end() :]
         try:
-            value, _end = json.JSONDecoder().raw_decode(raw)
+            value, _end = json.JSONDecoder(strict=False).raw_decode(raw)
         except json.JSONDecodeError:
-            calls.append(tool_call("", raw[:200]))
+            calls.append(tool_call("", raw))
             break
         if isinstance(value, dict) and "name" in value:
             arguments = value.get("arguments", value.get("args", value.get("parameters", {})))
