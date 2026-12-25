@@ -32,7 +32,7 @@ from anka.agent.mcp import McpError
 from anka.agent.mcp_oauth import login, logout
 from anka.bench import BenchResult, as_dict, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
-from anka.cli import language
+from anka.cli import acp, language
 from anka.cli.config import ConfigManager
 from anka.cli.config.manager import ConfigError, McpServerConfig
 from anka.cli.context import WorkspaceDetector
@@ -803,6 +803,11 @@ if HAS_TYPER:
         }
         # Escaped, because a path may hold bytes that are no text.
         typer.echo(json.dumps(document, indent=2))
+
+    @app.command("acp")
+    def acp_cmd() -> None:
+        """Serve an editor over the Agent Client Protocol, on stdin and stdout."""
+        acp.serve()
 
     @app.command("doctor")
     def doctor_cmd() -> None:
