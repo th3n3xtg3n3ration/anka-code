@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
 
 from anka.agent.hooks import Hooks
+from anka.agent.policy import Policy
 from anka.bench_task import BenchTask
 from anka.bench_tasks import TASKS
 from anka.cli.ui.screen import plain
@@ -76,6 +77,7 @@ async def run_task(
             executor.gateway.gateway.fallback_models = []
         # Personal settings would make results of two people differ.
         executor.hooks = Hooks()
+        executor.policy = Policy()
         executor.project = BENCH_CACHE / task.name  # Compilers start warm.
         executor.allow_test_changes = True  # The hidden tests decide.
         executor.attempts, executor.max_repairs = 1, 2

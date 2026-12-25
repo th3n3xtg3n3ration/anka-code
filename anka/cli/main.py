@@ -31,6 +31,7 @@ from anka.agent.documents import find_documents
 from anka.agent.images import load_image
 from anka.agent.mcp import McpError
 from anka.agent.mcp_oauth import login, logout
+from anka.agent.policy import Policy, policy_from
 from anka.bench import BenchResult, as_dict, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
 from anka.cli import acp, language
@@ -49,6 +50,7 @@ from anka.cli.machine import (
     known_secrets,
     stdout_for_events,
 )
+from anka.cli.rules import explain, parts_of, render_rules
 from anka.cli.shell import AnkaInteractiveShell
 from anka.cli.ui.keys import Keys
 from anka.cli.ui.spending import render_overview, shares
@@ -93,6 +95,16 @@ if HAS_TYPER:
     app.add_typer(queue_app, name="queue")
     mcp_app = typer.Typer(help="Sign in to MCP servers on the network", no_args_is_help=True)
     app.add_typer(mcp_app, name="mcp")
+    permissions_app = typer.Typer(
+        help="The rules of deny, ask and allow, and what they say", no_args_is_help=True
+    )
+    app.add_typer(permissions_app, name="permissions")
+    DENY_OPTION = typer.Option(
+        [], "--deny", help='Never do this, such as "git push*" or "edit:migrations/**"; repeatable'
+    )
+    ALLOW_OPTION = typer.Option(
+        [], "--allow", help="Do only this, among what your rules permit; grants nothing; repeatable"
+    )
     ROOT_OPTION = typer.Option(
         None, "--root", "-r", help="Workspace root directory (defaults to the current directory)"
     )
@@ -190,6 +202,14 @@ def _effort(given: Optional[str]) -> str:
     if word and word not in EFFORTS:
         raise typer.BadParameter(f"--effort must be one of: {', '.join(EFFORTS)}")
     return word
+
+
+def _narrowed(policy: Policy, deny: List[str], allow: List[str]) -> Policy:
+    """Add --deny and --allow to the rules; they can only take rights away."""
+    try:
+        return policy.narrowed(deny, allow)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
 
 
 def _at_terminal() -> bool:
@@ -320,8 +340,11 @@ if HAS_TYPER:
         output_schema: Optional[Path] = typer.Option(
             None, "--output-schema", help="A JSON Schema file; the answer also comes in its shape"
         ),
+        deny: List[str] = DENY_OPTION,
+        allow: List[str] = ALLOW_OPTION,
     ) -> None:
         """Run one task on a copy, test it, and ask before applying."""
+        _narrowed(Policy(), deny, allow)  # Before anything is spent on a rule that is wrong.
         if as_json and as_events:
             raise typer.BadParameter(t("Use either --json or --events"))
         if timeout is not None and timeout <= 0:
@@ -366,6 +389,7 @@ if HAS_TYPER:
             input_reader=_ask_terminal if stdin or is_piped or machine else None,
         )
         executor.second_look = executor.second_look or second_look
+        executor.policy = _narrowed(executor.policy, deny, allow)
         executor.continues = continues
         executor.effort = chosen_effort or executor.effort
         executor.allow_test_changes = allow_test_changes
@@ -753,8 +777,11 @@ if HAS_TYPER:
         parallel: Optional[int] = typer.Option(
             None, "--parallel", "-p", min=1, max=8, help="Tasks to work on at the same time"
         ),
+        deny: List[str] = DENY_OPTION,
+        allow: List[str] = ALLOW_OPTION,
     ) -> None:
         """Run queued tasks unattended, applying only changes whose tests pass."""
+        _narrowed(Policy(), deny, allow)
         if total_budget <= 0:
             raise typer.BadParameter("Total budget must be greater than zero")
         chosen_effort = _effort(effort)
@@ -778,6 +805,7 @@ if HAS_TYPER:
             executor.attempts = attempts or executor.attempts
             executor.retry_model = retry_model or executor.retry_model
             executor.effort = chosen_effort or executor.effort
+            executor.policy = _narrowed(executor.policy, deny, allow)
             return executor
 
         def report(record: TaskRecord) -> None:
@@ -902,6 +930,52 @@ if HAS_TYPER:
         done = logout(network_server(server).url)
         text = t("Signed out of {name}", name=server) if done else t("You were not signed in")
         make_console().print(escape(text))
+
+    def _rules(root: Optional[Path], deny: List[str], allow: List[str]) -> Policy:
+        manager = ConfigManager(resolve_workspace(root))
+        return _narrowed(policy_from(manager.load_config()), deny, allow)
+
+    @permissions_app.command("list")
+    def permissions_list_cmd(root: Optional[Path] = ROOT_OPTION) -> None:
+        """List the rules with the file each comes from."""
+        language.load()
+        manager = ConfigManager(resolve_workspace(root))
+        render_rules(
+            make_console(), policy_from(manager.load_config()), str(manager.global_config_path)
+        )
+
+    @permissions_app.command("check")
+    def permissions_check_cmd(
+        what: str = typer.Argument(
+            ..., help="A command, or edit:<path>, fetch:<address>, mcp:<server>:<tool>"
+        ),
+        access: str = typer.Option(
+            "write", "--access", help="Of a command: read, write, or full (outside the sandbox)"
+        ),
+        root: Optional[Path] = ROOT_OPTION,
+        deny: List[str] = DENY_OPTION,
+        allow: List[str] = ALLOW_OPTION,
+    ) -> None:
+        """Show what the rules say about one action, and which rule decides. Runs nothing."""
+        if access not in {"read", "write", "full"}:
+            raise typer.BadParameter("Access must be read, write, or full")
+        language.load()
+        policy, console = _rules(root, deny, allow), make_console()
+        kind, _, rest = what.partition(":")
+        if kind == "edit" and rest:
+            verdict = policy.edit(rest.strip())
+        elif kind == "fetch" and rest:
+            verdict = policy.fetch(rest.strip() if "://" in rest else f"https://{rest.strip()}")
+        elif kind == "mcp" and rest:
+            verdict = policy.mcp(*(rest.strip().split(":", 1) + ["*"])[:2])
+        else:
+            verdict = policy.command(what, access)
+            for part in parts_of(what):
+                console.print(f"[dim]{t('sees')}[/dim]  {escape(part)}")
+        for line in explain(verdict):
+            console.print(line)
+        if verdict.level == "deny":
+            raise typer.Exit(code=1)
 
     @app.command("undo")
     def undo_cmd(

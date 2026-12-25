@@ -549,7 +549,7 @@ class AgentView(AgentEvents):
     # Questions ----------------------------------------------------------
 
     async def approve(self, request: Approval) -> Decision:
-        if request.kind == "edit" and self.screen.state.mode == "auto":
+        if request.kind == "edit" and self.screen.state.mode == "auto" and not request.asked_by:
             return Decision(True, always=True)  # Switched with Shift+Tab meanwhile.
         if request.kind in {"note", "note_removal"}:
             return await self._approve_note(request)
@@ -595,7 +595,14 @@ class AgentView(AgentEvents):
                 "program": "Start this program?",
             }
             title = t(question.get(request.kind, "Fetch this page?"))
-        answer = await self._question(title, [yes, always, no], request.kind, request.title)
+        if request.asked_by:
+            # A rule wants this question each time, so there is no "always" to choose.
+            self.console.print(
+                Text(f"  {t('A rule asks about this: {rule}', rule=request.asked_by)}", LOOK.warn)
+            )
+        answer = await self._question(
+            title, [yes, no] if request.asked_by else [yes, always, no], request.kind, request.title
+        )
         if answer == "always" and request.kind == "edit":
             self.on_always()
         self.step_started = self.last_output = time.monotonic()

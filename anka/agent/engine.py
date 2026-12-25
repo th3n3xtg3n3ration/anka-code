@@ -29,6 +29,7 @@ from anka.agent.lint import lint_request
 from anka.agent.mcp import McpHub
 from anka.agent.notes import Notes
 from anka.agent.permissions import Permissions
+from anka.agent.policy import Policy
 from anka.agent.programs import Programs
 from anka.agent.prompts import COMPACT_PROMPT, MODE_NOTES, build_system_prompt, text_protocol
 from anka.agent.research import (
@@ -130,6 +131,7 @@ class Agent:
         linters: Optional[Dict[str, str]] = None,
         hooks: Optional[Hooks] = None,
         notes: Optional[Notes] = None,
+        policy: Optional[Policy] = None,
     ) -> None:
         self.gateway = gateway
         self.root_path = root_path.resolve()
@@ -145,6 +147,7 @@ class Agent:
         self.toolbox.hooks = hooks or Hooks()
         # None: the user keeps no notes. Read-only ones are shown to the model, no more.
         self.toolbox.notes = notes
+        self.toolbox.policy = policy or Policy()
         self.checkpoints = checkpoints or CheckpointStore(self.root_path)
         self.messages: List[AnkaMessage] = []
         self.system_prompt = ""
@@ -382,6 +385,7 @@ class Agent:
                 hooks=self.toolbox.hooks,
                 # It works where nobody watches, so it reads the notes and writes none.
                 notes=self.toolbox.notes.reader() if self.toolbox.notes is not None else None,
+                policy=self.toolbox.policy,
             )
             helper.toolbox.only = SPECIALIST_TOOLS if specialist else HELPER_TOOLS
             helper.instructions = specialist.instructions if specialist else ""

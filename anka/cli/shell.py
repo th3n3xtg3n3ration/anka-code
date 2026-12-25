@@ -29,6 +29,7 @@ from anka.agent.images import find_images, image_names
 from anka.agent.mcp import McpHub
 from anka.agent.notes import NoteError, Notes
 from anka.agent.permissions import Permissions
+from anka.agent.policy import policy_from
 from anka.agent.programs import Programs
 from anka.agent.prompts import INSTRUCTION_FILES, project_instructions, remember, safe_to_send
 from anka.agent.skills import find_skills
@@ -49,6 +50,7 @@ from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, Credentia
 from anka.cli.diagnostics import render_checks, run_checks
 from anka.cli.language import counted, t
 from anka.cli.notify import Notifier
+from anka.cli.rules import render_rules
 from anka.cli.ui import ComposerState
 from anka.cli.ui.agent_view import AgentView
 from anka.cli.ui.composer import MODES, Status
@@ -138,6 +140,7 @@ class AnkaInteractiveShell:
         self.detector = WorkspaceDetector(self.root_path)
         self.store = TaskStore()
         self.permissions = Permissions(self.root_path)
+        self.policy = policy_from(self.cfg)
         # Set by /model, so that the choice also beats ANKA_MODEL.
         self.model_override = ""
         # From the user's own settings; /effort changes it for this session.
@@ -194,6 +197,7 @@ class AnkaInteractiveShell:
             second_look=validation.second_look,
             linters=self.cfg.lint,
             hooks=Hooks(**self.cfg.hooks.model_dump()),
+            policy=self.policy,
             web=WebSearch(self.cfg.search.engine, self.cfg.search.url, self.cred_mgr.get_key),
             notes=self.notes,
         )
@@ -1312,6 +1316,8 @@ class AnkaInteractiveShell:
             self.console.print(line, no_wrap=True, overflow="ellipsis")
 
     async def _command_permissions(self, _argument: str) -> None:
+        render_rules(self.console, self.policy, str(self.config_mgr.global_config_path))
+        self.console.print()
         if not self.permissions.rules:
             self.console.print(
                 Text(
