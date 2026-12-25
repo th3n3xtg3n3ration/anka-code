@@ -27,6 +27,7 @@ from rich.table import Table
 from rich.text import Text
 
 from anka import __version__
+from anka.agent import specs
 from anka.agent.documents import find_documents
 from anka.agent.images import load_image
 from anka.agent.mcp import McpError
@@ -52,6 +53,7 @@ from anka.cli.machine import (
 )
 from anka.cli.rules import explain, parts_of, render_rules
 from anka.cli.shell import AnkaInteractiveShell
+from anka.cli.specs import run_unattended, said, show_specs
 from anka.cli.ui.keys import Keys
 from anka.cli.ui.spending import render_overview, shares
 from anka.cli.ui.style import make_console, printable
@@ -105,6 +107,11 @@ if HAS_TYPER:
     ALLOW_OPTION = typer.Option(
         [], "--allow", help="Do only this, among what your rules permit; grants nothing; repeatable"
     )
+    spec_app = typer.Typer(
+        help="Requirements, design, and tasks as files, and working through them",
+        no_args_is_help=True,
+    )
+    app.add_typer(spec_app, name="spec")
     ROOT_OPTION = typer.Option(
         None, "--root", "-r", help="Workspace root directory (defaults to the current directory)"
     )
@@ -758,6 +765,66 @@ if HAS_TYPER:
             raise typer.BadParameter(f"Unknown task: {task_id}") from exc
         state = "stopping" if record.cancel_requested else record.status
         make_console().print(f"{record.id}: {state}")
+
+    @spec_app.command("list")
+    def spec_list_cmd(root: Optional[Path] = ROOT_OPTION) -> None:
+        """List the specs of a project and how far each one is."""
+        console, found = make_console(), specs.find_specs(resolve_workspace(root))
+        if found:
+            show_specs(console, found)
+        else:
+            console.print(f"[dim]{t('No specs yet. /spec new <name> <idea> starts one.')}[/dim]")
+
+    @spec_app.command("run")
+    def spec_run_cmd(
+        name: str = typer.Argument(..., help="Name of the spec"),
+        task: str = typer.Option(
+            "", "--task", "-t", help="Number of the task; otherwise the next open one"
+        ),
+        everything: bool = typer.Option(
+            False, "--all", help="Go on task by task until one fails or the budget is used up"
+        ),
+        budget: float = typer.Option(
+            5.0, "--budget", "-b", help="Max budget in USD for the whole run"
+        ),
+        allow_untested: bool = typer.Option(
+            False, "--allow-untested", help="Also apply and tick what no test could check"
+        ),
+        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),
+        root: Optional[Path] = ROOT_OPTION,
+    ) -> None:
+        """Carry out open tasks of a spec unattended, on a copy; only tested changes are kept."""
+        if budget <= 0:
+            raise typer.BadParameter("Budget must be greater than zero")
+        if task and everything:
+            raise typer.BadParameter("--task names one task; --all runs every open one")
+        console, workspace = make_console(), resolve_workspace(root)
+
+        def make_executor() -> AutonomousExecutor:
+            return AutonomousExecutor(
+                root_path=workspace,
+                console=console,
+                model_name=model,
+                require_tests=not allow_untested,
+            )
+
+        try:
+            spec = specs.find_spec(workspace, name)
+            done = asyncio.run(
+                run_unattended(
+                    spec,
+                    console,
+                    make_executor,
+                    number=task,
+                    everything=everything,
+                    budget_usd=budget,
+                )
+            )
+        except specs.SpecError as exc:
+            console.print(f"[red]{escape(said(exc))}[/red]")
+            raise typer.Exit(code=1) from exc
+        if not done:
+            raise typer.Exit(code=1)
 
     @app.command("work")
     def work_cmd(

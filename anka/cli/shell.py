@@ -22,7 +22,7 @@ from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
-from anka.agent import Agent, TurnReport
+from anka.agent import Agent, TurnReport, specs
 from anka.agent.documents import find_documents
 from anka.agent.hooks import Hooks
 from anka.agent.images import find_images, image_names
@@ -35,6 +35,7 @@ from anka.agent.programs import Programs
 from anka.agent.prompts import INSTRUCTION_FILES, project_instructions, remember, safe_to_send
 from anka.agent.skills import find_skills
 from anka.agent.specialists import find_specialists
+from anka.agent.specs import Spec, SpecError, Task
 from anka.agent.websearch import WebSearch
 from anka.cli import language
 from anka.cli.commands import (
@@ -52,6 +53,7 @@ from anka.cli.diagnostics import render_checks, run_checks
 from anka.cli.language import counted, t
 from anka.cli.notify import Notifier
 from anka.cli.rules import render_rules
+from anka.cli.specs import said, show_done, show_reopened, show_specs, show_task
 from anka.cli.ui import ComposerState
 from anka.cli.ui.agent_view import AgentView
 from anka.cli.ui.composer import MODES, Status
@@ -69,7 +71,7 @@ from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import isolation_available
 from anka.execution.lane import Lane
 from anka.execution.process import GIT
-from anka.execution.validation import ValidationStatus, WorkspaceValidator
+from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
 from anka.execution.worker import TaskWorker
 from anka.gateway import EFFORTS, AIGateway, ledger, resolve_default_model
 from anka.gateway.router import FREE_MODEL, endpoint_models, save_model
@@ -168,6 +170,7 @@ class AnkaInteractiveShell:
                 "/mcp": lambda: ("restart",),
                 "/comments": lambda: ("everyone",),
                 "/memory": lambda: ("add", "remove", "edit"),
+                "/spec": lambda: ("new", "list", "run"),
             },
             extra_commands=self._own_command_names,
             history_path=config_root() / "history",
@@ -738,15 +741,20 @@ class AnkaInteractiveShell:
             self.console.print(f"[dim]{t('New files:')}[/dim] {escape(', '.join(untracked))}")
 
     async def _command_test(self, _argument: str) -> None:
+        report = await self._run_tests()
+        if report.status is ValidationStatus.NOT_RUN:
+            reason = t("Not run: {reason}", reason=t(report.reason))
+            self.console.print(f"[yellow]! {escape(reason)}[/yellow]")
+
+    async def _run_tests(self) -> ValidationReport:
+        """Test the project as it is, and show how that went unless nothing could run."""
         self.view.begin()
         self.view.working("Running the tests")
         with self._busy(self.view.render, self.view.status):
             report = await self.validator.validate_async([])
-        if report.status is ValidationStatus.NOT_RUN:
-            reason = t("Not run: {reason}", reason=t(report.reason))
-            self.console.print(f"[yellow]! {escape(reason)}[/yellow]")
-        else:
+        if report.status is not ValidationStatus.NOT_RUN:
             self.view.tests(report, 0)
+        return report
 
     async def _command_undo(self, _argument: str) -> None:
         manifest = CheckpointStore(self.root_path).undo()
@@ -991,6 +999,151 @@ class AnkaInteractiveShell:
     async def _command_clear(self, _argument: str) -> None:
         self.screen.app.renderer.clear()
         self._welcome()
+
+    # Commands: specs ----------------------------------------------------
+
+    async def _command_spec(self, argument: str) -> None:
+        action, _, rest = argument.partition(" ")
+        name, _, more = rest.strip().partition(" ")
+        try:
+            if action == "new":
+                await self._spec_new(name, more.strip())
+            elif action == "run":
+                await self._spec_run(name, more.strip())
+            elif action not in {"", "list"}:
+                raise RuntimeError(
+                    t(
+                        "Use /spec new <name> <idea>, /spec list, "
+                        "or /spec run <name> [number | --all]"
+                    )
+                )
+            elif found := specs.find_specs(self.root_path):
+                show_specs(self.console, found)
+            else:
+                nothing = t("No specs yet. /spec new <name> <idea> starts one.")
+                self.console.print(Text(nothing, LOOK.muted))
+        except SpecError as exc:
+            raise RuntimeError(said(exc)) from exc
+
+    async def _spec_new(self, name: str, idea: str) -> None:
+        """Write the three files in turn; each is approved before the next one starts."""
+        spec = specs.open_spec(self.root_path, name)
+        missing = spec.missing()
+        if not missing:
+            raise RuntimeError(
+                t("The spec {name} has its three files. /spec run {name} works on it", name=name)
+            )
+        if missing[0] == specs.REQUIREMENTS and not idea:
+            raise RuntimeError(t("Usage: {usage}", usage="/spec new <name> <idea>"))
+        # Plan mode refuses every edit; here each file is shown and approved instead.
+        mode = "ask" if self.state.mode == "plan" else self.state.mode
+        for position, file in enumerate(missing):
+            # Only the idea is the user's own text; mentions in it may attach files.
+            typed = idea if file == specs.REQUIREMENTS else ""
+            request = specs.phase_request(spec, file, idea)
+            report = await self._run_agent(request, mode=mode, typed=typed)
+            if report.status != "done" or not spec.path(file).is_file():
+                failed = t(
+                    "{path} was not written. /spec new {name} tries again.",
+                    path=spec.relative(file),
+                    name=name,
+                )
+                self.console.print(Text(f"! {failed}", LOOK.warn))
+                return
+            self._spec_written(spec, file)
+            if position + 1 == len(missing):
+                break
+            following = missing[position + 1]
+            choice = await self.screen.choose_async(
+                t("Is {file} right? {next} comes next", file=file, next=following),
+                [
+                    Option("yes", t("Yes, go on"), key="y"),
+                    Option("", t("Not yet, I want changes"), key="n"),
+                ],
+            )
+            if not choice:
+                hint = t(
+                    "Say what to change, or edit the file. "
+                    "/spec new {name} then goes on with {next}.",
+                    name=name,
+                    next=following,
+                )
+                self.console.print(Text(hint, LOOK.muted))
+                return
+        ready = t("The spec is ready. /spec run {name} carries out its first task.", name=name)
+        self.console.print(Text(ready, LOOK.muted))
+
+    def _spec_written(self, spec: Spec, file: str) -> None:
+        text = spec.read(file)
+        facts = counted(len(text.splitlines()), "{count} line", "{count} lines")
+        steps = len(specs.parse_tasks(text).steps) if file == specs.TASKS else 1
+        if file == specs.TASKS:
+            facts += " · " + counted(steps, "{count} task", "{count} tasks")
+        path = printable(spec.relative(file))
+        self.console.print(Text.assemble(("✓ ", LOOK.good), path, (f"  {facts}", LOOK.muted)))
+        if not steps:
+            form = t("No line there has the form '- [ ] 1. Title', so there is no task to run.")
+            self.console.print(Text(f"! {form}", LOOK.warn))
+
+    async def _spec_run(self, name: str, which: str) -> None:
+        """Carry out one task as a normal turn, or all of them until one stays open."""
+        spec = specs.find_spec(self.root_path, name)
+        if self.state.mode == "plan":
+            raise RuntimeError(t("Plan mode changes nothing. Leave it with ⇧Tab to run a task"))
+        everything = which == "--all"
+        while True:
+            plan = spec.plan()  # Read again each time: the file may have changed.
+            task = plan.pick("" if everything else which)
+            if task is None:
+                self.console.print(Text(t("Every task of {name} is done.", name=name), LOOK.muted))
+                return
+            show_task(self.console, spec, task)
+            before = plan.states()
+            try:
+                # Without "typed": text from a file must not attach files of the user.
+                report = await self._run_agent(specs.task_request(spec, task), typed="")
+            except BaseException:  # Stopped with Esc as well: such a turn ticks nothing.
+                try:
+                    specs.settle(spec, before)
+                except (SpecError, OSError):
+                    pass
+                raise
+            problem = await self._spec_problem(report, task)
+            reopened = specs.settle(spec, before, "" if problem else task.number)
+            if problem:
+                show_reopened(self.console, reopened)
+                stays = t("Task {number} stays open: {reason}", number=task.number, reason=problem)
+                self.console.print(Text(f"! {stays}", LOOK.warn))
+                return
+            show_done(self.console, spec, task, reopened)
+            if not everything:
+                return
+
+    async def _spec_problem(self, report: TurnReport, task: Task) -> str:
+        """Why the box of a task stays open; nothing when the work is done and tested."""
+        if report.status != "done":
+            return t("the turn was declined or stopped before its end")
+        verdict = report.validation
+        if report.changed and verdict is None:
+            # The model ran the tests itself; a box needs a run that Anka has seen.
+            verdict = await self._run_tests()
+        if verdict is not None and verdict.status is ValidationStatus.PASSED:
+            return ""
+        if verdict is not None and verdict.status is ValidationStatus.FAILED:
+            return t("the tests fail")
+        reason = t(verdict.reason) if verdict is not None else t("nothing was changed")
+        choice = await self.screen.choose_async(
+            t(
+                "No test confirms task {number}: {reason}. Tick it anyway?",
+                number=task.number,
+                reason=reason,
+            ),
+            [
+                Option("yes", t("Yes, it is done"), key="y"),
+                Option("", t("No, leave it open"), key="n"),
+            ],
+        )
+        return "" if choice else reason
 
     # Commands: unattended -----------------------------------------------
 

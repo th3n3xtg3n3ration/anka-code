@@ -774,6 +774,75 @@ TURKISH: Dict[str, str] = {
     ),
     "Not formatted, a rule is against it: {command}": (
         "Biçimlendirilmedi, bir kural buna karşı: {command}"
+    # Specs
+    "Requirements, design, and tasks as files, and working through them": (
+        "Gereksinim, tasarım ve görevler dosya olarak; sırayla üzerinden geçilir"
+    ),
+    "No specs yet. /spec new <name> <idea> starts one.": (
+        "Henüz spec yok. /spec new <ad> <fikir> ile başlat."
+    ),
+    "Use /spec new <name> <idea>, /spec list, or /spec run <name> [number | --all]": (
+        "Şunlardan biri: /spec new <ad> <fikir>, /spec list, /spec run <ad> [numara | --all]"
+    ),
+    "The spec {name} has its three files. /spec run {name} works on it": (
+        "{name} için üç dosya da hazır. /spec run {name} görevlere başlar"
+    ),
+    "{path} was not written. /spec new {name} tries again.": (
+        "{path} yazılmadı. /spec new {name} yeniden dener."
+    ),
+    "Is {file} right? {next} comes next": "{file} doğru mu? Sırada {next} var",
+    "Yes, go on": "Evet, devam et",
+    "Not yet, I want changes": "Henüz değil, değişiklik istiyorum",
+    "Say what to change, or edit the file. /spec new {name} then goes on with {next}.": (
+        "Neyin değişeceğini söyle ya da dosyayı kendin düzenle. "
+        "Sonra /spec new {name}, {next} ile devam eder."
+    ),
+    "The spec is ready. /spec run {name} carries out its first task.": (
+        "Spec hazır. /spec run {name} ilk görevi yapar."
+    ),
+    "{count} task": "{count} görev",
+    "{count} tasks": "{count} görev",
+    "No line there has the form '- [ ] 1. Title', so there is no task to run.": (
+        "Orada '- [ ] 1. Başlık' biçiminde satır yok; çalıştırılacak görev de yok."
+    ),
+    "Plan mode changes nothing. Leave it with ⇧Tab to run a task": (
+        "Plan modu hiçbir şeyi değiştirmez. Görev çalıştırmak için ⇧Tab ile çık"
+    ),
+    "Task {number} stays open: {reason}": "Görev {number} açık kalıyor: {reason}",
+    "Task {number} stays open.": "Görev {number} açık kalıyor.",
+    "the turn was declined or stopped before its end": "istek reddedildi ya da bitmeden durdu",
+    "the tests fail": "testler geçmiyor",
+    "nothing was changed": "hiçbir şey değişmedi",
+    "No test confirms task {number}: {reason}. Tick it anyway?": (
+        "Görev {number} testle doğrulanmadı: {reason}. Yine de işaretlensin mi?"
+    ),
+    "Yes, it is done": "Evet, bitti",
+    "No, leave it open": "Hayır, açık kalsın",
+    "still to write: {files}": "yazılacak: {files}",
+    "{done} of {total} tasks done": "{total} görevin {done} tanesi bitti",
+    "{count} box without a number is left out": "numarasız {count} kutu sayılmadı",
+    "{count} boxes without a number are left out": "numarasız {count} kutu sayılmadı",
+    "Task {number} of {name}": "{name}, görev {number}",
+    "Task {number} is done and ticked": "Görev {number} bitti, kutusu işaretlendi",
+    "Boxes the model ticked itself were opened again: {numbers}": (
+        "Modelin kendi işaretlediği kutular yeniden açıldı: {numbers}"
+    ),
+    "Every task of {name} is done.": "{name} içindeki bütün görevler bitti.",
+    "The budget is used up; the other tasks stay open.": (
+        "Bütçe bitti; kalan görevler açık duruyor."
+    ),
+    "A spec name has only the letters a-z, digits, - and _, at most 64: {name}": (
+        "Spec adı yalnızca a-z harfleri, rakam, - ve _ içerir, en çok 64 karakter: {name}"
+    ),
+    "There is no spec named {name}": "{name} adında bir spec yok",
+    "{path} cannot be read as text": "{path} metin olarak okunamıyor",
+    "There is no task {number} in this spec": "Bu spec içinde {number} numaralı görev yok",
+    "Task {number} has sub-tasks; run one of them": (
+        "Görev {number} alt görevlere ayrılmış; onlardan birini çalıştır"
+    ),
+    "Task {number} is done already": "Görev {number} zaten bitmiş",
+    "tasks.md changed in between: task {number} is no longer there": (
+        "tasks.md bu arada değişti: görev {number} artık orada yok"
     ),
 }
 
