@@ -302,6 +302,10 @@ TURKISH: Dict[str, str] = {
     "Start a new conversation": "Yeni konuşma başlat",
     "Continue an earlier conversation": "Önceki bir konuşmayı sürdür",
     "Summarize the conversation to free up context": "Yer açmak için konuşmayı özetle",
+    "Go on in a copy; the conversation so far stays as it is": (
+        "Bir kopyada devam et; şimdiye kadarki konuşma olduğu gibi kalır"
+    ),
+    "Give this conversation a title for the lists": "Bu konuşmaya listelerde görünecek bir ad ver",
     "Copy the last answer to the clipboard": "Son yanıtı panoya kopyala",
     "Tokens, cost, and context of this session, and the month so far": (
         "Bu oturumun token, ücret ve bağlam bilgisi, bir de bu ayın toplamı"
@@ -392,6 +396,18 @@ TURKISH: Dict[str, str] = {
     "Resumed": "Sürdürülüyor",
     "Last: {text}": "Son istek: {text}",
     "The conversation is now a short summary.": "Konuşma artık kısa bir özet.",
+    "There is nothing to copy yet": "Kopyalanacak bir konuşma henüz yok",
+    "You go on in a copy of the conversation.": "Konuşmanın bir kopyasında devam ediyorsun.",
+    "The original stays as it was: /resume {name}": "Aslı olduğu gibi duruyor: /resume {name}",
+    "This conversation is now called: {title}": "Bu konuşmanın adı artık: {title}",
+    "No conversation of this project holds that text": (
+        "Bu projenin hiçbir konuşmasında bu metin geçmiyor"
+    ),
+    "{count} file could not be read and was skipped": "{count} dosya okunamadı ve atlandı",
+    "{count} files could not be read and were skipped": "{count} dosya okunamadı ve atlandı",
+    "To continue one, start anka here and type /resume {name}": (
+        "Birini sürdürmek için burada anka'yı başlat ve /resume {name} yaz"
+    ),
     "There is no conversation to summarize": "Özetlenecek konuşma yok",
     "The model rejected the conversation; /new starts over": (
         "Model konuşmayı kabul etmedi; /new baştan başlatır"

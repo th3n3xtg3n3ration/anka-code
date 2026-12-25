@@ -12,7 +12,7 @@ import webbrowser
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from rich.markup import escape
 
@@ -24,6 +24,7 @@ except ImportError:
     HAS_TYPER = False
 
 from rich.table import Table
+from rich.text import Text
 
 from anka import __version__
 from anka.agent.documents import find_documents
@@ -38,13 +39,14 @@ from anka.cli.config.manager import ConfigError, McpServerConfig
 from anka.cli.context import WorkspaceDetector
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, CredentialManager
 from anka.cli.diagnostics import render_checks, run_checks
-from anka.cli.language import t
+from anka.cli.language import counted, t
 from anka.cli.shell import AnkaInteractiveShell
 from anka.cli.ui.keys import Keys
 from anka.cli.ui.spending import render_overview, shares
-from anka.cli.ui.style import make_console
+from anka.cli.ui.style import make_console, printable
 from anka.cli.ui.task_view import SideBySide
 from anka.cli.watch import Watcher, why_impossible
+from anka.conversation.session import SessionManager
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import isolation_available
@@ -803,6 +805,53 @@ if HAS_TYPER:
         }
         # Escaped, because a path may hold bytes that are no text.
         typer.echo(json.dumps(document, indent=2))
+
+    @app.command("sessions")
+    def sessions_cmd(
+        search: str = typer.Option(
+            "", "--search", "-s", help="Only those whose title, requests, or answers hold this text"
+        ),
+        limit: int = typer.Option(20, "--limit", "-n", min=1, max=500, help="How many at most"),
+        root: Optional[Path] = ROOT_OPTION,
+    ) -> None:
+        """List the saved conversations of this project, newest first."""
+        language.load()
+        workspace, console = resolve_workspace(root), make_console()
+        found, unreadable = SessionManager().summaries(str(workspace), search.strip(), limit)
+        # One line each in a terminal; a pipe or a file gets the whole text, for grep.
+        fit: Dict[str, Any] = (
+            {"no_wrap": True, "overflow": "ellipsis"}
+            if console.is_terminal
+            else {"soft_wrap": True}
+        )
+        for item in found:
+            when = datetime.fromtimestamp(item.updated).strftime("%Y-%m-%d %H:%M")
+            turns = counted(item.turns, "{count} turn", "{count} turns")
+            # Titles, requests, and answers are text from outside: shown, never interpreted.
+            line = Text.assemble((item.session_id, "bold"), (f"  {when}  {turns}  ", "dim"))
+            line.append(printable(item.title or item.first_request))
+            console.print(line, highlight=False, **fit)
+            if item.snippet:
+                console.print(
+                    Text(f"    … {printable(item.snippet)} …", "dim"), highlight=False, **fit
+                )
+        if not found:
+            nothing = (
+                t("No conversation of this project holds that text")
+                if search.strip()
+                else t("There are no earlier conversations in this project")
+            )
+            console.print(Text(nothing, "dim"))
+        if unreadable:
+            skipped = counted(
+                unreadable,
+                "{count} file could not be read and was skipped",
+                "{count} files could not be read and were skipped",
+            )
+            console.print(Text(skipped, "yellow"))
+        if found:
+            how = t("To continue one, start anka here and type /resume {name}", name="<id>")
+            console.print(Text(how, "dim"))
 
     @app.command("doctor")
     def doctor_cmd() -> None:

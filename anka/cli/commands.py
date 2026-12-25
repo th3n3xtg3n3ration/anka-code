@@ -42,7 +42,14 @@ COMMAND_LIST = (
     Command("/status", "Project, model, and safety at a glance", "Project", anytime=True),
     Command("/new", "Start a new conversation", "Conversation"),
     Command("/resume", "Continue an earlier conversation", "Conversation", "[session-id]"),
-    Command("/compact", "Summarize the conversation to free up context", "Conversation"),
+    Command("/fork", "Go on in a copy; the conversation so far stays as it is", "Conversation"),
+    Command("/rename", "Give this conversation a title for the lists", "Conversation", "<title>"),
+    Command(
+        "/compact",
+        "Summarize the conversation to free up context",
+        "Conversation",
+        "[what to keep]",
+    ),
     Command("/copy", "Copy the last answer to the clipboard", "Conversation", anytime=True),
     Command("/export", "Save the conversation as a Markdown file", "Conversation", "[file]"),
     Command(

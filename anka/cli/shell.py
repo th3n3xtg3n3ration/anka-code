@@ -78,6 +78,7 @@ PALETTES_HINTS = {name: palette.description for name, palette in PALETTES.items(
 MODE_ALIASES = {"safe": "ask", "autonomous": "auto", "act": "ask"}
 STATUS_COLORS = {"succeeded": "green", "failed": "red", "running": "cyan", "cancelled": "yellow"}
 MAX_DIFF_LINES = 400
+MAX_TITLE_CHARS = 80
 
 INIT_REQUEST = """\
 Write AGENTS.md in the project folder: a short guide for coding agents that work here. Explore the
@@ -747,7 +748,7 @@ class AnkaInteractiveShell:
             options = [
                 Option(
                     session.session_id,
-                    printable(" ".join(session.turns[0].user_prompt.split()))[:50],
+                    printable(session.title or " ".join(session.turns[0].user_prompt.split()))[:50],
                     f"{session.turns[-1].timestamp[:16].replace('T', ' ')} · "
                     + counted(len(session.turns), "{count} turn", "{count} turns"),
                 )
@@ -781,11 +782,32 @@ class AnkaInteractiveShell:
                 Text("  " + t("Last: {text}", text=request[:100]), LOOK.muted),
             )
 
-    async def _command_compact(self, _argument: str) -> None:
+    async def _command_fork(self, _argument: str) -> None:
+        if not self.agent.sessions.get_or_create_session().turns:
+            raise RuntimeError(t("There is nothing to copy yet"))
+        original = self.agent.fork()
+        self.console.print(f"[green]✓[/green] {t('You go on in a copy of the conversation.')}")
+        back = t("The original stays as it was: /resume {name}", name=original)
+        self.console.print(Text(f"  {back}", LOOK.muted))
+
+    async def _command_rename(self, argument: str) -> None:
+        title = " ".join(printable(argument).split())[:MAX_TITLE_CHARS]
+        # Only control characters would leave a title that names nothing.
+        self._require(title.replace("\ufffd", "").strip(), "/rename")
+        session = self.agent.sessions.get_or_create_session()
+        session.title = title
+        self.agent.sessions.save_session(session)
+        self.console.print(
+            Text.assemble(
+                ("✓ ", LOOK.good), t("This conversation is now called: {title}", title=title)
+            )
+        )
+
+    async def _command_compact(self, argument: str) -> None:
         self.view.begin()
         self.view.working("Summarizing the conversation")
         with self._busy(self.view.render, self.view.status):
-            await self.agent.compact(self._model_name())
+            await self.agent.compact(self._model_name(), keep=argument)
         self.state.context = self.agent.context_tokens / self.gateway.context_window(
             self._model_name()
         )

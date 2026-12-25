@@ -720,3 +720,63 @@ def test_skills_are_commands_too(console_shell, requests, monkeypatch, tmp_path)
     console_shell.run("/release 1.2")
     assert requests[-1] == ("Use the skill release. 1.2", "")
     assert "/release" in console_shell._own_command_names()
+
+
+def test_a_copy_goes_on_and_the_original_can_be_resumed(console_shell):
+    with pytest.raises(RuntimeError, match="nothing to copy"):
+        console_shell.run("/fork")
+    console_shell.agent.gateway = ScriptedGateway("One.", "Two.", "Three.")
+    console_shell.run("first")
+    sessions = console_shell.agent.sessions
+    original = sessions.get_or_create_session().session_id
+    before = (sessions.storage_dir / f"{original}.json").read_bytes()
+    output = console_shell.run("/fork")
+    assert "copy" in output and f"/resume {original}" in output
+    console_shell.run("second, only in the copy")
+    copy = sessions.get_or_create_session().session_id
+    assert copy != original
+    assert (sessions.storage_dir / f"{original}.json").read_bytes() == before
+    # The model saw the whole conversation in the copy.
+    assert [item.content for item in console_shell.agent.gateway.requests[1].messages] == [
+        "first",
+        "One.",
+        "second, only in the copy",
+    ]
+    assert "1 turn" in console_shell.run(f"/resume {original}")
+    assert [item.content for item in console_shell.agent.messages] == ["first", "One."]
+    console_shell.run("third, only in the original")
+    assert len(sessions.resume(copy).turns) == 2 and len(sessions.resume(original).turns) == 2
+
+
+def test_a_title_shows_where_conversations_are_listed(console_shell, monkeypatch):
+    for nothing in ("/rename  ", "/rename \x1b \x07"):
+        with pytest.raises(RuntimeError, match="Usage: /rename <title>"):
+            console_shell.run(nothing)
+    console_shell.agent.gateway = ScriptedGateway("One.")
+    console_shell.run("a request that says little")
+    said = console_shell.run("/rename  Parser \x1b[31mrewrite\n  [bold]plan " + "x" * 200)
+    title = console_shell.agent.sessions.get_or_create_session().title
+    assert title.startswith("Parser �[31mrewrite [bold]plan xxx") and len(title) == 80
+    assert "[bold]plan" in said and "\x1b" not in said
+    offered = []
+
+    async def choose(_title, options, *_rest, **_named):
+        offered.extend(option.label for option in options)
+
+    monkeypatch.setattr(console_shell.screen, "choose_async", choose)
+    console_shell.run("/resume")
+    assert offered == [title[:50]]
+    listed, _unreadable = console_shell.agent.sessions.summaries(str(console_shell.root_path))
+    assert [item.title for item in listed] == [title]
+
+
+def test_a_summary_keeps_what_the_user_names(console_shell):
+    console_shell.agent.gateway = gateway = ScriptedGateway("One.", "Short.", "Shorter.")
+    console_shell.run("remember the port 8080")
+    console_shell.run("/compact the port numbers and why")
+    steered = gateway.requests[1]
+    assert steered.system_prompt.endswith("in detail: the port numbers and why")
+    assert "the port numbers and why" not in steered.prompt and not steered.tools
+    assert console_shell.agent.messages[0].content.endswith("Short.")
+    console_shell.run("/compact")
+    assert "in detail" not in gateway.requests[2].system_prompt

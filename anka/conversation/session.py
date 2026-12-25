@@ -9,12 +9,28 @@ import os
 import re
 import tempfile
 import uuid
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from anka.protocols.messages import AnkaMessage, MessageRole
+
+# The only names a conversation file may have; they are printed and typed after /resume.
+SESSION_ID = r"[A-Za-z0-9_.-]{1,128}"
+# How much of a request or of the text around a match a list shows.
+SHOWN_CHARS = 120
+# İ, ı, the Kelvin sign, and the dot above, as they are and as JSON escapes them.
+FOLDED_TO_PLAIN = (
+    "\u0130",
+    "\u0131",
+    "\u212a",
+    "\u0307",
+    "\\u0130",
+    "\\u0131",
+    "\\u212a",
+    "\\u0307",
+)
 
 
 @dataclass
@@ -48,6 +64,8 @@ class ConversationSession:
     # The agent's full conversation, including tool calls and results.
     messages: List[Dict[str, Any]] = field(default_factory=list)
     workspace: str = ""
+    # Given by the user; shown instead of the first request where conversations are listed.
+    title: str = ""
 
     def add_turn(self, turn: ConversationTurn) -> None:
         self.turns.append(turn)
@@ -65,6 +83,19 @@ class ConversationSession:
                     AnkaMessage(role=MessageRole.ASSISTANT, content=turn.assistant_response)
                 )
         return messages
+
+
+@dataclass
+class SessionSummary:
+    """What a list of conversations shows about one of them."""
+
+    session_id: str
+    title: str
+    first_request: str
+    turns: int
+    updated: float
+    # Around the place where a search matched.
+    snippet: str = ""
 
 
 def _state(path: Path) -> Optional[Tuple[int, int]]:
@@ -115,6 +146,7 @@ class SessionManager:
                     total_cost_usd=data.get("total_cost_usd", 0.0),
                     messages=data.get("messages", []),
                     workspace=data.get("workspace", ""),
+                    title=str(data.get("title") or ""),
                 )
                 session.created_at = data.get("created_at", session.created_at)
                 known = {item.name for item in fields(ConversationTurn)}
@@ -151,6 +183,7 @@ class SessionManager:
             "total_cost_usd": session.total_cost_usd,
             "created_at": session.created_at,
             "workspace": session.workspace,
+            "title": session.title,
             "messages": session.messages,
             "turns": [
                 {
@@ -192,13 +225,60 @@ class SessionManager:
         for path in paths:
             try:
                 session = SessionManager(self.storage_dir).resume(path.stem)
-            except (KeyError, RuntimeError):
-                continue  # Deleted meanwhile, or damaged.
+            except (KeyError, RuntimeError, ValueError):
+                continue  # Deleted meanwhile, damaged, or a name that is not allowed.
             if session.turns:
                 sessions.append(session)
             if len(sessions) >= limit:
                 break
         return sessions
+
+    def summaries(
+        self, workspace: str = "", search: str = "", limit: int = 50
+    ) -> Tuple[List[SessionSummary], int]:
+        """Return the conversations of a project, newest first, and how many files were unreadable.
+
+        A search looks at titles, requests, and answers, the same texts that an export
+        writes. What tools returned is neither searched nor shown: it can hold anything.
+        """
+        needle = _fold(search)
+        dated = [(_state(path), path) for path in self.storage_dir.glob("session-*.json")]
+        found: List[SessionSummary] = []
+        unreadable = 0
+        for state, path in sorted(dated, key=lambda x: x[0] or (0, 0), reverse=True):
+            if len(found) >= limit:
+                break
+            if state is None or not path.is_file():
+                continue  # Deleted meanwhile, or no file at all.
+            if not re.fullmatch(SESSION_ID, path.stem):
+                continue  # /resume refuses such a name, so a list must not offer it.
+            try:
+                raw = path.read_text(encoding="utf-8")
+                if needle and not _may_contain(raw, needle):
+                    continue
+                summary = _summary(json.loads(raw), path, needle)
+            except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
+                # Half written or damaged, also nested too deep to parse; the others are listed.
+                unreadable += 1
+                continue
+            # Like /resume: one without a project, as the API writes it, belongs to all.
+            if summary is None or (workspace and summary[0] not in {"", workspace}):
+                continue
+            found.append(summary[1])
+        return found, unreadable
+
+    def fork(self) -> ConversationSession:
+        """Go on in a copy of the current conversation; the stored one stays as it is."""
+        session = self.get_or_create_session()
+        copy = replace(
+            session,
+            session_id=f"session-{uuid.uuid4().hex[:8]}",
+            turns=list(session.turns),
+            messages=list(session.messages),
+        )
+        self._active_session = copy
+        self.save_session(copy)
+        return copy
 
     def resume(self, session_id: str) -> ConversationSession:
         """Continue a stored conversation."""
@@ -214,5 +294,65 @@ class SessionManager:
 
     @staticmethod
     def _validate_session_id(session_id: str) -> None:
-        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", session_id):
+        if not re.fullmatch(SESSION_ID, session_id):
             raise ValueError("Invalid session_id")
+
+
+def _fold(text: str) -> str:
+    """Make texts comparable whatever their case, also with the Turkish İ and ı."""
+    return text.lower().replace("\u0307", "").replace("\u0131", "i")
+
+
+def _may_contain(raw: str, needle: str) -> bool:
+    """Tell without parsing that a stored conversation cannot match; never wrongly.
+
+    Plain letters and digits are stored as they are, everything else may be escaped.
+    A few characters become plain letters, or vanish, when folded: files that hold
+    one of them are always read.
+    """
+    runs = re.findall(r"[a-z0-9]+", needle)
+    if not runs:
+        return True
+    lowered = raw.lower()
+    return max(runs, key=len) in lowered or any(mark in lowered for mark in FOLDED_TO_PLAIN)
+
+
+def _summary(data: Any, path: Path, needle: str) -> Optional[Tuple[str, SessionSummary]]:
+    """Return the project and the summary of a stored conversation that has a turn and matches."""
+    turns = [turn for turn in data["turns"] if isinstance(turn["user_prompt"], str)]
+    if not turns:
+        return None
+    title = data.get("title", "")
+    title = title if isinstance(title, str) else ""
+    snippet = ""
+    if needle:
+        texts = [title]
+        for turn in turns:
+            answer = turn.get("assistant_response", "")
+            texts += [turn["user_prompt"], answer if isinstance(answer, str) else ""]
+        snippet = next(filter(None, (_around(text, needle) for text in texts)), "")
+        if not snippet:
+            return None
+    summary = SessionSummary(
+        session_id=path.stem,
+        title=title,
+        first_request=" ".join(turns[0]["user_prompt"].split())[:SHOWN_CHARS],
+        turns=len(turns),
+        updated=path.stat().st_mtime,
+        snippet=snippet,
+    )
+    workspace = data.get("workspace", "")
+    return (workspace if isinstance(workspace, str) else ""), summary
+
+
+def _around(text: str, needle: str) -> str:
+    """Return one line of the text around the first match, or nothing."""
+    folded = _fold(text)
+    position = folded.find(needle)
+    if position < 0:
+        return ""
+    if len(folded) != len(text):  # Positions differ then; show it as it was compared.
+        text = folded
+    start = max(0, position - SHOWN_CHARS // 3)
+    part = text[start : position + len(needle) + SHOWN_CHARS // 2]
+    return " ".join(part.split())[:SHOWN_CHARS]

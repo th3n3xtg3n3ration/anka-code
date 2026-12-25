@@ -200,6 +200,12 @@ class Agent:
         self.context_tokens = _estimate(self.messages)
         return len(session.turns)
 
+    def fork(self) -> str:
+        """Go on in a copy of the conversation; return the name of the one left behind."""
+        original = self.sessions.get_or_create_session().session_id
+        self.sessions.fork()
+        return original
+
     def tell(self, text: str) -> None:
         """Let the model know about something that happened outside its tools."""
         if self.messages:
@@ -690,11 +696,19 @@ class Agent:
             self.events.notice("The conversation was summarized to make room")
 
     async def compact(
-        self, model: str, usage: Optional[TaskUsage] = None, current_request: str = ""
+        self,
+        model: str,
+        usage: Optional[TaskUsage] = None,
+        current_request: str = "",
+        keep: str = "",
     ) -> None:
-        """Replace the conversation by a summary of it."""
+        """Replace the conversation by a summary of it; ``keep`` is what the user wants in it."""
         if not self.messages:
             raise RuntimeError("There is no conversation to summarize")
+        system = COMPACT_PROMPT
+        if keep:
+            # From the user, so it is an instruction, unlike the conversation that follows.
+            system += f"\n\nThe user asks you to keep this above all, in detail: {keep}"
         transcript = "\n\n".join(
             f"{message.role.value.upper()}: {message.content}" for message in _plain(self.messages)
         )
@@ -705,7 +719,7 @@ class Agent:
         response = await self.gateway.execute_request(
             GatewayRequest(
                 prompt=transcript,
-                system_prompt=COMPACT_PROMPT,
+                system_prompt=system,
                 model_name=model,
                 max_tokens=4_096,
                 timeout_seconds=120.0,
