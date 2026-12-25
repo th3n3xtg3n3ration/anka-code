@@ -9,6 +9,9 @@ from typing import Any, Callable, Dict, List, Optional
 
 from anka.protocols.messages import AnkaMessage
 
+# How hard a model may think. Each adapter says it the way its provider expects.
+EFFORTS = ("low", "medium", "high")
+
 
 @dataclass
 class GatewayRequest:
@@ -29,7 +32,10 @@ class GatewayRequest:
     allow_fallbacks: bool = True
     # The folder the request is counted for; empty means the gateway's own.
     project: str = ""
+    # One of EFFORTS; empty sends nothing about it, and the model decides.
+    effort: str = ""
     # Receives ("replaced", model) when a substitute is asked, ("start", model) per attempt, then what ``ModelAdapter.on_stream`` does.
+    # ("no_effort", model) follows the answer of a model that refused the effort setting.
     on_stream: Optional[Callable[[str, str], None]] = None
 
 
@@ -47,3 +53,5 @@ class GatewayResponse:
     native: Dict[str, Any] = field(default_factory=dict)
     # False when ``cost_usd`` is a guess, or 0 only because nobody named a price.
     cost_known: bool = True
+    # The part of ``completion_tokens`` spent on thinking, where the provider says so.
+    thinking_tokens: int = 0

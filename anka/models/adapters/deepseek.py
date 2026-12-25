@@ -6,7 +6,12 @@ import logging
 import os
 from typing import Any, Dict, List, Optional
 
-from anka.models.adapters.chat_format import chat_messages, chat_tools, read_tool_calls
+from anka.models.adapters.chat_format import (
+    chat_messages,
+    chat_tools,
+    read_tool_calls,
+    reasoning_tokens,
+)
 from anka.models.adapters.http import post_json, stream_chat_completion
 from anka.models.base import ModelAdapter, ModelCapabilities, ModelResponse
 from anka.protocols.messages import AnkaMessage
@@ -65,6 +70,10 @@ class DeepSeekAdapter(ModelAdapter):
         }
         if tools:
             payload["tools"] = chat_tools(tools)
+        self.sent_effort = bool(self.effort)
+        if self.sent_effort:
+            # DeepSeek knows low, high and max, and reads medium as high.
+            payload["reasoning_effort"] = self.effort
 
         if self.on_stream is not None:
             result = await stream_chat_completion(
@@ -101,4 +110,5 @@ class DeepSeekAdapter(ModelAdapter):
             tool_calls=calls,
             finish_reason=str(choices[0].get("finish_reason") or "stop"),
             raw_response=result,
+            thinking_tokens=reasoning_tokens(usage),
         )

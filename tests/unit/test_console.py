@@ -720,3 +720,21 @@ def test_skills_are_commands_too(console_shell, requests, monkeypatch, tmp_path)
     console_shell.run("/release 1.2")
     assert requests[-1] == ("Use the skill release. 1.2", "")
     assert "/release" in console_shell._own_command_names()
+
+
+def test_effort_is_chosen_for_the_session_and_shown(console_shell):
+    assert "not set; the model decides" in console_shell.run("/status")
+    assert "Effort: high" in console_shell.run("/effort HIGH")
+    assert (console_shell.effort, console_shell.agent.effort) == ("high", "high")
+    console_shell.gateway.no_effort.add(console_shell._model_name())
+    assert "high (not taken by this model)" in console_shell.run("/status")
+    with pytest.raises(RuntimeError, match="low, medium, high, off"):
+        console_shell.run("/effort extreme")
+    assert "not set" in console_shell.run("/effort off")
+    assert console_shell.agent.effort == ""
+
+
+def test_effort_starts_from_the_users_settings(console_shell, monkeypatch):
+    (config_root() / "anka.yaml").write_text("effort: medium\n", encoding="utf-8")
+    again = AnkaInteractiveShell()
+    assert (again.effort, again.agent.effort) == ("medium", "medium")

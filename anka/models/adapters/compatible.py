@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from anka.cli.config.manager import EndpointConfig
 from anka.models.adapters.http import ProviderError, get_json
@@ -48,6 +48,12 @@ class CompatibleAdapter(OpenAIAdapter):
 
     def headers(self) -> Dict[str, str]:
         return endpoint_headers(self.endpoint)
+
+    def takes_effort(self) -> bool:
+        return True  # The name says nothing here; a server that refuses is asked again.
+
+    def add_effort(self, payload: Dict[str, Any]) -> None:
+        payload["reasoning_effort"] = self.effort
 
     def capabilities(self) -> ModelCapabilities:
         return ModelCapabilities(

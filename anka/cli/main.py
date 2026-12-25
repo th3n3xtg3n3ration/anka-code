@@ -53,7 +53,7 @@ from anka.execution.process import WINDOWS
 from anka.execution.untested import places
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.execution.worker import TaskWorker
-from anka.gateway import ledger, resolve_default_model
+from anka.gateway import EFFORTS, ledger, resolve_default_model
 from anka.github import (
     GitHubError,
     comment,
@@ -92,6 +92,9 @@ if HAS_TYPER:
     )
     RETRY_MODEL_OPTION = typer.Option(
         None, "--retry-model", help="Model for the attempts after the first"
+    )
+    EFFORT_OPTION = typer.Option(
+        None, "--effort", help="How hard the model thinks: low, medium, or high"
     )
 
     def resolve_workspace(root: Optional[Path]) -> Path:
@@ -145,6 +148,14 @@ def _approval_mode(given: str) -> str:
     if mode not in {"Safe", "Autonomous", "Plan"}:
         raise typer.BadParameter("Approval mode must be Safe, Autonomous, or Plan")
     return mode
+
+
+def _effort(given: Optional[str]) -> str:
+    """Return the effort a flag names; empty when it was not given."""
+    word = (given or "").strip().lower()
+    if word and word not in EFFORTS:
+        raise typer.BadParameter(f"--effort must be one of: {', '.join(EFFORTS)}")
+    return word
 
 
 def _at_terminal() -> bool:
@@ -253,6 +264,7 @@ if HAS_TYPER:
         allow_test_changes: bool = TEST_CHANGES_OPTION,
         attempts: Optional[int] = ATTEMPTS_OPTION,
         retry_model: Optional[str] = RETRY_MODEL_OPTION,
+        effort: Optional[str] = EFFORT_OPTION,
         second_look: bool = typer.Option(
             False, "--second-look", help="Let the model compare its change with the task once more"
         ),
@@ -280,6 +292,7 @@ if HAS_TYPER:
             raise typer.BadParameter("Budget must be greater than zero")
         normalized_mode = _approval_mode(approval_mode)
         workspace = resolve_workspace(root)
+        chosen_effort = _effort(effort)
         try:
             images = [load_image(path.expanduser()) for path in image]
         except (OSError, RuntimeError) as exc:
@@ -305,6 +318,7 @@ if HAS_TYPER:
         )
         executor.second_look = executor.second_look or second_look
         executor.continues = continues
+        executor.effort = chosen_effort or executor.effort
         executor.allow_test_changes = allow_test_changes
         executor.attempts = attempts or executor.attempts
         executor.retry_model = retry_model or executor.retry_model
@@ -589,6 +603,7 @@ if HAS_TYPER:
         allow_test_changes: bool = TEST_CHANGES_OPTION,
         attempts: Optional[int] = ATTEMPTS_OPTION,
         retry_model: Optional[str] = RETRY_MODEL_OPTION,
+        effort: Optional[str] = EFFORT_OPTION,
         parallel: Optional[int] = typer.Option(
             None, "--parallel", "-p", min=1, max=8, help="Tasks to work on at the same time"
         ),
@@ -596,6 +611,7 @@ if HAS_TYPER:
         """Run queued tasks unattended, applying only changes whose tests pass."""
         if total_budget <= 0:
             raise typer.BadParameter("Total budget must be greater than zero")
+        chosen_effort = _effort(effort)
         workspace = resolve_workspace(root)
         console = make_console()
 
@@ -615,6 +631,7 @@ if HAS_TYPER:
             executor.allow_test_changes = allow_test_changes
             executor.attempts = attempts or executor.attempts
             executor.retry_model = retry_model or executor.retry_model
+            executor.effort = chosen_effort or executor.effort
             return executor
 
         def report(record: TaskRecord) -> None:

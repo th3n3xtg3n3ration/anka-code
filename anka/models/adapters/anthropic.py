@@ -5,6 +5,7 @@ Anka Model Adapter - Anthropic Claude
 import json
 import logging
 import os
+import re
 from typing import Any, Callable, Dict, List, Optional
 
 from anka.models.adapters.chat_format import ASSISTANT_ROLES, native_content, tool_call
@@ -22,6 +23,11 @@ logger = logging.getLogger("anka.models.adapters.anthropic")
 
 API_URL = "https://api.anthropic.com/v1/messages"
 MIN_OUTPUT_TOKENS = 16_000
+
+# The models Anthropic lists for output_config.effort; earlier ones reject the field.
+TAKES_EFFORT = re.compile(
+    r"claude-(?:(?:fable|mythos|opus|sonnet|haiku)-[5-9]|mythos-preview|opus-4-[5-8]|sonnet-4-6)"
+)
 
 # Names accepted by earlier Anka releases; the API no longer serves them.
 RETIRED_MODELS = {
@@ -88,6 +94,9 @@ class AnthropicAdapter(ModelAdapter):
             # can end the turn before any text. Sampling parameters are rejected.
             "max_tokens": max(max_tokens or 0, MIN_OUTPUT_TOKENS),
         }
+        self.sent_effort = bool(self.effort and TAKES_EFFORT.match(payload["model"]))
+        if self.sent_effort:
+            payload["output_config"] = {"effort": self.effort}
         if system_prompt:
             payload["system"] = system_prompt
         if tools:
@@ -133,6 +142,8 @@ class AnthropicAdapter(ModelAdapter):
         output_tokens = int(usage.get("output_tokens", 0))
         # Cache writes cost a quarter more than plain input, reads a tenth of it.
         billed_input = round(fresh + 1.25 * written + 0.1 * cached)
+        details = usage.get("output_tokens_details")
+        thinking = details.get("thinking_tokens") if isinstance(details, dict) else 0
         return ModelResponse(
             content=content,
             tokens_input=input_tokens,
@@ -142,6 +153,7 @@ class AnthropicAdapter(ModelAdapter):
             finish_reason=str(result.get("stop_reason") or "stop"),
             raw_response=result,
             tool_calls=calls,
+            thinking_tokens=int(thinking or 0),
             native={
                 "provider": "anthropic",
                 "content": [

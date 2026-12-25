@@ -115,10 +115,20 @@ class AnkaCLIConfig(BaseModel):
     search: SearchConfig = Field(default_factory=SearchConfig)
     hooks: HooksConfig = Field(default_factory=HooksConfig)
     unattended: UnattendedConfig = Field(default_factory=UnattendedConfig)
+    # How hard the model thinks. Empty sends nothing about it, and the model decides.
+    effort: Literal["", "low", "medium", "high"] = ""
 
 
 # A repository must not choose where code is sent, what is spent, or which programs start.
-PERSONAL_SETTINGS = ("endpoints", "fallback_models", "mcp_servers", "search", "hooks", "unattended")
+PERSONAL_SETTINGS = (
+    "endpoints",
+    "fallback_models",
+    "mcp_servers",
+    "search",
+    "hooks",
+    "unattended",
+    "effort",
+)
 
 
 class ConfigManager:

@@ -155,6 +155,10 @@ class Agent:
         self.instructions = ""  # What a specialized agent has to add to the system prompt.
         # The model that last stood in for the chosen one.
         self._replacement = ""
+        # "low", "medium" or "high" for every request; empty leaves it to the model.
+        self.effort = ""
+        # Who hears that a model takes no effort setting; a helper passes it on.
+        self._tell = self.events.notice
 
     # Conversation -------------------------------------------------------
 
@@ -318,6 +322,8 @@ class Agent:
             helper.toolbox.only = SPECIALIST_TOOLS if specialist else HELPER_TOOLS
             helper.instructions = specialist.instructions if specialist else ""
             helper.max_steps = MAX_HELPER_STEPS
+            helper.effort = (specialist.effort if specialist else "") or self.effort
+            helper._tell = self._tell
             helper._text_models = self._text_models
             usage = TaskUsage()
             try:
@@ -537,7 +543,8 @@ class Agent:
                 max_tokens=4_096,
                 timeout_seconds=300.0 if _is_local(model) else 120.0,
                 allow_fallbacks=model == FREE_MODEL,
-                on_stream=lambda _kind, _fragment: None,
+                on_stream=self._quiet,
+                effort=self.effort,
             )
         )
         usage.record(response)
@@ -621,11 +628,18 @@ class Agent:
     # The model ----------------------------------------------------------
 
     def _stream(self, kind: str, fragment: str) -> None:
-        if kind != "replaced":
+        if kind == "no_effort":
+            self._tell(f"{fragment} does not take the effort setting; Anka goes on without it")
+        elif kind != "replaced":
             self.events.stream(kind, fragment)
         elif fragment != self._replacement:
             self._replacement = fragment
             self.events.notice(f"The chosen model is not available; {fragment} answers instead")
+
+    def _quiet(self, kind: str, fragment: str) -> None:
+        """Show nothing of a side request, except that its model takes no effort setting."""
+        if kind == "no_effort":
+            self._stream(kind, fragment)
 
     async def _request(self, model: str, report: TurnReport) -> GatewayResponse:
         if self.max_budget_usd is not None and report.usage.cost_usd >= self.max_budget_usd:
@@ -655,6 +669,7 @@ class Agent:
                         # The gateway replaces a free model only with a local one.
                         allow_fallbacks=model == FREE_MODEL,
                         on_stream=self._stream,
+                        effort=self.effort,
                     )
                 )
             except RuntimeError as exc:
@@ -710,7 +725,8 @@ class Agent:
                 max_tokens=4_096,
                 timeout_seconds=120.0,
                 allow_fallbacks=model == FREE_MODEL,
-                on_stream=lambda _kind, _fragment: None,
+                on_stream=self._quiet,
+                effort=self.effort,
             )
         )
         if usage is not None:

@@ -58,6 +58,12 @@ COMMAND_LIST = (
     Command("/work", "Work through the queue without questions", "Unattended", "[tasks at once]"),
     Command("/mode", "Ask before edits, edit freely, or only plan", "Settings", "[ask|auto|plan]"),
     Command("/model", "Choose the model; the choice is remembered", "Settings", "[model-id]"),
+    Command(
+        "/effort",
+        "How hard the model thinks, for this session",
+        "Settings",
+        "[low|medium|high|off]",
+    ),
     Command("/theme", "Colors and mascot, with a preview", "Settings", "[name]"),
     Command("/language", "Language of the console", "Settings", "[en|tr]", anytime=True),
     Command("/login", "Save a provider API key", "Settings", "[provider]"),

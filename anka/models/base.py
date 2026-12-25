@@ -35,6 +35,8 @@ class ModelResponse:
     native: Dict[str, Any] = field(default_factory=dict)
     # None: known if the provider counted the tokens, because the price is.
     cost_known: Optional[bool] = None
+    # The part of ``tokens_output`` spent on thinking, where the provider says so.
+    thinking_tokens: int = 0
 
 
 class ModelAdapter(ABC):
@@ -46,6 +48,10 @@ class ModelAdapter(ABC):
         # Receives ("text" | "reasoning", fragment), and for tool calls
         # ("tool", name) followed by ("tool_input", fragment).
         self.on_stream: Optional[Callable[[str, str], None]] = None
+        # "low", "medium" or "high"; empty sends nothing about it.
+        self.effort = ""
+        # Whether the last request carried it, so that a refusal can be tried without.
+        self.sent_effort = False
 
     @abstractmethod
     def capabilities(self) -> ModelCapabilities:

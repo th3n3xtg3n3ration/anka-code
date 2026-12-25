@@ -14,7 +14,7 @@ from typing import Any, Awaitable, Dict, List, Optional, Set
 from anka.cli.config.manager import ConfigManager, EndpointConfig
 from anka.cli.credentials import CredentialManager
 from anka.gateway import ledger
-from anka.gateway.base import GatewayRequest, GatewayResponse
+from anka.gateway.base import EFFORTS, GatewayRequest, GatewayResponse
 from anka.models.adapters.anthropic import AnthropicAdapter
 from anka.models.adapters.compatible import CompatibleAdapter, is_local, list_endpoint_models
 from anka.models.adapters.deepseek import DeepSeekAdapter
@@ -55,6 +55,8 @@ SOON = re.compile(r"per[-_ ]?(?:minute|second)|retry in|try again in", re.IGNORE
 # a model without tools; another model would only hide that.
 REFUSED_REQUEST = {400, 413, 422}
 USED_UP_COOLDOWN_SECONDS = 1_800.0
+# With one of these, the effort setting may be what the provider did not accept.
+EFFORT_REFUSED = {400, 422}
 
 
 def is_used_up(error: Exception) -> bool:
@@ -180,6 +182,8 @@ class AIGateway:
         self.project = ""
         self._installed_models: Set[str] = set()
         self._slow_until: Dict[str, float] = {}
+        # Models that refused an effort setting; it is not sent to them again.
+        self.no_effort: Set[str] = set()
 
     def list_available_models(self) -> List[str]:
         """Return list of supported models across configured and default providers."""
@@ -222,6 +226,8 @@ class AIGateway:
         attempt_limit = request.max_attempts if max_retries is None else max_retries
         if attempt_limit < 1:
             raise ValueError("max_retries must be at least one")
+        if request.effort and request.effort not in EFFORTS:
+            raise ValueError(f"effort must be one of: {', '.join(EFFORTS)}")
         attempted_models = [request.model_name]
         attempted_models.extend(self._chosen_fallbacks(request.model_name))
         if request.allow_fallbacks:
@@ -404,7 +410,23 @@ class AIGateway:
         return AnthropicAdapter(model_name=model, api_key=creds.anthropic_api_key)
 
     async def _invoke_model_adapter(self, request: GatewayRequest, creds: Any) -> GatewayResponse:
-        adapter = self._make_adapter(request.model_name, creds)
+        model = request.model_name
+        adapter = self._make_adapter(model, creds)
+        adapter.effort = "" if model in self.no_effort else request.effort
+        try:
+            return await self._complete(adapter, request)
+        except ProviderError as exc:
+            if not getattr(adapter, "sent_effort", False) or exc.status not in EFFORT_REFUSED:
+                raise
+        # The field may be what was refused: if the same request works without it, it was.
+        response = await self._complete(self._make_adapter(model, creds), request)
+        self.no_effort.add(model)
+        logger.info("Model '%s' refused the effort setting; it is no longer sent", model)
+        if request.on_stream is not None:
+            request.on_stream("no_effort", model)
+        return response
+
+    async def _complete(self, adapter: ModelAdapter, request: GatewayRequest) -> GatewayResponse:
         timeout = request.timeout_seconds
         if isinstance(adapter, CompatibleAdapter) and is_local(adapter.endpoint):
             timeout = max(timeout, LOCAL_FIRST_OUTPUT_SECONDS)
@@ -440,6 +462,7 @@ class AIGateway:
             finish_reason=res.finish_reason,
             tool_calls=res.tool_calls,
             native=res.native,
+            thinking_tokens=getattr(res, "thinking_tokens", 0),
         )
 
     async def _watch(

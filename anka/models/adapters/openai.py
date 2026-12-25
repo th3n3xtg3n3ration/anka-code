@@ -4,14 +4,25 @@ Anka Model Adapter - OpenAI (GPT-4o, GPT-4o-mini, o3)
 
 import logging
 import os
+import re
 from typing import Any, Dict, List, Optional
 
-from anka.models.adapters.chat_format import chat_messages, chat_tools, read_tool_calls
+from anka.models.adapters.chat_format import (
+    chat_messages,
+    chat_tools,
+    read_tool_calls,
+    reasoning_tokens,
+)
 from anka.models.adapters.http import post_json, stream_chat_completion
 from anka.models.base import ModelAdapter, ModelCapabilities, ModelResponse
 from anka.protocols.messages import AnkaMessage
 
 logger = logging.getLogger("anka.models.adapters.openai")
+
+# The o series, and GPT-5 and later, think; GPT-4o and earlier reject the field.
+REASONING_MODEL = re.compile(r"(?:o\d|gpt-[5-9])")
+# OpenAI advises this much room, because thinking counts toward the limit of an answer.
+REASONING_ROOM = 25_000
 
 
 class OpenAIAdapter(ModelAdapter):
@@ -26,6 +37,16 @@ class OpenAIAdapter(ModelAdapter):
 
     def headers(self) -> Dict[str, str]:
         return {"Authorization": f"Bearer {self.api_key}"}
+
+    def takes_effort(self) -> bool:
+        return REASONING_MODEL.match(self.model_name) is not None
+
+    def add_effort(self, payload: Dict[str, Any]) -> None:
+        """Ask a reasoning model for an effort, in the shape it accepts."""
+        payload["reasoning_effort"] = self.effort
+        # With it these models refuse a temperature, and the old name of the limit.
+        payload.pop("temperature", None)
+        payload["max_completion_tokens"] = max(payload.pop("max_tokens"), REASONING_ROOM)
 
     def capabilities(self) -> ModelCapabilities:
         if "mini" in self.model_name:
@@ -79,6 +100,9 @@ class OpenAIAdapter(ModelAdapter):
             payload["temperature"] = temperature
         if tools:
             payload["tools"] = chat_tools(tools)
+        self.sent_effort = bool(self.effort) and self.takes_effort()
+        if self.sent_effort:
+            self.add_effort(payload)
 
         if self.on_stream is not None:
             result = await stream_chat_completion(
@@ -115,4 +139,5 @@ class OpenAIAdapter(ModelAdapter):
             tool_calls=calls,
             finish_reason=str(choices[0].get("finish_reason") or "stop"),
             raw_response=result,
+            thinking_tokens=reasoning_tokens(usage),
         )

@@ -20,6 +20,8 @@ class TaskUsage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     cost_usd: float = 0.0
+    # The part of completion_tokens that went into thinking, as far as providers say.
+    thinking_tokens: int = 0
     models: Dict[str, int] = field(default_factory=dict)
 
     @property
@@ -30,6 +32,7 @@ class TaskUsage:
         self.requests += 1
         self.prompt_tokens += response.prompt_tokens
         self.completion_tokens += response.completion_tokens
+        self.thinking_tokens += getattr(response, "thinking_tokens", 0)
         self.cost_usd += max(0.0, response.cost_usd)
         self.models[response.model_name] = self.models.get(response.model_name, 0) + 1
 
@@ -38,6 +41,7 @@ class TaskUsage:
         self.requests += other.requests
         self.prompt_tokens += other.prompt_tokens
         self.completion_tokens += other.completion_tokens
+        self.thinking_tokens += other.thinking_tokens
         self.cost_usd += other.cost_usd
         for name, count in other.models.items():
             self.models[name] = self.models.get(name, 0) + count
