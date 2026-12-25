@@ -39,17 +39,27 @@ from anka.cli.context import WorkspaceDetector
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, CredentialManager
 from anka.cli.diagnostics import render_checks, run_checks
 from anka.cli.language import t
+from anka.cli.machine import (
+    VERSION,
+    EventStream,
+    EventView,
+    exit_code,
+    known_secrets,
+    stdout_for_events,
+)
 from anka.cli.shell import AnkaInteractiveShell
 from anka.cli.ui.keys import Keys
 from anka.cli.ui.spending import render_overview, shares
 from anka.cli.ui.style import make_console
 from anka.cli.ui.task_view import SideBySide
 from anka.cli.watch import Watcher, why_impossible
-from anka.execution.autonomous import AutonomousExecutor
+from anka.execution.autonomous import AutonomousExecutor, TaskOutcome
 from anka.execution.checkpoint import CheckpointStore
+from anka.execution.followup import new_id
 from anka.execution.isolation import isolation_available
 from anka.execution.lane import Lane
 from anka.execution.process import WINDOWS
+from anka.execution.schema import not_checkable
 from anka.execution.untested import places
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.execution.worker import TaskWorker
@@ -66,6 +76,7 @@ from anka.github import (
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
 
 MAX_PIPED_CHARS = 100_000
+MAX_SCHEMA_CHARS = 100_000
 
 if HAS_TYPER:
     app = typer.Typer(
@@ -138,6 +149,25 @@ async def _ask_terminal(prompt: str) -> str:
             return ""
 
     return await asyncio.to_thread(ask)
+
+
+def _schema(path: Path) -> Dict[str, object]:
+    """Read the JSON Schema of --output-schema; one that cannot be checked in full is refused."""
+    try:
+        text = path.expanduser().read_text(encoding="utf-8")
+        if len(text) > MAX_SCHEMA_CHARS:
+            raise ValueError(t("it is too long"))
+        schema = json.loads(text)
+    except (OSError, ValueError, RecursionError) as exc:
+        raise typer.BadParameter(
+            t("--output-schema cannot be read: {problem}", problem=str(exc))
+        ) from exc
+    if problems := not_checkable(schema):
+        # A match that was only partly checked would be a false promise.
+        raise typer.BadParameter(
+            t("--output-schema cannot be checked: {problem}", problem="; ".join(problems[:3]))
+        )
+    return dict(schema)
 
 
 def _approval_mode(given: str) -> str:
@@ -260,14 +290,29 @@ if HAS_TYPER:
             False, "--continue", "-c", help="Build on the last task of `anka run` in this project"
         ),
         continues: str = typer.Option(
-            "", "--task", help="With --continue: the task_id that the last task must have"
+            "", "--task", help="With --continue: the task_id of the recent task to build on"
         ),
         as_json: bool = typer.Option(
             False, "--json", help="Print the result as JSON; the steps go to stderr"
         ),
+        as_events: bool = typer.Option(
+            False, "--events", help="Print each step as a line of JSON; the last is the result"
+        ),
+        timeout: Optional[float] = typer.Option(
+            None, "--timeout", help="End the task after this many seconds"
+        ),
+        output_schema: Optional[Path] = typer.Option(
+            None, "--output-schema", help="A JSON Schema file; the answer also comes in its shape"
+        ),
     ) -> None:
         """Run one task on a copy, test it, and ask before applying."""
-        console = make_console(sys.stderr) if as_json else make_console()
+        if as_json and as_events:
+            raise typer.BadParameter(t("Use either --json or --events"))
+        if timeout is not None and timeout <= 0:
+            raise typer.BadParameter(t("Timeout must be greater than zero"))
+        schema = _schema(output_schema) if output_schema is not None else None
+        machine = as_json or as_events
+        console = make_console(sys.stderr) if machine else make_console()
         is_piped = task == "-"
         if is_piped:
             if stdin or sys.stdin.isatty():
@@ -301,7 +346,7 @@ if HAS_TYPER:
             console=console,
             model_name=model,
             # Standard input or output has another purpose then.
-            input_reader=_ask_terminal if stdin or is_piped or as_json else None,
+            input_reader=_ask_terminal if stdin or is_piped or machine else None,
         )
         executor.second_look = executor.second_look or second_look
         executor.continues = continues
@@ -309,21 +354,66 @@ if HAS_TYPER:
         executor.attempts = attempts or executor.attempts
         executor.retry_model = retry_model or executor.retry_model
         executor.remembers = True
-        succeeded = asyncio.run(
-            executor.execute_autonomous_task(
-                "\n\n".join(
-                    part for part in (task + (_piped_input() if stdin else ""), documents) if part
-                ),
-                approval_mode=normalized_mode,
-                max_budget_usd=budget,
-                images=images,
-                follow_up=follow_up,
-            )
+        executor.task_id = new_id()
+        executor.timeout_seconds = timeout
+        executor.output_schema = schema
+        request = "\n\n".join(
+            part for part in (task + (_piped_input() if stdin else ""), documents) if part
         )
-        if as_json and executor.last_outcome is not None:
-            typer.echo(json.dumps(executor.last_outcome.to_dict(), indent=2, ensure_ascii=False))
-        if not succeeded:
-            raise typer.Exit(code=1)
+
+        def work() -> int:
+            """Run the task and return the exit code; an interruption ends with a result too."""
+            try:
+                succeeded = asyncio.run(
+                    executor.execute_autonomous_task(
+                        request,
+                        approval_mode=normalized_mode,
+                        max_budget_usd=budget,
+                        images=images,
+                        follow_up=follow_up,
+                    )
+                )
+            except KeyboardInterrupt:
+                if not as_events:
+                    raise
+                console.print(f"[yellow]{t('Stopped')}[/yellow]")
+                stopped = executor.last_outcome = executor.last_outcome or TaskOutcome("failed")
+                if stopped.status == "failed" and not stopped.error:
+                    stopped.error, stopped.failure = "Interrupted", "interrupted"
+                return exit_code(stopped)
+            done = executor.last_outcome
+            return exit_code(done) if done is not None else int(not succeeded)
+
+        if not as_events:
+            code = work()
+            if as_json and executor.last_outcome is not None:
+                typer.echo(
+                    json.dumps(executor.last_outcome.to_dict(), indent=2, ensure_ascii=False)
+                )
+            raise typer.Exit(code=code)
+        with stdout_for_events() as out:
+            stream = EventStream(out, known_secrets())
+            executor.view = EventView(console, stream)
+            try:
+                default = executor.gateway.gateway.default_model
+                answering = model or default()
+            except Exception:  # No provider yet; the result will say so.
+                answering = ""
+            stream.send(
+                "start",
+                v=VERSION,
+                model=answering,
+                task_id=executor.task_id,
+                version=__version__,
+                workspace=str(workspace),
+                approval_mode=normalized_mode,
+                budget_usd=budget,
+                timeout_seconds=timeout,
+                continues=(continues or None) if follow_up else None,
+            )
+            code = work()
+            stream.result(executor.last_outcome or TaskOutcome("failed", failure="error"))
+        raise typer.Exit(code=code)
 
     @app.command("issue")
     def issue_cmd(
