@@ -8,7 +8,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.19.
 | Models | Results depend on the model. Free models can be slow, busy, or wrong; the test run catches only some of it. |
 | Second look | The same model judges its own patch, so it can miss mistakes or raise false alarms. Off by default. |
 | Benchmark | Twelve small tasks, ten of them in Python. They tell weak models from capable ones, not good ones from the best, and are not comparable with public benchmarks. Other agents (`--agent`) are not sandboxed. |
-| Languages | Tests of Python, npm, Go, Rust, Maven, RSpec, Rake, and `make test` are found without settings; others need `validation.commands`. Packages must have been downloaded once. Gradle, .NET, and Swift are not found by themselves. |
+| Languages | Tests of Python, npm, Go, Rust, Maven, RSpec, Rake, Swift packages, and `make test` are found without settings, and Gradle on Linux; others need `validation.commands`. Packages must have been downloaded once. Gradle and .NET tests cannot run in the macOS sandbox, because they need local connections. Tests of Android projects and of Swift packages for iPhone are not run. |
 | Code map | Definitions in languages other than Python are recognized by patterns, so unusual formatting is missed. Uses are matched by name, not by type; after an edit, at most four changed names are followed. Renaming goes by the name alone, so the model has to put back what means something else. |
 | Own agents | They advise and cannot change files. `tools` in files made for other programs is ignored. |
 | GitHub | `anka issue` needs the GitHub CLI and works with the remote `origin`. `anka ci` reads GitHub Actions only, not checks of other services. |

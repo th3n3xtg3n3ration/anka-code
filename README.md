@@ -53,7 +53,7 @@ anka
 ## What it does
 
 - **Tests its work.** After a change, Anka runs your tests (Python, JavaScript, Go,
-  Rust, Java, Ruby, or your own command) on a copy of the project and repairs
+  Rust, Java, Ruby, Swift, or your own command) on a copy of the project and repairs
   failures it caused. It also checks that its new tests fail
   without the change, and names new lines that no test runs
   (Python, JavaScript, Go).

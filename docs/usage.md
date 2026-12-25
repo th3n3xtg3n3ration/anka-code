@@ -349,12 +349,12 @@ with it. If the two do not fit, the later task starts again from the new state.
 
 ## Tests
 
-Anka finds the tests of Python (pytest), npm, Go, Rust, Maven, RSpec, and Rake, or runs
-`make test`. For anything else, name the commands in `.anka.yaml`:
+Anka finds the tests of Python (pytest), npm, Go, Rust, Maven, RSpec, Rake, Swift packages,
+and, on Linux, Gradle, or runs `make test`. For anything else, name the commands in `.anka.yaml`:
 
 ```yaml
 validation:
-  commands: ["./gradlew --offline test"]
+  commands: ["php vendor/bin/phpunit"]
   timeout_seconds: 300
   max_repairs: 2
 ```
@@ -365,8 +365,11 @@ indirectly, or the changed Go packages. If they fail, the model learns about it 
 repairs the change. A change still counts as passed only when all tests have passed.
 Commands from your settings always run as they are.
 
-Tests that need the network fail in the sandbox. So do tests that talk to a server
-of their own on macOS, which includes `dotnet test`.
+Tests that need the network fail in the sandbox, so packages must have been downloaded
+once: run `swift build` or `./gradlew test` yourself first, for example. Tests that talk to
+a server of their own fail on macOS. That includes Gradle and `dotnet test`, also when you
+name them under `validation.commands`. Swift packages on a Mac need Xcode, not only the
+command line tools.
 
 If Anka wrote or changed tests along with the code, it also runs them on the old
 code. Tests that pass there too do not show that the change works, so the model

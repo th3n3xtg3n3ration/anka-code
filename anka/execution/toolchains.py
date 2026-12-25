@@ -101,7 +101,9 @@ if [ -n "$ANKA_SWIFT_PACKAGES" ]; then
   done
   cp "$ANKA_SWIFT_PACKAGES/workspace-state.json" "$SWIFTPM_BUILD_DIR/"
 fi
-exec swift test --disable-sandbox --disable-dependency-cache \\
+# The newer build system of Swift on Linux insists on writing to /tmp, whatever TMPDIR says.
+[ "$(uname)" = Linux ] && set -- --build-system native
+exec swift test "$@" --disable-sandbox --disable-dependency-cache \\
   --scratch-path "$SWIFTPM_BUILD_DIR" \\
   --cache-path "$ANKA_SWIFT/cache" --config-path "$ANKA_SWIFT/config" \\
   --security-path "$ANKA_SWIFT/security"

@@ -8,6 +8,12 @@ version may change commands and settings; the changes are listed here.
 - VS Code has an Anka panel in the side bar: ask, watch the steps, go on or start anew, and
   apply or discard each change from its card. Requests from the commands and the light bulb
   appear there too.
+- Tests of Swift packages are found and run without settings; on a Mac this needs Xcode.
+  Tests of Gradle projects are found on Linux. Packages you have already downloaded are
+  used, and your own Gradle folder is never changed.
+- When tests of Gradle, Swift, or .NET cannot run, Anka says why.
+- Security: a command in the sandbox could replace its build cache with a link, and so make
+  another folder writable for the next command. Such links are now removed.
 - In VS Code, a new change replaced one that still waited for a decision. Now both wait in
   the panel.
 - In VS Code, the buttons of an old notification could apply or discard a newer change.

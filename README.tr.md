@@ -53,7 +53,7 @@ anka
 ## Neler yapar
 
 - **Yaptığını test eder.** Değişiklikten sonra testlerini (Python, JavaScript, Go,
-  Rust, Java, Ruby ya da kendi komutun) projenin bir kopyasında
+  Rust, Java, Ruby, Swift ya da kendi komutun) projenin bir kopyasında
   çalıştırır, kendi bozduğunu onarır. Yeni testlerinin değişiklik olmadan
   başarısız olduğunu da denetler, hiçbir testin çalıştırmadığı yeni satırları
   (Python, JavaScript, Go) söyler.
