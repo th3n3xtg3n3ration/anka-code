@@ -556,4 +556,5 @@ def test_piped_text_is_part_of_the_request(run, project, monkeypatch):
 
     monkeypatch.setattr("anka.cli.main._ask_terminal", nobody)
     result, _gateway = run("Fix it", "--stdin", replies=[FIX, "Done."], text="y")
-    assert asked and result.exit_code == 1 and (project / "calc.py").read_text() == OLD
+    # 5 is the code of a change that nobody accepted.
+    assert asked and result.exit_code == 5 and (project / "calc.py").read_text() == OLD

@@ -103,8 +103,11 @@ async def test_an_applied_file_that_git_ignores_is_continued(project):  # noqa: 
 
 def test_the_memory_is_private_and_checked(project):  # noqa: F811
     remember(project, LastTask(["x"], "y", [FileChange("../out", None, b"\0\xff")]))
-    [place] = (config_root() / "last-tasks").iterdir()
-    assert os.name == "nt" or stat.S_IMODE(place.stat().st_mode) == 0o600
+    [folder] = (config_root() / "last-tasks").iterdir()
+    place = folder / f"{recall(project).id}.json"
+    assert sorted(item.name for item in folder.iterdir()) == sorted([place.name, "latest"])
+    for item in folder.iterdir():
+        assert os.name == "nt" or stat.S_IMODE(item.stat().st_mode) == 0o600
     assert recall(project).changes[0].after == b"\0\xff"
     with pytest.raises(RuntimeError, match="[Uu]nsafe|escapes"):
         recall(project).put_into(project)
@@ -121,8 +124,11 @@ async def test_only_the_named_task_is_continued(project):  # noqa: F811
     assert named and recall(project).id == named
     remember(project, LastTask(["From a terminal"], "Done.", []))
     second, gateway = make(project, "Never asked.", statuses=[])
-    second.continues = named
+    second.continues = "0123456789abcdef"
     assert not await second.execute_autonomous_task("Two", "PlanOnly", follow_up=True)
-    assert "Another task ran" in second.last_outcome.error and gateway.requests == []
-    second.continues = recall(project).id
+    assert "not among the recent tasks" in second.last_outcome.error and gateway.requests == []
+    assert second.last_outcome.failure == "overtaken"
+    # Another task ran since, and the named one is continued all the same.
+    second.continues = named
     assert await second.execute_autonomous_task("Two", "PlanOnly", follow_up=True)
+    assert "The user asked: One" in gateway.requests[0].messages[0].content
