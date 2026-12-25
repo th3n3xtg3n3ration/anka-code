@@ -23,6 +23,10 @@ LIMIT = re.compile(r"(?<=\s)(<=|>=|<|>)(?=\s)")
 JOIN = re.compile(r"(?<=\s)(&&|\|\|)(?=\s)")
 # Not for a default that counts as missing itself: there both ways mostly mean the same.
 DEFAULT = re.compile(r"\|\|(?=\s+(?:\"[^\"\n]|'[^'\n]|`[^`\n]|0?\.?[1-9]|true\b))")
+# A tag of JSX that is still open, with or without attributes. Values in braces are cut out before.
+OPEN_TAG = re.compile(r"<[A-Za-z][\w.:-]*(?:\s[^<>{}]*)?\Z")
+IN_BRACES = re.compile(r"\{[^{}]*\}")
+MAX_TAG_CHARS = 2_000
 # Strings and comments, whose content is no code. A quote ends at the latest with its line.
 TEXT = re.compile(
     r"//[^\n]*|/\*.*?(?:\*/|\Z)|\"(?:\\.|[^\"\\\n])*\"?|'(?:\\.|[^'\\\n])*'?|`(?:\\.|[^`\\])*`?",
@@ -87,10 +91,22 @@ def _by_text(content: bytes, is_go: bool) -> Iterator[Edit]:
                 defaults.add(match.start())
                 yield DEFAULTS, match.start(), match.end(), b"??"
     for match in LIMIT.finditer(code):
+        if not is_go and match[1] == ">" and _ends_tag(code[: match.start()]):
+            continue
         yield LIMITS, match.start(), match.end(), OTHER[match[1]].encode()
     for match in JOIN.finditer(code):
         if match.start() not in defaults:
             yield JOINED, match.start(), match.end(), JOINS[match[1]].encode()
+
+
+def _ends_tag(before: str) -> bool:
+    """Whether the next ">" ends a tag of JSX or a list of types; ">=" would only be more text."""
+    if not before.rpartition("\n")[2].strip():
+        return True  # Alone in front of a line, where formatters put such an end.
+    before = before[-MAX_TAG_CHARS:].replace("=>", "")
+    while IN_BRACES.search(before):
+        before = IN_BRACES.sub("", before)
+    return OPEN_TAG.search(before) is not None
 
 
 def _python(content: bytes) -> Iterator[Edit]:

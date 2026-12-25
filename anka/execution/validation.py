@@ -19,15 +19,16 @@ from typing import Any, Dict, List, Optional, Pattern, Sequence, Set, Tuple
 from anka.conversation.tools import secret_files
 from anka.execution.affected import (
     GO,
+    NPM,
     PYTEST,
     SLOW_SECONDS,
-    AffectedRun,
     ProjectTests,
     seconds_allowed,
 )
 from anka.execution.boundaries import Twist, twists
 from anka.execution.changes import TEST_SETTINGS, FileChange, is_test_file
 from anka.execution.isolation import CommandResult, isolation_available, run_isolated
+from anka.execution.script_tests import RUNNABLE
 from anka.execution.threads import in_thread
 from anka.execution.toolchains import (
     NOT_DOWNLOADED,
@@ -299,16 +300,18 @@ class WorkspaceValidator:
             return None
         contents = {change.path: change.after for change in changes}
         tests = ProjectTests(self.root_path, contents, [item.path for item in originals])
-        for label in (PYTEST, GO):
+        for label in (PYTEST, GO, NPM):
             seconds = seconds_allowed(
                 self._seconds.get(label), len(tests.all[label]), self.timeout_seconds
             )
             targets = tests.affected(label) if seconds else []
             if not targets or tuple(targets) in self._unsuitable:
                 continue
-            failed, report = self._run_affected(label, targets, changes, seconds, cancelled)
+            failed, report = self._run_affected(label, targets, changes, seconds, cancelled, tests)
             if failed:
-                failed_before, _ = self._run_affected(label, targets, originals, seconds, cancelled)
+                failed_before, _ = self._run_affected(
+                    label, targets, originals, seconds, cancelled, tests
+                )
                 if failed_before is False:
                     return report
             if failed is not False:
@@ -320,12 +323,21 @@ class WorkspaceValidator:
         cancelled = self._cancelled
         if self.commands or not isolation_available():
             return None
-        if any(not path.endswith(".py") or Path(path).name in TEST_SETTINGS for path in paths):
+        scripts = all(path.endswith(RUNNABLE) for path in paths)
+        if any(Path(path).name in TEST_SETTINGS for path in paths) or not (
+            scripts or all(path.endswith(".py") for path in paths)
+        ):
             return None  # Any test may read such a file.
-        targets = ProjectTests(self.root_path, {}, paths).affected(PYTEST, all_of_them=True)
+        if scripts and not all((self.root_path / path).is_file() for path in paths):
+            return None  # The tools do not know who used a deleted file.
+        label = NPM if scripts else PYTEST
+        tests = ProjectTests(self.root_path, {}, paths)
+        targets = tests.affected(label, all_of_them=True)
         if not targets:
             return None
-        return self._run_affected(PYTEST, targets, (), self.timeout_seconds, cancelled)[1]
+        return self._run_affected(
+            label, targets, (), self.timeout_seconds, cancelled, tests, all_of_them=True
+        )[1]
 
     def _run_affected(
         self,
@@ -334,10 +346,12 @@ class WorkspaceValidator:
         changes: Sequence[FileChange],
         seconds: float,
         cancelled: threading.Event,
+        tests: ProjectTests,
+        all_of_them: bool = False,
     ) -> Tuple[Optional[bool], Optional[ValidationReport]]:
         """Return whether these tests fail (None: not known), and the report if any ran.
 
-        They get a copy of their own, so that they leave nothing behind for the whole suite.
+        With ``all_of_them``, a pass counts only if no affected test was left out. They get a copy of their own, so that they leave nothing behind for the whole suite.
         """
         with tempfile.TemporaryDirectory(prefix="anka-affected-") as directory:
             scratch = Path(directory).resolve()
@@ -349,7 +363,7 @@ class WorkspaceValidator:
             commands = [item for item in self._detect_commands(project) if item.label == label]
             if not commands:
                 return None, None
-            run = AffectedRun(label, targets, project, scratch / "affected")
+            run = tests.run(label, targets, project, scratch / "affected", all_of_them)
             if not run.targets:
                 return False, None
             env, writable = self._environment(project)
@@ -480,7 +494,7 @@ class WorkspaceValidator:
                     )
                 )
         if self._has_npm_tests(project) and shutil.which("npm"):
-            detected.append(_Command("npm test", ["npm", "test", "--silent"]))
+            detected.append(_Command(NPM, ["npm", "test", "--silent"]))
         detected += [
             _Command(
                 item.label,

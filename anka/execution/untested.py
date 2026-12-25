@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Pattern, Sequence, Set, Tuple
 
 from anka.execution.changes import FileChange, decides_tests
+from anka.execution.script_runner import find_runner
 from anka.execution.untested_ranges import (
     SCRIPTS,
     go_ranges,
@@ -20,6 +21,7 @@ from anka.execution.untested_ranges import (
 )
 
 MAX_RESULT_BYTES = 5_000_000
+REPORT = "report"
 # Python loads this by itself in every process that has the folder on its path, so
 # programs that tests start are followed as well. Each line is noted at once: a server
 # that gets killed has no chance to do it at its end.
@@ -134,7 +136,12 @@ class LineTrace:
         return env
 
     def command(self, argv: List[str]) -> List[str]:
-        """Let Go's own test command record what it runs."""
+        """Let Go, Jest, and Vitest record what they run."""
+        if argv and any(item.path.endswith(SCRIPTS) for item in self.changes):
+            runner = find_runner(argv, self.project)
+            measured = runner.measured(self.folder / REPORT) if runner else None
+            if measured is not None:
+                return measured
         if argv[:2] != ["go", "test"] or not any(x.path.endswith(".go") for x in self.changes):
             return argv
         # Tests of one package may be there for the code of another.
@@ -159,7 +166,9 @@ class LineTrace:
         go = {path: text for path, text in texts.items() if path.endswith(".go")}
         ranges = {
             real[place]: (item, "utf-16-le")
-            for place, item in script_ranges(self.folder / "node", scripts).items()
+            for place, item in script_ranges(
+                self.folder / "node", scripts, self.folder / REPORT / "coverage-final.json"
+            ).items()
         }
         followed_go = go_ranges(self.folder / "go", _go_module(self.project), go)
         ranges.update((path, (item, "utf-8")) for path, item in followed_go.items())

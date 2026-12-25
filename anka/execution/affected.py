@@ -9,13 +9,16 @@ import json
 import os
 import re
 from pathlib import Path, PurePosixPath
-from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
 from anka.execution.isolation import CommandResult
+from anka.execution.script_runner import find_runner
+from anka.execution.script_tests import RUNNABLE, ScriptRun, ScriptTests
 from anka.execution.workspace_copy import workspace_files
 
 PYTEST = "pytest"
 GO = "go test ./..."
+NPM = "npm test"
 # Running some tests twice only pays off when all of them take long.
 SLOW_SECONDS = 10.0
 # As long as nobody knows how long they take, their number has to do.
@@ -91,7 +94,10 @@ class ProjectTests:
         self.changed = [*changed, *(path for path in in_place if path not in changed)]
         names = {path.as_posix() for path in workspace_files(root)} | set(changed)
         self.files = sorted(name for name in names if changed.get(name, b"") is not None)
-        self.all = {PYTEST: self._python_tests(), GO: self._go_packages()}
+        self.all = {PYTEST: self._python_tests(), GO: self._go_packages(), NPM: set()}
+        self.scripts = self._script_tests()
+        if self.scripts is not None:
+            self.all[NPM] = self.scripts.all
 
     def affected(self, label: str, all_of_them: bool = False) -> List[str]:
         """Return test files or Go packages that the change concerns; none if too many.
@@ -100,6 +106,14 @@ class ProjectTests:
         """
         tests = self.all[label]
         limit = min(MAX_TARGETS, len(tests) // 2)
+        if label == NPM:
+            changed = [path for path in self.changed if path.endswith(RUNNABLE)]
+            if self.scripts is None or not changed:
+                return []
+            if any(self.contents.get(path, b"") is None for path in changed):
+                return []  # The tools do not know who used a deleted file.
+            reached = self.scripts.reached(changed, all_of_them)
+            return sorted(reached) if len(reached) <= limit else []
         if label == GO and all_of_them:
             return []  # Nobody looks for the packages that import these.
         if label == GO:
@@ -107,6 +121,15 @@ class ProjectTests:
             found = sorted(packages & tests)
             return found if len(found) <= limit else []
         return self._importing(tests, limit, all_of_them)
+
+    def run(
+        self, label: str, targets: Sequence[str], project: Path, folder: Path, all_of_them: bool
+    ) -> Union[AffectedRun, ScriptRun]:
+        """Prepare a run of these tests in a copy of the project."""
+        if label != NPM or self.scripts is None:
+            return AffectedRun(label, targets, project, folder)
+        changed = [path for path in self.changed if path.endswith(RUNNABLE)]
+        return ScriptRun(self.scripts.runner, changed, targets, project, folder, all_of_them)
 
     def _importing(self, tests: Set[str], limit: int, all_of_them: bool) -> List[str]:
         """Follow the imports from the changed files, the nearest tests first."""
@@ -146,6 +169,15 @@ class ProjectTests:
             and (PurePosixPath(path).name.startswith("test_") or path.endswith("_test.py"))
             and (path in self.contents or (self.root / path).is_file())
         }
+
+    def _script_tests(self) -> Optional[ScriptTests]:
+        """Return the tests of Jest, Vitest, or Node if "npm test" only calls one of them."""
+        if "package.json" in self.changed:
+            return None
+        runner = find_runner(["npm", "test"], self.root)
+        if runner is None or not runner.can_choose:
+            return None
+        return ScriptTests(self.root, self.files, self.contents, runner)
 
     def _go_packages(self) -> Set[str]:
         """Return the packages with tests that "./..." covers."""

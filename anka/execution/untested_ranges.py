@@ -8,9 +8,10 @@ import re
 import stat
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
-from urllib.parse import unquote, urlsplit
 
-SCRIPTS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts")
+from anka.execution.source_maps import Range, local_path, mapped_ranges, report_ranges, units
+
+SCRIPTS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts")
 MAX_RECORDS = 500
 MAX_RECORD_BYTES = 30_000_000
 WORD = re.compile(r"\w+", re.ASCII)
@@ -18,8 +19,12 @@ QUOTED = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|//
 # Such lines carry no behavior of their own.
 BARE = {"else", "try", "finally", "do", "default", "return"}
 GO_BLOCK = re.compile(r"^(.+):(\d+)\.(\d+),(\d+)\.(\d+) \d+ (\d+)$")
-# Start and end in characters, and whether that part ran; later ones win.
-Range = Tuple[int, int, bool]
+# What Jest and Vitest (with Istanbul) write into the code they measure themselves.
+MEASURED = re.compile(r"cov_\w+")
+# These end their own processes before Node can write down what ran in them.
+RUNNERS = re.compile(r"/node_modules/(?:vitest|jest-cli|jest-runner|@jest/core)/")
+# Node puts this after code from which it removed the types.
+ADDED = len("\n\n//# sourceURL=")
 NOTHING, KNOWN, RAN = b"\0", b"\1", b"\2"
 
 
@@ -38,14 +43,21 @@ def read_record(path: Path, limit: int = MAX_RECORD_BYTES) -> Optional[bytes]:
     return data if len(data) <= limit else None
 
 
-def script_ranges(folder: Path, files: Dict[str, str]) -> Dict[str, List[List[Range]]]:
+def script_ranges(
+    folder: Path, files: Dict[str, str], report: Optional[Path] = None
+) -> Dict[str, List[List[Range]]]:
     """Read what Node wrote into NODE_V8_COVERAGE: per file, the ranges of each process.
 
-    ``files`` maps real paths to their text. Compiled code has another length than its
-    source, so its positions mean nothing here; such files are left out.
+    ``files`` maps real paths to their text, and ``report`` is what Jest or Vitest found out
+    about the code they ran themselves. Positions in compiled code mean nothing without a
+    source map; a file that ran in such a form anywhere is left out.
     """
     found: Dict[str, List[List[Range]]] = {}
+    measured = report_ranges(read_record(report), files) if report is not None else {}
+    for path, ranges in measured.items():
+        found[path] = [ranges]
     foreign = set()
+    only_measured = bool(measured)
     records = [] if folder.is_symlink() else sorted(folder.glob("*.json"))
     if len(records) > MAX_RECORDS:
         return {}  # What the rest would say is unknown.
@@ -54,29 +66,47 @@ def script_ranges(folder: Path, files: Dict[str, str]) -> Dict[str, List[List[Ra
         if data is None:
             return {}
         try:
-            scripts = json.loads(data)["result"]
-            for script in scripts:
-                address = urlsplit(script["url"])
-                path = unquote(address.path)
-                if address.scheme not in {"", "file"} or path not in files:
+            content = json.loads(data)
+            maps = content.get("source-map-cache") or {}
+            for script in content["result"]:
+                url = script["url"]
+                only_measured = only_measured or RUNNERS.search(url) is not None
+                path = local_path(url)
+                if path not in files and url not in maps:
                     continue
+                if path in measured and any(
+                    MEASURED.fullmatch(function["functionName"]) for function in script["functions"]
+                ):
+                    continue  # Part of the report already.
                 ranges = [
                     (int(part["startOffset"]), int(part["endOffset"]), part["count"] > 0)
                     for function in script["functions"]
                     for part in function["ranges"]
                 ]
-                if not ranges or ranges[0][:2] != (0, _units(files[path])):
-                    foreign.add(path)
+                if path in files and _is_as_written(ranges, files[path], url):
+                    found.setdefault(path, []).append(ranges)
                     continue
-                found.setdefault(path, []).append(ranges)
-        except (ValueError, KeyError, TypeError, AttributeError):
+                sources = {path} & set(files)
+                carried = None
+                if url in maps:
+                    names = (maps[url].get("data") or {}).get("sources") or []
+                    sources |= {local_path(name or "") for name in names} & set(files)
+                    if sources:
+                        carried = mapped_ranges(ranges, maps[url], files, Path(path))
+                foreign |= sources - set(carried or {})
+                for source, parts in (carried or {}).items():
+                    found.setdefault(source, []).append(parts)
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError):
             continue  # Cut off, because the process was killed.
+    if only_measured:
+        foreign |= set(found) - set(measured)
     return {path: ranges for path, ranges in found.items() if path not in foreign}
 
 
-def _units(text: str) -> int:
-    """JavaScript counts characters beyond the first 65,536 as two."""
-    return len(text.encode("utf-16-le")) // 2
+def _is_as_written(ranges: Sequence[Range], text: str, url: str) -> bool:
+    """Whether the positions are those in the file; removed types leave spaces behind."""
+    length = units(text)
+    return bool(ranges) and ranges[0][:2] in {(0, length), (0, length + ADDED + units(url))}
 
 
 def go_ranges(profile: Path, module: str, files: Dict[str, str]) -> Dict[str, List[List[Range]]]:
@@ -146,7 +176,9 @@ def lines_not_run(
         if number in wanted and not comment and set(WORD.findall(bare)) - BARE:
             offset = 0
             parts = []
-            for character in line:
+            # A note behind the code belongs to whatever comes next, which may have run.
+            notes = [text.start() for text in QUOTED.finditer(line) if text[0].startswith("//")]
+            for character in line[: notes[0]] if notes else line:
                 width = len(character.encode(encoding)) // size
                 if character.isalnum() or character == "_":
                     parts.append(start + offset)

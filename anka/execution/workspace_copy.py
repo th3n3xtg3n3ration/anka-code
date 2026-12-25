@@ -11,13 +11,15 @@ from typing import Dict, Iterable, List, Optional
 
 from anka.execution.changes import FileChange
 from anka.execution.checkpoint import sha256
-from anka.execution.process import GIT, link_folder
+from anka.execution.process import GIT, WINDOWS, link_folder
 from anka.workspace import resolve_workspace_path
 
 MAX_COPY_BYTES = 500 * 1024 * 1024
 MAX_CHANGED_BYTES = 50 * 1024 * 1024
 # Dependency directories are linked, not copied; the sandbox keeps them read-only.
 LINKED_DIRECTORIES = ("node_modules", ".venv", "venv")
+# Tools write these next to the packages. Vitest does not even start if it cannot.
+CACHES = {".cache", ".vite", ".vite-temp"}
 IGNORED_DIRECTORIES = {
     ".git",
     ".anka",
@@ -94,8 +96,16 @@ def link_dependencies(source_root: Path, destination: Path) -> None:
     """Make installed packages available without copying them."""
     for name in LINKED_DIRECTORIES:
         source = source_root / name
-        if source.is_dir() and not (destination / name).exists():
+        if not source.is_dir() or (destination / name).exists():
+            continue
+        if name != "node_modules" or WINDOWS:
             link_folder(destination / name, source.resolve())
+            continue
+        # A folder of its own with a link to each package, so that caches can be written to it.
+        (destination / name).mkdir()
+        for package in source.resolve().iterdir():
+            if package.name not in CACHES:
+                (destination / name / package.name).symlink_to(package)
 
 
 class WorkspaceCopy:
