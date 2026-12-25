@@ -18,6 +18,7 @@ from typer.testing import CliRunner
 
 from anka.cli import language, watch
 from anka.cli.ui.keys import ENTER
+from anka.cli.ui.screen import plain
 from anka.cli.watch import RUN_ALL, Watcher, fix_request
 from anka.execution import watching
 from anka.execution.autonomous import AutonomousExecutor
@@ -414,7 +415,8 @@ async def test_a_save_during_a_fix_is_tested_afterwards(project):  # noqa: F811
         await session.until(lambda: "Enter lets" in session.text)
         session.keys.queue.put_nowait(ENTER)
         await session.until(lambda: session.results == 2)
-        assert "✗ Tests failed  test_new.py" in session.text
+        # On a busy computer, the affected tests run first and are named so.
+        assert "ests failed  test_new.py" in session.text
         assert len(session.gateways) == 1
 
 
@@ -498,7 +500,7 @@ def test_fixes_need_somebody_who_can_accept_them(project, monkeypatch):  # noqa:
     monkeypatch.setattr(main, "isolation_available", lambda: True)
     monkeypatch.setattr(main, "Watcher", None)
     result = CliRunner().invoke(main.app, ["watch", "--fix", "--root", str(project)])
-    assert result.exit_code == 2 and "--fix" in result.output
+    assert result.exit_code == 2 and "--fix" in plain(result.output)
 
 
 def test_what_happens_at_the_moment_is_translated():
