@@ -49,8 +49,14 @@ KEYS = re.compile(
 # "the token is in .env".
 ASSIGNED = re.compile(
     r"(?:pass(?:word|wd|phrase)?|secret|token|api[_ -]?key|access[_ -]?key|private[_ -]?key|"
-    r"credentials?)\w*[\"']?\s*(?:[:=]\s*|\s+is\s+)"
-    r"[\"']?[^\s\"'<{$]{4,}",
+    r"credentials?)\w*[\"']?\s*[:=]\s*[\"']?[^\s\"'<{$]{4,}",
+    re.IGNORECASE,
+)
+# "the password is hunter2": the value is the last word of the note, so "is stored in the vault"
+# is not taken for a secret.
+IS_VALUE = re.compile(
+    r"(?:pass(?:word|wd|phrase)?|secret|token|api[_ -]?key|access[_ -]?key|private[_ -]?key|"
+    r"credentials?)\w*[\"']?\s+is\s+[\"']?[^\s\"'<{$]{4,}[\"']?(?=\s*(?:[.!?,;)]|$))",
     re.IGNORECASE,
 )
 # "Bearer abc...", "Authorization: Bearer abc...": a token sent to a service.
@@ -117,7 +123,7 @@ def cleaned(text: Any) -> str:
 
 def looks_secret(text: str) -> bool:
     """Whether a text seems to hold a password or key. When unsure, it says yes."""
-    return any(pattern.search(text) for pattern in (KEYS, ASSIGNED, BEARER, RANDOM))
+    return any(pattern.search(text) for pattern in (KEYS, ASSIGNED, IS_VALUE, BEARER, RANDOM))
 
 
 def as_prompt(notes: Sequence[str]) -> str:
