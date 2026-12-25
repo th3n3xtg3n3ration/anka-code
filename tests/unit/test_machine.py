@@ -260,7 +260,7 @@ def test_each_recent_task_can_be_continued_and_old_ones_go(project, monkeypatch)
     tasks = [LastTask([f"request {i}"], "ok", [FileChange("a.py", None, b"x")]) for i in range(10)]
     for number, task in enumerate(tasks, start=1):
         assert remember(project, task)
-        os.utime(_place(project, task.id), ns=(number, number))
+        os.utime(_place(project, task.id), ns=(number * 10**9, number * 10**9))
     newest = [task.id for task in reversed(tasks)]
     assert kept(project) == newest[:KEPT_TASKS] and recall(project).id == newest[0]
     assert recall(project, newest[3]).requests == ["request 6"]
