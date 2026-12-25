@@ -804,6 +804,7 @@ TURKISH: Dict[str, str] = {
     ),
     "Not formatted, a rule is against it: {command}": (
         "Biçimlendirilmedi, bir kural buna karşı: {command}"
+    ),
     # Specs
     "Requirements, design, and tasks as files, and working through them": (
         "Gereksinim, tasarım ve görevler dosya olarak; sırayla üzerinden geçilir"
