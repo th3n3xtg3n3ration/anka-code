@@ -16,6 +16,9 @@ WINDOWS = os.name == "nt"
 NEW_GROUP: Dict[str, Any] = (
     {"creationflags": 0x00000200 | 0x08000000} if WINDOWS else {"start_new_session": True}
 )
+# For reading a project. Its .git can come from a stranger, in an unpacked archive, and name
+# programs that Git starts with the user's rights even for a list of files.
+GIT = ("git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null")
 
 
 @lru_cache(maxsize=1)

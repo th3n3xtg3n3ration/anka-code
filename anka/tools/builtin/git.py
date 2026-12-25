@@ -10,6 +10,7 @@ import shlex
 from pathlib import Path
 from typing import Any, Dict, List
 
+from anka.execution.process import GIT
 from anka.tools.base import BaseTool, ToolResult
 
 # Options such as --output, --ext-diff, and --no-index would let a "read" write
@@ -79,9 +80,10 @@ class GitTool(BaseTool):
 
         try:
             proc = await asyncio.create_subprocess_exec(
-                "git",
+                *(GIT if subcommand != "commit" else GIT[:1]),
                 "--no-pager",
                 subcommand,
+                *(("--no-ext-diff", "--no-textconv") if subcommand in {"diff", "log"} else ()),
                 *parsed_args,
                 cwd=str(self.root_path),
                 stdout=asyncio.subprocess.PIPE,

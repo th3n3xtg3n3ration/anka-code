@@ -9,10 +9,10 @@ import os
 import re
 import tempfile
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from anka.protocols.messages import AnkaMessage, MessageRole
 
@@ -67,6 +67,15 @@ class ConversationSession:
         return messages
 
 
+def _state(path: Path) -> Optional[Tuple[int, int]]:
+    """Tell one version of a file from the next, which always has a new inode."""
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return info.st_mtime_ns, info.st_ino
+
+
 class SessionManager:
     """Manages creation, persistence, and loading of conversation sessions."""
 
@@ -80,6 +89,8 @@ class SessionManager:
             )
             self.storage_dir = config_root / "sessions"
         self._active_session: Optional[ConversationSession] = None
+        # Which state of a file is known here, to notice that another window wrote it.
+        self._known: Dict[str, Optional[Tuple[int, int]]] = {}
 
     def get_or_create_session(self, session_id: Optional[str] = None) -> ConversationSession:
         if self._active_session and (
@@ -93,6 +104,7 @@ class SessionManager:
 
         if session_file.exists():
             try:
+                state = _state(session_file)
                 with open(session_file, "r", encoding="utf-8") as f:
                     data = json.load(f)
                 session = ConversationSession(
@@ -104,12 +116,18 @@ class SessionManager:
                     messages=data.get("messages", []),
                     workspace=data.get("workspace", ""),
                 )
+                session.created_at = data.get("created_at", session.created_at)
+                known = {item.name for item in fields(ConversationTurn)}
                 for t in data.get("turns", []):
-                    session.turns.append(ConversationTurn(**t))
-                self._active_session = session
-                return session
-            except Exception:
-                pass
+                    # A later version may have written more.
+                    values = {name: value for name, value in t.items() if name in known}
+                    session.turns.append(ConversationTurn(**values))
+            except Exception as exc:
+                # Never start over in its place: that would delete the conversation.
+                raise RuntimeError(f"{session_file} cannot be read: {exc}") from exc
+            self._known[sid] = state
+            self._active_session = session
+            return session
 
         session = ConversationSession(session_id=sid)
         self._active_session = session
@@ -120,6 +138,11 @@ class SessionManager:
         self._validate_session_id(session.session_id)
         self.storage_dir.mkdir(parents=True, exist_ok=True)
         session_file = self.storage_dir / f"{session.session_id}.json"
+        known, state = self._known.get(session.session_id), _state(session_file)
+        if known is not None and state is not None and state != known:
+            # Another window continued the same conversation; both go on from here.
+            session.session_id = f"session-{uuid.uuid4().hex[:8]}"
+            session_file = self.storage_dir / f"{session.session_id}.json"
         data = {
             "session_id": session.session_id,
             "model_name": session.model_name,
@@ -154,6 +177,7 @@ class SessionManager:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(temp_name, session_file)
+            self._known[session.session_id] = _state(session_file)
         finally:
             try:
                 os.unlink(temp_name)
@@ -162,14 +186,14 @@ class SessionManager:
 
     def list_sessions(self, limit: int = 10) -> List[ConversationSession]:
         """Return the most recently used conversations that contain a turn."""
-        paths = sorted(
-            self.storage_dir.glob("session-*.json"),
-            key=lambda path: path.stat().st_mtime,
-            reverse=True,
-        )
+        dated = [(_state(path), path) for path in self.storage_dir.glob("session-*.json")]
+        paths = [path for state, path in sorted(dated, key=lambda x: x[0] or (0, 0), reverse=True)]
         sessions: List[ConversationSession] = []
         for path in paths:
-            session = SessionManager(self.storage_dir).get_or_create_session(path.stem)
+            try:
+                session = SessionManager(self.storage_dir).resume(path.stem)
+            except (KeyError, RuntimeError):
+                continue  # Deleted meanwhile, or damaged.
             if session.turns:
                 sessions.append(session)
             if len(sessions) >= limit:

@@ -15,6 +15,8 @@ from typing import Any, Dict, List, Optional, Sequence
 from anka.workspace import atomic_write, config_root, resolve_workspace_path
 
 MAX_CHECKPOINTS_PER_WORKSPACE = 50
+MAX_FORGOTTEN = 5_000
+FORGOTTEN = "Restore points of the oldest requests are gone, so the files cannot go back that far"
 
 
 def sha256(data: bytes) -> str:
@@ -35,14 +37,28 @@ class CheckpointStore:
 
     def prune(self) -> None:
         """Forget the oldest checkpoints."""
-        for stale in self._list()[:-MAX_CHECKPOINTS_PER_WORKSPACE]:
-            shutil.rmtree(stale, ignore_errors=True)
+        stale = self._list()[:-MAX_CHECKPOINTS_PER_WORKSPACE]
+        if not stale:
+            return
+        # Their ids stay known, or they would look like something that was undone.
+        names = [*self._forgotten(), *(path.name for path in stale)][-MAX_FORGOTTEN:]
+        atomic_write(self.directory / "forgotten", "\n".join(names).encode("utf-8"))
+        for path in stale:
+            shutil.rmtree(path, ignore_errors=True)
+
+    def _forgotten(self) -> List[str]:
+        try:
+            return (self.directory / "forgotten").read_text(encoding="utf-8").split()
+        except OSError:
+            return []
 
     def undo_all(self, checkpoint_ids: Sequence[str]) -> List[str]:
         """Revert several checkpoints, or none of them; return the paths.
 
         Ids that are gone were undone before.
         """
+        if set(checkpoint_ids) & set(self._forgotten()):
+            raise RuntimeError(FORGOTTEN)
         available = {path.name: path for path in self._list()}
         chosen = sorted((name for name in set(checkpoint_ids) if name in available), reverse=True)
         state: Dict[str, Optional[str]] = {}
@@ -52,11 +68,12 @@ class CheckpointStore:
                 relative = entry["path"]
                 if relative not in state:
                     path = resolve_workspace_path(self.root_path, relative)
-                    state[relative] = sha256(path.read_bytes()) if path.is_file() else None
-                if state[relative] != entry["after"]:
-                    raise RuntimeError(f"{relative} was changed by someone else in between")
+                    state[relative] = _hash_of(path)
                 blob = entry["blob"]
-                state[relative] = sha256((available[name] / blob).read_bytes()) if blob else None
+                before = sha256((available[name] / blob).read_bytes()) if blob else None
+                if entry.get("mixed") or state[relative] not in (entry["after"], before):
+                    raise RuntimeError(f"{relative} was changed by someone else in between")
+                state[relative] = before
         for name in chosen:
             self.undo(name)
         return sorted(state)
@@ -74,18 +91,27 @@ class CheckpointStore:
                 raise RuntimeError(f"Unknown checkpoint: {checkpoint_id}")
         manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
 
+        todo = []
         for entry in manifest["files"]:
             path = resolve_workspace_path(self.root_path, entry["path"])
-            current = sha256(path.read_bytes()) if path.is_file() else None
+            before = (directory / entry["blob"]).read_bytes() if entry["blob"] else None
+            current = _hash_of(path)
+            if entry.get("mixed"):
+                raise RuntimeError(
+                    f"{entry['path']} was also changed by someone else during the task; "
+                    "undo it manually"
+                )
+            if current == (sha256(before) if before is not None else None):
+                continue  # Never written, or put back by an undo that was interrupted.
             if current != entry["after"]:
                 raise RuntimeError(f"{entry['path']} changed after the task; undo it manually")
-        for entry in manifest["files"]:
-            path = resolve_workspace_path(self.root_path, entry["path"])
-            if entry["blob"] is None:
+            todo.append((path, before, entry))
+        for path, before, entry in todo:
+            if before is None:
                 path.unlink(missing_ok=True)
             else:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                atomic_write(path, (directory / entry["blob"]).read_bytes())
+                atomic_write(path, before)
                 os.chmod(path, entry["mode"])
         shutil.rmtree(directory, ignore_errors=True)
         return manifest
@@ -107,6 +133,13 @@ class CheckpointStore:
         return sorted(
             path for path in self.directory.iterdir() if (path / "manifest.json").is_file()
         )
+
+
+def _hash_of(path: Path) -> Optional[str]:
+    """Return the hash of a file, or None when nothing is there."""
+    if path.is_file():
+        return sha256(path.read_bytes())
+    return "a folder" if path.exists() else None
 
 
 class RollingCheckpoint:
@@ -146,6 +179,9 @@ class RollingCheckpoint:
             # Only now, or a full disk would leave half a record behind.
             self.before[relative] = before
             self._entries[relative] = entry
+        elif before is not None and before != self.after[relative]:
+            # Someone else saved the file in between; an undo would throw that work away.
+            self._entries[relative]["mixed"] = True
         self.after[relative] = after
         self._entries[relative]["after"] = None if after is None else sha256(after)
         self._save()
@@ -164,7 +200,7 @@ class RollingCheckpoint:
             if (path.read_bytes() if path.is_file() else None) == before:
                 # Nothing happened, and nothing must stand in the way of an undo.
                 if known:
-                    self.record(relative, None, earlier)
+                    self.record(relative, content, earlier)
                 else:
                     del self.before[relative], self.after[relative], self._entries[relative]
                     self._save()

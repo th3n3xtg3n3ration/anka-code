@@ -11,7 +11,7 @@ from typing import Dict, Iterable, List, Optional
 
 from anka.execution.changes import FileChange
 from anka.execution.checkpoint import sha256
-from anka.execution.process import link_folder
+from anka.execution.process import GIT, link_folder
 from anka.workspace import resolve_workspace_path
 
 MAX_COPY_BYTES = 500 * 1024 * 1024
@@ -29,11 +29,14 @@ IGNORED_DIRECTORIES = {
 }
 
 
-def workspace_files(root: Path, with_env: bool = False) -> List[Path]:
-    """List files, leaving out whatever Git ignores (such as .env)."""
+def workspace_files(root: Path, with_env: bool = False, strict: bool = False) -> List[Path]:
+    """List files, leaving out whatever Git ignores (such as .env).
+
+    With ``strict``, a repository that Git cannot read is an error.
+    """
     try:
         listing = subprocess.run(
-            ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+            [*GIT, "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
             cwd=root,
             capture_output=True,
             timeout=30,
@@ -41,8 +44,15 @@ def workspace_files(root: Path, with_env: bool = False) -> List[Path]:
         )
         if listing.returncode == 0:
             return [Path(os.fsdecode(raw)) for raw in listing.stdout.split(b"\0") if raw]
-    except (OSError, subprocess.SubprocessError):
-        pass
+        problem = " ".join(os.fsdecode(listing.stderr).split())[-300:]
+    except subprocess.SubprocessError as exc:
+        problem = str(exc)
+    except OSError:
+        problem = ""  # Without Git, nobody can tell.
+    places = [folder / ".git" for folder in (root, *root.parents)] if strict and problem else []
+    if any(place.is_file() or (place / "HEAD").is_file() for place in places):
+        # Its ignored files, often secrets, would go along unnoticed.
+        raise RuntimeError(f"Git cannot list the project's files: {problem}")
     files: List[Path] = []
     for folder, directories, names in os.walk(root):
         directories[:] = [name for name in directories if name not in IGNORED_DIRECTORIES]
@@ -60,7 +70,7 @@ def copy_workspace(
     """Copy a project's files; return the hash of each one."""
     hashes: Dict[str, str] = {}
     copied = 0
-    for relative in workspace_files(source_root):
+    for relative in workspace_files(source_root, strict=True):
         if cancelled is not None and cancelled.is_set():
             raise RuntimeError("copying was cancelled")
         source = source_root / relative
@@ -191,7 +201,7 @@ class WorkspaceCopy:
 def _git_succeeds(root: Path, *arguments: str) -> bool:
     try:
         result = subprocess.run(
-            ["git", *arguments], cwd=root, capture_output=True, timeout=10, check=False
+            [*GIT, *arguments], cwd=root, capture_output=True, timeout=10, check=False
         )
     except (OSError, subprocess.SubprocessError):
         return False

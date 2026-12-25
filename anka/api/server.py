@@ -26,6 +26,8 @@ from anka.kernel.store import QUEUED, RUNNING, SUCCEEDED, TaskRecord, TaskStore
 from anka.observability import PrometheusMetricsCollector
 
 MAX_PENDING_TASKS = 20
+# Far more than the longest task; without a limit, anyone could fill the memory.
+MAX_BODY_BYTES = 1_000_000
 
 
 class AutoApplyDisabledError(RuntimeError):
@@ -111,11 +113,16 @@ class AnkaAPIServer:
             worker = TaskWorker(
                 self.store,
                 self.root_path,
-                executor_factory=lambda: self.executor_class(root_path=self.root_path),
+                executor_factory=self._make_executor,
                 on_finished=self._record_metrics,
             )
             # Watching also picks up tasks left behind by a crashed process.
             self._drain = asyncio.create_task(worker.run(watch=True), name="anka-worker")
+
+    def _make_executor(self) -> Any:
+        executor = self.executor_class(root_path=self.root_path)
+        executor.require_tests = True  # Nobody looks at the change, as with "anka work".
+        return executor
 
     async def shutdown(self) -> None:
         """Stop the worker, returning any running task to the queue."""
@@ -170,6 +177,34 @@ class AnkaAPIServer:
         return self.metrics_collector.export_prometheus_text()
 
 
+class LimitBody:
+    """Refuse a large request while it arrives; the token is only checked after its body."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        received, messages = 0, []
+        while True:
+            message = await receive()
+            messages.append(message)
+            received += len(message.get("body", b""))
+            if received > MAX_BODY_BYTES:
+                await send({"type": "http.response.start", "status": 413, "headers": []})
+                await send({"type": "http.response.body", "body": b"The request is too large"})
+                return
+            if not message.get("more_body"):
+                break
+
+        async def replay() -> Any:
+            return messages.pop(0) if messages else await receive()
+
+        await self.app(scope, replay, send)
+
+
 # Global API Server Instance
 server_instance = AnkaAPIServer()
 
@@ -196,6 +231,7 @@ if HAS_FASTAPI:
         description="Autonomous Software Engineering Operating System REST Endpoint",
         version=__version__,
     )
+    app.add_middleware(LimitBody)
     app.router.add_event_handler("shutdown", server_instance.shutdown)
     authenticated = [Depends(require_token)]
 

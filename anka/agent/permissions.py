@@ -13,37 +13,18 @@ from anka.execution.checkpoint import sha256
 from anka.workspace import atomic_write, config_root
 
 MODES = ("ask", "auto", "plan")
-# For these a prefix such as "npm run" says enough about what will happen.
+# For these a prefix such as "npm test" says enough about what will happen. Not for "make",
+# where every further word is another target.
 SUBCOMMAND_TOOLS = {
-    "npm",
-    "pnpm",
-    "yarn",
-    "uv",
-    "cargo",
-    "go",
-    "make",
-    "poetry",
-    "bundle",
-    "dotnet",
+    "npm": {"test"},
+    "pnpm": {"test", "build", "lint"},
+    "yarn": {"test", "build", "lint"},
+    "cargo": {"bench", "build", "check", "clippy", "doc", "fmt", "test"},
+    "go": {"build", "fmt", "test", "vet"},
+    "dotnet": {"build", "format", "test"},
 }
-# Their arguments decide what code runs or what leaves the machine.
-WIDE_SUBCOMMANDS = {
-    "add",
-    "ci",
-    "create",
-    "dlx",
-    "exec",
-    "get",
-    "i",
-    "init",
-    "install",
-    "publish",
-    "push",
-    "run",
-    "tool",
-    "tools",
-    "x",
-}
+# "run" starts a script of the project with these, but any program with "uv" or "poetry".
+SCRIPT_RUNNERS = {"npm", "pnpm", "yarn"}
 SHELL_SYNTAX = re.compile(r"[;&|<>`$\n(){}*?\[\]~!#\\]")
 
 
@@ -55,12 +36,25 @@ def command_rule(command: str, access: str) -> str:
             words = shlex.split(command)
         except ValueError:
             words = []
-        if len(words) > 1 and words[0] in SUBCOMMAND_TOOLS and re.fullmatch(r"[\w:.-]+", words[1]):
-            if not words[1].startswith("-") and words[1] not in WIDE_SUBCOMMANDS:
+        if len(words) > 1 and words[1] in SUBCOMMAND_TOOLS.get(words[0], ()):
+            if _only_names(words[2:]):
                 return f"{access}:{words[0]} {words[1]} *"
-            if words[1] == "run" and len(words) > 2 and re.fullmatch(r"[\w:.-]+", words[2]):
+        elif len(words) > 2 and words[1] == "run" and words[0] in SCRIPT_RUNNERS:
+            if re.fullmatch(r"\w[\w:.-]*", words[2]) and _only_names(words[3:]):
                 return f"{access}:{words[0]} run {words[2]} *"
     return f"{access}:{command}"
+
+
+def _only_names(words: List[str]) -> bool:
+    """Whether these only choose what to work on inside the project.
+
+    Options can name another program to start, such as "go test -exec". What follows "--"
+    goes to the script or the tests instead.
+    """
+    own = words[: words.index("--")] if "--" in words else words
+    return not any(
+        word.startswith(("-", "/")) or "=" in word or ".." in word.split("/") for word in own
+    )
 
 
 def fetch_rule(url: str) -> str:
@@ -88,15 +82,16 @@ class Permissions:
 
     def allows(self, rule: str) -> bool:
         """Whether this very rule was granted; ``command_rule`` builds it anew each time."""
+        self.rules = self._load()  # Another window may have taken it back.
         return bool(rule) and rule in self.rules
 
     def grant(self, rule: str) -> None:
-        if rule and rule not in self.rules:
+        if rule and not self.allows(rule):
             self.rules.append(rule)
             self._save()
 
     def revoke(self, rule: str) -> None:
-        self.rules = [item for item in self.rules if item != rule]
+        self.rules = [item for item in self._load() if item != rule]
         self._save()
 
     def _save(self) -> None:

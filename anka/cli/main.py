@@ -810,7 +810,23 @@ if HAS_TYPER:
         render_checks(make_console(), run_checks(Path.cwd(), CredentialManager()))
 
 
+def _end_like_ctrl_c() -> None:
+    """Let a closed terminal end commands too; they have a session of their own."""
+
+    def end(*_: object) -> None:
+        if signal.getsignal(signal.SIGINT) is signal.SIG_IGN:  # Started with & by a script.
+            signal.signal(signal.SIGINT, signal.default_int_handler)
+        signal.raise_signal(signal.SIGINT)
+
+    for name in ("SIGHUP", "SIGTERM"):
+        number = getattr(signal, name, None)
+        # Whoever starts Anka with nohup wants it to go on.
+        if os.name == "posix" and signal.getsignal(number) is signal.SIG_DFL:
+            signal.signal(number, end)
+
+
 def main() -> None:
+    _end_like_ctrl_c()
     if HAS_TYPER and app is not None:
         try:
             app()

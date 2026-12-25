@@ -19,14 +19,22 @@ def config_root() -> Path:
 
 def is_protected(path: Path) -> bool:
     """Return True when any component names Anka or Git control data."""
-    return any(part.casefold() in PROTECTED_NAMES for part in path.parts)
+    # Windows leaves out dots and spaces at the end of a name.
+    return any(part.casefold().rstrip(" .") in PROTECTED_NAMES for part in path.parts)
+
+
+def stays_inside(root: Path, path: Path) -> bool:
+    """Whether a file of the project is one, and not a link that a stranger points elsewhere."""
+    resolved_root = root.resolve()
+    return resolved_root in path.resolve().parents
 
 
 def resolve_workspace_path(root: Path, relative_path: str) -> Path:
     """Resolve a model-supplied path, rejecting escapes and protected files."""
-    value = str(relative_path).strip()
+    value = str(relative_path)
+    # As it is: "notes.txt " with a space at the end is another file than "notes.txt".
     path = Path(value)
-    if not value or path.is_absolute() or ".." in path.parts:
+    if not value.strip() or path.is_absolute() or ".." in path.parts:
         raise RuntimeError(f"Unsafe patch path: {relative_path!r}")
     if is_protected(path):
         raise RuntimeError(f"Protected patch path: {relative_path!r}")

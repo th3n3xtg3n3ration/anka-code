@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
+from anka.execution.process import GIT
+
 
 @dataclass
 class WorkspaceContext:
@@ -34,7 +36,7 @@ class WorkspaceDetector:
         # 1. Git Detection (asking Git also handles worktrees and subdirectories)
         try:
             status = subprocess.run(
-                ["git", "status", "--porcelain=v1", "--branch"],
+                [*GIT, "status", "--porcelain=v1", "--branch"],
                 cwd=self.target_dir,
                 capture_output=True,
                 text=True,

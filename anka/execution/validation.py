@@ -7,7 +7,6 @@ import json
 import os
 import shlex
 import shutil
-import subprocess
 import sys
 import tempfile
 import threading
@@ -17,6 +16,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Pattern, Sequence, Set, Tuple
 
+from anka.conversation.tools import secret_files
 from anka.execution.affected import (
     GO,
     PYTEST,
@@ -355,7 +355,14 @@ class WorkspaceValidator:
             env, writable = self._environment(project)
             argv, env = run.command(commands[0].argv, env)
             result = run_isolated(
-                argv, project, scratch, seconds, env, cancelled, writable=writable
+                argv,
+                project,
+                scratch,
+                seconds,
+                env,
+                cancelled,
+                writable=writable,
+                hidden=self._hidden(),
             )
             failed = run.failed(result)
             if failed is None or (failed and NOT_DOWNLOADED.search(result.output)):
@@ -375,6 +382,10 @@ class WorkspaceValidator:
         env, writable = build_environment(self.root_path, self.project)
         env["PYTHONPATH"] = os.pathsep.join([str(project / "src"), str(project)])
         return env, writable
+
+    def _hidden(self) -> List[Path]:
+        """What the copy lacks must not be read from the project either; links lead there."""
+        return secret_files(self.root_path, *([self.project] if self.project else []))
 
     def _run(
         self,
@@ -397,6 +408,7 @@ class WorkspaceValidator:
                 env,
                 cancelled,
                 writable=writable,
+                hidden=self._hidden(),
             )
             if trace is None:
                 self._remember_seconds(command.label, result)
@@ -541,15 +553,14 @@ class WorkspaceValidator:
         for candidate in candidates:
             if not candidate or not Path(candidate).exists():
                 continue
-            try:
-                probe = subprocess.run(
-                    [candidate, "-I", "-c", f"import {', '.join(modules)}"],
-                    capture_output=True,
-                    timeout=30,
-                    check=False,
-                )
-            except (OSError, subprocess.SubprocessError):
-                continue
+            # In the sandbox: a .venv can be part of a repository, or changed by a command.
+            with tempfile.TemporaryDirectory(prefix="anka-python-") as folder:
+                scratch = Path(folder).resolve()
+                argv = [candidate, "-I", "-c", f"import {', '.join(modules)}"]
+                try:
+                    probe = run_isolated(argv, scratch, scratch, 30.0)
+                except (OSError, RuntimeError):
+                    continue
             if probe.returncode == 0:
                 self._python = (tuple(modules), candidate)
                 return candidate

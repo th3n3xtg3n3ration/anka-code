@@ -19,7 +19,7 @@ class ConfigError(RuntimeError):
 class BudgetConfig(BaseModel):
     """Default budget allocations for sessions and tasks."""
 
-    max_usd_per_task: float = 5.0
+    max_usd_per_task: float = Field(default=5.0, ge=0)
 
 
 class ValidationConfig(BaseModel):
@@ -142,6 +142,7 @@ class ConfigManager:
         # 1. Global config
         if self.global_config_path.exists():
             config_dict.update(self._parse_yaml(self.global_config_path))
+        personal = dict(config_dict)
 
         # 2. Workspace config override
         if self.workspace_config_path.exists():
@@ -154,7 +155,11 @@ class ConfigManager:
                 config_dict[section] = value
 
         try:
-            self._config = AnkaCLIConfig.model_validate(config_dict)
+            config = AnkaCLIConfig.model_validate(config_dict)
+            # A project may ask for less, but it is the user who pays.
+            own = AnkaCLIConfig.model_validate(personal).budget.max_usd_per_task
+            config.budget.max_usd_per_task = min(own, config.budget.max_usd_per_task)
+            self._config = config
         except ValidationError as exc:
             problems = "; ".join(
                 f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"

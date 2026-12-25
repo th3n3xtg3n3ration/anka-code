@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from anka.workspace import atomic_write
+
 try:
     import keyring
 
@@ -131,7 +133,7 @@ class CredentialManager:
                 )
 
         # Always save to 0600 file fallback as well
-        data = self._read_credentials_file()
+        data = self._read_credentials_file(to_change=True)
         file_key = "ollama_host" if p == "ollama" else f"{p}_api_key"
         data[file_key] = api_key
         self._write_credentials_file(data)
@@ -158,7 +160,7 @@ class CredentialManager:
             except Exception:
                 pass
 
-        data = self._read_credentials_file()
+        data = self._read_credentials_file(to_change=True)
         file_key = "ollama_host" if p == "ollama" else f"{p}_api_key"
         if file_key in data:
             del data[file_key]
@@ -196,7 +198,7 @@ class CredentialManager:
             providers.append("ollama")
         return sorted(providers)
 
-    def _read_credentials_file(self) -> Dict[str, str]:
+    def _read_credentials_file(self, to_change: bool = False) -> Dict[str, str]:
         if not self.credentials_file.exists():
             return {}
 
@@ -206,22 +208,17 @@ class CredentialManager:
             with open(self.credentials_file, "r", encoding="utf-8") as f:
                 return json.load(f) or {}
         except Exception as e:
+            if to_change:  # Saving one key now would delete all others.
+                raise CredentialError(
+                    f"{self.credentials_file} is damaged; repair or delete it first: {e}"
+                ) from e
             logger.error("Failed to parse credentials file %s: %s", self.credentials_file, e)
             return {}
 
     def _write_credentials_file(self, data: Dict[str, str]) -> None:
         self.config_dir.mkdir(parents=True, exist_ok=True)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-        fd = os.open(self.credentials_file, flags, stat.S_IRUSR | stat.S_IWUSR)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(data, handle, indent=2)
-        finally:
-            if os.name == "posix":
-                try:
-                    os.chmod(self.credentials_file, stat.S_IRUSR | stat.S_IWUSR)
-                except OSError:
-                    pass
+        # Its files are private from the start, and a full disk leaves the old keys in place.
+        atomic_write(self.credentials_file, json.dumps(data, indent=2).encode("utf-8"))
 
     def validate_file_permissions(self) -> bool:
         """Check if file permissions on POSIX are strictly 0600."""

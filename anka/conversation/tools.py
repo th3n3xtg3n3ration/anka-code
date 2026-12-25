@@ -8,10 +8,12 @@ a JSON object is a request, anything else is the answer.
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
 from pathlib import Path
 from typing import Any, Callable, Dict, List
 
+from anka.execution.workspace_copy import IGNORED_DIRECTORIES
 from anka.tools.builtin.git import GitTool
 from anka.workspace import resolve_workspace_path
 from anka.workspace_index import MAX_INDEXED_FILES, WorkspaceIndex
@@ -19,6 +21,11 @@ from anka.workspace_index import MAX_INDEXED_FILES, WorkspaceIndex
 MAX_RESULT_CHARS = 12_000
 MAX_READ_LINES = 400
 MAX_FILE_BYTES = 1_000_000
+# Someone may start Anka in their home folder.
+MAX_SECRET_FOLDERS = 20_000
+MAX_SECRET_FILES = 1_000
+# Installed packages, whatever the folder is called; HTTP libraries read their *.pem files.
+ENVIRONMENT_MARKS = {"pyvenv.cfg", "conda-meta"}
 SENSITIVE_NAMES = re.compile(
     r"^\.env(?!\.example)|\.(?:pem|key|p12|pfx)$|^id_(?:rsa|dsa|ecdsa|ed25519)|^credentials\.json$",
     re.IGNORECASE,
@@ -28,6 +35,36 @@ SENSITIVE_PATHSPECS = [
     for name in (".env*", "*.pem", "*.key", "*.p12", "*.pfx", "id_*", "credentials.json")
 ]
 TOOL_CALL = re.compile(r"^\s*(?:```\w*\s*)?TOOL\s*:?\s*(?=\{)")
+
+
+def secret_files(*roots: Path) -> List[Path]:
+    """Return the files of projects that commands must not read, in whatever folder."""
+    found, visited = set(), 0
+    for root in roots:
+        places = [*root.glob("*"), *root.glob("[!.]*/*")]  # Also behind links to folders.
+        found.update(path for path in places if SENSITIVE_NAMES.search(path.name))
+        level = [root]
+        while level and visited < MAX_SECRET_FOLDERS:
+            deeper: List[Path] = []
+            for folder in level:
+                visited += 1
+                try:
+                    with os.scandir(folder) as listing:
+                        entries = list(listing)
+                except OSError:
+                    continue
+                if folder != root and any(entry.name in ENVIRONMENT_MARKS for entry in entries):
+                    continue
+                for entry in entries:
+                    if SENSITIVE_NAMES.search(entry.name):
+                        found.add(folder / entry.name)
+                    elif entry.is_dir(follow_symlinks=False):
+                        if entry.name not in IGNORED_DIRECTORIES:
+                            deeper.append(folder / entry.name)
+            level = deeper
+    # A command line has a limit. Passwords are in .env files more often than elsewhere.
+    files = sorted(found, key=lambda path: (not path.name.startswith(".env"), len(path.parts)))
+    return [path for path in files if path.is_file()][:MAX_SECRET_FILES]
 
 
 class ToolError(ValueError):

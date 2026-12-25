@@ -480,8 +480,8 @@ unattended tasks as well, where `project` is the copy during the work.
 
 ## Models and keys
 
-`anka login` keeps a key in the operating system's keyring, or in
-`~/.anka/credentials.json` with `0600` permissions if there is none. These
+`anka login` keeps a key in the operating system's keyring, if there is one, and in
+`~/.anka/credentials.json` with `0600` permissions, which commands cannot read. These
 environment variables take precedence: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
 `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `OLLAMA_HOST`.
 
@@ -649,6 +649,7 @@ validation:
 
 `endpoints`, `fallback_models`, `mcp_servers`, `search`, `hooks`, and `unattended` are
 ignored in a project, so that a repository cannot choose where your code and searches are sent, what you spend, or which programs start.
+A project can lower `max_usd_per_task`, but not raise it.
 
 Conversations, the queue, restore points, and history are kept in `~/.anka`.
 `ANKA_CONFIG_DIR` moves that folder, `ANKA_LANG=en|tr` sets the first language.

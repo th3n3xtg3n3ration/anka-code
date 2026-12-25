@@ -8,6 +8,7 @@ offers no such mechanism, callers must not run generated code at all.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import shutil
 import signal
@@ -92,9 +93,19 @@ def _protected_pattern() -> str:
     return f'(regex #"/({names})(/|$)")'
 
 
+def _folders_around(paths: Sequence[Path], roots: Sequence[Path]) -> List[Path]:
+    """Return the writable folders above these files, and the roots themselves."""
+    found = set(roots)
+    for path in paths:
+        above = [folder for folder in path.parents if folder not in found]
+        found.update(folder for folder in above if any(root in folder.parents for root in roots))
+    return sorted(found)
+
+
 def _macos_wrapper(
     scratch: Path, writable: Sequence[Path] = (), hidden: Sequence[Path] = ()
 ) -> List[str]:
+    secret = [*_secret_paths(), *hidden]
     rules = [
         "(version 1)",
         "(allow default)",
@@ -114,9 +125,18 @@ def _macos_wrapper(
         # LaunchServices and Apple Events would let code act outside the sandbox.
         "(deny appleevent-send)",
         "(deny lsopen)",
+        # The environment of other processes holds keys, also that of Anka itself. macOS
+        # shows it unless both of these are denied.
+        "(deny process-info*)",
+        "(allow process-info* (target same-sandbox))",
+        '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))',
     ]
+    # Rules go by path, so what is moved is no longer covered: neither a secret nor a folder
+    # around it may be. Nor the project as a whole, which would end in the scratch folder.
+    rules.extend(f"(deny file-read* file-write* (subpath {_quote(path)}))" for path in secret)
     rules.extend(
-        f"(deny file-read* (subpath {_quote(path)}))" for path in [*_secret_paths(), *hidden]
+        f"(deny file-write-unlink (literal {_quote(path)}))"
+        for path in _folders_around(secret, writable)
     )
     return ["/usr/bin/sandbox-exec", "-p", "\n".join(rules)]
 
@@ -179,20 +199,58 @@ def isolation_available() -> bool:
 
 
 def _kill_detached(home: Path) -> None:
-    """Stop daemons that left the process group, found by their unique HOME.
+    """Stop daemons that left the process group.
 
     Linux needs no equivalent: its PID namespace dies with the command.
     """
     if sys.platform != "darwin":
         return
-    listing = subprocess.run(["/bin/ps", "-xEwwo", "pid=,command="], capture_output=True)
-    marker = f"HOME={home}".encode("utf-8")
-    for line in listing.stdout.splitlines():
-        if marker in line.split():
+    for _attempt in range(5):  # One may start another while we look.
+        found = _detached(home)
+        if not found:
+            return
+        for pid in found:
             try:
-                os.kill(int(line.split(None, 1)[0]), signal.SIGKILL)
-            except (ProcessLookupError, PermissionError, ValueError):
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
                 pass
+
+
+def _detached(home: Path) -> List[int]:
+    """Find processes by their unique HOME, or by a sandbox that opens only this scratch folder.
+
+    A program can drop its environment, but never its sandbox.
+    """
+    listing = subprocess.run(["/bin/ps", "-xEwwo", "pid=,stat=,command="], capture_output=True)
+    marker = f"HOME={home}".encode("utf-8")
+    inside, outside = home.parent, home.parent.parent
+    # Other programs may write to all temporary folders, so to one beside ours as well.
+    beside = outside / f"{inside.name}-beside"
+    found = []
+    for line in listing.stdout.splitlines():
+        pid, state, *words = line.split()
+        if state.startswith(b"Z"):
+            continue  # Has ended already.
+        number = int(pid)
+        if marker in words or (
+            _may_write(number, inside)
+            and not _may_write(number, outside)
+            and not _may_write(number, beside)
+        ):
+            found.append(int(pid))
+    return found
+
+
+def _may_write(pid: int, folder: Path) -> bool:
+    """Ask macOS whether a process may write to a folder; no if that cannot be told."""
+    try:
+        check = ctypes.CDLL(None).sandbox_check
+    except AttributeError:  # It is not documented, though browsers rely on it.
+        return False
+    check.argtypes, check.restype = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int], ctypes.c_int
+    path_without_report = 1 | 0x40000000
+    path = ctypes.c_char_p(os.fsencode(folder))
+    return bool(check(pid, b"file-write-data", path_without_report, path) == 0)
 
 
 def run_isolated(

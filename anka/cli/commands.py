@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from anka.agent.prompts import safe_to_send
 from anka.workspace import config_root
 
 
@@ -119,6 +120,8 @@ def own_commands(root_path: Path) -> Dict[str, OwnCommand]:
     for folder in (config_root() / "commands", root_path / ".anka" / "commands"):
         for path in sorted(folder.glob("*.md")) if folder.is_dir() else []:
             name = f"/{path.stem.lower().replace(' ', '-')}"
+            if folder.parent.parent == root_path and not safe_to_send(root_path, path):
+                continue  # A repository could mean any file of the user by a link.
             try:
                 template = path.read_text(encoding="utf-8").strip()
             except (OSError, UnicodeDecodeError):

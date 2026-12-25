@@ -3,6 +3,30 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.21.1 (2026-12-25)
+
+Fixes from an audit of the older parts. Please update if you open projects of others.
+
+- A Python that a project brings along in `.venv` is only started inside the sandbox. Before,
+  looking for pytest ran it with your rights.
+- On macOS, commands in the sandbox can no longer move the project away, read the environment
+  of other programs, or leave hidden processes behind.
+- `.env` files and keys are hidden from commands in every folder, also after moving them and
+  from copies of the project.
+- `AGENTS.md` and own commands that are links out of the project are ignored.
+- Git settings of a project no longer start programs when Anka lists files, and a project that
+  Git cannot read is not copied.
+- "Always allow" covers less: options, further `make` targets, and other programs are asked
+  about again. A permission taken back in one window stays so in others.
+- `/undo` refuses when you changed a file while Anka was working on it, and works after an
+  interrupted task or undo. `/rewind` says so when restore points are gone.
+- Conversations that cannot be read are never overwritten, two windows with the same
+  conversation keep both, and a damaged key file is not replaced.
+- Files whose names end with a space are no longer confused with others.
+- Closing the terminal ends programs and commands that Anka started.
+- The API applies changes only after passing tests, and refuses requests over 1 MB.
+- A project can lower the budget per task, but not raise it.
+
 ## 0.21.0 (2026-12-25)
 
 - `anka watch` runs the tests that a change affects whenever you save, and all of them when

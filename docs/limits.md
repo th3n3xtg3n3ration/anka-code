@@ -26,6 +26,8 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.21.
 | Parallel tasks | Each one is its own conversation and uses your model limits; free and local models often answer only one request at a time. Their steps are shown when a task ends. The API works on one task at a time. |
 | API | One token and one workspace. Not meant for several users or a public address. |
 | MCP | Only tools. Signing in (`anka mcp login`) works with services that register programs by themselves or give you a `client_id`; it has only been tested against a stand-in, not yet with real services. The older SSE transport is not supported. `/undo` does not take back what such a tool did. `anka run`, `anka work`, and the API do not use them. |
+| Projects of others | MCP servers that you have set up start in the project folder, so one started with `python -m` or `npx` may load a program of the same name from there. Look at a stranger's project before you use such servers in it. |
+| Certificates | Commands cannot read `.env`, `*.pem`, and `*.key` files of a project, nor move or delete the folders around them. |
 | Programs | They run outside the sandbox and only while the console is open. One that detaches itself completely keeps running. Files they change are not covered by `/undo`. |
 | Pictures | The model must be able to see. PNG, JPEG, GIF, and WebP up to 3.5 MB; macOS shrinks larger ones. Stored conversations keep only their names. Tasks in the queue cannot have any. |
 | Web search | Without a key, only Stack Overflow. `anka run`, `anka work`, and the API do not search. |

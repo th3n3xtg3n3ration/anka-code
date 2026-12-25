@@ -6,8 +6,10 @@ import asyncio
 import base64
 import getpass
 import logging
+import os
 import re
 import shutil
+import signal
 import subprocess
 import time
 from contextlib import contextmanager
@@ -27,7 +29,7 @@ from anka.agent.images import find_images, image_names
 from anka.agent.mcp import McpHub
 from anka.agent.permissions import Permissions
 from anka.agent.programs import Programs
-from anka.agent.prompts import INSTRUCTION_FILES, project_instructions, remember
+from anka.agent.prompts import INSTRUCTION_FILES, project_instructions, remember, safe_to_send
 from anka.agent.skills import find_skills
 from anka.agent.specialists import find_specialists
 from anka.agent.websearch import WebSearch
@@ -60,6 +62,7 @@ from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import isolation_available
 from anka.execution.lane import Lane
+from anka.execution.process import GIT
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.execution.worker import TaskWorker
 from anka.gateway import AIGateway, ledger, resolve_default_model
@@ -208,7 +211,7 @@ class AnkaInteractiveShell:
         self.screen.set_title(f"Anka · {self.root_path.name}")
         try:
             asyncio.run(self._run_screen())
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, asyncio.CancelledError):
             pass
         finally:
             self.agent.toolbox.close()
@@ -216,6 +219,11 @@ class AnkaInteractiveShell:
         self.console.print(f"[dim]{t('Goodbye.')}[/dim]")
 
     async def _run_screen(self) -> None:
+        # Closing the window must end what was started here, like leaving does.
+        task = asyncio.current_task()
+        for name in ("SIGHUP", "SIGTERM"):
+            if task is not None and os.name == "posix":
+                asyncio.get_running_loop().add_signal_handler(getattr(signal, name), task.cancel)
         try:
             await self.screen.run(self._serve)
         finally:
@@ -550,6 +558,8 @@ class AnkaInteractiveShell:
         if not choice:
             return
         path = project if choice == "project" else personal
+        if path == project and path.is_symlink() and not safe_to_send(self.root_path, path):
+            raise RuntimeError(t("{path} is a link out of the project", path=path.name))
         if not remember(path, argument):
             self.console.print(Text(t("That is noted already."), LOOK.muted))
             return
@@ -573,7 +583,7 @@ class AnkaInteractiveShell:
 
     def _git(self, *arguments: str) -> str:
         result = subprocess.run(
-            ["git", "--no-pager", *arguments],
+            [*GIT, "--no-pager", *arguments],
             cwd=self.root_path,
             capture_output=True,
             text=True,
@@ -591,7 +601,9 @@ class AnkaInteractiveShell:
             return
         # Without a first commit there is no HEAD to compare with.
         has_commits = bool(self._git("rev-list", "--all", "-n1"))
-        diff = self._git("diff", "HEAD") if has_commits else self._git("diff", "--cached")
+        diff = self._git(
+            "diff", "--no-ext-diff", "--no-textconv", "HEAD" if has_commits else "--cached"
+        )
         left = MAX_DIFF_LINES
         for part in re.split(r"^diff --git ", diff, flags=re.MULTILINE)[1:]:
             lines = part.splitlines()

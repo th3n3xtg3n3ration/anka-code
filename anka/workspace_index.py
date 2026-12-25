@@ -7,6 +7,8 @@ import subprocess
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+from anka.execution.process import GIT
+
 # What lies behind this limit does not exist for the tools, so it has to be generous.
 MAX_INDEXED_FILES = 20_000
 # Someone may start Anka in their home folder.
@@ -80,7 +82,7 @@ class WorkspaceIndex:
         """Return all paths that Git lists, or None without Git."""
         try:
             result = subprocess.run(
-                ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+                [*GIT, "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
                 capture_output=True,
                 cwd=self.root_path,
                 timeout=2,

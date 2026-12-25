@@ -58,6 +58,7 @@ from anka.conversation.tools import (
     SENSITIVE_PATHSPECS,
     ToolError,
     WorkspaceTools,
+    secret_files,
 )
 from anka.execution.checkpoint import RollingCheckpoint
 from anka.execution.isolation import (
@@ -66,6 +67,7 @@ from anka.execution.isolation import (
     run_isolated,
     run_unrestricted,
 )
+from anka.execution.process import GIT
 from anka.execution.toolchains import build_environment
 from anka.execution.validation import ValidationStatus
 from anka.workspace import resolve_workspace_path
@@ -375,7 +377,9 @@ class Toolbox(WorkspaceTools):
 
     def _relative(self, value: Any) -> Tuple[str, Path]:
         """Accept absolute paths inside the project; models often send them."""
-        text = str(value).strip()
+        text = str(value)
+        if not os.path.lexists(self.root_path / text):  # Few names end with a space.
+            text = text.strip()
         path = Path(text)
         if path.is_absolute():
             try:
@@ -430,7 +434,7 @@ class Toolbox(WorkspaceTools):
     def _is_ignored(self, relative: str) -> bool:
         try:
             result = subprocess.run(
-                ["git", "check-ignore", "-q", "--", relative],
+                [*GIT, "check-ignore", "-q", "--", relative],
                 cwd=self.root_path,
                 capture_output=True,
                 timeout=5,
@@ -581,7 +585,7 @@ class Toolbox(WorkspaceTools):
 
     def _matching(self, globs: Sequence[str]) -> List[str]:
         """Return the files that one of the globs fits as Git reads it, or all without any."""
-        command = ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--"]
+        command = [*GIT, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--"]
         try:
             result = subprocess.run(
                 [*command, *(_pathspecs(globs) or ["."]), *SENSITIVE_PATHSPECS],
@@ -608,7 +612,7 @@ class Toolbox(WorkspaceTools):
         # Git's own search is fast, but its dialect lacks escapes such as \d.
         simple = plain or re.search(r"\\[A-Za-z]|\(\?", pattern) is None
         if simple:
-            command = ["git", "grep", "--untracked", "-nIi", "-F" if plain else "-E"]
+            command = [*GIT, "grep", "--untracked", "-nIi", "-F" if plain else "-E"]
             command += ["-e", pattern, "--"]
             try:
                 result = subprocess.run(
@@ -1097,9 +1101,11 @@ class Toolbox(WorkspaceTools):
             raise
 
     def _secret_files(self) -> List[Path]:
-        """Keep commands from printing what the reading tools refuse to show."""
-        found = [*self.root_path.glob("*"), *self.root_path.glob("[!.]*/*")]
-        return [path for path in found if self._is_sensitive(path.name) and path.is_file()]
+        """Keep commands from printing what the reading tools refuse to show.
+
+        Links to installed packages show a command in a copy where the project itself is.
+        """
+        return secret_files(self.root_path, *([self.project] if self.project else []))
 
     def _visible(self) -> List[str]:
         """Return the files whose changes are recorded, without a limit where Git lists them."""

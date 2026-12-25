@@ -355,6 +355,10 @@ TURKISH: Dict[str, str] = {
     "Restored": "Eski hâline döndü:",
     "Removed": "Kaldırıldı:",
     "There is nothing to undo": "Geri alınacak bir şey yok",
+    "Restore points of the oldest requests are gone, so the files cannot go back that far": (
+        "En eski isteklerin geri dönüş noktaları silinmiş, dosyalar o kadar geriye dönemez"
+    ),
+    "{path} is a link out of the project": "{path} proje dışına giden bir bağlantı",
     "clean": "temiz",
     "uncommitted changes": "commit edilmemiş değişiklik var",
     "no git": "git yok",

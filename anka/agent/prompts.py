@@ -9,8 +9,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from anka.agent.skills import Skill
+from anka.conversation.tools import SENSITIVE_NAMES
 from anka.execution.process import shell_name
-from anka.workspace import config_root
+from anka.workspace import config_root, stays_inside
 
 INSTRUCTION_FILES = ("AGENTS.md", "ANKA.md", "CLAUDE.md")
 MAX_INSTRUCTION_CHARS = 20_000
@@ -75,8 +76,16 @@ def project_instructions(root_path: Path) -> List[Path]:
     """Return the instruction files that apply, general ones first."""
     candidates = [config_root() / "AGENTS.md"]
     # Only the first one: projects often keep copies for different tools.
-    candidates += [path for name in INSTRUCTION_FILES if (path := root_path / name).is_file()][:1]
+    found = [path for name in INSTRUCTION_FILES if (path := root_path / name).is_file()]
+    # What it says goes to the model, and /remember writes to it. A link out of the project
+    # could mean any file of the user.
+    candidates += [path for path in found if safe_to_send(root_path, path)][:1]
     return [path for path in candidates if path.is_file()]
+
+
+def safe_to_send(root_path: Path, path: Path) -> bool:
+    """Whether a text of the project is its own, and no link to a secret."""
+    return stays_inside(root_path, path) and not SENSITIVE_NAMES.search(path.resolve().name)
 
 
 def remember(path: Path, note: str) -> bool:
