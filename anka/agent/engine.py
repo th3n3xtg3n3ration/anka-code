@@ -27,6 +27,7 @@ from anka.agent.hooks import Hooks
 from anka.agent.images import find_images, image_names
 from anka.agent.lint import lint_request
 from anka.agent.mcp import McpHub
+from anka.agent.notes import Notes
 from anka.agent.permissions import Permissions
 from anka.agent.programs import Programs
 from anka.agent.prompts import COMPACT_PROMPT, MODE_NOTES, build_system_prompt, text_protocol
@@ -126,6 +127,7 @@ class Agent:
         second_look: bool = False,
         linters: Optional[Dict[str, str]] = None,
         hooks: Optional[Hooks] = None,
+        notes: Optional[Notes] = None,
     ) -> None:
         self.gateway = gateway
         self.root_path = root_path.resolve()
@@ -139,6 +141,8 @@ class Agent:
         self.second_look = second_look
         self.linters = linters or {}
         self.toolbox.hooks = hooks or Hooks()
+        # None: the user keeps no notes. Read-only ones are shown to the model, no more.
+        self.toolbox.notes = notes
         self.checkpoints = checkpoints or CheckpointStore(self.root_path)
         self.messages: List[AnkaMessage] = []
         self.system_prompt = ""
@@ -204,6 +208,11 @@ class Agent:
         """Let the model know about something that happened outside its tools."""
         if self.messages:
             self.messages.append(AnkaMessage(MessageRole.USER, f"[Note: {text}]"))
+
+    def notes_changed(self) -> None:
+        """Take over what the user did to the notes: a removed one must not stay in the prompt."""
+        if self.system_prompt:
+            self._write_system_prompt()
 
     # One request --------------------------------------------------------
 
@@ -314,6 +323,8 @@ class Agent:
                 checkpoints=CheckpointStore(self.root_path, Path(folder) / "checkpoints"),
                 max_budget_usd=budget,
                 hooks=self.toolbox.hooks,
+                # It works where nobody watches, so it reads the notes and writes none.
+                notes=self.toolbox.notes.reader() if self.toolbox.notes is not None else None,
             )
             helper.toolbox.only = SPECIALIST_TOOLS if specialist else HELPER_TOOLS
             helper.instructions = specialist.instructions if specialist else ""
@@ -734,8 +745,9 @@ class Agent:
         if self.toolbox.only is None:
             self.toolbox.skills = find_skills(self.root_path)
             self.toolbox.specialists = find_specialists(self.root_path)
+        notes = self.toolbox.notes.all() if self.toolbox.notes is not None else []
         self.system_prompt = build_system_prompt(
-            self.root_path, self.toolbox._files(), self.toolbox.skills
+            self.root_path, self.toolbox._files(), self.toolbox.skills, notes
         )
         if self.instructions:
             self.system_prompt += f"\n\nYour special role\n{self.instructions}"

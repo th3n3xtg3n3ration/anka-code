@@ -38,6 +38,7 @@ from anka.agent.events import AgentEvents, Approval, FileChange
 from anka.agent.hooks import Hooks
 from anka.agent.lint import matching, only_new, run_linter, with_files
 from anka.agent.mcp import McpHub
+from anka.agent.notes import MAX_NOTES_PER_REQUEST, NOTE_SPECS, Notes, cleaned
 from anka.agent.permissions import Permissions, command_rule, fetch_rule
 from anka.agent.programs import PROGRAM_SPECS, Program, Programs
 from anka.agent.research import MAX_QUESTIONS, RESEARCH_SPEC, read_questions
@@ -105,6 +106,8 @@ UNATTENDED = "unattended"
 # The shell could not start the command, or it took too long.
 NOT_STARTED = re.compile(r"code 12[67]$|exceeded \d+s$")
 ACCESS_LEVELS = ("read", "write", "full")
+# Where the user is there to see a note being written. Everywhere else notes are only read.
+NOTE_MODES = {"ask", "auto", "plan", "review"}
 
 
 def _tool(name: str, description: str, required: List[str], **properties: Any) -> Dict[str, Any]:
@@ -270,6 +273,9 @@ class TurnContext:
     announced: set[str] = field(default_factory=set)
     # Uses of changed definitions the model has seen.
     shown_uses: set[Tuple[str, Tuple[str, ...]]] = field(default_factory=set)
+    # Notes kept or removed in this request, and whether the user said no to one.
+    note_changes: int = 0
+    notes_declined: bool = False
 
 
 class Toolbox(WorkspaceTools):
@@ -302,6 +308,8 @@ class Toolbox(WorkspaceTools):
         self.code_map = CodeMap(self.root_path)
         # What this folder is a copy of, if it is one.
         self.project: Optional[Path] = None
+        # Set by the agent, unless the user switched notes off.
+        self.notes: Optional[Notes] = None
         self.hooks = Hooks()
         self._seen: Dict[str, bytes] = {}
         self._copies: Optional[FileCopies] = None
@@ -313,6 +321,8 @@ class Toolbox(WorkspaceTools):
         self._tools["research"] = self._research
         self._tools["use_skill"] = self._use_skill
         self._tools["ask_agent"] = self._ask_agent
+        self._tools["remember"] = self._remember_note
+        self._tools["forget"] = self._forget_note
         for spec in PROGRAM_SPECS:
             self._tools[spec["name"]] = getattr(self, f"_{spec['name']}")
 
@@ -327,6 +337,7 @@ class Toolbox(WorkspaceTools):
             *([specialist_spec(list(self.specialists.values()))] if self.specialists else []),
             *([self.web.spec] if self.web is not None else []),
             *(PROGRAM_SPECS if self.programs is not None else []),
+            *(NOTE_SPECS if self.notes is not None and not self.notes.read_only else []),
             *(self.mcp.specs if self.mcp is not None else []),
         ]
 
@@ -1288,6 +1299,47 @@ class Toolbox(WorkspaceTools):
             note=text,
         )
 
+    # Notes --------------------------------------------------------------
+
+    def _notes_to_change(self, turn: TurnContext) -> Notes:
+        """Return the notes if this turn may change them: only where the user sees it happen."""
+        if self.notes is None or self.notes.read_only or turn.mode not in NOTE_MODES:
+            raise ToolError("notes cannot be changed here: nobody is there to see them")
+        if turn.notes_declined:
+            raise ToolError("the user declined a note in this request. Do not try again")
+        if turn.note_changes >= MAX_NOTES_PER_REQUEST:
+            raise ToolError(
+                f"at most {MAX_NOTES_PER_REQUEST} notes are kept or removed per request"
+            )
+        return self.notes
+
+    async def _note_allowed(self, kind: str, title: str, text: str, turn: TurnContext) -> bool:
+        """Ask like for an edit. There is no "always": a page could plant notes from then on."""
+        if turn.mode == "auto":
+            return True
+        decision = await self.events.approve(Approval(kind, title, text))
+        turn.notes_declined = not decision.allowed
+        return decision.allowed
+
+    async def _remember_note(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
+        notes = self._notes_to_change(turn)
+        text = cleaned(args["note"])
+        notes.check(text)  # Before the user is asked about something that cannot be kept.
+        if not await self._note_allowed("note", "Keep this note?", text, turn):
+            return _no_note()
+        text = notes.add(text)
+        turn.note_changes += 1
+        return ToolOutcome("Noted. The user was shown the note and can remove it.", note=text)
+
+    async def _forget_note(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
+        notes = self._notes_to_change(turn)
+        text = notes.match(args["note"])
+        if not await self._note_allowed("note_removal", "Remove this note?", text, turn):
+            return _no_note()
+        notes.remove(text)
+        turn.note_changes += 1
+        return ToolOutcome("Removed the note. The user was shown which one.", note=text)
+
     async def _tool_update_plan(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         steps = args["steps"]
         if not isinstance(steps, list):
@@ -1405,6 +1457,12 @@ def _same(before: Content, after: Content) -> bool:
 def _declined(change: Optional[FileChange] = None) -> ToolOutcome:
     text = "The user declined this. Do not try it again; wait for their instructions."
     return ToolOutcome(text, failed=True, declined=True, note="declined", change=change)
+
+
+def _no_note() -> ToolOutcome:
+    # Unlike a declined edit this ends no turn: the note was the agent's idea, not the request.
+    text = "The user did not want this. Leave the notes alone and go on with the request."
+    return ToolOutcome(text, failed=True, note="declined")
 
 
 class _SameHost(urllib.request.HTTPRedirectHandler):

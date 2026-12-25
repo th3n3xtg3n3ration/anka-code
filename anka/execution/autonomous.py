@@ -22,6 +22,7 @@ from anka.agent.checks import (
 )
 from anka.agent.engine import repair_request
 from anka.agent.hooks import Hooks
+from anka.agent.notes import Notes
 from anka.agent.permissions import Permissions
 from anka.agent.tools import UNATTENDED
 from anka.cli.config import ConfigManager
@@ -147,6 +148,7 @@ class AutonomousExecutor:
         self.second_look = settings.second_look
         self.linters = config.lint
         self.hooks = Hooks(**config.hooks.model_dump())
+        self.memory = config.memory
         self.max_repairs = settings.max_repairs
         self.validator = validator or WorkspaceValidator(
             self.root_path, settings.commands, settings.timeout_seconds
@@ -370,6 +372,8 @@ class AutonomousExecutor:
                 second_look=self.second_look,
                 linters=self.linters,
                 hooks=self.hooks,
+                # Those of the project itself, not of this copy; nobody is there to see new ones.
+                notes=Notes(self.project, read_only=True) if self.memory else None,
             )
             agent.toolbox.project = self.project
             self.validator.project = self.project

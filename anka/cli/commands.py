@@ -33,6 +33,12 @@ COMMAND_LIST = (
     Command("/ci", "Fix what the failed GitHub checks of this branch complain about", "Work"),
     Command("/init", "Write AGENTS.md: what Anka should know about this project", "Work"),
     Command("/remember", "Note something for all later conversations", "Work", "<note>"),
+    Command(
+        "/memory",
+        "Notes Anka wrote about this project, and removing or changing them",
+        "Work",
+        "[add|remove|edit] …",
+    ),
     Command("/retry", "Send the last request again", "Work"),
     Command("/diff", "Show uncommitted changes", "Project", anytime=True),
     Command("/undo", "Revert everything the last request changed", "Project"),

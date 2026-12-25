@@ -27,6 +27,7 @@ from anka.agent.documents import find_documents
 from anka.agent.hooks import Hooks
 from anka.agent.images import find_images, image_names
 from anka.agent.mcp import McpHub
+from anka.agent.notes import NoteError, Notes
 from anka.agent.permissions import Permissions
 from anka.agent.programs import Programs
 from anka.agent.prompts import INSTRUCTION_FILES, project_instructions, remember, safe_to_send
@@ -152,6 +153,7 @@ class AnkaInteractiveShell:
                 "/login": self._login_providers,
                 "/queue": lambda: ("add", "cancel"),
                 "/mcp": lambda: ("restart",),
+                "/memory": lambda: ("add", "remove", "edit"),
             },
             extra_commands=self._own_command_names,
             history_path=config_root() / "history",
@@ -163,6 +165,8 @@ class AnkaInteractiveShell:
         )
         self.programs = Programs(self.root_path)
         self.mcp = McpHub(self.cfg.mcp_servers, self.root_path)
+        # What Anka noted about this project; None when the user switched that off.
+        self.notes = Notes(self.root_path) if self.cfg.memory else None
         self.agent = Agent(
             self.gateway,
             self.root_path,
@@ -178,6 +182,7 @@ class AnkaInteractiveShell:
             linters=self.cfg.lint,
             hooks=Hooks(**self.cfg.hooks.model_dump()),
             web=WebSearch(self.cfg.search.engine, self.cfg.search.url, self.cred_mgr.get_key),
+            notes=self.notes,
         )
         self.handlers: Dict[str, Callable[[str], Awaitable[None]]] = {
             name: getattr(self, f"_command_{name[1:]}") for name in COMMANDS
@@ -573,6 +578,60 @@ class AnkaInteractiveShell:
 
     def _is_ours(self, path: Path) -> bool:
         return path.parent == self.root_path
+
+    async def _command_memory(self, argument: str) -> None:
+        notes = self.notes
+        if notes is None:
+            where = self.config_mgr.global_config_path
+            off = t("Notes are switched off with memory: false in {path}", path=where)
+            self.console.print(Text(off, LOOK.muted))
+            return
+        action, _, value = argument.partition(" ")
+        value = value.strip()
+        if not action:
+            self._show_notes(notes)
+            return
+        try:
+            if action == "add":
+                self._require(value, "/memory add")
+                done = t("Noted: {note}", note=printable(notes.add(value)))
+            elif action in {"remove", "edit"}:
+                number, _, new = value.partition(" ")
+                known = notes.all()
+                if not number.isdigit() or not 1 <= int(number) <= len(known):
+                    raise RuntimeError(t("There is no note {number}", number=number or "?"))
+                old = known[int(number) - 1]
+                if action == "remove":
+                    notes.remove(old)
+                    done = t("Removed: {note}", note=printable(old))
+                    # It may be part of this conversation already.
+                    self.agent.tell(f"the user removed your note, do not go by it: {old}")
+                else:
+                    self._require(new.strip(), "/memory edit")
+                    done = t("Changed to: {note}", note=printable(notes.replace(old, new)))
+            else:
+                usage = "/memory [add <note> | remove <number> | edit <number> <note>]"
+                raise RuntimeError(t("Usage: {usage}", usage=usage))
+        except NoteError as exc:
+            raise RuntimeError(t(exc.template, **exc.values)) from exc
+        self.agent.notes_changed()
+        self.console.print(Text.assemble(("✓ ", LOOK.good), done))
+
+    def _show_notes(self, notes: Notes) -> None:
+        known = notes.all()
+        where = t("Stored in {path}, outside the project", path=printable(str(notes.path)))
+        if notes.damaged:
+            broken = t("This file cannot be read and is left out; a new note starts a new one")
+            self.console.print(Text(f"! {broken}", LOOK.warn))
+        if not known:
+            none = t("No notes about this project yet. Anka shows you each one it writes.")
+            self.console.print(Text(none, LOOK.muted))
+        for number, note in enumerate(known, start=1):
+            self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(note)))
+        self.console.print(Text(where, LOOK.muted))
+        if known:
+            hint = t("/memory remove <number> · /memory edit <number> <note> · /memory add <note>")
+            self.console.print(Text(hint, LOOK.muted))
 
     async def _command_retry(self, _argument: str) -> None:
         if not self.last_request[0]:
