@@ -48,10 +48,14 @@ KEYS = re.compile(
 # "PASSWORD=hunter2", "api_key: abcd1234", "the password is hunter2". The name alone is fine:
 # "the token is in .env".
 ASSIGNED = re.compile(
-    r"(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|"
-    r"credentials?|bearer)\w*[\"']?\s*(?:[:=]\s*|\s+is\s+(?:[\"']|(?=[^\s\"']*\d)))"
+    r"(?:pass(?:word|wd|phrase)?|secret|token|api[_ -]?key|access[_ -]?key|private[_ -]?key|"
+    r"credentials?)\w*[\"']?\s*(?:[:=]\s*|\s+is\s+)"
     r"[\"']?[^\s\"'<{$]{4,}",
     re.IGNORECASE,
+)
+# "Bearer abc...", "Authorization: Bearer abc...": a token sent to a service.
+BEARER = re.compile(
+    r"\b(?:bearer|authorization)\W{1,3}(?:bearer\W{1,3})?[A-Za-z0-9._~+/=-]{16,}", re.I
 )
 # A long word of letters and digits is a key or a digest more often than a name.
 RANDOM = re.compile(r"(?<![A-Za-z0-9])(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{32,}")
@@ -113,7 +117,7 @@ def cleaned(text: Any) -> str:
 
 def looks_secret(text: str) -> bool:
     """Whether a text seems to hold a password or key. When unsure, it says yes."""
-    return any(pattern.search(text) for pattern in (KEYS, ASSIGNED, RANDOM))
+    return any(pattern.search(text) for pattern in (KEYS, ASSIGNED, BEARER, RANDOM))
 
 
 def as_prompt(notes: Sequence[str]) -> str:

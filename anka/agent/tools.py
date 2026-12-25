@@ -263,6 +263,8 @@ class TurnContext:
 
     mode: str
     checkpoint: RollingCheckpoint
+    # Whether the user chose "always" for an edit; that never allows notes.
+    edits_always: bool = False
     # Raised by each change, to know whether tests ran after the last one.
     revision: int = 0
     tested_revision: int = -1
@@ -931,7 +933,7 @@ class Toolbox(WorkspaceTools):
             if verdict.level != "ask":
                 decision = await self.events.approve(question)
                 if decision.always:
-                    turn.mode = "auto"
+                    turn.mode, turn.edits_always = "auto", True
                 if not decision.allowed:
                     return _declined(change=change)
             target = self.root_path / relative
@@ -1431,7 +1433,7 @@ class Toolbox(WorkspaceTools):
 
     async def _note_allowed(self, kind: str, title: str, text: str, turn: TurnContext) -> bool:
         """Ask like for an edit. There is no "always": a page could plant notes from then on."""
-        if turn.mode == "auto":
+        if turn.mode == "auto" and not turn.edits_always:
             return True
         decision = await self.events.approve(Approval(kind, title, text))
         turn.notes_declined = not decision.allowed

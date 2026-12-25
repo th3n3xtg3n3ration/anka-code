@@ -485,3 +485,25 @@ def test_every_text_about_notes_has_its_turkish():
         Notes(Path.cwd()).check("x" * 999)
     assert str(caught.value).endswith("this one has 999")
     assert language.TURKISH[caught.value.template].format(**caught.value.values)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "the password is swordfish",
+        "api key: Hk2mLpQzXwVbNcTy",
+        "the token is abcdefghijklmnopqrstuvwxyzABCDEFGHIJKL",
+        "Authorization: Bearer abcdefghijklmnopqrstuvwxyzABCDEF",
+    ],
+)
+def test_secret_shapes_are_refused(text):
+    from anka.agent import notes as module
+
+    assert module.looks_secret(text)
+
+
+@pytest.mark.parametrize("text", ["the token is in .env", "the token expires daily"])
+def test_names_of_secrets_are_kept(text):
+    from anka.agent import notes as module
+
+    assert not module.looks_secret(text)
