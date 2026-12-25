@@ -342,6 +342,41 @@ def user_environment() -> Dict[str, str]:
     return env
 
 
+def hook_environment() -> Dict[str, str]:
+    """Only what a program needs to run: no variable that may hold a secret."""
+    keep = {
+        "PATH", "HOME", "USER", "LOGNAME", "LANG", "TERM", "TMPDIR", "SHELL",
+        "SYSTEMROOT", "COMSPEC", "PATHEXT", "USERPROFILE", "TEMP", "TMP", "PYTHONUTF8",
+    }  # fmt: skip
+    env = {
+        name: value for name, value in os.environ.items() if name in keep or name.startswith("LC_")
+    }
+    if WINDOWS:
+        env.setdefault("PYTHONUTF8", "1")
+    return env
+
+
+def run_hook(
+    command: str,
+    cwd: Path,
+    timeout_seconds: float,
+    cancelled: Optional[threading.Event] = None,
+    on_output: Optional[Callable[[str], None]] = None,
+    data: bytes = b"",
+) -> CommandResult:
+    """Run a hook of the user: its own folder, and no secret in its environment."""
+    return run_command(
+        shell_command(command),
+        cwd,
+        hook_environment(),
+        timeout_seconds,
+        cancelled,
+        on_output,
+        None,
+        data,
+    )
+
+
 def run_unrestricted(
     command: str,
     cwd: Path,
@@ -402,6 +437,13 @@ def run_command(
             process.wait()
             if home is not None:
                 _kill_detached(home)
+        if on_output is not None:  # Output written just before the end goes to the caller too.
+            while not (cancelled is not None and cancelled.is_set()):
+                fresh = output.read(forwarded, MAX_OUTPUT_BYTES)
+                if not fresh:
+                    break
+                forwarded += len(fresh)
+                on_output(fresh.decode("utf-8", errors="replace"))
         start = max(0, output.size - MAX_OUTPUT_BYTES)
         text = output.read(start, MAX_OUTPUT_BYTES).decode("utf-8", errors="replace")
     return CommandResult(

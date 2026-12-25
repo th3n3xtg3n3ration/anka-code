@@ -15,7 +15,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-from anka.execution.isolation import run_unrestricted
+from anka.execution.isolation import run_hook
 
 HOOK_SECONDS = 60.0
 MAX_ANSWER_CHARS = 4_000
@@ -185,13 +185,24 @@ def read_answer(output: str, decisions: Sequence[str] = ()) -> Answer:
     else comes from a hook that just agreed, as hooks did before answers existed.
     An answer with a wrong value is a problem, which stops what a guard guards.
     """
+    if decisions:  # A guard: every line that looks like an answer counts, a broken one refuses.
+        lines = [line.strip() for line in output.splitlines() if line.strip().startswith("{")]
+        answers = [_one_answer(line, decisions) for line in lines]
+        for answer in answers:
+            if answer.problem or answer.decision == "deny":
+                return answer
+        return answers[-1] if answers else Answer()
     text = output.strip()
     if not (text.startswith("{") and text.endswith("}")):
         return Answer()
+    return _one_answer(text, decisions)
+
+
+def _one_answer(text: str, decisions: Sequence[str]) -> Answer:
     try:
         said = json.loads(text)
     except (ValueError, RecursionError):  # Nested too deeply is as wrong as cut off.
-        return Answer()
+        return Answer(problem="the hook's answer is not valid JSON")
     if not isinstance(said, dict) or not any(key in said for key in ANSWER_KEYS):
         return Answer()
     values = [said.get(key, "") for key in ANSWER_KEYS]
@@ -221,7 +232,7 @@ async def _ask(
 
     data = json.dumps(event, ensure_ascii=False).encode("utf-8", errors="replace")
     task = asyncio.ensure_future(
-        asyncio.to_thread(run_unrestricted, command, root, HOOK_SECONDS, cancelled, count, data)
+        asyncio.to_thread(run_hook, command, Path.home(), HOOK_SECONDS, cancelled, count, data)
     )
     try:
         result = await asyncio.shield(task)
@@ -235,6 +246,8 @@ async def _ask(
         if printed[0] > MAX_PRINTED_CHARS:
             return Answer(problem="the hook printed too much and was stopped")
         return Answer(problem=f"the hook could not run: {exc}")
+    if printed[0] > MAX_PRINTED_CHARS:  # Output written just before the end counts too.
+        return Answer(problem="the hook printed too much and was stopped")
     if result.timed_out:
         return Answer(problem=f"the hook took longer than {HOOK_SECONDS:.0f} seconds")
     if result.returncode != 0:

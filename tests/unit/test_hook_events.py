@@ -62,18 +62,31 @@ def sent(gateway, index=-1):
         "all fine",
         "[1, 2]",
         '"deny"',
-        '{"event": "before_tool", "arguments": {"decision": "deny"}}',
-        '{"decision": "deny"} and more',
-        'warning: old\n{"decision": "deny"}',
-        '{"decision": "deny"',
-        "[" * 100_000,
-        '{"a":' * 50_000 + "1" + "}" * 50_000,
         "x" * 3_000_000,
     ],
 )
 def test_what_is_not_one_object_with_an_answer_says_nothing(printed):
     said = read_answer(printed, GUARD)
     assert (said.decision, said.reason, said.context, said.problem) == ("", "", "", "")
+
+
+@pytest.mark.parametrize(
+    "printed",
+    [
+        '{"decision": "deny"} and more',
+        'warning: old\n{"decision": "deny"}',
+        '{"decision": "deny"',
+        'checking\n{"decision": "allow"}\n{"decision": "deny"}',
+    ],
+)
+def test_a_guard_that_prints_a_broken_or_later_refusal_is_refused(printed):
+    said = read_answer(printed, GUARD)
+    assert said.problem or said.decision == "deny"
+
+
+def test_a_nested_decision_is_not_an_answer_for_a_guard():
+    said = read_answer('{"event": "before_tool", "arguments": {"decision": "deny"}}', GUARD)
+    assert (said.decision, said.problem) == ("", "")
 
 
 @pytest.mark.parametrize(
@@ -385,3 +398,13 @@ def test_the_new_texts_have_a_turkish_form():
         "A hook asked to go on, which only works in the console",
     ):
         assert language.TURKISH[text] != text
+
+
+def test_a_hook_gets_no_secret_from_the_environment(monkeypatch):
+    from anka.execution.isolation import hook_environment
+
+    monkeypatch.setenv("LAB_TOKEN", "secret-value")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "key-value")
+    env = hook_environment()
+    assert "LAB_TOKEN" not in env and "ANTHROPIC_API_KEY" not in env
+    assert "PATH" in env

@@ -385,6 +385,7 @@ TURKISH: Dict[str, str] = {
     "A hook of yours refused this request: {reason}": "Kancalarından biri bu isteği reddetti: {reason}",
     "A hook of yours refused this task: {reason}": "Kancalarından biri bu görevi reddetti: {reason}",
     "A hook asked Anka to go on: {reason}": "Bir kanca Anka'dan devam etmesini istedi: {reason}",
+    "A hook of yours adds to the request: {text}": "Kancanız isteğe şunu ekliyor: {text}",
     "A hook asked Anka to go on once more, but {count} times is the limit": (
         "Bir kanca Anka'dan bir kez daha devam etmesini istedi, ama sınır {count} kez"
     ),

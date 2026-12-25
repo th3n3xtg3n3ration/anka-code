@@ -315,6 +315,8 @@ class Agent:
             return told.refusal, ""
         added = "\n".join(part for part in (self._start_context, told.context) if part)
         self._start_context = ""
+        if added:  # What a hook adds to the user's request is shown, not only sent.
+            self.events.notice(t("A hook of yours adds to the request: {text}", text=added[:500]))
         return "", added
 
     async def _tell_done(self, turn: TurnContext, report: TurnReport, went_on: int) -> str:
