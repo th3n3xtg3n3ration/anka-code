@@ -33,7 +33,7 @@ from anka.agent.prompts import INSTRUCTION_FILES, project_instructions, remember
 from anka.agent.skills import find_skills
 from anka.agent.specialists import find_specialists
 from anka.agent.websearch import WebSearch
-from anka.cli import language
+from anka.cli import language, update
 from anka.cli.commands import (
     COMMAND_LIST,
     COMMANDS,
@@ -198,6 +198,7 @@ class AnkaInteractiveShell:
         self.agent.checkpoints.clear_abandoned()
         self._refresh_state()
         self._welcome()
+        update.look_in_background(self.cfg.update_check)
         if resume:
             sessions = self._earlier_sessions()
             if sessions:
@@ -362,7 +363,7 @@ class AnkaInteractiveShell:
 
     def _welcome(self) -> None:
         notice = "" if self._has_model() else t("No model yet: /login openrouter, or start Ollama.")
-        self.screen.render_welcome(notice)
+        self.screen.render_welcome(notice, update.notice(self.cfg.update_check))
 
     @contextmanager
     def _busy(
@@ -1209,6 +1210,8 @@ class AnkaInteractiveShell:
         render_checks(
             self.console, await asyncio.to_thread(run_checks, self.root_path, self.cred_mgr)
         )
+        if news := update.notice(self.cfg.update_check):
+            self.console.print(Text(news, LOOK.muted))
 
     async def _command_help(self, _argument: str) -> None:
         self.console.print(t("Say what you want in your own words. Anka reads, edits, and tests."))

@@ -115,10 +115,21 @@ class AnkaCLIConfig(BaseModel):
     search: SearchConfig = Field(default_factory=SearchConfig)
     hooks: HooksConfig = Field(default_factory=HooksConfig)
     unattended: UnattendedConfig = Field(default_factory=UnattendedConfig)
+    # Look once a day whether a newer Anka exists; see ``anka.cli.update``.
+    update_check: bool = True
 
 
-# A repository must not choose where code is sent, what is spent, or which programs start.
-PERSONAL_SETTINGS = ("endpoints", "fallback_models", "mcp_servers", "search", "hooks", "unattended")
+# A repository must not choose where code is sent, what is spent, which programs start, or
+# whether Anka asks for news about itself.
+PERSONAL_SETTINGS = (
+    "endpoints",
+    "fallback_models",
+    "mcp_servers",
+    "search",
+    "hooks",
+    "unattended",
+    "update_check",
+)
 
 
 class ConfigManager:

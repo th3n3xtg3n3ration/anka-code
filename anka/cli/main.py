@@ -32,7 +32,7 @@ from anka.agent.mcp import McpError
 from anka.agent.mcp_oauth import login, logout
 from anka.bench import BenchResult, as_dict, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
-from anka.cli import language
+from anka.cli import language, update
 from anka.cli.config import ConfigManager
 from anka.cli.config.manager import ConfigError, McpServerConfig
 from anka.cli.context import WorkspaceDetector
@@ -807,7 +807,23 @@ if HAS_TYPER:
     @app.command("doctor")
     def doctor_cmd() -> None:
         """Check system health, dependencies, and environment configuration."""
-        render_checks(make_console(), run_checks(Path.cwd(), CredentialManager()))
+        console = make_console()
+        render_checks(console, run_checks(Path.cwd(), CredentialManager()))
+        if news := update.notice(update.personal_setting()):
+            console.print(f"[dim]{escape(news)}[/dim]", highlight=False)
+
+    @app.command("update")
+    def update_cmd(
+        check: bool = typer.Option(
+            False, "--check", help="Only say whether a newer version exists; change nothing"
+        ),
+    ) -> None:
+        """Update Anka the way it was installed, from where it was installed."""
+        language.load()
+        console = make_console()
+        code = update.check(console) if check else update.update(console)
+        if code:
+            raise typer.Exit(code=code)
 
 
 def _end_like_ctrl_c() -> None:
