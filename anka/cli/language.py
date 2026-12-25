@@ -613,6 +613,32 @@ TURKISH: Dict[str, str] = {
         "anka watch testlerini yalnızca korumalı alanda çalıştırır; bu sistemde ise çalışan bir "
         "korumalı alan yok. Hiçbir şey çalıştırılmadı. Ayrıntılar: `anka doctor`."
     ),
+    # anka acp
+    "{path} is not text, so its content is not shown": (
+        "{path} metin değil, bu yüzden içeriği gösterilmiyor"
+    ),
+    "cwd must be the absolute path of a folder": "cwd bir klasörün tam yolu olmalı",
+    "The folder {path} does not exist": "{path} klasörü yok",
+    "A picture in the prompt is not a PNG, JPEG, GIF, or WebP image of at most 3.5 MB": (
+        "İstemdeki bir resim en çok 3,5 MB'lık bir PNG, JPEG, GIF ya da WebP değil"
+    ),
+    "prompt must be a list of content blocks": (
+        "prompt, içerik bloklarından oluşan bir liste olmalı"
+    ),
+    "The prompt has a part that cannot be used: {kind}": (
+        "İstemde kullanılamayan bir bölüm var: {kind}"
+    ),
+    "The prompt is empty": "İstem boş",
+    "Sign in with `anka login` at a terminal": "Bir terminalde `anka login` ile giriş yap",
+    "There is no session {name}": "{name} adında bir oturum yok",
+    "Too many sessions are working at once": "Aynı anda çok fazla oturum çalışıyor",
+    "There is no mode {name}. Known: {names}": "{name} diye bir mod yok. Bilinenler: {names}",
+    "This session is still working on the last prompt": (
+        "Bu oturum hâlâ bir önceki istem üzerinde çalışıyor"
+    ),
+    "anka acp waits for an editor that speaks the Agent Client Protocol; Ctrl+C leaves": (
+        "anka acp, Agent Client Protocol konuşan bir editör bekliyor; Ctrl+C ile çıkılır"
+    ),
 }
 
 

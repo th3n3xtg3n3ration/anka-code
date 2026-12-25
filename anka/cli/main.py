@@ -33,7 +33,7 @@ from anka.agent.mcp import McpError
 from anka.agent.mcp_oauth import login, logout
 from anka.bench import BenchResult, as_dict, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
-from anka.cli import language
+from anka.cli import acp, language
 from anka.cli.comments import show_answers, show_found
 from anka.cli.config import ConfigManager
 from anka.cli.config.manager import ConfigError, McpServerConfig
@@ -906,6 +906,11 @@ if HAS_TYPER:
         if found:
             how = t("To continue one, start anka here and type /resume {name}", name="<id>")
             console.print(Text(how, "dim"))
+
+    @app.command("acp")
+    def acp_cmd() -> None:
+        """Serve an editor over the Agent Client Protocol, on stdin and stdout."""
+        acp.serve()
 
     @app.command("doctor")
     def doctor_cmd() -> None:
