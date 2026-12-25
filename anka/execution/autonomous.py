@@ -23,6 +23,7 @@ from anka.agent.checks import (
 from anka.agent.engine import repair_request
 from anka.agent.hooks import Hooks
 from anka.agent.permissions import Permissions
+from anka.agent.policy import policy_from
 from anka.agent.tools import UNATTENDED
 from anka.cli.config import ConfigManager
 from anka.cli.credentials import CredentialManager
@@ -147,6 +148,8 @@ class AutonomousExecutor:
         self.second_look = settings.second_look
         self.linters = config.lint
         self.hooks = Hooks(**config.hooks.model_dump())
+        # Deny, ask and allow of the user and the project; --deny and --allow narrow it.
+        self.policy = policy_from(config)
         self.max_repairs = settings.max_repairs
         self.validator = validator or WorkspaceValidator(
             self.root_path, settings.commands, settings.timeout_seconds
@@ -370,6 +373,7 @@ class AutonomousExecutor:
                 second_look=self.second_look,
                 linters=self.linters,
                 hooks=self.hooks,
+                policy=self.policy,
             )
             agent.toolbox.project = self.project
             self.validator.project = self.project
@@ -422,6 +426,13 @@ class AutonomousExecutor:
                 raise UnfinishedError("The model stopped before the task was done")
             written.update(turn.changed)
             changes = await in_thread(lambda: copy.changes(written))
+            for change in changes:
+                # However the file was changed: nothing a rule protects leaves the copy.
+                verdict = self.policy.edit(change.path)
+                if verdict.level in {"deny", "ask"}:
+                    raise RuntimeError(
+                        f"{change.path} was changed, which is not allowed: {verdict.said}"
+                    )
             if not changes and good is None:
                 return []
             if not changes:

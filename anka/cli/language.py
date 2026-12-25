@@ -546,6 +546,50 @@ TURKISH: Dict[str, str] = {
         "anka watch testlerini yalnızca korumalı alanda çalıştırır; bu sistemde ise çalışan bir "
         "korumalı alan yok. Hiçbir şey çalıştırılmadı. Ayrıntılar: `anka doctor`."
     ),
+    # Rules of deny, ask and allow
+    "deny": "yasak",
+    "ask": "sor",
+    "allow": "izin",
+    "only": "yalnız",
+    "sees": "görülen",
+    "your settings": "senin ayarların",
+    "the project's .anka.yaml": "projenin .anka.yaml dosyası",
+    "the command line": "komut satırı",
+    "No rules yet. They go under permissions: in {path}": (
+        "Henüz kural yok. Kurallar {path} dosyasında permissions: altına yazılır"
+    ),
+    "Ignored, a project cannot allow itself anything: {rules}": (
+        "Yok sayıldı, bir proje kendine izin veremez: {rules}"
+    ),
+    "Refused: --allow names all that may happen, and this is not in it": (
+        "Reddedildi: --allow neye izin olduğunu sayar, bu onların arasında değil"
+    ),
+    "Asked each time: the command cannot be taken apart with certainty": (
+        "Her seferinde sorulur: komut kesin olarak parçalarına ayrılamıyor"
+    ),
+    "This rule may apply: {rule}": "Şu kural geçerli olabilir: {rule}",
+    "Refused by the rule {rule}": "Şu kural reddediyor: {rule}",
+    "Asked each time, because of the rule {rule}": "Şu kural yüzünden her seferinde sorulur: {rule}",
+    "No question, because of the rule {rule}": "Şu kural sayesinde sorulmaz: {rule}",
+    "No rule speaks about this. The mode decides, as without rules.": (
+        "Bununla ilgili kural yok. Kuralsız durumdaki gibi, kararı mod verir."
+    ),
+    "The words of the rule stand in text that would be run as code.": (
+        "Kuralın sözcükleri, kod olarak çalıştırılacak bir metnin içinde geçiyor."
+    ),
+    "Where nobody can answer (anka run, anka work, the API), it is refused.": (
+        "Yanıt verecek kimsenin olmadığı yerde (anka run, anka work, API) reddedilir."
+    ),
+    "Unattended work keeps its limits: nothing leaves the sandbox there.": (
+        "Gözetimsiz çalışmanın sınırları sürer: orada hiçbir şey korumalı alandan çıkmaz."
+    ),
+    "A rule asks about this: {rule}": "Bir kural bunu sormamı istiyor: {rule}",
+    "{path} was changed by a command, against a deny rule": (
+        "{path} bir komut tarafından, yasak kuralına rağmen değiştirildi"
+    ),
+    "Not formatted, a rule is against it: {command}": (
+        "Biçimlendirilmedi, bir kural buna karşı: {command}"
+    ),
 }
 
 

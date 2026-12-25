@@ -39,6 +39,7 @@ from anka.agent.hooks import Hooks
 from anka.agent.lint import matching, only_new, run_linter, with_files
 from anka.agent.mcp import McpHub
 from anka.agent.permissions import Permissions, command_rule, fetch_rule
+from anka.agent.policy import Policy, Verdict
 from anka.agent.programs import PROGRAM_SPECS, Program, Programs
 from anka.agent.research import MAX_QUESTIONS, RESEARCH_SPEC, read_questions
 from anka.agent.review import CodeReviewer
@@ -303,6 +304,8 @@ class Toolbox(WorkspaceTools):
         # What this folder is a copy of, if it is one.
         self.project: Optional[Path] = None
         self.hooks = Hooks()
+        # Deny, ask and allow; set by whoever read the settings.
+        self.policy = Policy()
         self._seen: Dict[str, bytes] = {}
         self._copies: Optional[FileCopies] = None
         self._scratch: Optional[tempfile.TemporaryDirectory[str]] = None
@@ -386,6 +389,49 @@ class Toolbox(WorkspaceTools):
                 outcome.content += f"\n[A hook of the user says: {remark}]"
         self.events.tool_finished(name, args, outcome)
         return outcome
+
+    # Rules --------------------------------------------------------------
+
+    @staticmethod
+    def _refuse_denied(verdict: Verdict) -> None:
+        """Stop what a deny rule names, in every mode, and say which rule it was."""
+        if verdict.level == "deny":
+            raise ToolError(
+                f"not allowed: {verdict.said}. Do not try another way around it; do without, "
+                "or say what is missing"
+            )
+
+    async def _rule_question(
+        self, verdict: Verdict, turn: TurnContext, approval: Approval
+    ) -> Optional[ToolOutcome]:
+        """Ask where a rule wants a question each time; return the refusal, if any.
+
+        Nothing answers for the user here: no mode, no "always", no allow rule.
+        """
+        if verdict.level != "ask":
+            return None
+        if turn.mode == UNATTENDED:
+            raise ToolError(f"nobody is there to answer, and {verdict.said} wants a question first")
+        approval.rule, approval.asked_by = "", verdict.said
+        decision = await self.events.approve(approval)
+        return None if decision.allowed else _declined(approval.change)
+
+    def _put_back(self, changed: Sequence[str], turn: TurnContext) -> str:
+        """Undo what a command did to files that a deny rule keeps from being edited."""
+        lines = []
+        for relative in sorted(changed):
+            verdict = self.policy.edit(relative)
+            if verdict.level != "deny":
+                continue
+            try:
+                turn.checkpoint.write(relative, turn.checkpoint.before[relative])
+                self._seen.pop(relative, None)
+                lines.append(f"[{relative} was put back as it was: {verdict.said} protects it]")
+            except (KeyError, OSError, RuntimeError):
+                note = t("{path} was changed by a command, against a deny rule", path=relative)
+                self.events.notice(note)
+                lines.append(f"[{relative} must not be changed: {verdict.said}. Put it back]")
+        return "\n".join(lines)
 
     # Reading ------------------------------------------------------------
 
@@ -830,18 +876,23 @@ class Toolbox(WorkspaceTools):
         if after == before:
             return ToolOutcome("The file already has this content.", note="no change")
         change = FileChange(relative, before, after)
+        verdict = self.policy.edit(relative)
+        self._refuse_denied(verdict)
         if turn.mode in READ_ONLY_MODES:
             raise ToolError(
                 f"{turn.mode} mode: files cannot be changed. Describe the change instead"
             )
-        if turn.mode == "ask":
-            decision = await self.events.approve(
-                Approval("edit", f"{change.verb} {relative}?", change=change, rule="edits")
-            )
-            if decision.always:
-                turn.mode = "auto"
-            if not decision.allowed:
-                return _declined(change=change)
+        question = Approval("edit", f"{change.verb} {relative}?", change=change, rule="edits")
+        refused = await self._rule_question(verdict, turn, question)
+        if refused is not None:
+            return refused
+        if verdict.level == "ask" or (turn.mode == "ask" and verdict.level != "allow"):
+            if verdict.level != "ask":
+                decision = await self.events.approve(question)
+                if decision.always:
+                    turn.mode = "auto"
+                if not decision.allowed:
+                    return _declined(change=change)
             target = self.root_path / relative
             if (target.read_bytes() if target.is_file() else None) != before:
                 raise ToolError(f"{relative} changed while the user was deciding; read it again")
@@ -919,36 +970,45 @@ class Toolbox(WorkspaceTools):
                 raise ToolError("no sandbox is available, so commands cannot run in plan mode")
             if turn.mode == UNATTENDED:
                 raise ToolError("no sandbox is available, so commands cannot run unattended")
+        verdict = self.policy.command(command, access)
+        self._refuse_denied(verdict)
         if access == "full" and turn.mode == UNATTENDED:
             raise ToolError(
                 "nobody is there to allow this. Commands stay in the sandbox: no network, no "
                 "installing, no Git commits. Find another way, or say what is missing"
             )
-        if access == "full" or (access == "write" and turn.mode == "ask"):
+        detail = (
+            "Outside the sandbox: with network and your own access"
+            if access == "full"
+            else "In the sandbox: may change project files, no network"
+        )
+        question = Approval("command", "Run this command?", f"{command}\n{detail}")
+        refused = await self._rule_question(verdict, turn, question)
+        if refused is not None:
+            return refused
+        asks = access == "full" or (access == "write" and turn.mode == "ask")
+        if asks and verdict.level not in {"ask", "allow"}:
             rule = command_rule(command, access)
             if not self.permissions.allows(rule):
-                detail = (
-                    "Outside the sandbox: with network and your own access"
-                    if access == "full"
-                    else "In the sandbox: may change project files, no network"
-                )
-                decision = await self.events.approve(
-                    Approval("command", "Run this command?", f"{command}\n{detail}", rule=rule)
-                )
+                question.rule = rule
+                decision = await self.events.approve(question)
                 if decision.always:
                     self.permissions.grant(rule)
                 if not decision.allowed:
                     return _declined()
 
+        put_back = ""
         if access == "read":
             result = await self._execute(command, access, float(timeout))
         else:
             snapshot = self._snapshot(turn)
             known = {*snapshot.kept, *turn.checkpoint.changed}
+            before = set(turn.checkpoint.changed)
             try:
                 result = await self._execute(command, access, float(timeout))
             finally:  # A command the user stopped has changed files as well.
                 self._record_side_effects(snapshot, turn)
+                put_back = self._put_back(sorted(set(turn.checkpoint.changed) - before), turn)
             turn.leftovers.update(set(turn.checkpoint.changed) - known)
         turn.commands.append(command)
         if result.returncode == 0 and _looks_like_tests(command):
@@ -963,6 +1023,8 @@ class Toolbox(WorkspaceTools):
         if failed and access != "full" and SANDBOX_SIGNS.search(result.output):
             wider = "write or full" if access == "read" else "full"
             hint = f"\n[The sandbox may be the reason: this ran with access {access}; try {wider}]"
+        if put_back:
+            hint += f"\n{put_back}"
         return ToolOutcome(
             f"{result.output.rstrip() or '(no output)'}\n{status}{hint}",
             failed=failed,
@@ -1009,12 +1071,21 @@ class Toolbox(WorkspaceTools):
                 continue
             command = with_files(template, files)
             rule = f"format:{template}"
-            if turn.mode == "ask" and not self.permissions.allows(rule):
-                detail = "In the sandbox: may change project files, no network"
-                decision = await self.events.approve(
-                    Approval("command", "Run this command?", f"{command}\n{detail}", rule=rule)
+            verdict = self.policy.command(command, "write")
+            forced = verdict.level == "ask"
+            if verdict.level == "deny" or (forced and turn.mode == UNATTENDED):
+                self._unwanted.add(template)
+                self.events.notice(
+                    t("Not formatted, a rule is against it: {command}", command=command)
                 )
-                if decision.always:
+                continue
+            known = verdict.level == "allow" or self.permissions.allows(rule)
+            if forced or (turn.mode == "ask" and not known):
+                detail = "In the sandbox: may change project files, no network"
+                question = Approval("command", "Run this command?", f"{command}\n{detail}")
+                question.rule, question.asked_by = ("", verdict.said) if forced else (rule, "")
+                decision = await self.events.approve(question)
+                if decision.always and not forced:
                     self.permissions.grant(rule)
                 if not decision.allowed:
                     self._unwanted.add(template)
@@ -1038,11 +1109,16 @@ class Toolbox(WorkspaceTools):
         command = str(args["command"]).strip()
         if not command:
             raise ToolError("command must not be empty")
+        verdict = self.policy.command(command, "full")
+        self._refuse_denied(verdict)
+        question = Approval("program", "Start this program?", command)
+        refused = await self._rule_question(verdict, turn, question)
+        if refused is not None:
+            return refused
         rule = command_rule(command, "program")
-        if not self.permissions.allows(rule):
-            decision = await self.events.approve(
-                Approval("program", "Start this program?", command, rule=rule)
-            )
+        if verdict.level not in {"ask", "allow"} and not self.permissions.allows(rule):
+            question.rule = rule
+            decision = await self.events.approve(question)
             if decision.always:
                 self.permissions.grant(rule)
             if not decision.allowed:
@@ -1218,13 +1294,18 @@ class Toolbox(WorkspaceTools):
         parts = urlsplit(url)
         if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username:
             raise ToolError("only plain http and https addresses can be fetched")
+        verdict = self.policy.fetch(url)
+        self._refuse_denied(verdict)
         if turn.mode == UNATTENDED:
             raise ToolError("nobody is there to allow this. Work without the web")
+        question = Approval("fetch", f"Fetch from {parts.hostname}?", url)
+        refused = await self._rule_question(verdict, turn, question)
+        if refused is not None:
+            return refused
         rule = fetch_rule(url)
-        if not self.permissions.allows(rule):
-            decision = await self.events.approve(
-                Approval("fetch", f"Fetch from {parts.hostname}?", url, rule=rule)
-            )
+        if verdict.level not in {"ask", "allow"} and not self.permissions.allows(rule):
+            question.rule = rule
+            decision = await self.events.approve(question)
             if decision.always:
                 self.permissions.grant(rule)
             if not decision.allowed:
@@ -1265,15 +1346,20 @@ class Toolbox(WorkspaceTools):
         tool = self.mcp.find(name) if self.mcp is not None else None
         if tool is None or self.mcp is None:
             raise ToolError(f"unknown tool {name}")
+        verdict = self.policy.mcp(tool.server, tool.name)
+        self._refuse_denied(verdict)
         if turn.mode == UNATTENDED:
             raise ToolError("nobody is there to allow this")
         if turn.mode in READ_ONLY_MODES and not tool.read_only:
             raise ToolError(f"{turn.mode} mode: this tool may change something")
-        if not self.permissions.allows(tool.rule):
-            detail = json.dumps(args, indent=2, ensure_ascii=False)
-            decision = await self.events.approve(
-                Approval("mcp", f"{tool.server} · {tool.name}", detail, rule=tool.rule)
-            )
+        detail = json.dumps(args, indent=2, ensure_ascii=False)
+        question = Approval("mcp", f"{tool.server} · {tool.name}", detail)
+        refused = await self._rule_question(verdict, turn, question)
+        if refused is not None:
+            return refused
+        if verdict.level not in {"ask", "allow"} and not self.permissions.allows(tool.rule):
+            question.rule = tool.rule
+            decision = await self.events.approve(question)
             if decision.always:
                 self.permissions.grant(tool.rule)
             if not decision.allowed:

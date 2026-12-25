@@ -18,6 +18,8 @@ class Approval:
     change: Optional[FileChange] = None
     # What "always" would allow from now on; empty when it cannot be remembered.
     rule: str = ""
+    # The rule of the user or the project that wants this question each time.
+    asked_by: str = ""
 
 
 @dataclass

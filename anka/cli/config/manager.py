@@ -98,6 +98,28 @@ class UnattendedConfig(BaseModel):
     parallel: int = Field(default=1, ge=1, le=8)
 
 
+class PermissionsConfig(BaseModel):
+    """What must never happen, what is always asked about, and what needs no question.
+
+    See ``anka.agent.policy`` for how a rule is written.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    deny: List[str] = Field(default_factory=list)
+    ask: List[str] = Field(default_factory=list)
+    allow: List[str] = Field(default_factory=list)
+
+
+class ProjectPermissionsConfig(BaseModel):
+    """The rules of a project: it can forbid and make Anka ask, but allow nothing."""
+
+    deny: List[str] = Field(default_factory=list)
+    ask: List[str] = Field(default_factory=list)
+    # The allow rules it brought along, kept only to tell the user about them.
+    ignored: List[str] = Field(default_factory=list)
+
+
 class AnkaCLIConfig(BaseModel):
     """Root configuration schema for anka.yaml."""
 
@@ -115,6 +137,10 @@ class AnkaCLIConfig(BaseModel):
     search: SearchConfig = Field(default_factory=SearchConfig)
     hooks: HooksConfig = Field(default_factory=HooksConfig)
     unattended: UnattendedConfig = Field(default_factory=UnattendedConfig)
+    # The user's own rules, from the global file alone.
+    permissions: PermissionsConfig = Field(default_factory=PermissionsConfig)
+    # Filled from the "permissions" of the project's file; no file can set it by this name.
+    project_permissions: ProjectPermissionsConfig = Field(default_factory=ProjectPermissionsConfig)
 
 
 # A repository must not choose where code is sent, what is spent, or which programs start.
@@ -142,12 +168,18 @@ class ConfigManager:
         # 1. Global config
         if self.global_config_path.exists():
             config_dict.update(self._parse_yaml(self.global_config_path))
+        config_dict.pop("project_permissions", None)
         personal = dict(config_dict)
 
         # 2. Workspace config override
+        project_rules: Any = None
         if self.workspace_config_path.exists():
             for section, value in self._parse_yaml(self.workspace_config_path).items():
-                if section in PERSONAL_SETTINGS:
+                if section == "permissions":
+                    # Kept apart: a project adds rules, it never replaces those of the user.
+                    project_rules = value
+                    continue
+                if section in PERSONAL_SETTINGS or section == "project_permissions":
                     continue
                 known = config_dict.get(section)
                 if isinstance(known, dict) and isinstance(value, dict):
@@ -155,6 +187,14 @@ class ConfigManager:
                 config_dict[section] = value
 
         try:
+            if project_rules is not None:
+                theirs = PermissionsConfig.model_validate(project_rules)
+                config_dict["project_permissions"] = {
+                    "deny": theirs.deny,
+                    "ask": theirs.ask,
+                    # A repository must not bring its own permissions along.
+                    "ignored": theirs.allow,
+                }
             config = AnkaCLIConfig.model_validate(config_dict)
             # A project may ask for less, but it is the user who pays.
             own = AnkaCLIConfig.model_validate(personal).budget.max_usd_per_task
