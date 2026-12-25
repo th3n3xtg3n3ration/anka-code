@@ -119,6 +119,9 @@ async def test_a_hook_that_never_stops_printing_is_stopped(root, monkeypatch):
     assert "printed too much" in told.refusal
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="uses POSIX shell quoting or file names Windows does not allow"
+)
 async def test_megabytes_and_a_hook_that_never_ends_do_no_harm(root, monkeypatch):
     much = f"{sys.executable} -c \"print('x' * 1_500_000)\""
     told = await Hooks(session_start=[much]).started(root, resumed=False)
@@ -331,6 +334,9 @@ def test_the_bell_rings_for_questions_and_after_long_turns(tmp_path, monkeypatch
     assert (rung, started) == ([1, 1], [])
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="uses POSIX shell quoting or file names Windows does not allow"
+)
 def test_a_notification_shows_only_a_cleaned_folder_name(tmp_path, monkeypatch):
     hostile = tmp_path / 'x" & do shell script "id"\n<b>-rf<b> \x1b]9;pwn\x07'
     hostile.mkdir()

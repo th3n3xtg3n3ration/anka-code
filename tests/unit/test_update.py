@@ -294,6 +294,10 @@ def test_a_project_can_neither_switch_the_look_on_nor_off(tmp_path, monkeypatch)
     assert update.personal_setting() is False
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="a console and PATH lookups that differ on Windows",
+)
 def test_the_console_and_doctor_show_one_line(monkeypatch, outside_tests, tmp_path):
     stream = StringIO()
     composer = TerminalComposer(
@@ -368,6 +372,10 @@ PIP = (sys.executable, "-I", "-m", "pip", "install", "--upgrade")
 
 
 @pytest.mark.parametrize("tool, mark", [("uv", "uv-receipt.toml"), ("pipx", "pipx_metadata.json")])
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="a console and PATH lookups that differ on Windows",
+)
 def test_uv_and_pipx_renew_what_they_installed(installed, tmp_path, monkeypatch, tool, mark):
     arguments = ("tool", "upgrade", "anka-code") if tool == "uv" else ("upgrade", "anka-code")
     monkeypatch.setenv("PATH", "")

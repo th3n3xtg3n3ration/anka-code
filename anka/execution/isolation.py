@@ -346,7 +346,9 @@ def hook_environment() -> Dict[str, str]:
     """Only what a program needs to run: no variable that may hold a secret."""
     keep = {
         "PATH", "HOME", "USER", "LOGNAME", "LANG", "TERM", "TMPDIR", "SHELL",
-        "SYSTEMROOT", "COMSPEC", "PATHEXT", "USERPROFILE", "TEMP", "TMP", "PYTHONUTF8",
+        "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE", "USERNAME",
+        "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES",
+        "COMPUTERNAME", "TEMP", "TMP", "PYTHONUTF8",
     }  # fmt: skip
     env = {
         name: value for name, value in os.environ.items() if name in keep or name.startswith("LC_")

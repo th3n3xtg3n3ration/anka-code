@@ -345,8 +345,8 @@ def test_notes_of_one_project_never_appear_in_another(project, tmp_path):  # noq
         b"[]",
         b'{"project": 1, "notes": "x"}',
         b'{"notes": [{"text": "x"}, 3, null]}',
-        b"[" * 100_000,
-        b" " * 300_000,
+        pytest.param(b"[" * 100_000, id="brackets"),
+        pytest.param(b" " * 300_000, id="spaces"),
         None,  # A folder
         "link",
     ],

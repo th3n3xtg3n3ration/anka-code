@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 import time
 
 import pytest
@@ -171,6 +172,10 @@ def test_a_file_nested_too_deep_is_one_damaged_file_not_a_crash(tmp_path):
         assert [item.session_id for item in found] == [good] and unreadable == 1
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="the test writes a file name with control characters, which Windows does not allow",
+)
 def test_a_name_that_resume_refuses_is_not_offered(tmp_path):
     manager = SessionManager(tmp_path)
     good = stored(manager, "/p", "a good one")

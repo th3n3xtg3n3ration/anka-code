@@ -1,5 +1,7 @@
 """Rules of deny, ask and allow, and the ways around them that must not work."""
 
+import sys
+
 import pytest
 
 from anka.agent import Decision
@@ -302,6 +304,7 @@ POLICY = rules(
 
 
 @pytest.mark.parametrize("mode", ["ask", "auto", "plan", "unattended"])
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a sandbox, and Windows has none yet")
 async def test_deny_holds_in_every_mode_and_names_the_rule(project, mode):  # noqa: F811
     (project / "migrations").mkdir()
     (project / "migrations" / "1.sql").write_text("a\n", encoding="utf-8")

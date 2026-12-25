@@ -46,6 +46,8 @@ Fixes: a damaged task queue is set aside and rebuilt instead of stopping Anka; a
 
 Known limits: `anka bench` runs with its own permission rules, not yours; kept tasks store the
 file contents of the project as undo copies do; notes are keyed by the resolved project path.
+On Windows there is no sandbox yet, so commands that need one are refused there; `anka update`
+looks up uv and pipx on the PATH and may find one in the current folder.
 
 ## 0.22.0 (2026-12-25)
 

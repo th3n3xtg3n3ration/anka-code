@@ -192,7 +192,8 @@ def test_an_answer_that_never_fits_fails_before_anything_is_written(run, project
     assert (project / "calc.py").read_text() == OLD and len(model.requests) == 4
 
 
-def test_a_schema_that_cannot_be_checked_in_full_is_refused(run, tmp_path):
+def test_a_schema_that_cannot_be_checked_in_full_is_refused(run, tmp_path, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "300")  # The message is in a box; a narrow one cuts it.
     place = tmp_path / "shape.json"
     place.write_text('{"type": "string", "pattern": "^a"}', encoding="utf-8")
     result, lines, model = run("Hi", "--events", "--output-schema", str(place), replies=["x"])
@@ -257,7 +258,7 @@ def test_only_real_json_is_read():
 
 def test_each_recent_task_can_be_continued_and_old_ones_go(project, monkeypatch):  # noqa: F811
     tasks = [LastTask([f"request {i}"], "ok", [FileChange("a.py", None, b"x")]) for i in range(10)]
-    for number, task in enumerate(tasks):
+    for number, task in enumerate(tasks, start=1):
         assert remember(project, task)
         os.utime(_place(project, task.id), ns=(number, number))
     newest = [task.id for task in reversed(tasks)]
