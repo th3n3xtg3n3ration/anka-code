@@ -7,7 +7,7 @@ import tempfile
 import webbrowser
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Set, Tuple, TypeVar
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from rich.console import Console
 from rich.text import Text
@@ -38,6 +38,7 @@ from anka.execution.changes import FileChange, as_patch, decides_tests, is_test_
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.followup import LastTask, recall, remember
 from anka.execution.lane import Lane
+from anka.execution.threads import in_thread
 from anka.execution.untested import places
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
 from anka.execution.workspace_copy import WorkspaceCopy
@@ -49,7 +50,6 @@ TESTS_CHANGED = "Tests pass only because existing tests or their settings were c
 PLAN_MODES = {"plan", "planonly", "plan-only"}
 MAX_PROBLEM_CHARS = 3_000
 MAX_DIFF_CHARS = 200_000
-T = TypeVar("T")
 
 
 @dataclass
@@ -105,18 +105,6 @@ class TaskOutcome:
             "cost_usd": round(self.usage.cost_usd, 6),
             "models": dict(self.usage.models),
         }
-
-
-async def _in_thread(work: Callable[[], T]) -> T:
-    """Run in a thread, and outlive a cancellation until the thread is done with the files."""
-    task = asyncio.ensure_future(asyncio.to_thread(work))
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        await asyncio.wait({task})
-        if not task.cancelled():
-            task.exception()
-        raise
 
 
 class UnfinishedError(RuntimeError):
@@ -369,7 +357,7 @@ class AutonomousExecutor:
             self.view.working("Copying the project")
             async with self.lane.lock:
                 self._copied_at = self.lane.version
-                copy = await _in_thread(lambda: WorkspaceCopy(self.root_path, scratch / "work"))
+                copy = await in_thread(lambda: WorkspaceCopy(self.root_path, scratch / "work"))
             # Nothing the agent keeps for itself outlives the copy.
             agent = Agent(
                 self.gateway,
@@ -433,7 +421,7 @@ class AutonomousExecutor:
             if turn.status == "stopped" and unattended:
                 raise UnfinishedError("The model stopped before the task was done")
             written.update(turn.changed)
-            changes = await _in_thread(lambda: copy.changes(written))
+            changes = await in_thread(lambda: copy.changes(written))
             if not changes and good is None:
                 return []
             if not changes:

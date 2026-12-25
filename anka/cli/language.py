@@ -500,6 +500,39 @@ TURKISH: Dict[str, str] = {
     "Not configured (run `anka login --provider openrouter`)": (
         "Ayarlı değil (`anka login --provider openrouter` çalıştır)"
     ),
+    # anka watch
+    "Watching {path}": "İzleniyor: {path}",
+    "Each save runs the tests it affects · Ctrl+C ends": (
+        "Her kayıtta etkilenen testler çalışır · Ctrl+C bitirir"
+    ),
+    "Waiting for the last save": "Kaydetmenin bitmesi bekleniyor",
+    "Running the affected tests": "Etkilenen testler çalışıyor",
+    "Running all tests": "Bütün testler çalışıyor",
+    "Affected tests passed": "Etkilenen testler geçti",
+    "Affected tests failed": "Etkilenen testler başarısız",
+    "no others ran": "diğerleri çalışmadı",
+    "there were failures when all of them last ran": (
+        "hepsi son çalıştığında başarısız olan vardı"
+    ),
+    "only documents were saved, and all tests take long": (
+        "yalnızca belgeler kaydedildi, bütün testler ise uzun sürüyor"
+    ),
+    "Enter lets Anka fix it on a copy": "Enter: Anka bir kopyada düzeltsin",
+    "a runs all tests": "a: bütün testleri çalıştır",
+    "The budget for fixes is used up": "Düzeltmeler için ayrılan bütçe bitti",
+    "--fix needs you at a terminal, because it asks before applying": (
+        "--fix için terminal başında olman gerekir, çünkü uygulamadan önce sorar"
+    ),
+    "anka watch runs your tests only in a sandbox, and there is none on Windows. "
+    "Nothing was run. Inside WSL it works.": (
+        "anka watch testlerini yalnızca korumalı alanda çalıştırır; Windows'ta ise böyle bir alan "
+        "yok. Hiçbir şey çalıştırılmadı. WSL içinde çalışır."
+    ),
+    "anka watch runs your tests only in a sandbox, and none works on this system. "
+    "Nothing was run. `anka doctor` says more.": (
+        "anka watch testlerini yalnızca korumalı alanda çalıştırır; bu sistemde ise çalışan bir "
+        "korumalı alan yok. Hiçbir şey çalıştırılmadı. Ayrıntılar: `anka doctor`."
+    ),
 }
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
@@ -53,11 +54,15 @@ def workspace_files(root: Path, with_env: bool = False) -> List[Path]:
     return files
 
 
-def copy_workspace(source_root: Path, destination: Path) -> Dict[str, str]:
+def copy_workspace(
+    source_root: Path, destination: Path, cancelled: Optional[threading.Event] = None
+) -> Dict[str, str]:
     """Copy a project's files; return the hash of each one."""
     hashes: Dict[str, str] = {}
     copied = 0
     for relative in workspace_files(source_root):
+        if cancelled is not None and cancelled.is_set():
+            raise RuntimeError("copying was cancelled")
         source = source_root / relative
         # A link could point at private files outside the workspace.
         if source.is_symlink() or not source.is_file():

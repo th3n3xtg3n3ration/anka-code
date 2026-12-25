@@ -90,6 +90,12 @@ class CheckpointStore:
         shutil.rmtree(directory, ignore_errors=True)
         return manifest
 
+    def written(self, checkpoint_id: str) -> Dict[str, Optional[str]]:
+        """Return the hash of each file as the checkpoint's changes left it."""
+        manifest = self._path(checkpoint_id) / "manifest.json"
+        files = json.loads(manifest.read_text(encoding="utf-8"))["files"]
+        return {entry["path"]: entry["after"] for entry in files}
+
     def _path(self, checkpoint_id: str) -> Path:
         if not re.fullmatch(r"[0-9]+-[0-9a-f]+", checkpoint_id):
             raise RuntimeError(f"Invalid checkpoint id: {checkpoint_id!r}")

@@ -40,15 +40,18 @@ from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, Credentia
 from anka.cli.diagnostics import render_checks, run_checks
 from anka.cli.language import t
 from anka.cli.shell import AnkaInteractiveShell
+from anka.cli.ui.keys import Keys
 from anka.cli.ui.spending import render_overview, shares
 from anka.cli.ui.style import make_console
 from anka.cli.ui.task_view import SideBySide
+from anka.cli.watch import Watcher, why_impossible
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
+from anka.execution.isolation import isolation_available
 from anka.execution.lane import Lane
 from anka.execution.process import WINDOWS
 from anka.execution.untested import places
-from anka.execution.validation import ValidationStatus
+from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.execution.worker import TaskWorker
 from anka.gateway import ledger, resolve_default_model
 from anka.github import (
@@ -647,6 +650,48 @@ if HAS_TYPER:
         )
         if worker.failed:
             raise typer.Exit(code=1)
+
+    @app.command("watch")
+    def watch_cmd(
+        fix: bool = typer.Option(
+            False, "--fix", help="Start fixing a failure without asking; applying still asks"
+        ),
+        budget: float = typer.Option(
+            5.0, "--budget", "-b", help="Max budget in USD for all fixes together"
+        ),
+        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID for fixes"),
+        root: Optional[Path] = ROOT_OPTION,
+    ) -> None:
+        """Run the affected tests whenever you save, and offer to fix what fails."""
+        if budget <= 0:
+            raise typer.BadParameter("Budget must be greater than zero")
+        language.load()
+        workspace, console = resolve_workspace(root), make_console()
+        if not isolation_available():
+            console.print(f"[red]{escape(why_impossible())}[/red]")
+            raise typer.Exit(code=1)
+        if fix and not _at_terminal():
+            # It would pay for changes that nobody can accept.
+            raise typer.BadParameter(
+                t("--fix needs you at a terminal, because it asks before applying")
+            )
+        settings = ConfigManager(workspace).load_config().validation
+        validator = WorkspaceValidator(workspace, settings.commands, settings.timeout_seconds)
+
+        def make_executor() -> AutonomousExecutor:
+            executor = AutonomousExecutor(
+                root_path=workspace, console=console, model_name=model, validator=validator
+            )
+            executor.remembers = True
+            return executor
+
+        async def watch() -> None:
+            await Watcher(workspace, console, validator, make_executor, Keys(), fix, budget).run()
+
+        try:
+            asyncio.run(watch())
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            console.print(f"[yellow]{t('Stopped')}[/yellow]")
 
     def network_server(name: str) -> McpServerConfig:
         """Find a server with an address in the user's settings."""

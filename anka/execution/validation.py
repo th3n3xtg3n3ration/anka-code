@@ -26,8 +26,9 @@ from anka.execution.affected import (
     seconds_allowed,
 )
 from anka.execution.boundaries import Twist, twists
-from anka.execution.changes import FileChange, is_test_file
+from anka.execution.changes import TEST_SETTINGS, FileChange, is_test_file
 from anka.execution.isolation import CommandResult, isolation_available, run_isolated
+from anka.execution.threads import in_thread
 from anka.execution.toolchains import (
     NOT_DOWNLOADED,
     NOTHING_RAN,
@@ -73,7 +74,8 @@ class ValidationReport:
     commands: List[str] = field(default_factory=list)
     output: str = ""
     duration_seconds: float = 0.0
-    # A failure of tests that the change affects; no others ran, and before it they did not fail.
+    # Only tests that the change affects ran. For a change that is not applied yet, this is
+    # always a failure, and before the change they did not fail.
     affected_only: bool = False
 
     @property
@@ -136,6 +138,20 @@ class WorkspaceValidator:
         except asyncio.CancelledError:
             self._cancelled.set()
             raise
+
+    async def current_async(
+        self, affected_by: Optional[Sequence[str]] = None
+    ) -> Optional[ValidationReport]:
+        """Test the workspace as it is: everything, or only what these saved files affect.
+
+        A cancellation takes effect once everything has stopped, so that a new run never
+        competes with the old one. None: which tests are affected cannot be told.
+        """
+        self._cancelled = threading.Event()
+        if affected_by is None:
+            return await in_thread(lambda: self.validate([], whole=True), self._cancelled)
+        paths = list(affected_by)
+        return await in_thread(lambda: self._validate_affected(paths), self._cancelled)
 
     async def untested_async(
         self, changes: Sequence[FileChange], passed: ValidationReport
@@ -228,7 +244,7 @@ class WorkspaceValidator:
         with tempfile.TemporaryDirectory(prefix="anka-validate-") as directory:
             scratch = Path(directory).resolve()
             try:
-                project = self._copy(scratch)
+                project = self._copy(scratch, cancelled)
             except (OSError, RuntimeError) as exc:
                 return ValidationReport(ValidationStatus.NOT_RUN, f"could not copy: {exc}")
             self._write(project, changes)
@@ -248,10 +264,10 @@ class WorkspaceValidator:
                 found.extend([] if untested is None else [untested])
             return report
 
-    def _copy(self, scratch: Path) -> Path:
+    def _copy(self, scratch: Path, cancelled: threading.Event) -> Path:
         project = scratch / "project"
         project.mkdir()
-        copy_workspace(self.root_path, project)
+        copy_workspace(self.root_path, project, cancelled)
         link_dependencies(self.root_path, project)
         return project
 
@@ -299,6 +315,31 @@ class WorkspaceValidator:
                 self._unsuitable.add(tuple(targets))
         return None
 
+    def _validate_affected(self, paths: Sequence[str]) -> Optional[ValidationReport]:
+        """Run only the tests that files saved in the workspace affect."""
+        cancelled = self._cancelled
+        if self.commands or not isolation_available():
+            return None
+        if any(
+            not path.endswith((".py", ".go")) or Path(path).name in TEST_SETTINGS for path in paths
+        ):
+            return None  # Any test may read such a file.
+        tests = ProjectTests(self.root_path, {}, paths)
+        found = ValidationReport(ValidationStatus.PASSED, affected_only=True)
+        for label, ending in ((PYTEST, ".py"), (GO, ".go")):
+            if not any(path.endswith(ending) for path in paths):
+                continue
+            targets = tests.affected(label)
+            if not targets or tuple(targets) in self._unsuitable:
+                return None
+            _, report = self._run_affected(label, targets, (), self.timeout_seconds, cancelled)
+            if report is None or report.status is ValidationStatus.FAILED:
+                return report
+            found.commands += report.commands
+            found.output += report.output
+            found.duration_seconds += report.duration_seconds
+        return found if found.commands else None
+
     def _run_affected(
         self,
         label: str,
@@ -307,14 +348,14 @@ class WorkspaceValidator:
         seconds: float,
         cancelled: threading.Event,
     ) -> Tuple[Optional[bool], Optional[ValidationReport]]:
-        """Return whether these tests fail (None: not known), and the report if they do.
+        """Return whether these tests fail (None: not known), and the report if any ran.
 
         They get a copy of their own, so that they leave nothing behind for the whole suite.
         """
         with tempfile.TemporaryDirectory(prefix="anka-affected-") as directory:
             scratch = Path(directory).resolve()
             try:
-                project = self._copy(scratch)
+                project = self._copy(scratch, cancelled)
             except (OSError, RuntimeError):
                 return None, None
             self._write(project, changes)
@@ -330,11 +371,13 @@ class WorkspaceValidator:
                 argv, project, scratch, seconds, env, cancelled, writable=writable
             )
             failed = run.failed(result)
-            if not failed or NOT_DOWNLOADED.search(result.output):
-                return (None if failed else failed), None
-            return True, ValidationReport(
-                ValidationStatus.FAILED,
-                f"{run.label} exited with code {result.returncode}",
+            if failed is None or (failed and NOT_DOWNLOADED.search(result.output)):
+                return None, None
+            if run.python and result.returncode == PYTEST_NO_TESTS:
+                return False, None
+            return failed, ValidationReport(
+                ValidationStatus.FAILED if failed else ValidationStatus.PASSED,
+                f"{run.label} exited with code {result.returncode}" if failed else "",
                 [run.label],
                 f"$ {run.label}\n{result.output}\n",
                 result.duration_seconds,
