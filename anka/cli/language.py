@@ -123,6 +123,32 @@ TURKISH: Dict[str, str] = {
         "Yalnızca değişikliğin etkilediği testler çalıştı; bunlar geçince tüm testler çalışır"
     ),
     "no runnable tests were found": "çalıştırılabilecek test bulunamadı",
+    "the test command ran no tests": "test komutu hiç test çalıştırmadı",
+    "Swift tests need Xcode; only Apple's command line tools are in use": (
+        "Swift testleri için Xcode gerekiyor; şu an yalnızca Apple'ın komut satırı araçları seçili"
+    ),
+    "the Swift package is only for iPhone or similar devices; its tests need a simulator": (
+        "Swift paketi yalnızca iPhone ve benzeri cihazlar için; testleri simülatör gerektiriyor"
+    ),
+    "the Swift package needs a folder outside the project": (
+        "Swift paketi, projenin dışındaki bir klasöre ihtiyaç duyuyor"
+    ),
+    "another Gradle run was using the same cache": (
+        "aynı önbelleği başka bir Gradle işlemi kullanıyordu"
+    ),
+    "Gradle's tests need local connections, which the macOS sandbox does not allow": (
+        "Gradle testleri yerel bağlantı gerektiriyor; macOS'teki korumalı alan buna izin vermiyor"
+    ),
+    "the tests of .NET need local connections, which the macOS sandbox does not allow": (
+        ".NET testleri yerel bağlantı gerektiriyor; macOS'teki korumalı alan buna izin vermiyor"
+    ),
+    "tests of Android projects are not supported yet": (
+        "Android projelerinin testleri henüz desteklenmiyor"
+    ),
+    "gradle/wrapper/gradle-wrapper.jar is missing or ignored by Git": (
+        "gradle/wrapper/gradle-wrapper.jar eksik ya da Git tarafından yok sayılıyor"
+    ),
+    "Gradle needs Java, which was not found": "Gradle için Java gerekiyor, ancak bulunamadı",
     "Attached: {names}": "Eklendi: {names}",
     "There is no picture in the clipboard": "Panoda resim yok",
     "picture": "resim",

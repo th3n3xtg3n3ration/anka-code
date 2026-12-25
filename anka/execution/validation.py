@@ -14,7 +14,7 @@ import threading
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Pattern, Sequence, Set, Tuple
 
 from anka.execution.affected import (
     GO,
@@ -28,9 +28,12 @@ from anka.execution.changes import FileChange, is_test_file
 from anka.execution.isolation import CommandResult, isolation_available, run_isolated
 from anka.execution.toolchains import (
     NOT_DOWNLOADED,
+    NOTHING_RAN,
     build_environment,
     find_test_commands,
     make_test_command,
+    obstacle,
+    why_untested,
 )
 from anka.execution.untested import LineTrace, followed
 from anka.execution.workspace_copy import (
@@ -78,6 +81,8 @@ class _Command:
     label: str
     argv: List[str]
     no_tests_code: Optional[int] = None
+    ran: Optional[Pattern[str]] = None
+    no_tests: Optional[Pattern[str]] = None
 
 
 class WorkspaceValidator:
@@ -187,7 +192,7 @@ class WorkspaceValidator:
             self._write(project, changes)
             commands = self._detect_commands(project)
             if not commands:
-                reason = "no runnable tests were found"
+                reason = why_untested(project) or "no runnable tests were found"
                 if self._has_python_tests(project):
                     needed = " and ".join(self._pytest_modules(project))
                     reason = f"no Python with {needed} was found; create a .venv for the project"
@@ -336,10 +341,22 @@ class WorkspaceValidator:
                     "run it once yourself"
                 )
                 return report
+            if result.returncode not in (0, None):
+                if command.no_tests is not None and command.no_tests.search(result.output):
+                    continue
+                known = obstacle(result.output)
+                if known:
+                    report.status = ValidationStatus.NOT_RUN
+                    report.reason = known
+                    return report
             if result.returncode != 0:
                 report.status = ValidationStatus.FAILED
                 report.reason = self._describe_failure(command, result)
                 return report
+            if command.ran is not None and not command.ran.search(result.output):
+                if report.status is not ValidationStatus.PASSED:
+                    report.reason = NOTHING_RAN
+                continue
             report.status = ValidationStatus.PASSED
             report.reason = ""
         return report
@@ -374,7 +391,10 @@ class WorkspaceValidator:
                 )
         if self._has_npm_tests(project) and shutil.which("npm"):
             detected.append(_Command("npm test", ["npm", "test", "--silent"]))
-        detected += [_Command(item.label, item.argv) for item in find_test_commands(project)]
+        detected += [
+            _Command(item.label, item.argv, ran=item.ran, no_tests=item.no_tests)
+            for item in find_test_commands(project)
+        ]
         if not detected and not self._has_python_tests(project):
             fallback = make_test_command(project)
             detected += [_Command(fallback.label, fallback.argv)] if fallback else []
