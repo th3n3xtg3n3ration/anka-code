@@ -21,7 +21,7 @@ from anka.agent.checks import (
     unnoticed_request,
     untested_request,
 )
-from anka.agent.engine import THINKING, repair_request
+from anka.agent.engine import THINKING, hook_note, repair_request
 from anka.agent.hooks import Hooks
 from anka.agent.permissions import Permissions
 from anka.agent.tools import UNATTENDED
@@ -249,6 +249,13 @@ class AutonomousExecutor:
             self.gateway.project = str(self.project)
             outcome.usage = self.gateway.usage
             self.earlier = recall(self.root_path, self.continues) if follow_up else None
+            # A guard of the user for requests holds for tasks too, before anything is sent.
+            told = await self.hooks.sent(self.root_path, approval_mode.lower(), user_prompt)
+            if told.refusal:
+                refused = "A hook of yours refused this task: {reason}"
+                raise RuntimeError(t(refused, reason=told.refusal))
+            if told.context:
+                user_prompt = f"{user_prompt}\n\n{hook_note(told.context)}"
             await self._in_time(self._execute(outcome, user_prompt, approval_mode.lower()))
         except Exception as exc:
             outcome.status = "failed"
@@ -262,10 +269,11 @@ class AutonomousExecutor:
         if outcome.status == "failed":
             self.view.failed(outcome.error or "Unknown error")
         said = outcome.error or outcome.text
-        for problem in await self.hooks.finished(
-            self.root_path, outcome.status, outcome.files, said
-        ):
+        told = await self.hooks.finished(self.root_path, outcome.status, outcome.files, said)
+        for problem in told.problems:
             self.view.notice(f"A hook failed: {problem}")
+        if told.go_on:  # The copy is gone by now, and nobody may be there to pay for more.
+            self.view.notice("A hook asked to go on, which only works in the console")
         return outcome.succeeded
 
     async def _in_time(self, work: Any) -> None:

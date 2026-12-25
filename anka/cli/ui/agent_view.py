@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 from rich.console import Console, Group, RenderableType
 from rich.text import Text
@@ -26,7 +27,6 @@ QUIET_SECONDS = 8.0
 DIFF_LINES = 40
 OUTPUT_LINES = 6
 PREVIEW_LINES = 8
-BELL_AFTER_SECONDS = 15.0
 # How long the mascot shows a result before it returns to work.
 FEELING_SECONDS = 2.0
 MOODS = {
@@ -101,11 +101,14 @@ class AgentView(AgentEvents):
         console: Console,
         screen: Screen,
         on_always: Callable[[], None] = lambda: None,
+        on_waiting: Optional[Callable[[str, str], Awaitable[None]]] = None,
     ) -> None:
         self.console = console
         self.screen = screen
         # Called when the user allows all further edits.
         self.on_always = on_always
+        # Runs while a question is on screen, with its kind and what it is about.
+        self.on_waiting = on_waiting
         # The complete text of recent results, for Ctrl+O.
         self.details: List[str] = []
         self.last_answer = ""
@@ -560,24 +563,30 @@ class AgentView(AgentEvents):
                 "program": "Start this program?",
             }
             title = t(question.get(request.kind, "Fetch this page?"))
-        answer = await self._question(title, [yes, always, no])
+        answer = await self._question(title, [yes, always, no], request.kind, request.title)
         if answer == "always" and request.kind == "edit":
             self.on_always()
         self.step_started = self.last_output = time.monotonic()
         return Decision(answer in {"yes", "always"}, always=answer == "always")
 
     async def ask(self, question: str, options: Sequence[str]) -> Optional[str]:
-        return await self._question(printable(question), [Option(o, printable(o)) for o in options])
+        choices = [Option(o, printable(o)) for o in options]
+        return await self._question(printable(question), choices, "question", question)
 
-    async def _question(self, title: str, options: Sequence[Option]) -> Optional[str]:
+    async def _question(
+        self, title: str, options: Sequence[Option], kind: str, about: str
+    ) -> Optional[str]:
         self._flush_explored()
         self.console.print()
-        if time.monotonic() - self.started > BELL_AFTER_SECONDS:
-            self.screen.ring()
         self.screen.set_title(t("● Anka needs you"))
+        telling = asyncio.ensure_future(self.on_waiting(kind, about)) if self.on_waiting else None
         try:
             return await self.screen.choose_async(title, options)
         finally:
+            if telling is not None:
+                # The user is back, so nobody has to be called any more.
+                telling.cancel()
+                await asyncio.gather(telling, return_exceptions=True)
             self._first = True  # The blank line above the question is still there.
             self.screen.set_title(t("Anka is working"))
 

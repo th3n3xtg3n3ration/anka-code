@@ -10,7 +10,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from anka.agent.checks import (
     LAX_TESTS,
@@ -23,7 +23,7 @@ from anka.agent.checks import (
     untested_request,
 )
 from anka.agent.events import AgentEvents
-from anka.agent.hooks import Hooks
+from anka.agent.hooks import MAX_GO_ON, Hooks
 from anka.agent.images import find_images, image_names
 from anka.agent.lint import lint_request
 from anka.agent.mcp import McpHub
@@ -40,6 +40,7 @@ from anka.agent.skills import find_skills
 from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists
 from anka.agent.tools import READ_ONLY_MODES, UNATTENDED, Toolbox, ToolOutcome, TurnContext
 from anka.agent.websearch import WebSearch
+from anka.cli.language import t
 from anka.conversation.session import ConversationTurn, SessionManager
 from anka.execution.changes import FileChange, decides_tests
 from anka.execution.checkpoint import CheckpointStore
@@ -84,7 +85,8 @@ CHANGED_HISTORY = "bound to a different conversation"
 class TurnReport:
     """What one request led to."""
 
-    # "done", "declined" (the user said no), or "stopped" (a limit was reached).
+    # "done", "declined" (the user said no), "stopped" (a limit was reached), or
+    # "refused" (a hook of the user said no before anything happened; text says why).
     status: str = "done"
     text: str = ""
     changed: List[str] = field(default_factory=list)
@@ -159,6 +161,8 @@ class Agent:
         self.effort = ""
         # Who hears that a model takes no effort setting; a helper passes it on.
         self._tell = self.events.notice
+        # Whether the hooks heard of this conversation, and what they added for its start.
+        self._started, self._start_context = False, ""
 
     # Conversation -------------------------------------------------------
 
@@ -171,6 +175,7 @@ class Agent:
         self.messages, self.system_prompt, self.context_tokens = [], "", 0
         self.points = []
         self._left_out_before = 0
+        self._started, self._start_context = False, ""
         self.toolbox.forget()
 
     def rewind(self, index: int, *, files: bool) -> RewindPoint:
@@ -231,8 +236,17 @@ class Agent:
         ``into`` collects the usage, also when the request fails.
         """
         started = time.monotonic()
-        await self._start_mcp()
         report = TurnReport(usage=into or TaskUsage())
+        # Whoever starts helpers and unattended work runs the hooks around them.
+        own = mode not in {UNATTENDED, "research"}
+        added = ""
+        if own:
+            refusal, added = await self._ask_hooks(request, mode)
+            if refusal:  # Before anything is sent, started, or remembered.
+                report.status, report.text = "refused", refusal
+                report.seconds = time.monotonic() - started
+                return report
+        await self._start_mcp()
         checkpoint = self.checkpoints.begin(" ".join(request.split())[:200])
         turn = self.turn = TurnContext(mode=mode, checkpoint=checkpoint)
         if not self.system_prompt:
@@ -250,13 +264,19 @@ class Agent:
                 agent, task, model, report
             )
         note = MODE_NOTES.get(mode)
+        content = f"{note}\n\n{request}" if note else request
         self._add(
             MessageRole.USER,
-            f"{note}\n\n{request}" if note else request,
+            f"{content}\n\n{hook_note(added)}" if added else content,
             **({"images": list(images)} if images else {}),
         )
         try:
             await self._loop(request, model, turn, report)
+            went_on = 0
+            while own and (reason := await self._tell_done(turn, report, went_on)):
+                went_on += 1
+                self._add(MessageRole.USER, go_on_request(reason))
+                await self._loop(request, model, turn, report)
         finally:
             self.turn = None
             self._answer_open_calls()
@@ -264,14 +284,41 @@ class Agent:
             report.changed = point.changed = checkpoint.changed
             report.seconds = time.monotonic() - started
             self._save(request, model, report)
-        if mode not in {UNATTENDED, "research"}:  # Whoever started those tells about the end.
-            await self.tell_hooks(report.status, report.changed, report.text)
         return report
 
-    async def tell_hooks(self, status: str, changed: List[str], text: str) -> None:
-        problems = await self.toolbox.hooks.finished(self.root_path, status, changed, text)
+    async def _ask_hooks(self, request: str, mode: str) -> Tuple[str, str]:
+        """Return why the user's hooks refuse the request, and what they add to it."""
+        hooks = self.toolbox.hooks
+        if not self._started:
+            self._started = True
+            told = await hooks.started(self.root_path, resumed=bool(self.messages))
+            self._tell_failed(told.problems)
+            self._start_context = told.context
+        told = await hooks.sent(self.root_path, mode, request)
+        if told.refusal:
+            return told.refusal, ""
+        added = "\n".join(part for part in (self._start_context, told.context) if part)
+        self._start_context = ""
+        return "", added
+
+    async def _tell_done(self, turn: TurnContext, report: TurnReport, went_on: int) -> str:
+        """Tell the hooks that the work is finished; return why to go on, if one asks."""
+        told = await self.toolbox.hooks.finished(
+            self.root_path, report.status, turn.checkpoint.changed, report.text, went_on
+        )
+        self._tell_failed(told.problems)
+        if not told.go_on or report.status != "done":
+            return ""
+        if went_on >= MAX_GO_ON:  # A hook that never has enough must not spend without end.
+            limit = "A hook asked Anka to go on once more, but {count} times is the limit"
+            self.events.notice(t(limit, count=MAX_GO_ON))
+            return ""
+        self.events.notice(t("A hook asked Anka to go on: {reason}", reason=told.go_on))
+        return told.go_on
+
+    def _tell_failed(self, problems: Sequence[str]) -> None:
         for problem in problems:
-            self.events.notice(f"A hook failed: {problem}")
+            self.events.notice(t("A hook failed: {problem}", problem=problem))
 
     async def _research(self, questions: List[str], model: str, report: TurnReport) -> str:
         """Let one helper per question work at the same time."""
@@ -747,6 +794,10 @@ class Agent:
             usage.record(response)
         summary = THINKING.sub("", response.text).strip()
         text = f"[Summary of the conversation so far]\n{summary}"
+        if self.turn is None or self.turn.mode not in {UNATTENDED, "research"}:
+            told = await self.toolbox.hooks.summarized(self.root_path, bool(current_request))
+            self._tell_failed(told.problems)
+            text += f"\n\n{hook_note(told.context)}" if told.context else ""
         if current_request:
             text += f"\n\n[Continue with the current request]\n{current_request}"
         metadata = {}
@@ -860,6 +911,15 @@ class Agent:
             )
         )
         self.sessions.save_session(session)
+
+
+def hook_note(context: str) -> str:
+    """Mark what a hook added, so that the model knows where it is from."""
+    return f"[Added by a hook of the user:\n{context}]"
+
+
+def go_on_request(reason: str) -> str:
+    return f"[A hook of the user asks you to go on with this request:\n{reason}]"
 
 
 def repair_request(failure: str) -> str:

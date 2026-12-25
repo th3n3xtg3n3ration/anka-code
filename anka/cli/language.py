@@ -327,6 +327,19 @@ TURKISH: Dict[str, str] = {
     "Yes, always allow {what} in this project": "Evet, bu projede hep izin ver: {what}",
     "exactly this": "yalnızca bu komut",
     "● Anka needs you": "● Anka seni bekliyor",
+    "Anka needs you": "Anka seni bekliyor",
+    "Anka is done": "Anka işini bitirdi",
+    "Refused by a hook": "Bir kanca reddetti",
+    "A hook failed: {problem}": "Bir kanca başarısız oldu: {problem}",
+    "A hook of yours refused this request: {reason}": "Kancalarından biri bu isteği reddetti: {reason}",
+    "A hook of yours refused this task: {reason}": "Kancalarından biri bu görevi reddetti: {reason}",
+    "A hook asked Anka to go on: {reason}": "Bir kanca Anka'dan devam etmesini istedi: {reason}",
+    "A hook asked Anka to go on once more, but {count} times is the limit": (
+        "Bir kanca Anka'dan bir kez daha devam etmesini istedi, ama sınır {count} kez"
+    ),
+    "A hook asked to go on, which only works in the console": (
+        "Bir kanca devam edilmesini istedi; bu yalnızca konsolda çalışır"
+    ),
     "Anka is working": "Anka çalışıyor",
     "Earlier requests": "Önceki istekler",
     "↑↓ choose · Enter confirm · Esc cancel": "↑↓ seç · Enter onayla · Esc vazgeç",
