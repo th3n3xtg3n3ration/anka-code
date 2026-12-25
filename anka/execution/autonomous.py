@@ -102,6 +102,7 @@ class TaskOutcome:
             "task_id": self.task_id,
             "requests": self.usage.requests,
             "tokens": self.usage.total_tokens,
+            "thinking_tokens": self.usage.thinking_tokens,
             "cost_usd": round(self.usage.cost_usd, 6),
             "models": dict(self.usage.models),
         }
@@ -161,6 +162,8 @@ class AutonomousExecutor:
         self.attempts = config.unattended.attempts
         # Takes over from the second attempt on; empty means the same model again.
         self.retry_model = config.unattended.retry_model
+        # From the user's own settings, or --effort; empty leaves it to the model.
+        self.effort = config.effort
         # Shared by tasks that run side by side.
         self.lane = lane or Lane()
         self._copied_at = 0
@@ -372,6 +375,7 @@ class AutonomousExecutor:
                 linters=self.linters,
                 hooks=self.hooks,
             )
+            agent.effort = self.effort
             agent.toolbox.project = self.project
             self.validator.project = self.project
             try:

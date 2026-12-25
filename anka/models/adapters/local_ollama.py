@@ -94,6 +94,10 @@ class OllamaAdapter(ModelAdapter):
         }
         if tools:
             payload["tools"] = chat_tools(tools)
+        self.sent_effort = bool(self.effort)
+        if self.sent_effort:
+            # A level for models that have levels; others fall back to how they think.
+            payload["think"] = self.effort
 
         url = f"{self.host.rstrip('/')}/api/chat"
         if self.on_stream is not None:

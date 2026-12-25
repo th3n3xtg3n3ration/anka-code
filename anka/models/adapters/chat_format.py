@@ -127,6 +127,13 @@ def chat_tools(tools: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [{"type": "function", "function": dict(tool)} for tool in tools]
 
 
+def reasoning_tokens(usage: Dict[str, Any]) -> int:
+    """Return the thinking part of the completion tokens, where a provider reports it."""
+    details = usage.get("completion_tokens_details")
+    count = details.get("reasoning_tokens") if isinstance(details, dict) else 0
+    return count if isinstance(count, int) and count > 0 else 0
+
+
 def read_tool_calls(message: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Normalize the calls of a completion message."""
     calls = []

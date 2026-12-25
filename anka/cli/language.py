@@ -511,6 +511,13 @@ TURKISH: Dict[str, str] = {
     "How should changes be handled?": "Değişiklikler nasıl yapılsın?",
     "Choose one of: {names}": "Şunlardan birini seç: {names}",
     "Mode: {mode}": "Mod: {mode}",
+    "Effort": "Efor",
+    "Effort: {effort}": "Efor: {effort}",
+    "How hard the model thinks, for this session": "Modelin ne kadar derin düşüneceği, bu oturum için",
+    "How hard should the model think?": "Model ne kadar derin düşünsün?",
+    "send nothing; the model decides": "hiçbir şey gönderme; model karar verir",
+    "not set; the model decides": "ayarlı değil; model karar verir",
+    " (not taken by this model)": " (bu model kabul etmiyor)",
     "No model is available: /login adds a provider": (
         "Kullanılabilecek model yok: /login ile sağlayıcı ekle"
     ),

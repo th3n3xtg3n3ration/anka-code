@@ -13,6 +13,7 @@ from typing import Any, Dict, Optional, Sequence
 import yaml
 
 from anka.agent.skills import split_head
+from anka.gateway.base import EFFORTS
 from anka.workspace import config_root
 
 FOLDERS = (".anka/agents", ".agents/agents", ".claude/agents")
@@ -29,6 +30,8 @@ class Specialist:
     path: Path
     # Only from the user's own folder: a project must not choose who gets paid.
     model: str = ""
+    # From there only as well, because thinking harder costs more.
+    effort: str = ""
 
 
 def find_specialists(root_path: Path) -> Dict[str, Specialist]:
@@ -50,13 +53,16 @@ def _load(path: Path, with_model: bool) -> Optional[Specialist]:
         description = " ".join(str(fields["description"]).split())[:500]
         name = str(fields.get("name") or path.stem).strip().lower()
         model = str(fields.get("model") or "") if with_model else ""
+        effort = str(fields.get("effort") or "").strip().lower() if with_model else ""
     except (OSError, UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError, AttributeError):
         return None
     if not description or not body.strip() or len(name) > 64:
         return None
     if not name.replace("-", "").isalnum():
         return None
-    return Specialist(name, description, body.strip()[:MAX_PROMPT_CHARS], path, model)
+    # An unknown word counts as not set: the agent then works like the session.
+    effort = effort if effort in EFFORTS else ""
+    return Specialist(name, description, body.strip()[:MAX_PROMPT_CHARS], path, model, effort)
 
 
 def specialist_spec(agents: Sequence[Specialist]) -> Dict[str, Any]:

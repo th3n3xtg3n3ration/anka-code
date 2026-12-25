@@ -5,6 +5,7 @@ Anka Model Adapter - Google Gemini
 import json
 import logging
 import os
+import re
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import quote
 
@@ -19,6 +20,11 @@ from anka.models.base import ModelAdapter, ModelCapabilities, ModelResponse
 from anka.protocols.messages import AnkaMessage
 
 logger = logging.getLogger("anka.models.adapters.google")
+
+# What Google's own table gives the 2.5 models for low, medium and high.
+THINKING_BUDGETS = {"low": 1_024, "medium": 8_192, "high": 24_576}
+# These have no thinking to set, and reject the field.
+NO_THINKING = re.compile(r"gemini-(?:1\.|2\.0)")
 
 
 def _declaration(tool: Dict[str, Any]) -> Dict[str, Any]:
@@ -55,6 +61,14 @@ class GoogleAdapter(ModelAdapter):
             reasoning_score=0.88,
         )
 
+    def _thinking(self) -> Dict[str, Any]:
+        """Say the effort as this generation takes it: a budget, a level, or not at all."""
+        if self.effort not in THINKING_BUDGETS or NO_THINKING.search(self.model_name):
+            return {}
+        if "gemini-2.5" in self.model_name:
+            return {"thinkingBudget": THINKING_BUDGETS[self.effort]}
+        return {"thinkingLevel": self.effort}
+
     async def complete(
         self,
         messages: List[AnkaMessage],
@@ -74,6 +88,10 @@ class GoogleAdapter(ModelAdapter):
                 "maxOutputTokens": max_tokens or 2048,
             },
         }
+        thinking = self._thinking()
+        self.sent_effort = bool(thinking)
+        if thinking:
+            payload["generationConfig"]["thinkingConfig"] = thinking
         if system_prompt:
             payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
         if tools:
@@ -121,6 +139,7 @@ class GoogleAdapter(ModelAdapter):
             raw_response=result,
             tool_calls=calls,
             native={"provider": "gemini", "content": parts},
+            thinking_tokens=int(usage.get("thoughtsTokenCount") or 0),
         )
 
     @staticmethod

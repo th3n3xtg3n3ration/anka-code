@@ -4,7 +4,12 @@ import logging
 import os
 from typing import Any, Dict, List, Optional
 
-from anka.models.adapters.chat_format import chat_messages, chat_tools, read_tool_calls
+from anka.models.adapters.chat_format import (
+    chat_messages,
+    chat_tools,
+    read_tool_calls,
+    reasoning_tokens,
+)
 from anka.models.adapters.http import post_json, stream_chat_completion
 from anka.models.base import ModelAdapter, ModelCapabilities, ModelResponse
 from anka.protocols.messages import AnkaMessage
@@ -70,6 +75,10 @@ class OpenRouterAdapter(ModelAdapter):
             payload["provider"] = {"sort": "throughput"}
             # Free models otherwise reason for up to a minute about trivial requests.
             payload["reasoning"] = {"enabled": False}
+        self.sent_effort = bool(self.effort)
+        if self.sent_effort:
+            # What the user asked for also beats the switch-off above.
+            payload["reasoning"] = {"effort": self.effort}
 
         if tools:
             payload["tools"] = chat_tools(tools)
@@ -125,4 +134,5 @@ class OpenRouterAdapter(ModelAdapter):
             tool_calls=calls,
             finish_reason=str(choices[0].get("finish_reason") or "stop"),
             raw_response=result,
+            thinking_tokens=reasoning_tokens(usage),
         )

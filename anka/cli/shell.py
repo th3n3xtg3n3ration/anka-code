@@ -66,7 +66,7 @@ from anka.execution.lane import Lane
 from anka.execution.process import GIT
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.execution.worker import TaskWorker
-from anka.gateway import AIGateway, ledger, resolve_default_model
+from anka.gateway import EFFORTS, AIGateway, ledger, resolve_default_model
 from anka.gateway.router import FREE_MODEL, endpoint_models, save_model
 from anka.github import read_failed_checks
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
@@ -136,6 +136,8 @@ class AnkaInteractiveShell:
         self.permissions = Permissions(self.root_path)
         # Set by /model, so that the choice also beats ANKA_MODEL.
         self.model_override = ""
+        # From the user's own settings; /effort changes it for this session.
+        self.effort = self.cfg.effort
         # What was sent, and the part of it that the user typed.
         self.last_request: Tuple[str, str] = ("", "")
         self.screen = Screen(
@@ -150,6 +152,7 @@ class AnkaInteractiveShell:
             arguments={
                 "/model": lambda: [*self._usable_models(), "auto"],
                 "/mode": lambda: MODES,
+                "/effort": lambda: (*EFFORTS, "off"),
                 "/theme": lambda: [*PALETTES, *MASCOTS],
                 "/language": lambda: language.LANGUAGES,
                 "/login": self._login_providers,
@@ -183,6 +186,7 @@ class AnkaInteractiveShell:
             hooks=Hooks(**self.cfg.hooks.model_dump()),
             web=WebSearch(self.cfg.search.engine, self.cfg.search.url, self.cred_mgr.get_key),
         )
+        self.agent.effort = self.effort
         self.handlers: Dict[str, Callable[[str], Awaitable[None]]] = {
             name: getattr(self, f"_command_{name[1:]}") for name in COMMANDS
         }
@@ -746,6 +750,7 @@ class AnkaInteractiveShell:
                 "Project": str(self.root_path),
                 "Git": t(git) if git == "no git" else f"{git}, {t(tree)}",
                 "Model": self._model_name() + ("" if self._has_model() else t(" (not available)")),
+                "Effort": self._effort_text(),
                 "Mode": t(MODES[self.state.mode]),
                 "Sandbox": sandbox,
                 "Queue": t(
@@ -979,6 +984,7 @@ class AnkaInteractiveShell:
                 live=False,  # Drawn above the prompt instead.
                 lane=lane,
             )
+            executor.effort = self.effort
             running[:] = [executor]
             return executor
 
@@ -1062,6 +1068,29 @@ class AnkaInteractiveShell:
         self.console.print(
             f"{t('Model: ')}[bold]{escape(self._model_name())}[/bold]", highlight=False
         )
+
+    async def _command_effort(self, argument: str) -> None:
+        choice: Optional[str] = argument.lower()
+        if not choice:
+            options = [Option(name, name) for name in EFFORTS]
+            options.append(Option("off", "off", t("send nothing; the model decides")))
+            choice = await self.screen.choose_async(
+                t("How hard should the model think?"), options, self.effort or "off"
+            )
+        if not choice:
+            return
+        if choice not in (*EFFORTS, "off"):
+            names = ", ".join((*EFFORTS, "off"))
+            raise RuntimeError(t("Choose one of: {names}", names=names))
+        self.effort = self.agent.effort = "" if choice == "off" else choice
+        self.console.print(t("Effort: {effort}", effort=self._effort_text()))
+
+    def _effort_text(self) -> str:
+        """Say the effort, and whether the model of this session refused it."""
+        if not self.effort:
+            return t("not set; the model decides")
+        refused = self._model_name() in self.gateway.no_effort
+        return self.effort + (t(" (not taken by this model)") if refused else "")
 
     async def _command_theme(self, argument: str) -> None:
         if argument:

@@ -780,3 +780,21 @@ def test_a_summary_keeps_what_the_user_names(console_shell):
     assert console_shell.agent.messages[0].content.endswith("Short.")
     console_shell.run("/compact")
     assert "in detail" not in gateway.requests[2].system_prompt
+
+
+def test_effort_is_chosen_for_the_session_and_shown(console_shell):
+    assert "not set; the model decides" in console_shell.run("/status")
+    assert "Effort: high" in console_shell.run("/effort HIGH")
+    assert (console_shell.effort, console_shell.agent.effort) == ("high", "high")
+    console_shell.gateway.no_effort.add(console_shell._model_name())
+    assert "high (not taken by this model)" in console_shell.run("/status")
+    with pytest.raises(RuntimeError, match="low, medium, high, off"):
+        console_shell.run("/effort extreme")
+    assert "not set" in console_shell.run("/effort off")
+    assert console_shell.agent.effort == ""
+
+
+def test_effort_starts_from_the_users_settings(console_shell, monkeypatch):
+    (config_root() / "anka.yaml").write_text("effort: medium\n", encoding="utf-8")
+    again = AnkaInteractiveShell()
+    assert (again.effort, again.agent.effort) == ("medium", "medium")
