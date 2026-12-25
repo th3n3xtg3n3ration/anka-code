@@ -121,7 +121,7 @@ TURKISH: Dict[str, str] = {
     "Checking the condition": "Koşula bakıyor",
     "Condition holds": "Koşul sağlanıyor",
     "Condition fails": "Koşul sağlanmıyor",
-    "round {number} of {count}": "{count} turun {number}.si",
+    "round {number} of {count}": "tur {number}/{count}",
     "The condition holds already, so nothing was changed.": (
         "Koşul zaten sağlanıyor, bu yüzden hiçbir şey değişmedi."
     ),
