@@ -46,6 +46,7 @@ from anka.cli.context import WorkspaceDetector
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, CredentialManager
 from anka.cli.diagnostics import render_checks, run_checks
 from anka.cli.language import counted, t
+from anka.cli.notify import Notifier
 from anka.cli.ui import ComposerState
 from anka.cli.ui.agent_view import AgentView
 from anka.cli.ui.composer import MODES, Status
@@ -78,6 +79,8 @@ PALETTES_HINTS = {name: palette.description for name, palette in PALETTES.items(
 MODE_ALIASES = {"safe": "ask", "autonomous": "auto", "act": "ask"}
 STATUS_COLORS = {"succeeded": "green", "failed": "red", "running": "cyan", "cancelled": "yellow"}
 MAX_DIFF_LINES = 400
+# Of a question, for the hooks that hear that Anka waits.
+MAX_ABOUT_CHARS = 500
 
 INIT_REQUEST = """\
 Write AGENTS.md in the project folder: a short guide for coding agents that work here. Explore the
@@ -156,7 +159,10 @@ class AnkaInteractiveShell:
             extra_commands=self._own_command_names,
             history_path=config_root() / "history",
         )
-        self.view = AgentView(self.console, self.screen, on_always=self._stop_asking)
+        self.notifier = Notifier(self.cfg.notify, self.root_path, self.screen.ring)
+        self.view = AgentView(
+            self.console, self.screen, on_always=self._stop_asking, on_waiting=self._waiting
+        )
         validation = self.cfg.validation
         self.validator = WorkspaceValidator(
             self.root_path, validation.commands, validation.timeout_seconds
@@ -411,9 +417,13 @@ class AnkaInteractiveShell:
             window = self.gateway.context_window(model)
             self.state.context = self.agent.context_tokens / window
         self._count(report.usage.total_tokens, report.usage.cost_usd)
+        if report.status == "refused":
+            said = t("A hook of yours refused this request: {reason}", reason=report.text)
+            self.console.print(Text(f"! {printable(said)}", style=LOOK.warn))
+            self.screen.outcome = Status("waiting", "Refused by a hook")
+            return report
         self._footer(report)
-        if report.seconds > 15:
-            self.screen.ring()
+        self.notifier.turn_ended(report.seconds)
         if mode == "plan" and self.state.mode == "plan" and report.text:
             await self._offer_plan()
         return report
@@ -448,6 +458,14 @@ class AnkaInteractiveShell:
 
     def _stop_asking(self) -> None:
         self.state.mode = "auto"
+
+    async def _waiting(self, kind: str, about: str) -> None:
+        """Anka waits for the user: ask for attention, and tell the user's hooks."""
+        self.notifier.needs_you()
+        hooks = self.agent.toolbox.hooks
+        told = await hooks.waiting(self.root_path, self.state.mode, kind, about[:MAX_ABOUT_CHARS])
+        for problem in told.problems:
+            self.view.notice(t("A hook failed: {problem}", problem=problem))
 
     def _mode_changed(self) -> None:
         """Shift+Tab also applies to the work in progress."""

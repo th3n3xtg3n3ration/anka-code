@@ -208,10 +208,11 @@ class AutonomousExecutor:
         if outcome.status == "failed":
             self.view.failed(outcome.error or "Unknown error")
         said = outcome.error or outcome.text
-        for problem in await self.hooks.finished(
-            self.root_path, outcome.status, outcome.files, said
-        ):
+        told = await self.hooks.finished(self.root_path, outcome.status, outcome.files, said)
+        for problem in told.problems:
             self.view.notice(f"A hook failed: {problem}")
+        if told.go_on:  # The copy is gone by now, and nobody may be there to pay for more.
+            self.view.notice("A hook asked to go on, which only works in the console")
         return outcome.succeeded
 
     async def _execute(self, outcome: TaskOutcome, user_prompt: str, approval_mode: str) -> None:

@@ -9,7 +9,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 
 class ConfigError(RuntimeError):
@@ -85,6 +92,12 @@ class HooksConfig(BaseModel):
     before_tool: Dict[str, str] = Field(default_factory=dict)
     after_tool: Dict[str, str] = Field(default_factory=dict)
     done: List[str] = Field(default_factory=list)
+    # Commands for the first request of a conversation, for each request, for the
+    # moments in which Anka waits for the user, and for each summary.
+    session_start: List[str] = Field(default_factory=list)
+    prompt: List[str] = Field(default_factory=list)
+    needs_input: List[str] = Field(default_factory=list)
+    compact: List[str] = Field(default_factory=list)
 
 
 class UnattendedConfig(BaseModel):
@@ -114,11 +127,28 @@ class AnkaCLIConfig(BaseModel):
     mcp_servers: Dict[str, McpServerConfig] = Field(default_factory=dict)
     search: SearchConfig = Field(default_factory=SearchConfig)
     hooks: HooksConfig = Field(default_factory=HooksConfig)
+    # How Anka asks for attention when it waits for the user or ends a long turn.
+    notify: Literal["bell", "desktop", "off"] = "bell"
     unattended: UnattendedConfig = Field(default_factory=UnattendedConfig)
+
+    @field_validator("notify", mode="before")
+    @classmethod
+    def _yaml_words(cls, value: Any) -> Any:
+        # YAML reads a bare off as "no", and on as "yes".
+        return {False: "off", True: "bell"}.get(value, value) if isinstance(value, bool) else value
 
 
 # A repository must not choose where code is sent, what is spent, or which programs start.
-PERSONAL_SETTINGS = ("endpoints", "fallback_models", "mcp_servers", "search", "hooks", "unattended")
+# Nor what shows up on the user's desktop.
+PERSONAL_SETTINGS = (
+    "endpoints",
+    "fallback_models",
+    "mcp_servers",
+    "search",
+    "hooks",
+    "notify",
+    "unattended",
+)
 
 
 class ConfigManager:
