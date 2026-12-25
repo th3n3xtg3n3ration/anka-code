@@ -624,7 +624,7 @@ class AgentView(AgentEvents):
         self._shown_note = True
         title = t("Keep this note?") if kept else t("Remove this note?")
         options = [Option("yes", t("Yes"), key="y"), Option("no", t("No, go on without"), key="n")]
-        answer = await self._question(title, options)
+        answer = await self._question(title, options, "note", printable(request.detail))
         self.step_started = self.last_output = time.monotonic()
         return Decision(answer == "yes")
 

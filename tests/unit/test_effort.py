@@ -6,6 +6,7 @@ import pytest
 from typer.testing import CliRunner
 
 from anka.agent import Agent, AgentEvents
+from anka.agent.policy import Policy
 from anka.agent.specialists import find_specialists
 from anka.cli.config import ConfigManager
 from anka.cli.config.manager import ConfigError, EndpointConfig
@@ -318,6 +319,7 @@ class Task:
     def __init__(self, **_options):
         self.effort, self.second_look, self.attempts, self.retry_model = "low", False, 1, ""
         self.last_outcome = None
+        self.policy = Policy()
         Task.made.append(self)
 
     async def execute_autonomous_task(self, *_arguments, **_options):
