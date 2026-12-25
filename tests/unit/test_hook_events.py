@@ -162,6 +162,24 @@ async def test_a_refused_request_is_never_sent_or_remembered(root, guard, why):
     assert agent.sessions.get_or_create_session().turns == []
 
 
+async def test_the_guard_for_requests_holds_for_tasks_too(root):
+    def task(guard):
+        gateway = ScriptedGateway("Hello.")
+        executor = AutonomousExecutor(root_path=root, gateway=gateway, model_name=MODEL)
+        executor.live, executor.hooks = False, Hooks(prompt=[guard])
+        executor.console = executor.view.console = Console(file=StringIO(), width=200)
+        return executor, gateway
+
+    executor, gateway = task("grep -q password && { echo 'no passwords'; exit 1; } || exit 0")
+    assert not await executor.execute_autonomous_task("the password is x", approval_mode="Plan")
+    assert "refused this task: no passwords" in executor.last_outcome.error
+    assert gateway.requests == []
+
+    executor, gateway = task(answer(context="The ticket is ANKA-7"))
+    assert await executor.execute_autonomous_task("say hello", approval_mode="Plan")
+    assert "[Added by a hook of the user:\nThe ticket is ANKA-7]" in sent(gateway, 0)
+
+
 async def test_a_conversation_tells_its_start_once(root, tmp_path):
     log = tmp_path / "log"
     hooks = Hooks(session_start=[logged(log), answer(context="Today is a holiday")])
@@ -361,6 +379,7 @@ def test_the_new_texts_have_a_turkish_form():
         "Refused by a hook",
         "A hook failed: {problem}",
         "A hook of yours refused this request: {reason}",
+        "A hook of yours refused this task: {reason}",
         "A hook asked Anka to go on: {reason}",
         "A hook asked Anka to go on once more, but {count} times is the limit",
         "A hook asked to go on, which only works in the console",

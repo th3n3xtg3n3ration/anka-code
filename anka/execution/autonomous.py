@@ -20,7 +20,7 @@ from anka.agent.checks import (
     unnoticed_request,
     untested_request,
 )
-from anka.agent.engine import repair_request
+from anka.agent.engine import hook_note, repair_request
 from anka.agent.hooks import Hooks
 from anka.agent.permissions import Permissions
 from anka.agent.tools import UNATTENDED
@@ -199,6 +199,13 @@ class AutonomousExecutor:
                 raise RuntimeError(
                     "Another task ran in this project since, so this one cannot be continued"
                 )
+            # A guard of the user for requests holds for tasks too, before anything is sent.
+            told = await self.hooks.sent(self.root_path, approval_mode.lower(), user_prompt)
+            if told.refusal:
+                refused = "A hook of yours refused this task: {reason}"
+                raise RuntimeError(t(refused, reason=told.refusal))
+            if told.context:
+                user_prompt = f"{user_prompt}\n\n{hook_note(told.context)}"
             await self._execute(outcome, user_prompt, approval_mode.lower())
         except Exception as exc:
             outcome.status = "failed"
