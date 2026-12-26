@@ -15,6 +15,9 @@ New for you:
 - **What Anka decided for you.** A request always leaves something open. Anka now lists up to five
   such choices after the proof, each with the other option. Say "change the first one", or press
   "Take the other option" in the desktop window, and only that is changed.
+- **Work that survives a kill.** When the computer restarts or a worker is killed in the middle of a
+  queued task, the next `anka work` first takes back what was written half, then does the task
+  again at once. A tool in the repository kills a worker at random moments and checks the result.
 - **More computers.** Every version is now also tested on Macs with Intel and Apple chips, and on
   Linux and Windows with ARM.
 - **A guide sorted by what you want to do**, with every command, key and setting. Tests keep it
@@ -25,6 +28,8 @@ Repaired:
 - An empty or far too short summary of a long conversation is never kept. Anka asks again with less
   text, and else writes down your requests, the plan and the changed files itself. Your requests
   now stay word for word.
+- `validation.examples` (off): turns the sentences of your request into small tests and runs them on
+  the change. It stays off until our own measurement shows that it helps.
 - The build caches of all projects together stay below 6 GB. Before, only each one had a limit.
 
 ## 0.29.0 (2026-12-26)

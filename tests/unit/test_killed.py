@@ -2,6 +2,7 @@
 
 import importlib.util
 import os
+import sqlite3
 import subprocess
 import sys
 import time
@@ -42,7 +43,7 @@ def dead_owner() -> str:
     """The owner of a worker that has already exited, as the store writes it."""
     process = subprocess.Popen([sys.executable, "-c", "pass"])
     process.wait()
-    return f"{process.pid}-killed"
+    return store_module.owner_name(process.pid)
 
 
 @posix_only
@@ -57,9 +58,26 @@ def test_killed_worker_gives_its_task_back_at_once(store, tmp_path):
 
 def test_live_worker_keeps_its_task(store, tmp_path):
     store.submit(tmp_path, "long task")
-    assert store.claim_next(tmp_path, f"{os.getpid()}-busy") is not None
+    assert store.claim_next(tmp_path, store_module.owner_name(os.getpid())) is not None
     assert store.claim_next(tmp_path, "another-worker") is None
     assert store.counts(tmp_path) == {RUNNING: 1}
+
+
+@posix_only
+def test_a_worker_of_another_computer_or_container_is_not_judged_by_its_pid(store, tmp_path):
+    """Two of them may share the Anka folder; a pid of one says nothing in the other."""
+    store.submit(tmp_path, "long task")
+    pid, _computer, rest = dead_owner().split("-")
+    assert store.claim_next(tmp_path, f"{pid}-elsewhere-{rest}") is not None
+    assert store.claim_next(tmp_path, "another-worker") is None
+
+
+def test_a_worker_that_fell_silent_counts_as_interrupted(store, tmp_path, monkeypatch):
+    store.submit(tmp_path, "long task")
+    store.claim_next(tmp_path, "silent-worker")
+    monkeypatch.setattr(store_module, "HEARTBEAT_TIMEOUT_SECONDS", -1.0)
+    # So the next worker takes back what the silent one may have written half.
+    assert store.claim_next(tmp_path, "another-worker").interrupted == 1
 
 
 @posix_only
@@ -106,3 +124,14 @@ def test_three_kills_and_the_task_still_ends_right(tmp_path):
     assert report["ok"], report
     # About 10 seconds on an idle machine; the limit is wide because the machine may be busy.
     assert time.monotonic() - started < 60
+
+
+def test_a_queue_of_an_older_version_can_be_looked_at(store, tmp_path):
+    store.submit(tmp_path, "long task")
+    connection = sqlite3.connect(store.path)
+    for name in ("wait_until", "interrupted"):
+        connection.execute(f"ALTER TABLE tasks DROP COLUMN {name}")
+    connection.commit()
+    connection.close()
+    [task] = TaskStore.open_read_only(store.path).list(tmp_path)
+    assert (task.wait_until, task.interrupted) == (None, 0)

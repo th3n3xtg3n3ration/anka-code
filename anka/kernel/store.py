@@ -522,6 +522,7 @@ class TaskStore:
 
     @staticmethod
     def _record(row: sqlite3.Row) -> TaskRecord:
+        columns = row.keys()
         return TaskRecord(
             id=row["id"],
             workspace=row["workspace"],
@@ -538,6 +539,7 @@ class TaskStore:
             result=json.loads(row["result"] or "{}"),
             repeated=(row["idempotency_key"] or "").startswith("every-"),
             until=row["until_command"] or "",
-            wait_until=row["wait_until"],
-            interrupted=row["interrupted"],
+            # `anka screen` only reads, also a file made before these columns.
+            wait_until=row["wait_until"] if "wait_until" in columns else None,
+            interrupted=row["interrupted"] if "interrupted" in columns else 0,
         )

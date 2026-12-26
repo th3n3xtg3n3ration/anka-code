@@ -35,6 +35,7 @@
 "Use it for free work? Google uses free requests to improve its products. Only if billing is off in this project.": "무료 작업에 사용할까요? Google은 무료 요청을 제품 개선에 사용합니다. 이 프로젝트에서 결제가 꺼져 있을 때만 해당됩니다.",
 "Use it for free work? Only with the free plan: a paid plan's key costs money.": "무료 작업에 사용할까요? 무료 요금제에서만: 유료 요금제의 키는 비용이 듭니다.",
 "Use it for free work? Only the free models Anka lists are used.": "무료 작업에 사용할까요? Anka가 나열한 무료 모델만 사용합니다.",
+"The worker stopped unexpectedly too often": "작업 프로세스가 예기치 않게 너무 자주 멈췄습니다",
 "Arrow keys move the mark, Shift for bigger steps, Enter marks it.": "방향키로 표시를 옮기고, Shift를 누르면 더 크게 움직이며, Enter로 표시합니다.",
 "Marked {element}": "{element} 표시함",
 "Page": "페이지",

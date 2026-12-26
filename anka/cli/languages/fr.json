@@ -35,6 +35,7 @@
 "Use it for free work? Google uses free requests to improve its products. Only if billing is off in this project.": "L'utiliser pour un travail gratuit ? Google utilise les requêtes gratuites pour améliorer ses produits. Seulement si la facturation est désactivée dans ce projet.",
 "Use it for free work? Only with the free plan: a paid plan's key costs money.": "L'utiliser pour un travail gratuit ? Seulement avec le plan gratuit : la clé d'un plan payant coûte de l'argent.",
 "Use it for free work? Only the free models Anka lists are used.": "L'utiliser pour un travail gratuit ? Seuls les modèles gratuits listés par Anka sont utilisés.",
+"The worker stopped unexpectedly too often": "Le processus de travail s'est arrêté trop souvent de façon inattendue",
 "Arrow keys move the mark, Shift for bigger steps, Enter marks it.": "Les flèches déplacent la marque, Maj pour des pas plus grands, Entrée la pose.",
 "Marked {element}": "{element} marqué",
 "Page": "Page",

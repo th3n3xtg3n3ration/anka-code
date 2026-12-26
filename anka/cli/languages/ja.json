@@ -35,6 +35,7 @@
 "Use it for free work? Google uses free requests to improve its products. Only if billing is off in this project.": "無料の作業に使いますか？Google は無料のリクエストを製品の改善に使います。このプロジェクトで課金が無効な場合のみ。",
 "Use it for free work? Only with the free plan: a paid plan's key costs money.": "無料の作業に使いますか？無料プランのみ：有料プランのキーは費用がかかります。",
 "Use it for free work? Only the free models Anka lists are used.": "無料の作業に使いますか？Anka が挙げる無料モデルだけを使います。",
+"The worker stopped unexpectedly too often": "作業プロセスが予期せず止まった回数が多すぎます",
 "Arrow keys move the mark, Shift for bigger steps, Enter marks it.": "矢印キーでマークを動かします。Shift で大きく動かし、Enter で確定します。",
 "Marked {element}": "{element} をマークしました",
 "Page": "ページ",
