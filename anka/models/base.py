@@ -52,6 +52,10 @@ class ModelAdapter(ABC):
         self.effort = ""
         # Whether the last request carried it, so that a refusal can be tried without.
         self.sent_effort = False
+        # The JSON schema the answer must have, when the adapter can force it.
+        self.schema: Optional[Dict[str, Any]] = None
+        # Set when the model refused to be asked not to think, so it is not asked again.
+        self.think_refused = False
 
     @abstractmethod
     def capabilities(self) -> ModelCapabilities:

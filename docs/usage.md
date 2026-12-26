@@ -39,6 +39,11 @@ languages of the console, and Anka does what the matching command would do:
 Anka shows the command it runs as `→ /command`, so you learn the command, and
 you can always type it yourself. Commands stay for those who like them.
 
+Smaller models, such as local ones, free ones, and models with mini, nano, small or 14b or
+less in their name, pick the command less reliably. For a short line of words they get one
+extra short request first, which only asks which command the line means and costs a few
+tokens. With such a model, undo and new always ask first, even as the first step.
+
 Some things Anka asks about first, with the whole command shown and No as the
 default: undo, rewind, new, resume, fork, loop, goal, work, queue changes,
 switching to `auto` mode, changing the model, and notes. Undo, new, stopping

@@ -94,10 +94,14 @@ class OllamaAdapter(ModelAdapter):
         }
         if tools:
             payload["tools"] = chat_tools(tools)
-        self.sent_effort = bool(self.effort)
-        if self.sent_effort:
+        if self.schema is not None:  # The answer's shape is forced, and thinking aloud is no help.
+            payload["format"] = self.schema
+        if self.effort:
             # A level for models that have levels; others fall back to how they think.
             payload["think"] = self.effort
+        elif self.schema is not None and not self.think_refused:
+            payload["think"] = False
+        self.sent_effort = "think" in payload
 
         url = f"{self.host.rstrip('/')}/api/chat"
         if self.on_stream is not None:

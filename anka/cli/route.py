@@ -1,0 +1,258 @@
+"""Small models get one short question first: which console command the request means.
+
+A small model picks the right tool among many poorly, but answers one plain question well.
+So the console asks it, without tools, before the request goes to the agent. Only a named
+action runs; anything else is the normal turn, as if nothing had been asked.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from typing import Callable, Collection, Optional, Tuple
+
+from anka.agent.engine import THINKING
+from anka.cli import actions, language
+from anka.gateway.base import GatewayRequest
+from anka.gateway.metering import TaskUsage
+from anka.gateway.router import FREE_MODEL
+from anka.models.adapters.local_ollama import LOCAL_PREFIX
+from anka.protocols.messages import AnkaMessage, MessageRole
+
+# The measured prompt; change it only after measuring again.
+PROMPT = """You sort what a user types into a coding agent's console, in any language. Reply with the one action the user wants, or none.
+
+none - everything else: questions about the code, and writing, changing, adding, fixing or explaining code, even if it says to find bugs and fix them, to commit afterwards, or to build a thing that is named like an action. Also none if it is unclear.
+goal - keep working until the tests (or a command) pass
+test - only run the tests now
+loop - repeat a request every few minutes or hours; add the interval: loop 20m
+loop_stop - stop repeating
+undo - take back what the agent just did
+rewind - go back to an earlier point of the conversation
+retry - try the last request again
+plan - think this change through first, change nothing yet
+mode_plan - from now on only plan, for all requests
+mode_ask - from now on ask before each edit
+mode_auto - from now on edit without asking
+review - check my changes for bugs, without fixing them
+diff - show what has changed in the files
+commit - commit the changes that are there
+pr - open a pull request
+ci - look at the failed checks on GitHub and fix them
+comments - deal with the review comments of a pull request
+usage - tokens and money spent
+context - what fills the context window
+status - which model and settings are in use
+programs - programs or servers still running in the background
+agents - list the agents
+skills - list the skills
+config - where the settings are
+help - what the console can do
+queue_add - do this task later, put it in the queue
+queue_list - show the queued tasks
+queue_cancel - cancel a queued task; add its number: queue_cancel 3
+work - run the queued tasks now
+remember - keep this in mind for all later conversations
+memory_list - show what is remembered
+new - start a new conversation, forget this one
+resume - continue an earlier conversation, such as yesterday's
+fork - go on in a copy of this conversation
+compact - summarize the conversation to make room
+rename - give this conversation a title; never for code or files
+copy - copy the last answer
+export - save the conversation as a file
+language - change the console's language; add its code: language de
+theme - change the console's colors
+effort - think more or less; add low, medium, high or off: effort high
+model - use another model
+init - write AGENTS.md, the project's instructions
+spec - work with spec files
+
+Examples:
+how much did I spend? -> usage
+bu ay kaç para yaktım -> usage
+don't stop before the tests are green -> goal
+run the tests every 20 minutes -> loop 20m
+undo that -> undo
+az önceki değişikliği geri çevir -> undo
+one more time please -> retry
+what did you change? -> diff
+is something still running? -> programs
+what is waiting in the queue? -> queue_list
+do this later: update the docs -> queue_add
+look my work over for mistakes -> review
+kodumda hata var mı bakar mısın -> review
+plan it first, touch nothing: add coupons -> plan
+stop asking me each time -> mode_auto
+ask me before you edit -> mode_ask
+think harder -> effort high
+this is getting long, summarize it -> compact
+fix the bug in cart.py -> none
+find the bugs and fix them -> none
+add an undo button to the page -> none
+change the name of a variable or a file -> none
+make a dark theme for the website -> none
+write a script that commits files -> none
+add a flag and commit it -> none
+what does this project do? -> none
+sayfaya arama kutusu ekle -> none
+"""
+
+TIMEOUT_SECONDS = 20.0
+MAX_TOKENS = 2_000  # Enough for a reasoning model to finish its thinking and answer.
+# A local model answers in a few words once its answer's shape is forced.
+MAX_TOKENS_LOCAL = 60
+MAX_CHARACTERS = 200
+SMALL_WORDS = frozenset({"nano", "mini", "small", "lite", "tiny"})
+SIZE = re.compile(r"(\d+(?:\.\d+)?)b")
+# Splits at - / : _ and at a full stop, but not inside a number such as 1.5b.
+WORDS = re.compile(r"[-/:_\s]|\.(?=\D)|(?<=\D)\.")
+QUOTES = " \t\"'`*"
+EFFORTS = ("low", "medium", "high", "off")
+# The actions whose argument the model chooses; the others take none, or the user's words.
+MODEL_ARGUMENT = frozenset({"loop", "language", "effort", "queue_cancel", "comments"})
+USER_WORDS = frozenset({"plan", "queue_add", "remember"})
+# The shape of the answer, forced for local models: an action, and maybe its argument.
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "action": {"type": "string", "enum": ["none", *actions.ACTIONS]},
+        "argument": {"type": "string", "maxLength": 20},
+    },
+    "required": ["action"],
+}
+
+
+def is_local_model(model: str) -> bool:
+    """Whether a model runs on this computer, in Ollama; its cloud models do not."""
+    name = model.removeprefix(LOCAL_PREFIX)
+    if name.endswith((":cloud", "-cloud")):
+        return False
+    return model.startswith(LOCAL_PREFIX) or (":" in name and "/" not in name)
+
+
+def is_small(model: str, endpoints: Collection[str] = ()) -> bool:
+    """Whether a model is small enough that the console asks it one question first.
+
+    Local and free models, the user's own endpoints, and names with a word such as mini or a
+    size of 14b or less. Words, not parts of words: gemini is not mini.
+    """
+    if model == FREE_MODEL or model.endswith(":free"):
+        return True
+    if model.partition("/")[0] in endpoints:
+        return True
+    if is_local_model(model):  # An Ollama tag, such as qwen3:4b, runs on this computer.
+        return True
+    for word in WORDS.split(model.lower()):
+        size = SIZE.fullmatch(word)
+        if word in SMALL_WORDS or (size and float(size.group(1)) <= 14):
+            return True
+    return False
+
+
+def worth_asking(text: str) -> bool:
+    """Whether a request is short enough, and plain enough, to be sorted by a small model."""
+    body = text.strip()
+    if not 0 < len(body) <= MAX_CHARACTERS or "\n" in body or "\r" in body:
+        return False
+    return "@" not in body and "```" not in body and not body.startswith(("/", "!", "#"))
+
+
+def pick(reply: str) -> Optional[Tuple[str, str]]:
+    """The action and the argument the model chose, when its reply is exactly one of them."""
+    body = THINKING.sub("", reply or "").strip()
+    if body.startswith("{"):
+        try:
+            answer = json.loads(body)
+        except ValueError:
+            return None
+        if not isinstance(answer, dict) or not isinstance(answer.get("action"), str):
+            return None
+        argument = answer.get("argument", "")
+        if not isinstance(argument, str):
+            return None
+        name, argument = answer["action"].strip().lower(), argument.strip()
+    else:
+        lines = [line.strip() for line in body.splitlines() if line.strip()]
+        if len(lines) != 1:
+            return None
+        line = lines[0].strip(QUOTES)
+        if line.startswith("->"):
+            line = line[2:].strip()
+        name, _, argument = line.strip(QUOTES).rstrip(".").strip().strip(QUOTES).partition(" ")
+        name, argument = name.lower(), argument.strip()
+    if name not in actions.ACTIONS:  # Also none, and anything else.
+        return None
+    return name, argument
+
+
+def build(
+    picked: Optional[Tuple[str, str]], text: str, tests: str = ""
+) -> Optional[Tuple[str, str]]:
+    """The action to run and the argument it gets, or None for the normal turn."""
+    if picked is None:
+        return None
+    name, argument = picked
+    if name in USER_WORDS:  # The user's own words, whatever the model added.
+        argument = text
+    elif name == "loop":  # The model gives the interval; the request is the user's words.
+        if not argument or " " in argument:
+            return None
+        argument = f"{argument} {text}"
+    elif name == "goal":  # The project's own test command, then the user's words.
+        if argument or not tests or " -- " in tests:
+            return None
+        argument = f"{tests} -- {text}"
+    elif name == "language" and argument not in language.LANGUAGES:
+        return None
+    elif name == "effort" and argument not in EFFORTS:
+        return None
+    elif name == "queue_cancel" and not argument.isdigit():
+        return None
+    elif name not in MODEL_ARGUMENT:  # The others take none from the model.
+        argument = ""
+    if actions.problem(name, argument):
+        return None
+    return name, argument
+
+
+def parse(reply: str, text: str, tests: str = "") -> Optional[Tuple[str, str]]:
+    """The console action for a model's reply to a request, or None when there is none."""
+    return build(pick(reply), text, tests)
+
+
+async def route(
+    gateway: object,
+    model: str,
+    text: str,
+    tests: Optional[Callable[[], str]] = None,
+    usage: Optional[TaskUsage] = None,
+) -> Optional[Tuple[str, str]]:
+    """Ask the model which console action the request means; None for the normal turn.
+
+    No tools, no fallback to another model, one attempt. Any error or timeout is None, and so
+    is a cancelled request, which is not caught here: Ctrl+C still stops it.
+    """
+    request = GatewayRequest(
+        messages=[AnkaMessage(MessageRole.USER, text)],
+        system_prompt=PROMPT,
+        model_name=model,
+        max_tokens=MAX_TOKENS_LOCAL if is_local_model(model) else MAX_TOKENS,
+        tools=[],
+        schema=SCHEMA,
+        timeout_seconds=TIMEOUT_SECONDS,
+        max_attempts=1,
+        allow_fallbacks=False,
+    )
+    try:
+        response = await asyncio.wait_for(gateway.execute_request(request), TIMEOUT_SECONDS)
+    except Exception:
+        return None
+    if usage is not None:
+        usage.record(response)
+    picked = pick(response.text)
+    tests_text = ""
+    if picked is not None and picked[0] == "goal" and tests is not None:
+        tests_text = await asyncio.to_thread(tests)
+    return build(picked, text, tests_text)
