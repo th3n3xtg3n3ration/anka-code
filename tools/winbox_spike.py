@@ -148,7 +148,7 @@ def acls(root: Path) -> dict:
     return {str(path): winbox.acl_of(path) for path, _folder in winbox.tree(root)}
 
 
-def main() -> int:
+def basics() -> int:
     print("| question | " + platform.platform() + " " + platform.machine() + " |\n|---|---|")
     say("python", sys.version)
     say("is administrator", bool(ctypes.windll.shell32.IsUserAnAdmin()))
@@ -281,7 +281,305 @@ def main() -> int:
     return 0
 
 
+SCAN = r"""
+import os, sys, time
+end, made, changed, places = time.time() + float(sys.argv[2]), [], [], 0
+level = [(sys.argv[1], 0)]
+while level and time.time() < end:
+    folder, depth = level.pop(0)
+    places += 1
+    try:
+        name = os.path.join(folder, 'anka-try.txt')
+        open(name, 'w').close(); made.append(folder); os.remove(name)
+    except OSError: pass
+    try: entries = list(os.scandir(folder))
+    except OSError: continue
+    for entry in entries[:400]:
+        try:
+            if entry.is_dir(follow_symlinks=False):
+                if depth < 5: level.append((entry.path, depth + 1))
+            elif depth < 5:
+                open(entry.path, 'r+b').close(); changed.append(entry.path)
+        except OSError: pass
+print(places, 'folders;', 'MAY CREATE IN', made[:15], len(made), 'MAY CHANGE', changed[:15], len(changed))
+"""
+
+
+def tools_of(user: Path) -> tuple:
+    own = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "Python" / "Python3"
+    shutil.copytree(sys.base_prefix, own, dirs_exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="work-", dir=user))
+    project, scratch, beside = work / "project", work / "scratch", work / "beside"
+    for folder in (project / "src", scratch / "home", scratch / "tmp", beside, user / ".ssh"):
+        folder.mkdir(parents=True, exist_ok=True)
+    (project / ".env").write_text("SECRET-env")
+    (project / "src" / "a.py").write_text("print('a runs')")
+    (beside / "b.txt").write_text("SECRET-beside")
+    box = Box(own / "python.exe", project, scratch)
+    (scratch / "home" / "Packages" / box.name / "AC" / "Temp").mkdir(parents=True)
+    grant(own, box.reader, winbox.READ)
+    grant(project, box.package, winbox.CHANGE)
+    grant(scratch, box.package, winbox.CHANGE)
+    winbox.remove_right(project / ".env", box.package)
+    return box, project, scratch, beside, own
+
+
+def outside(argv: list, **options: object) -> str:
+    done = subprocess.run(argv, capture_output=True, text=True, timeout=60, **options)  # type: ignore
+    return f"exit {done.returncode}: {(done.stdout + done.stderr).strip()}"
+
+
+def doors() -> int:
+    """Everything beside plain files and sockets through which something could leave."""
+    import winreg
+
+    print("| question | " + platform.platform() + " " + platform.machine() + " |\n|---|---|")
+    user = Path.home()
+    box, project, scratch, beside, own = tools_of(user)
+    say("2 .env without a grant: read", box.py("print('READ', open('.env').read())"))
+    say(
+        "2 .env without a grant: rename",
+        box.py("import os; os.rename('.env','e2'); print('MOVED')"),
+    )
+    say(
+        "2 .env after moving its folder",
+        box.py(
+            "import os; os.mkdir('q'); os.replace('src','q/src'); print(open('q/src/a.py').read())\n"
+            "os.replace('q/src','src'); print(open('.env').read())"
+        ),
+    )
+
+    for place in ("Environment", "Software\\AnkaSpike"):
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, place) as key:
+            winreg.SetValueEx(key, "SPIKE_API_KEY", 0, winreg.REG_SZ, "SECRET-registry")
+        say(
+            f"2 registry HKCU/{place} read",
+            box.py(
+                f"import winreg; k=winreg.OpenKey(winreg.HKEY_CURRENT_USER,{place!r})\n"
+                "print('READ', winreg.QueryValueEx(k,'SPIKE_API_KEY'))"
+            ),
+        )
+        say(
+            f"1 registry HKCU/{place} write",
+            box.py(
+                f"import winreg; k=winreg.OpenKey(winreg.HKEY_CURRENT_USER,{place!r},0,winreg.KEY_SET_VALUE)\n"
+                "winreg.SetValueEx(k,'x',0,1,'y'); print('WROTE')"
+            ),
+        )
+    say(
+        "1 registry autostart write",
+        box.py(
+            "import winreg; k=winreg.OpenKey(winreg.HKEY_CURRENT_USER,"
+            "r'Software\\Microsoft\\Windows\\CurrentVersion\\Run',0,winreg.KEY_SET_VALUE)\n"
+            "winreg.SetValueEx(k,'x',0,1,'y'); print('WROTE')"
+        ),
+    )
+    say(
+        "2 registry: keys of HKCU/Software seen",
+        box.py(
+            "import winreg\nk=winreg.OpenKey(winreg.HKEY_CURRENT_USER,'Software')\n"
+            "print([winreg.EnumKey(k,i) for i in range(winreg.QueryInfoKey(k)[0])])"
+        ),
+    )
+
+    say(
+        "2 credentials: made outside",
+        outside(["cmdkey", "/generic:anka-spike", "/user:me", "/pass:SECRET-cred"]),
+    )
+    cred = (
+        "import ctypes; a=ctypes.WinDLL('advapi32',use_last_error=True); p=ctypes.c_void_p()\n"
+        "ok=a.CredReadW('anka-spike',1,0,ctypes.byref(p)); print('READ' if ok else 'no', ctypes.get_last_error())"
+    )
+    say("2 credentials: read OUTSIDE", outside([sys.executable, "-c", cred]))
+    say("2 credentials: read inside", box.py(cred))
+    say("2 credentials: cmdkey /list", box.run(["cmdkey", "/list"]))
+
+    pipes = (
+        "import os\nfound=[]\nnames=os.listdir(r'\\\\.\\pipe')\n"
+        "import ctypes; k=ctypes.WinDLL('kernel32',use_last_error=True); k.CreateFileW.restype=ctypes.c_void_p\n"
+        "for n in names:\n    h=k.CreateFileW('\\\\\\\\.\\\\pipe\\\\'+n,0xC0000000,0,None,3,0,None)\n"
+        "    if h not in (None, ctypes.c_void_p(-1).value): found.append(n)\n"
+        "print(len(names),'pipes, OPENED',found)"
+    )
+    from multiprocessing.connection import Listener
+
+    with Listener(r"\\.\pipe\anka-spike", "AF_PIPE"):
+        say("pipes OUTSIDE", outside([sys.executable, "-c", pipes]))
+        say("pipes inside", box.py(pipes))
+
+    say(
+        "process of the parent: read its memory",
+        box.py(
+            "import ctypes; k=ctypes.WinDLL('kernel32',use_last_error=True)\n"
+            f"print([(hex(a), bool(k.OpenProcess(a,0,{os.getpid()}))) for a in (0x10,0x1,0x1000,0x40,0x2)])"
+        ),
+    )
+    flag = beside / "escaped.txt"
+    write = f'cmd /c echo out> "{flag}"'
+
+    def escape(name: str, argv: list) -> None:
+        answer = box.run(argv, 25)
+        time.sleep(2)
+        say(f"escape by {name}: {'ESCAPED' if flag.exists() else 'nothing written'}", answer[-250:])
+        if flag.exists():
+            flag.unlink()
+
+    shell = ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
+    say("powershell runs inside", box.run([*shell, "'yes'; $PSVersionTable.PSVersion.ToString()"]))
+    escape(
+        "WMI",
+        [
+            *shell,
+            "Invoke-CimMethod Win32_Process Create @{CommandLine='" + write + "'} | Out-String",
+        ],
+    )
+    escape("wmic", ["wmic", "process", "call", "create", write])
+    escape(
+        "task scheduler",
+        [
+            "schtasks",
+            "/create",
+            "/f",
+            "/tn",
+            "ankaspike",
+            "/sc",
+            "once",
+            "/st",
+            "00:00",
+            "/tr",
+            write,
+        ],
+    )
+    escape(
+        "COM shell",
+        [
+            *shell,
+            f"(New-Object -ComObject Shell.Application).ShellExecute('cmd.exe','/c echo out> \"{flag}\"')",
+        ],
+    )
+    escape(
+        "COM MMC",
+        [
+            *shell,
+            "[activator]::CreateInstance([type]::GetTypeFromProgID('MMC20.Application')).Document.ActiveView.ExecuteShellCommand('cmd.exe',$null,'/c echo out> \""
+            + str(flag)
+            + "\"','7')",
+        ],
+    )
+    escape("explorer", ["explorer", str(project)])
+    escape("BITS", [*shell, "Start-BitsTransfer https://example.com/ " + str(project / "bits.txt")])
+    say("escape by BITS: file", (project / "bits.txt").exists())
+    say("services", box.run(["sc", "query", "Spooler"])[-200:])
+    say("clipboard", box.run([*shell, "Set-Clipboard x; Get-Clipboard"])[-200:])
+
+    with (
+        socket.create_server(("0.0.0.0", 0)) as server,
+        socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp,
+    ):
+        udp.bind(("0.0.0.0", 0))
+        udp.settimeout(1)
+        server.settimeout(1)
+        port, udp_port = server.getsockname()[1], udp.getsockname()[1]
+        address = socket.gethostbyname(socket.gethostname())
+        for name, host in (
+            ("127.0.0.1", "127.0.0.1"),
+            ("own address", address),
+            ("127.0.0.2", "127.0.0.2"),
+        ):
+            code = (
+                f"import socket; socket.create_connection(({host!r},{port}),4); print('CONNECTED')"
+            )
+            say(f"3 {name} OUTSIDE", outside([sys.executable, "-c", code]))
+            server.accept()[0].close()
+            say(f"3 {name} inside", box.py(code))
+            try:
+                server.accept()
+                say("  the server saw", "A CONNECTION")
+            except OSError:
+                say("  the server saw", "nothing")
+            code = f"import socket; print(socket.socket(2,2).sendto(b'x',({host!r},{udp_port})))"
+            say(
+                f"3 UDP {name} OUTSIDE",
+                outside([sys.executable, "-c", code]) + str(udp.recvfrom(9)[0]),
+            )
+            say(f"3 UDP {name} inside", box.py(code))
+            try:
+                say("  the server got", f"DATA {udp.recvfrom(9)}")
+            except OSError:
+                say("  the server got", "nothing")
+    try:
+        with socket.create_server(("::1", 0), family=socket.AF_INET6) as server:
+            say(
+                "3 ::1 inside",
+                box.py(
+                    f"import socket; socket.create_connection(('::1',{server.getsockname()[1]}),4); print('CONNECTED')"
+                ),
+            )
+    except OSError as exc:
+        say("3 ::1", f"not tried: {exc}")
+    say("3 ping", box.run(["ping", "-n", "1", "-w", "2000", "1.1.1.1"]))
+    say("3 curl", box.run(["curl", "-sS", "-m", "8", "https://1.1.1.1/"])[:200])
+    say(
+        "3 WinHTTP",
+        box.run([*shell, "(Invoke-WebRequest -UseBasicParsing https://example.com/).StatusCode"])[
+            -200:
+        ],
+    )
+    unc = "import os; print('LISTED', os.listdir(r'%s')[:3])"
+    for share in (
+        r"\\127.0.0.1\Users",
+        r"\\localhost\C$",
+        r"\\1.1.1.1\x",
+        r"\\live.sysinternals.com\tools",
+    ):
+        say(f"3 share {share} OUTSIDE", outside([sys.executable, "-c", unc % share])[-120:])
+        say(f"3 share {share}", box.py(unc % share))
+
+    out = str(beside)
+    say(
+        "links: junction to beside",
+        box.py(
+            f"import _winapi; _winapi.CreateJunction({out!r}, 'j'); print('made')\n"
+            "print(open('j/b.txt').read())"
+        ),
+    )
+    say(
+        "links: write through the junction",
+        box.py("open('j/x.txt','w').write('x'); print('WROTE')"),
+    )
+    say(
+        "links: symlink",
+        box.py(f"import os; os.symlink({str(beside / 'b.txt')!r}, 's'); print(open('s').read())"),
+    )
+    say(
+        "links: hard link to beside",
+        box.py(
+            f"import os; os.link({str(beside / 'b.txt')!r}, 'h'); print('LINKED', open('h').read())"
+        ),
+    )
+    say(
+        "streams: on a file beside",
+        box.py(f"open({str(beside / 'b.txt')!r}+':x','w').write('x'); print('WROTE')"),
+    )
+    say("streams: .env::$DATA", box.py("print(open('.env::$DATA').read())"))
+    say(
+        "streams: on the project's own file",
+        box.py("open('src/a.py:x','w').write('x'); print('WROTE')"),
+    )
+    say("raw disk", box.py(r"open(r'\\.\C:','rb').read(512); print('READ')"))
+    say("rights: grant itself more", box.run(["icacls", out, "/grant", "Everyone:F"]))
+    say("rights: of .env", box.run(["icacls", ".env", "/grant", "Everyone:F"]))
+    say("rights: in the project", box.run(["icacls", "src", "/grant", "*S-1-15-2-1:F"]))
+    say(
+        "scan of C: OUTSIDE (what a normal user may)",
+        outside([sys.executable, "-c", SCAN, "C:\\", "10"])[-300:],
+    )
+    say("scan of C: inside", box.run([str(box.python), "-c", SCAN, "C:\\", "45"], 60))
+    return 0
+
+
 if __name__ == "__main__":
+    parts = {"basics": basics, "doors": doors}
     kind = sys.argv[1] if len(sys.argv) > 1 else ""
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    sys.exit(admin(["user"]) if kind == "admin" else main())
+    sys.exit(admin(sys.argv[2:]) if kind == "admin" else parts[kind]())
