@@ -18,4 +18,10 @@ Measured not to help, so not built: several agents with roles on one task
 ([2602.11988](https://arxiv.org/pdf/2602.11988)), a longer system prompt by itself
 ([2604.25850](https://arxiv.org/pdf/2604.25850)).
 
+Tried here on three tasks that a small free model gets wrong, one to three runs each, so a hint and
+not a proof: asking the model to attack its own change found none of the three mistakes, and tests
+written from the documentation by a second model that never saw the change found none of the two that
+were tried. The model knows the rule but does not try it at the place that broke. So Anka compares
+what the old and the new code do on the same calls, without asking a model.
+
 We also read the open source of other agents for ideas. No code is taken from them.
