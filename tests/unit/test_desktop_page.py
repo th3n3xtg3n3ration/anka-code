@@ -148,3 +148,13 @@ def test_script_parses(name):
     if node is None:
         pytest.skip("node is not installed")
     subprocess.run([node, "--check", str(PAGE_DIR / name)], check=True, capture_output=True)
+
+
+def test_the_mascot_is_small_wherever_it_stands():
+    # It has no size of its own: without a rule for its place it fills the window.
+    script = (ROOT / "anka/desktop/page/app.js").read_text(encoding="utf-8")
+    style = (ROOT / "anka/desktop/page/app.css").read_text(encoding="utf-8")
+    places = re.findall(r"class: '([\w-]+)' \},\s*mascot\(\)", script)
+    assert len(places) == script.count("mascot(),") >= 4
+    for place in places:
+        assert re.search(rf"\.{place} svg[^{{]*{{[^}}]*width: \d+px", style), place
