@@ -33,7 +33,13 @@ from anka.agent.notes import Notes
 from anka.agent.permissions import Permissions
 from anka.agent.policy import Policy
 from anka.agent.programs import Programs
-from anka.agent.prompts import COMPACT_PROMPT, MODE_NOTES, build_system_prompt, text_protocol
+from anka.agent.prompts import (
+    COMPACT_PROMPT,
+    CONSOLE_NOTE,
+    MODE_NOTES,
+    build_system_prompt,
+    text_protocol,
+)
 from anka.agent.research import (
     HELPER_TOOLS,
     MAX_HELPER_STEPS,
@@ -117,6 +123,8 @@ class TurnReport:
     usage: TaskUsage = field(default_factory=TaskUsage)
     validation: Optional[ValidationReport] = None
     seconds: float = 0.0
+    # The console action the model asked for: (action, argument, first call of the request).
+    console: Optional[Tuple[str, str, bool]] = None
 
 
 @dataclass
@@ -272,6 +280,7 @@ class Agent:
         mode: str = "ask",
         images: Sequence[Dict[str, str]] = (),
         into: Optional[TaskUsage] = None,
+        console: bool = False,
     ) -> TurnReport:
         """Work on one request until it is answered, declined, or stopped.
 
@@ -291,6 +300,7 @@ class Agent:
         await self._start_mcp()
         checkpoint = self.checkpoints.begin(" ".join(request.split())[:200])
         turn = self.turn = TurnContext(mode=mode, checkpoint=checkpoint)
+        self.toolbox.offer_console = console and self.toolbox.only is None
         if not self.system_prompt:
             self._write_system_prompt()
         point = RewindPoint(
@@ -324,6 +334,8 @@ class Agent:
                 await self._loop(request, model, turn, report)
         finally:
             self.turn = None
+            self.toolbox.offer_console = False
+            report.console = turn.action
             self._answer_open_calls()
             checkpoint.finish()
             report.changed = point.changed = checkpoint.changed
@@ -593,6 +605,8 @@ class Agent:
                         f"{image_names(pictures)}]",
                         images=pictures,
                     )
+                if turn.action is not None:  # The console carries it out after this turn.
+                    return
                 worst = max(repeats.values())
                 if stuck:
                     report.status = "stopped"
@@ -867,6 +881,8 @@ class Agent:
             as_text = model in self._text_models
             tools = self.toolbox.specs
             system = self.system_prompt
+            if self.toolbox.offer_console:
+                system = f"{system}\n\n{CONSOLE_NOTE}"
             if as_text:
                 system = f"{system}\n\n{text_protocol(tools)}"
             try:

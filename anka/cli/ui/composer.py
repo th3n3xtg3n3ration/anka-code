@@ -281,7 +281,7 @@ class TerminalComposer:
 
     def _layout(self) -> HSplit:
         placeholder = ConditionalProcessor(
-            AfterInput(lambda: [("class:placeholder", t("Ask anything, or describe a change"))]),
+            AfterInput(lambda: [("class:placeholder", t("Ask anything, or say what to do"))]),
             Condition(lambda: not self.buffer.text),
         )
         text = Window(
@@ -451,6 +451,9 @@ class TerminalComposer:
         if news:
             self.console.print(Text(news, LOOK.muted))
         self.console.print()
+        self.console.print(
+            Text(t("Plain words are enough, e.g. “how much did I spend?”"), LOOK.muted)
+        )
         for key, meaning in HINTS:
             self.console.print(Text.assemble((f"{key:<10}", LOOK.accent), (t(meaning), LOOK.muted)))
         self.console.print()

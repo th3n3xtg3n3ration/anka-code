@@ -83,6 +83,7 @@ BUSY_LABELS = {
     "stop_program": "Stopping a program",
     "remember": "Noting",
     "forget": "Removing a note",
+    "use_console": "Choosing a console command",
 }
 
 

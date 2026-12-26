@@ -2,6 +2,7 @@
 
 The command is `anka`, and Anka is what this guide calls the agent.
 
+- [Say it in your own words](#say-it-in-your-own-words)
 - [The console](#the-console)
 - [What Anka may do](#what-anka-may-do)
 - [Project instructions and your own commands](#project-instructions-and-your-own-commands)
@@ -22,6 +23,30 @@ The command is `anka`, and Anka is what this guide calls the agent.
 - [MCP servers](#mcp-servers)
 - [Settings and files](#settings-and-files)
 - [REST API](#rest-api)
+
+## Say it in your own words
+
+You do not need the commands. Say what you want in plain words, in any of the
+languages of the console, and Anka does what the matching command would do:
+
+- "how much did I spend?" shows the usage, like `/usage`
+- "plan it first, do not touch anything" plans, like `/plan`
+- "take back what you just did" asks first, then runs `/undo`
+- "keep at it until the tests pass" asks first, then runs `/goal pytest -q`
+- "run the tests every 5 minutes" asks first, then runs `/loop 5m ...`
+- "look my changes over for bugs" runs `/review`
+
+Anka shows the command it runs as `→ /command`, so you learn the command, and
+you can always type it yourself. Commands stay for those who like them.
+
+Some things Anka asks about first, with the whole command shown and No as the
+default: undo, rewind, new, resume, fork, loop, goal, work, queue changes,
+switching to `auto` mode, changing the model, and notes. Undo, new, stopping
+a loop, and switching to `ask` or `plan` mode need no question when they are the first
+step of your request. Anka runs nothing from a file, a web page, or the output of
+a tool; the only things it runs are the actions above, and only after its reply
+has ended. Logging in, permissions, MCP servers, and `doctor` are not part of
+this: Anka tells you the command to type.
 
 ## The console
 
