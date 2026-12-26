@@ -103,6 +103,7 @@ from anka.conversation.export import as_markdown, export_name, write_new
 from anka.conversation.session import ConversationSession
 from anka.execution import autocommit
 from anka.execution.autonomous import AutonomousExecutor
+from anka.execution.awake import KeepAwake
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import commands_isolated, isolation_available
 from anka.execution.lane import Lane
@@ -557,9 +558,12 @@ class AnkaInteractiveShell:
         """Show progress above and in the box; Escape and Ctrl+C stop the work."""
         self.screen.live, self.screen.progress, self.screen.busy = live, progress, True
         self.screen.set_title(t("Anka is working"))
+        awake = KeepAwake(self.cfg.stay_awake)
+        awake.start()
         try:
             yield
         finally:
+            awake.stop()
             self.screen.busy = False
             self.screen.live = lambda: None
             self.screen.set_title(f"Anka · {self.root_path.name}")

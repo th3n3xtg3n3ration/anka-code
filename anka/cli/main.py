@@ -77,6 +77,7 @@ from anka.cli.watch import Watcher, why_impossible
 from anka.cli.worktree import WorktreeError
 from anka.conversation.session import SessionManager
 from anka.execution.autonomous import MAX_ROUNDS, AutonomousExecutor, TaskOutcome
+from anka.execution.awake import keep_awake_for
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.followup import new_id
 from anka.execution.isolation import isolation_available
@@ -877,6 +878,7 @@ if HAS_TYPER:
             raise typer.BadParameter(t("Budget must be greater than zero"))
         normalized_mode = _approval_mode(approval_mode)
         workspace = resolve_workspace(root)
+        keep_awake_for(workspace)
         chosen_effort = _effort(effort)
         try:
             images = [load_image(path.expanduser()) for path in image]
@@ -1569,6 +1571,7 @@ if HAS_TYPER:
             raise typer.BadParameter(t("Total budget must be greater than zero"))
         chosen_effort = _effort(effort)
         workspace = resolve_workspace(root)
+        keep_awake_for(workspace)
         console = make_console()
 
         together = parallel or ConfigManager(workspace).load_config().unattended.parallel

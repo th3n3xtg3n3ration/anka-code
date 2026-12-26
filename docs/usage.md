@@ -287,6 +287,18 @@ Programs that keep running, such as `npm run dev`, start outside the sandbox and
 only after you agree. Anka reads their output and can open their pages. They end
 when Anka stops them, when you do with `/programs`, or when you leave.
 
+A command that takes long, such as a test suite or a build, can go on in the
+background while Anka works on. Press Ctrl+B while it runs (with an empty box), or
+Anka starts it that way itself. It keeps the sandbox and the rights it had in the
+foreground, and may run 30 minutes. Its result reaches Anka at its next step, or
+you get one line when the turn is over. `/programs` lists it. Ending Anka asks once
+when such a command still runs, and ends it. A `!` command with `&` at the end, such
+as `!npm run dev &`, runs in the background as a program with your own rights.
+
+The computer does not fall asleep while Anka works. The display may still sleep.
+On battery below 20 percent it lets go. Set `stay_awake: false` in your global
+settings to turn this off.
+
 Anka can also watch a program for a line, such as "ready" or "error", and pass
 that line on while it works. The text is matched as plain text, at most one
 note every ten seconds. When Anka is idle, the line is shown to you instead.
