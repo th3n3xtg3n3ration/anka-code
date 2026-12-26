@@ -38,6 +38,10 @@ def describe(call: Dict[str, Any]) -> str:
     return f"{call.get('name')} {arguments[:200]}"
 
 
+# So many notes at most in one request, whatever works in between.
+MAX_NOTES = 3
+
+
 class StuckWatch:
     """Remembers recent calls. The revision counts changes to the project, so that a test
     run again after an edit is a new attempt and never counts as repetition.
@@ -50,6 +54,7 @@ class StuckWatch:
         self._recent: List[Tuple[str, int, str]] = []
         self._keys: Set[str] = set()  # The calls that make up the stuck state.
         self._warned = False
+        self._notes = 0
         self.kind = ""  # "failure", "turns" or "repeat"
         self.label = ""  # What the note names.
         self.times = 0
@@ -84,9 +89,10 @@ class StuckWatch:
 
     def first_time(self) -> bool:
         """True the first time this stuck state is met; the next time, the model is stopped."""
-        if self._warned:
+        if self._warned or self._notes >= MAX_NOTES:
             return False
         self._warned = True
+        self._notes += 1
         return True
 
     def note(self) -> str:

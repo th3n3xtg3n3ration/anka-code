@@ -143,7 +143,10 @@ CUT_OFF_NOTE = (
     "[Note: your reply was cut off at the length limit before it was finished. Go on in one "
     "small step: a short tool call, or the next part of the answer.]"
 )
-INTENT_NOTE = "[Note: nothing was changed yet. Make the change with the tools now, or say why not.]"
+INTENT_NOTE = (
+    "[Note: nothing was changed yet. If the request asks for a change, make it with the tools "
+    "now. If it does not, leave the files alone and give your answer.]"
+)
 LAST_STEP_NOTE = (
     "[Note: this is your last step for this request. Finish now, or say what is still open.]"
 )
@@ -403,7 +406,7 @@ class Agent:
             )
         note = MODE_NOTES.get(mode)
         content = f"{note}\n\n{request}" if note else request
-        hints = hint_block(self.toolbox.code_map.request_hints(request, self.toolbox._mapped()))
+        hints = hint_block(await self.toolbox.request_hints(request))
         if hints:  # Kept with the request, so that every later step sees the same text.
             content = f"{content}\n\n{hints}"
         self._add(

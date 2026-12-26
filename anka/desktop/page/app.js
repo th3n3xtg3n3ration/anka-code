@@ -850,6 +850,7 @@
       input.value = text
       return sendError(answer.error)
     }
+    await refresh(root) // The first request names the conversation.
     render()
   }
 

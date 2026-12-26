@@ -26,7 +26,9 @@ ASKS = {
     "delete_file": re.compile(
         r"\b(?:delet\w*|remov\w*|drop|erase|sil\w*|kaldır\w*|temizle\w*)\b", re.IGNORECASE
     ),
-    "rename_symbol": re.compile(r"\b(?:renam\w*|adlandır\w*|adını|yeniden ad\w*)", re.IGNORECASE),
+    "rename_symbol": re.compile(
+        r"\b(?:renam\w*|adlandır\w*|adını|ismini|yeniden ad\w*)", re.IGNORECASE
+    ),
     "fetch_url": re.compile(
         r"https?://|\b(?:fetch\w*|url|web\w*|internet|online|docs?|documentation|download\w*"
         r"|sayfa\w*|belge\w*|dokümantasyon\w*|site\w*)\b",

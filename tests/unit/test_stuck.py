@@ -177,3 +177,13 @@ async def test_a_sed_fix_by_a_command_counts_as_a_change(tmp_path):
     agent, _gateway, _events = make(project, *replies)
     report = await agent.run("fix it", model="scripted", mode="auto")
     assert report.status == "done"
+
+
+def test_a_request_gets_only_a_few_notes_whatever_works_in_between():
+    watch, given = StuckWatch(), 0
+    for _ in range(6):
+        while not failing(watch, MISSING, "not found"):
+            pass
+        given += watch.first_time()
+        watch.add(LIST, "a.py", False, 0)
+    assert given == 3

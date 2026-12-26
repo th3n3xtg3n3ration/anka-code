@@ -110,6 +110,8 @@ from anka.workspace_index import MAX_INDEXED_FILES
 
 MAX_RESULT_CHARS = 16_000
 MAX_LISTED_FILES = 300
+# Reading 1,000 files for the first time takes about two seconds.
+MAX_HINTED = 1_000
 MAX_MAPPED = 20_000
 MAX_COMMAND_SECONDS = 600
 MAX_USERS = 12
@@ -1115,6 +1117,15 @@ class Toolbox(WorkspaceTools):
         if not lines:
             return ""
         return "\n" + "\n".join(lines) + "\nCheck each of them, unless you already did."
+
+    async def request_hints(self, request: str) -> List[str]:
+        """Definitions the words of a request name; nothing in a project too big to read quickly."""
+
+        def look() -> List[str]:
+            files = [item for item in self._mapped() if PurePosixPath(item).suffix in CODE]
+            return self.code_map.request_hints(request, files) if len(files) <= MAX_HINTED else []
+
+        return await asyncio.to_thread(look)
 
     def _mapped(self) -> List[str]:
         return [
