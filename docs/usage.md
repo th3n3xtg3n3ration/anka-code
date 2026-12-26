@@ -165,6 +165,7 @@ Each step appears above a prompt that stays open.
 | `/why file:line` | Which request wrote these lines, and what tests proved it. `anka why file:line` does the same |
 | `/test` | Run the project's tests in the sandbox |
 | `/programs` | Programs Anka started, and stopping them |
+| `/activity` | What Anka is doing now: the plan, its steps, helpers and programs; `Ctrl+T` opens it |
 | `/status` | Project, model, and safety at a glance |
 | `/new` | Start a new conversation |
 | `/resume [session-id]` | Continue an earlier conversation |
@@ -295,6 +296,12 @@ project but outside of it, so a repository cannot grant itself anything;
 Programs that keep running, such as `npm run dev`, start outside the sandbox and
 only after you agree. Anka reads their output and can open their pages. They end
 when Anka stops them, when you do with `/programs`, or when you leave.
+
+While Anka works, a line above the box counts what runs: tasks, helpers and
+programs. `Ctrl+T` (or `/activity`) opens the details: the plan with each step's
+actions and how long they took, and the last sentence Anka said during a step.
+Up and Down choose a row, Enter opens it, Esc or `Ctrl+T` closes the panel. A
+click works too; while the panel is open the mouse is not used for selecting text.
 
 Anka can also watch a program for a line, such as "ready" or "error", and pass
 that line on while it works. The text is matched as plain text, at most one

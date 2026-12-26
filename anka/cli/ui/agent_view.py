@@ -18,6 +18,7 @@ from anka.agent.mcp import PREFIX
 from anka.agent.tools import ToolOutcome
 from anka.cli.free_notes import show_move
 from anka.cli.language import counted, t
+from anka.cli.ui.activity import Activity, PlanNote
 from anka.cli.ui.composer import Status, request_band
 from anka.cli.ui.diff import diff_lines, diff_stats, render_diff_lines
 from anka.cli.ui.palette import LOOK
@@ -121,11 +122,14 @@ class AgentView(AgentEvents):
         # The complete text of recent results, for Ctrl+O.
         self.details: List[str] = []
         self.last_answer = ""
+        # What runs now, and what the activity line and its panel show.
+        self.activity = Activity()
         self.begin()
 
     def begin(self) -> None:
         """Start showing a new turn."""
         self.started = self.step_started = self.last_output = time.monotonic()
+        self.activity.begin_turn()
         self.label, self.subject = "Thinking", ""
         self.model = ""
         # Everything the model wrote to the user in this turn.
@@ -148,6 +152,7 @@ class AgentView(AgentEvents):
     def end(self) -> None:
         """Print what is still held back."""
         self._flush_explored()
+        self.activity.end_turn()
 
     # Printing -----------------------------------------------------------
 
@@ -285,6 +290,7 @@ class AgentView(AgentEvents):
 
     def message(self, text: str) -> None:
         self.last_answer = text
+        self.activity.say(text)
         self.said.append(text)
         streamed = self.text[: self.committed].lstrip()
         rest = text[len(streamed) :] if streamed and text.startswith(streamed) else text
@@ -306,6 +312,7 @@ class AgentView(AgentEvents):
     # Tools --------------------------------------------------------------
 
     def tool_started(self, name: str, args: Dict[str, Any]) -> None:
+        self.activity.action_started(name, args)
         self.step_started = self.last_output = time.monotonic()
         self.output = ""
         self.tool, self.tool_input = "", ""
@@ -320,6 +327,7 @@ class AgentView(AgentEvents):
         self.last_output = time.monotonic()
 
     def tool_finished(self, name: str, args: Dict[str, Any], outcome: ToolOutcome) -> None:
+        self._finished_in_activity(name, outcome)
         elapsed = time.monotonic() - self.step_started
         self.label, self.subject, self.output = "Thinking", "", ""
         self.mood = "thinking"
@@ -395,6 +403,24 @@ class AgentView(AgentEvents):
                 )
             else:
                 self._block(self._headline(verb, subject, limit=100))
+
+    def _finished_in_activity(self, name: str, outcome: ToolOutcome) -> None:
+        detail = ""
+        if outcome.change is not None:
+            added, removed = diff_stats(outcome.change)
+            detail = f"+{added} -{removed}"
+        # Only a command's output is shown when opened; a file's text is not copied here.
+        if outcome.command is not None:
+            output = plain(outcome.command.output)
+        else:
+            output = outcome.note
+        self.activity.action_finished(
+            name,
+            failed=outcome.failed,
+            declined=outcome.declined,
+            detail=detail,
+            output=output,
+        )
 
     def _show_note(self, kept: bool, outcome: ToolOutcome) -> None:
         """Show a note the moment it is kept or removed, in full, and how to take that back."""
@@ -498,6 +524,26 @@ class AgentView(AgentEvents):
 
     def plan(self, steps: Sequence[Dict[str, str]]) -> None:
         self.steps = list(steps)
+        for note in self.activity.set_plan(steps):
+            self._plan_note(note)
+
+    def _plan_note(self, note: PlanNote) -> None:
+        """The plan in the flow: all of it when it is new, then only what changed."""
+        if note.kind == "head":
+            self._block(self._headline("Plan", note=f"{note.done}/{note.total}"))
+            return
+        if note.kind == "more":
+            more = t("{count} more", count=note.text)
+            self.console.print(Text(f"  … {more}", LOOK.muted))
+            return
+        mark = {"done": "✓", "in_progress": "▶"}.get(note.status, "○")
+        color = {"done": LOOK.good, "in_progress": LOOK.accent}.get(note.status, LOOK.muted)
+        line = f"  {mark} {printable(note.text)}"
+        if note.kind == "done":
+            line += f"  {note.done}/{note.total}"
+            if note.seconds >= 0:
+                line += f" · {duration(note.seconds)}"
+        self.console.print(Text(line, style=color), no_wrap=True, overflow="ellipsis")
 
     def working(self, label: str) -> None:
         self.label, self.subject, self.step_started = label, "", time.monotonic()
