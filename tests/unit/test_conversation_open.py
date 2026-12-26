@@ -49,6 +49,7 @@ def test_this_process_its_own_mark_and_a_damaged_mark_do_not_block(manager):
     assert manager.open_elsewhere(session_id) is False
     forget(manager, session_id)  # Removes the mark too.
     assert not (manager.storage_dir / f"{session_id}.open").exists()
+    manager.mark_open("session-next01")  # Another conversation: the first is not open now.
     session_id = saved(manager, "session-held02")
     (manager.storage_dir / f"{session_id}.open").write_text("not a number", encoding="utf-8")
     assert manager.open_elsewhere(session_id) is False

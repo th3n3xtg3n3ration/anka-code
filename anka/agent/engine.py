@@ -439,6 +439,7 @@ class Agent:
     def new_conversation(self) -> None:
         """Forget everything said so far."""
         self.sessions.start_new()
+        self.sessions.close_mark()
         self.subagents.clear()
         self._reset()
 
@@ -643,6 +644,7 @@ class Agent:
         checkpoint = self.checkpoints.begin(" ".join(request.split())[:200])
         turn = self.turn = TurnContext(mode=mode, checkpoint=checkpoint, console=console)
         self.toolbox.conversation = self.sessions.get_or_create_session().session_id
+        self.sessions.mark_open(self.toolbox.conversation)
         self.toolbox.recall_search = self._recall_source(mode)
         self.toolbox.nobody_there = mode == UNATTENDED
         small = _is_local(model) and self.gateway.context_window(model) <= SMALL_WINDOW

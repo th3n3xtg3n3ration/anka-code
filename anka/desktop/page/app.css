@@ -200,9 +200,10 @@ code, pre { font-family: var(--mono); }
 .composer textarea::placeholder { color: var(--sub); }
 .mode select {
   background: transparent; border: 0; color: var(--sub); font-size: 13px;
-  white-space: nowrap; max-width: 260px;
+  white-space: nowrap; max-width: 190px;
 }
 .composer .btn { white-space: nowrap; }
+.composer #send, .composer #stop { margin-left: auto; }
 
 .tabs { display: flex; gap: 10px; }
 .tab {

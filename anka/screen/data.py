@@ -11,7 +11,6 @@ credentials and config files are never read or returned.
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,6 +24,7 @@ from anka.cli.language import t
 from anka.conversation.session import SessionManager
 from anka.execution.followup import kept as kept_tasks
 from anka.execution.followup import recall
+from anka.execution.process import pid_alive
 from anka.kernel.store import TaskStore
 from anka.screen.changes import collect as collect_changes
 from anka.screen.changes import is_repository
@@ -87,25 +87,6 @@ def _as_number(value: Any) -> float:
     return 0.0
 
 
-def _pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    if os.name == "nt":  # Signal 0 would be a console event there, so ask the system instead.
-        import ctypes
-
-        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)  # type: ignore[attr-defined]
-        if handle:
-            ctypes.windll.kernel32.CloseHandle(handle)  # type: ignore[attr-defined]
-        return bool(handle)
-    try:
-        os.kill(pid, 0)
-    except PermissionError:
-        return True
-    except (OSError, OverflowError):
-        return False
-    return True
-
-
 class ScreenData:
     """Collects the read-only snapshot served by the screen API."""
 
@@ -164,7 +145,7 @@ class ScreenData:
             data = json.loads(place.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
-        if not isinstance(data, dict) or not _pid_alive(int(_as_number(data.get("pid")))):
+        if not isinstance(data, dict) or not pid_alive(int(_as_number(data.get("pid")))):
             return None
         if data.get("workspace") != str(self.workspace):
             return None
