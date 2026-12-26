@@ -7,6 +7,7 @@ import stat
 import pytest
 
 from anka.agent import engine, tools
+from anka.conversation import session as session_module
 from anka.conversation.session import SessionManager
 from anka.protocols.messages import MessageRole
 from tests.scripted import MODEL, call
@@ -113,3 +114,27 @@ def test_kept_results_and_their_folders_are_as_closed_as_the_conversation(tmp_pa
     assert stat.S_IMODE(results.stat().st_mode) == 0o700
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
     assert stat.S_IMODE((folder / "compactions.json").stat().st_mode) == 0o600
+
+
+def test_a_fork_takes_the_kept_results_its_marks_point_to(tmp_path):
+    manager = SessionManager(tmp_path)
+    original = manager.get_or_create_session().session_id
+    found = manager.keep_result("the whole of a long result")
+    copy = manager.fork()
+    assert copy.session_id != original
+    assert manager.read_result(found) == "the whole of a long result"
+    assert (manager.session_folder(original) / "results" / f"{found}.txt").is_file()
+
+
+def test_the_oldest_kept_results_go_first_when_all_of_them_are_too_big(tmp_path, monkeypatch):
+    monkeypatch.setattr(session_module, "MAX_KEPT_TOTAL_BYTES", 2_500)
+    manager = SessionManager(tmp_path)
+    first = manager.keep_result("a" * 1_000)
+    second = manager.keep_result("b" * 1_000)
+    folder = manager.session_folder(manager.get_or_create_session().session_id) / "results"
+    os.utime(folder / f"{first}.txt", (1_000, 1_000))
+    os.utime(folder / f"{second}.txt", (2_000, 2_000))
+    third = manager.keep_result("c" * 1_000)
+    assert not (folder / f"{first}.txt").exists()
+    assert (folder / f"{second}.txt").exists()
+    assert (folder / f"{third}.txt").exists()

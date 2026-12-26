@@ -24,6 +24,8 @@ SESSION_ID = r"[A-Za-z0-9_.-]{1,128}"
 SHOWN_CHARS = 120
 # A result that is cut or left out is kept in full, up to this many characters.
 MAX_KEPT_CHARS = 2_000_000
+# All kept results of all conversations together; the oldest go first when this is passed.
+MAX_KEPT_TOTAL_BYTES = 500_000_000
 KEPT_ID = re.compile(r"[0-9a-f]{8}")
 # İ, ı, the Kelvin sign, and the dot above, as they are and as JSON escapes them.
 FOLDED_TO_PLAIN = (
@@ -274,8 +276,29 @@ class SessionManager:
         kept_id = uuid.uuid4().hex[:8]
         while (folder / f"{kept_id}.txt").exists():  # Short ids: a new one never takes an old one.
             kept_id = uuid.uuid4().hex[:8]
-        _write_text(folder / f"{kept_id}.txt", redact(text[:MAX_KEPT_CHARS]))
+        path = folder / f"{kept_id}.txt"
+        _write_text(path, redact(text[:MAX_KEPT_CHARS]))
+        self._prune_kept(path)
         return kept_id
+
+    def _prune_kept(self, newest: Path) -> None:
+        """Delete the oldest kept results while all of them take more than the limit.
+
+        A mark that points to a deleted result says so when it is read.
+        """
+        sizes = {}
+        for path in self.storage_dir.glob("*/results/*.txt"):
+            try:
+                info = path.stat()
+            except OSError:
+                continue  # Deleted meanwhile.
+            sizes[path] = (info.st_mtime, info.st_size)
+        total = sum(size for _, size in sizes.values())
+        for path in sorted((p for p in sizes if p != newest), key=lambda p: sizes[p][0]):
+            if total <= MAX_KEPT_TOTAL_BYTES:
+                break
+            path.unlink(missing_ok=True)
+            total -= sizes[path][1]
 
     def read_result(self, kept_id: str) -> Optional[str]:
         """What was kept under this id in the current conversation, or None."""
@@ -362,6 +385,10 @@ class SessionManager:
             turns=list(session.turns),
             messages=list(session.messages),
         )
+        # The copy goes on with the results that its marks point to.
+        source = self.session_folder(session.session_id)
+        if source.is_dir():
+            shutil.copytree(source, self.session_folder(copy.session_id))
         self._active_session = copy
         self.save_session(copy)
         return copy
