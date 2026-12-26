@@ -646,6 +646,34 @@ never changes the queue, a spec or a file. Keys and secrets are hidden. A runnin
 or `anka run` writes a small file under the Anka folder while it works and removes it at the
 end; a file of a process that has stopped is ignored. The page follows your language setting, and every text on it comes from the console's translations.
 
+## Look and stop from a phone
+
+`anka phone` serves a small page on your home network. From a phone you can look at what runs
+now, the task queue (with the test result of each finished task), and the repeated tasks; and
+you can stop one task, the whole queue, or one repeated task. It cannot allow or answer
+anything, start a task, write, read files or show diffs.
+
+```bash
+anka phone                  # asks which address when this computer has several
+anka phone --address 192.168.1.20 --port 8765
+```
+
+The terminal prints the address and a code of 8 characters. Type the code on the phone. The
+terminal then asks *Let this device in?* with the phone's address: `y` lets it in, `n` refuses.
+The code works once, for 5 minutes and for 5 wrong tries. One phone is paired at a time; a
+new one replaces it, and `d` drops it. `c` makes a new code, `q` or Ctrl+C ends the page. It
+also ends by itself after 12 hours. Every stop is printed with its time.
+
+Only addresses of the home network are used (10/8, 172.16/12, 192.168/16, 100.64/10 for
+example VPN or Tailscale addresses, and link-local). Never 0.0.0.0 and never a public address.
+The page works only at the address and port the terminal shows, and only with the cookie that the
+phone gets after you answer `y`. The cookie is kept in memory only and ends with the program.
+
+**Known limit: the page travels as plain http.** Anyone else on the same network could read
+it and copy the cookie. Use it at home only, never on public or shared Wi-Fi. There is no
+QR code: the address is typed on the phone. A project's own settings cannot start it or choose
+its address or port.
+
 ## Anka Desktop
 
 `anka desktop` opens a window with your projects, their conversations, the changes, the specs

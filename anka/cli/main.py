@@ -722,6 +722,40 @@ if HAS_TYPER:
         except OSError as exc:
             raise typer.BadParameter(str(exc)) from exc
 
+    @app.command("phone")
+    def phone_cmd(
+        address: Optional[str] = typer.Option(
+            None, "--address", "-a", help="Home-network address to serve on (asked when several)"
+        ),
+        port: int = typer.Option(0, "--port", "-p", help="Port (0 picks a free one)"),
+        root: Optional[Path] = typer.Option(
+            None, "--root", "-r", help="Project to show (defaults to the current directory)"
+        ),
+    ) -> None:
+        """Look at the work and stop it from a phone on the home network. Ctrl+C ends it."""
+        from anka.screen.phone import PhoneError, candidate_addresses, choose_address, run_phone
+
+        if port < 0 or port > 65535:
+            raise typer.BadParameter(t("Port must be between 0 and 65535"))
+        workspace = (root or Path.cwd()).expanduser().resolve()
+        if not workspace.is_dir():
+            raise typer.BadParameter(t("Workspace does not exist: {path}", path=workspace))
+
+        def pick(options: List[str]) -> int:
+            typer.echo(t("Several addresses are on this computer. Choose one:"))
+            for number, item in enumerate(options, 1):
+                typer.echo(f"  {number}. {item}")
+            number = typer.prompt(t("Number"), type=int)
+            if not 1 <= number <= len(options):
+                raise typer.BadParameter(t("Choose one of the numbers above"))
+            return number - 1
+
+        try:
+            host = choose_address(address, candidate_addresses(), pick)
+            run_phone(workspace, host, port)
+        except PhoneError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+
     @app.command("desktop")
     def desktop_cmd(
         folder: Optional[Path] = typer.Argument(None, help="Project folder to open first"),
