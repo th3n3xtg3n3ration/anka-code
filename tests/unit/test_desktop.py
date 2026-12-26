@@ -531,7 +531,9 @@ def test_a_running_task_shows_the_last_line_its_run_printed_without_secrets(proj
             {"name": "shop", "documents": [], "done": 1, "total": 2, "missing": [], "error": ""}
         ]
     }
-    [found] = Api._specs(raw, types.SimpleNamespace(root=project, spec_sends={}), running)
+    [found] = Api._specs(
+        raw, types.SimpleNamespace(root=project, spec_sends={}, spec_undo={}), running
+    )
     assert [(item["n"], item["state"]) for item in found["tasks"]] == [
         ("1", "done"),
         ("2", "running"),
@@ -712,3 +714,92 @@ def test_the_turn_that_changed_files_gets_a_new_look_at_the_page(project, monkey
         assert len(looked) == 1
     finally:
         api._shutdown()
+
+
+def test_a_missing_case_taken_from_a_gap_is_added_and_nothing_else_goes(project, desk):
+    spec = _shop_spec(project)
+    specs.save_gaps(
+        find_spec(project, "shop"),
+        [
+            {"requirement": "1", "kind": "unclear", "text": "say which codes"},
+            {"requirement": "2", "kind": "missing", "text": "Zero totals"},
+        ],
+    )
+    api = desk(project)
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    taken = [gap for gap in found["map"]["gaps"] if gap["kind"] == "missing"][0]
+    result = api.call(
+        "spec_add_criterion",
+        {
+            "root": str(project),
+            "spec": "shop",
+            "n": "2",
+            "text": "Zero totals",
+            "key": taken["key"],
+        },
+    )
+    assert result == {"ok": True}
+    document = (spec / "requirements.md").read_text(encoding="utf-8")
+    assert "The total is summed." in document  # The sentence of the requirement is kept.
+    assert "#### Acceptance Criteria\n\n1. Zero totals\n" in document
+    assert "**User Story:** As a shopper, I want a code." in document
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    assert [gap["text"] for gap in found["map"]["gaps"]] == ["say which codes"]
+
+
+def test_a_gap_about_another_requirement_stays_when_one_gap_is_taken(project, desk):
+    _shop_spec(project)
+    specs.save_gaps(
+        find_spec(project, "shop"),
+        [
+            {"requirement": "1", "kind": "unclear", "text": "say which codes"},
+            {"requirement": "2", "kind": "missing", "text": "Zero totals"},
+        ],
+    )
+    api = desk(project)
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    taken = [gap for gap in found["map"]["gaps"] if gap["kind"] == "missing"][0]
+    api.call(
+        "spec_add_criterion",
+        {
+            "root": str(project),
+            "spec": "shop",
+            "n": "2",
+            "text": "Zero totals",
+            "key": taken["key"],
+        },
+    )
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    assert [gap["text"] for gap in found["map"]["gaps"]] == ["say which codes"]
+
+
+def test_undo_puts_back_the_requirements_before_the_last_change_of_spec_text(project, desk):
+    spec = _shop_spec(project)
+    api = desk(project)
+    base = {"root": str(project), "spec": "shop"}
+    assert api.call("spec_undo", base)["ok"] is False  # Nothing changed yet.
+    api.call("spec_edit", {**base, "n": "1", "text": "As a shopper, I want two codes."})
+    after_edit = (spec / "requirements.md").read_text(encoding="utf-8")
+    api.call("spec_add_criterion", {**base, "n": "1", "text": "Two codes stack"})
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    assert found["undo"] is True
+    assert api.call("spec_undo", base) == {"ok": True}  # One step back: the last change.
+    assert (spec / "requirements.md").read_text(encoding="utf-8") == after_edit
+    assert api.call("spec_undo", base)["ok"] is False  # Only the last change can be undone.
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    assert found["undo"] is False
+
+
+def test_a_criterion_is_worded_again_under_its_number(project, desk):
+    spec = _shop_spec(project)
+    api = desk(project)
+    base = {"root": str(project), "spec": "shop"}
+    api.call("spec_add_criterion", {**base, "n": "1", "text": "Codes are kept"})
+    api.call("spec_add_criterion", {**base, "n": "1", "text": "Codes expire"})
+    assert api.call(
+        "spec_edit_criterion", {**base, "key": "1.2", "text": "Codes end in a day"}
+    ) == {"ok": True}
+    document = (spec / "requirements.md").read_text(encoding="utf-8")
+    assert "1. Codes are kept\n2. Codes end in a day\n" in document
+    assert api.call("spec_edit_criterion", {**base, "key": "1.7", "text": "x"})["ok"] is False
+    assert api.call("spec_edit_criterion", {**base, "key": "one", "text": "x"})["ok"] is False

@@ -36,6 +36,8 @@ from anka.agent.specs import (
     Spec,
     SpecError,
     add_comment,
+    add_criterion,
+    carry_gaps,
     comments_request,
     find_spec,
     leave_gap,
@@ -44,6 +46,8 @@ from anka.agent.specs import (
     open_spec,
     phase_request,
     redo_list,
+    set_criterion,
+    set_sentence,
     spec_map,
 )
 from anka.cli import language, together
@@ -137,6 +141,8 @@ class _Project:
         self.runs: Dict[str, _Run] = {}
         # The spec comments sent in a conversation, until the answer says which were answered.
         self.spec_sends: Dict[str, Dict[str, Any]] = {}
+        # The requirements file as it was before the last change of spec text, by spec name.
+        self.spec_undo: Dict[str, str] = {}
         self.comments: Dict[str, Dict[str, Any]] = {}
         # What each conversation did, as the engine reported it: steps and checks.
         self.evidence: Dict[str, Dict[str, Any]] = {}
@@ -244,26 +250,6 @@ def _last_step(run: "_Run") -> str:
     """The last line the run printed, as the page may show it: no secrets, at most 200 characters."""
     line = run.lines[-1] if run.lines else ""
     return redact(" ".join(line.split()))[:200]
-
-
-def _write_requirement(spec: Spec, number: str, sentence: str) -> None:
-    """Put a new sentence in place of requirement ``number``: its user story, or its title."""
-    lines = spec.read(REQUIREMENTS).splitlines(keepends=True)
-    starts = [i for i, line in enumerate(lines) if HEADING.match(line.rstrip())]
-    start = next((i for i in starts if HEADING.match(lines[i].rstrip()).group(2) == number), None)
-    if start is None:
-        raise Refused(t("There is no requirement {n}", n=number))
-    ends = [i for i in starts if i > start]
-    end = ends[0] if ends else len(lines)
-    for index in range(start + 1, end):
-        story = STORY_LINE.match(lines[index].rstrip())
-        if story:
-            lines[index] = story.group(1) + sentence + "\n"
-            break
-    else:
-        title = HEADING.match(lines[start].rstrip())
-        lines[start] = title.group(1) + sentence + "\n"
-    atomic_write(spec.path(REQUIREMENTS), "".join(lines).encode("utf-8"))
 
 
 def _subject(given: Any) -> str:
@@ -429,6 +415,9 @@ class Api:
             "spec_edit": self._spec_edit,
             "spec_update": self._spec_update,
             "spec_add": self._spec_add,
+            "spec_add_criterion": self._spec_add_criterion,
+            "spec_edit_criterion": self._spec_edit_criterion,
+            "spec_undo": self._spec_undo,
             "spec_leave_gap": self._spec_leave_gap,
             "point_look": self._point_look,
             "point_mark": self._point_mark,
@@ -1010,6 +999,7 @@ class Api:
                     "edited": edited,
                     "paths": _paths_of(project.root, spec["name"]),
                     "map": {**mapped, "tasks": tasks},
+                    "undo": spec["name"] in project.spec_undo,
                     "missing": spec["missing"],
                     "error": spec["error"],
                 }
@@ -1245,9 +1235,72 @@ class Api:
             for task in mapped["tasks"]
             if task["requirement"] == number and task["state"] in FINISHED
         ]
-        if sentence != found["text"]:
-            _write_requirement(spec, number, sentence)  # The records show the tasks that changed.
+        if sentence != found["text"]:  # The records show the tasks that changed.
+            self._write_spec_text(project, spec, set_sentence, number, sentence)
         return {"affected": affected}
+
+    def _write_spec_text(self, project: _Project, spec: Spec, change: Any, *args: Any) -> None:
+        """Change requirements.md with one edit; the edit can be undone until the next one."""
+        before = spec.read(REQUIREMENTS)
+        after = change(before, *args)
+        if after is None:
+            if change is set_criterion:
+                raise Refused(t("There is no criterion {n}", n=args[0]))
+            raise Refused(t("There is no requirement {n}", n=args[0]))
+        atomic_write(spec.path(REQUIREMENTS), after.encode("utf-8"))
+        project.spec_undo[spec.name] = before
+        if change is add_criterion:
+            carry_gaps(spec, before, after, args[0])  # Its gaps still apply to the new words.
+
+    def _spec_add_criterion(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """A missing case as the next criterion of a requirement; nothing else in it changes."""
+        project = self._project(args)
+        spec = self._spec_of(project, args)
+        number = self._text(args, "n", LIMIT_SHORT).strip()
+        if not number.isdigit():
+            raise Refused(t("A requirement number looks like 2"))
+        sentence = self._sentence(args)
+        self._write_spec_text(project, spec, add_criterion, number, sentence)
+        key = self._text(args, "key", LIMIT_SHORT).strip()
+        if key:  # The gap taken is answered now: it is not offered again for this text.
+            try:
+                leave_gap(spec, key)
+            except SpecError:
+                pass
+        return {}
+
+    def _spec_edit_criterion(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Word one criterion again; its number stays, so the tasks that name it still name it."""
+        project = self._project(args)
+        spec = self._spec_of(project, args)
+        key = self._text(args, "key", LIMIT_SHORT).strip()
+        if not re.fullmatch(r"\d+\.\d+", key):
+            raise Refused(t("A criterion number looks like 2.3"))
+        sentence = self._sentence(args)
+        self._write_spec_text(project, spec, set_criterion, key, sentence)
+        return {}
+
+    def _spec_undo(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Put back the requirements as they were before the last change of spec text."""
+        project = self._project(args)
+        spec = self._spec_of(project, args)
+        before = project.spec_undo.pop(spec.name, None)
+        if before is None:
+            raise Refused(t("Nothing to undo"))
+        atomic_write(spec.path(REQUIREMENTS), before.encode("utf-8"))
+        return {}
+
+    @staticmethod
+    def _sentence(args: Dict[str, Any]) -> str:
+        sentence = Api._text(args, "text").strip()
+        if not sentence or "\n" in sentence or len(sentence) > LIMIT_SENTENCE:
+            raise Refused(
+                t(
+                    "A requirement is one sentence of at most {limit} characters",
+                    limit=LIMIT_SENTENCE,
+                )
+            )
+        return sentence
 
     def _spec_add(self, args: Dict[str, Any]) -> Dict[str, Any]:
         """A new requirement at the end of requirements.md, with the next number."""
@@ -1269,6 +1322,7 @@ class Api:
         ]
         number = max(numbers, default=0) + 1
         text = document.rstrip("\n") + f"\n\n### Requirement {number}: {sentence}\n"
+        project.spec_undo[spec.name] = document
         atomic_write(spec.path(REQUIREMENTS), text.encode("utf-8"))
         return {"requirement": number}
 

@@ -126,7 +126,7 @@ def test_the_map_is_plain_data(tmp_path):
     assert json.loads(json.dumps(map_)) == map_
     assert map_["gaps"] == [] and map_["comments"] == []
     for item in map_["requirements"]:
-        assert set(item) == {"n", "text", "state", "why", "tasks", "files", "tests", "check"}
+        assert set(item) == {"n", "text", "state", "why", "tasks", "files", "tests", "check", "criteria"}
     for item in map_["tasks"]:
         assert item["state"] in specs.TASK_STATES
         assert set(item) >= {"n", "text", "requirement", "needs", "wave", "state", "files"}
@@ -475,8 +475,7 @@ def test_a_gap_stays_while_the_wording_of_its_own_requirement_does(tmp_path):
     assert [gap["requirement"] for gap in specs.spec_map(tmp_path, spec)["gaps"]] == ["2"]
 
 
-def test_a_missing_case_is_added_as_the_next_criterion_and_the_story_stays(tmp_path):
-    spec = make(tmp_path)
+def test_a_missing_case_is_added_as_the_next_criterion_and_the_story_stays():
     document = specs.add_criterion(REQUIREMENTS, "1", "IF the sum overflows THEN refuse it")
     lines = document.splitlines()
     assert "**User Story:** As a user, I want sums, so that I can count." in lines
