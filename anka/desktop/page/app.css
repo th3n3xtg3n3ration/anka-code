@@ -442,5 +442,6 @@ code, pre { font-family: var(--mono); }
 .req-criteria { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .req-criteria .criterion { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; font-size: 14px; }
 .req-criteria .criterion-n { color: var(--sub); min-width: 2.2em; }
+.req-criteria .criterion-text { flex: 1 1 260px; }
 .gap-suggestion { margin: 4px 0 0; }
 .undo-bar { margin: 4px 0 8px; }
