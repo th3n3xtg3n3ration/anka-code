@@ -400,3 +400,16 @@ def test_plain_merge_settings_are_no_reason_to_refuse(project):
     copy_of(project, "plain")
     git(project, "config", "merge.conflictStyle", "diff3")
     check(project, ["plain"], run_tests=False)
+
+
+def test_a_copy_that_differs_only_in_line_endings_can_be_removed(project):
+    git(project, "config", "core.autocrlf", "true")
+    copy = copy_of(project, "endings")
+    (copy / "tax.py").write_bytes(b"RATE = 1\r\n")
+    (project / "tax.py").write_bytes(b"RATE = 1\n")
+    (copy / "fee.py").write_bytes(b"FEE = 1\r\n")
+    (project / "fee.py").write_bytes(b"FEE = 2\n")
+    with pytest.raises(WorktreeError, match="fee.py"):
+        remove_brought(project, ["endings"], lambda _name: True)
+    (project / "fee.py").write_bytes(b"FEE = 1\n")
+    assert remove_brought(project, ["endings"], lambda _name: True) == ["endings"]

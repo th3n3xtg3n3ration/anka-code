@@ -24,4 +24,10 @@ written from the documentation by a second model that never saw the change found
 were tried. The model knows the rule but does not try it at the place that broke. So Anka compares
 what the old and the new code do on the same calls, without asking a model.
 
+That check was run over 26 real solutions of one free model to the hard Python tasks. Of the 11
+wrong ones, all but one passed the tests they came with; in 3 it showed the very mistake, such as
+`index.add(1,'b'); index.add(1,'a'); index.range(1,1): ['a'] -> ['a', 'a']`. Of the 15 right ones it
+spoke in one, naming the change that was asked for. How often a model then repairs its work is not
+measured yet.
+
 We also read the open source of other agents for ideas. No code is taken from them.

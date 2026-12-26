@@ -447,7 +447,16 @@ def _same_as_main(copy_path: Path, main_path: Path, relative: str) -> bool:
     mine = copy_path / relative
     if not mine.is_file():
         return not main_path.is_file()
-    return main_path.is_file() and mine.read_bytes() == main_path.read_bytes()
+    if not main_path.is_file():
+        return False
+    if mine.read_bytes() == main_path.read_bytes():
+        return True
+
+    def as_git_saves_it(path: Path) -> str:
+        # On Windows the two may differ in line endings only.
+        return worktrees._done(copy_path, "hash-object", f"--path={relative}", "--", str(path))
+
+    return as_git_saves_it(mine) == as_git_saves_it(main_path)
 
 
 def describe(result: Together) -> List[str]:

@@ -7,7 +7,12 @@ import pytest
 
 from anka.bench_tasks import ALL_TASKS
 from anka.execution import validation
-from anka.execution.behaviour import first_difference
+from anka.execution.behaviour import (
+    MUTATION,
+    Difference,
+    behaviour_request,
+    first_difference,
+)
 from anka.execution.changes import FileChange
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from tests.scripted import MODEL, call
@@ -269,3 +274,12 @@ async def test_new_files_new_parameters_and_number_types_are_no_change_of_behavi
 def test_not_a_number_is_the_same_as_itself():
     answer = [{"r": {"t": "float", "v": "nan"}}]
     assert first_difference(answer, [dict(answer[0])]) is None
+
+
+def test_a_leak_is_explained_to_the_model():
+    leaks = Difference(
+        "load(); change the returned value; load()", "result", "[]", f"['{MUTATION}']", "m.py"
+    )
+    assert "changes what the next caller gets" in behaviour_request([leaks])
+    fixed = Difference(leaks.calls, "result", leaks.now, leaks.before, "m.py")
+    assert "next caller" not in behaviour_request([fixed])
