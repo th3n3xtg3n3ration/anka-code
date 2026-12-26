@@ -931,6 +931,8 @@ def python_folders(program: Path) -> Optional[List[Path]]:
                 return [root]
             continue
         home = re.search(r"^home\s*=\s*(.+?)\s*$", settings, re.MULTILINE)
+        if (root / ".git").exists() or (root / ".env").is_file():
+            return None  # An environment made in the project itself: its secrets would be readable.
         base = Path(home[1]) if home else None
         if base is not None and base.is_absolute() and _is_python(base.resolve()):
             return [root, base.resolve()]

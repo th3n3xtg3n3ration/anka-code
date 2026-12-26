@@ -52,8 +52,8 @@ pipx install git+https://github.com/th3n3xtg3n3ration/anka-code.git
 ```
 
 Her sürüm Apple ve Intel işlemcili Mac'lerde, Intel/AMD ve ARM işlemcili Linux ve Windows'ta sınanır.
-Windows'ta korumalı alan olmadığı için Anka orada değişikliklerini henüz test edemez. Her şeyiyle
-kullanmak için WSL içine kur.
+Windows'ta Python projelerinin testleri, yönetici hakkı istemeyen kendi korumalı alanında çalışır;
+komutlar önce sana sorar. Diğer dillerin testleri için Anka'yı WSL içine kur.
 
 Bir model seç. OpenRouter'da ücretsiz modeller var; çalışan
 [Ollama](https://ollama.com) modelleri ise kendiliğinden bulunur:

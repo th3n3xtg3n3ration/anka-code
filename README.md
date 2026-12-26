@@ -51,8 +51,8 @@ pipx install git+https://github.com/th3n3xtg3n3ration/anka-code.git
 ```
 
 Every version is tested on Macs with Apple and Intel chips, and on Linux and Windows with Intel/AMD
-and ARM. On Windows, Anka cannot test its changes yet, because there is no sandbox there. Install it
-inside WSL to get everything.
+and ARM. On Windows, a sandbox of its own runs the tests of Python projects, without administrator
+rights; commands ask first. For the tests of other languages, install Anka inside WSL.
 
 Pick a model. OpenRouter has free ones, and models in a running
 [Ollama](https://ollama.com) are found without any setup:

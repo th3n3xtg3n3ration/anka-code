@@ -458,3 +458,17 @@ def test_what_cannot_run_inside_is_not_called_a_failure(tmp_path):
     result = WorkspaceValidator(tmp_path).condition("python -c pass && echo x", [])
     assert not result.ran and not result.met
     assert WorkspaceValidator(tmp_path).condition('python -c "import sys"', []).met
+
+
+@pytest.mark.parametrize("sign", [".git", ".env"])
+def test_an_environment_that_is_the_project_itself_is_not_opened(tmp_path, sign):
+    base, project = tmp_path / "python", tmp_path / "project"
+    (base / "Lib").mkdir(parents=True)
+    (project / "Scripts").mkdir(parents=True)
+    for path in (base / "python.exe", base / "Lib" / "os.py", project / "Scripts" / "python.exe"):
+        path.write_text("", encoding="utf-8")
+    (project / "pyvenv.cfg").write_text(f"home = {base}\n", encoding="utf-8")
+    program = project / "Scripts" / "python.exe"
+    assert winbox.python_folders(program) == [project.resolve(), base.resolve()]
+    (project / sign).write_text("KEY=1", encoding="utf-8")
+    assert winbox.python_folders(program) is None

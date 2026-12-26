@@ -4,10 +4,11 @@ name: Windows sandbox
 on:
   push:
     branches:
-      - try-winbox
+      - main
+      - try-*
 
 concurrency:
-  group: winbox
+  group: winbox-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
