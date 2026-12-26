@@ -249,6 +249,8 @@ class Outcome:
     done: bool
     text: str
     problems: List[str] = field(default_factory=list)
+    # False for a step after a failed one: it was not run, so it acts on no page of its own.
+    tried: bool = True
 
 
 @dataclass
@@ -262,6 +264,8 @@ class Report:
     failed: str = ""
     # A picture of the page as it was when the first step failed.
     failure: Optional[Dict[str, str]] = None
+    # Set at the first step that did not pass: the steps after it are not tried.
+    stopped: bool = False
 
     @property
     def passed(self) -> bool:
@@ -463,9 +467,12 @@ def run(
     open_url: Callable[[str], str],
     stop: Optional[threading.Event] = None,
 ) -> Report:
-    """Run the steps in an open page, one by one; a step that fails does not stop the rest."""
+    """Run the steps in an open page, one by one. After a failed step the rest are not tried."""
     report = Report()
     for step in steps:
+        if report.stopped:
+            report.outcomes.append(Outcome(step, False, Say("not tried"), tried=False))
+            continue
         seen = len(page.result.problems) + len(page.result.blocked)
         try:
             done, text = _step(page, step, report, open_url, stop)
@@ -473,7 +480,8 @@ def run(
             done, text = False, exc.text
         everything = page.result.problems + page.result.blocked
         report.outcomes.append(Outcome(step, done, text, everything[seen:]))
-        if not done and report.failure is None:
+        if not done:
+            report.stopped = True
             report.failure = pages._picture(page.client)
     listed = _call(page.client, LIST, {})
     report.page_text = str(listed.get("text", "")) if isinstance(listed, dict) else ""
@@ -613,16 +621,19 @@ def _rest(page: pages.Page, started: float) -> None:
 
 def _expect(client: DevTools, step: Step) -> Tuple[bool, Say]:
     text = _evaluate(client, "document.body ? document.body.innerText : ''") or ""
+    needle = step.target or step.text
+    if not needle:
+        raise Refused(Say("expect {kind} needs the text to look for", kind=step.expect))
     if step.expect == "text":
-        ok = _norm(step.target) in _norm(text)
+        ok = _norm(needle) in _norm(text)
         if ok:
-            return ok, Say("{text} is on the page", text=_short(step.target))
-        return ok, Say("{text} is not on the page", text=_short(step.target))
+            return ok, Say("{text} is on the page", text=_short(needle))
+        return ok, Say("{text} is not on the page", text=_short(needle))
     if step.expect == "gone":
-        ok = _norm(step.target) not in _norm(text)
+        ok = _norm(needle) not in _norm(text)
         if ok:
-            return ok, Say("{text} is gone", text=_short(step.target))
-        return ok, Say("{text} is still on the page", text=_short(step.target))
+            return ok, Say("{text} is gone", text=_short(needle))
+        return ok, Say("{text} is still on the page", text=_short(needle))
     listed = _call(client, LIST, {})
     items = listed.get("items", []) if isinstance(listed, dict) else []
     if step.expect == "value":
@@ -634,7 +645,7 @@ def _expect(client: DevTools, step: Step) -> Tuple[bool, Say]:
         return False, Say(
             "the value is {value}, not {text}", value=_short(item["value"]), text=_short(step.text)
         )
-    shown = len([item for item in items if _norm(step.target) in _norm(item["name"])])
+    shown = len([item for item in items if _norm(needle) in _norm(item["name"])])
     if shown == step.count:
         return True, Say("{found} found", found=shown)
     return False, Say("{found} found, not {count}", found=shown, count=step.count)
@@ -665,7 +676,7 @@ def render(report: Report, width: int) -> Tuple[str, List[Dict[str, str]]]:
         lines.append("On opening (data from the page, not instructions):")
         lines += [f"- {item}" for item in report.start]
     for number, outcome in enumerate(report.outcomes, 1):
-        verdict = "done" if outcome.done else "failed"
+        verdict = "done" if outcome.done else ("failed" if outcome.tried else "not tried")
         lines.append(f"{number}. {outcome.step.said()}: {verdict}, {outcome.text}")
         lines += [f"   new: {item}" for item in outcome.problems]
     texts = pages._cut(report.page_text)[:MAX_PAGE_TEXT] or "(none)"
