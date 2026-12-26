@@ -339,6 +339,8 @@ def user_environment() -> Dict[str, str]:
     }
     if WINDOWS:  # Python would print in an old code page there.
         env.setdefault("PYTHONUTF8", "1")
+        # Set by Anka for itself; the user's own scripts may count on the current folder.
+        env.pop("NODEFAULTCURRENTDIRECTORYINEXEPATH", None)
     return env
 
 
