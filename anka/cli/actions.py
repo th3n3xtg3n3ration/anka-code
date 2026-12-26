@@ -98,6 +98,8 @@ ACTIONS: Dict[str, Action] = {
     "side_back": Action("/side", "back", ASK, "", small_only=True),
     "side_drop": Action("/side", "drop", ASK, "", small_only=True),
     "new": Action("/new", "", ASK, "new conversation"),
+    "private": Action("/new", "private", ASK, "conversation that is not kept"),
+    "delete_chat": Action("/resume", "delete ", ASK, "delete earlier conversation: words", True),
     "resume": Action("/resume", "", ASK, "continue earlier: session", True),
     "resume_from": Action("/resume", "from ", ASK, "claude or codex", True),
     "fork": Action("/fork", "", ASK, "copy before request N: number, text", True),

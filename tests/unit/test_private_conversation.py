@@ -12,11 +12,15 @@ import time
 
 import pytest
 
+from anka.agent.events import Decision
 from anka.cli.capture import HALF_LIMIT, Capture
 from anka.conversation import private
+from anka.conversation.forget import forget
 from anka.conversation.session import ConversationTurn, SessionManager
+from anka.execution.checkpoint import CheckpointStore
 from anka.workspace import config_root
-from tests.unit.test_say_it import shell  # noqa: F401  (the console fixture)
+from tests.scripted import call
+from tests.unit.test_say_it import asks, shell  # noqa: F401  (the console fixture)
 
 # ruff: noqa: F811
 
@@ -66,6 +70,7 @@ def test_delete_removes_the_file_the_results_and_its_why_lines(tmp_path):
     assert lines == [why_line(kept).strip(), "not json"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="links need rights on Windows")
 def test_delete_removes_a_link_and_not_what_it_points_to(tmp_path):
     manager = SessionManager(tmp_path / "sessions")
     sid = stored(manager, "/p", "one")
@@ -78,6 +83,31 @@ def test_delete_removes_a_link_and_not_what_it_points_to(tmp_path):
 
     assert (outside / "keep.txt").read_text(encoding="utf-8") == "not yours"
     assert not (tmp_path / "sessions" / sid).is_symlink()
+
+
+def test_a_deleted_conversation_leaves_none_of_its_words(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "a.txt").write_bytes(b"one\n")
+    manager = SessionManager()
+    gone = stored(manager, root.resolve(), "fix the zebra\nin two lines")
+    kept = stored(manager, root.resolve(), "other work")
+    store = CheckpointStore(root)
+    turn = store.begin("fix the zebra in two lines")
+    turn.write("a.txt", b"two\n")
+    turn.finish()
+    history = config_root() / "history"
+    history.write_text(
+        "\n# 2026-12-27\n+fix the zebra\n+in two lines\n\n# 2026-12-27\n+other work\n",
+        encoding="utf-8",
+    )
+    forget(manager, gone)
+    left = [path for path in config_root().rglob("*") if path.is_file()]
+    assert left and not any(b"zebra" in path.read_bytes() for path in left)
+    assert "+other work" in history.read_text(encoding="utf-8")
+    assert manager.info(kept) is not None
+    store.undo()  # The change itself can still be taken back.
+    assert (root / "a.txt").read_bytes() == b"one\n"
 
 
 def test_info_names_a_conversation_and_an_unknown_id_is_none(tmp_path):
@@ -227,3 +257,31 @@ def test_a_plain_bang_runs_on_the_terminal_and_offers_nothing(shell, monkeypatch
     shell.run("!true")
     assert ran == [True]
     assert shell._offered is None
+
+
+def test_a_request_of_a_private_conversation_is_nowhere_while_it_runs_and_after(
+    shell, tmp_path, monkeypatch
+):  # noqa: F811
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    word, seen = "kestrelword", []
+
+    def holding():
+        places = [config_root(), shell.root_path, tmp_path / "tmp"]
+        files = [path for place in places for path in place.rglob("*") if path.is_file()]
+        return [path for path in files if word.encode() in path.read_bytes()]
+
+    async def approve(_approval):
+        seen.extend(holding())
+        return Decision(True)
+
+    monkeypatch.setattr(shell.view, "approve", approve)
+    asks([[call("write_file", path="b.txt", content="new\n")], f"Done, {word}."], shell)
+    shell.run("/new private")
+    folder = shell.agent.private.folder
+    shell.run(f"write b.txt about {word}")
+    assert (shell.root_path / "b.txt").read_text(encoding="utf-8") == "new\n"
+    assert all(folder in path.parents for path in [*seen, *holding()])
+    shell.run("/new")
+    assert holding() == []
+    assert shell.last_request == ("", "")

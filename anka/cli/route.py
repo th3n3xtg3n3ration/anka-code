@@ -71,6 +71,8 @@ memory_list - show what is remembered
 all - everything that runs or waits in all projects on this computer
 memory_check - look for old or wrong notes among what is remembered
 new - start a new conversation, forget this one
+private - start a private conversation that is not saved
+delete_chat - delete a saved conversation, never code or files; add a word of its title: delete_chat parser
 resume - continue an earlier conversation, such as yesterday's
 resume_from - go on with a conversation held in Claude Code or Codex; add claude or codex: resume_from codex
 side - ask a question on the side, without disturbing this conversation
@@ -121,6 +123,9 @@ tell me when the checks are through -> watch
 12 numaralı PR'a yorum gelince haber ver -> watch
 when schema.sql changes, update the docs -> watch_do
 are your notes still right? -> memory_check
+bu konuşma kaydedilmesin -> private
+throw away the chat about the login page -> delete_chat login
+delete the login page -> none
 bütün projelerimde neler sürüyor? -> all
 do this later: update the docs -> queue_add
 look my work over for mistakes -> review
@@ -178,7 +183,17 @@ QUOTES = " \t\"'`*"
 EFFORTS = ("low", "medium", "high", "off")
 # The actions whose argument the model chooses; the others take none, or the user's words.
 MODEL_ARGUMENT = frozenset(
-    {"loop", "language", "effort", "queue_cancel", "comments", "point", "spec_check", "fork"}
+    {
+        "loop",
+        "language",
+        "effort",
+        "queue_cancel",
+        "comments",
+        "point",
+        "spec_check",
+        "fork",
+        "delete_chat",
+    }
     | {"undo_number", "resume_from"}
 )
 USER_WORDS = frozenset({"plan", "queue_add", "remember", "side"})

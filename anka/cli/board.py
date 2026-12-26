@@ -120,6 +120,11 @@ def _live_runs(now: float) -> List[Dict[str, Any]]:
     return runs
 
 
+def is_open(session_id: str) -> bool:
+    """Whether some console works on this conversation now, and would write it again."""
+    return any(run["session_id"] == session_id for run in _live_runs(time.time()))
+
+
 def _tasks(since: float) -> List[Item]:
     """Queued work of every project, and the work that ended since ``since``."""
     path = config_root() / "tasks.db"

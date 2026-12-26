@@ -120,7 +120,8 @@ from anka.cli.ui.task_view import SideBySide
 from anka.cli.worktree import WorktreeError
 from anka.conversation import private as private_folder
 from anka.conversation.export import as_markdown, export_name, write_new
-from anka.conversation.session import ConversationSession
+from anka.conversation.forget import forget
+from anka.conversation.session import SESSION_ID, ConversationSession
 from anka.execution import autocommit, takeback
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.awake import KeepAwake
@@ -766,7 +767,8 @@ class AnkaInteractiveShell:
             start = await asyncio.to_thread(autocommit.start, self.root_path)
         self.view.begin()
         self.watch.session_id = self.agent.sessions.get_or_create_session().session_id
-        self.watch.begin(typed, mode, model)
+        if self.agent.private is None:  # That file would hold the request.
+            self.watch.begin(typed, mode, model)
         try:
             with self._busy(self.view.render, self.view.status):
                 report = await self.agent.run(
@@ -963,7 +965,7 @@ class AnkaInteractiveShell:
             raise
         code, text = box.code(), box.text()
         if text.strip():
-            self.console.print(Text(printable(text)), highlight=False)
+            self.console.print(Text(printable(text.replace("\r\n", "\n"))), highlight=False)
         if code:
             self.console.print(f"[yellow]{t('exit code {code}', code=code)}[/yellow]")
         self.agent.tell(f"the user ran `{command}` themselves (exit code {code})")
@@ -1760,13 +1762,19 @@ class AnkaInteractiveShell:
         if words not in ("", "private"):
             raise RuntimeError(t("Say /new or /new private"))
         self._offered = self._to_send = None
+        if words or self.agent.private is not None:
+            self.last_request = ("", "")  # /retry would carry it into the other conversation.
         if words == "private":
             self.agent.start_private()
             self.screen.set_private(True)
             self.state.context = 0.0
             self.console.print(
                 Text(
-                    t("New private conversation. Nothing of it stays on this computer."), LOOK.muted
+                    t(
+                        "New private conversation. Nothing of it stays on this computer. "
+                        "When it ends, its file changes stay and can no longer be undone."
+                    ),
+                    LOOK.muted,
                 )
             )
             return
@@ -1813,9 +1821,20 @@ class AnkaInteractiveShell:
         listed = self._earlier_sessions()
         if target.isdigit() and 1 <= int(target) <= len(listed):
             name = listed[int(target) - 1].session_id
-        elif target:
+        elif re.fullmatch(SESSION_ID, target):
             name = target
         else:
+            words = target.casefold().split()
+            listed = [
+                session
+                for session in listed
+                if all(
+                    word in f"{session.title} {session.turns[0].user_prompt}".casefold()
+                    for word in words
+                )
+            ]
+            if not listed and target:
+                raise RuntimeError(t("Unknown conversation: {name}", name=target))
             if not listed:
                 raise RuntimeError(t("There are no earlier conversations in this project"))
             options = [
@@ -1855,7 +1874,9 @@ class AnkaInteractiveShell:
         )
         if not await self._yes(question):
             return
-        manager.remove(name)
+        if board.is_open(name):
+            raise RuntimeError(t("This conversation is open in another console"))
+        await asyncio.to_thread(forget, manager, name)
         self.console.print(f"[green]✓[/green] {t('Deleted: {title}', title=title)}")
 
     async def _resume_from(self, source: str) -> None:

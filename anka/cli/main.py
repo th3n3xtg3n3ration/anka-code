@@ -40,7 +40,7 @@ from anka.agent.plugins import installed
 from anka.agent.policy import Policy, policy_from
 from anka.bench import BenchResult, as_dict, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
-from anka.cli import acp, language, plugins, together, update
+from anka.cli import acp, board, language, plugins, together, update
 from anka.cli import worktree as worktrees
 from anka.cli.comments import show_answers, show_found
 from anka.cli.config import ConfigManager
@@ -77,6 +77,7 @@ from anka.cli.ui.style import make_console, printable
 from anka.cli.ui.task_view import SideBySide
 from anka.cli.watch import Watcher, why_impossible
 from anka.cli.worktree import WorktreeError
+from anka.conversation.forget import forget
 from anka.conversation.session import SessionManager
 from anka.execution import takeback
 from anka.execution.autonomous import MAX_ROUNDS, AutonomousExecutor, TaskOutcome
@@ -424,7 +425,10 @@ def _delete_saved(name: str, yes: bool) -> None:
         if not typer.confirm(question):
             console.print(Text(t("Kept."), "dim"))
             return
-    manager.remove(name)
+    if board.is_open(name):
+        console.print(f"[red]{escape(t('This conversation is open in another console'))}[/red]")
+        raise typer.Exit(code=1)
+    forget(manager, name)
     console.print(f"[green]✓[/green] {escape(t('Deleted: {title}', title=title))}")
 
 
@@ -2051,8 +2055,6 @@ if HAS_TYPER:
         as_json: bool = typer.Option(False, "--json", help="The same, as JSON for programs"),
     ) -> None:
         """Show every conversation and task of this computer: what runs, waits, or ended."""
-        from anka.cli import board
-
         now = time.time()
         items = board.gather(now)
         if as_json:
