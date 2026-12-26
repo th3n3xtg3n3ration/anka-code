@@ -500,3 +500,40 @@ def test_a_break_between_two_checkpoints_before_the_request_is_not_reported(tmp_
     request(project, [("a.txt", b"two\n")])  # Overwrites the hand edit: nothing is left of it.
     three = request(project, [("b.txt", b"three\n")])
     assert ways.start_state(project, three)[1] == []
+
+
+def test_a_second_keep_brings_only_what_the_copy_changed_after_the_first(tmp_path):
+    project = repo(tmp_path)
+    two = request(project, [("a.txt", b"one\n")])
+    way, _unknown = make_copy(project, two)
+    (way.path / "a.txt").write_bytes(b"second way\n")
+    way = _as_ready(way)
+    ways.apply_keep(way, ways.plan_keep(way))
+    assert (project / "a.txt").read_bytes() == b"second way\n"
+
+    (way.path / "b.txt").write_bytes(b"round two\n")  # Only this, after the first keep.
+    keep = ways.plan_keep(way)
+    assert keep.conflicts == []
+    assert [item[0] for item in keep.writes] == ["b.txt"]  # a.txt keeps what the first keep wrote.
+    ways.apply_keep(way, keep)
+    assert (project / "a.txt").read_bytes() == b"second way\n"
+    assert (project / "b.txt").read_bytes() == b"round two\n"
+
+
+def test_after_a_keep_the_comparison_starts_from_the_kept_result(tmp_path):
+    project = repo(tmp_path)
+    agent = start_agent(project, tmp_path)
+    agent.sessions.get_or_create_session()
+    checkpoint = request(project, [("a.txt", b"one\n")])
+    agent.points = [RewindPoint("first", 2, 0, checkpoint)]
+    way = ways.finish(
+        ways.make(project, checkpoint, ways.start_state(project, checkpoint)[0]), agent, 0, "first"
+    )
+    (way.path / "a.txt").write_bytes(b"second way\n")
+    ways.apply_keep(way, ways.plan_keep(way))
+    way = ways.way_of(way.path)
+    first, second = ways.compare(way, lambda folder: "not run")
+    assert (
+        first.files == [] and second.files == []
+    )  # The kept file is the copy's, not the first way's.
+    assert way.record["kept"]

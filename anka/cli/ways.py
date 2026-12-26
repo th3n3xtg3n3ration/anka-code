@@ -462,7 +462,17 @@ def apply_keep(way: Way, keep: Keep) -> List[str]:
     except (OSError, RuntimeError) as exc:
         restore.roll_back()
         raise WorktreeError(str(exc)) from exc
+    kept = restore.id
     restore.finish()
+    # From here on, the copy is compared with what it holds now, and the first way is what came after this.
+    way.record.update(
+        kept=kept,
+        checkpoint=kept + "~",  # Sorts after this keep's own checkpoint, before any later one.
+        start={
+            relative: [digest(data), mode] for relative, (data, mode) in _tree(way.path).items()
+        },
+    )
+    _write_record(way.path, way.record)
     return [relative for relative, _data, _mode in keep.writes]
 
 

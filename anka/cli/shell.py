@@ -1493,6 +1493,11 @@ class AnkaInteractiveShell:
     async def _command_ways(self, _argument: str) -> None:
         way = self._way_here()
         first, other = await asyncio.to_thread(ways.compare, way, self._tests_of)
+        if way.record.get("kept"):
+            note = t(
+                "The second way was kept in the main folder: the table compares what came after that."
+            )
+            self.console.print(Text(note, LOOK.muted))
         for line in ways.describe(way.name, first, other):
             self.console.print(escape(printable(line)), highlight=False)
 
@@ -1545,7 +1550,10 @@ class AnkaInteractiveShell:
         """End this console and open the main folder's conversation, where Undo takes a keep back."""
         self.handoff = ("", way.record["origin"], "", False, str(way.main))
         self.console.print(
-            Text(t("You are back in the main folder. Undo there takes a kept result back."), LOOK.muted)
+            Text(
+                t("You are back in the main folder. Undo there takes a kept result back."),
+                LOOK.muted,
+            )
         )
         raise ExitConsole
 
