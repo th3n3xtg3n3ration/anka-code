@@ -14,7 +14,6 @@ import os
 import posixpath
 import queue
 import re
-import shlex
 import shutil
 import tempfile
 import threading
@@ -28,6 +27,7 @@ from urllib.parse import unquote, urlsplit
 from anka.cli.config.manager import ConfigManager
 from anka.cli.language import t
 from anka.execution.isolation import SandboxedProcess, isolation_available, start_isolated
+from anka.execution.validation import split_command
 
 START_SECONDS = 20.0
 ANSWER_SECONDS = 15.0
@@ -126,7 +126,7 @@ def server_specs(settings: Mapping[str, Any]) -> List[ServerSpec]:
         if entry is False:
             specs.pop(name, None)
             continue
-        command = tuple(shlex.split(entry.command))
+        command = tuple(split_command(entry.command))
         if not command:
             continue
         extensions = tuple(item.lower() for item in entry.extensions)

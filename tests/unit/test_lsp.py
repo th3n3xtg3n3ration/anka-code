@@ -6,6 +6,7 @@ machines with no sandbox; the sandbox itself is covered in test_network_access.p
 
 import asyncio
 import io
+import os
 import shlex
 import subprocess
 import sys
@@ -132,7 +133,7 @@ def test_a_switched_off_server_is_gone_and_a_user_server_is_added():
 def test_a_program_inside_the_project_is_not_a_server(tmp_path, monkeypatch):
     bin_folder = tmp_path / "bin"
     bin_folder.mkdir()
-    program = bin_folder / "pylsp"
+    program = bin_folder / ("pylsp.bat" if os.name == "nt" else "pylsp")
     program.write_text("#!/bin/sh\n")
     program.chmod(0o755)
     monkeypatch.setenv("PATH", str(bin_folder))
@@ -218,7 +219,9 @@ def test_results_the_files_hide_are_left_out(tmp_path):
         tmp_path,
         [].append,
         settings={
-            "fake": LspServerConfig(command=f"{sys.executable} {FAKE} normal", extensions=[".fake"])
+            "fake": LspServerConfig(
+                command=shlex.join([sys.executable, str(FAKE), "normal"]), extensions=[".fake"]
+            )
         },
         readable=lambda relative: False,
         sandboxed=lambda: True,
@@ -455,3 +458,11 @@ def test_a_file_that_the_change_broke_is_named(tmp_path, more):
         return result
 
     assert asyncio.run(check())[1] == "user.fake:1: no total"
+
+
+def test_a_windows_path_in_the_settings_keeps_its_backslashes(monkeypatch):
+    entry = LspServerConfig(command=r"C:\tools\server.exe --stdio", extensions=[".fake"])
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "name", "nt")
+        specs = lsp.server_specs({"fake": entry})
+    assert specs[-1].commands == ((r"C:\tools\server.exe", "--stdio"),)

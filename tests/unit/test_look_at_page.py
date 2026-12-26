@@ -51,7 +51,7 @@ def test_the_browser_loads_only_project_files_and_the_allowed_address(project, t
     ]
     blocked = [
         (project / ".env").resolve().as_uri(),
-        Path("/etc/hosts").as_uri(),
+        Path("/etc/hosts").absolute().as_uri(),
         f"file://other-computer{(project / 'index.html').resolve().as_posix()}",
         (project / ".." / "outside.txt").as_uri(),
         "https://example.com/",
