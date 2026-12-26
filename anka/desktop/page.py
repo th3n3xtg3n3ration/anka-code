@@ -1,0 +1,36 @@
+"""
+The page of Anka Desktop: index.html with its style and script inlined.
+
+The page is one document with no network access and no build step. Its style and script
+carry a per-load nonce, and the policy allows nothing else, so injected markup cannot run.
+Every text comes from the server (anka/desktop/texts.py, translated by the console); the page
+holds only the English "Loading...". Data is written with textContent, never as markup.
+"""
+
+from __future__ import annotations
+
+import secrets
+from pathlib import Path
+
+NONCE_MARK = "__NONCE__"
+PAGE_DIR = Path(__file__).parent / "page"
+POLICY = (
+    "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
+    "img-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+)
+
+
+def new_nonce() -> str:
+    return secrets.token_urlsafe(18)
+
+
+def content_security_policy(nonce: str) -> str:
+    return POLICY.format(nonce=nonce)
+
+
+def desktop_page(nonce: str) -> str:
+    html = (PAGE_DIR / "index.html").read_text(encoding="utf-8")
+    style = (PAGE_DIR / "app.css").read_text(encoding="utf-8")
+    script = (PAGE_DIR / "app.js").read_text(encoding="utf-8")
+    html = html.replace("__STYLE__", style).replace("__SCRIPT__", script)
+    return html.replace(NONCE_MARK, nonce)

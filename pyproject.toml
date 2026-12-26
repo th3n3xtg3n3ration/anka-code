@@ -69,6 +69,7 @@ include = ["anka*"]
 
 [tool.setuptools.package-data]
 "anka.cli" = ["languages/*.json"]
+"anka.desktop" = ["page/index.html", "page/app.css", "page/app.js"]
 
 [tool.pytest.ini_options]
 addopts = "-ra"

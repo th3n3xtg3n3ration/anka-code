@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-__NONCE__'; style-src 'nonce-__NONCE__'; img-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Anka</title>
+<style nonce="__NONCE__">__STYLE__</style>
+</head>
+<body>
+<a class="skip" href="#body" data-t="skip"></a>
+<div class="app">
+<nav class="side" data-tl="projects_label">
+<div class="brand"><svg aria-hidden="true" focusable="false" viewBox="0 0 8 6" shape-rendering="crispEdges"><rect x="3" y="0" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="4" y="0" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="1" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="3" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="4" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="5" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="6" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="1" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="2" width="1.02" height="1.02" fill="#1b1518"></rect><rect x="3" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="4" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="5" y="2" width="1.02" height="1.02" fill="#1b1518"></rect><rect x="6" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="0" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="1" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="3" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="4" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="5" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="6" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="7" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="1" y="4" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="3" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="4" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="5" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="6" y="4" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="5" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="5" y="5" width="1.02" height="1.02" fill="#d9432f"></rect></svg><span>anka</span></div>
+<button type="button" class="new" id="new-job" data-t="new_job"></button>
+<div class="projects" id="projects"></div>
+<button type="button" class="link-button" id="open-folder" data-t="open_folder"></button>
+<div class="side-foot"><span id="queue-line"></span><span id="cost-line"></span></div>
+</nav>
+<main class="work" id="work">
+<p class="banner" id="banner" role="status" hidden></p>
+<header class="work-head" id="head"></header>
+<div class="body" id="body" tabindex="-1" aria-live="polite"><p class="loading">Loading...</p></div>
+<div class="detail" id="detail" hidden></div>
+<div class="foot" id="foot">
+<section class="approvals" id="approvals"></section>
+<p class="error" id="send-error" role="alert"></p>
+<form class="composer" id="composer" hidden>
+<label class="sr" for="ask" data-t="composer_label"></label>
+<textarea id="ask" rows="1" data-tp="composer_placeholder"></textarea>
+<label class="mode"><span class="sr" data-t="mode_label"></span><select id="mode"></select></label>
+<button type="submit" class="btn primary" id="send" data-t="send"></button>
+<button type="button" class="btn" id="stop" data-t="stop" hidden></button>
+</form>
+</div>
+</main>
+<aside class="changes" id="aside" aria-labelledby="aside-title">
+<div class="aside-head">
+<div class="aside-title"><h2 id="aside-title"></h2><p class="aside-sub" id="aside-sub"></p></div>
+<button type="button" class="btn" id="undo" data-t="undo"></button>
+</div>
+<p class="error" id="aside-error" role="alert"></p>
+<div class="aside-body" id="aside-body"></div>
+<p class="aside-note" id="aside-note"></p>
+</aside>
+</div>
+<button type="button" class="changes-toggle" id="changes-toggle" aria-controls="aside" aria-expanded="false" hidden></button>
+<template id="mascot"><svg aria-hidden="true" focusable="false" viewBox="0 0 8 6" shape-rendering="crispEdges"><rect x="3" y="0" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="4" y="0" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="1" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="3" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="4" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="5" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="6" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="1" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="2" width="1.02" height="1.02" fill="#1b1518"></rect><rect x="3" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="4" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="5" y="2" width="1.02" height="1.02" fill="#1b1518"></rect><rect x="6" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="0" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="1" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="3" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="4" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="5" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="6" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="7" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="1" y="4" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="3" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="4" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="5" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="6" y="4" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="5" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="5" y="5" width="1.02" height="1.02" fill="#d9432f"></rect></svg></template>
+<script nonce="__NONCE__">__SCRIPT__</script>
+</body>
+</html>

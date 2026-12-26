@@ -1,0 +1,979 @@
+// The page of Anka Desktop. Anka answers only through window.pywebview.api.call(name, args).
+// Every text comes from start().texts; every value is written with textContent, never as markup.
+// A link from an answer never opens in this window: it goes through open_link.
+(() => {
+  'use strict'
+
+  const state = {
+    texts: {},
+    language: 'en',
+    projects: [],
+    data: {}, // root -> the project's answer
+    logs: {}, // conversation id -> what this window has seen of it
+    selected: null, // {kind: 'conversation' | 'spec', root, id}; id null for a new job
+    task: null, // task number the requirement panel shows
+    tab: 'tasks',
+    open: new Set(), // step ids whose output is open
+    modes: {}, // conversation id ('' for a new job) -> mode
+    shownApproval: '',
+    sendError: '',
+    specError: '',
+    undoError: '',
+  }
+  const changed = new Set()
+  const KINDS = {
+    read: 'step_read',
+    edit: 'step_edit',
+    write: 'step_write',
+    test: 'step_test',
+    run: 'step_run',
+  }
+  const MODES = ['ask', 'auto', 'plan']
+  const TABS = [
+    ['requirements', 'tab_requirements'],
+    ['design', 'tab_design'],
+    ['tasks', 'tab_tasks'],
+  ]
+
+  const $ = (id) => document.getElementById(id)
+
+  const t = (key, values = {}) => {
+    let text = state.texts[key] ?? key
+    for (const [name, value] of Object.entries(values)) {
+      text = text.split(`{${name}}`).join(String(value))
+    }
+    return text
+  }
+
+  const counted = (count, one, many) => t(count === 1 ? one : many, { count })
+
+  const node = (tag, props = {}, ...children) => {
+    const element = document.createElement(tag)
+    for (const [name, value] of Object.entries(props)) {
+      if (value === undefined || value === null) continue
+      if (typeof value === 'boolean' && !name.startsWith('aria-')) {
+        if (value) element.setAttribute(name, '')
+        continue
+      }
+      if (name === 'text') element.textContent = String(value)
+      else if (name === 'class') element.className = value
+      else if (name.startsWith('on')) element.addEventListener(name.slice(2), value)
+      else element.setAttribute(name, value === true && !name.startsWith('aria-') ? '' : String(value))
+    }
+    for (const child of children.flat()) {
+      if (child !== undefined && child !== null && child !== false) element.append(child)
+    }
+    return element
+  }
+
+  const mascot = () => $('mascot').content.firstElementChild.cloneNode(true)
+  const money = (value) =>
+    new Intl.NumberFormat(state.language, {
+      style: 'currency',
+      currency: 'USD',
+      currencyDisplay: 'narrowSymbol',
+    }).format(value)
+  const pause = (ms) => new Promise((done) => setTimeout(done, ms))
+
+  const call = async (name, args = {}) => {
+    try {
+      const answer = await window.pywebview.api.call(name, args)
+      if (answer && typeof answer === 'object') return answer
+    } catch (error) {
+      // The window did not answer; the plain text below says so.
+    }
+    return { ok: false, error: t('no_answer') }
+  }
+
+  const bridge = () =>
+    new Promise((resolve) => {
+      if (window.pywebview && window.pywebview.api) resolve(true)
+      else window.addEventListener('pywebviewready', () => resolve(true), { once: true })
+    })
+
+  const banner = (text) => {
+    const element = $('banner')
+    element.textContent = text || ''
+    element.hidden = !text
+  }
+
+  const translate = () => {
+    for (const element of document.querySelectorAll('[data-t]')) {
+      element.textContent = t(element.dataset.t)
+    }
+    for (const element of document.querySelectorAll('[data-tl]')) {
+      element.setAttribute('aria-label', t(element.dataset.tl))
+    }
+    for (const element of document.querySelectorAll('[data-tp]')) {
+      element.setAttribute('placeholder', t(element.dataset.tp))
+    }
+    const mode = $('mode')
+    mode.replaceChildren(
+      ...MODES.map((value) => node('option', { value, text: t(`mode_${value}`) })),
+    )
+  }
+
+  const logOf = (id) => {
+    state.logs[id] ||= { items: [], plan: [], pending: [], running: false, root: '' }
+    return state.logs[id]
+  }
+
+  const project = (root) => state.data[root] || {}
+  const isRunning = (conversation) =>
+    conversation.state === 'running' || Boolean(state.logs[conversation.id]?.running)
+
+  const stateText = (conversation) => {
+    if (isRunning(conversation)) return t('state_running')
+    const names = {
+      waiting: 'state_waiting',
+      running: 'state_running',
+      done: 'state_done',
+      failed: 'state_failed',
+    }
+    return t(names[conversation.state] || 'state_idle')
+  }
+
+  const refresh = async (root) => {
+    state.data[root] = await call('project', { root })
+    return state.data[root]
+  }
+
+  const firstSelection = (root) => {
+    const first = (project(root).conversations || [])[0]
+    return { kind: 'conversation', root, id: first ? first.id : null }
+  }
+
+  const currentRoot = () => {
+    if (state.selected) return state.selected.root
+    return state.projects.length ? state.projects[0].root : ''
+  }
+
+  const openLink = (url) => {
+    if (/^https?:\/\//i.test(url)) call('open_link', { url })
+  }
+
+  const upsertStep = (log, event) => {
+    const found = log.items.find((item) => item.type === 'step' && item.id === event.id)
+    if (found) Object.assign(found, event)
+    else log.items.push({ ...event, type: 'step' })
+  }
+
+  const handle = (event) => {
+    if (event.type === 'changed') {
+      changed.add(event.root)
+      return
+    }
+    const log = logOf(event.conversation)
+    switch (event.type) {
+      case 'said':
+        log.items.push({ type: 'said', text: event.text })
+        break
+      case 'thought':
+        log.items.push({ type: 'thought', text: event.text })
+        break
+      case 'step':
+        upsertStep(log, event)
+        break
+      case 'plan':
+        log.plan = event.items || []
+        break
+      case 'approval':
+        log.pending = log.pending.filter((item) => item.request !== event.request)
+        log.pending.push(event)
+        break
+      case 'approval_gone':
+        log.pending = log.pending.filter((item) => item.request !== event.request)
+        break
+      case 'finished':
+        log.running = false
+        log.items.push({ type: 'end', reason: event.reason })
+        changed.add(log.root)
+        break
+      case 'failed':
+        log.running = false
+        log.items.push({ type: 'failed', error: event.error })
+        changed.add(log.root)
+        break
+      default:
+        break
+    }
+  }
+
+  const pump = async () => {
+    for (;;) {
+      const answer = await call('events')
+      if (!answer.ok) {
+        banner(t('conn_lost'))
+        await pause(2000)
+        continue
+      }
+      banner('')
+      for (const event of answer.events || []) handle(event)
+      const roots = [...changed]
+      changed.clear()
+      await Promise.all(roots.map(refresh))
+      render()
+    }
+  }
+
+  const sideItem = (title, sub, className, current, onclick) =>
+    node(
+      'li',
+      {},
+      node(
+        'button',
+        { type: 'button', class: `item ${className}`, 'aria-current': current, onclick },
+        node('span', { class: 't', text: title }),
+        node('span', { class: 's', text: sub }),
+      ),
+    )
+
+  const renderNav = () => {
+    const list = $('projects')
+    list.replaceChildren(
+      ...state.projects.map((entry) => {
+        const data = project(entry.root)
+        const selected = state.selected
+        const conversations = (data.conversations || []).map((conversation) =>
+          sideItem(
+            conversation.title || t('untitled'),
+            stateText(conversation),
+            isRunning(conversation) ? 'running' : conversation.state || '',
+            Boolean(
+              selected && selected.kind === 'conversation' && selected.id === conversation.id,
+            ),
+            () => {
+              state.selected = { kind: 'conversation', root: entry.root, id: conversation.id }
+              render()
+            },
+          ),
+        )
+        const specs = (data.specs || []).map((spec) =>
+          sideItem(
+            spec.title,
+            t('spec_progress', { done: spec.done, total: spec.total }),
+            '',
+            Boolean(selected && selected.kind === 'spec' && selected.id === spec.id),
+            () => {
+              state.selected = { kind: 'spec', root: entry.root, id: spec.id }
+              state.tab = 'tasks'
+              state.task = null
+              render()
+            },
+          ),
+        )
+        return node(
+          'section',
+          { class: 'project' },
+          node('h2', { text: entry.name }),
+          node('ul', {}, conversations, specs),
+        )
+      }),
+    )
+    const queue = state.projects.reduce((sum, entry) => sum + (project(entry.root).queue || []).length, 0)
+    const cost = state.projects.reduce((sum, entry) => sum + (Number(project(entry.root).cost_today) || 0), 0)
+    $('queue-line').textContent = queue ? counted(queue, 'queue_one', 'queue_many') : ''
+    $('cost-line').textContent = t('spent_today', { amount: money(cost) })
+    $('new-job').disabled = !state.projects.length
+  }
+
+  const openFolder = async () => {
+    const answer = await call('open_project')
+    if (!answer.ok) {
+      state.sendError = answer.error
+    } else if (answer.project) {
+      if (!state.projects.some((entry) => entry.root === answer.project.root)) {
+        state.projects.push(answer.project)
+      }
+      await refresh(answer.project.root)
+      state.selected = firstSelection(answer.project.root)
+    }
+    render()
+  }
+
+  const planBar = (plan) =>
+    node(
+      'ol',
+      { class: 'plan', 'aria-label': t('plan') },
+      plan.map((step) =>
+        node(
+          'li',
+          { class: step.state || 'open' },
+          node('span', { class: 'bar' }),
+          node('span', { class: 'label', text: step.text }),
+        ),
+      ),
+    )
+
+  const sideText = (item) => {
+    if (item.state === 'running') return t('step_running')
+    if (item.state === 'failed') return t('step_failed')
+    if (item.diff && typeof item.diff === 'object') {
+      return node(
+        'span',
+        {},
+        node('span', { class: 'add', text: `+${item.diff.added || 0}` }),
+        node('span', { class: 'del', text: `−${item.diff.removed || 0}` }),
+      )
+    }
+    return ''
+  }
+
+  const renderItem = (item) => {
+    if (item.type === 'user') return node('p', { class: 'msg-user', text: item.text })
+    if (item.type === 'said') {
+      const block = node('div', { class: 'said' })
+      renderMarkdown(block, item.text, openLink)
+      return block
+    }
+    if (item.type === 'thought') return node('p', { class: 'thought', text: item.text })
+    if (item.type === 'step') {
+      const key = item.id
+      return node(
+        'details',
+        {
+          class: `step ${item.state || ''}`,
+          open: state.open.has(key),
+          ontoggle: (event) => {
+            if (event.currentTarget.open) state.open.add(key)
+            else state.open.delete(key)
+          },
+        },
+        node(
+          'summary',
+          {},
+          node('span', { class: 'what', text: t(KINDS[item.kind] || 'step_other') }),
+          node('code', { text: item.title }),
+          node('span', { class: 'amount' }, sideText(item)),
+        ),
+        item.output ? node('pre', { text: item.output }) : null,
+      )
+    }
+    if (item.type === 'end') {
+      return node('p', { class: 'end', text: item.reason === 'stopped' ? t('turn_stopped') : t('turn_done') })
+    }
+    if (item.type === 'failed') {
+      return node('p', { class: 'error', role: 'alert', text: t('turn_failed', { error: item.error }) })
+    }
+    return null
+  }
+
+  const approvalOption = (kind, first) => {
+    if (kind && /allow|once|yes|approve/.test(kind) && first) return 'primary'
+    return ''
+  }
+
+  const approvalCards = (log) => {
+    const cards = log.pending.map((approval, index) => {
+      const first = index === 0
+      return node(
+        'section',
+        {
+          class: 'card',
+          role: 'alertdialog',
+          tabindex: '-1',
+          'aria-labelledby': `approval-title-${index}`,
+          'aria-describedby': `approval-detail-${index}`,
+          'data-request': approval.request,
+        },
+        node(
+          'div',
+          { class: 'card-head' },
+          mascot(),
+          node(
+            'div',
+            { class: 'card-text' },
+            node('h2', { id: `approval-title-${index}`, text: approval.title }),
+            node('p', { id: `approval-detail-${index}`, text: approval.detail || '' }),
+          ),
+        ),
+        approval.command ? node('code', { class: 'command', text: approval.command }) : null,
+        node(
+          'div',
+          { class: 'buttons' },
+          (approval.options || []).map((option, position) =>
+            node('button', {
+              type: 'button',
+              class: `btn ${approvalOption(option.kind, first && position === firstAllow(approval.options))}`,
+              text: option.label,
+              onclick: () => answerApproval(approval, option),
+            }),
+          ),
+        ),
+      )
+    })
+    return cards
+  }
+
+  const firstAllow = (options = []) => options.findIndex((option) => /allow|once|yes|approve/.test(option.kind || ''))
+
+  const answerApproval = async (approval, option) => {
+    const answer = await call('answer', { request: approval.request, option: option.id })
+    if (!answer.ok) return sendError(answer.error)
+    state.sendError = ''
+    for (const log of Object.values(state.logs)) {
+      log.pending = log.pending.filter((item) => item.request !== approval.request)
+    }
+    render()
+  }
+
+  const renderConversation = () => {
+    const { root, id } = state.selected
+    const conversation = (project(root).conversations || []).find((item) => item.id === id)
+    const log = id ? state.logs[id] : null
+    const title = conversation ? conversation.title || t('untitled') : t('new_job')
+    const head = $('head')
+    head.replaceChildren(
+      node(
+        'div',
+        { class: 'title-row' },
+        node('h1', { text: title }),
+        id ? node('span', { class: 'mono', text: id }) : null,
+      ),
+      log && log.plan.length ? planBar(log.plan) : '',
+    )
+    const body = $('body')
+    const atBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 24
+    const items = log ? groupItems(log.items) : []
+    if (!items.length) {
+      body.replaceChildren(
+        node(
+          'div',
+          { class: 'empty' },
+          mascot(),
+          node('h2', { text: t('conv_empty_title') }),
+          node('p', { text: t('conv_empty_text') }),
+        ),
+      )
+    } else {
+      body.replaceChildren(...items)
+    }
+    if (log && log.running) body.append(node('p', { class: 'thinking', role: 'status', text: t('thinking') }))
+    if (atBottom) body.scrollTop = body.scrollHeight
+
+    const foot = $('foot')
+    $('detail').hidden = true
+    $('approvals').replaceChildren(...(log ? approvalCards(log) : []))
+    $('composer').hidden = false
+    const running = Boolean(log && log.running)
+    $('send').hidden = running
+    $('stop').hidden = !running
+    $('mode').value = state.modes[id || ''] || 'ask'
+    $('send-error').textContent = state.sendError
+    focusNewApproval(log)
+  }
+
+  // Steps that follow each other form one list, so they sit close together.
+  const groupItems = (entries) => {
+    const out = []
+    let steps = null
+    for (const entry of entries) {
+      if (entry.type === 'step') {
+        if (!steps) {
+          steps = node('div', { class: 'steps' })
+          out.push(steps)
+        }
+        steps.append(renderItem(entry))
+        continue
+      }
+      steps = null
+      const rendered = renderItem(entry)
+      if (rendered) out.push(rendered)
+    }
+    return out
+  }
+
+  const focusNewApproval = (log) => {
+    const first = log && log.pending[0]
+    if (!first || first.request === state.shownApproval) return
+    state.shownApproval = first.request
+    const typing = document.activeElement && document.activeElement.id === 'ask'
+    if (!typing) {
+      const card = document.querySelector('[role="alertdialog"]')
+      if (card) card.focus()
+    }
+  }
+
+  const content = (value) => {
+    const box = node('div', { class: 'content' })
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const text = typeof item === 'string' ? item : String(item.text ?? '')
+        const number = typeof item === 'object' && item.n !== undefined ? `${item.n}.` : ''
+        box.append(node('div', { class: 'item-row' }, node('b', { text: number }), node('span', { text })))
+      }
+    } else if (typeof value === 'string' && value.trim()) {
+      renderMarkdown(box, value, openLink)
+    } else {
+      box.append(node('p', { class: 'muted', text: t('nothing_yet') }))
+    }
+    return box
+  }
+
+  const renderSpec = () => {
+    const { root, id } = state.selected
+    const spec = (project(root).specs || []).find((item) => item.id === id) || { tasks: [] }
+    const tasks = spec.tasks || []
+    const running = tasks.filter((task) => task.state === 'running').length
+    const open = tasks.filter((task) => task.state === 'open').length
+    const head = $('head')
+    head.replaceChildren(
+      node(
+        'div',
+        { class: 'title-row' },
+        node('h1', { text: spec.title || t('specs') }),
+      ),
+      node(
+        'div',
+        { class: 'title-row' },
+        node('p', { class: 'sub', text: t('spec_sub', { done: spec.done || 0, total: spec.total || tasks.length, running }) }),
+        node('button', {
+          type: 'button',
+          class: 'btn solid',
+          disabled: open === 0,
+          text: t('start_rest'),
+          onclick: () => startSpec(root, spec.id, 'run_rest', {}),
+        }),
+      ),
+      state.specError ? node('p', { class: 'error', role: 'alert', text: state.specError }) : '',
+    )
+
+    const tabs = node(
+      'div',
+      { class: 'tabs' },
+      TABS.map(([name, key]) => {
+        const sub =
+          name === 'requirements'
+            ? counted(Array.isArray(spec.requirements) ? spec.requirements.length : 0, 'count_item', 'count_items')
+            : name === 'tasks'
+              ? `${spec.done || 0} / ${tasks.length}`
+              : ''
+        return node(
+          'button',
+          {
+            type: 'button',
+            class: 'tab',
+            'aria-pressed': state.tab === name,
+            onclick: () => {
+              state.tab = name
+              render()
+            },
+          },
+          node('span', { text: t(key) }),
+          sub ? node('span', { class: 'sub', text: sub }) : null,
+        )
+      }),
+    )
+    let panel
+    if (state.tab === 'tasks') panel = taskList(spec, root)
+    else panel = content(spec[state.tab])
+    $('body').replaceChildren(tabs, panel)
+
+    const current =
+      tasks.find((task) => task.n === state.task) ||
+      tasks.find((task) => task.state === 'running') ||
+      tasks.find((task) => task.state === 'open') ||
+      tasks[0]
+    const requirement = current && (spec.requirements || []).find((item) => item.n === current.requirement)
+    $('approvals').replaceChildren()
+    $('composer').hidden = true
+    $('send-error').textContent = ''
+    const detail = $('detail')
+    detail.hidden = !requirement
+    detail.replaceChildren(
+      ...(requirement
+        ? [
+            node('h3', { text: t('requirement_n', { n: requirement.n }) }),
+            node('p', { text: requirement.text || '' }),
+          ]
+        : []),
+    )
+    renderSpecAside(spec, root)
+  }
+
+  const taskList = (spec, root) =>
+    node(
+      'ul',
+      { class: 'tasks' },
+      (spec.tasks || []).map((task) =>
+        node(
+          'li',
+          { class: `task ${task.state}` },
+          node('span', { class: 'mark', 'aria-hidden': 'true' }),
+          node(
+            'button',
+            {
+              type: 'button',
+              class: 'task-name',
+              'aria-pressed': state.task === task.n,
+              onclick: () => {
+                state.task = task.n
+                render()
+              },
+            },
+            node('strong', { text: `${task.n}. ${task.text}` }),
+            task.requirement !== undefined
+              ? node('span', { class: 'sub', text: t('requirement_n', { n: task.requirement }) })
+              : null,
+          ),
+          task.state === 'done' ? node('span', { class: 'task-state', text: t('state_done') }) : null,
+          task.state === 'running' ? node('span', { class: 'task-state', text: t('state_running') }) : null,
+          task.state === 'open'
+            ? node('button', {
+                type: 'button',
+                class: 'btn',
+                text: t('task_start'),
+                onclick: () => startSpec(root, spec.id, 'run_task', { n: task.n }),
+              })
+            : null,
+        ),
+      ),
+    )
+
+  const startSpec = async (root, spec, name, extra) => {
+    state.specError = ''
+    const answer = await call(name, { root, spec, ...extra })
+    if (!answer.ok) state.specError = answer.error
+    else await refresh(root)
+    render()
+  }
+
+  const runCard = (title, sub) =>
+    node(
+      'div',
+      { class: 'run' },
+      node('div', { class: 'run-head' }, mascot(), node('div', {}, node('strong', { text: title }), node('span', { text: sub }))),
+    )
+
+  const renderSpecAside = (spec, root) => {
+    const aside = $('aside')
+    aside.classList.add('spec')
+    $('aside-title').textContent = t('running_now')
+    $('aside-sub').textContent = ''
+    $('undo').hidden = true
+    $('aside-error').textContent = ''
+    const items = (spec.tasks || [])
+      .filter((task) => task.state === 'running')
+      .map((task) => runCard(t('task_n', { n: task.n }), task.text))
+    $('aside-body').replaceChildren(...(items.length ? items : [node('p', { class: 'empty-note', text: t('running_none') })]))
+    $('aside-note').textContent = t('spec_note')
+  }
+
+  const diffFile = (file) => {
+    const lines = (file.lines || []).map((line) => {
+      if (line.kind === '@') return node('div', { class: 'diff-line hunk' }, node('span', { class: 'n' }), node('span', { class: 'sign' }), node('span', { class: 'code', text: line.text }))
+      const kind = line.kind === '+' || line.kind === '-' ? line.kind : ' '
+      const number = kind === '-' ? line.old : line.new
+      const className = kind === '+' ? 'add' : kind === '-' ? 'del' : ''
+      return node(
+        'div',
+        { class: `diff-line ${className}` },
+        node('span', { class: 'n', text: number ?? '' }),
+        node('span', { class: 'sign', text: kind }),
+        node('span', { class: 'code', text: line.text }),
+      )
+    })
+    return [
+      node(
+        'div',
+        { class: 'file-head' },
+        node('code', { text: file.path }),
+        node('span', { class: 'add', text: `+${file.added || 0}` }),
+        node('span', { class: 'del', text: `−${file.removed || 0}` }),
+      ),
+      lines.length ? node('div', { class: 'diff' }, lines) : node('p', { class: 'empty-note', text: t('no_diff') }),
+    ]
+  }
+
+  const renderConversationAside = () => {
+    const root = currentRoot()
+    const data = project(root)
+    const files = (data.changes && data.changes.files) || []
+    const added = (data.changes && data.changes.added) || 0
+    const aside = $('aside')
+    aside.classList.remove('spec')
+    $('aside-title').textContent = t('changes')
+    $('aside-sub').textContent = files.length
+      ? t('changes_sub', {
+          files: counted(files.length, 'count_file', 'count_files'),
+          added: counted(added, 'count_line', 'count_lines'),
+        })
+      : ''
+    $('undo').hidden = !files.length
+    $('aside-error').textContent = state.undoError
+    $('aside-body').replaceChildren(
+      ...(files.length ? files.flatMap(diffFile) : [node('p', { class: 'empty-note', text: t('changes_none') })]),
+    )
+    $('aside-note').textContent = data.ok === false ? data.error : ''
+  }
+
+  const renderAside = () => {
+    if (state.selected && state.selected.kind === 'spec') return
+    renderConversationAside()
+  }
+
+  const render = () => {
+    renderNav()
+    const toggle = $('changes-toggle')
+    toggle.hidden = !state.selected
+    const sel = state.selected
+    $('aside').classList.remove('spec')
+    if (!state.projects.length) {
+      $('head').replaceChildren()
+      $('body').replaceChildren(
+        node(
+          'div',
+          { class: 'empty' },
+          mascot(),
+          node('h2', { text: t('no_projects_title') }),
+          node('p', { text: t('no_projects_text') }),
+          node('button', { type: 'button', class: 'btn primary', text: t('open_folder'), onclick: openFolder }),
+        ),
+      )
+      $('approvals').replaceChildren()
+      $('composer').hidden = true
+      $('aside-body').replaceChildren()
+      $('aside-title').textContent = t('changes')
+      $('aside-sub').textContent = ''
+      $('aside-note').textContent = ''
+      $('undo').hidden = true
+      return
+    }
+    if (sel && sel.kind === 'spec') renderSpec()
+    else {
+      renderConversation()
+      renderAside()
+    }
+    toggle.textContent =
+      sel && sel.kind === 'spec'
+        ? t('running_now')
+        : t('changes_toggle', { count: (project(currentRoot()).changes?.files || []).length })
+    toggle.setAttribute('aria-expanded', String($('aside').classList.contains('open')))
+  }
+
+  const sendError = (error) => {
+    state.sendError = error
+    render()
+  }
+
+  const submit = async (event) => {
+    event.preventDefault()
+    const input = $('ask')
+    const text = input.value.trim()
+    if (!text || !state.selected || state.selected.kind !== 'conversation') return
+    state.sendError = ''
+    const root = state.selected.root
+    let id = state.selected.id
+    if (!id) {
+      const created = await call('new_conversation', { root })
+      if (!created.ok) return sendError(created.error)
+      id = typeof created.conversation === 'string' ? created.conversation : created.conversation.id
+      state.selected = { kind: 'conversation', root, id }
+      if (state.modes['']) state.modes[id] = state.modes['']
+    }
+    const log = logOf(id)
+    log.root = root
+    const message = { type: 'user', text }
+    log.items.push(message)
+    log.running = true
+    input.value = ''
+    render()
+    const answer = await call('send', { conversation: id, text })
+    if (!answer.ok) {
+      log.items = log.items.filter((item) => item !== message)
+      log.running = false
+      input.value = text
+      return sendError(answer.error)
+    }
+    render()
+  }
+
+  const stop = async () => {
+    const id = state.selected && state.selected.id
+    if (!id) return
+    const answer = await call('stop', { conversation: id })
+    if (!answer.ok) sendError(answer.error)
+  }
+
+  const changeMode = async (event) => {
+    const id = state.selected ? state.selected.id : null
+    const mode = event.currentTarget.value
+    if (!id) {
+      state.modes[''] = mode
+      return
+    }
+    const answer = await call('set_mode', { conversation: id, mode })
+    if (answer.ok) state.modes[id] = mode
+    else sendError(answer.error)
+  }
+
+  const undo = async () => {
+    const root = currentRoot()
+    const answer = await call('undo', { root })
+    state.undoError = answer.ok ? '' : answer.error
+    if (answer.ok) await refresh(root)
+    render()
+  }
+
+  const renderMarkdown = (target, text, onLink) => {
+    const make = (tag, content) => {
+      const element = document.createElement(tag)
+      if (content !== undefined) element.textContent = content
+      return element
+    }
+    const fill = (element, parts) => {
+      for (const part of parts) {
+        if (part.type === 'text') element.append(part.text)
+        else if (part.type === 'code') element.append(make('code', part.text))
+        else if (part.type === 'bold') element.append(fill(make('strong'), part.parts))
+        else {
+          const link = make('button', part.text)
+          link.className = 'link'
+          link.type = 'button'
+          link.title = part.url // The text can claim to lead elsewhere.
+          link.addEventListener('click', () => onLink(part.url))
+          element.append(link)
+        }
+      }
+      return element
+    }
+    for (const block of parseMarkdown(text)) {
+      if (block.type === 'code') {
+        const pre = make('pre')
+        pre.append(make('code', block.text))
+        target.append(pre)
+      } else if (block.type === 'heading') {
+        target.append(fill(make('p'), block.parts))
+      } else if (block.type === 'list') {
+        const list = make(block.items[0].number === null ? 'ul' : 'ol')
+        for (const { number, parts } of block.items) {
+          const item = fill(make('li'), parts)
+          if (number !== null) item.value = number
+          list.append(item)
+        }
+        target.append(list)
+      } else target.append(fill(make('p'), block.parts))
+    }
+  }
+
+  // A small part of Markdown for text that nobody vouches for: whatever is not known stays text.
+  const INLINE =
+    /`([^`\n]{1,1000})`|\*\*([^*\n]{1,1000})\*\*|\[([^[\]\n]{1,500})\]\((https?:\/\/[^\s()]{1,1500})\)|(https?:\/\/[^\s<>"'`()[\]*]{1,1500})/gi
+
+  const parseInline = (text, inBold = false) => {
+    const parts = []
+    let done = 0
+    const plain = (end) => end > done && parts.push({ type: 'text', text: text.slice(done, end) })
+    for (const match of text.matchAll(INLINE)) {
+      const [all, code, bold, label, target, bare] = match
+      if (bold !== undefined && inBold) continue
+      plain(match.index)
+      done = match.index + all.length
+      if (code !== undefined) parts.push({ type: 'code', text: code })
+      else if (bold !== undefined) parts.push({ type: 'bold', parts: parseInline(bold, true) })
+      else if (label !== undefined) parts.push({ type: 'link', text: label, url: target })
+      else {
+        const url = bare.replace(/[.,;:!?]+$/, '')
+        parts.push({ type: 'link', text: url, url })
+        done -= bare.length - url.length
+      }
+    }
+    plain(text.length)
+    return parts
+  }
+
+  const parseMarkdown = (text) => {
+    const blocks = []
+    const lines = String(text).split(/\r?\n/)
+    const last = () => blocks[blocks.length - 1]
+    let open = false
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]
+      const fence = line.match(/^ {0,12}(`{3,}|~{3,})/)
+      if (fence) {
+        const code = []
+        const isEnd = (one) => one.trim().startsWith(fence[1]) && !one.trim().slice(3).match(/[^`~]/)
+        while (++i < lines.length && !isEnd(lines[i])) code.push(lines[i])
+        blocks.push({ type: 'code', text: code.join('\n') })
+        open = false
+        continue
+      }
+      if (!line.trim()) {
+        open = false
+        continue
+      }
+      const heading = line.match(/^(#{1,6}) (.*)$/)
+      const item = line.match(/^( {0,12})(?:[-*+]|(\d{1,6})[.)]) (.*)$/)
+      if (heading) {
+        blocks.push({ type: 'heading', level: heading[1].length, source: heading[2] })
+        open = false
+      } else if (item) {
+        const [, , number, rest] = item
+        if (last()?.type !== 'list') blocks.push({ type: 'list', items: [] })
+        last().items.push({ number: number ? Number(number) : null, source: rest })
+        open = true
+      } else if (open && last().type === 'list') {
+        last().items[last().items.length - 1].source += `\n${line.trim()}`
+      } else if (open && last().type === 'text') last().source += `\n${line}`
+      else if (line.startsWith('|')) {
+        if (!open || last().type !== 'code') blocks.push({ type: 'code', text: line })
+        else last().text += `\n${line}`
+        open = true
+      } else {
+        blocks.push({ type: 'text', source: line })
+        open = true
+      }
+    }
+    const finish = ({ source, ...rest }) => (source === undefined ? rest : { ...rest, parts: parseInline(source) })
+    return blocks.map((block) =>
+      block.type === 'list' ? { type: 'list', items: block.items.map(finish) } : finish(block),
+    )
+  }
+
+  const boot = async () => {
+    const ready = await Promise.race([bridge(), pause(8000).then(() => false)])
+    if (!ready) {
+      banner(t('no_bridge'))
+      return
+    }
+    const answer = await call('start')
+    if (!answer.ok) {
+      banner(answer.error)
+      return
+    }
+    state.texts = answer.texts || {}
+    state.language = answer.language || 'en'
+    state.projects = answer.projects || []
+    document.documentElement.lang = state.language
+    translate()
+    await Promise.all(state.projects.map((entry) => refresh(entry.root)))
+    if (state.projects.length) state.selected = firstSelection(state.projects[0].root)
+    $('body').replaceChildren()
+    render()
+    pump()
+  }
+
+  $('new-job').addEventListener('click', () => {
+    if (!state.projects.length) return
+    state.selected = { kind: 'conversation', root: currentRoot(), id: null }
+    render()
+  })
+  $('open-folder').addEventListener('click', openFolder)
+  $('composer').addEventListener('submit', submit)
+  $('ask').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault()
+      $('composer').requestSubmit()
+    }
+  })
+  $('stop').addEventListener('click', stop)
+  $('mode').addEventListener('change', changeMode)
+  $('undo').addEventListener('click', undo)
+  $('changes-toggle').addEventListener('click', () => {
+    const aside = $('aside')
+    aside.classList.toggle('open')
+    $('changes-toggle').setAttribute('aria-expanded', String(aside.classList.contains('open')))
+  })
+
+  boot()
+})()
