@@ -27,6 +27,7 @@ from anka.agent import Agent, AgentEvents, Approval, Decision, ToolOutcome
 from anka.agent.hooks import Hooks
 from anka.agent.images import MAX_IMAGE_BYTES, MAX_IMAGES, media_type
 from anka.agent.mcp import PREFIX, McpHub
+from anka.agent.pages import find_browser
 from anka.agent.permissions import Permissions
 from anka.agent.programs import Programs
 from anka.agent.tools import EXPLORING
@@ -773,6 +774,7 @@ class Server:
             hooks=Hooks(**config.hooks.model_dump()),
             web=WebSearch(config.search.engine, config.search.url, self.credentials.get_key),
         )
+        agent.toolbox.browser = find_browser(config.browser)
         agent.checkpoints.clear_abandoned()
         session = Session(f"acp-{uuid.uuid4().hex}", root, agent, events, programs, mcp)
         session.used = time.monotonic()

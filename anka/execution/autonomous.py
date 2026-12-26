@@ -26,6 +26,7 @@ from anka.agent.engine import THINKING, hook_note, repair_request
 from anka.agent.hooks import Hooks
 from anka.agent.mcp import McpHub
 from anka.agent.notes import Notes
+from anka.agent.pages import find_browser
 from anka.agent.permissions import Permissions
 from anka.agent.policy import policy_from
 from anka.agent.tools import UNATTENDED
@@ -324,6 +325,7 @@ class AutonomousExecutor:
         self.retry_model = config.unattended.retry_model
         # From the user's own settings, or --effort; empty leaves it to the model.
         self.effort = config.effort
+        self.browser = config.browser
         # Shared by tasks that run side by side.
         self.lane = lane or Lane()
         self._copied_at = 0
@@ -832,6 +834,7 @@ class AutonomousExecutor:
                 other_rules=self.other_rules,
             )
             agent.effort = self.effort
+            agent.toolbox.browser = find_browser(self.browser)
             # A model named on the command line stays for every job of this run.
             agent.model_pinned = bool(self.model_name)
             agent.toolbox.project = self.project

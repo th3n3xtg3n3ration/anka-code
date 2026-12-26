@@ -237,6 +237,8 @@ class AnkaCLIConfig(BaseModel):
     git: GitConfig = Field(default_factory=GitConfig)
     # How hard the model thinks. Empty sends nothing about it, and the model decides.
     effort: Literal["", "low", "medium", "high"] = ""
+    # The browser look_at_page uses, as a file path; unset finds Chrome, Chromium or Edge.
+    browser: Optional[str] = None
 
     @field_validator("notify", mode="before")
     @classmethod
@@ -273,6 +275,7 @@ PERSONAL_SETTINGS = (
     "unattended",
     "git",
     "effort",
+    "browser",
     "notify",
     "memory",
     "instructions",

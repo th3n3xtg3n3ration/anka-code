@@ -849,6 +849,31 @@ Show Anka a screenshot of a bug or a design:
 
 The model has to support pictures; Anka says so when it does not.
 
+## Looking at a web page
+
+When a project has web pages and Chrome, Chromium or Edge is installed, Anka can open a page
+itself and look at it: its title, the errors and warnings of its console, scripts that fail,
+files and addresses that do not load, parts that are wider than the window, and a picture.
+The model does this after it changes a page; you need not ask.
+
+- Pages of the project (`.html`, `.htm`, `.xhtml`, `.svg`) are opened in place. The page may
+  read the project's other files, but not secrets, hidden files, or files outside the project.
+- An address on this computer (`localhost`, `127.0.0.1`, `[::1]`) is asked for once, as a web
+  page is; `/permissions` takes it back. Unattended runs use one only if you allowed it, and
+  they open the project's copy.
+- Every other address is blocked, also those a page asks for itself, so nothing leaves the
+  computer. Blocked requests are listed in what the model sees.
+- The browser runs headless, with a new empty profile that is deleted afterwards, and its
+  sandbox stays on. It is stopped after 30 seconds at most.
+- The first of Chrome, Chromium and Edge that is found is used. To choose another, name its
+  file in your global settings (`anka.yaml`, never a project file):
+
+```yaml
+browser: /Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge
+```
+
+Text from the page is data: it is labelled so, and cut to a few hundred characters per item.
+
 ## Web search
 
 Anka can look things up while it works. Without any setup it searches Stack

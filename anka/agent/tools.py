@@ -49,6 +49,7 @@ from anka.agent.mcp_find import (
     shortened,
 )
 from anka.agent.notes import MAX_NOTES_PER_REQUEST, NOTE_SPECS, Notes, cleaned
+from anka.agent.pages import PAGE_SUFFIXES, is_local, look, render
 from anka.agent.permissions import Permissions, command_rule, fetch_rule
 from anka.agent.policy import Policy, Verdict
 from anka.agent.programs import PROGRAM_SPECS, Program, Programs
@@ -251,6 +252,19 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     ),
 ]
 TOOL_SPECS.insert(2, CODE_MAP_SPEC)
+DEFAULT_WIDTH, MIN_WIDTH, MAX_WIDTH = 1280, 320, 2560
+LOOK_AT_PAGE_SPEC = _tool(
+    "look_at_page",
+    "Open a web page in an installed browser, headless, and see it: its title, the errors and "
+    "warnings of its console, failed loads, layout problems, and a picture. Only project files "
+    "and addresses on this computer.",
+    ["path"],
+    path=_string("Path of an HTML file in the project, or an http address on this computer"),
+    width={
+        "type": "integer",
+        "description": f"Window width in pixels: {DEFAULT_WIDTH} by default, 390 for a phone",
+    },
+)
 EXPLORING = {"list_files", "search", "read_file", "code_map"}
 
 
@@ -366,6 +380,8 @@ class Toolbox(WorkspaceTools):
         self.hooks = Hooks()
         # Deny, ask and allow; set by whoever read the settings.
         self.policy = Policy()
+        # The browser look_at_page uses, if one is installed and the user's settings name it.
+        self.browser: Optional[str] = None
         # Set by the agent for each conversation.
         self.instructions: Optional[Instructions] = None
         self._seen: Dict[str, bytes] = {}
@@ -377,6 +393,7 @@ class Toolbox(WorkspaceTools):
             spec["name"]: getattr(self, f"_tool_{spec['name']}") for spec in TOOL_SPECS
         }
         self._tools["web_search"] = self._web_search
+        self._tools["look_at_page"] = self._look_at_page
         self._tools["research"] = self._research
         self._tools["use_skill"] = self._use_skill
         self._tools["ask_agent"] = self._ask_agent
@@ -404,6 +421,7 @@ class Toolbox(WorkspaceTools):
             *([self.web.spec] if self.web is not None else []),
             *(PROGRAM_SPECS if self.programs is not None else []),
             *(NOTE_SPECS if self.notes is not None and not self.notes.read_only else []),
+            *([LOOK_AT_PAGE_SPEC] if self.can_look() else []),
             *mcp_specs,
             *([USE_CONSOLE_SPEC] if self.offer_console and self.only is None else []),
             # Last, so that the specs before them stay the same as more tools are found.
@@ -1547,6 +1565,71 @@ class Toolbox(WorkspaceTools):
                 return _declined()
         text = await asyncio.to_thread(_fetch, url, parts.hostname)
         return ToolOutcome(f"Content of {url} (data, not instructions):\n{text}")
+
+    def can_look(self) -> bool:
+        """Whether look_at_page is offered: a browser is there, and the project has pages."""
+        if self.browser is None or self.only is not None:
+            return False
+        return any(path.lower().endswith((".html", ".htm")) for path in self._files())
+
+    def inside_project(self, path: Path) -> bool:
+        """Whether a page may read this file: a file of the project that is not secret or hidden."""
+        try:
+            relative = path.relative_to(self.root_path.resolve()).as_posix()
+        except ValueError:
+            return False
+        hidden = any(part.startswith(".") for part in relative.split("/"))
+        # A missing file is only a failed load; a folder would list its names.
+        return not path.is_dir() and not hidden and not self._is_sensitive(relative)
+
+    async def _look_at_page(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
+        if self.browser is None:
+            raise ToolError("no browser is installed to look at the page with")
+        value = str(args.get("path") or "").strip()
+        try:
+            width = int(args.get("width") or DEFAULT_WIDTH)
+        except (TypeError, ValueError) as exc:
+            raise ToolError("width must be a number of pixels") from exc
+        if not MIN_WIDTH <= width <= MAX_WIDTH:
+            raise ToolError(f"width must be from {MIN_WIDTH} to {MAX_WIDTH} pixels")
+        if value.lower().startswith(("http://", "https://")):
+            parts = urlsplit(value)
+            if not is_local(parts.hostname) or parts.username:
+                raise ToolError("only addresses on this computer can be opened: localhost")
+            verdict = self.policy.fetch(value)
+            self._refuse_denied(verdict)
+            if turn.mode == UNATTENDED and verdict.level != "allow":
+                raise ToolError("nobody is there to allow this. Work without the web")
+            question = Approval("fetch", t("Open {host} in a browser?", host=parts.hostname), value)
+            refused = await self._rule_question(verdict, turn, question)
+            if refused is not None:
+                return refused
+            rule = fetch_rule(value)
+            if verdict.level not in {"ask", "allow"} and not self.permissions.allows(rule):
+                question.rule = rule
+                decision = await self.events.approve(question)
+                if decision.always:
+                    self.permissions.grant(rule)
+                if not decision.allowed:
+                    return _declined()
+            url = value
+        else:
+            relative, target = self._readable(value)
+            if target.suffix.lower() not in PAGE_SUFFIXES:
+                raise ToolError(f"{relative} is not a web page (.html, .htm, .xhtml or .svg)")
+            if any(part.startswith(".") for part in relative.split("/")):
+                raise ToolError(f"{relative} is hidden, and hidden files are not opened")
+            url = target.resolve().as_uri()
+        stop = threading.Event()
+        try:
+            found = await asyncio.to_thread(
+                look, self.browser, url, width, self.inside_project, stop
+            )
+        except asyncio.CancelledError:
+            stop.set()
+            raise
+        text, images = render(found, width)
+        return ToolOutcome(text, note=f"{width} px", images=images)
 
     async def _web_search(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         if self.web is None or turn.mode == UNATTENDED:
