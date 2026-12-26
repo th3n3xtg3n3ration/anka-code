@@ -32,6 +32,9 @@ WEAKENS = {
     "sandbox.unattended": "Unattended runs may then use those hosts; nobody is there to see what they reach.",
     "unattended.mcp_servers": "Unattended runs may then use these MCP servers without a question: {value}.",
 }
+# Settings whose values are commands that Anka runs itself, with the sentence shown before a change.
+RUNS_COMMANDS = {"hooks", "lsp", "format", "lint"}
+RUNS_QUESTION = "Anka will run these commands itself from now on: {value}."
 NOT_SET = "(not set)"
 
 
@@ -130,7 +133,12 @@ def plan(path: Path, key: str, text: str) -> Tuple[Change, Dict[str, Any], Dict[
         ) from exc
     old = current(AnkaCLIConfig.model_validate(raw), key)
     new = shown(value)
-    question = t(WEAKENS[key], value=new) if key in WEAKENS else ""
+    if key in WEAKENS:
+        question = t(WEAKENS[key], value=new)
+    elif key.split(".")[0] in RUNS_COMMANDS:
+        question = t(RUNS_QUESTION, value=new)
+    else:
+        question = ""
     return Change(key, old, new, question), raw, updated
 
 

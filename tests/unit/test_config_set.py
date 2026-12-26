@@ -104,3 +104,10 @@ def test_the_terminal_asks_before_a_guard_changes(tmp_path, monkeypatch):
     result = CliRunner().invoke(app, ["config", "set", "sandbox.unattended", "true"], input="n\n")
     assert result.exit_code == 1
     assert not (tmp_path / "anka.yaml").exists()
+
+
+def test_a_command_that_anka_runs_asks_first(shell, own_file):
+    shell.answer = ""
+    asyncio.run(shell._command_config("lint {}"))
+    assert not own_file.exists()
+    assert "run these commands" in shell.questions[0][0]

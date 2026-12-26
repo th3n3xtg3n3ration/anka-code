@@ -2475,6 +2475,7 @@ TURKISH: Dict[str, str] = {
     "{name} is larger than 3.5 MB; make it smaller first": "{name} 3,5 MB'den büyük; önce onu küçült",
     "Configuration files and limits; a setting changes with its new value, undo takes it back": "Yapılandırma dosyaları ve sınırlar; bir ayar yeni değeriyle değişir, undo onu geri alır",
     "Remove a saved provider API key, after a yes": "Kayıtlı bir sağlayıcı API anahtarını, onaydan sonra sil",
+    "Anka will run these commands itself from now on: {value}.": "Anka bundan sonra bu komutları kendisi çalıştıracak: {value}.",
 }
 
 
