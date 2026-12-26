@@ -3,6 +3,7 @@ The `anka` command line.
 """
 
 import asyncio
+import io
 import json
 import os
 import shutil
@@ -1787,7 +1788,22 @@ def _end_like_ctrl_c() -> None:
             signal.signal(number, end)
 
 
+def _write_any_text() -> None:
+    """Never stop because the output cannot show a sign such as a dot or a Turkish letter.
+
+    Windows gives output that goes to a file or another program an old character set with few
+    signs. There Anka writes UTF-8, unless PYTHONIOENCODING says otherwise.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if not isinstance(stream, io.TextIOWrapper):
+            continue  # Closed, or replaced by whoever runs Anka inside a program.
+        if os.name == "nt" and not stream.isatty() and not os.environ.get("PYTHONIOENCODING"):
+            stream.reconfigure(encoding="utf-8")
+        stream.reconfigure(errors="replace")
+
+
 def main() -> None:
+    _write_any_text()
     _end_like_ctrl_c()
     if HAS_TYPER and app is not None:
         sys.argv[1:] = _worktree_names(sys.argv[1:])
