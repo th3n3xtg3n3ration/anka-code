@@ -169,6 +169,34 @@ def remember(
         logger.debug("why: the record of a request was not kept", exc_info=True)
 
 
+def forget_session(session_id: str, directory: Optional[Path] = None) -> int:
+    """Drop the lines that a conversation wrote into the record; return how many went."""
+    removed = 0
+    for path in (directory or folder()).glob("*.jsonl"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+        kept, gone = [], 0
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                kept.append(line)  # Not ours to judge: a damaged line stays as it is.
+                continue
+            if isinstance(entry, dict) and entry.get("session") == session_id:
+                gone += 1
+            else:
+                kept.append(line)
+        if gone:
+            text = "".join(line + "\n" for line in kept)
+            atomic_write(path, text.encode("utf-8"))
+            removed += gone
+    return removed
+
+
 def mark_undone(root: Path, checkpoint_id: str, directory: Optional[Path] = None) -> None:
     """Note that the files of a request were taken back, so its lines are not named any more."""
     try:

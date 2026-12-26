@@ -286,6 +286,11 @@ class TerminalComposer:
         self.outcome = Status()
         # True while a side conversation is open; the box then says so.
         self.in_side = False
+        # True while a private conversation goes on: the box keeps what is typed in memory only.
+        self.in_private = False
+        self._file_history: Optional[History] = None
+        # Tab in the empty box gives the output of a `!!` command to the model, when there is one.
+        self.take_offer: Optional[Callable[[], bool]] = None
         self.buffer = Buffer(
             multiline=True,
             completer=ThreadedCompleter(self.completer),
@@ -440,6 +445,8 @@ class TerminalComposer:
         hint = self.status().hint
         mode = t(MODES[state.mode])
         left = hint or mode + ("  ⇧Tab" if width >= 60 else "")
+        if self.in_private:
+            left = f"{t('private')}  {left}"
         if self.vim and not hint:
             inserting = self.app.vi_state.input_mode == InputMode.INSERT
             left = f"{t('INSERT') if inserting else t('NORMAL')}  {left}"
@@ -584,6 +591,16 @@ class TerminalComposer:
         self._sent()
         self.app.exit(result=text)
 
+    def set_private(self, on: bool) -> None:
+        """A private conversation writes nothing of what is typed to the history file."""
+        if on and not self.in_private:
+            self._file_history = self.buffer.history
+            self.buffer.history = InMemoryHistory()
+        elif not on and self.in_private and self._file_history is not None:
+            self.buffer.history = self._file_history
+            self._file_history = None
+        self.in_private = on
+
     def _clear_box(self) -> None:
         """Empty the box; what was in it comes back with Up."""
         if self.buffer.text:
@@ -599,6 +616,9 @@ class TerminalComposer:
 
     def _put_aside(self) -> None:
         """Ctrl+S: keep the text for later, or bring back what was kept when the box is empty."""
+        if self.in_private:
+            self.console.print(Text(t("A private conversation keeps no drafts"), LOOK.warn))
+            return
         if not self.buffer.text:
             kept = drafts.load(self.root_path)
             if kept is None:
@@ -652,6 +672,8 @@ class TerminalComposer:
         @bindings.add("tab")
         def _tab(_event) -> None:
             if self._open_paste_at_cursor():
+                return
+            if not buffer.text and self.take_offer is not None and self.take_offer():
                 return
             if buffer.complete_state is None:
                 buffer.start_completion(select_first=False)

@@ -132,6 +132,7 @@ def test_the_status_line_measures_columns(monkeypatch):
     box = SimpleNamespace(
         _exit_armed_until=0,
         vim=False,
+        in_private=False,
         state=ComposerState("shop", "no git", "a-model", max_budget_usd=5.0),
         _columns=lambda: 100,
         _room=lambda: 80,
