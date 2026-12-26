@@ -35,6 +35,15 @@ LANGUAGES = {
 FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
+    "Add a picture or PDF": "Resim ya da PDF ekle",
+    "Remove {name}": "{name} dosyasını kaldır",
+    "{name} is not a picture or a PDF": "{name} bir resim ya da PDF değil",
+    "{name} is too large": "{name} çok büyük",
+    "At most {count} files can be attached": "En çok {count} dosya eklenebilir",
+    "Too many files were attached": "Çok fazla dosya eklendi",
+    "This file is too large: {name}": "Bu dosya çok büyük: {name}",
+    "This file could not be read: {name}": "Bu dosya okunamadı: {name}",
+    "{name} is not a PNG, JPEG, GIF, WebP picture or a PDF of at most 3.5 MB": "{name} bir PNG, JPEG, GIF ya da WebP resmi, ya da en çok 3,5 MB bir PDF değil",
     "This project brings its own instructions for Anka: {list}. Use them?": "Bu proje Anka için kendi talimatlarını getiriyor: {list}. Kullanılsın mı?",
     "This project changed its instructions for Anka: {list}. Use them?": "Bu projenin Anka için talimatları değişti: {list}. Kullanılsın mı?",
     "No, not for now": "Şimdilik hayır",

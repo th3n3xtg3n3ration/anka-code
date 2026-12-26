@@ -25,6 +25,7 @@
     modes: {}, // conversation id ('' for a new job) -> mode
     shownApproval: '',
     sendError: '',
+    attachments: [], // pictures and PDF files for the next message: { name, data (base64) }
     specError: '',
     undoError: '',
     points: {}, // project root -> the Page view: address, picture, marked element, check
@@ -2441,13 +2442,64 @@
 
   const submit = async (event) => {
     event.preventDefault()
-    await sendText($('ask').value.trim())
+    const text = $('ask').value.trim()
+    if (!text && !state.attachments.length) return
+    const files = state.attachments
+    state.attachments = []
+    renderAttachments()
+    await sendText(text, files)
+    if (state.sendError && files.length) {
+      state.attachments = files.concat(state.attachments)
+      renderAttachments()
+    }
+  }
+
+  // Files come from the user's own drop, paste or choice, never from a path in a message.
+  const ATTACH_TYPE = /^(image\/(png|jpeg|gif|webp)|application\/pdf)$/
+  const ATTACH_NAME = /\.(png|jpe?g|gif|webp|pdf)$/i
+  const MAX_ATTACH_FILES = 10
+  const MAX_ATTACH_BYTES = 50 * 1024 * 1024
+
+  const readAsBase64 = (file) => new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',')[1] || '')
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(file)
+  })
+
+  const addFiles = async (files) => {
+    for (const file of Array.from(files)) {
+      if (state.attachments.length >= MAX_ATTACH_FILES) return sendError(t('attachments_many', { count: MAX_ATTACH_FILES }))
+      if (!ATTACH_TYPE.test(file.type) && !ATTACH_NAME.test(file.name)) return sendError(t('attachment_type', { name: file.name }))
+      if (file.size > MAX_ATTACH_BYTES) return sendError(t('attachment_size', { name: file.name }))
+      const data = await readAsBase64(file)
+      state.attachments.push({ name: file.name, data })
+    }
+    state.sendError = ''
+    renderAttachments()
+  }
+
+  const renderAttachments = () => {
+    const box = $('attachments')
+    box.replaceChildren(...state.attachments.map((file, index) => {
+      const label = t('attachment_remove', { name: file.name })
+      return node('span', { class: 'chip' },
+        node('span', { text: file.name }),
+        node('button', {
+          type: 'button', class: 'chip-x', 'aria-label': label, title: label, text: '\u00d7',
+          onclick: () => {
+            state.attachments.splice(index, 1)
+            renderAttachments()
+          },
+        }))
+    }))
+    box.hidden = !state.attachments.length
   }
 
   // Also used by "Take the other option": the words are sent as a message of their own.
-  const sendText = async (text) => {
+  const sendText = async (text, files = []) => {
     const input = $('ask')
-    if (!text || !state.selected || state.selected.kind !== 'conversation') return
+    if ((!text && !files.length) || !state.selected || state.selected.kind !== 'conversation') return
     state.sendError = ''
     let root = state.selected.root
     let id = state.selected.id
@@ -2469,13 +2521,13 @@
     }
     const log = logOf(id)
     log.root = root
-    const message = { type: 'user', text }
+    const message = { type: 'user', text: text || files.map((file) => file.name).join(', ') }
     log.items.push(message)
     log.running = true
     log.turnStarted = Date.now()
     if (input.value.trim() === text) input.value = ''
     render()
-    const answer = await call('send', { conversation: id, text })
+    const answer = await call('send', { conversation: id, text, attachments: files })
     if (!answer.ok) {
       log.items = log.items.filter((item) => item !== message)
       log.running = false
@@ -2664,6 +2716,24 @@
   })
   $('open-folder').addEventListener('click', openFolder)
   $('composer').addEventListener('submit', submit)
+  $('attach').addEventListener('click', () => $('attach-file').click())
+  $('attach-file').addEventListener('change', (event) => {
+    addFiles(event.target.files)
+    event.target.value = ''
+  })
+  $('ask').addEventListener('paste', (event) => {
+    const files = event.clipboardData && event.clipboardData.files
+    if (files && files.length) {
+      event.preventDefault()
+      addFiles(files)
+    }
+  })
+  // A file dropped outside the box must not open in the window; only the box takes files.
+  window.addEventListener('dragover', (event) => event.preventDefault())
+  window.addEventListener('drop', (event) => event.preventDefault())
+  $('composer').addEventListener('drop', (event) => {
+    if (event.dataTransfer && event.dataTransfer.files.length) addFiles(event.dataTransfer.files)
+  })
   $('ask').addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault()

@@ -29,9 +29,12 @@
 <section class="approvals" id="approvals"></section>
 <p class="error" id="send-error" role="alert"></p>
 <fieldset class="where" id="where" hidden></fieldset>
+<div class="attachments" id="attachments" hidden></div>
 <form class="composer" id="composer" hidden>
 <label class="sr" for="ask" data-t="composer_label"></label>
 <textarea id="ask" rows="1" data-tp="composer_placeholder"></textarea>
+<button type="button" class="btn link" id="attach" data-t="attach"></button>
+<input type="file" id="attach-file" class="sr" multiple accept="image/png,image/jpeg,image/gif,image/webp,application/pdf" tabindex="-1" aria-hidden="true">
 <label class="mode"><span class="sr" data-t="mode_label"></span><select id="mode"></select></label>
 <button type="submit" class="btn primary" id="send" data-t="send"></button>
 <button type="button" class="btn" id="stop" data-t="stop" hidden></button>
