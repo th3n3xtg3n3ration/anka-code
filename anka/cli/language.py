@@ -33,6 +33,11 @@ LANGUAGES = {
 FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
+    "{source}'s free requests are used up until {time}. Going on with {target}, also free.": "{source} ücretsiz istekleri {time} saatine kadar tükendi. Ücretsiz olan {target} ile devam ediliyor.",
+    "{source}'s free requests are used up. Going on with {target}, also free.": "{source} ücretsiz istekleri tükendi. Ücretsiz olan {target} ile devam ediliyor.",
+    "{source} is busy for a minute. Going on with {target}, also free.": "{source} bir dakikalığına meşgul. Ücretsiz olan {target} ile devam ediliyor.",
+    "{source} cannot take this request. Going on with {target}, also free.": "{source} bu isteği alamıyor. Ücretsiz olan {target} ile devam ediliyor.",
+    "{source} does not offer this model. Going on with {target}, also free.": "{source} bu modeli sunmuyor. Ücretsiz olan {target} ile devam ediliyor.",
     "Free work may use it.": "Ücretsiz işler bunu kullanabilir.",
     "Free work will not use it.": "Ücretsiz işler bunu kullanmaz.",
     "An endpoint cannot be named free: that name is kept for the free models.": "Bir sunucuya free adı verilemez: bu ad ücretsiz modeller için ayrılmıştır.",

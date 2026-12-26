@@ -1228,5 +1228,10 @@
 "Free work will not use it.": "免费工作不会使用它。",
 "Use it for free work? Google uses free requests to improve its products. Only if billing is off in this project.": "用于免费工作？Google 会使用免费请求来改进其产品。仅当此项目未开启计费时。",
 "Use it for free work? Only with the free plan: a paid plan's key costs money.": "用于免费工作？仅限免费套餐：付费套餐的密钥会产生费用。",
-"Use it for free work? Only the free models Anka lists are used.": "用于免费工作？只使用 Anka 列出的免费模型。"
+"Use it for free work? Only the free models Anka lists are used.": "用于免费工作？只使用 Anka 列出的免费模型。",
+"{source}'s free requests are used up until {time}. Going on with {target}, also free.": "{source} 的免费请求已用完，到 {time} 为止。改用 {target}，同样免费。",
+"{source}'s free requests are used up. Going on with {target}, also free.": "{source} 的免费请求已用完。改用 {target}，同样免费。",
+"{source} is busy for a minute. Going on with {target}, also free.": "{source} 忙碌一分钟。改用 {target}，同样免费。",
+"{source} cannot take this request. Going on with {target}, also free.": "{source} 无法处理这个请求。改用 {target}，同样免费。",
+"{source} does not offer this model. Going on with {target}, also free.": "{source} 不提供这个模型。改用 {target}，同样免费。"
 }

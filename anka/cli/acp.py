@@ -36,6 +36,7 @@ from anka.agent.websearch import WebSearch
 from anka.cli import language
 from anka.cli.config import ConfigManager
 from anka.cli.credentials import CredentialManager
+from anka.cli.free_notes import show_move
 from anka.cli.language import t
 from anka.cli.ui.agent_view import BUSY_LABELS, EDITING, HIDDEN_START, REASONING, TEXT_CALL
 from anka.cli.ui.composer import MODES
@@ -229,6 +230,8 @@ class EditorEvents(AgentEvents):
     # The model ----------------------------------------------------------
 
     def stream(self, kind: str, fragment: str) -> None:
+        if show_move(kind, fragment, self.notice):
+            return
         if kind == "start":
             if self.model and fragment != self.model:
                 self.notice(

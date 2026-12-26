@@ -14,6 +14,7 @@ from rich.text import Text
 from anka.agent.events import AgentEvents, Approval, Decision, FileChange
 from anka.agent.mcp import PREFIX
 from anka.agent.tools import ToolOutcome
+from anka.cli.free_notes import show_move
 from anka.cli.language import counted, t
 from anka.cli.ui.composer import Status, request_band
 from anka.cli.ui.diff import diff_lines, diff_stats, render_diff_lines
@@ -244,6 +245,8 @@ class AgentView(AgentEvents):
         return TEXT_CALL.sub("", REASONING.sub("", self.raw))
 
     def stream(self, kind: str, fragment: str) -> None:
+        if show_move(kind, fragment, self.notice):
+            return
         now = self.last_output = time.monotonic()
         if kind == "start":
             if self.model and fragment != self.model:

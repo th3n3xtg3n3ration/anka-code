@@ -1228,5 +1228,10 @@
 "Free work will not use it.": "Le travail gratuit ne l'utilisera pas.",
 "Use it for free work? Google uses free requests to improve its products. Only if billing is off in this project.": "L'utiliser pour un travail gratuit ? Google utilise les requêtes gratuites pour améliorer ses produits. Seulement si la facturation est désactivée dans ce projet.",
 "Use it for free work? Only with the free plan: a paid plan's key costs money.": "L'utiliser pour un travail gratuit ? Seulement avec le plan gratuit : la clé d'un plan payant coûte de l'argent.",
-"Use it for free work? Only the free models Anka lists are used.": "L'utiliser pour un travail gratuit ? Seuls les modèles gratuits listés par Anka sont utilisés."
+"Use it for free work? Only the free models Anka lists are used.": "L'utiliser pour un travail gratuit ? Seuls les modèles gratuits listés par Anka sont utilisés.",
+"{source}'s free requests are used up until {time}. Going on with {target}, also free.": "Les requêtes gratuites de {source} sont épuisées jusqu'à {time}. On continue avec {target}, également gratuit.",
+"{source}'s free requests are used up. Going on with {target}, also free.": "Les requêtes gratuites de {source} sont épuisées. On continue avec {target}, également gratuit.",
+"{source} is busy for a minute. Going on with {target}, also free.": "{source} est occupé pendant une minute. On continue avec {target}, également gratuit.",
+"{source} cannot take this request. Going on with {target}, also free.": "{source} ne peut pas prendre cette requête. On continue avec {target}, également gratuit.",
+"{source} does not offer this model. Going on with {target}, also free.": "{source} ne propose pas ce modèle. On continue avec {target}, également gratuit."
 }

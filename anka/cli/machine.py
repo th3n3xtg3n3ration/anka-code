@@ -13,6 +13,7 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence
 from rich.console import Console
 
 from anka.cli.credentials import CredentialManager
+from anka.cli.free_notes import show_move
 from anka.cli.ui.task_view import TaskView
 from anka.execution.autonomous import TaskOutcome
 
@@ -155,6 +156,8 @@ class EventView(TaskView):
         self._count = 0
 
     def stream(self, kind: str, fragment: str) -> None:
+        if show_move(kind, fragment, self.notice):
+            return
         super().stream(kind, fragment)
         if kind == "start":
             self._release(final=True)
