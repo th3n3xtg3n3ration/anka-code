@@ -301,8 +301,16 @@ POLICY = rules(
 )
 
 
-@pytest.mark.parametrize("mode", ["ask", "auto", "plan", "unattended"])
-@needs_sandbox
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "ask",
+        "auto",
+        # Where commands have no sandbox, these refuse every command before a rule is asked.
+        pytest.param("plan", marks=needs_commands),
+        pytest.param("unattended", marks=needs_commands),
+    ],
+)
 async def test_deny_holds_in_every_mode_and_names_the_rule(project, mode):  # noqa: F811
     (project / "migrations").mkdir()
     (project / "migrations" / "1.sql").write_text("a\n", encoding="utf-8")
