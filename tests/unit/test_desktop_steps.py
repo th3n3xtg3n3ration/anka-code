@@ -61,7 +61,10 @@ def _run_page_script() -> dict:
     cut = source.rindex("})()")
     hooked = source[:cut] + "globalThis.__anka = { handle, groupSteps, state };\n" + source[cut:]
     program = STUB + ";\n" + hooked + ";\n" + SCENARIO
-    result = subprocess.run([NODE, "-e", program], capture_output=True, text=True, check=True)
+    # From standard input: Windows takes no command as long as the page's script.
+    result = subprocess.run(
+        [NODE, "-"], input=program, capture_output=True, encoding="utf-8", check=True
+    )
     return json.loads(result.stdout.strip().splitlines()[-1])
 
 
