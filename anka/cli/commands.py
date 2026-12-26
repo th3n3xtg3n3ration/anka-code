@@ -177,6 +177,20 @@ COMMAND_LIST = (
 )
 
 COMMANDS: Dict[str, Command] = {command.name: command for command in COMMAND_LIST}
+# The keys of the console, for /help and for "?" in the empty box.
+KEYS = (
+    ("Enter while Anka works", "Add to the request; Anka reads it at the next step"),
+    ("Esc", "Stop the current work"),
+    ("Shift+Tab", "Ask before edits / edit freely / plan only"),
+    ("Ctrl+O", "Show the last shortened output or diff in full"),
+    ("Ctrl+R", "Search earlier requests"),
+    ("Ctrl+G", "Write the request in your editor"),
+    ("Ctrl+J", "New line"),
+    ("@path", "Mention a file; pictures are attached"),
+    ("Ctrl+V", "Attach the picture in the clipboard"),
+    ("!command", "Run a shell command yourself"),
+    ("Ctrl+C twice, Ctrl+D", "Leave"),
+)
 # What most people need; "/" and "/help" show these first.
 COMMON = ("/help", "/new", "/resume", "/undo", "/rewind", "/model", "/mode", "/commit")
 # Other words for a command, in English and Turkish, for finding it by its meaning.

@@ -42,7 +42,7 @@ from rich.padding import Padding
 from rich.rule import Rule
 from rich.text import Text
 
-from anka.cli.commands import COMMAND_LIST, COMMANDS, COMMON, find_commands
+from anka.cli.commands import COMMAND_LIST, COMMANDS, COMMON, KEYS, find_commands
 from anka.cli.language import t
 from anka.cli.ui.mascot import HEIGHT, WIDTH, picture
 from anka.cli.ui.palette import LOOK
@@ -268,6 +268,8 @@ class TerminalComposer:
         self._prompt_input = prompt_input
         self._prompt_output = prompt_output
         self._exit_armed_until = 0.0
+        # "?" in the empty box lists the keys in place of the commands; any key closes it.
+        self.keys_open = False
         # The outcome of the last request, until the next one.
         self.outcome = Status()
         self.buffer = Buffer(
@@ -292,6 +294,7 @@ class TerminalComposer:
         )
         # A lone Escape closes the list; the default wait feels broken.
         self.app.ttimeoutlen = 0.05
+        self.app.key_processor.before_key_press += self._close_keys
 
     def _layout(self) -> HSplit:
         placeholder = ConditionalProcessor(
@@ -323,6 +326,10 @@ class TerminalComposer:
                 rounded(VSplit([self._mascot(), lines])),
                 ConditionalContainer(
                     Window(FormattedTextControl(self._menu), dont_extend_height=True), listing
+                ),
+                ConditionalContainer(
+                    Window(FormattedTextControl(self._keys_text), dont_extend_height=True),
+                    Condition(lambda: self.keys_open),
                 ),
                 # Takes the rest of the screen, so the box stays below the output.
                 Window(),
@@ -404,6 +411,14 @@ class TerminalComposer:
                 count=len(completions),
             )
         rows.append(("class:muted", f"  {line}"))
+        return rows
+
+    def _keys_text(self) -> StyleAndTextTuples:
+        rows: StyleAndTextTuples = [("class:title", f"  {t('Keys')}\n")]
+        for keys, meaning in KEYS:
+            rows.append(("class:entry.name", f"  {t(keys):<24}"))
+            rows.append(("class:muted", f"{t(meaning)}\n"))
+        rows.append(("class:muted", f"  {t('Any key goes back to the box')}"))
         return rows
 
     def _status_line(self) -> StyleAndTextTuples:
@@ -581,6 +596,10 @@ class TerminalComposer:
         def _close_list(_event) -> None:
             buffer.cancel_completion()
 
+        @bindings.add("?", filter=Condition(lambda: not buffer.text and not self.keys_open))
+        def _keys(_event) -> None:
+            self.keys_open = True
+
         @bindings.add("s-tab")
         def _mode(_event) -> None:
             self.state.cycle_mode()
@@ -608,6 +627,12 @@ class TerminalComposer:
                 event.app.exit(exception=EOFError())
 
         return bindings
+
+    def _close_keys(self, _sender: Any) -> None:
+        # Runs before the key itself, which still does its own work.
+        if self.keys_open:
+            self.keys_open = False
+            self.app.invalidate()
 
     async def _disarm_exit(self) -> None:
         await asyncio.sleep(2.05)

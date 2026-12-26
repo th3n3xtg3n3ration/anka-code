@@ -63,6 +63,7 @@ from anka.cli.commands import (
     COMMAND_LIST,
     COMMANDS,
     COMMON,
+    KEYS,
     own_commands,
     resolve_command,
     suggest_command,
@@ -2642,19 +2643,7 @@ class AnkaInteractiveShell:
             for name, description in own.items():
                 table.add_row(f"  [bold]{escape(name)}[/bold]", f"[dim]{escape(description)}[/dim]")
         table.add_row(f"[cyan]{t('Keys')}[/cyan]")
-        for keys, meaning in (
-            ("Enter while Anka works", "Add to the request; Anka reads it at the next step"),
-            ("Esc", "Stop the current work"),
-            ("Shift+Tab", "Ask before edits / edit freely / plan only"),
-            ("Ctrl+O", "Show the last shortened output or diff in full"),
-            ("Ctrl+R", "Search earlier requests"),
-            ("Ctrl+G", "Write the request in your editor"),
-            ("Ctrl+J", "New line"),
-            ("@path", "Mention a file; pictures are attached"),
-            ("Ctrl+V", "Attach the picture in the clipboard"),
-            ("!command", "Run a shell command yourself"),
-            ("Ctrl+C twice, Ctrl+D", "Leave"),
-        ):
+        for keys, meaning in KEYS:
             table.add_row(f"  [bold]{t(keys)}[/bold]", f"[dim]{t(meaning)}[/dim]")
         self.console.print(table)
         if not everything:

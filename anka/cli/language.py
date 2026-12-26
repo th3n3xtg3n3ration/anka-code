@@ -854,6 +854,7 @@ TURKISH: Dict[str, str] = {
     # Command answers
     " Did you mean {command}?": " {command} mi demek istedin?",
     " See /help.": " /help yazabilirsin.",
+    "Any key goes back to the box": "Herhangi bir tuş kutuya geri döner",
     "{shown} shown; {more} more: type a word to find them": "{shown} gösterildi; {more} tane daha: bulmak için bir kelime yaz",
     "{more} more: /help all, or type a word after / to find one": "{more} tane daha: hepsi için /help all yaz, ya da / sonrasına bir kelime yazarak bul",
     "Unknown command {command}.": "{command} diye bir komut yok.",

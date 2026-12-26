@@ -23,7 +23,7 @@ from anka.agent.engine import RewindPoint
 from anka.agent.tools import ToolOutcome
 from anka.cli import shell as shell_module
 from anka.cli import ways, worktree
-from anka.cli.commands import COMMAND_LIST, COMMANDS
+from anka.cli.commands import COMMAND_LIST, COMMANDS, COMMON
 from anka.cli.shell import AnkaInteractiveShell, ExitConsole
 from anka.cli.ui.agent_view import AgentView
 from anka.cli.ui.composer import ComposerState, TerminalComposer
@@ -80,11 +80,17 @@ def console_shell(tmp_path, monkeypatch):
 
 
 def test_every_command_has_a_handler_and_help(console_shell):
-    help_text = console_shell.run("/help")
+    help_text = console_shell.run("/help all")
     for command in COMMAND_LIST:
         assert callable(console_shell.handlers[command.name])
         assert command.name in help_text
     assert len(COMMANDS) == len(COMMAND_LIST)
+
+
+def test_short_help_lists_the_common_commands_and_says_how_many_more(console_shell):
+    help_text = console_shell.run("/help")
+    assert "/undo" in help_text and "/plan" not in help_text
+    assert f"{len(COMMAND_LIST) - len(COMMON)} more" in help_text
 
 
 @pytest.mark.parametrize(
