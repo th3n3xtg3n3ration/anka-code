@@ -62,7 +62,10 @@ remember - keep this in mind for all later conversations
 memory_list - show what is remembered
 new - start a new conversation, forget this one
 resume - continue an earlier conversation, such as yesterday's
-fork - go on in a copy of this conversation
+fork - go back to an earlier request and try it another way, in a copy; add the request's number: fork 2
+ways - compare the two ways next to each other
+keep - take the second way, the copy's result, into the project
+keep_first - return to the first way
 compact - summarize the conversation to make room
 unsummarize - undo the summary, bring the full conversation back
 rename - give this conversation a title; never for code or files
@@ -97,6 +100,10 @@ ask me before you edit -> mode_ask
 think harder -> effort high
 this is getting long, summarize it -> compact
 undo the summary -> unsummarize
+go back to my third request and do it differently -> fork 3
+which of the two ways is better, show both -> ways
+keep the second one -> keep
+leave it, back to the first way -> keep_first
 fix the bug in cart.py -> none
 find the bugs and fix them -> none
 add an undo button to the page -> none
@@ -138,7 +145,7 @@ QUOTES = " \t\"'`*"
 EFFORTS = ("low", "medium", "high", "off")
 # The actions whose argument the model chooses; the others take none, or the user's words.
 MODEL_ARGUMENT = frozenset(
-    {"loop", "language", "effort", "queue_cancel", "comments", "point", "spec_check"}
+    {"loop", "language", "effort", "queue_cancel", "comments", "point", "spec_check", "fork"}
 )
 USER_WORDS = frozenset({"plan", "queue_add", "remember"})
 # Asked about although a strong model's choice would run: a wrong undo or new loses work, and
@@ -244,6 +251,9 @@ def build(
         argument = f"{tests} -- {text}"
     elif name == "language":  # Without a code, the console shows the choice.
         argument = argument.lower() if argument.lower() in language.LANGUAGES else ""
+    elif name == "fork":  # The model gives the number; the copy's request is the user's words.
+        number = argument.partition(" ")[0]
+        argument = f"{number} {text}" if number.isdigit() else ""
     elif name == "effort":
         argument = argument.lower() if argument.lower() in EFFORTS else ""
     elif name == "comments":

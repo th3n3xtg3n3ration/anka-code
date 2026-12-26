@@ -179,13 +179,24 @@ def _ask_account_id() -> str:
     raise typer.Abort()
 
 
-def run_interactive_shell(resume: bool = False) -> None:
-    """Launch interactive Anka REPL shell."""
+def run_interactive_shell(
+    resume: bool = False, session_id: str = "", opening: str = "", send: bool = False
+) -> None:
+    """Launch interactive Anka REPL shell; a copy made by /fork opens in a console of its own."""
     shell = AnkaInteractiveShell()
-    shell.start(resume=resume)
+    shell.start(resume=resume, session_id=session_id, opening=opening, send=send)
+    if shell.handoff is not None:
+        name, next_session, request, sent, folder = shell.handoff
+        if name:
+            run_in_worktree(name, session_id=next_session, opening=request, send=sent)
+        else:  # Back to the main folder: its conversation, where Undo sees the checkpoints.
+            os.chdir(folder)
+            run_interactive_shell(session_id=next_session)
 
 
-def run_in_worktree(name: str, resume: bool = False) -> None:
+def run_in_worktree(
+    name: str, resume: bool = False, session_id: str = "", opening: str = "", send: bool = False
+) -> None:
     """Run the console in its own worktree, and say what became of that worktree afterwards."""
     language.load()
     try:
@@ -193,20 +204,23 @@ def run_in_worktree(name: str, resume: bool = False) -> None:
     except WorktreeError as exc:
         _worktree_failed(exc)
     console = make_console()
-    console.print(
-        t(
-            "Working in a worktree: branch {branch}, from commit {commit}. "
-            "Uncommitted changes of the main folder are not in it. Folder: {folder}",
-            branch=session.branch,
-            commit=session.base[:12] or t("unknown"),
-            folder=str(session.path),
-        ),
-        markup=False,
-        highlight=False,
-    )
+    if (
+        not session_id
+    ):  # A copy of /fork does have the uncommitted changes, and has said where it is.
+        console.print(
+            t(
+                "Working in a worktree: branch {branch}, from commit {commit}. "
+                "Uncommitted changes of the main folder are not in it. Folder: {folder}",
+                branch=session.branch,
+                commit=session.base[:12] or t("unknown"),
+                folder=str(session.path),
+            ),
+            markup=False,
+            highlight=False,
+        )
     os.chdir(session.folder)
     try:
-        run_interactive_shell(resume)
+        run_interactive_shell(resume, session_id, opening, send)
     finally:
         # Leave the worktree first: Windows does not remove a folder that is some program's
         # current folder.

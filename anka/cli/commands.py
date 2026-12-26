@@ -105,7 +105,14 @@ COMMAND_LIST = (
     Command("/status", "Project, model, and safety at a glance", "Project", anytime=True),
     Command("/new", "Start a new conversation", "Conversation"),
     Command("/resume", "Continue an earlier conversation", "Conversation", "[session-id]"),
-    Command("/fork", "Go on in a copy; the conversation so far stays as it is", "Conversation"),
+    Command(
+        "/fork",
+        "Go on in a copy from before a request, with its files",
+        "Conversation",
+        "[number] [request]",
+    ),
+    Command("/ways", "Compare the two ways: the main folder and the copy", "Conversation"),
+    Command("/keep", "Bring the copy's result into the main folder", "Conversation"),
     Command("/rename", "Give this conversation a title for the lists", "Conversation", "<title>"),
     Command(
         "/compact",

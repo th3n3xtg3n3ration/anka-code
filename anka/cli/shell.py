@@ -56,8 +56,9 @@ from anka.agent.skills import find_skills
 from anka.agent.specialists import find_specialists
 from anka.agent.specs import Plan, Spec, SpecError, Task
 from anka.agent.websearch import WebSearch
-from anka.cli import actions, free_notes, language, route, update
+from anka.cli import actions, free_notes, language, route, update, ways
 from anka.cli import together as copies
+from anka.cli import worktree as worktrees
 from anka.cli.commands import (
     COMMAND_LIST,
     COMMANDS,
@@ -277,6 +278,10 @@ class AnkaInteractiveShell:
         }
         # Requests as the user typed them, unlike those that commands write.
         self._plain: set[str] = set()
+        # The request that opens a copy, and whether it is sent at once; see start().
+        self._opening: Optional[Tuple[str, bool]] = None
+        # Set by /fork: the copy to open in a console of its own, when this one ends.
+        self.handoff: Optional[Tuple[str, str, str, bool, str]] = None
         # The element pointed at on a page, and its note; it goes with the next request once.
         self._pointed: Optional[Tuple[point.Mark, str]] = None
         self._point_waiting = False
@@ -298,13 +303,19 @@ class AnkaInteractiveShell:
 
     # Loop ---------------------------------------------------------------
 
-    def start(self, *, resume: bool = False) -> None:
+    def start(
+        self, *, resume: bool = False, session_id: str = "", opening: str = "", send: bool = False
+    ) -> None:
         """Run the console until /exit, Ctrl+D, or Ctrl+C twice."""
         self.agent.checkpoints.clear_abandoned()
         self._refresh_state()
         self._welcome()
         update.look_in_background(self.cfg.update_check)
-        if resume:
+        # A copy made by /fork opens its own conversation, with the request that started it.
+        self._opening = (opening, send) if opening else None
+        if session_id:
+            self._resume(session_id)
+        elif resume:
             sessions = self._earlier_sessions()
             if sessions:
                 self._resume(sessions[0].session_id)
@@ -341,6 +352,16 @@ class AnkaInteractiveShell:
     async def _serve(self) -> None:
         """Handle one input after the other; the prompt stays usable meanwhile."""
         self._inbox = asyncio.Queue()
+        if self._opening is not None:
+            text, send = self._opening
+            self._opening = None
+            if send:
+                # For the agent: "do my second request differently" is no command in the copy.
+                self._automatic.add(text)
+                self._inbox.put_nowait(text)
+            else:  # Ready to be sent, or changed first.
+                self.screen.buffer.text = text
+                self.screen.buffer.cursor_position = len(text)
         while True:
             text = await self._inbox.get()
             if text in self.screen.withdrawn:  # Taken back for editing meanwhile.
@@ -1367,13 +1388,199 @@ class AnkaInteractiveShell:
                 Text("  " + t("Last: {text}", text=request[:100]), LOOK.muted),
             )
 
-    async def _command_fork(self, _argument: str) -> None:
+    async def _command_fork(self, argument: str) -> None:
         if not self.agent.sessions.get_or_create_session().turns:
             raise RuntimeError(t("There is nothing to copy yet"))
+        if ways.way_of(self.root_path) is not None:
+            raise RuntimeError(t("A copy is not copied again: go back to the main folder first"))
+        if not await asyncio.to_thread(ways.is_git, self.root_path):
+            self.console.print(
+                Text(
+                    t("A copy of the files needs Git, and this folder is not a Git project."),
+                    LOOK.muted,
+                )
+            )
+            if await self._yes(t("Go on in a copy of the conversation without the files?")):
+                self._fork_conversation()
+            return
+        root = worktrees._repository(self.root_path)
+        if root != self.root_path.resolve():
+            raise RuntimeError(t("Start Anka in the top folder of the project to make a copy"))
+        points = self.agent.rewind_points()
+        number, _, new_request = argument.strip().partition(" ")
+        if not number:
+            options = [
+                Option(
+                    str(index), f"{index + 1}. " + printable(" ".join(point.request.split()))[:60]
+                )
+                for index, point in enumerate(points)
+            ]
+            choice = await self.screen.choose_async(t("Go back to before which request?"), options)
+            if not choice:
+                return
+            index = int(choice)
+        else:
+            if not number.isdigit() or not 1 <= int(number) <= len(points):
+                raise RuntimeError(t("There is no request number {number}", number=number))
+            index = int(number) - 1
+        point = points[index]
+        state, unknown = await asyncio.to_thread(ways.start_state, root, point.checkpoint_id)
+        if unknown and not await self._yes(
+            t(
+                "These files changed by hand or by commands since that request, so they cannot be "
+                "put back: {files}. Go on with their present content?",
+                files=", ".join(unknown),
+            )
+        ):
+            return
+        try:
+            way = await asyncio.to_thread(ways.make, root, point.checkpoint_id, state)
+        except WorktreeError as exc:
+            raise RuntimeError(str(exc)) from exc
+        try:
+            way = await asyncio.to_thread(ways.finish, way, self.agent, index, point.request)
+        except BaseException:
+            await asyncio.to_thread(ways.discard, way)
+            raise
+        new_request = printable(new_request.strip())
+        if new_request:
+            # The copy does not know that request, and "do it with a table" needs it.
+            new_request += f"\n\nInstead of this earlier request, not done here:\n{point.request}"
+        self.handoff = (
+            way.name,
+            way.record["session"],
+            new_request or point.request,
+            bool(new_request),
+            "",
+        )
+        self.console.print(
+            f"[green]✓[/green] {t('You go on in a copy of the project.')} "
+            f"[dim]{escape(str(way.path))}[/dim]",
+            highlight=False,
+        )
+        back = t(
+            "The original stays as it was: /resume {name}",
+            name=self.agent.sessions.get_or_create_session().session_id,
+        )
+        self.console.print(Text(f"  {back}", LOOK.muted))
+        raise ExitConsole
+
+    def _fork_conversation(self) -> None:
         original = self.agent.fork()
         self.console.print(f"[green]✓[/green] {t('You go on in a copy of the conversation.')}")
         back = t("The original stays as it was: /resume {name}", name=original)
         self.console.print(Text(f"  {back}", LOOK.muted))
+
+    async def _yes(self, question: str) -> bool:
+        options = [Option("", t("No"), key="n"), Option("yes", t("Yes"), key="y")]
+        return bool(await self.screen.choose_async(question, options, ""))
+
+    def _way_here(self) -> "ways.Way":
+        """The copy of this console, or else the newest copy made from this conversation."""
+        way = ways.way_of(self.root_path)
+        if way is None:
+            try:
+                main = worktrees._repository(self.root_path)
+            except WorktreeError as exc:
+                raise RuntimeError(str(exc)) from exc
+            origin = self.agent.sessions.get_or_create_session().session_id
+            way = ways.latest(main, origin)
+        if way is None:
+            raise RuntimeError(
+                t("There is no second way yet: go back to a request with /fork first")
+            )
+        return way
+
+    def _tests_of(self, folder: Path) -> str:
+        validation = self.cfg.validation
+        result = WorkspaceValidator(
+            folder, validation.commands, validation.timeout_seconds
+        ).validate([], whole=True)
+        return {
+            ValidationStatus.PASSED: t("passed"),
+            ValidationStatus.FAILED: t("failed"),
+        }.get(result.status, t("not run"))
+
+    async def _command_ways(self, _argument: str) -> None:
+        way = self._way_here()
+        first, other = await asyncio.to_thread(ways.compare, way, self._tests_of)
+        if way.record.get("kept"):
+            note = t(
+                "The second way was kept in the main folder: the table compares what came after that."
+            )
+            self.console.print(Text(note, LOOK.muted))
+        for line in ways.describe(way.name, first, other):
+            self.console.print(escape(printable(line)), highlight=False)
+
+    async def _command_keep(self, argument: str) -> None:
+        if argument.strip() == "first":
+            way = ways.way_of(self.root_path)
+            if way is None:
+                raise RuntimeError(
+                    t("You are already in the main folder: there is no other way to go back to.")
+                )
+            self._hand_over_to_main(way)
+        way = self._way_here()
+        keep = await asyncio.to_thread(ways.plan_keep, way)
+        if keep.conflicts:
+            raise RuntimeError(
+                t(
+                    "These files changed in the main folder since that request, so nothing was brought in: {files}",
+                    files=", ".join(keep.conflicts),
+                )
+            )
+        if not keep.writes:
+            self.console.print(
+                Text(t("Nothing to bring in: the main folder holds this way already."), LOOK.muted)
+            )
+            return
+        result = await asyncio.to_thread(self._tests_of, way.path)
+        for line in ways.show(keep):
+            self.console.print(escape(printable(line)), highlight=False)
+        if result == t("failed"):  # Perhaps only for want of packages, which are not copied.
+            self.console.print(
+                Text(
+                    t("The tests fail in the second way. Packages that Git ignores are not in it."),
+                    LOOK.warn,
+                )
+            )
+        question = t("Bring the second way into the main folder? Undo takes it back.")
+        if not await self._yes(question):
+            self.console.print(Text(t("Nothing was done."), LOOK.muted))
+            return
+        try:
+            written = await asyncio.to_thread(ways.apply_keep, way, keep)
+        except WorktreeError as exc:
+            raise RuntimeError(str(exc)) from exc
+        self.console.print(
+            f"[green]✓[/green] {t('Brought in: {files}', files=', '.join(written))}",
+            highlight=False,
+        )
+        self.agent.tell(f"the user brought the second way in: {', '.join(written)}")
+        self.agent.toolbox.forget()
+        # The main folder holds other work too: its own tests say whether all of it still works.
+        result = await asyncio.to_thread(self._tests_of, way.main)
+        self.console.print(Text(t("Tests in the main folder: {result}", result=result), LOOK.muted))
+        if result == t("failed"):
+            self.console.print(
+                Text(
+                    t("The tests fail in the main folder now. Undo takes the kept result back."),
+                    LOOK.muted,
+                )
+            )
+        if ways.way_of(self.root_path) is not None:
+            self._hand_over_to_main(way)
+
+    def _hand_over_to_main(self, way: "ways.Way") -> None:
+        """End this console and open the main folder's conversation, where Undo takes a keep back."""
+        self.handoff = ("", way.record["origin"], "", False, str(way.main))
+        self.console.print(
+            Text(
+                t("You are back in the main folder. Undo there takes a kept result back."),
+                LOOK.muted,
+            )
+        )
+        raise ExitConsole
 
     async def _command_rename(self, argument: str) -> None:
         title = " ".join(printable(argument).split())[:MAX_TITLE_CHARS]

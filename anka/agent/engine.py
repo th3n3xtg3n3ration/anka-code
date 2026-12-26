@@ -432,6 +432,52 @@ class Agent:
         self.toolbox.forget()
         return point
 
+    def conversation_before(
+        self, index: int
+    ) -> Tuple[List[AnkaMessage], List[RewindPoint], List[Compaction], int]:
+        """What the conversation was before a request, as a copy takes it; nothing here changes.
+
+        Return the messages, the points, the summaries before them, and the number of turns.
+        """
+        point = self.rewind_points()[index]
+        for level, compaction in enumerate(self.compactions):
+            if any(item is point for item in compaction.points):
+                messages, points = list(compaction.messages), list(compaction.points)
+                compactions = list(self.compactions[:level])
+                break
+        else:
+            messages, points, compactions = (
+                list(self.messages),
+                list(self.points),
+                list(self.compactions),
+            )
+        position = next(number for number, item in enumerate(points) if item is point)
+        del messages[point.messages :]
+        return messages, points[:position], compactions, point.turns
+
+    def copy_before(self, index: int, workspace: str, session_id: str = "") -> Any:
+        """A new stored conversation with what came before a request; this one stays as it is."""
+        messages, points, compactions, turns = self.conversation_before(index)
+        source = self.sessions.get_or_create_session()
+        copy = self.sessions.start_copy(
+            source,
+            source.turns[:turns],
+            [_stored(item) for item in messages],
+            workspace,
+            session_id,
+        )
+        self.sessions.save_compactions(
+            copy.session_id,
+            [
+                {
+                    "messages": [_stored(item) for item in compaction.messages],
+                    "points": [asdict(point) for point in compaction.points],
+                }
+                for compaction in compactions
+            ],
+        )
+        return copy
+
     def unsummarize(self) -> None:
         """Bring back the conversation as it was before the last summary, with what came after."""
         if not self.compactions:

@@ -137,7 +137,9 @@ class CheckpointStore:
                         path=entry["path"],
                     )
                 )
-            if current == _before(entry, directory):
+            if current == _before(entry, directory) and (
+                entry["blob"] is None or _mode_now(path) == entry["mode"]
+            ):
                 continue  # Never written, or put back by an undo that was interrupted.
             if current != entry["after"]:
                 raise RuntimeError(
@@ -232,6 +234,57 @@ class CheckpointStore:
             atomic_write(manifest_path, json.dumps(manifest).encode("utf-8"))
         return [relative]
 
+    def before_from(
+        self, start: str
+    ) -> Tuple[Dict[str, Tuple[Optional[bytes], int]], List[str], List[str]]:
+        """What the files held before the first change of the checkpoints from ``start`` on.
+
+        Read from the checkpoints only; nothing is written. Return the content and mode of each
+        changed file (None: it did not exist); the paths changed since ``start`` that no longer match
+        what the checkpoints left; and the paths changed before ``start`` by hand or by a command, which
+        cannot be told apart from the state before the request.
+        """
+        if any(name >= start for name in _forgotten(self.directory)):
+            raise RuntimeError(t(FORGOTTEN))
+        first: Dict[str, Tuple[Dict[str, Any], Path]] = {}
+        last: Dict[str, Dict[str, Any]] = {}
+        since: Set[str] = set()
+        for directory in self._list():
+            manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+            later = directory.name >= start
+            for entry in manifest["files"]:
+                relative = entry["path"]
+                # A break between two checkpoints before the request says nothing about it.
+                if (
+                    later
+                    and relative in last
+                    and last[relative]["after"] != _before(entry, directory)
+                ):
+                    since.add(relative)
+                if later and entry.get("mixed"):
+                    since.add(relative)
+                if later and relative not in first:
+                    first[relative] = (entry, directory)
+                last[relative] = entry
+        earlier: Set[str] = set()
+        found: Dict[str, Tuple[Optional[bytes], int]] = {}
+        for relative, entry in last.items():
+            path = resolve_workspace_path(self.root_path, relative)
+            if _state(path) != entry["after"]:
+                (since if relative in first else earlier).add(relative)
+        for relative, (entry, directory) in first.items():
+            if relative in since:
+                continue
+            if entry["blob"] is None:
+                found[relative] = (None, 0)
+            elif (directory / entry["blob"]).is_file():
+                found[relative] = ((directory / entry["blob"]).read_bytes(), entry["mode"])
+            else:
+                since.add(relative)
+        for relative in since:
+            found.pop(relative, None)
+        return found, sorted(since), sorted(earlier - since)
+
     def written(self, checkpoint_id: str) -> Dict[str, Optional[str]]:
         """Return the hash of each file as the checkpoint's changes left it."""
         manifest = self._path(checkpoint_id) / "manifest.json"
@@ -258,6 +311,15 @@ def _state(path: Path) -> Optional[str]:
     if path.is_file():
         return digest(path)
     return "a folder" if path.exists() else None
+
+
+def _mode_now(path: Path) -> int:
+    return path.stat().st_mode & 0o777 if path.is_file() else 0
+
+
+def _mode_moved(entry: Dict[str, Any]) -> bool:
+    """Whether the permission of a file changed in the turn, which its content does not show."""
+    return "after_mode" in entry and entry["after_mode"] != entry.get("mode")
 
 
 def _before(entry: Dict[str, Any], directory: Path) -> Optional[str]:
@@ -291,7 +353,11 @@ class RollingCheckpoint:
     @property
     def changed(self) -> List[str]:
         """Paths whose content differs from the start of the turn."""
-        return [path for path, entry in self._entries.items() if entry["before"] != entry["after"]]
+        return [
+            path
+            for path, entry in self._entries.items()
+            if entry["before"] != entry["after"] or _mode_moved(entry)
+        ]
 
     @property
     def mixed(self) -> List[str]:
@@ -351,6 +417,18 @@ class RollingCheckpoint:
         except OSError:
             blob.unlink(missing_ok=True)
             raise
+
+    def set_mode(self, relative: str, mode: int) -> None:
+        """Change only the permission of a file, the executable bit included, after recording it."""
+        path = resolve_workspace_path(self.store.root_path, relative)
+        current = path.stat().st_mode & 0o777
+        if current == mode:
+            return
+        content = path.read_bytes()
+        self.record(relative, content, content, current)
+        self._entries[relative]["after_mode"] = mode
+        self.save()
+        path.chmod(mode)
 
     def write(
         self,

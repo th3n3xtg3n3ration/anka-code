@@ -35,7 +35,7 @@ class Action:
 ACTIONS: Dict[str, Action] = {
     "status": Action("/status", "", SHOW, "model and safety settings, not git"),
     "usage": Action("/usage", "", SHOW, "tokens and cost"),
-    "desktop": Action("/desktop", "", SHOW, "open desktop app"),
+    "desktop": Action("/desktop", "", SHOW, ""),
     "point": Action("/point", "", ASK, "point at page element: selector", True),
     "point_again": Action("/point", "again", SHOW, "again"),
     "context": Action("/context", "", SHOW, ""),
@@ -48,7 +48,7 @@ ACTIONS: Dict[str, Action] = {
     "config": Action("/config", "", SHOW, ""),
     "help": Action("/help", "", SHOW, "commands"),
     "test": Action("/test", "", SHOW, "run tests"),
-    "copy": Action("/copy", "", SHOW, "copy last answer"),
+    "copy": Action("/copy", "", SHOW, ""),
     "plan": Action("/plan", "", WORK, "think a change through, change nothing: request", True),
     "review": Action("/review", "", WORK, "find bugs: branch, focus", True),
     "commit": Action("/commit", "", WORK, "commit changes: hint", True),
@@ -75,11 +75,14 @@ ACTIONS: Dict[str, Action] = {
     "export": Action("/export", "", WORK, "save as Markdown"),
     "together": Action("/together", "", SHOW, "bring copies together: names", True),
     "race": Action("/race", "", SHOW, "models race on a task: a,b task", True),
-    "undo": Action("/undo", "", ASK, "take back last changes"),
+    "undo": Action("/undo", "", ASK, "take back changes"),
     "rewind": Action("/rewind", "", ASK, "go back to earlier request"),
     "new": Action("/new", "", ASK, "new conversation"),
     "resume": Action("/resume", "", ASK, "continue earlier: session", True),
-    "fork": Action("/fork", "", ASK, "go on in a copy"),
+    "fork": Action("/fork", "", ASK, "copy before request N: number, text", True),
+    "ways": Action("/ways", "", SHOW, "compare ways"),
+    "keep": Action("/keep", "", ASK, "keep copy"),
+    "keep_first": Action("/keep", "first", ASK, ""),
     "loop": Action("/loop", "", ASK, "repeat on timer: 5m request", True),
     "loop_stop": Action("/loop", "stop", ASK, ""),
     "goal": Action("/goal", "", ASK, "work until command passes: cmd -- task", True),
@@ -90,7 +93,7 @@ ACTIONS: Dict[str, Action] = {
     "model": Action("/model", "", ASK, "model: id or free", True),
     "mode_ask": Action("/mode", "ask", ASK, "ask before edits"),
     "mode_plan": Action("/mode", "plan", ASK, ""),
-    "mode_auto": Action("/mode", "auto", ASK, "edit without asking"),
+    "mode_auto": Action("/mode", "auto", ASK, "auto edits"),
 }
 
 # Asked for nothing when this is the first tool call of a request the user typed.
