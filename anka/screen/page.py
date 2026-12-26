@@ -106,12 +106,12 @@ h1 {
   grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 16px 6px;
 }
 .track.many { grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
-.step { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.step { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .bar { position: relative; height: 12px; background: var(--track); overflow: hidden; }
 .step.done .bar { background: var(--heroink); }
 .bar i { display: none; position: absolute; left: 0; top: 0; bottom: 0; width: 50%; background: var(--btn); }
 .step.current .bar i { display: block; }
-.step-name { font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
+.step-name { margin-top: 6px; font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
 .step.current .step-name { font-weight: 700; }
 .step-word { font-size: 13px; color: var(--herosub); }
 .track.many .step-name { font-size: 13px; }
@@ -290,7 +290,7 @@ progress::-moz-progress-bar { background: var(--good); }
   function countText(text) { return el("span", "count", text); }
 
   // Dates and money in the language of the console.
-  function locale() { return lang === "tr" ? "tr-TR" : "en-US"; }
+  function locale() { return { en: "en-US", pt: "pt-BR", zh: "zh-CN" }[lang] || lang; }
 
   function ago(stamp) {
     var time = Date.parse(stamp);
@@ -307,11 +307,17 @@ progress::-moz-progress-bar { background: var(--good); }
     return format.format(Math.round(seconds), "second");
   }
 
+  // The time since a moment, kept right by tick() while the panel stays as it is.
+  function agoNode(cls, stamp) {
+    var node = el("span", cls, ago(stamp));
+    node.dataset.ago = stamp || "";
+    return node;
+  }
+
   function money(value) {
     var amount = Number(value || 0);
-    var text = (amount >= 0.1 || amount === 0) ? amount.toFixed(2) : amount.toFixed(4);
-    if (lang === "tr") { text = text.replace(".", ","); }
-    return "$" + text;
+    var digits = (amount >= 0.1 || amount === 0) ? 2 : 4;
+    return "$" + amount.toLocaleString(locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
   }
 
   function elapsed(startedAt) {
@@ -321,8 +327,9 @@ progress::-moz-progress-bar { background: var(--good); }
     var hours = Math.floor(total / 3600);
     var minutes = Math.floor((total % 3600) / 60);
     var seconds = total % 60;
-    if (hours) { return hours + " h " + minutes + " min"; }
-    return minutes + " min " + seconds + " s";
+    function two(number) { return (number < 10 ? "0" : "") + number; }
+    // Digits alone read the same in every language.
+    return (hours ? hours + ":" + two(minutes) : String(minutes)) + ":" + two(seconds);
   }
 
   function statusWord(status) {
@@ -512,7 +519,7 @@ progress::-moz-progress-bar { background: var(--good); }
     var box = el("div", "ask");
     box.setAttribute("role", "status");
     box.appendChild(el("strong", "", T("waiting")));
-    var detail = [waiting.about, waiting.text].filter(Boolean).join(": ");
+    var detail = waiting.text || waiting.about;
     if (detail) { box.appendChild(el("span", "", detail)); }
     box.appendChild(el("span", "", T("answer_terminal")));
     return box;
@@ -532,7 +539,7 @@ progress::-moz-progress-bar { background: var(--good); }
     fact(list, T("elapsed"), clock);
     fact(list, T("spend"), el("dd", "", money(run.cost_usd)));
     fact(list, T("model"), el("dd", "", run.model || "-"));
-    fact(list, T("mode"), el("dd", "", run.mode || "-"));
+    fact(list, T("mode"), el("dd", "", T("mode." + run.mode) || run.mode || "-"));
     return list;
   }
 
@@ -564,7 +571,7 @@ progress::-moz-progress-bar { background: var(--good); }
       item.appendChild(drawBird(running ? "calm" : "sleep", index % 3, null, false));
       var text = el("div");
       text.appendChild(el("div", "agent-name", agent.task || agent.name));
-      text.appendChild(el("div", "agent-sub", agent.name + " · " + statusWord(agent.status)));
+      text.appendChild(el("div", "agent-sub", (agent.task && agent.name !== "agent" ? agent.name + " · " : "") + statusWord(agent.status)));
       item.appendChild(text);
       list.appendChild(item);
     });
@@ -638,8 +645,9 @@ progress::-moz-progress-bar { background: var(--good); }
         var parts = line.split(" ");
         oldLine = parseInt(parts[1].slice(1), 10) || 0;
         newLine = parseInt(parts[2].slice(1), 10) || 0;
+        // The numbers say where the lines are; only a gap between two places needs a mark.
+        if (started) { rows.push(el("span", "dl hunk", "\\u22ef")); }
         started = true;
-        rows.push(el("span", "dl hunk", line));
         return;
       }
       if (!started || line === "" || line.charAt(0) === "\\\\") { return; }
@@ -735,11 +743,14 @@ progress::-moz-progress-bar { background: var(--good); }
       grid.appendChild(el("span", "tword " + taskClass(task.status), statusWord(task.status)));
       var main = el("div");
       main.appendChild(el("div", "ttitle", task.description));
-      var meta = [ago(task.finished_at || task.created_at)];
+      var meta = [];
       if (task.attempts) { meta.push(T("attempts", { n: task.attempts })); }
       if (task.budget_usd) { meta.push(T("budget", { amount: money(task.budget_usd) })); }
       if (task.repeated) { meta.push(T("repeated")); }
-      main.appendChild(el("div", "tsub", meta.filter(Boolean).join(" · ")));
+      var under = el("div", "tsub");
+      under.appendChild(agoNode("", task.finished_at || task.created_at));
+      if (meta.length) { under.appendChild(document.createTextNode(" · " + meta.join(" · "))); }
+      main.appendChild(under);
       if (task.error && task.status === "failed") { main.appendChild(el("div", "terr", task.error)); }
       grid.appendChild(main);
       item.appendChild(grid);
@@ -773,7 +784,7 @@ progress::-moz-progress-bar { background: var(--good); }
         block.appendChild(bar);
       }
       var next = spec.tasks.filter(function (task) { return !task.done; })[0];
-      if (next) { block.appendChild(note(T("next") + ": " + next.number + " " + next.title)); }
+      if (next) { block.appendChild(note(T("next") + ": " + next.number + ". " + next.title)); }
     } else {
       block.appendChild(el("div", "muted", T("progress_none")));
     }
@@ -812,7 +823,7 @@ progress::-moz-progress-bar { background: var(--good); }
       var summary = el("summary");
       summary.dataset.key = details.dataset.key + "#s";
       summary.appendChild(el("span", "session-title", session.title || T("untitled")));
-      summary.appendChild(el("span", "session-when", ago(session.updated_at)));
+      summary.appendChild(agoNode("session-when", session.updated_at));
       summary.appendChild(el("span", "money", money(session.total_cost_usd)));
       details.appendChild(summary);
       var turns = el("ul", "session-turns");
@@ -861,6 +872,10 @@ progress::-moz-progress-bar { background: var(--good); }
     document.querySelectorAll("[data-started]").forEach(function (node) {
       node.textContent = elapsed(node.dataset.started);
     });
+    document.querySelectorAll("[data-ago]").forEach(function (node) {
+      var text = ago(node.dataset.ago);
+      if (node.textContent !== text) { node.textContent = text; }
+    });
     showStamp();
   }
 
@@ -869,7 +884,7 @@ progress::-moz-progress-bar { background: var(--good); }
     busy = true;
     var names = ["overview", "live", "queue", "changes", "specs", "sessions"];
     Promise.all(names.map(fetchJson)).then(function (r) {
-      lang = r[0].language === "tr" ? "tr" : "en";
+      lang = /^[a-z]{2}$/.test(r[0].language) ? r[0].language : "en";
       texts = r[0].texts || {};
       document.documentElement.lang = lang;
       document.querySelector(".skip").textContent = T("skip");
