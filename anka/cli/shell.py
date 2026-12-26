@@ -905,7 +905,7 @@ class AnkaInteractiveShell:
             f"[green]✓ {t('Undone:')}[/green] {escape(manifest['description'])}", highlight=False
         )
         for entry in manifest["files"]:
-            verb = "Restored" if entry["blob"] else "Removed"
+            verb = t("Restored") if entry["blob"] else t("Removed")
             self.console.print(f"  [dim]{verb} {escape(entry['path'])}[/dim]", highlight=False)
         names = ", ".join(entry["path"] for entry in manifest["files"])
         self.agent.tell(f"the user undid your changes to {names}")

@@ -1229,7 +1229,7 @@ if HAS_TYPER:
             raise typer.Exit(code=1) from exc
         console.print(f"[green]✓ Undone:[/green] {escape(manifest['description'])}")
         for entry in manifest["files"]:
-            verb = "Restored" if entry["blob"] else "Removed"
+            verb = t("Restored") if entry["blob"] else t("Removed")
             console.print(f"  {verb} {escape(entry['path'])}")
 
     @app.command("status")

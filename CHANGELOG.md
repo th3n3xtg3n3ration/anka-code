@@ -3,6 +3,20 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.25.0 (2026-12-26)
+
+New for you:
+
+- **You no longer need the commands.** Say "how much did I spend?", "take back what you just did"
+  or "keep at it until the tests pass", in any language, and Anka runs the command that does it.
+  It shows which one, and asks first where that matters, for example before a goal, a timer or
+  `auto` mode. Only words you typed yourself can do this, never text from a file or a web page.
+  The commands stay for those who like them. This adds about 700 tokens to each request.
+- `anka review --fix` repairs the important findings of a review, runs your tests, and reviews the
+  repair once more. The change reaches your files only through your usual approval.
+- A model for some jobs: `models` in `~/.anka/anka.yaml` names one for planning, sub-agents,
+  reviews and summaries, so that a cheap model can do the small work. A project cannot set it.
+
 ## 0.24.0 (2026-12-26)
 
 New for you:

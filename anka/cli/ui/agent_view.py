@@ -366,7 +366,7 @@ class AgentView(AgentEvents):
             self._show_result(outcome.note or outcome.content)
         elif name in {"remember", "forget"}:
             self._show_note(name == "remember", outcome)
-        elif name != "update_plan":
+        elif name not in {"update_plan", "use_console"}:  # The console shows what it runs.
             subject = str(
                 args.get("url")
                 or args.get("query")

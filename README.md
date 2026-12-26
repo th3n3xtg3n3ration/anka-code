@@ -13,7 +13,7 @@
 
 Anka Code is a coding agent for your terminal. Tell it what you want in your own
 words: it reads the project, makes the change, runs the tests, and fixes what it
-broke. You see every step, and one command takes it all back.
+broke. You see every step, and saying "take that back" undoes it all.
 
 ![Anka finds a bug, asks before editing, fixes it, and runs the test](docs/assets/demo.gif)
 
@@ -52,6 +52,8 @@ anka
 
 ## What it does
 
+- **Needs no commands.** "How much did I spend?", "keep at it until the tests pass", "plan it
+  first": say it in your own language, and Anka runs the command that does it.
 - **Tests its work.** After a change, Anka runs your tests (Python, JavaScript, Go,
   Rust, Java, Ruby, Swift, or your own command) on a copy of the project and repairs
   failures it caused. It also checks that its new tests fail
@@ -98,6 +100,8 @@ anka
 
 ## Everyday use
 
+Plain words are enough for all of this. The commands are there if you like them shorter.
+
 | Type | To |
 | --- | --- |
 | `fix the failing test` | Ask for anything in your own words |
@@ -106,6 +110,7 @@ anka
 | `/plan` | Think a change through before touching files |
 | `/review` · `/commit` · `/pr` | Check your changes, commit them, open a pull request |
 | `/goal pytest` · `/loop 5m …` | Work until a command succeeds, or repeat a request |
+| `take back what you just did` | Or anything else a command below does |
 | `/undo` · `/rewind` | Take back the last request, or go back further |
 | `/remember` | Note something for all later conversations |
 | `/model` · `/theme` | Choose the model, the colors, and the mascot |

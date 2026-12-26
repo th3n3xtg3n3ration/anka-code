@@ -13,7 +13,7 @@
 
 Anka Code, terminalde çalışan bir kodlama yardımcısıdır. Ne istediğini kendi
 cümlelerinle yazarsın; projeyi okur, değişikliği yapar, testleri çalıştırır ve
-bozduğunu düzeltir. Her adımı görürsün, tek komutla da hepsini geri alırsın.
+bozduğunu düzeltir. Her adımı görürsün, "bunu geri al" dersen hepsi geri alınır.
 
 ![Anka bir hatayı buluyor, düzenlemeden önce soruyor, düzeltiyor ve testi çalıştırıyor](docs/assets/demo.gif)
 
@@ -52,6 +52,8 @@ anka
 
 ## Neler yapar
 
+- **Komut ezberletmez.** "Ne kadar harcadım?", "testler geçene kadar uğraş", "önce planla":
+  kendi cümlenle söyle, Anka bunu yapan komutu kendisi çalıştırır.
 - **Yaptığını test eder.** Değişiklikten sonra testlerini (Python, JavaScript, Go,
   Rust, Java, Ruby, Swift ya da kendi komutun) projenin bir kopyasında
   çalıştırır, kendi bozduğunu onarır. Yeni testlerinin değişiklik olmadan
@@ -98,6 +100,8 @@ anka
 
 ## Günlük kullanım
 
+Bunların hepsi için düz cümle yeter. Komutlar, kısa yolu sevenler için duruyor.
+
 | Yaz | Ne yapar |
 | --- | --- |
 | `bozuk testi düzelt` | Ne istersen kendi cümlenle iste |
@@ -106,6 +110,7 @@ anka
 | `/plan` | Dosyalara dokunmadan önce planlar |
 | `/review` · `/commit` · `/pr` | Değişiklikleri inceler, commit eder, pull request açar |
 | `/goal pytest` · `/loop 5m …` | Bir komut başarılı olana dek çalışır ya da bir isteği yineler |
+| `son yaptığını geri al` | Komutların yaptığı her şeyi böyle de isteyebilirsin |
 | `/undo` · `/rewind` | Son isteği geri alır ya da daha geriye döner |
 | `/remember` | Sonraki konuşmalar için not alır |
 | `/model` · `/theme` | Modeli, renkleri ve maskotu seçer |

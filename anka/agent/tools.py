@@ -1710,7 +1710,9 @@ class Toolbox(WorkspaceTools):
 
     async def _use_console(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         if not turn.console:
-            return ToolOutcome("Refused: only a request the user typed can do this.", failed=True)
+            return ToolOutcome(
+                "Refused: only a request the user typed can do this; do the work.", failed=True
+            )
         if turn.action is not None:
             return ToolOutcome("Refused: one console action per request.", failed=True)
         name, argument = str(args.get("action", "")), str(args.get("argument", "")).strip()
