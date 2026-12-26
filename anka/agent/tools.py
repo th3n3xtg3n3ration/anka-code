@@ -58,6 +58,7 @@ from anka.agent.symbols import (
 )
 from anka.agent.usages import users_of
 from anka.agent.websearch import SearchError, WebSearch
+from anka.cli.config.manager import ConfigError, ConfigManager
 from anka.cli.language import t
 from anka.conversation.tools import (
     MAX_READ_LINES,
@@ -85,6 +86,7 @@ from anka.execution.isolation import (
     run_isolated,
     run_unrestricted,
 )
+from anka.execution.netproxy import NetProxy, net_unavailable_reason
 from anka.execution.process import GIT
 from anka.execution.toolchains import build_environment
 from anka.execution.validation import ValidationStatus
@@ -107,7 +109,7 @@ READ_ONLY_MODES = {"plan", "review", "research"}
 UNATTENDED = "unattended"
 # The shell could not start the command, or it took too long.
 NOT_STARTED = re.compile(r"code 12[67]$|exceeded \d+s$")
-ACCESS_LEVELS = ("read", "write", "full")
+ACCESS_LEVELS = ("read", "write", "net", "full")
 # Where the user is there to see a note being written. Everywhere else notes are only read.
 NOTE_MODES = {"ask", "auto", "plan", "review"}
 # Their file may be in a folder, or of a kind, that has instructions of its own.
@@ -187,9 +189,10 @@ TOOL_SPECS: List[Dict[str, Any]] = [
         command=_string("The shell command"),
         access=_string(
             '"read" (default): sandbox without network, project is read-only; enough for tests '
-            'and inspection. "write": the command may also change project files. "full": no '
-            "sandbox, needed for network access, installing packages, or git commits; the user "
-            "is asked",
+            'and inspection. "write": the command may also change project files. "net": like '
+            "write, and it may reach the hosts the user allowed in settings, such as package "
+            'registries; the user is asked. "full": no sandbox, needed for git commits or other '
+            "network access; the user is asked",
             enum=list(ACCESS_LEVELS),
         ),
         timeout={"type": "integer", "description": "Seconds, 120 by default, at most 600"},
@@ -314,6 +317,8 @@ class Toolbox(WorkspaceTools):
         self.code_map = CodeMap(self.root_path)
         # What this folder is a copy of, if it is one.
         self.project: Optional[Path] = None
+        # Hosts for commands with network access; None reads the user's settings.
+        self.allowed_hosts: Optional[List[str]] = None
         # Set by the agent, unless the user switched notes off.
         self.notes: Optional[Notes] = None
         self.hooks = Hooks()
@@ -1007,7 +1012,12 @@ class Toolbox(WorkspaceTools):
             raise ToolError(f"{turn.mode} mode: only commands with access read can run")
         if turn.mode in {"auto", UNATTENDED} and access == "read":
             access = "write"  # Files may be changed anyway; caches and builds just work.
+        hosts: List[str] = []
+        if access == "net":
+            hosts = self._net_hosts()  # Never falls back to "full" when the sandbox is missing.
         if not isolation_available():
+            if access == "net":
+                raise ToolError("no sandbox is available, so network access cannot be given")
             access = "full"
             if turn.mode in READ_ONLY_MODES:
                 raise ToolError("no sandbox is available, so commands cannot run in plan mode")
@@ -1020,16 +1030,19 @@ class Toolbox(WorkspaceTools):
                 "nobody is there to allow this. Commands stay in the sandbox: no network, no "
                 "installing, no Git commits. Find another way, or say what is missing"
             )
-        detail = (
-            "Outside the sandbox: with network and your own access"
-            if access == "full"
-            else "In the sandbox: may change project files, no network"
-        )
+        if access == "full":
+            detail = "Outside the sandbox: with network and your own access"
+        elif access == "net":
+            detail = t("In the sandbox, with network only to: {hosts}", hosts=", ".join(hosts))
+        else:
+            detail = "In the sandbox: may change project files, no network"
         question = Approval("command", "Run this command?", f"{command}\n{detail}")
         refused = await self._rule_question(verdict, turn, question)
         if refused is not None:
             return refused
-        asks = access == "full" or (access == "write" and turn.mode == "ask")
+        # Unattended runs get the hosts the user listed, and nobody is asked about them.
+        asks = access == "full" or (access == "net" and turn.mode != UNATTENDED)
+        asks = asks or (access == "write" and turn.mode == "ask")
         if asks and verdict.level not in {"ask", "allow"}:
             rule = command_rule(command, access)
             if not self.permissions.allows(rule):
@@ -1048,7 +1061,7 @@ class Toolbox(WorkspaceTools):
             known = {*snapshot.kept, *turn.checkpoint.changed}
             before = set(turn.checkpoint.changed)
             try:
-                result = await self._execute(command, access, float(timeout))
+                result = await self._execute(command, access, float(timeout), hosts)
             finally:  # A command the user stopped has changed files as well.
                 self._record_side_effects(snapshot, turn)
                 put_back = self._put_back(sorted(set(turn.checkpoint.changed) - before), turn)
@@ -1066,6 +1079,9 @@ class Toolbox(WorkspaceTools):
         if failed and access != "full" and SANDBOX_SIGNS.search(result.output):
             wider = "write or full" if access == "read" else "full"
             hint = f"\n[The sandbox may be the reason: this ran with access {access}; try {wider}]"
+        if result.refused:
+            hint += "\n[Network refused, not in sandbox.allowed_hosts or not public: "
+            hint += "; ".join(result.refused) + "]"
         if put_back:
             hint += f"\n{put_back}"
         return ToolOutcome(
@@ -1195,7 +1211,29 @@ class Toolbox(WorkspaceTools):
             note=text,
         )
 
-    async def _execute(self, command: str, access: str, timeout: float) -> CommandResult:
+    def _net_hosts(self) -> List[str]:
+        """The hosts of the user's settings. Without any, network access is refused."""
+        reason = net_unavailable_reason()
+        if reason is not None:
+            raise ToolError(reason)
+        if self.allowed_hosts is None:
+            try:
+                config = ConfigManager(workspace_path=self.root_path).load_config()
+            except ConfigError as exc:
+                raise ToolError(str(exc)) from exc
+            hosts = list(config.sandbox.allowed_hosts)
+        else:
+            hosts = list(self.allowed_hosts)
+        if not hosts:
+            raise ToolError(
+                "no hosts are allowed for network access. Add them under sandbox: "
+                "allowed_hosts: in your global settings, or use another access level"
+            )
+        return hosts
+
+    async def _execute(
+        self, command: str, access: str, timeout: float, hosts: Sequence[str] = ()
+    ) -> CommandResult:
         cancelled = threading.Event()
         loop = asyncio.get_running_loop()
 
@@ -1216,17 +1254,35 @@ class Toolbox(WorkspaceTools):
             env["PATH"] = os.pathsep.join([*paths, os.environ.get("PATH", os.defpath)])
             if access == "read":
                 env["PYTEST_ADDOPTS"] = "-p no:cacheprovider"
-            return run_isolated(
-                ["/bin/sh", "-c", command],
-                self.root_path,
-                Path(self._scratch.name),
-                timeout,
-                env,
-                cancelled,
-                hidden=self._secret_files(),
-                writable=[self.root_path, *caches] if access == "write" else caches,
-                on_output=forward,
-            )
+            options = {
+                "hidden": self._secret_files(),
+                "writable": [self.root_path, *caches] if access in {"write", "net"} else caches,
+                "on_output": forward,
+            }
+            if access != "net":
+                return run_isolated(
+                    ["/bin/sh", "-c", command],
+                    self.root_path,
+                    Path(self._scratch.name),
+                    timeout,
+                    env,
+                    cancelled,
+                    **options,
+                )
+            # One proxy per command: its port and password last only as long as the run.
+            with NetProxy(hosts) as proxy:
+                result = run_isolated(
+                    ["/bin/sh", "-c", command],
+                    self.root_path,
+                    Path(self._scratch.name),
+                    timeout,
+                    {**env, **proxy.environment()},
+                    cancelled,
+                    proxy_port=proxy.port,
+                    **options,
+                )
+                result.refused = proxy.refusals()
+                return result
 
         task = asyncio.ensure_future(asyncio.to_thread(work))
         try:

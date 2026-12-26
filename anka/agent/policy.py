@@ -212,7 +212,9 @@ def _concerns(rule: Rule, access: str) -> bool:
     """Whether a deny or ask rule speaks about a command with this access."""
     if rule.level == "allow":
         return False
-    return not rule.access or access == "full" or (rule.access == "write" and access == "write")
+    if rule.access == "write":  # Network access may change files as well.
+        return access in {"write", "net", "full"}
+    return not rule.access or access == "full"
 
 
 def _covering(rules: Sequence[Rule], taken: "Taken", access: str) -> Optional[Rule]:

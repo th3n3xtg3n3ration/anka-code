@@ -1495,6 +1495,7 @@ class AnkaInteractiveShell:
             return
         meanings = {
             "write": t("may change project files"),
+            "net": t("may reach allowed hosts"),
             "full": t("outside the sandbox"),
             "fetch": "web",
             "mcp": "MCP",

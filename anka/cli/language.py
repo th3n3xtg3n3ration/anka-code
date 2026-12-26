@@ -372,6 +372,9 @@ TURKISH: Dict[str, str] = {
     "In the sandbox: may change project files, no network": (
         "Korumalı alanda: proje dosyalarını değiştirebilir, internet yok"
     ),
+    "In the sandbox, with network only to: {hosts}": (
+        "Korumalı alanda, internet yalnızca şunlara açık: {hosts}"
+    ),
     "Yes": "Evet",
     "No, stop here": "Hayır, dur",
     "Yes, and stop asking about edits": "Evet, düzenlemeleri bir daha sorma",
@@ -629,6 +632,7 @@ TURKISH: Dict[str, str] = {
         "⇧Tab ile değiştirmediysen."
     ),
     "may change project files": "proje dosyalarını değiştirebilir",
+    "may reach allowed hosts": "izinli sunuculara erişebilir",
     "outside the sandbox": "korumalı alanın dışında",
     "web": "web",
     "Allowed without asking. Take one back?": "Sormadan izinli olanlar. Birini geri al?",

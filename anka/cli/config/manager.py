@@ -18,6 +18,8 @@ from pydantic import (
     model_validator,
 )
 
+from anka.execution.netproxy import parse_hosts
+
 
 class ConfigError(RuntimeError):
     """A settings file that cannot be used."""
@@ -81,6 +83,23 @@ class SearchConfig(BaseModel):
     engine: Literal["auto", "brave", "tavily", "searxng", "stackoverflow"] = "auto"
     # The address of a SearXNG server.
     url: str = Field(default="", pattern=r"^(https?://.+)?$")
+
+
+class SandboxConfig(BaseModel):
+    """Hosts that a command with access "net" may reach; see ``anka.execution.netproxy``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Names such as pypi.org, or *.npmjs.org for every name below it. Port 443 only.
+    allowed_hosts: List[str] = Field(default_factory=list)
+
+    @field_validator("allowed_hosts", mode="after")
+    @classmethod
+    def _names(cls, value: List[str]) -> List[str]:
+        try:
+            return parse_hosts(value)
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
 
 
 class HooksConfig(BaseModel):
@@ -157,6 +176,8 @@ class AnkaCLIConfig(BaseModel):
     fallback_models: List[str] = Field(default_factory=list)
     mcp_servers: Dict[str, McpServerConfig] = Field(default_factory=dict)
     search: SearchConfig = Field(default_factory=SearchConfig)
+    # Hosts that commands with network access may reach; from the global file alone.
+    sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
     hooks: HooksConfig = Field(default_factory=HooksConfig)
     # How Anka asks for attention when it waits for the user or ends a long turn.
     notify: Literal["bell", "desktop", "off"] = "bell"
@@ -193,6 +214,7 @@ PERSONAL_SETTINGS = (
     "fallback_models",
     "mcp_servers",
     "search",
+    "sandbox",
     "hooks",
     "unattended",
     "effort",

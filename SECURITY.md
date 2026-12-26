@@ -29,6 +29,11 @@ The following controls are enforced:
   depth and in any letter case;
 - commands and generated code run in a sandbox that denies network access, writes outside
   a temporary copy, and common credential locations, and inherits no provider keys;
+- with access `net` (macOS only), a command reaches the network only through a proxy that
+  Anka starts for that run on a random loopback port, with a password made for that run.
+  The proxy takes only port 443 of the hosts in `sandbox.allowed_hosts` from your global
+  settings, resolves each name itself, refuses any address that is not public, and connects
+  to the address it checked. Linux and Windows refuse `net`;
 - a command that needs more than the sandbox is shown to you first, in the console;
 - without a working sandbox, changes are not tested and every command is asked about, or
   refused when nobody is there;
@@ -44,6 +49,9 @@ The following controls are enforced:
 ## Known boundaries
 
 - Repository snippets are sent to the configured model provider.
+- An allowed host is also a way out for data. A command with access `net` can send anything
+  it likes to a host in `sandbox.allowed_hosts`, such as a package registry, including your
+  code and anything else the command can read. Only list hosts you trust with that.
 - Conversation history is stored as plaintext JSON under the Anka configuration
   directory.
 - The optional REST API has one bearer token and no per-user authorization.
