@@ -1728,6 +1728,10 @@ TURKISH: Dict[str, str] = {
     "{count} tasks were finished with the old text.": "{count} görev eski metinle bitmişti.",
     "Redo this task": "Bu görevi yeniden yap",
     "Redo these {count}": "Bu {count} görevi yeniden yap",
+    "After task {list}": "{list} görevinden sonra",
+    "Together": "Birlikte",
+    "Then": "Sonra",
+    "No tasks yet.": "Henüz görev yok.",
 }
 
 

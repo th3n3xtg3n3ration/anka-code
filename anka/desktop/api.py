@@ -49,6 +49,7 @@ from anka.desktop.client import STOP_WAIT_SECONDS, AcpClient, EngineError, anka_
 from anka.desktop.review import ReviewError
 from anka.execution.checkpoint import CheckpointStore
 from anka.screen.data import ScreenData
+from anka.screen.privacy import redact
 from anka.workspace import atomic_write, config_root
 
 logger = logging.getLogger("anka.desktop.api")
@@ -216,6 +217,12 @@ def _map_of(root: Path, name: str) -> Dict[str, Any]:
         return spec_map(root, find_spec(root, name))
     except SpecError:
         return {"requirements": [], "tasks": [], "waves": [], "gaps": [], "comments": []}
+
+
+def _last_step(run: "_Run") -> str:
+    """The last line the run printed, as the page may show it: no secrets, at most 200 characters."""
+    line = run.lines[-1] if run.lines else ""
+    return redact(" ".join(line.split()))[:200]
 
 
 def _write_requirement(spec: Spec, number: str, sentence: str) -> None:
@@ -875,7 +882,10 @@ class Api:
         ]
         with self._cond:
             conversations = [dict(item) for item in project.conversations.values()]
-            running = [{"spec": name, "task": run.task} for name, run in project.runs.items()]
+            running = [
+                {"spec": name, "task": run.task, "last": _last_step(run)}
+                for name, run in project.runs.items()
+            ]
         return {
             "root": str(project.root),
             "changes": self._changes(data.changes()),
@@ -940,7 +950,7 @@ class Api:
         raw: Dict[str, Any], project: _Project, running: List[Dict[str, str]]
     ) -> List[Dict[str, Any]]:
         items = []
-        busy = {item["spec"]: item["task"] for item in running}
+        busy = {item["spec"]: item for item in running}
         for spec in raw.get("specs", []):
             documents = {item["file"]: item["content"] for item in spec["documents"]}
             mapped = _map_of(project.root, spec["name"])
@@ -951,13 +961,13 @@ class Api:
                     item["state"] = "changed"
             tasks = []
             for task in mapped["tasks"]:
-                state = "running" if busy.get(spec["name"]) == task["n"] else task["state"]
-                tasks.append(
-                    {
-                        **task,
-                        "state": "changed" if task["n"] in redo and state != "running" else state,
-                    }
-                )
+                current = busy.get(spec["name"])
+                running_now = bool(current) and current["task"] == task["n"]
+                state = "running" if running_now else task["state"]
+                if task["n"] in redo and not running_now:
+                    state = "changed"
+                last = current["last"] if running_now else ""
+                tasks.append({**task, "state": state, "last_step": last})
             items.append(
                 {
                     "id": spec["name"],

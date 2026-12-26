@@ -965,44 +965,66 @@
     render()
   }
 
-  const taskList = (spec, root) =>
-    node(
-      'ul',
-      { class: 'tasks' },
-      (spec.tasks || []).map((task) =>
-        node(
-          'li',
-          { class: `task ${task.state}` },
-          node('span', { class: 'mark', 'aria-hidden': 'true' }),
-          node(
-            'button',
-            {
-              type: 'button',
-              class: 'task-name',
-              'aria-pressed': state.task === task.n,
-              onclick: () => {
-                state.task = task.n
-                render()
-              },
-            },
-            node('strong', { text: `${task.n}. ${task.text}` }),
-            task.requirement
-              ? node('span', { class: 'sub', text: t('requirement_n', { n: task.requirement }) })
-              : null,
-          ),
-          task.state === 'done' ? node('span', { class: 'task-state', text: t('state_done') }) : null,
-          task.state === 'running' ? node('span', { class: 'task-state', text: t('state_running') }) : null,
-          task.state === 'open'
-            ? node('button', {
-                type: 'button',
-                class: 'btn',
-                text: t('task_start'),
-                onclick: () => startSpec(root, spec.id, 'run_task', { n: task.n }),
-              })
-            : null,
-        ),
+  // Tasks in waves: the tasks of the first wave run side by side ("Together"), the next wave waits for
+  // them ("Then"). Tasks that no wave names come last, so none is lost.
+  const taskRow = (spec, root, task) => {
+    const notes = [
+      task.requirement ? t('requirement_n', { n: task.requirement }) : '',
+      task.needs && task.needs.length ? t('task_needs', { list: task.needs.join(', ') }) : '',
+    ].filter(Boolean)
+    return node(
+      'li',
+      { class: `task ${task.state}` },
+      node('span', { class: 'mark', 'aria-hidden': 'true' }),
+      node(
+        'button',
+        {
+          type: 'button',
+          class: 'task-name',
+          'aria-pressed': state.task === task.n,
+          onclick: () => {
+            state.task = task.n
+            render()
+          },
+        },
+        node('strong', { text: `${task.n}. ${task.text}` }),
+        notes.length ? node('span', { class: 'sub', text: notes.join(' · ') }) : null,
+        task.state === 'running' && task.last_step ? node('span', { class: 'last-step', text: task.last_step }) : null,
       ),
+      task.state === 'done' ? node('span', { class: 'task-state', text: t('state_done') }) : null,
+      task.state === 'running' ? node('span', { class: 'task-state', text: t('state_running') }) : null,
+      task.state === 'changed' ? node('span', { class: 'task-state', text: t('req_changed') }) : null,
+      task.state === 'open'
+        ? node('button', {
+            type: 'button',
+            class: 'btn',
+            text: t('task_start'),
+            onclick: () => startSpec(root, spec.id, 'run_task', { n: task.n }),
+          })
+        : null,
     )
+  }
+
+  const taskList = (spec, root) => {
+    const tasks = spec.tasks || []
+    const byNumber = new Map(tasks.map((task) => [task.n, task]))
+    const waves = ((spec.map && spec.map.waves) || []).map((wave) => wave.filter((n) => byNumber.has(n)))
+    const placed = new Set(waves.flat())
+    const rest = tasks.map((task) => task.n).filter((n) => !placed.has(n))
+    if (rest.length) waves.push(rest)
+    const groups = waves
+      .filter((wave) => wave.length)
+      .map((wave, index) => {
+        const heading = t(index === 0 ? 'wave_together' : 'wave_then')
+        return node(
+          'section',
+          { class: 'wave', 'aria-label': heading },
+          node('h3', { text: heading }),
+          node('ul', { class: 'tasks' }, wave.map((n) => taskRow(spec, root, byNumber.get(n)))),
+        )
+      })
+    return node('div', { class: 'waves' }, groups.length ? groups : [node('p', { class: 'empty-note', text: t('tasks_none') })])
+  }
 
   const startSpec = async (root, spec, name, extra) => {
     state.specError = ''
@@ -1039,7 +1061,7 @@
     }
     const items = (spec.tasks || [])
       .filter((task) => task.state === 'running')
-      .map((task) => runCard(t('task_n', { n: task.n }), task.text))
+      .map((task) => runCard(t('task_n', { n: task.n }), task.last_step || task.text))
     $('aside-body').replaceChildren(...(items.length ? items : [node('p', { class: 'empty-note', text: t('running_none') })]))
     $('aside-note').textContent = t('spec_note')
   }

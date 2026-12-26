@@ -91,8 +91,8 @@
           tasks: [
             { n: '1', text: 'Kodları ve süreleri tanımla', requirement: 1, needs: [], wave: 1, state: 'changed', files: [{ path: 'shop/codes.py', added: 12, removed: 0 }], tests: ['test_codes_have_expiry'], checkpoint: 'cp-1', added: 12, removed: 0 },
             { n: '2', text: 'Kodu toplama uygula', requirement: 3, needs: [], wave: 1, state: 'done', files: [{ path: 'shop/cart.py', added: 6, removed: 1 }], tests: ['test_code_lowers_total'], checkpoint: 'cp-2', added: 6, removed: 1 },
-            { n: '3', text: 'Süresi geçen kodu söyle', requirement: 4, needs: ['1'], wave: 2, state: 'running', files: [], tests: [], checkpoint: null, added: 0, removed: 0 },
-            { n: '4', text: 'Kod kutusunu sepete ekle', requirement: 5, needs: ['2'], wave: 2, state: 'running', files: [], tests: [], checkpoint: null, added: 0, removed: 0 },
+            { n: '3', text: 'Süresi geçen kodu söyle', requirement: 4, needs: ['1'], wave: 2, state: 'running', last_step: 'Testi yazıyor: test_expired_codes_are_said', files: [], tests: [], checkpoint: null, added: 0, removed: 0 },
+            { n: '4', text: 'Kod kutusunu sepete ekle', requirement: 5, needs: ['2'], wave: 2, state: 'running', last_step: 'shop/cart.py düzenleniyor', files: [], tests: [], checkpoint: null, added: 0, removed: 0 },
             { n: '5', text: 'Kullanılan kodları raporla', requirement: 6, needs: ['3', '4'], wave: 3, state: 'open', files: [], tests: [], checkpoint: null, added: 0, removed: 0 },
           ],
           edited: { '1': ['1'] },

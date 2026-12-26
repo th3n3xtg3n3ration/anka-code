@@ -186,4 +186,8 @@ TEXTS: Dict[str, str] = {
     "changed_many": "{count} tasks were finished with the old text.",
     "redo_one": "Redo this task",
     "redo_many": "Redo these {count}",
+    "task_needs": "After task {list}",
+    "wave_together": "Together",
+    "wave_then": "Then",
+    "tasks_none": "No tasks yet.",
 }

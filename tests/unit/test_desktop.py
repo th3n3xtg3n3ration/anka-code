@@ -9,6 +9,7 @@ import json
 import subprocess
 import sys
 import types
+from collections import deque
 from pathlib import Path
 
 import pytest
@@ -489,6 +490,27 @@ def test_redo_starts_only_the_update_of_a_changed_spec(project, desk, monkeypatc
     collect(api, lambda events: any(item["type"] == "changed" for item in events))
     [found] = api.call("project", {"root": str(project)})["specs"]
     assert found["edited"] == {}
+
+
+def test_a_running_task_shows_the_last_line_its_run_printed_without_secrets(project):
+    _shop_spec(project)
+    run = types.SimpleNamespace(
+        task="2", lines=deque(["Writing the total", "token=abc123secretvalue"])
+    )
+    running = [{"spec": "shop", "task": "2", "last": api_module._last_step(run)}]
+    raw = {
+        "specs": [
+            {"name": "shop", "documents": [], "done": 1, "total": 2, "missing": [], "error": ""}
+        ]
+    }
+    [found] = Api._specs(raw, types.SimpleNamespace(root=project, edited={}), running)
+    assert [(item["n"], item["state"]) for item in found["tasks"]] == [
+        ("1", "done"),
+        ("2", "running"),
+    ]
+    assert found["tasks"][1]["last_step"].startswith("token=")
+    assert "abc123secretvalue" not in found["tasks"][1]["last_step"]
+    assert found["tasks"][0]["last_step"] == ""
 
 
 def test_a_marked_element_reaches_the_model_with_the_words_and_the_picture(
