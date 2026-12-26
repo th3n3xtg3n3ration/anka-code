@@ -76,7 +76,7 @@ async def test_ai_gateway_skips_unconfigured_provider_and_falls_back():
 
     gateway._invoke_model_adapter = fake_invoke
     response = await gateway.execute_request(
-        GatewayRequest(prompt="hello", model_name="claude-sonnet-5-6"),
+        GatewayRequest(prompt="hello", model_name="claude-sonnet-5-6", allow_fallbacks=True),
         max_retries=1,
     )
 
@@ -125,6 +125,24 @@ async def test_local_model_is_never_replaced_by_a_cloud_model():
 
 
 @pytest.mark.asyncio
+async def test_no_other_model_steps_in_unless_that_was_asked_for():
+    keys = Credentials(openrouter_api_key="test-key", anthropic_api_key="paid-key")
+    gateway = AIGateway(credential_manager=StaticCredentialManager(keys))
+    seen = []
+
+    async def used_up(request, _credentials):
+        seen.append(request.model_name)
+        raise RuntimeError("limit for today is used up")
+
+    gateway._invoke_model_adapter = used_up
+    with pytest.raises(RuntimeError):
+        await gateway.execute_request(
+            GatewayRequest(prompt="hello", model_name="some/model:free"), max_retries=1
+        )
+    assert set(seen) == {"some/model:free"}  # None that could cost money.
+
+
+@pytest.mark.asyncio
 async def test_free_model_falls_back_only_to_a_local_one(monkeypatch):
     monkeypatch.setattr(router, "list_local_models", lambda _host: ["gemma3:4b"])
     gateway = AIGateway(
@@ -142,7 +160,7 @@ async def test_free_model_falls_back_only_to_a_local_one(monkeypatch):
 
     gateway._invoke_model_adapter = quiet_cloud
     for _ in range(2):
-        request = GatewayRequest(prompt="hello", model_name="openrouter/free")
+        request = GatewayRequest(prompt="hello", model_name="openrouter/free", allow_fallbacks=True)
         assert (await gateway.execute_request(request)).model_name == "gemma3:4b"
     # The free router picks another model each time, so it is asked twice; the second
     # request does not wait for it again.

@@ -1217,14 +1217,18 @@
       : ''
     $('undo').hidden = !files.length && !last.length
     $('aside-error').textContent = state.undoError || state.reviewError
+    const point = pointOf(root)
+    const pointed = point.page || point.mark || point.check || (project(root).point || {}).check
     const sections = [
       ...last.map((item) => lastChangeFile(root, item)),
       ...elsewhere.flatMap(diffFile),
     ]
     $('aside-body').replaceChildren(
-      pointSection(root),
+      ...(pointed ? [pointSection(root)] : []),
       ...reviewPanel(data, conversationOf(root)),
       ...(sections.length ? sections : [node('p', { class: 'empty-note', text: t('changes_none') })]),
+      // Until a page is open, the changes come first.
+      ...(pointed ? [] : [pointSection(root)]),
     )
     $('aside-note').textContent = data.ok === false ? data.error : ''
   }

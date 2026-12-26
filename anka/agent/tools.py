@@ -323,6 +323,8 @@ class TurnContext:
     # Raised by each change, to know whether tests ran after the last one.
     revision: int = 0
     tested_revision: int = -1
+    # The last revision whose changed tests also passed on the old code.
+    lax_revision: int = -1
     # New lines no test runs, and the revision for which that is known.
     untested: Tuple[int, Dict[str, List[int]]] = (-1, {})
     # So far only affected tests failed; nobody knows yet whether all tests passed before.
