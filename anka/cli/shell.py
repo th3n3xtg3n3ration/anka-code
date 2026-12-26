@@ -170,6 +170,9 @@ and why, and how it was tested, if it was. If one exists for this branch, only p
 the network or change .git need access full. End with the address of the pull request."""
 
 
+SEARCH_HINT = 100
+
+
 class ExitConsole(Exception):
     """Raised by /exit to leave the loop."""
 
@@ -1377,6 +1380,10 @@ class AnkaInteractiveShell:
         self.console.print(f"[dim]{t('New conversation.')}[/dim]")
 
     async def _command_resume(self, argument: str) -> None:
+        words = argument.strip()
+        if words and not (self.agent.sessions.storage_dir / f"{words}.json").is_file():
+            await self._resume_search(words)
+            return
         if not argument:
             sessions = self._earlier_sessions()
             if not sessions:
@@ -1394,6 +1401,50 @@ class AnkaInteractiveShell:
             if not argument:
                 return
         self._resume(argument)
+
+    async def _resume_search(self, words: str) -> None:
+        """Find conversations by the words in their titles, requests and answers.
+
+        ``/resume all words`` looks in every project; a match from another project is only
+        named, because it is continued by starting Anka in its folder.
+        """
+        everywhere, _, needle = words.partition(" ")
+        if everywhere != "all" or not needle.strip():
+            everywhere, needle = "", words
+        needle = needle.strip()
+        found, _unreadable = await asyncio.to_thread(
+            self.agent.sessions.summaries,
+            "" if everywhere else str(self.root_path),
+            needle,
+            50,
+        )
+        if not found:
+            raise RuntimeError(t("No conversation has these words: {words}", words=needle))
+        options = [
+            Option(
+                item.session_id,
+                printable(item.title or item.first_request)[:50],
+                printable(item.snippet or item.workspace)[:SEARCH_HINT],
+            )
+            for item in found
+        ]
+        choice = await self.screen.choose_async(t("Which conversation?"), options) or ""
+        if not choice:
+            return
+        picked = next(item for item in found if item.session_id == choice)
+        if picked.workspace not in {"", str(self.root_path)}:
+            self.console.print(
+                Text(
+                    t(
+                        "This conversation belongs to another project: {folder}. "
+                        "Start Anka there to go on with it.",
+                        folder=picked.workspace,
+                    ),
+                    LOOK.muted,
+                )
+            )
+            return
+        self._resume(choice)
 
     def _earlier_sessions(self) -> List[ConversationSession]:
         return [
