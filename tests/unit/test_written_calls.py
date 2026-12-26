@@ -114,13 +114,14 @@ async def test_a_wrong_call_says_what_the_tool_takes(project):  # noqa: F811
     outcome = await run(project, "edit_file", {"path": "cart.py", "old_string": "0"})
     assert outcome.failed
     assert "missing argument new_text" in outcome.content
-    assert "edit_file(path*, old_text*, new_text*, replace_all)" in outcome.content
+    assert "edit_file(path*, old_text, new_text, replace_all, edits)" in outcome.content
     broken = tool_call("edit_file", '{"path": "cart.py", "old_text": "0"')
     box = Toolbox(project, AgentEvents())
     turn = TurnContext("auto", CheckpointStore(project, project.parent / "state").begin("t"))
     outcome = await box.call(broken, turn)
     assert (
-        outcome.failed and "edit_file(path*, old_text*, new_text*, replace_all)" in outcome.content
+        outcome.failed
+        and "edit_file(path*, old_text, new_text, replace_all, edits)" in outcome.content
     )
 
 

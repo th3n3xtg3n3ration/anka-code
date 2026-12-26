@@ -24,9 +24,49 @@ Span = Tuple[int, int, str]
 Shift = Optional[Callable[[str], Optional[str]]]
 
 
+class AlreadyThere(Exception):
+    """The new text is in the file and the old one is not: the change was made before."""
+
+
 def edited(raw: str, old: str, new: str, replace_all: bool = False) -> str:
     """Return the file with ``old`` replaced; the line ends around it stay as they are."""
     text = LINE_END.sub("\n", raw)
+    return _put_in(raw, text, _located(text, old, new, replace_all))
+
+
+def edited_all(raw: str, edits: Sequence[Tuple[str, str, bool]]) -> Tuple[str, List[str]]:
+    """Every edit of one file, or none: each is found in the file as it was, none may overlap.
+
+    Return the file and one line per edit that was already made; raise ToolError with one
+    line per edit that failed.
+    """
+    text = LINE_END.sub("\n", raw)
+    found: List[Tuple[int, Span]] = []
+    failed: List[str] = []
+    already: List[str] = []
+    for number, (old, new, replace_all) in enumerate(edits, start=1):
+        if not old:
+            failed.append(f"edit {number}: old_text is empty")
+            continue
+        try:
+            found += [(number, span) for span in _located(text, old, new, replace_all)]
+        except AlreadyThere as exc:
+            already.append(f"edit {number}: {exc}")
+        except ToolError as exc:
+            failed.append(f"edit {number}: {str(exc).splitlines()[0]}")
+    found.sort(key=lambda item: item[1][0])
+    for (before, first), (after, second) in zip(found, found[1:]):
+        if second[0] < first[1]:
+            failed.append(f"edit {after} overlaps edit {before}")
+    if failed:
+        raise ToolError("nothing was changed; these edits failed:\n" + "\n".join(failed))
+    if not found:
+        raise AlreadyThere("\n".join(already))
+    return _put_in(raw, text, [span for _number, span in found]), already
+
+
+def _located(text: str, old: str, new: str, replace_all: bool) -> List[Span]:
+    """The places where ``old`` becomes ``new``; ToolError when there are none."""
     old, new = old.replace("\r\n", "\n"), new.replace("\r\n", "\n")
     if old == new:
         raise ToolError("old_text and new_text are the same")
@@ -40,8 +80,17 @@ def edited(raw: str, old: str, new: str, replace_all: bool = False) -> str:
     if spans is None:
         spans = _forgiven(text, old, new)
     if spans is None:
+        _already(text, new)
         raise ToolError(_not_found(text.split("\n"), old.strip("\n").split("\n")))
-    return _put_in(raw, text, spans)
+    return spans
+
+
+def _already(text: str, new: str) -> None:
+    """A new text that is in the file exactly once means the change was made already."""
+    if new and text.count(new) == 1:
+        first = text.count("\n", 0, text.index(new)) + 1
+        last = first + new.count("\n")
+        raise AlreadyThere(f"This change is already in the file, lines {first}-{last}.")
 
 
 def _find(text: str, old: str, new: str, replace_all: bool) -> Optional[List[Span]]:

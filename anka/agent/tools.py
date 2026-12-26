@@ -35,7 +35,7 @@ from anka.agent.arguments import fitted, shape, tool_name
 from anka.agent.choices import CHOICE_SPEC, MAX_PER_TASK, Choice, from_args
 from anka.agent.delegation import parse_tasks
 from anka.agent.documents import read_pdf
-from anka.agent.edits import edited
+from anka.agent.edits import AlreadyThere, edited, edited_all
 from anka.agent.events import AgentEvents, Approval, FileChange
 from anka.agent.hooks import Hooks
 from anka.agent.instructions import Instructions
@@ -193,8 +193,9 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     ),
     _tool(
         "edit_file",
-        "Replace one exact piece of text in a file. Preferred for changing existing files.",
-        ["path", "old_text", "new_text"],
+        "Replace one exact piece of text in a file. Preferred for changing existing files. "
+        "For several changes to one file, send edits instead.",
+        ["path"],
         path=PATH,
         old_text=_string(
             "Text to replace, copied exactly without line numbers, with enough "
@@ -202,6 +203,19 @@ TOOL_SPECS: List[Dict[str, Any]] = [
         ),
         new_text=_string("Replacement text"),
         replace_all={"type": "boolean", "description": "Replace every occurrence"},
+        edits={
+            "type": "array",
+            "description": "Several replacements at once, each found in the file as it was; "
+            "all apply, or none does",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "old_text": {"type": "string"},
+                    "new_text": {"type": "string"},
+                },
+                "required": ["old_text", "new_text"],
+            },
+        },
     ),
     _tool(
         "write_file",
@@ -923,11 +937,26 @@ class Toolbox(WorkspaceTools):
             key = relative
             before = target.read_bytes()
             self._read_text(target)  # Refuses what is no text.
-            old, new = str(args["old_text"]), str(args["new_text"])
-            if not old:
-                raise ToolError("old_text is empty; use write_file to replace the whole file")
-            after = edited(before.decode("utf-8"), old, new, bool(args.get("replace_all")))
+            if args.get("edits"):
+                after, already = edited_all(before.decode("utf-8"), _edit_list(args))
+            else:
+                missing = [name for name in ("old_text", "new_text") if name not in args]
+                if missing:
+                    spec = next(item for item in TOOL_SPECS if item["name"] == "edit_file")
+                    raise ToolError(
+                        f"missing argument {', '.join(missing)}; send old_text and new_text, "
+                        f"or edits. Use {shape(spec)}"
+                    )
+                old, new = str(args["old_text"]), str(args["new_text"])
+                if not old:
+                    raise ToolError("old_text is empty; use write_file to replace the whole file")
+                after = edited(before.decode("utf-8"), old, new, bool(args.get("replace_all")))
+                already = []
             outcome = await self._change(relative, before, after, turn)
+            if already:
+                outcome.content += "\n" + "\n".join(already)
+        except AlreadyThere as exc:  # Nothing to change: it is in the file.
+            return ToolOutcome(str(exc))
         except ToolError as exc:
             failures = self._edit_failures[key] = self._edit_failures.get(key, 0) + 1
             if failures < 2:
@@ -2096,6 +2125,15 @@ def _only_crlf(data: bytes) -> bool:
 
 def _whole_word(name: str) -> Pattern[str]:
     return re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])")
+
+
+def _edit_list(args: Dict[str, Any]) -> List[Tuple[str, str, bool]]:
+    """The edits of one call as (old, new, replace_all); each must be an object."""
+    edits = args["edits"]
+    if not isinstance(edits, list) or not all(isinstance(item, dict) for item in edits):
+        raise ToolError("edits must be a list of objects with old_text and new_text")
+    every = bool(args.get("replace_all"))
+    return [(str(item.get("old_text", "")), str(item.get("new_text", "")), every) for item in edits]
 
 
 def _numbered(text: str, name: str, args: Dict[str, Any]) -> "_Shown":
