@@ -64,6 +64,8 @@ from anka.cli import worktree as worktrees
 from anka.cli.credentials import CredentialManager
 from anka.cli.language import t
 from anka.cli.worktree import WorktreeError
+from anka.conversation.forget import forget
+from anka.conversation.session import SessionManager
 from anka.desktop import copies as copy_view
 from anka.desktop import review
 from anka.desktop.client import STOP_WAIT_SECONDS, AcpClient, EngineError, anka_command
@@ -87,6 +89,7 @@ LIMIT_SENTENCE = 600
 # Pictures and PDF files a message carries, and the characters their base64 text may have.
 MAX_ATTACHMENTS = MAX_IMAGES
 MAX_UPLOAD_CHARS = MAX_DOCUMENT_BYTES * 4 // 3 + 4
+FIND_LIMIT = 50
 FINISHED = ("done", "proved")
 MODES = ("ask", "auto", "plan")
 WORKING = ("working", "waiting")
@@ -557,6 +560,8 @@ class Api:
             "trust_answer": self._trust_answer,
             "models": self._models,
             "set_model": self._set_model,
+            "find_conversations": self._find_conversations,
+            "delete_conversation": self._delete_conversation,
         }
         for path in _remembered():
             if os.path.isdir(path):
@@ -780,6 +785,42 @@ class Api:
         trust.answer(project.root, yes, found["seen"])
         if yes:
             self._restart_engine(project)
+        return {}
+
+    def _find_conversations(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Earlier conversations of this folder whose titles, requests or answers match the search."""
+        project = self._project(args)
+        search = self._text(args, "search", LIMIT_SHORT).strip()
+        found, _ = SessionManager().summaries(str(project.root), search, FIND_LIMIT, strict=True)
+        with self._cond:
+            open_now = set(project.conversations)
+        return {
+            "conversations": [
+                {
+                    "id": item.session_id,
+                    "title": item.title or item.first_request,
+                    "snippet": item.snippet,
+                    "updated": datetime.fromtimestamp(item.updated).strftime("%Y-%m-%d %H:%M"),
+                    "open": item.session_id in open_now,
+                }
+                for item in found
+            ]
+        }
+
+    def _delete_conversation(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Delete an earlier conversation of this folder for good, unless it is open or running here."""
+        project = self._project(args)
+        name = self._text(args, "session", LIMIT_SHORT)
+        with self._cond:
+            if name in project.conversations:
+                raise Refused(
+                    t("This conversation is open here; it cannot be deleted while it is open")
+                )
+        manager = SessionManager()
+        info = manager.info(name)
+        if info is None or info.workspace != str(project.root):
+            raise Refused(t("That conversation is not in this project"))
+        forget(manager, name)
         return {}
 
     def _models(self, args: Dict[str, Any]) -> Dict[str, Any]:

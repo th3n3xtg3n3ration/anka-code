@@ -26,6 +26,7 @@
     shownApproval: '',
     sendError: '',
     models: {}, // conversation id -> { current }: the model its requests use; '' is a new job
+    find: { text: '', results: [], root: '', confirm: '', timer: 0 }, // search over earlier conversations
     modelList: [],
     modelOpen: false,
     modelOpenFor: '',
@@ -2110,6 +2111,78 @@
     render()
   }
 
+  // Search over the earlier conversations of the current project: titles, requests and answers.
+  const runFind = async () => {
+    if (!state.selected) return
+    const root = mainOf(state.selected.root)
+    const answer = await call('find_conversations', { root, search: state.find.text })
+    state.find.root = root
+    state.find.results = answer.ok ? answer.conversations : []
+    state.find.confirm = ''
+    drawFind(answer.ok ? '' : answer.error)
+  }
+
+  const openFound = async (item) => {
+    if (item.open) {
+      state.selected = { kind: 'conversation', root: state.find.root, id: item.id }
+      render()
+      return
+    }
+    await openStored(state.find.root, { id: item.id, title: item.title })
+  }
+
+  // A conversation is deleted for good only after the question below it is answered yes.
+  const deleteFound = async (item) => {
+    const answer = await call('delete_conversation', { root: state.find.root, session: item.id })
+    if (!answer.ok) {
+      state.find.confirm = ''
+      state.sendError = answer.error
+      drawFind()
+      render()
+      return
+    }
+    await runFind()
+  }
+
+  const drawFind = (error = '') => {
+    const text = state.find.text.trim()
+    $('find-results').hidden = !text
+    $('find-results').replaceChildren(...(text ? state.find.results : []).map((item) => {
+      if (state.find.confirm === item.id) {
+        return node(
+          'li',
+          { class: 'find-row' },
+          node(
+            'div',
+            { class: 'find-confirm' },
+            node('p', { text: t('find_confirm') }),
+            node('button', { type: 'button', class: 'btn', text: t('find_keep'), onclick: () => { state.find.confirm = ''; drawFind() } }),
+            node('button', { type: 'button', class: 'btn primary', text: t('find_delete_yes'), onclick: () => deleteFound(item) }),
+          ),
+        )
+      }
+      return node(
+        'li',
+        { class: 'find-row' },
+        node(
+          'div',
+          { class: 'find-item' },
+          node(
+            'button',
+            { type: 'button', class: 'find-open', onclick: () => openFound(item) },
+            node('span', { class: 'find-title', text: item.title || t('untitled') }),
+            node('span', { class: 'find-meta', text: item.open ? `${item.updated} · ${t('find_open')}` : item.updated }),
+            item.snippet ? node('span', { class: 'find-snippet', text: item.snippet }) : null,
+          ),
+          node('button', { type: 'button', class: 'link-button find-delete', text: t('find_delete'), onclick: () => { state.find.confirm = item.id; drawFind() } }),
+        ),
+      )
+    }))
+    const empty = $('find-empty')
+    empty.hidden = !text || (!error && state.find.results.length > 0)
+    empty.textContent = error || t('find_none')
+  }
+
   // Where a new job runs: in this folder, or in its own copy of it (a Git worktree the app made).
   const renderWhere = (root) => {
     const box = $('where')
@@ -2917,6 +2990,18 @@
   $('model-search').addEventListener('keydown', (event) => {
     if (event.key === 'Escape') closeModels()
     if (event.key === 'Enter' && shownModels().length) chooseModel(shownModels()[0].id)
+  })
+  $('find').addEventListener('input', (event) => {
+    state.find.text = event.target.value
+    clearTimeout(state.find.timer)
+    state.find.timer = setTimeout(runFind, 200)
+  })
+  $('find').addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.target.value = ''
+      state.find.text = ''
+      drawFind()
+    }
   })
   $('attach').addEventListener('click', () => $('attach-file').click())
   $('attach-file').addEventListener('change', (event) => {

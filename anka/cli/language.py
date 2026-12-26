@@ -35,6 +35,15 @@ LANGUAGES = {
 FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
+    "Search earlier conversations": "Önceki konuşmalarda ara",
+    "No earlier conversation matches": "Hiçbir önceki konuşma eşleşmiyor",
+    "open": "açık",
+    "Delete": "Sil",
+    "Delete this conversation for good? It cannot be undone.": "Bu konuşma kalıcı olarak silinsin mi? Geri alınamaz.",
+    "Delete for good": "Kalıcı olarak sil",
+    "Keep it": "Kalsın",
+    "This conversation is open here; it cannot be deleted while it is open": "Bu konuşma burada açık; açıkken silinemez",
+    "That conversation is not in this project": "Bu konuşma bu projede değil",
     "Model in use: {model}": "Kullanılan model: {model}",
     "auto": "otomatik",
     "Search models": "Modellerde ara",

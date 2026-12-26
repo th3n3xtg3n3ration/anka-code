@@ -1070,3 +1070,71 @@ def test_the_model_chosen_for_a_conversation_goes_with_its_requests(project, des
     )
     assert api.call("send", {"conversation": conversation, "text": "hi"}) == {"ok": True}
     assert sent[1]["_meta"] == {"model": ""}  # Auto: the child keeps its default.
+
+
+def stored_talk(root, title_text, answer, tmp_path):
+    """An earlier conversation of the folder, saved as the console saves one."""
+    import uuid
+
+    from anka.conversation.session import ConversationSession, ConversationTurn, SessionManager
+
+    session = ConversationSession(session_id=f"session-{uuid.uuid4().hex[:8]}")
+    session.workspace = str(root)
+    session.turns.append(
+        ConversationTurn(turn_id="1", user_prompt=title_text, assistant_response=answer)
+    )
+    SessionManager().save_session(session)
+    return session.session_id
+
+
+@pytest.fixture
+def earlier(project, monkeypatch, tmp_path):
+    monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path / "config"))
+    tax = stored_talk(project.resolve(), "Round the tax per line", "Round each line", tmp_path)
+    cart = stored_talk(project.resolve(), "Show the cart total", "Sum the items", tmp_path)
+    other = tmp_path / "other"
+    other.mkdir()
+    foreign = stored_talk(other.resolve(), "Round the tax elsewhere", "Not here", tmp_path)
+    return {"tax": tax, "cart": cart, "foreign": foreign}
+
+
+def test_earlier_conversations_are_found_by_their_words_and_only_in_this_folder(
+    project, desk, earlier
+):
+    api = desk(project)
+    found = api.call("find_conversations", {"root": str(project), "search": "rounding"})
+    assert found["ok"] is True and found["conversations"] == []
+    found = api.call("find_conversations", {"root": str(project), "search": "tax"})
+    assert [item["id"] for item in found["conversations"]] == [earlier["tax"]]
+    assert found["conversations"][0]["title"] == "Round the tax per line"
+    assert found["conversations"][0]["open"] is False
+    everything = api.call("find_conversations", {"root": str(project), "search": ""})
+    assert {item["id"] for item in everything["conversations"]} == {earlier["tax"], earlier["cart"]}
+
+
+def test_a_conversation_that_is_open_here_cannot_be_deleted(project, desk, earlier):
+    api = desk(project)
+    api._projects[str(project.resolve())].conversations[earlier["cart"]] = {
+        "id": earlier["cart"],
+        "title": "Show the cart total",
+        "state": "idle",
+        "updated": "now",
+    }
+    refused = api.call("delete_conversation", {"root": str(project), "session": earlier["cart"]})
+    assert refused["ok"] is False and "open here" in refused["error"]
+
+
+def test_a_delete_removes_one_conversation_of_this_folder_for_good(project, desk, earlier):
+    from anka.conversation.session import SessionManager
+
+    stored_file = SessionManager().storage_dir / f"{earlier['tax']}.json"
+    assert stored_file.is_file()
+    api = desk(project)
+    assert api.call("delete_conversation", {"root": str(project), "session": earlier["tax"]}) == {
+        "ok": True
+    }
+    listed = api.call("find_conversations", {"root": str(project), "search": ""})
+    assert [item["id"] for item in listed["conversations"]] == [earlier["cart"]]
+    assert not stored_file.exists()
+    other = api.call("delete_conversation", {"root": str(project), "session": earlier["foreign"]})
+    assert other["ok"] is False and "not in this project" in other["error"]
