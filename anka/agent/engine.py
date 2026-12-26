@@ -1100,7 +1100,8 @@ class Agent:
             try:
                 return await self.gateway.execute_request(request)
             except FreeRestError as exc:
-                seconds = max(0.0, exc.back_at - self.clock())
+                # At least a second, so that a reset time in the past cannot make a busy loop.
+                seconds = max(1.0, exc.back_at - self.clock())
                 if seconds > self.free_wait_limit:
                     raise RuntimeError(
                         t(
