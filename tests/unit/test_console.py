@@ -55,6 +55,8 @@ def console_shell(tmp_path, monkeypatch):
 
     monkeypatch.setattr(TerminalComposer, "__init__", without_terminal)
     shell = AnkaInteractiveShell()
+    # A strong model: a small default, such as a local one, would be asked about each request first.
+    shell.model_override = "scripted"
 
     def run_in_git(text):
         subprocess.run(["git", "init", "-q"], check=True)

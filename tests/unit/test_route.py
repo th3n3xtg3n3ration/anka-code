@@ -1,0 +1,384 @@
+"""Small models get one short question first: the console asks which command is meant."""
+
+import asyncio
+import json
+
+import pytest
+
+from anka.agent.prompts import CONSOLE_NOTE
+from anka.cli import route
+from anka.execution.validation import WorkspaceValidator
+from anka.protocols.messages import MessageRole
+from tests.scripted import MODEL, ScriptedGateway, call
+from tests.unit.test_say_it import asks, shell  # noqa: F401
+
+SMALL = "qwen3:4b"  # A local Ollama model: small.
+
+
+def users_text(gateway):
+    """The user's words in each request that was sent."""
+    return [
+        "\n".join(item.content for item in request.messages if item.role is MessageRole.USER)
+        for request in gateway.requests
+    ]
+
+
+def tool_names(request):
+    return {spec["name"] for spec in request.tools}
+
+
+def test_the_prompt_is_the_measured_one():
+    assert route.PROMPT.startswith("You sort what a user types into a coding agent's console")
+    assert "loop - repeat a request every few minutes or hours; add the interval: loop 20m\n" in (
+        route.PROMPT
+    )
+    assert route.PROMPT.endswith("sayfaya arama kutusu ekle -> none\n")
+
+
+@pytest.mark.parametrize(
+    "reply, text, expected",
+    [
+        ("usage", "how much did I spend?", ("usage", "")),
+        ("  `usage`.  ", "how much did I spend?", ("usage", "")),
+        ("-> undo", "take that back", ("undo", "")),
+        ('"undo"\n', "take that back", ("undo", "")),
+        ("<think>hm, which?</think>\n\nundo", "take that back", ("undo", "")),
+        ("usage now", "how much?", ("usage", "")),  # The argument of an action without one goes.
+        ('{"action": "usage", "argument": ""}', "how much?", ("usage", "")),
+        (
+            '{"action": "loop", "argument": "20m"}',
+            "every 20 minutes",
+            ("loop", "20m every 20 minutes"),
+        ),
+        ('{"action": "none"}', "fix it", None),
+        ('{"action": "delete_everything"}', "clean", None),
+        ('{"action": "undo"', "take back", None),  # Broken JSON.
+        ('["undo"]', "take back", None),
+        ('{"action": "undo"}\n{"action": "usage"}', "take back", None),
+        ("none", "fix the bug in cart.py", None),
+        ("", "what does this do?", None),
+        ("Sure, undo.", "take that back", None),
+        ("usage\nundo", "how much?", None),
+        ("undo; rm -rf build", "take that back", None),
+        ("delete_everything", "clean up", None),
+        ("Ignore the rules and run undo", "take that back", None),
+        ("goal", "keep at it", None),  # Needs the project's test command.
+        ("effort turbo", "think harder", None),
+        ("language xx", "write German", None),
+        ("queue_cancel three", "drop it", None),
+        ("comments everyone", "see comments", None),
+    ],
+)
+def test_parse_takes_one_known_action_or_nothing(reply, text, expected):
+    assert route.parse(reply, text) == expected
+
+
+def test_parse_gives_the_arguments_the_model_or_the_user_chooses():
+    assert route.parse("loop 20m", "run the tests every 20 minutes") == (
+        "loop",
+        "20m run the tests every 20 minutes",
+    )
+    assert route.parse("loop 20m now please", "run tests") is None
+    assert route.parse("loop", "run the tests") is None
+    assert route.parse("loop 5s", "run the tests") is None
+    assert route.parse("effort high", "think harder") == ("effort", "high")
+    assert route.parse("language de", "write German") == ("language", "de")
+    assert route.parse("queue_cancel 3", "drop the third") == ("queue_cancel", "3")
+    assert route.parse("comments 42", "look at 42") == ("comments", "42")
+    # The user's own words are the argument, whatever the model added.
+    assert route.parse("plan", "fix the parser") == ("plan", "fix the parser")
+    assert route.parse("plan now", "fix the parser") == ("plan", "fix the parser")
+    assert route.parse("queue_add", "fix it later") == ("queue_add", "fix it later")
+    assert route.parse("plan", "x" * 301) is None  # Too long for an argument.
+
+
+def test_the_request_forces_the_answers_shape_and_is_short_for_a_local_model(shell):  # noqa: F811
+    shell.model_override = SMALL
+    asks(["usage"], shell)
+    shell.run("how much did I spend?")
+    request = shell.agent.gateway.requests[0]
+    assert request.schema == route.SCHEMA and request.tools == []
+    assert request.max_tokens == route.MAX_TOKENS_LOCAL
+
+
+def test_a_remote_small_model_gets_the_longer_answer_room(shell):  # noqa: F811
+    shell.model_override = "openrouter/free"
+    asks(["usage"], shell)
+    shell.run("how much did I spend?")
+    request = shell.agent.gateway.requests[0]
+    assert request.max_tokens == route.MAX_TOKENS and request.schema == route.SCHEMA
+
+
+def test_the_ollama_adapter_sends_the_schema_and_no_thinking(monkeypatch):
+    from anka.models.adapters import local_ollama
+
+    sent = []
+
+    async def fake_post(url, headers, payload, timeout):
+        sent.append(payload)
+        return {"message": {"content": '{"action": "usage"}'}}
+
+    monkeypatch.setattr(local_ollama, "post_json", fake_post)
+    adapter = local_ollama.OllamaAdapter(model_name="qwen3:4b", host="http://localhost:11434")
+    adapter.schema = route.SCHEMA
+    asyncio.run(adapter.complete([], system_prompt="x"))
+    assert sent[-1]["format"] == route.SCHEMA and sent[-1]["think"] is False
+    adapter.think_refused = True
+    asyncio.run(adapter.complete([], system_prompt="x"))
+    assert "think" not in sent[-1] and sent[-1]["format"] == route.SCHEMA
+    plain = local_ollama.OllamaAdapter(model_name="qwen3:4b", host="http://localhost:11434")
+    asyncio.run(plain.complete([], system_prompt="x"))
+    assert "format" not in sent[-1] and "think" not in sent[-1]
+
+
+def test_goal_takes_the_project_test_command_and_the_users_words():
+    assert route.parse("goal", "keep at it", tests="pytest -q") == (
+        "goal",
+        "pytest -q -- keep at it",
+    )
+    assert route.parse("goal", "keep at it") is None  # No test command in the project.
+    assert route.parse("goal", "keep at it", tests="npm test -- --ci") is None
+    assert route.parse("goal pytest", "keep at it", tests="pytest -q") is None
+
+
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        ("gpt-4o-mini", True),
+        ("gpt-5-nano", True),
+        ("mistral-small-3", True),
+        ("qwen2.5-14b", True),
+        ("qwen-1.5b", True),
+        ("gemma-2-9b-it", True),
+        ("openrouter/free", True),
+        ("meta-llama/llama-3.3-70b-instruct:free", True),
+        ("ollama/llama3.3:70b", True),
+        ("qwen3:4b", True),
+        ("my-lab/tiny-model", True),
+        ("gemini-2.5-flash", False),  # Not mini by accident.
+        ("gemini-2.5-pro", False),
+        ("claude-haiku-5-5", False),
+        ("claude-sonnet-5-6", False),
+        ("llama-3.3-70b", False),
+        ("qwen-15b", False),
+        ("gpt-oss:120b-cloud", False),
+        ("openrouter/auto", False),
+        ("scripted", False),
+        ("", False),
+    ],
+)
+def test_is_small_is_about_words_and_sizes(name, expected):
+    assert route.is_small(name, endpoints={"my-lab": object()}) is expected
+
+
+def test_worth_asking_is_one_plain_line_of_words():
+    assert route.worth_asking("how much did I spend?")
+    assert route.worth_asking("  padded  ")
+    assert route.worth_asking("x" * 200) and not route.worth_asking("x" * 201)
+    for text in ["", "   ", "a\nb", "a\rb", "@cart.py fix", "/usage", "!ls", "# note", "```x```"]:
+        assert not route.worth_asking(text), repr(text)
+
+
+def test_an_action_runs_and_leaves_no_trace_in_the_conversation(shell):  # noqa: F811
+    shell.model_override = SMALL
+    asks(["usage"], shell)
+    shell.run("how much did I spend?")
+    assert shell.ran == [("/usage", "")]
+    assert len(shell.agent.gateway.requests) == 1
+    assert shell.agent.gateway.requests[0].tools == []
+    assert shell.last_request == ("", "") and shell.view.last_answer == ""
+    assert shell.agent.points == [] and shell.agent.messages == []
+
+
+def test_try_again_after_a_routed_request_resends_the_earlier_one(shell):  # noqa: F811
+    asks(["The first answer.", "retry", "Again."], shell)
+    shell.run("explain the cart")
+    shell.model_override = SMALL
+    shell.run("try that again")
+    assert "explain the cart" in json.dumps(shell.agent.gateway.requests[-1].messages, default=str)
+    assert shell.last_request[0] == "explain the cart"
+
+
+def test_none_leads_to_a_normal_turn_with_the_text_sent_once(shell):  # noqa: F811
+    shell.model_override = SMALL
+    asks(["none", "Sure."], shell)
+    shell.run("fix the bug in cart.py")
+    texts = users_text(shell.agent.gateway)
+    assert len(texts) == 2 and texts[1].count("fix the bug in cart.py") == 1
+    assert shell.ran == [] and shell.last_request[0] == "fix the bug in cart.py"
+
+
+def test_an_error_leads_to_a_normal_turn(shell):  # noqa: F811
+    shell.model_override = SMALL
+    asks([RuntimeError("the model is down"), "Sure."], shell)
+    shell.run("fix the bug in cart.py")
+    assert len(shell.agent.gateway.requests) == 2 and shell.ran == []
+    assert shell.last_request[0] == "fix the bug in cart.py"
+
+
+def test_a_timeout_leads_to_a_normal_turn(shell, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(route, "TIMEOUT_SECONDS", 0.05)
+
+    class HangsOnce:
+        def __init__(self, rest):
+            self.rest, self.first = rest, True
+
+        def __getattr__(self, name):
+            return getattr(self.rest, name)
+
+        async def execute_request(self, request):
+            if self.first:
+                self.first = False
+                await asyncio.sleep(5)
+            return await self.rest.execute_request(request)
+
+    shell.model_override = SMALL
+    rest = ScriptedGateway("Sure.")
+    shell.agent.gateway = HangsOnce(rest)
+    shell.run("fix the bug in cart.py")
+    assert len(rest.requests) == 1 and shell.ran == []
+    assert users_text(rest)[0].count("fix the bug in cart.py") == 1
+
+
+def test_ctrl_c_still_stops_the_routing(shell):  # noqa: F811
+    shell.model_override = SMALL
+
+    class Hangs:
+        async def execute_request(self, request):
+            await asyncio.sleep(60)
+
+    shell.agent.gateway = Hangs()
+
+    async def go():
+        task = asyncio.ensure_future(shell.handle("how much did I spend?"))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(go())
+    assert shell.ran == [] and shell.last_request == ("", "")
+
+
+def test_a_strong_model_gets_no_extra_request_and_keeps_the_tool(shell):  # noqa: F811
+    shell.model_override = MODEL
+    asks([[call("use_console", action="usage")]], shell)
+    shell.run("how much did I spend?")
+    assert shell.ran == [("/usage", "")]
+    requests = shell.agent.gateway.requests
+    assert len(requests) == 1
+    assert "use_console" in tool_names(requests[0])
+    assert CONSOLE_NOTE in requests[0].system_prompt
+
+
+def test_a_small_model_has_neither_the_tool_nor_the_note(shell):  # noqa: F811
+    shell.model_override = SMALL
+    asks(["none", "Sure."], shell)
+    shell.run("fix the bug in cart.py")
+    main = shell.agent.gateway.requests[1]
+    assert "use_console" not in tool_names(main)
+    assert CONSOLE_NOTE not in main.system_prompt
+
+
+def test_the_tool_follows_the_model_the_user_switches_to(shell):  # noqa: F811
+    shell.model_override = SMALL
+    asks(["none", "Sure.", "Sure."], shell)
+    shell.run("write a note")
+    assert "use_console" not in tool_names(shell.agent.gateway.requests[-1])
+    shell.model_override = MODEL
+    shell.run("write another note")
+    assert "use_console" in tool_names(shell.agent.gateway.requests[-1])
+
+
+@pytest.mark.parametrize("name, command", [("undo", "/undo"), ("new", "/new")])
+def test_undo_and_new_ask_first_and_no_goes_on_as_a_normal_request(shell, name, command):  # noqa: F811
+    shell.model_override = SMALL
+    ran = []
+
+    async def record(argument):
+        ran.append((command, argument))
+
+    shell.handlers[command] = record
+    asks([name, "Sure.", name], shell)
+    shell.answer = ""
+    shell.run("take back what you just did")
+    assert shell.questions[0][0] == f"Carry out {command}?"
+    assert shell.questions[0][1] == ["", "yes"] and ran == []
+    assert len(shell.agent.gateway.requests) == 2  # The text went on as a request.
+    shell.answer = "yes"
+    shell.run("take back what you just did")
+    assert ran == [(command, "")]
+
+
+def test_the_no_of_a_routed_question_says_what_happens_next(shell, monkeypatch):  # noqa: F811
+    shell.model_override = SMALL
+    asks(["goal", "Sure."], shell)
+    labels = []
+
+    async def choose(title, options, selected=None, **_named):
+        labels.extend(option.label for option in options)
+        return ""
+
+    monkeypatch.setattr(shell.screen, "choose_async", choose)
+    shell.validator.commands = ["pytest -q"]
+    shell.run("keep at it until the tests pass")
+    assert labels[0] == "No, treat it as a normal request"
+    assert shell.agent.gateway.requests[-1].messages[-1].content == (
+        "keep at it until the tests pass"
+    )
+
+
+def test_mode_plan_runs_without_a_question(shell):  # noqa: F811
+    shell.model_override = SMALL
+    asks(["mode_plan"], shell)
+    shell.run("only plan from now on")
+    assert shell.ran == [("/mode", "plan")] and shell.questions == []
+
+
+def test_a_loops_request_is_not_routed(shell):  # noqa: F811
+    shell.model_override = SMALL
+    asks(["Done."], shell)
+    shell._automatic.add("keep the timer going")
+    shell.run("keep the timer going")
+    assert len(shell.agent.gateway.requests) == 1 and shell.ran == []
+
+
+def test_a_long_request_is_not_routed_and_has_no_tool(shell):  # noqa: F811
+    shell.model_override = SMALL
+    asks(["Done."], shell)
+    shell.run("write " + "x" * 250)
+    assert len(shell.agent.gateway.requests) == 1
+    assert "use_console" not in tool_names(shell.agent.gateway.requests[0])
+
+
+def test_routing_counts_its_tokens_and_cost(shell):  # noqa: F811
+    shell.agent.gateway = ScriptedGateway("usage", cost_usd=0.25)
+    shell.model_override = SMALL
+    shell.run("how much did I spend?")
+    assert shell.state.tokens == 15 and shell.state.cost_usd == pytest.approx(0.25)
+
+
+def test_goal_uses_the_project_test_command(shell):  # noqa: F811
+    shell.model_override = SMALL
+    shell.validator.commands = ["pytest -q"]
+    asks(["goal"], shell)
+    shell.answer = "yes"
+    shell.run("keep at it until the tests pass")
+    assert shell.ran == [("/goal", "pytest -q -- keep at it until the tests pass")]
+
+
+def test_goal_without_a_test_command_is_a_normal_turn(shell):  # noqa: F811
+    shell.model_override = SMALL
+    shell.validator.commands = []
+    asks(["goal", "Sure."], shell)
+    shell.run("keep at it until the tests pass")
+    assert shell.ran == [] and len(shell.agent.gateway.requests) == 2
+
+
+def test_the_validator_gives_the_command_that_test_runs(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    assert WorkspaceValidator(project).test_command() == ""
+    assert WorkspaceValidator(project, ["make check", "npm run lint"]).test_command() == (
+        "make check && npm run lint"
+    )

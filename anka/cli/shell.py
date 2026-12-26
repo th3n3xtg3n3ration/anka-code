@@ -39,7 +39,7 @@ from anka.agent.skills import find_skills
 from anka.agent.specialists import find_specialists
 from anka.agent.specs import Spec, SpecError, Task
 from anka.agent.websearch import WebSearch
-from anka.cli import actions, language, update
+from anka.cli import actions, language, route, update
 from anka.cli.commands import (
     COMMAND_LIST,
     COMMANDS,
@@ -410,13 +410,56 @@ class AnkaInteractiveShell:
                 return
             await self._run_agent(own.request(argument), typed=argument)
             return
-        self._plain.add(text)
-        self._console_turn = text not in self._automatic
+        console = text not in self._automatic
         self._automatic.discard(text)
+        if console and await self._routed(text):
+            return
+        self._plain.add(text)
+        self._console_turn = console
         try:
             await self._run_agent(text)
         finally:
             self._console_turn = False
+
+    async def _routed(self, text: str) -> bool:
+        """Let a small model name the console command the request means; True when one ran.
+
+        The request itself goes nowhere: it is not kept, and what came before stays as it was.
+        """
+        if not route.worth_asking(text):
+            return False
+        model = await asyncio.to_thread(self._model_name)
+        if not route.is_small(model, self.gateway.endpoints):
+            return False
+        usage = TaskUsage()
+
+        def progress() -> Status:
+            return Status("running", t("Choosing a console command"), t("esc stops"))
+
+        try:
+            with self._busy(lambda: None, progress):
+                choice = await route.route(
+                    self.agent.gateway,
+                    model,
+                    text,
+                    tests=self.validator.test_command,
+                    usage=usage,
+                )
+        finally:
+            self._count(usage.total_tokens, usage.cost_usd)
+        if choice is None:
+            return False
+        name, argument = choice
+        kind, free_first = actions.kind_of(name)
+        # A small model may be wrong: undo and new are asked about even as the first step,
+        # and so is anything that would otherwise run without a question.
+        asked = name in {"undo", "new"} or (kind == actions.ASK and not free_first)
+        if asked and not await self._confirmed(
+            actions.describe(name, argument), t("No, treat it as a normal request")
+        ):
+            return False  # The small model may have misread it: the text goes on as a request.
+        await self._console_action(name, argument, True, asked=True)
+        return True
 
     def _refresh_state(self) -> None:
         self.state.git_branch = self.detector.detect().git_branch
@@ -468,6 +511,8 @@ class AnkaInteractiveShell:
             self.console.print(Text(f"! {printable(problem)}\n", style=LOOK.warn))
         mode = mode or self.state.mode
         model = await asyncio.to_thread(self._model_name)
+        # A small model gets no console tool: it is asked one question first, if at all.
+        self.agent.toolbox.offer_console = not route.is_small(model, self.gateway.endpoints)
         # What was dirty before is the user's own; it stays out of an automatic commit.
         start = None
         if self.cfg.git.auto_commit:
@@ -506,22 +551,29 @@ class AnkaInteractiveShell:
             await self._console_action(*report.console)
         return report
 
-    async def _console_action(self, name: str, argument: str, first: bool) -> None:
+    async def _console_action(
+        self, name: str, argument: str, first: bool, asked: bool = False
+    ) -> None:
         """Carry out what the model asked for, as if the user had typed the command."""
         action = actions.ACTIONS[name]
         shown = actions.describe(name, argument)
         kind, free_first = actions.kind_of(name)
         # After a file or a page was read, its text may be what asked for this.
-        if (kind == actions.ASK and not free_first) or (kind != actions.SHOW and not first):
-            question = printable(t("Carry out {command}?", command=shown))
-            choice = await self.screen.choose_async(
-                question, [Option("", t("No"), key="n"), Option("yes", t("Yes"), key="y")], ""
-            )
-            if not choice:
-                self.console.print(Text(t("Nothing was done."), LOOK.muted))
-                return
+        needed = (kind == actions.ASK and not free_first) or (kind != actions.SHOW and not first)
+        if needed and not asked and not await self._confirmed(shown):
+            return
         self.console.print(Text(f"→ {printable(shown)}", LOOK.muted))
         await self.handlers[action.command](actions.passed_on(name, argument))
+
+    async def _confirmed(self, shown: str, no: str = "") -> bool:
+        """Ask whether a console command may run; No is the default."""
+        question = printable(t("Carry out {command}?", command=shown))
+        choice = await self.screen.choose_async(
+            question, [Option("", no or t("No"), key="n"), Option("yes", t("Yes"), key="y")], ""
+        )
+        if not choice and not no:
+            self.console.print(Text(t("Nothing was done."), LOOK.muted))
+        return bool(choice)
 
     async def _auto_commit(self, report: TurnReport, start: autocommit.Start, request: str) -> None:
         """Commit what the request changed, but only once its tests passed."""

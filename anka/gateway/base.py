@@ -34,6 +34,8 @@ class GatewayRequest:
     project: str = ""
     # One of EFFORTS; empty sends nothing about it, and the model decides.
     effort: str = ""
+    # The shape of the answer, as a JSON schema; only the Ollama adapter forces it.
+    schema: Optional[Dict[str, Any]] = None
     # Receives ("replaced", model) when a substitute is asked, ("start", model) per attempt, then what ``ModelAdapter.on_stream`` does.
     # ("no_effort", model) follows the answer of a model that refused the effort setting.
     on_stream: Optional[Callable[[str, str], None]] = None

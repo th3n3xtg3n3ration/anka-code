@@ -1177,6 +1177,7 @@ TURKISH: Dict[str, str] = {
     "Carry out {command}?": "{command} çalıştırılsın mı?",
     "No": "Hayır",
     "Nothing was done.": "Hiçbir şey yapılmadı.",
+    "No, treat it as a normal request": "Hayır, normal bir istek olarak işle",
     # Models for particular jobs
     "plan mode": "plan modu",
     "sub-agents": "alt ajanlar",

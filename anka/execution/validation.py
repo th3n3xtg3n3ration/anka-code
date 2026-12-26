@@ -565,6 +565,11 @@ class WorkspaceValidator:
             return f"{command.label} exceeded {self.timeout_seconds:.0f}s"
         return f"{command.label} exited with code {result.returncode}"
 
+    def test_command(self) -> str:
+        """The tests /test runs, as one shell line; empty when no tests were found."""
+        found = self._detect_commands(self.root_path)
+        return " && ".join(item.label if self.commands else shlex.join(item.argv) for item in found)
+
     def _detect_commands(self, project: Path) -> List[_Command]:
         if self.commands:
             return [_Command(value, split_command(value)) for value in self.commands]

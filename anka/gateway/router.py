@@ -474,13 +474,17 @@ class AIGateway:
         model = request.model_name
         adapter = self._make_adapter(model, creds)
         adapter.effort = "" if model in self.no_effort else request.effort
+        adapter.schema = request.schema
+        adapter.think_refused = model in self.no_effort
         try:
             return await self._complete(adapter, request)
         except ProviderError as exc:
             if not getattr(adapter, "sent_effort", False) or exc.status not in EFFORT_REFUSED:
                 raise
         # The field may be what was refused: if the same request works without it, it was.
-        response = await self._complete(self._make_adapter(model, creds), request)
+        retry = self._make_adapter(model, creds)
+        retry.schema, retry.think_refused = request.schema, True
+        response = await self._complete(retry, request)
         self.no_effort.add(model)
         logger.info("Model '%s' refused the effort setting; it is no longer sent", model)
         if request.on_stream is not None:

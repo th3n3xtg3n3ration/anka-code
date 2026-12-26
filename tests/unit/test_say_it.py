@@ -41,6 +41,8 @@ def shell(tmp_path, monkeypatch):
     monkeypatch.setattr(TerminalComposer, "__init__", without_terminal)
     console = AnkaInteractiveShell()
     console.state.mode = "ask"
+    # A strong model: a small one (such as a local Ollama default) gets its own route first.
+    console.model_override = MODEL
     (root / "a.txt").write_text("one\n", encoding="utf-8")
     console.questions = []
     console.answer = ""
