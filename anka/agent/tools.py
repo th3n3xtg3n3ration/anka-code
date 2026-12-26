@@ -23,14 +23,17 @@ from typing import (
     Awaitable,
     Callable,
     Dict,
+    Iterable,
     List,
     Optional,
     Pattern,
     Sequence,
+    Set,
     Tuple,
 )
 from urllib.parse import urlsplit
 
+from anka.agent import play
 from anka.agent.arguments import fitted, shape, tool_name
 from anka.agent.choices import CHOICE_SPEC, MAX_PER_TASK, Choice, from_args
 from anka.agent.delegation import parse_tasks
@@ -106,7 +109,7 @@ from anka.execution.netproxy import NetProxy, net_unavailable_reason
 from anka.execution.process import GIT
 from anka.execution.toolchains import build_environment
 from anka.execution.validation import ValidationStatus
-from anka.workspace import resolve_workspace_path
+from anka.workspace import config_root, resolve_workspace_path
 from anka.workspace_index import MAX_INDEXED_FILES
 
 MAX_RESULT_CHARS = 16_000
@@ -287,6 +290,49 @@ LOOK_AT_PAGE_SPEC = _tool(
         "description": f"Window width in pixels: {DEFAULT_WIDTH} by default, 390 for a phone",
     },
 )
+_STEP_FIELDS = {
+    "action": {"type": "string", "enum": list(play.ACTIONS), "description": "What to do"},
+    "target": _string(
+        "The element's visible text, label, placeholder or role name, as a person "
+        "names it; for open, the page"
+    ),
+    "text": _string(
+        "Text to type or choose, the key for press, the text to wait for, or the value to "
+        'expect ("" for an empty field)'
+    ),
+    "expect": _string("For expect: text, value, gone or count", enum=list(play.EXPECTS)),
+    "count": {"type": "integer", "description": "For expect count: how many"},
+    "nth": {"type": "integer", "description": "Which match, from 1, when several are named alike"},
+    "role": _string("Only elements of this role", enum=list(play.ROLES)),
+    "selector": _string("A CSS selector, only when no name fits"),
+}
+USE_PAGE_SPEC = _tool(
+    "use_page",
+    "Play through what the request describes on a web page, in an installed browser: open it, "
+    "click, type, choose, press a key, wait for text, check text, a field's value or a count, "
+    "and take a picture. Name elements as a person would, by their visible text or label. When "
+    "several match, the answer lists them numbered: say which with nth. Up to 15 steps. Only "
+    "project pages and addresses on this computer.",
+    ["path", "steps"],
+    path=_string("Path of an HTML file in the project, or an http address on this computer"),
+    keep_as=_string(
+        "Only when the user asks to keep this as a test: a name of lower-case letters, digits, "
+        "- or _. Kept when every step is done, and run again with `anka play`"
+    ),
+    steps={
+        "type": "array",
+        "maxItems": play.MAX_STEPS,
+        "items": {
+            "type": "object",
+            "properties": _STEP_FIELDS,
+            "required": ["action"],
+        },
+    },
+    width={
+        "type": "integer",
+        "description": f"Window width in pixels: {DEFAULT_WIDTH} by default, 390 for a phone",
+    },
+)
 EXPLORING = {"list_files", "search", "read_file", "code_map"}
 
 
@@ -437,6 +483,11 @@ class Toolbox(WorkspaceTools):
         }
         self._tools["web_search"] = self._web_search
         self._tools["look_at_page"] = self._look_at_page
+        self._tools["use_page"] = self._use_page
+        # Addresses where the user allowed steps that act on the page, for this conversation.
+        self._acted_pages: Set[str] = set()
+        # How many page runs of use_page there were; the engine sees whether one came meanwhile.
+        self.page_plays = 0
         self._tools["research"] = self._research
         self._tools["use_skill"] = self._use_skill
         self._tools["ask_agent"] = self._ask_agent
@@ -478,7 +529,7 @@ class Toolbox(WorkspaceTools):
             *([CODE_LOOKUP_SPEC] if self.language_servers.offered() else []),
             *(NOTE_SPECS if self.notes is not None and not self.notes.read_only else []),
             CHOICE_SPEC,
-            *([LOOK_AT_PAGE_SPEC] if self.can_look() else []),
+            *([LOOK_AT_PAGE_SPEC, USE_PAGE_SPEC] if self.can_look() else []),
             *mcp_specs,
             *([USE_CONSOLE_SPEC] if self.offer_console and self.only is None else []),
             # Last, so that the specs before them stay the same as more tools are found.
@@ -1118,6 +1169,7 @@ class Toolbox(WorkspaceTools):
         text: Optional[str],
         turn: TurnContext,
         check: bool = True,
+        kept_test: bool = False,
     ) -> ToolOutcome:
         after = None if text is None else text.encode("utf-8")
         if after == before:
@@ -1143,7 +1195,7 @@ class Toolbox(WorkspaceTools):
             target = self.root_path / relative
             if (target.read_bytes() if target.is_file() else None) != before:
                 raise ToolError(f"{relative} changed while the user was deciding; read it again")
-        turn.checkpoint.write(relative, after)
+        turn.checkpoint.write(relative, after, kept_test=kept_test)
         turn.leftovers.discard(relative)
         turn.revision += 1
         if after is None:
@@ -1697,16 +1749,12 @@ class Toolbox(WorkspaceTools):
         # A missing file is only a failed load; a folder would list its names.
         return not path.is_dir() and not hidden and not self._is_sensitive(relative)
 
-    async def _look_at_page(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
-        if self.browser is None:
-            raise ToolError("no browser is installed to look at the page with")
-        value = str(args.get("path") or "").strip()
-        try:
-            width = int(args.get("width") or DEFAULT_WIDTH)
-        except (TypeError, ValueError) as exc:
-            raise ToolError("width must be a number of pixels") from exc
-        if not MIN_WIDTH <= width <= MAX_WIDTH:
-            raise ToolError(f"width must be from {MIN_WIDTH} to {MAX_WIDTH} pixels")
+    async def _page_url(self, value: str, turn: TurnContext, acting: bool = False) -> str:
+        """The address a page tool opens: a project page, or an address on this computer, asked for.
+
+        When the steps also click or type, the one question asked here says so, and the page is
+        then not asked about again by _may_act: a first use of a page asks once.
+        """
         if value.lower().startswith(("http://", "https://")):
             parts = urlsplit(value)
             if not is_local(parts.hostname) or parts.username:
@@ -1715,26 +1763,204 @@ class Toolbox(WorkspaceTools):
             self._refuse_denied(verdict)
             if turn.mode == UNATTENDED and verdict.level != "allow":
                 raise ToolError("nobody is there to allow this. Work without the web")
-            question = Approval("fetch", t("Open {host} in a browser?", host=parts.hostname), value)
+            if acting and turn.mode == "ask":
+                said = t("Click and type on {host}?", host=parts.hostname)
+            else:
+                said = t("Open {host} in a browser?", host=parts.hostname)
+            question = Approval("fetch", said, value)
+            asked = verdict.level == "ask"
             refused = await self._rule_question(verdict, turn, question)
             if refused is not None:
-                return refused
+                raise _NotOpened(refused)
             rule = fetch_rule(value)
-            if verdict.level not in {"ask", "allow"} and not self.permissions.allows(rule):
+            known = value in self._acted_pages
+            if (
+                verdict.level not in {"ask", "allow"}
+                and not self.permissions.allows(rule)
+                and not known
+            ):
                 question.rule = rule
                 decision = await self.events.approve(question)
+                asked = True
                 if decision.always:
                     self.permissions.grant(rule)
                 if not decision.allowed:
-                    return _declined()
-            url = value
-        else:
-            relative, target = self._readable(value)
-            if target.suffix.lower() not in PAGE_SUFFIXES:
-                raise ToolError(f"{relative} is not a web page (.html, .htm, .xhtml or .svg)")
-            if any(part.startswith(".") for part in relative.split("/")):
-                raise ToolError(f"{relative} is hidden, and hidden files are not opened")
-            url = target.resolve().as_uri()
+                    raise _NotOpened(_declined())
+            if asked and acting and turn.mode == "ask":
+                self._acted_pages.add(value)
+            return value
+        relative, target = self._readable(value)
+        if target.suffix.lower() not in PAGE_SUFFIXES:
+            raise ToolError(f"{relative} is not a web page (.html, .htm, .xhtml or .svg)")
+        if any(part.startswith(".") for part in relative.split("/")):
+            raise ToolError(f"{relative} is hidden, and hidden files are not opened")
+        return target.resolve().as_uri()
+
+    @staticmethod
+    def _page_width(args: Dict[str, Any]) -> int:
+        try:
+            width = int(args.get("width") or DEFAULT_WIDTH)
+        except (TypeError, ValueError) as exc:
+            raise ToolError("width must be a number of pixels") from exc
+        if not MIN_WIDTH <= width <= MAX_WIDTH:
+            raise ToolError(f"width must be from {MIN_WIDTH} to {MAX_WIDTH} pixels")
+        return width
+
+    async def _use_page(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
+        if self.browser is None:
+            raise ToolError("no browser is installed to use the page with")
+        try:
+            steps = play.parse(args.get("steps"))
+        except play.PlayError as exc:
+            raise ToolError(str(exc)) from exc
+        value = str(args.get("path") or "").strip()
+        width = self._page_width(args)
+        keep = str(args.get("keep_as") or "").strip()
+        try:
+            if keep:
+                play.check_name(keep)
+        except play.PlayError as exc:
+            raise ToolError(str(exc)) from exc
+        acting = any(step.action in play.ACTING for step in steps)
+        try:
+            url = await self._page_url(value, turn, acting)
+            # Every page the steps open is allowed before the browser starts.
+            urls = {}
+            for step in steps:
+                if step.action == "open":
+                    urls[step.target] = await self._page_url(step.target, turn, acting)
+        except _NotOpened as stopped:
+            return stopped.outcome
+        try:
+            if acting:
+                await self._may_act(url, urls.values(), turn)
+        except _NotOpened as stopped:
+            return stopped.outcome
+        stop = threading.Event()
+        try:
+            report = await asyncio.to_thread(
+                play.perform, self.browser, url, width, self.inside_project, steps, urls, stop
+            )
+        except asyncio.CancelledError:
+            stop.set()
+            raise
+        self.page_plays += 1
+        # The steps of the call are kept in the trajectory and the conversation: no password there.
+        for raw, step in zip(args.get("steps") or [], steps):
+            if step.secret and isinstance(raw, dict):
+                raw["text"] = "(hidden)"
+        text, images = play.render(report, width)
+        if report.passed:  # A step that was not tried may hold a password nobody recognised.
+            play.keep_last(self.root_path, value, width, steps)
+        if keep and report.passed:
+            text += await self._keep_test(keep, value, width, steps, turn)
+        elif keep:
+            text += (
+                "\nNot kept as a test: a step failed. Fix the page or the steps, then try again."
+            )
+        return ToolOutcome(text, failed=not report.passed, note=f"{width} px", images=images)
+
+    async def _keep_test(
+        self, name: str, page_value: str, width: int, steps: List[play.Step], turn: TurnContext
+    ) -> str:
+        """Keep the steps as a test: a change of the turn, approved and undone like any file's."""
+        relative = play.relative(name)
+        target = self.root_path / relative
+        before = target.read_bytes() if target.is_file() and not target.is_symlink() else None
+        try:
+            change = await self._change(
+                relative,
+                before,
+                play.kept_text(name, page_value, width, steps),
+                turn,
+                check=False,
+                kept_test=True,
+            )
+        except (ToolError, RuntimeError) as exc:
+            return f"\nNot kept as a test: {exc}"
+        if change.declined:
+            return "\nNot kept as a test: the user declined to keep it."
+        play.trust(self.root_path, name)
+        return f"\nKept as {relative}; `anka play` runs it again."
+
+    async def run_kept_tests(self) -> List[play.Kept]:
+        """Run the kept page tests of this project again, once a turn ends; what came of each.
+
+        Tests from another copy of the project, pages on this computer without a server of this
+        conversation, and addresses that are not on this computer are not run; the answer says so.
+        """
+        if self.browser is None:
+            return []
+        server = self.programs is not None and bool(self.programs.running())
+        results = []
+        for name in play.names(self.root_path):
+            try:
+                saved = play.load(self.root_path, name)
+            except play.PlayError as exc:
+                results.append(play.Kept(name, "failed", exc.args[0]))
+                continue
+            why = play.not_run(self.root_path, saved, server)
+            if why:
+                results.append(play.Kept(name, "not run", why))
+                continue
+            stop = threading.Event()
+            try:
+                report = await asyncio.to_thread(
+                    play.run_saved,
+                    self.root_path,
+                    saved,
+                    self.browser,
+                    config_root() / "plays",
+                    stop,
+                )
+            except asyncio.CancelledError:
+                stop.set()  # The browser ends with the turn, not after the page's limit.
+                raise
+            except play.PlayError as exc:
+                results.append(play.Kept(name, "failed", exc.args[0]))
+                continue
+            if report.passed:
+                results.append(play.Kept(name, "passed"))
+                continue
+            results.append(play.Kept(name, "failed", play.failures(report)))
+        return results
+
+    async def _may_act(self, url: str, others: Iterable[str], turn: TurnContext) -> None:
+        """Clicking and typing change the user's page, so they follow the rules of commands.
+
+        Plan and review modes only look; unattended runs have nobody to ask. In the asking mode
+        the user is asked once per page and conversation. A project page needs no question.
+        """
+        if turn.mode in READ_ONLY_MODES:
+            raise ToolError(
+                f"{turn.mode} mode: pages are only looked at here, not clicked or typed in"
+            )
+        if turn.mode == UNATTENDED:
+            raise ToolError("nobody is there to allow this. Look at the page instead")
+        if turn.mode != "ask":
+            return
+        for address in dict.fromkeys([url, *others]):
+            if (
+                not address.lower().startswith(("http://", "https://"))
+                or address in self._acted_pages
+            ):
+                continue
+            host = urlsplit(address).hostname or ""
+            question = Approval("fetch", t("Click and type on {host}?", host=host), address)
+            decision = await self.events.approve(question)
+            if not decision.allowed:
+                raise _NotOpened(_declined())
+            self._acted_pages.add(address)
+
+    async def _look_at_page(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
+        if self.browser is None:
+            raise ToolError("no browser is installed to look at the page with")
+        value = str(args.get("path") or "").strip()
+        width = self._page_width(args)
+        try:
+            url = await self._page_url(value, turn)
+        except _NotOpened as stopped:
+            return stopped.outcome
         stop = threading.Event()
         try:
             found = await asyncio.to_thread(
@@ -2191,6 +2417,14 @@ def _same(before: Content, after: Content) -> bool:
     if not (isinstance(before, Path) and isinstance(after, Path)):
         return before == after
     return before.stat().st_size == after.stat().st_size and digest(before) == digest(after)
+
+
+class _NotOpened(Exception):
+    """A page the user did not allow: the outcome says so to the model."""
+
+    def __init__(self, outcome: ToolOutcome) -> None:
+        super().__init__(outcome.content)
+        self.outcome = outcome
 
 
 def _declined(change: Optional[FileChange] = None) -> ToolOutcome:

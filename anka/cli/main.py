@@ -28,7 +28,7 @@ from rich.table import Table
 from rich.text import Text
 
 from anka import __version__
-from anka.agent import choices, properties, specs
+from anka.agent import choices, pages, play, properties, specs
 from anka.agent.documents import find_documents
 from anka.agent.images import load_image
 from anka.agent.mcp import McpError
@@ -98,6 +98,7 @@ from anka.github import (
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
 from anka.pull_comments import read_pull_comments
 from anka.review_pr import ReviewError, run_fix, run_review, show_fix, show_review
+from anka.workspace import config_root
 
 MAX_PIPED_CHARS = 100_000
 MAX_SCHEMA_CHARS = 100_000
@@ -615,6 +616,54 @@ if HAS_TYPER:
         except plugins.PluginError as exc:
             _plugin_failed(exc)
         typer.echo(t("Removed the plugin {name}.", name=name))
+
+    @app.command("play")
+    def play_cmd(
+        words: List[str] = typer.Argument(
+            None,
+            help="save NAME keeps the last page run as a test; otherwise the tests to run, "
+            "none for all",
+        ),
+    ) -> None:
+        """Run the kept page tests again, without a model; or keep the last page run as one."""
+        language.load()
+        root, console = Path.cwd(), make_console()
+        try:
+            if words and words[0] == "save":
+                if len(words) != 2:
+                    raise typer.BadParameter(t("Say a name: anka play save NAME"))
+                saved = play.last(root)
+                path = play.save(root, words[1], saved.page, saved.width, saved.steps)
+                console.print(t("Kept as {path}", path=path.relative_to(root).as_posix()))
+                return
+            names = list(words or []) or play.names(root)
+            if not names:
+                console.print(t("No page tests are kept in this project"))
+                return
+            browser = pages.find_browser(ConfigManager().load_config().browser)
+            # Typed by the user here: these tests, as they are now, run in turns from now on.
+            play.agree(root, names)
+            failed = False
+            for name in names:
+                report = play.run_saved(
+                    root, play.load(root, name), browser, config_root() / "plays"
+                )
+                failed = failed or not report.passed
+                console.print(t("Test {name}:", name=name))
+                for number, outcome in enumerate(report.outcomes, 1):
+                    mark = "ok  " if outcome.done else "FAIL"
+                    said = f"{outcome.step.said().shown()}: {play.show(outcome.text)}"
+                    console.print(f"  {mark} {number}. {said}")
+                if report.failed:
+                    console.print(f"  FAIL {play.show(report.failed)}")
+                elif report.failure:
+                    shot = config_root() / "plays" / f"{name}.png"
+                    console.print(t("  A picture of the failure: {path}", path=str(shot)))
+        except play.PlayError as exc:
+            console.print(play.show(exc.args[0]))
+            failed = True
+        if failed:
+            raise typer.Exit(code=1)
 
     @app.command("config")
     def config_cmd() -> None:

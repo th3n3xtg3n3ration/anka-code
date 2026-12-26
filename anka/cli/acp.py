@@ -382,6 +382,19 @@ class EditorEvents(AgentEvents):
         elif "no runnable tests" not in report.reason:
             self._say(f"{t('Not tested')}: {t(report.reason)}", new=True)
 
+    def kept_tests(self, results) -> None:
+        self.check(check="kept_tests", results=[item.as_dict() for item in results])
+        failed = sum(1 for item in results if item.status == "failed")
+        waiting = sum(1 for item in results if item.status == "not run")
+        passed = sum(1 for item in results if item.status == "passed")
+        text = t(
+            "Kept tests: {passed} passed, {failed} failed, {waiting} not run",
+            passed=passed,
+            failed=failed,
+            waiting=waiting,
+        )
+        self._say(text, new=True)
+
     def proof(self, proven: bool) -> None:
         self.check(check="proof", proven=bool(proven))
         if proven:

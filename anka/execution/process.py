@@ -7,9 +7,10 @@ import shutil
 import signal
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 WINDOWS = os.name == "nt"
 # Keep a Ctrl+C in the console from reaching the command, and no window from opening.
@@ -99,6 +100,32 @@ def end_group(pid: int, force: bool = True) -> None:
         os.killpg(pid, signal.SIGKILL if force else signal.SIGTERM)
     except (ProcessLookupError, PermissionError):
         pass
+
+
+@contextmanager
+def ends_with_us(pid: int, folder: str) -> Iterator[None]:
+    """End a group, and remove its folder, also when Anka itself is killed; on Windows a job does.
+
+    A shell waits on a pipe that only this process holds. The pipe closes when Anka is gone.
+    """
+    if WINDOWS:
+        yield
+        return
+    script = 'read -r _; kill -KILL -- "-$1"; sleep 1; rm -rf -- "$2"'
+    guard = subprocess.Popen(
+        ["/bin/sh", "-c", script, "anka-guard", str(pid), folder],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        yield
+    finally:
+        guard.kill()  # Before the pipe closes: the caller ends the group itself.
+        guard.wait()
+        if guard.stdin is not None:
+            guard.stdin.close()
 
 
 def link_folder(link: Path, target: Path) -> None:

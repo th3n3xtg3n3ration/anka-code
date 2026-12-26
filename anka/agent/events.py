@@ -66,6 +66,9 @@ class AgentEvents:
     def proof(self, proven: bool) -> None:
         """Whether the changed tests fail without the change to the code."""
 
+    def kept_tests(self, results: Sequence[Any]) -> None:
+        """The kept page tests of the project came to these results at the end of a turn."""
+
     def untested(self, places: str) -> None:
         """New lines that no test runs, such as "a.py:3, 7-9"."""
 

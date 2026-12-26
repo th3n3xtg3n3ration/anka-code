@@ -193,6 +193,8 @@ class TaskOutcome:
     choices: List[Choice] = field(default_factory=list)
     # What the examples written from the request showed; see anka/agent/examples.py.
     examples: Dict[str, Any] = field(default_factory=dict)
+    # The kept page tests of the project at the end of the last turn that changed a page.
+    kept_tests: List[Dict[str, str]] = field(default_factory=list)
     checkpoint_id: Optional[str] = None
     # What the task is remembered as; empty when it cannot be continued.
     task_id: str = ""
@@ -237,6 +239,7 @@ class TaskOutcome:
             "behaviour": self.behaviour,
             "choices": [item.to_dict() for item in self.choices],
             "examples": self.examples,
+            "kept_tests": self.kept_tests,
             "checkpoint_id": self.checkpoint_id,
             "task_id": self.task_id,
             "structured": self.structured,
@@ -1078,6 +1081,7 @@ class AutonomousExecutor:
             "untested_lines": outcome.untested_lines,
             "choices": outcome.choices,
             "text": outcome.text,
+            "kept_tests": outcome.kept_tests,
             "taken": outcome.attempts,
             "grade": grade,
             "grade_reason": why,
@@ -1331,6 +1335,7 @@ class AutonomousExecutor:
             agent.second_look = False  # Only the first request is the user's.
             outcome.text = turn.text
             outcome.choices = merge(outcome.choices, turn.choices)
+            outcome.kept_tests = turn.kept_tests or outcome.kept_tests
             if turn.status == "stopped" and good is not None:
                 keep_good = True
                 break

@@ -97,7 +97,7 @@ class CheckpointStore:
             for entry in manifest["files"]:
                 relative = entry["path"]
                 if relative not in state:
-                    path = resolve_workspace_path(self.root_path, relative)
+                    path = resolve_workspace_path(self.root_path, relative, kept_test=True)
                     state[relative] = _state(path)
                 before = _before(entry, available[name])
                 if entry.get("mixed") or state[relative] not in (entry["after"], before):
@@ -126,7 +126,7 @@ class CheckpointStore:
 
         waiting = []
         for entry in manifest["files"]:
-            path = resolve_workspace_path(self.root_path, entry["path"])
+            path = resolve_workspace_path(self.root_path, entry["path"], kept_test=True)
             current = _state(path)
             if entry.get("mixed"):
                 raise RuntimeError(
@@ -350,9 +350,15 @@ class RollingCheckpoint:
             blob.unlink(missing_ok=True)
             raise
 
-    def write(self, relative: str, content: Optional[bytes], new_mode: int = 0o644) -> None:
+    def write(
+        self,
+        relative: str,
+        content: Optional[bytes],
+        new_mode: int = 0o644,
+        kept_test: bool = False,
+    ) -> None:
         """Change one file (None deletes it) after recording what it held."""
-        path = resolve_workspace_path(self.store.root_path, relative)
+        path = resolve_workspace_path(self.store.root_path, relative, kept_test)
         exists = path.is_file()
         before = path.read_bytes() if exists else None
         mode = path.stat().st_mode & 0o777 if exists else new_mode

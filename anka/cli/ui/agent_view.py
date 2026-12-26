@@ -60,6 +60,7 @@ TEXT_CALL = re.compile(
     re.DOTALL | re.MULTILINE,
 )
 EDITING = {"edit_file": "Editing", "write_file": "Writing", "delete_file": "Deleting"}
+KEPT = ("passed", "failed", "not run")
 PROGRAM_VERBS = {
     "start_program": "Started",
     "read_program": "Looked at program",
@@ -545,6 +546,21 @@ class AgentView(AgentEvents):
         else:
             text, color = "The changed tests also pass without this change", LOOK.warn
         self.console.print(Text(f"  ⎿ {t(text)}", style=color))
+
+    def kept_tests(self, results) -> None:
+        counts = {status: sum(1 for item in results if item.status == status) for status in KEPT}
+        text = t(
+            "Kept tests: {passed} passed, {failed} failed, {waiting} not run",
+            passed=counts["passed"],
+            failed=counts["failed"],
+            waiting=counts["not run"],
+        )
+        color = LOOK.bad if counts["failed"] else LOOK.muted
+        self.console.print(Text(f"  ⎿ {text}", style=color))
+        for item in results:
+            if item.status != "passed":
+                line = f"{item.name}: {t(item.status)}, {printable(item.shown())}"
+                self.console.print(Text(f"    {line}", style=LOOK.muted))
 
     def untested(self, places: str) -> None:
         text = f"{t('No test runs these new lines')}: {printable(places)}"

@@ -16,15 +16,16 @@ import subprocess
 import tempfile
 import threading
 import time
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
-from anka.agent.devtools import Closed, DevTools, page_socket
+from anka.agent.devtools import Closed, DevTools, DevToolsError, page_socket
 from anka.agent.images import MAX_IMAGE_BYTES
-from anka.execution.process import NEW_GROUP, end_group, watch_group
+from anka.execution.process import NEW_GROUP, end_group, ends_with_us, watch_group
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 PAGE_SUFFIXES = (".html", ".htm", ".xhtml", ".svg")
@@ -86,6 +87,8 @@ class Look:
     loaded: bool = False
     # What an extra probe of the same page returned (see anka/agent/point.py).
     extra: Any = None
+    # Requests of the page that have not finished yet, by id.
+    pending: Set[str] = field(default_factory=set)
 
 
 def find_browser(configured: Optional[str] = None) -> Optional[str]:
@@ -160,10 +163,62 @@ def look(
 
     ``extra`` gets the open page after its picture was taken, and what it returns is ``extra``.
     """
+    result = Look()
+    try:
+        with open_page(browser, url, width, inside, stop, result) as page:
+            title = page.client.call(
+                "Runtime.evaluate", {"expression": "document.title", "returnByValue": True}
+            )
+            result.title = str((title.get("result") or {}).get("value") or "")
+            layout = page.client.call(
+                "Runtime.evaluate",
+                {"expression": LAYOUT.replace("__WIDTH__", str(width)), "returnByValue": True},
+            )
+            result.layout = str((layout.get("result") or {}).get("value") or "")
+            result.picture = _picture(page.client)
+            if extra is not None:
+                result.extra = extra(page.client)
+    except (RuntimeError, OSError, ValueError, KeyError) as exc:
+        result.problems.append(f"The look ended early: {exc}")
+    return result
+
+
+@dataclass
+class Page:
+    """A page that stays open while steps run on it; see open_page."""
+
+    client: DevTools
+    result: Look
+    width: int
+    home: str
+    inside: Callable[[Path], bool]
+    stop: threading.Event
+    # Whether the page is an address on this computer (a project file is not).
+    local_host: bool = False
+
+    def navigate(self, url: str) -> None:
+        """Open an address in this page and wait as look does; what it did wrong is kept."""
+        self.result.loaded = False
+        self.client.call("Page.navigate", {"url": url})
+        _settle(self.client, self.result)
+
+
+@contextmanager
+def open_page(
+    browser: str,
+    url: str,
+    width: int,
+    inside: Callable[[Path], bool],
+    stop: threading.Event,
+    result: Look,
+) -> Iterator[Page]:
+    """Start the browser, open the page and yield it; the browser and its profile end after it.
+
+    Errors of the browser raise RuntimeError, OSError or ValueError; the caller says what they were.
+    """
     deadline = time.monotonic() + TIME_LIMIT
     profile = tempfile.mkdtemp(prefix="anka-look-")
     height = 844 if width < 768 else 800
-    result = Look()
     names: Dict[str, str] = {}
     home = _place(url) if url.startswith(("http://", "https://")) else ""
     # Everything goes to a proxy that is not there, except the one allowed address.
@@ -171,6 +226,7 @@ def look(
     known = f", EXCLUDE {home.rpartition(':')[0]}" if home else ""
     proc = None
     client = None
+    guards = ExitStack()
     log = os.path.join(profile, "stderr.log")
     try:
         with open(log, "w", encoding="utf-8") as stderr:
@@ -205,6 +261,7 @@ def look(
                 **NEW_GROUP,
             )
         watch_group(proc.pid)
+        guards.enter_context(ends_with_us(proc.pid, profile))
         port = _port(log, deadline, stop)
         address = page_socket(port, deadline) if port else None
         if address is None:
@@ -216,22 +273,10 @@ def look(
             lambda name, data: _collect(result, names, client, name, data, inside, home),
         )
         _setup(client, width, height)
-        client.call("Page.navigate", {"url": url})
-        _settle(client, result)
-        title = client.call(
-            "Runtime.evaluate", {"expression": "document.title", "returnByValue": True}
-        )
-        result.title = str((title.get("result") or {}).get("value") or "")
-        layout = client.call(
-            "Runtime.evaluate",
-            {"expression": LAYOUT.replace("__WIDTH__", str(width)), "returnByValue": True},
-        )
-        result.layout = str((layout.get("result") or {}).get("value") or "")
-        result.picture = _picture(client)
-        if extra is not None:
-            result.extra = extra(client)
-    except (RuntimeError, OSError, ValueError, KeyError) as exc:
-        result.problems.append(f"The look ended early: {exc}")
+        local = url.startswith(("http://", "https://")) and is_local(urlsplit(url).hostname)
+        page = Page(client, result, width, home, inside, stop, local)
+        page.navigate(url)
+        yield page
     finally:
         if client is not None:
             client.close()
@@ -241,8 +286,8 @@ def look(
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 pass
+        guards.close()
         shutil.rmtree(profile, ignore_errors=True)
-    return result
 
 
 def _port(log: str, deadline: float, stop: threading.Event) -> Optional[int]:
@@ -261,12 +306,25 @@ def _port(log: str, deadline: float, stop: threading.Event) -> Optional[int]:
 def _setup(client: DevTools, width: int, height: int) -> None:
     for name in ("Page", "Runtime", "Log", "Network"):
         client.call(f"{name}.enable")
+    # When the page last changed; a step waits until it has been still for a moment.
+    client.call("Page.addScriptToEvaluateOnNewDocument", {"source": WATCH})
     client.call(
         "Emulation.setDeviceMetricsOverride",
         {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 768},
     )
     # Every request of the page is asked about first, redirects included.
     client.call("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
+    # Nothing is saved from the page: a download is refused.
+    try:
+        client.call("Page.setDownloadBehavior", {"behavior": "deny"})
+    except DevToolsError:
+        pass  # Older browsers do not know it; the profile is thrown away anyway.
+
+
+# Runs before the page's own scripts: the time of its last change, for the wait after a step.
+WATCH = """window.__ankaMoved = performance.now();
+new MutationObserver(() => { window.__ankaMoved = performance.now(); })
+  .observe(document, { subtree: true, childList: true, attributes: true, characterData: true });"""
 
 
 def _settle(client: DevTools, result: Look) -> None:
@@ -303,11 +361,22 @@ def _collect(
             _add(result.blocked, f"{_cut(url)} ({reason})")
     elif name == "Network.requestWillBeSent":
         names[data.get("requestId", "")] = str(data.get("request", {}).get("url", ""))
+        result.pending.add(str(data.get("requestId", "")))
+    elif name == "Page.javascriptDialogOpening" and client is not None:
+        # A dialog would hold the page; it is answered with OK and the page is told what it said.
+        client.send("Page.handleJavaScriptDialog", {"accept": True})
+        _add(
+            result.problems,
+            f"{data.get('type', 'dialog')} answered with OK: {_cut(data.get('message', ''))}",
+        )
+    elif name == "Network.loadingFinished":
+        result.pending.discard(str(data.get("requestId", "")))
     elif name == "Network.responseReceived":
         status = int(data.get("response", {}).get("status", 0))
         if status >= 400:
             _add(result.problems, f"HTTP {status}: {_cut(data.get('response', {}).get('url', ''))}")
     elif name == "Network.loadingFailed":
+        result.pending.discard(str(data.get("requestId", "")))
         url = names.get(data.get("requestId", ""), "")
         if not any(url and url in item for item in result.blocked):
             _add(result.problems, f"did not load: {_cut(url)} ({data.get('errorText', 'failed')})")
