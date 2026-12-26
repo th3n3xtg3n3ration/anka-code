@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import tempfile
 import uuid
 from dataclasses import dataclass, field, fields, replace
@@ -109,6 +110,22 @@ def _state(path: Path) -> Optional[Tuple[int, int]]:
     return info.st_mtime_ns, info.st_ino
 
 
+def _write_json(path: Path, data: Any) -> None:
+    """Write a whole file at once: a reader sees the old file or the new one, never half."""
+    fd, temp_name = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_name, path)
+    finally:
+        try:
+            os.unlink(temp_name)
+        except FileNotFoundError:
+            pass
+
+
 class SessionManager:
     """Manages creation, persistence, and loading of conversation sessions."""
 
@@ -202,23 +219,38 @@ class SessionManager:
                 for t in session.turns
             ],
         }
-        fd, temp_name = tempfile.mkstemp(
-            prefix=f".{session.session_id}.",
-            suffix=".tmp",
-            dir=str(self.storage_dir),
-        )
+        _write_json(session_file, data)
+        self._known[session.session_id] = _state(session_file)
+
+    def session_folder(self, session_id: str) -> Path:
+        """The folder beside a conversation's file: what belongs to it and goes with it."""
+        self._validate_session_id(session_id)
+        return self.storage_dir / session_id
+
+    def save_compactions(self, session_id: str, data: List[Dict[str, Any]]) -> None:
+        """Keep the conversation as it was before each summary, in the session's folder."""
+        path = self.session_folder(session_id) / "compactions.json"
+        if not data:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write_json(path, data)
+
+    def load_compactions(self, session_id: str) -> List[Dict[str, Any]]:
+        path = self.session_folder(session_id) / "compactions.json"
+        if not path.is_file():
+            return []
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(data, handle, indent=2)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temp_name, session_file)
-            self._known[session.session_id] = _state(session_file)
-        finally:
-            try:
-                os.unlink(temp_name)
-            except FileNotFoundError:
-                pass
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(f"{path} cannot be read: {exc}") from exc
+
+    def remove(self, session_id: str) -> None:
+        """Delete a conversation with everything kept beside it."""
+        self._validate_session_id(session_id)
+        (self.storage_dir / f"{session_id}.json").unlink(missing_ok=True)
+        shutil.rmtree(self.session_folder(session_id), ignore_errors=True)
+        self._known.pop(session_id, None)
 
     def list_sessions(self, limit: int = 10) -> List[ConversationSession]:
         """Return the most recently used conversations that contain a turn."""

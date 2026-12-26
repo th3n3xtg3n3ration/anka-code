@@ -65,6 +65,9 @@ ACTIONS: Dict[str, Action] = {
         True,
     ),
     "compact": Action("/compact", "", WORK, "summarize conversation", True),
+    "unsummarize": Action(
+        "/unsummarize", "", ASK, "bring back the conversation before the summary"
+    ),
     "rename": Action("/rename", "", WORK, "title conversation: title", True),
     "language": Action("/language", "", WORK, "console language: code", True),
     "theme": Action("/theme", "", WORK, "colors: name", True),

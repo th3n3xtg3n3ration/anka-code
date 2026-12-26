@@ -1140,7 +1140,7 @@ class AnkaInteractiveShell:
         self.agent.toolbox.forget()
 
     async def _command_rewind(self, _argument: str) -> None:
-        points = self.agent.points
+        points = self.agent.rewind_points()
         if not points:
             raise RuntimeError(t("There is no earlier request in this session"))
         options = [
@@ -1390,7 +1390,19 @@ class AnkaInteractiveShell:
         self.state.context = self.agent.context_tokens / self.gateway.context_window(
             self._model_name()
         )
-        self.console.print(f"[green]✓[/green] {t('The conversation is now a short summary.')}")
+        said = t(
+            "The conversation is now a short summary. Say 'undo the summary' to bring it back."
+        )
+        self.console.print(f"[green]✓[/green] {said}")
+
+    async def _command_unsummarize(self, _argument: str) -> None:
+        self.agent.unsummarize()
+        self.state.context = self.agent.context_tokens / self.gateway.context_window(
+            self._model_name()
+        )
+        self.console.print(
+            f"[green]✓[/green] {t('The full conversation is back, as it was before the summary.')}"
+        )
 
     async def _command_btw(self, argument: str) -> None:
         self._require(argument, "/btw")

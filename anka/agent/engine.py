@@ -10,7 +10,7 @@ import re
 import tempfile
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
@@ -257,6 +257,14 @@ async def _pause(seconds: float) -> None:
         await asyncio.sleep(min(left, 30.0))
 
 
+@dataclass
+class Compaction:
+    """The conversation as it was before a summary replaced it, and the points made in it."""
+
+    messages: List[AnkaMessage]
+    points: List[RewindPoint]
+
+
 class Agent:
     """One conversation about one project."""
 
@@ -316,6 +324,8 @@ class Agent:
         self.messages: List[AnkaMessage] = []
         self.system_prompt = ""
         self.context_tokens = 0
+        self.compactions: List[Compaction] = []
+        self._full_again = False
         # The request in progress; its mode may be changed meanwhile.
         self.turn: Optional[TurnContext] = None
         # Models that turned out to lack native tool calling.
@@ -358,36 +368,88 @@ class Agent:
     def _reset(self) -> None:
         self.messages, self.system_prompt, self.context_tokens = [], "", 0
         self.points = []
+        self.compactions: List[Compaction] = []
+        self._full_again = False
         self._left_out_before = 0
         self._started, self._start_context = False, ""
         self.toolbox.forget()
 
+    def rewind_points(self) -> List[RewindPoint]:
+        """Every request of this conversation, also those before a summary, oldest first."""
+        return [
+            point for compaction in self.compactions for point in compaction.points
+        ] + self.points
+
     def rewind(self, index: int, *, files: bool) -> RewindPoint:
         """Return to before a request; put its and all later changes back if wanted."""
-        point = self.points[index]
+        points = self.rewind_points()
+        point = points[index]
         if files:
-            self.checkpoints.undo_all([item.checkpoint_id for item in self.points[index:]])
+            self.checkpoints.undo_all([item.checkpoint_id for item in points[index:]])
+        for level, compaction in enumerate(self.compactions):
+            if any(item is point for item in compaction.points):
+                # Back to the conversation as it was then: the summaries from there on go.
+                self.messages, self.points = list(compaction.messages), list(compaction.points)
+                del self.compactions[level:]
+                break
+        position = next(number for number, item in enumerate(self.points) if item is point)
         del self.messages[point.messages :]
         self._left_out_before = min(self._left_out_before, len(self.messages))
-        del self.points[index:]
+        del self.points[position:]
         session = self.sessions.get_or_create_session()
         del session.turns[point.turns :]
         session.messages = [_stored(item) for item in self.messages]
         self.sessions.save_session(session)
+        self._save_compactions()
         self.context_tokens = _estimate(self.messages)
         self.toolbox.forget()
         return point
+
+    def unsummarize(self) -> None:
+        """Bring back the conversation as it was before the last summary, with what came after."""
+        if not self.compactions:
+            raise RuntimeError(t("There is no summary to undo"))
+        compaction = self.compactions.pop()
+        # The summary stood for what was before it; what came after it is kept as it is.
+        after, shift = self.messages[1:], len(compaction.messages) - 1
+        for point in self.points:
+            point.messages += shift
+        self.messages = [*compaction.messages, *after]
+        self.points = [*compaction.points, *self.points]
+        self._left_out_before = 0
+        self._full_again = True  # Sent whole, unless it does not fit the window.
+        session = self.sessions.get_or_create_session()
+        session.messages = [_stored(item) for item in self.messages]
+        self.sessions.save_session(session)
+        self._save_compactions()
+        self.context_tokens = _estimate(self.messages)
+
+    def _save_compactions(self) -> None:
+        folder = self.sessions.get_or_create_session().session_id
+        self.sessions.save_compactions(
+            folder,
+            [
+                {
+                    "messages": [_stored(item) for item in compaction.messages],
+                    "points": [asdict(point) for point in compaction.points],
+                }
+                for compaction in self.compactions
+            ],
+        )
 
     def resume(self, session_id: str) -> int:
         """Continue a stored conversation; return its number of turns."""
         session = self.sessions.resume(session_id)
         self._reset()
         for stored in session.messages:
-            # Signed reasoning only fits the exact request it was written for.
-            metadata = {k: v for k, v in stored.get("metadata", {}).items() if k != "native"}
-            self.messages.append(
-                AnkaMessage(MessageRole(stored["role"]), stored["content"], metadata)
+            self.messages.append(_message(stored))
+        self.compactions = [
+            Compaction(
+                [_message(item) for item in saved["messages"]],
+                [RewindPoint(**point) for point in saved["points"]],
             )
+            for saved in self.sessions.load_compactions(session_id)
+        ]
         if not self.messages:  # Written by an earlier version, or through the API.
             self.messages = session.build_history_messages()
         self.context_tokens = _estimate(self.messages)
@@ -397,6 +459,7 @@ class Agent:
         """Go on in a copy of the conversation; return the name of the one left behind."""
         original = self.sessions.get_or_create_session().session_id
         self.sessions.fork()
+        self._save_compactions()
         return original
 
     def tell(self, text: str) -> None:
@@ -1293,10 +1356,17 @@ class Agent:
         sent = json.dumps(self.toolbox.specs, ensure_ascii=False)
         overhead = (len(self.system_prompt) + len(sent)) // 4
         size = max(self.context_tokens, _estimate(self._to_send(model)) + overhead)
-        if size > window * COMPACT_AT and len(self.messages) > 2:
+        # After an undo the whole conversation is sent, as long as the window holds it.
+        threshold = 1.0 if self._full_again else COMPACT_AT
+        self._full_again = False
+        if size > window * threshold and len(self.messages) > 2:
             self.events.working("Summarizing the conversation to make room")
             await self.compact(model, report.usage, current_request=request)
-            self.events.notice("The conversation was summarized to make room")
+            self.events.notice(
+                t(
+                    "The conversation was summarized to make room. Say 'undo the summary' to bring it back."
+                )
+            )
 
     async def compact(
         self,
@@ -1326,8 +1396,10 @@ class Agent:
             # The model may not have looked at them yet.
             with_images = [item for item in self.messages if item.metadata.get("images")]
             metadata = {"images": with_images[-1].metadata["images"]} if with_images else {}
+        self.compactions.append(Compaction(list(self.messages), list(self.points)))
+        self._save_compactions()
         self.messages = [AnkaMessage(MessageRole.USER, text, metadata)]
-        self.points = []  # What came before them no longer exists.
+        self.points = []  # Kept in the compaction above, for /rewind.
         self._left_out_before = 0
         self._write_system_prompt()
         self.context_tokens = _estimate(self.messages)
@@ -1644,6 +1716,12 @@ def _leave_out_chars(window: int) -> int:
 def _is_local(model: str) -> bool:
     name = model.removeprefix(LOCAL_PREFIX)
     return ":" in name and "/" not in name
+
+
+def _message(stored: Dict[str, Any]) -> AnkaMessage:
+    # Signed reasoning only fits the exact request it was written for.
+    metadata = {k: v for k, v in stored.get("metadata", {}).items() if k != "native"}
+    return AnkaMessage(MessageRole(stored["role"]), stored["content"], metadata)
 
 
 def _stored(message: AnkaMessage) -> Dict[str, Any]:

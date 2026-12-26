@@ -3,10 +3,12 @@
 import pytest
 
 from anka.agent import engine
-from anka.agent.engine import Agent, RewindPoint
+from anka.agent.engine import Agent, RewindPoint, TurnReport
 from anka.agent.events import AgentEvents
+from anka.conversation.session import SessionManager
 from anka.protocols.messages import AnkaMessage, MessageRole
 from tests.scripted import MODEL, ScriptedGateway
+from tests.unit.test_agent import GOOD_EDIT, YES, Recorder, make, project  # noqa: F401
 
 USER, ASSISTANT, TOOL = MessageRole.USER, MessageRole.ASSISTANT, MessageRole.TOOL
 
@@ -23,7 +25,7 @@ def conversation(result="x" * 30_000):
 
 async def test_an_empty_summary_is_never_kept(tmp_path):
     gateway = ScriptedGateway("", "", "")
-    agent = Agent(gateway, tmp_path, AgentEvents())
+    agent = Agent(gateway, tmp_path, Recorder(answers=[]))
     agent.messages = conversation()
     await agent.compact(MODEL)
     text = agent.messages[0].content
@@ -33,7 +35,7 @@ async def test_an_empty_summary_is_never_kept(tmp_path):
 
 async def test_a_failed_summary_is_tried_with_a_shorter_transcript(tmp_path):
     gateway = ScriptedGateway("", "The total was added to cart.py.")
-    agent = Agent(gateway, tmp_path, AgentEvents())
+    agent = Agent(gateway, tmp_path, Recorder(answers=[]))
     agent.messages = conversation()
     await agent.compact(MODEL)
     first, second = gateway.requests
@@ -45,7 +47,7 @@ async def test_a_failed_summary_is_tried_with_a_shorter_transcript(tmp_path):
 
 async def test_a_summary_far_too_short_for_its_transcript_is_refused(tmp_path):
     gateway = ScriptedGateway("Ok.", "The total was added to cart.py, and the tests pass.")
-    agent = Agent(gateway, tmp_path, AgentEvents())
+    agent = Agent(gateway, tmp_path, Recorder(answers=[]))
     agent.messages = conversation()
     await agent.compact(MODEL)
     assert "the tests pass" in agent.messages[0].content and "Ok." not in agent.messages[0].content
@@ -53,7 +55,7 @@ async def test_a_summary_far_too_short_for_its_transcript_is_refused(tmp_path):
 
 async def test_without_a_model_the_summary_keeps_requests_plan_files_and_tests(tmp_path):
     gateway = ScriptedGateway("", "", "")
-    agent = Agent(gateway, tmp_path, AgentEvents())
+    agent = Agent(gateway, tmp_path, Recorder(answers=[]))
     agent.messages = conversation()
     agent.messages.insert(
         1,
@@ -101,3 +103,73 @@ async def test_a_second_summary_takes_over_the_requests_once(tmp_path):
     assert "First summary" not in text and "Second summary" in text
     listed = text.split(engine.SUMMARY_HEAD)[0].strip().splitlines()[1:]
     assert listed == ["- Add a total to cart.py", "- Also keep the tests green", "- Now add a test"]
+
+
+# The conversation before a summary is kept, and /rewind and undo can reach it ---------------
+
+
+async def test_the_conversation_before_a_summary_is_kept_on_disk(tmp_path):
+    gateway = ScriptedGateway("A summary.")
+    agent = Agent(gateway, tmp_path, Recorder(answers=[]))
+    agent.messages = conversation()
+    await agent.compact(MODEL)
+    session_id = agent.sessions.get_or_create_session().session_id
+    kept = agent.sessions.load_compactions(session_id)
+    assert kept[0]["messages"][0]["content"] == "Add a total to cart.py"
+    resumed = Agent(ScriptedGateway(), tmp_path, Recorder(answers=[]))
+    resumed.resume(session_id)
+    assert len(resumed.compactions) == 1
+    assert resumed.compactions[0].messages[-1].content == "Also keep the tests green"
+
+
+async def test_undo_the_summary_brings_back_the_whole_conversation_and_keeps_what_came_after(
+    tmp_path,
+):
+    gateway = ScriptedGateway("A summary.")
+    agent = Agent(gateway, tmp_path, Recorder(answers=[]))
+    agent.messages = conversation()
+    await agent.compact(MODEL)
+    agent.messages.append(AnkaMessage(MessageRole.USER, "And one more thing"))
+    agent.unsummarize()
+    texts = [item.content for item in agent.messages]
+    assert texts[0] == "Add a total to cart.py" and texts[-1] == "And one more thing"
+    assert not any("[Summary of the conversation" in text for text in texts)
+    assert agent.compactions == [] and agent._full_again
+
+
+def test_undo_without_a_summary_says_so(tmp_path):
+    agent = Agent(ScriptedGateway(), tmp_path, Recorder(answers=[]))
+    with pytest.raises(RuntimeError, match="no summary"):
+        agent.unsummarize()
+
+
+async def test_rewind_reaches_the_requests_before_a_summary_and_their_files(project):  # noqa: F811
+    replies = [GOOD_EDIT, "Fixed.", "A summary of the fix.", "Later."]
+    agent, _gateway, _events = make(project, *replies, answers=[YES])
+    await agent.run("fix it", model=MODEL)
+    await agent.compact(MODEL)
+    await agent.run("more", model=MODEL)
+    assert [point.request for point in agent.rewind_points()] == ["fix it", "more"]
+    agent.rewind(0, files=True)
+    assert (project / "cart.py").read_text(encoding="utf-8").count("return 0") == 1
+    assert agent.messages == [] and agent.compactions == []
+
+
+async def test_a_summary_says_how_to_bring_the_conversation_back(tmp_path):
+    gateway = ScriptedGateway("A summary.")
+    events = Recorder(answers=[])
+    agent = Agent(gateway, tmp_path, events)
+    agent.messages = conversation()
+    agent.gateway.window = 8_000
+    await agent._compact_if_needed(MODEL, "more", TurnReport())
+    assert any("undo the summary" in text for text in events.notes)
+
+
+def test_removing_a_conversation_removes_what_was_kept_beside_it(tmp_path):
+    manager = SessionManager(tmp_path)
+    session = manager.get_or_create_session()
+    manager.save_compactions(session.session_id, [{"messages": [], "points": []}])
+    folder = manager.session_folder(session.session_id)
+    assert (folder / "compactions.json").is_file()
+    manager.remove(session.session_id)
+    assert not folder.exists() and not (tmp_path / f"{session.session_id}.json").exists()

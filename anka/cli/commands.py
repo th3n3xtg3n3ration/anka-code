@@ -93,6 +93,11 @@ COMMAND_LIST = (
     ),
     Command("/undo", "Revert everything the last request changed", "Project"),
     Command("/rewind", "Go back to before an earlier request", "Project"),
+    Command(
+        "/unsummarize",
+        "Bring back the conversation as it was before the last summary",
+        "Conversation",
+    ),
     Command("/test", "Run the project's tests in the sandbox", "Project"),
     Command("/programs", "Programs Anka started, and stopping them", "Project"),
     Command("/status", "Project, model, and safety at a glance", "Project", anytime=True),

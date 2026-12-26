@@ -844,6 +844,17 @@ def test_a_summary_keeps_what_the_user_names(console_shell):
     assert "in detail" not in gateway.requests[2].system_prompt
 
 
+def test_undo_the_summary_in_plain_words_brings_the_conversation_back(console_shell):
+    console_shell.agent.gateway = ScriptedGateway("One.", "Short.")
+    console_shell.run("remember the port 8080")
+    console_shell.run("/compact")
+    assert len(console_shell.agent.messages) == 1
+    assert "full conversation is back" in console_shell.run("/unsummarize")
+    assert console_shell.agent.messages[0].content == "remember the port 8080"
+    with pytest.raises(RuntimeError, match="no summary to undo"):
+        console_shell.run("/unsummarize")
+
+
 def test_effort_is_chosen_for_the_session_and_shown(console_shell):
     assert "not set; the model decides" in console_shell.run("/status")
     assert "Effort: high" in console_shell.run("/effort HIGH")

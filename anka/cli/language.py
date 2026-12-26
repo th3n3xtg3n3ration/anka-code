@@ -211,6 +211,19 @@ TURKISH: Dict[str, str] = {
     "Summarizing the conversation": "Konuşmayı özetliyor",
     "Summarizing the conversation to make room": "Yer açmak için konuşmayı özetliyor",
     "The conversation was summarized to make room": "Yer açmak için konuşma özetlendi",
+    "The conversation was summarized to make room. Say 'undo the summary' to bring it back.": (
+        "Yer açmak için konuşma özetlendi. Geri getirmek için 'özeti geri al' de."
+    ),
+    "The conversation is now a short summary. Say 'undo the summary' to bring it back.": (
+        "Konuşma artık kısa bir özet. Geri getirmek için 'özeti geri al' de."
+    ),
+    "The full conversation is back, as it was before the summary.": (
+        "Tam konuşma geri geldi, özetten önceki haliyle."
+    ),
+    "There is no summary to undo": "Geri alınacak bir özet yok",
+    "Bring back the conversation as it was before the last summary": (
+        "Son özetten önceki konuşmayı geri getir"
+    ),
     "Stopped: the model kept repeating the same step": (
         "Durduruldu: model aynı adımı tekrarlayıp durdu"
     ),
