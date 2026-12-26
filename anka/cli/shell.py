@@ -251,7 +251,9 @@ class AnkaInteractiveShell:
         self.view.activity.read_programs = lambda: [
             (program.command, program.started) for program in self.programs.running
         ]
-        self.view.activity.read_queue = lambda: self.store.counts(self.root_path).get(RUNNING, 0)
+        # Read-only, so that looking never holds the queue up while a worker writes.
+        queue = TaskStore.open_read_only(self.store.path)
+        self.view.activity.read_queue = lambda: queue.counts(self.root_path).get(RUNNING, 0)
         self.mcp = McpHub(self.cfg.mcp_servers, self.root_path)
         # What Anka noted about this project; None when the user switched that off.
         self.notes = Notes(self.root_path) if self.cfg.memory else None

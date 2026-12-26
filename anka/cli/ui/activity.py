@@ -7,6 +7,7 @@ Nothing here draws or touches a file; activity_view.py shows it.
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, NamedTuple, Sequence, Tuple
@@ -27,7 +28,13 @@ READ_TOOLS = frozenset(
     {"list_files", "search", "code_map", "read_file", "look_at_page", "use_skill", "fetch_url"}
 )
 CHANGE_TOOLS = frozenset({"edit_file", "write_file", "delete_file", "rename_symbol"})
-TEST_WORDS = ("pytest", "unittest", "test", "tox", "nox", "jest", "vitest", "go vet")
+# A runner's own name, or "test" as the task of a build tool; "ls tests/" and "latest" are neither.
+TEST_RUN = re.compile(
+    r"\b(?:pytest|unittest|tox|nox|jest|vitest|mocha|rspec|ctest|phpunit)\b"
+    r"|\b(?:npm|pnpm|yarn|bun|deno|go|cargo|make|just|mix|swift|dotnet|gradlew?|mvnw?)\b"
+    r"[^|;&]*\s(?:run\s+)?test\b",
+    re.IGNORECASE,
+)
 # Groups formed from what happens when the model writes no plan.
 LOOKING, CHANGING, TESTING, CHECKING = (
     "Looking around",
@@ -136,14 +143,16 @@ class Activity:
             self.groups[-1].status, self.groups[-1].ended = "done", now
         self.groups.append(Step(sentence, "in_progress", now, told=sentence, titled=True))
 
-    def sample(self) -> None:
-        """Ask the console what runs, at most once a second; never while drawing."""
+    def sample(self) -> bool:
+        """Ask the console what runs, at most once a second; True when that has changed."""
         now = self.clock()
         if now - self._sampled < SAMPLE_SECONDS:
-            return
+            return False
         self._sampled = now
+        before = (self.programs, self.queued)
         self.programs = list(self.read_programs())
         self.queued = self.read_queue()
+        return before != (self.programs, self.queued)
 
     # Counts -------------------------------------------------------------
 
@@ -248,12 +257,15 @@ class Activity:
         action.running, action.ended = False, self.clock()
         action.failed, action.declined, action.detail = failed, declined, detail
         action.output = printable(output).splitlines()[-MAX_OUTPUT_LINES:]
-        for step in [*self.steps, *self.groups]:
-            if action in step.actions:
-                del step.actions[MAX_ACTIONS:]
 
     def _step_for(self, name: str, args: Dict[str, Any], now: float) -> Step:
         """The step in progress gets the action; without one, a group formed by rule does."""
+        step = self._current_step(name, args, now)
+        if len(step.actions) >= MAX_ACTIONS:  # The newest stay.
+            del step.actions[0]
+        return step
+
+    def _current_step(self, name: str, args: Dict[str, Any], now: float) -> Step:
         for step in self.steps:
             if step.status == "in_progress":
                 return step
@@ -267,8 +279,6 @@ class Activity:
                 last.status, last.ended = "done", now
             step = Step(group, "in_progress", now)
             self.groups.append(step)
-        if len(step.actions) >= MAX_ACTIONS:
-            del step.actions[0]
         return step
 
 
@@ -278,8 +288,7 @@ def _status(value: Any) -> str:
 
 
 def is_test(command: str) -> bool:
-    lowered = command.lower()
-    return any(word in lowered for word in TEST_WORDS)
+    return bool(TEST_RUN.search(command))
 
 
 def group_of(name: str, args: Dict[str, Any]) -> str:

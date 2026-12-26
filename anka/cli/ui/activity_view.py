@@ -8,6 +8,8 @@ while it draws. Keys and clicks are answered here and never reach the box.
 
 from __future__ import annotations
 
+import asyncio
+import sqlite3
 import textwrap
 from dataclasses import dataclass, field
 from typing import Callable, List, Tuple
@@ -17,7 +19,7 @@ from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from rich.cells import cell_len
 
 from anka.cli.language import counted, t
-from anka.cli.ui.activity import Action, Activity, Step
+from anka.cli.ui.activity import SAMPLE_SECONDS, Action, Activity, Step
 from anka.cli.ui.style import clip, duration
 
 # Lines of output under a running action, and at most under an opened one.
@@ -87,9 +89,16 @@ class ActivityPanel:
         self.selected = key
         self.enter()
 
-    def tick(self) -> None:
-        """Beside the work, a few times a second: the only place that reads what runs."""
-        self.activity.sample()
+    async def watch(self) -> None:
+        """Beside the work: the only place that reads what runs, away from the keys."""
+        while True:
+            try:
+                changed = await asyncio.to_thread(self.activity.sample)
+            except (OSError, RuntimeError, sqlite3.Error):
+                changed = False  # Busy or gone for a moment; the next look tells.
+            if changed or (self.open and self.activity.programs):
+                self.invalidate()
+            await asyncio.sleep(SAMPLE_SECONDS)
 
     def _current(self) -> str:
         """The step in progress, else the last group, else the first row that can be chosen."""

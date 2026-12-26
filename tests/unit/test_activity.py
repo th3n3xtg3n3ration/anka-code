@@ -377,3 +377,30 @@ def test_the_chosen_row_is_reversed():
     panel.move(1)
     styles = {fragment[0] for fragment in panel.text(60, 10) if "Write" in fragment[1]}
     assert styles == {"class:muted reverse"}
+
+
+def test_a_long_step_keeps_its_newest_actions():
+    activity, _ = make()
+    activity.begin_turn()
+    activity.set_plan(plan(("Write", "in_progress")))
+    for number in range(40):
+        activity.action_started("read_file", {"path": f"f{number}.py"})
+        activity.action_finished("read_file")
+    shown = [action.words for action in activity.steps[0].actions]
+    assert len(shown) == 30 and "f39.py" in shown[-1]
+
+
+@pytest.mark.parametrize(
+    "command, expected",
+    [
+        ("python -m pytest -q", True),
+        ("npm run test", True),
+        ("go test ./...", True),
+        ("make test", True),
+        ("ls tests/", False),
+        ("cat latest.txt", False),
+        ("git add tests/test_cart.py", False),
+    ],
+)
+def test_only_a_test_run_is_called_one(command, expected):
+    assert (words("run_command", {"command": command}).startswith("Running the tests")) is expected

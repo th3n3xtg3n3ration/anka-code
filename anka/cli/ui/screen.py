@@ -249,6 +249,8 @@ class Screen(TerminalComposer):
         def start() -> None:
             self.app.create_background_task(main())
             self.app.create_background_task(self._animate())
+            if self.activity is not None:
+                self.app.create_background_task(self.activity.watch())
 
         try:
             await self.app.run_async(pre_run=start)
@@ -267,8 +269,6 @@ class Screen(TerminalComposer):
             await asyncio.sleep(FRAME_SECONDS)
             if self.busy or self.menu is not None:
                 self.app.invalidate()
-            if self.activity is not None:
-                self.activity.tick()
 
     async def choose_async(
         self,
