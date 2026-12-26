@@ -864,7 +864,7 @@ def test_undo_brings_back_the_gap_that_was_taken(project, desk):
 
 
 def test_leave_it_hides_the_gap_for_this_text_only(project, desk):
-    spec = _shop_spec(project)
+    _shop_spec(project)
     specs.save_gaps(
         find_spec(project, "shop"),
         [{"requirement": "2", "kind": "missing", "text": "Zero totals"}],
