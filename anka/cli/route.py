@@ -32,6 +32,9 @@ goal - keep working until the tests (or a command) pass
 test - only run the tests now
 loop - repeat a request every few minutes or hours; add the interval: loop 20m
 loop_stop - stop repeating
+watch - tell me once something happens: the CI checks finish, a pull request gets an answer, a file changes
+watch_do - once that happens, do some work: when the checks finish, repair what failed
+watch_stop - stop watching for that
 undo - take back what the agent just did
 undo_number - take back one earlier request but keep the later ones; add its number, 1 is the latest: undo_number 3
 redo - bring back what the last undo took away
@@ -65,6 +68,7 @@ queue_cancel - cancel a queued task; add its number: queue_cancel 3
 work - run the queued tasks now
 remember - keep this in mind for all later conversations
 memory_list - show what is remembered
+memory_check - look for old or wrong notes among what is remembered
 new - start a new conversation, forget this one
 resume - continue an earlier conversation, such as yesterday's
 resume_from - go on with a conversation held in Claude Code or Codex; add claude or codex: resume_from codex
@@ -112,6 +116,10 @@ back to the main talk -> side_back
 copy your reply -> copy
 pick up my Codex session -> resume_from codex
 what is waiting in the queue? -> queue_list
+tell me when the checks are through -> watch
+12 numaralı PR'a yorum gelince haber ver -> watch
+when schema.sql changes, update the docs -> watch_do
+are your notes still right? -> memory_check
 do this later: update the docs -> queue_add
 look my work over for mistakes -> review
 kodumda hata var mı bakar mısın -> review
@@ -301,6 +309,12 @@ def build(
         argument = file_lines(text)
         if not argument:
             return None
+    elif name in ("watch", "watch_do"):  # What to watch stands in the request itself.
+        argument = watched(text)
+        if not argument:
+            return None
+        if name == "watch_do":
+            argument = f"{argument} -> {text}"
     elif name in ("resume", "resume_from"):  # The other agent stands in the request itself.
         named = {word.lower() for word in OTHER_AGENTS.findall(text)}
         name, argument = ("resume_from", named.pop()) if len(named) == 1 else ("resume", "")
@@ -326,6 +340,21 @@ FILE = re.compile(
     r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+(?:\.[\w-]+)*\.[A-Za-z]\w{0,9})(?::(\d+(?:-\d+)?))?"
 )
 LINES = re.compile(r"(?<![\w.])(\d+)(?:\s*(?:-|–|to|ile|and)\s*(\d+))?(?!\w)")
+
+
+CHECKS = re.compile(r"\b(?:ci|checks?|pipelines?|kontrol(?:ler\w*)?|actions)\b", re.IGNORECASE)
+PULL = re.compile(r"\b(?:pr|pull request|çekme isteği\w*)\b", re.IGNORECASE)
+
+
+def watched(text: str) -> str:
+    """The one thing a request wants to be told about: pr 12, checks or file app.py; or nothing."""
+    numbers = re.findall(r"(?<![\w.])#?(\d+)(?![\w.]*\w)", text)
+    files = [found.group(1) for found in FILE.finditer(text)]
+    if PULL.search(text) and len(numbers) == 1:
+        return f"pr {numbers[0]}"
+    if CHECKS.search(text) and not files:
+        return "checks"
+    return f"file {files[0]}" if len(files) == 1 else ""
 
 
 def file_lines(text: str) -> str:

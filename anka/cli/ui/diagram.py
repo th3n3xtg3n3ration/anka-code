@@ -38,7 +38,9 @@ def draw(source: str) -> Optional[str]:
     lines = [line for line in lines if line and not line.startswith("%%")]
     if not lines or len(lines) > MAX_LINES or max(map(len, lines)) > MAX_LINE:
         return None
-    if any(cell_len(line) != len(line) for line in lines):  # Letters of two columns would shift the lines.
+    if any(
+        cell_len(line) != len(line) for line in lines
+    ):  # Letters of two columns would shift the lines.
         return None
     head = lines[0]
     if re.match(r"^(flowchart|graph)\s+(TD|TB|LR)\s*;?$", head):

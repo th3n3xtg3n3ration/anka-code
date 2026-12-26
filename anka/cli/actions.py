@@ -46,6 +46,7 @@ ACTIONS: Dict[str, Action] = {
     "programs": Action("/programs", "", SHOW, "still running"),
     "queue_list": Action("/queue", "", SHOW, ""),
     "memory_list": Action("/memory", "", SHOW, "project notes"),
+    "memory_check": Action("/memory", "check", SHOW, "find old notes"),
     "skills": Action("/skills", "", SHOW, ""),
     "agents": Action("/agents", "", SHOW, "sub-agents"),
     "config": Action("/config", "", SHOW, ""),
@@ -104,6 +105,9 @@ ACTIONS: Dict[str, Action] = {
     "keep_first": Action("/keep", "first", ASK, ""),
     "loop": Action("/loop", "", ASK, "repeat on timer: 5m request", True),
     "loop_stop": Action("/loop", "stop", ASK, ""),
+    "watch": Action("/when", "", ASK, "on news: checks, pr 12 or file x -> request", True),
+    "watch_do": Action("/when", "", ASK, "", True, small_only=True),
+    "watch_stop": Action("/when", "stop", ASK, "", small_only=True),
     "goal": Action("/goal", "", ASK, "work until command passes: cmd -- task", True),
     "work": Action("/work", "", ASK, "run queued tasks: how many", True),
     "queue_add": Action("/queue", "add ", ASK, "queue task: task", True),
@@ -135,6 +139,10 @@ def problem(name: str, argument: str) -> str:
             return f"loop needs the interval, then the request, such as 5m run the tests: {exc}"
         if not request.strip():
             return "loop needs the request after the interval, such as 5m run the tests"
+    if name in ("watch", "watch_do") and argument != "stop":
+        kind = argument.split()[0] if argument else ""
+        if kind not in ("checks", "pr", "file", "command"):
+            return "watch takes checks, pr 12, file <path> or command <command>, then -> request"
     if name == "choice" and not argument.isdigit():
         return "choice takes the number of a choice, such as 1"
     if name == "copy" and argument not in ("", "code") and not argument.isdigit():

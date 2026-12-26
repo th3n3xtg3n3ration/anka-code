@@ -247,7 +247,7 @@ def test_every_action_is_an_existing_command(shell):
 
 def test_the_tool_stays_short_for_every_request(shell):
     size = len(json.dumps(USE_CONSOLE_SPEC))
-    assert size // 4 < 670
+    assert size // 4 < 690
 
 
 def test_help_and_welcome_say_plain_words_are_enough(shell):

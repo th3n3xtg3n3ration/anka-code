@@ -470,3 +470,21 @@ def test_a_fork_keeps_the_number_the_model_gave_and_the_users_words():
     )
     # Without a number the console lists the requests, as /fork does.
     assert route.build(("fork", "x"), "go back") == ("fork", "")
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("tell me when the CI is through", "checks"),
+        ("CI kontrolleri bitince haber ver", "checks"),
+        ("watch PR #12 for answers", "pr 12"),
+        ("12 numaralı çekme isteğine yorum gelince söyle", "pr 12"),
+        ("when src/app.py changes, update the docs", "file src/app.py"),
+        ("tell me when a.py or b.py changes", ""),
+        ("tell me when it rains", ""),
+    ],
+)
+def test_what_to_watch_comes_from_the_request_itself(text, expected):
+    assert route.watched(text) == expected
+    built = route.build(("watch", "anything else"), text)
+    assert built == (("watch", expected) if expected else None)
