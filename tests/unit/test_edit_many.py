@@ -108,3 +108,27 @@ def test_a_mistyped_old_text_near_the_new_text_is_an_error():
         edited(
             f"def total(items):\n{line}\n", "    return sum(item.prices for item in items)", line
         )
+
+
+async def test_several_edits_count_as_reading_and_as_one_approval_diff(project):  # noqa: F811
+    # The same rules as one edit: the file is read first, and the approval shows one change.
+    (project / "cart.py").write_text(TOTAL, encoding="utf-8")
+    several = call(
+        "edit_file",
+        path="cart.py",
+        edits=[
+            {"old_text": "def total(items):", "new_text": "def cart_total(items):"},
+            {"old_text": "return 0", "new_text": "return sum(items)"},
+        ],
+    )
+    agent, gateway, events = make(
+        project,
+        call("read_file", path="cart.py"),
+        several,
+        call("write_file", path="cart.py", content=TOTAL),
+        "Done.",
+        answers=[YES, YES],
+    )
+    await agent.run("Fix the total", model=MODEL)
+    assert events.asked[0].change.content == "def cart_total(items):\n    return sum(items)\n"
+    assert "read it first" not in gateway.results()[2]
