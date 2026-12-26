@@ -557,8 +557,9 @@ jobs:
 
 - The pull request's code is never run or installed in the job that holds the key. The
   reviewers read its files, as `anka review --pr` always does, and nothing from it runs.
-- The workflow uses `pull_request`, not `pull_request_target`, so a pull request cannot
-  reach the secrets through its own workflow file.
+- The workflow uses `pull_request`, not `pull_request_target`, so a pull request from a fork
+  never reaches your key. Someone who may push branches to your repository can change the
+  workflow there and use the key, as with every secret in GitHub Actions; give it a spending limit.
 - Pull requests from forks get no secrets from GitHub, so the review job is skipped and the
   `fork` job says so. Nothing is worked around.
 - The job can read the code and write comments, nothing else: `contents: read` and
