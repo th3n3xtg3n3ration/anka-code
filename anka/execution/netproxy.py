@@ -219,6 +219,11 @@ class NetProxy:
                 return
             if not self._slots.acquire(blocking=False):
                 _reply(client, "503 Too Many Connections")
+                try:  # Closing with the request unread would reset the connection and lose the reply.
+                    client.settimeout(0.2)
+                    client.recv(4096)
+                except OSError:
+                    pass
                 _close(client)
                 continue
             try:

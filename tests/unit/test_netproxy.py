@@ -563,7 +563,10 @@ def test_a_client_is_released_when_its_worker_thread_cannot_start(monkeypatch):
     with proxy:
         with socket.create_connection(("127.0.0.1", proxy.port), timeout=5) as sock:
             sock.sendall(connect_request("pypi.org:443", proxy.password))
-            assert sock.recv(10) == b""  # Closed by the proxy, not left hanging.
+            try:  # Closed by the proxy, not left hanging; a timeout would fail here.
+                assert sock.recv(10) == b""
+            except ConnectionError:
+                pass  # Closed before it read the request, which the system reports as a reset.
         monkeypatch.setattr(threading.Thread, "start", real_start)
         # The slot came back, so the next request is served rather than answered with 503.
         status = send(proxy.port, connect_request("pypi.org:443", proxy.password))
