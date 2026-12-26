@@ -9,6 +9,7 @@ from anka.agent import examples
 from anka.agent.engine import _estimate, _plain
 from anka.bench import BenchResult, _label, judge, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
+from anka.execution.process import WINDOWS
 from anka.protocols.messages import AnkaMessage, MessageRole
 from tests.scripted import MODEL, ScriptedGateway, call
 from tests.unit.bench_hard_more_solutions import SOLUTIONS as MORE_SOLUTIONS

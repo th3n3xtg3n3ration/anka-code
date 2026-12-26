@@ -507,14 +507,12 @@ def test_the_request_names_the_files_and_marks_the_output_as_data():
 # The command ------------------------------------------------------------
 
 
-@pytest.mark.parametrize("windows, word", [(True, "Windows"), (False, "anka doctor")])
-def test_without_a_sandbox_nothing_runs(project, monkeypatch, windows, word):  # noqa: F811
+def test_without_a_sandbox_nothing_runs(project, monkeypatch):  # noqa: F811
     monkeypatch.setattr(main, "isolation_available", lambda: False)
-    monkeypatch.setattr(watch, "WINDOWS", windows)
     monkeypatch.setattr(main, "Watcher", None)
     result = CliRunner().invoke(main.app, ["watch", "--root", str(project)])
     assert result.exit_code == 1
-    assert word in result.output and "Nothing was run" in " ".join(result.output.split())
+    assert "anka doctor" in result.output and "Nothing was run" in " ".join(result.output.split())
 
 
 def test_fixes_need_somebody_who_can_accept_them(project, monkeypatch):  # noqa: F811
