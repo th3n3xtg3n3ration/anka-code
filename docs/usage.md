@@ -8,6 +8,7 @@ The command is `anka`, and Anka is what this guide calls the agent.
 - [Project instructions and your own commands](#project-instructions-and-your-own-commands)
 - [Skills](#skills)
 - [Your own agents](#your-own-agents)
+- [Plugins from Git or a folder](#plugins-from-git-or-a-folder)
 - [One task from the command line](#one-task-from-the-command-line)
 - [In VS Code](#in-vs-code)
 - [Working without you](#working-without-you)
@@ -249,6 +250,44 @@ that could cost you money.
 
 When the model asks several agents in one step, they work at the same time and share the
 rest of the budget. With a local model, they take turns.
+
+## Plugins from Git or a folder
+
+A plugin is a repository with commands, skills, and agents in the folders this guide
+describes: `commands/*.md`, `skills/<name>/SKILL.md`, and `agents/*.md`. It may have a
+`plugin.yaml` with `name`, `description`, and `version`; a Claude Code `.claude-plugin/plugin.json`
+works too.
+
+```bash
+anka plugin add owner/repo              # GitHub; or an https or ssh address, or a folder
+anka plugin add owner/repo --ref v1.2   # a branch, tag, or commit
+anka plugin list
+anka plugin update                      # looks for newer commits; asks before each change
+anka plugin remove tools                  # the plugin's name, as list shows it
+```
+
+Before anything is written, `add` shows the source, the exact commit, and every command,
+skill, and agent the plugin brings, and asks; the default is No. `--yes` skips the question
+for scripts. Installing never runs anything from the plugin. Git only copies the files: no
+hooks, no submodules, no filters, no login prompts, and no `file://` or `ext::` addresses.
+A link inside the plugin, or a file over the size limits, stops the install.
+
+The commit is pinned. `update` shows which files would change and asks again; nothing
+updates by itself. Commands, skills, and agents keep the plugin's name as a prefix, such as
+`/tools:review`, `/tools:tidy`, or `/tools:checker`, so they never replace one
+of yours. In the console, `/help` and completion show where each one comes from.
+
+What a plugin brings may only narrow what Anka does, never widen it. A plugin's agent
+cannot choose a model or an effort, and its commands are only requests: `!command` and
+`@file` in their text are not run or read. Plugin hooks, MCP servers, settings, permissions,
+and linters are not taken over; `list` and the review before `add` name what was left out.
+
+Plugins are stored under `~/.anka/plugins` (or `ANKA_CONFIG_DIR/plugins`). The sandbox
+hides that folder from commands that run there, so a command a skill starts cannot read a
+script next to the skill. The skill's own text still works: `use_skill` reads the instructions
+and the other files of the skill directly, so a skill can say "see `rules.md`" and that
+file is found. If a skill needs to run one of its scripts, copy the script into the project
+instead.
 
 ## One task from the command line
 

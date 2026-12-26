@@ -5,12 +5,13 @@ The format is the open one of agentskills.io, so skills made for other agents wo
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import yaml
 
+from anka.agent.plugins import enabled
 from anka.conversation.tools import SENSITIVE_NAMES
 from anka.workspace import config_root
 
@@ -62,6 +63,14 @@ def find_skills(root_path: Path) -> Dict[str, Skill]:
             skill = _load(folder)
             if skill is not None and len(found) < MAX_SKILLS:
                 found.setdefault(skill.name, skill)
+    # A plugin's skills carry its name, so they never replace one of the places above.
+    for plugin, place in enabled("skills"):
+        for folder in sorted(place.iterdir()) if place.is_dir() else []:
+            skill = _load(folder)
+            if skill is not None and len(found) < MAX_SKILLS:
+                name = f"{plugin.name}:{skill.name}"
+                description = f"{skill.description} ({plugin.label})"[:1024]
+                found.setdefault(name, replace(skill, name=name, description=description))
     return found
 
 

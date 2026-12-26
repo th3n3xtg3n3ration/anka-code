@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from anka.agent.plugins import NAME, enabled
 from anka.agent.prompts import safe_to_send
 from anka.workspace import config_root
 
@@ -189,4 +190,18 @@ def own_commands(root_path: Path) -> Dict[str, OwnCommand]:
             if template and name not in COMMANDS and name not in ALIASES:
                 title = template.splitlines()[0].lstrip("# ").strip()
                 found[name] = OwnCommand(name, title[:80], template)
+    # A plugin's commands are requests with a prefix; they grant nothing and run nothing.
+    for plugin, folder in enabled("commands"):
+        for path in sorted(folder.glob("*.md")) if folder.is_dir() else []:
+            stem = path.stem.lower()
+            name = f"/{plugin.name}:{stem}"
+            if not NAME.fullmatch(stem) or name in found:
+                continue
+            try:
+                template = path.read_text(encoding="utf-8").strip()
+            except (OSError, UnicodeDecodeError):
+                continue
+            if template:
+                title = template.splitlines()[0].lstrip("# ").strip()
+                found[name] = OwnCommand(name, f"{title[:80]} ({plugin.label})", template)
     return found
