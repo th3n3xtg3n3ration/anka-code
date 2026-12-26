@@ -1491,9 +1491,12 @@ class AnkaInteractiveShell:
         for item in items:
             line = Text.assemble((f"#{item.number}", "bold"), "  ")
             line.append(f"{t(item.mode)}  {t(item.status)}  ", LOOK.muted)
+            if item.name or item.agent:
+                line.append(f"{printable(item.name or item.agent)}  ", "bold")
             line.append(printable(item.task))
             if item.changed:
-                line.append(f"  [{', '.join(item.changed)}]", LOOK.muted)
+                names = ", ".join(printable(name) for name in item.changed)
+                line.append(f"  [{names}]", LOOK.muted)
             self.console.print(line, no_wrap=True, overflow="ellipsis")
 
     async def _command_permissions(self, _argument: str) -> None:

@@ -227,6 +227,8 @@ TURKISH: Dict[str, str] = {
     "budget": "bütçe bitti",
     "timed out": "süre doldu",
     "stopped": "durdu",
+    "Sub-agents: {parts}": "Alt ajanlar: {parts}",
+    "waiting": "bekliyor",
     "Read skill": "Beceri okundu",
     "Trying the tests without the change": "Testler değişiklik olmadan deneniyor",
     "Trying the limits in new lines the other way": "Yeni satırlardaki sınırlar tersine deneniyor",

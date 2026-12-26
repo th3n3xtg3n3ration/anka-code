@@ -32,6 +32,7 @@ from typing import (
 from urllib.parse import urlsplit
 
 from anka.agent.arguments import fitted
+from anka.agent.delegation import parse_tasks
 from anka.agent.documents import read_pdf
 from anka.agent.edits import edited
 from anka.agent.events import AgentEvents, Approval, FileChange
@@ -47,8 +48,7 @@ from anka.agent.research import MAX_QUESTIONS, RESEARCH_SPEC, read_questions
 from anka.agent.review import CodeReviewer
 from anka.agent.skills import SKILL_SPEC, Skill
 from anka.agent.specialists import Specialist, specialist_spec
-from anka.agent.subagents import DELEGATE_SPEC
-from anka.agent.subagents import MODES as SUBAGENT_MODES
+from anka.agent.subagents import APPLY_SPEC, DELEGATE_SPEC, SubAgent, SubAgentLedger
 from anka.agent.symbols import (
     CODE,
     CODE_MAP_SPEC,
@@ -314,7 +314,9 @@ class Toolbox(WorkspaceTools):
         self.specialists: Dict[str, Specialist] = {}
         self.ask_specialist: Optional[Callable[[Specialist, str], Awaitable[str]]] = None
         # Starts a sub-agent and returns its report; only the top-level agent has one.
-        self.delegate: Optional[Callable[[str, str], Awaitable[str]]] = None
+        self.delegate: Optional[Callable[[List[Dict[str, Any]]], Awaitable[str]]] = None
+        # What the sub-agents of this session changed in their copies, for apply_delegated.
+        self.subagents: Optional[SubAgentLedger] = None
         self.code_map = CodeMap(self.root_path)
         # What this folder is a copy of, if it is one.
         self.project: Optional[Path] = None
@@ -336,6 +338,7 @@ class Toolbox(WorkspaceTools):
         self._tools["use_skill"] = self._use_skill
         self._tools["ask_agent"] = self._ask_agent
         self._tools["delegate"] = self._delegate_task
+        self._tools["apply_delegated"] = self._apply_delegated
         self._tools["remember"] = self._remember_note
         self._tools["forget"] = self._forget_note
         for spec in PROGRAM_SPECS:
@@ -351,6 +354,7 @@ class Toolbox(WorkspaceTools):
             *([SKILL_SPEC] if self.skills else []),
             *([specialist_spec(list(self.specialists.values()))] if self.specialists else []),
             *([DELEGATE_SPEC] if self.delegate is not None else []),
+            *([APPLY_SPEC] if self.subagents is not None else []),
             *([self.web.spec] if self.web is not None else []),
             *(PROGRAM_SPECS if self.programs is not None else []),
             *(NOTE_SPECS if self.notes is not None and not self.notes.read_only else []),
@@ -1500,16 +1504,67 @@ class Toolbox(WorkspaceTools):
         return ToolOutcome(await self.ask_specialist(agent, task), note=f"{agent.name}: {task}")
 
     async def _delegate_task(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
-        mode = str(args.get("mode") or "").strip().lower()
-        task = str(args.get("task") or "").strip()
-        if mode not in SUBAGENT_MODES:
-            raise ToolError(f"mode must be one of: {', '.join(SUBAGENT_MODES)}")
-        if not task:
-            raise ToolError("the task must not be empty")
+        tasks = parse_tasks(args, self.specialists)
         if self.delegate is None:
             raise ToolError("sub-agents cannot be started here")
-        report = await self.delegate(task, mode)
-        return ToolOutcome(report, note=f"sub-agent {mode}: {' '.join(task.split())[:80]}")
+        report = await self.delegate(tasks)
+        return ToolOutcome(report, note=f"{len(tasks)} sub-agent(s) started")
+
+    async def _apply_delegated(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
+        """Apply a finished write sub-agent's changes, file by file, as edit_file does."""
+        if turn.mode in READ_ONLY_MODES:
+            raise ToolError(
+                f"{turn.mode} mode: files cannot be changed. Describe the change instead"
+            )
+        if self.subagents is None:
+            raise ToolError("there are no sub-agents here")
+        try:
+            number = int(str(args.get("number")).strip().lstrip("#"))
+            item: SubAgent = self.subagents.find(number)
+        except (ValueError, LookupError) as exc:
+            raise ToolError(str(exc) or "give the number of a sub-agent") from exc
+        problem = _apply_problem(item)
+        if problem:
+            raise ToolError(problem)
+        lines: List[str] = []
+        applied = 0
+        for change in item.changes:
+            text, done = await self._apply_one(item, change, turn)
+            lines.append(text)
+            applied += done
+        if applied:
+            item.applied = True
+        return ToolOutcome(
+            "\n".join(lines), failed=not applied, note=f"applied sub-agent {item.number}"
+        )
+
+    async def _apply_one(
+        self, item: SubAgent, change: FileChange, turn: TurnContext
+    ) -> Tuple[str, int]:
+        """Refuse what cannot be applied safely; apply the rest through _change."""
+        try:
+            relative, target = self._relative(change.path)
+        except ToolError as exc:
+            return f"{change.path}: refused, {exc}", 0
+        owner = self.subagents.owner(relative)
+        if owner and owner != item.number:
+            return f"{relative}: refused, sub-agent {owner} already changed this file", 0
+        current = target.read_bytes() if target.is_file() else None
+        if current != change.before:
+            return f"{relative}: refused, it changed in the project since the copy was made", 0
+        if change.is_binary:
+            return f"{relative}: refused, binary files cannot be applied this way", 0
+        after = None if change.after is None else change.after.decode("utf-8")
+        try:
+            outcome = await self._change(relative, current, after, turn)
+        except ToolError as exc:
+            return f"{relative}: refused, {exc}", 0
+        if outcome.declined:
+            return f"{relative}: not applied, you said no", 0
+        if outcome.change is None:
+            return outcome.content, 0
+        self.subagents.claim(item, relative)
+        return outcome.content, 1
 
     async def _tool_ask_user(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         options = args["options"] if isinstance(args["options"], list) else []
@@ -1524,6 +1579,21 @@ SANDBOX_SIGNS = re.compile(
     r"network is unreachable|temporary failure in name|ENOTFOUND|EPERM|EROFS|nodename nor servname",
     re.IGNORECASE,
 )
+
+
+def _apply_problem(item: SubAgent) -> str:
+    """Why the changes of a sub-agent cannot be applied now; empty when they can."""
+    if item.mode != "write":
+        return f"sub-agent {item.number} is a read sub-agent, so it changed nothing"
+    if item.status != "done":
+        return f"sub-agent {item.number} did not finish ({item.status})"
+    if item.applied:
+        return f"the changes of sub-agent {item.number} were already applied"
+    if not item.changed:
+        return f"sub-agent {item.number} changed no files"
+    if not item.changes:
+        return f"the changes of sub-agent {item.number} were not kept, so they cannot be applied"
+    return ""
 
 
 def _looks_like_tests(command: str) -> bool:

@@ -22,6 +22,7 @@ from anka.agent.checks import (
     unnoticed_request,
     untested_request,
 )
+from anka.agent.delegation import PooledUsage, SharedBudget, run_batch
 from anka.agent.events import AgentEvents
 from anka.agent.hooks import MAX_GO_ON, Hooks
 from anka.agent.images import find_images, image_names
@@ -42,16 +43,14 @@ from anka.agent.research import (
 from anka.agent.skills import find_skills
 from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists
 from anka.agent.subagents import (
-    MAX_REPORT_CHARS,
+    MAX_PARALLEL,
     MAX_SUBAGENT_STEPS,
     MAX_SUBAGENTS_PER_TURN,
     READ_TOOLS,
     SUBAGENT_SECONDS,
-    WRITE_TOOLS,
     SubAgent,
     SubAgentLedger,
-    clip,
-    diff_of,
+    write_tools,
 )
 from anka.agent.tools import READ_ONLY_MODES, UNATTENDED, Toolbox, ToolOutcome, TurnContext
 from anka.agent.websearch import WebSearch
@@ -294,7 +293,8 @@ class Agent:
         self.points.append(point)
         if self.toolbox.only is None:
             self.subagents.begin_request()
-            self.toolbox.delegate = lambda task, mode: self._delegate(task, mode, model, report)
+            self.toolbox.subagents = self.subagents
+            self.toolbox.delegate = lambda tasks: self._delegate_batch(tasks, model, report)
             self.toolbox.research = lambda questions: self._research(questions, model, report)
             self.toolbox.ask_specialist = lambda agent, task: self._ask_specialist(
                 agent, task, model, report
@@ -436,76 +436,49 @@ class Agent:
         return answer
 
     async def _delegate(self, task: str, mode: str, model: str, report: TurnReport) -> str:
-        """Run one sub-agent to the end, within the time and budget it is given."""
+        """Run one sub-agent; the same as a batch of one."""
+        return await self._delegate_batch([{"task": task, "mode": mode}], model, report)
+
+    async def _delegate_batch(
+        self, tasks: List[Dict[str, Any]], model: str, report: TurnReport
+    ) -> str:
+        """Run the sub-agents of one call at the same time, within one shared budget."""
         if self.depth:
             raise ToolError("a sub-agent cannot start another sub-agent; do the task yourself")
-        if not self.subagents.has_room():
-            raise ToolError(f"the limit is {MAX_SUBAGENTS_PER_TURN} sub-agents per request")
-        item = self.subagents.start(mode, task)
-        number = f"{item.number}"
-        self.events.notice(
-            t(
-                "Sub-agent {number} started ({mode}): {task}",
-                number=number,
-                mode=t(mode),
-                task=item.task,
+        if not self.subagents.has_room(len(tasks)):
+            raise ToolError(
+                f"the limit is {MAX_SUBAGENTS_PER_TURN} sub-agents per request, "
+                f"and {self.subagents.left_this_request()} can still start"
             )
-        )
-        budget = None
+        left = None
         if self.max_budget_usd is not None:
             left = max(0.0, self.max_budget_usd - report.usage.cost_usd)
-            # Shared by this sub-agent and the ones that may still come in this request.
-            budget = left / (self.subagents.left_this_request() + 1)
-        usage = TaskUsage()
-        try:
-            item.status, answer, changes = await asyncio.wait_for(
-                self._run_subagent(item, task, mode, model, budget, usage),
-                SUBAGENT_SECONDS,
-            )
-        except asyncio.TimeoutError:
-            item.status, answer, changes = "timed out", "(timed out)", []
-        except BudgetExceededError:
-            item.status = "budget"
-            raise
-        except RuntimeError as exc:
-            item.status, answer, changes = "failed", f"(failed: {exc})", []
-        finally:
-            report.usage.add(usage)
-            self.events.notice(
-                t("Sub-agent {number} finished: {status}", number=number, status=t(item.status))
-            )
-        item.changed = [change.path for change in changes]
-        return self._report(item, answer, changes)
+        shared = SharedBudget(left)
+        # A local server answers one after the other; waiting there would time out.
+        limit = 1 if _is_local(model) else MAX_PARALLEL
 
-    @staticmethod
-    def _report(item: SubAgent, answer: str, changes: Sequence[FileChange]) -> str:
-        lines = [f"Sub-agent {item.number} ({item.mode}) {item.status}.", ""]
-        lines.append(clip(answer, MAX_REPORT_CHARS))
-        if item.mode == "write":
-            if changes:
-                names = ", ".join(item.changed)
-                lines += [
-                    "",
-                    f"It changed {len(changes)} file(s) in its copy: {names}.",
-                    "NOTHING was applied to the project. Make the edits you accept with "
-                    "edit_file or write_file; the user approves each one.",
-                    "",
-                    diff_of(changes),
-                ]
-            else:
-                lines += ["", "It changed no files."]
-        return "\n".join(lines).rstrip()
+        async def runner(item, task, pool, events):
+            usage = PooledUsage(pool)
+            try:
+                return await self._run_subagent(item, task, model, usage, events)
+            finally:
+                report.usage.add(usage)
+
+        texts = await run_batch(
+            self.subagents, tasks, runner, self.events, shared, limit, SUBAGENT_SECONDS
+        )
+        return "\n\n".join(texts)
 
     async def _run_subagent(
         self,
         item: SubAgent,
-        task: str,
-        mode: str,
+        task: Dict[str, Any],
         model: str,
-        budget: Optional[float],
-        usage: TaskUsage,
+        usage: PooledUsage,
+        events: AgentEvents,
     ) -> Tuple[str, str, List[FileChange]]:
         """Return its status, its answer and, for write mode, its changes to the copy."""
+        mode, specialist = item.mode, task.get("specialist")
         with tempfile.TemporaryDirectory(prefix="anka-subagent-") as folder:
             scratch = Path(folder)
             copy: Optional[WorkspaceCopy] = None
@@ -516,28 +489,30 @@ class Agent:
             sub = Agent(
                 self.gateway,
                 root,
-                HelperEvents(f"sub{item.number}", self.events.tool_output),
+                events,
                 session_manager=SessionManager(scratch / "sessions"),
                 checkpoints=CheckpointStore(root, scratch / "checkpoints"),
                 # The parent's rules: a sub-agent is never allowed more than the parent.
                 permissions=self.toolbox.permissions,
-                max_budget_usd=budget,
                 hooks=self.toolbox.hooks,
                 notes=self.toolbox.notes.reader() if self.toolbox.notes is not None else None,
                 policy=self.toolbox.policy,
                 other_rules=self.other_rules,
             )
             sub.depth = 1
-            sub.toolbox.only = READ_TOOLS if mode == "read" else WRITE_TOOLS
+            sub.toolbox.only = READ_TOOLS if mode == "read" else write_tools()
             sub.toolbox.project = self.toolbox.project
             sub.max_steps = MAX_SUBAGENT_STEPS
-            sub.effort = self.effort
+            # A specialist adds its instructions; it gets no tool or right of its own.
+            sub.instructions = specialist.instructions if specialist is not None else ""
+            sub.effort = (specialist.effort if specialist is not None else "") or self.effort
+            sub_model = (specialist.model if specialist is not None else "") or model
             sub._tell = self._tell
             sub._text_models = self._text_models
             try:
                 found = await sub.run(
-                    task,
-                    model=model,
+                    task["task"],
+                    model=sub_model,
                     # Nobody can be asked there: "research" never changes files, and a
                     # write sub-agent may only change its copy.
                     mode="research" if copy is None else UNATTENDED,
@@ -854,6 +829,7 @@ class Agent:
             self._stream(kind, fragment)
 
     async def _request(self, model: str, report: TurnReport) -> GatewayResponse:
+        report.usage.check_budget()
         if self.max_budget_usd is not None and report.usage.cost_usd >= self.max_budget_usd:
             raise RuntimeError(
                 f"This request has used its budget of ${self.max_budget_usd:.2f} "

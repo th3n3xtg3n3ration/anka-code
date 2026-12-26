@@ -36,6 +36,9 @@ class TaskUsage:
         self.cost_usd += max(0.0, response.cost_usd)
         self.models[response.model_name] = self.models.get(response.model_name, 0) + 1
 
+    def check_budget(self) -> None:
+        """Refuse before a request when no budget is left; sub-agents may share one."""
+
     def add(self, other: "TaskUsage") -> None:
         """Include what a part of the task used."""
         self.requests += other.requests

@@ -93,6 +93,15 @@ edited one of those files since. There is no way back behind `/compact`.
 For questions that need much reading, Anka sends helpers. They work at the same
 time, can only search and read, and count towards the budget.
 
+Sub-agents take whole tasks. The model gives `delegate` one to four tasks; they run at
+the same time, share one budget, and at most six start per request. `read` sub-agents
+only search and read. `write` sub-agents work on a copy of the project, may run tests
+in the sandbox (never with network), and report their changes. Nothing changes until
+the model applies a finished one with `apply_delegated`: each file goes through the
+same approval as an edit, and the usual undo works. A file that changed in the project
+since the copy was made, or that another sub-agent already changed, is refused.
+`/agents` lists this session's sub-agents with their status. Press Esc to stop them all.
+
 ## What Anka may do
 
 Commands run in a sandbox: no network, no credentials, no `.env` files, and no
