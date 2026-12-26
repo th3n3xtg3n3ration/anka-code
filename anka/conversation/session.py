@@ -115,11 +115,18 @@ def _state(path: Path) -> Optional[Tuple[int, int]]:
 
 
 def _write_json(path: Path, data: Any) -> None:
-    """Write a whole file at once: a reader sees the old file or the new one, never half."""
+    _write_text(path, json.dumps(data, indent=2))
+
+
+def _write_text(path: Path, text: str) -> None:
+    """Write a whole file at once: a reader sees the old file or the new one, never half.
+
+    The file is made by mkstemp, so it is only readable by its owner, as conversations are.
+    """
     fd, temp_name = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2)
+            handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temp_name, path)
@@ -128,6 +135,11 @@ def _write_json(path: Path, data: Any) -> None:
             os.unlink(temp_name)
         except FileNotFoundError:
             pass
+
+
+def _make_folder(path: Path) -> None:
+    """Make one folder of a conversation, for its owner only where the system has modes."""
+    path.mkdir(mode=0o700, exist_ok=True)
 
 
 class SessionManager:
@@ -237,7 +249,8 @@ class SessionManager:
         if not data:
             path.unlink(missing_ok=True)
             return
-        path.parent.mkdir(parents=True, exist_ok=True)
+        self.storage_dir.mkdir(parents=True, exist_ok=True)
+        _make_folder(path.parent)
         _write_json(path, data)
 
     def load_compactions(self, session_id: str) -> List[Dict[str, Any]]:
@@ -254,12 +267,14 @@ class SessionManager:
 
         Secrets are hidden as they are on the screen. The file lives in the session's folder.
         """
-        folder = self.session_folder(self.get_or_create_session().session_id) / "results"
-        folder.mkdir(parents=True, exist_ok=True)
+        session_folder = self.session_folder(self.get_or_create_session().session_id)
+        _make_folder(session_folder)
+        folder = session_folder / "results"
+        _make_folder(folder)
         kept_id = uuid.uuid4().hex[:8]
         while (folder / f"{kept_id}.txt").exists():  # Short ids: a new one never takes an old one.
             kept_id = uuid.uuid4().hex[:8]
-        (folder / f"{kept_id}.txt").write_text(redact(text[:MAX_KEPT_CHARS]), encoding="utf-8")
+        _write_text(folder / f"{kept_id}.txt", redact(text[:MAX_KEPT_CHARS]))
         return kept_id
 
     def read_result(self, kept_id: str) -> Optional[str]:

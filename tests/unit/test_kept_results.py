@@ -1,10 +1,13 @@
 """Results that are cut or left out of the conversation stay reachable, by a call the mark names."""
 
+import os
 import re
+import stat
 
 import pytest
 
 from anka.agent import engine, tools
+from anka.conversation.session import SessionManager
 from anka.protocols.messages import MessageRole
 from tests.scripted import MODEL, call
 from tests.unit.test_agent import make, project  # noqa: F401  (the fixture)
@@ -93,3 +96,20 @@ async def test_kept_results_are_there_after_a_restart(project):  # noqa: F811
     again = Agent(ScriptedGateway(), project, Recorder(answers=[]))
     again.resume(agent.sessions.get_or_create_session().session_id)
     assert again.sessions.read_result(found) == "a long result, kept"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no Unix file modes")
+def test_kept_results_and_their_folders_are_as_closed_as_the_conversation(tmp_path):
+    manager = SessionManager(tmp_path)
+    found = manager.keep_result("a long result")
+    manager.save_compactions(
+        manager.get_or_create_session().session_id, [{"messages": [], "points": []}]
+    )
+    session_file = tmp_path / f"{manager.get_or_create_session().session_id}.json"
+    folder = manager.session_folder(manager.get_or_create_session().session_id)
+    results = folder / "results"
+    assert stat.S_IMODE(session_file.stat().st_mode) == 0o600
+    assert stat.S_IMODE((results / f"{found}.txt").stat().st_mode) == 0o600
+    assert stat.S_IMODE(results.stat().st_mode) == 0o700
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+    assert stat.S_IMODE((folder / "compactions.json").stat().st_mode) == 0o600
