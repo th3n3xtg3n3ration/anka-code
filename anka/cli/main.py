@@ -160,7 +160,7 @@ if HAS_TYPER:
     def resolve_workspace(root: Optional[Path]) -> Path:
         workspace = (root or Path.cwd()).expanduser().resolve()
         if not workspace.is_dir():
-            raise typer.BadParameter(f"Workspace does not exist: {workspace}")
+            raise typer.BadParameter(t("Workspace does not exist: {path}", path=workspace))
         return workspace
 
 else:
@@ -248,12 +248,12 @@ def _finish_worktree(session: worktrees.Session, console: Any) -> None:
 
 
 def _worktree_failed(exc: WorktreeError) -> None:
-    typer.echo(f"Error: {exc}", err=True)
+    typer.echo(f"{t('Error:')} {exc}", err=True)
     raise typer.Exit(1)
 
 
 def _plugin_failed(exc: plugins.PluginError) -> None:
-    typer.echo(f"Error: {exc}", err=True)
+    typer.echo(f"{t('Error:')} {exc}", err=True)
     raise typer.Exit(1)
 
 
@@ -295,7 +295,7 @@ def _worktree_names(args: List[str]) -> List[str]:
 def _piped_input() -> str:
     """Return standard input as an addition to the request."""
     if sys.stdin.isatty():
-        raise typer.BadParameter("--stdin needs input: some-command | anka run ... --stdin")
+        raise typer.BadParameter(t("--stdin needs input: some-command | anka run ... --stdin"))
     text = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
     if len(text) > MAX_PIPED_CHARS:
         half = MAX_PIPED_CHARS // 2
@@ -344,7 +344,7 @@ def _schema(path: Path) -> Dict[str, object]:
 def _approval_mode(given: str) -> str:
     mode = given.strip().capitalize()
     if mode not in {"Safe", "Autonomous", "Plan"}:
-        raise typer.BadParameter("Approval mode must be Safe, Autonomous, or Plan")
+        raise typer.BadParameter(t("Approval mode must be Safe, Autonomous, or Plan"))
     return mode
 
 
@@ -352,7 +352,7 @@ def _effort(given: Optional[str]) -> str:
     """Return the effort a flag names; empty when it was not given."""
     word = (given or "").strip().lower()
     if word and word not in EFFORTS:
-        raise typer.BadParameter(f"--effort must be one of: {', '.join(EFFORTS)}")
+        raise typer.BadParameter(t("--effort must be one of: {names}", names=", ".join(EFFORTS)))
     return word
 
 
@@ -371,7 +371,7 @@ def _at_terminal() -> bool:
 def _facts(facts: Dict[str, str]) -> None:
     table = Table.grid(padding=(0, 2))
     for name, value in facts.items():
-        table.add_row(f"[dim]{name}[/dim]", escape(value))
+        table.add_row(f"[dim]{t(name)}[/dim]", escape(value))
     make_console().print(table)
 
 
@@ -393,6 +393,7 @@ if HAS_TYPER:
         ),
     ) -> None:
         """Writes code. Runs the tests. Fixes what broke."""
+        language.load()
         if version:
             typer.echo(f"Anka Code {__version__}")
             raise typer.Exit()
@@ -402,9 +403,9 @@ if HAS_TYPER:
             else:
                 run_in_worktree(worktree, resume)
         elif resume:
-            raise typer.BadParameter("--continue only works with the console: anka --continue")
+            raise typer.BadParameter(t("--continue only works with the console: anka --continue"))
         elif worktree is not None:
-            raise typer.BadParameter("--worktree only works with the console: anka --worktree")
+            raise typer.BadParameter(t("--worktree only works with the console: anka --worktree"))
 
     @app.command("shell")
     def shell_cmd() -> None:
@@ -427,13 +428,13 @@ if HAS_TYPER:
         p = provider.lower().strip()
 
         if p not in {*SUPPORTED_PROVIDERS, *SEARCH_SERVICES}:
-            console.print(
-                f"[bold red]Unknown provider '{provider}'. Supported: {', '.join([*sorted(SUPPORTED_PROVIDERS), *SEARCH_SERVICES])}[/bold red]"
-            )
+            names = ", ".join([*sorted(SUPPORTED_PROVIDERS), *SEARCH_SERVICES])
+            shown = t("Unknown provider '{name}'. Supported: {names}", name=provider, names=names)
+            console.print(f"[bold red]{shown}[/bold red]")
             return
 
         if not api_key:
-            api_key = typer.prompt(f"Enter API Key for {p}", hide_input=True)
+            api_key = typer.prompt(t("Enter API Key for {provider}", provider=p), hide_input=True)
         account = ""
         if p == "cloudflare":
             try:
@@ -446,9 +447,12 @@ if HAS_TYPER:
             cred_mgr.set_key(p, api_key.strip())
             if account:
                 cred_mgr.set_account_id(account)
-            console.print(f"[bold green]✓ Securely saved API key for provider '{p}' [/bold green]")
+            saved = t("Securely saved API key for provider '{provider}'", provider=p)
+            console.print(f"[bold green]✓ {saved} [/bold green]")
         except Exception as e:
-            console.print(f"[bold red]Failed to save API key for {p}: {e}[/bold red]")
+            console.print(
+                f"[bold red]{t('Failed to save API key for {provider}: {error}', provider=p, error=e)}[/bold red]"
+            )
             return
         if p in free.ASKED:
             try:
@@ -461,7 +465,6 @@ if HAS_TYPER:
     @worktree_app.command("list")
     def worktree_list() -> None:
         """Show the worktrees that consoles made for this project."""
-        language.load()
         try:
             found = worktrees.listing(Path.cwd())
         except WorktreeError as exc:
@@ -481,7 +484,6 @@ if HAS_TYPER:
         name: str = typer.Argument(..., help="The name the worktree was given"),
     ) -> None:
         """Remove a worktree with nothing uncommitted and nothing unmerged; asks first."""
-        language.load()
 
         def confirm(chosen: str) -> bool:
             question = t("Remove the worktree {name} and its branch anka/{name}?", name=chosen)
@@ -514,7 +516,6 @@ if HAS_TYPER:
         ),
     ) -> None:
         """Try copies together on one result; bring them in when the tests pass."""
-        language.load()
 
         def confirm(chosen: str) -> bool:
             return typer.confirm(t("Remove the copy {name}?", name=chosen), default=False)
@@ -542,7 +543,6 @@ if HAS_TYPER:
         yes: bool = typer.Option(False, "--yes", help="Install without asking"),
     ) -> None:
         """Show a plugin's commands, skills, and agents, and install it when you say so."""
-        language.load()
         try:
             proposal = plugins.prepare_add(source, ref)
         except plugins.PluginError as exc:
@@ -556,7 +556,6 @@ if HAS_TYPER:
     @plugin_app.command("list")
     def plugin_list() -> None:
         """Show the plugins installed, with their source and pinned commit."""
-        language.load()
         found = installed()
         if not found:
             make_console().print(t("No plugins are installed"))
@@ -582,7 +581,6 @@ if HAS_TYPER:
         yes: bool = typer.Option(False, "--yes", help="Update without asking"),
     ) -> None:
         """Look for newer commits of installed plugins; nothing changes without your yes."""
-        language.load()
         names = [name] if name else [item.name for item in installed()]
         if not names:
             make_console().print(t("No plugins are installed"))
@@ -607,7 +605,6 @@ if HAS_TYPER:
         yes: bool = typer.Option(False, "--yes", help="Remove without asking"),
     ) -> None:
         """Remove an installed plugin and its files."""
-        language.load()
         if not yes and not typer.confirm(t("Remove the plugin {name}?", name=name), default=False):
             typer.echo(t("Kept the plugin {name}.", name=name))
             return
@@ -626,7 +623,6 @@ if HAS_TYPER:
         ),
     ) -> None:
         """Run the kept page tests again, without a model; or keep the last page run as one."""
-        language.load()
         root, console = Path.cwd(), make_console()
         try:
             if words and words[0] == "save":
@@ -655,7 +651,7 @@ if HAS_TYPER:
                     said = f"{outcome.step.said().shown()}: {play.show(outcome.text)}"
                     console.print(f"  {mark} {number}. {said}")
                 if report.failed:
-                    console.print(f"  FAIL {play.show(report.failed)}")
+                    console.print(f"  {t('FAIL')} {play.show(report.failed)}")
                 elif report.failure:
                     shot = config_root() / "plays" / f"{name}.png"
                     console.print(t("  A picture of the failure: {path}", path=str(shot)))
@@ -675,9 +671,9 @@ if HAS_TYPER:
                 "Version": __version__,
                 "Model": resolve_default_model(credentials.load_credentials()),
                 "Providers": ", ".join(credentials.list_configured_providers())
-                or "none (run `anka login`)",
+                or t("none (run `anka login`)"),
                 "Budget per task": f"${cfg.budget.max_usd_per_task:.2f}",
-                "Test commands": ", ".join(cfg.validation.commands) or "detected automatically",
+                "Test commands": ", ".join(cfg.validation.commands) or t("detected automatically"),
                 "Global file": str(manager.global_config_path),
                 "Project file": str(manager.workspace_config_path),
             }
@@ -697,12 +693,11 @@ if HAS_TYPER:
         """Start a read-only local screen: running work, task queue, specs, changes, sessions."""
         from anka.screen.server import run_screen
 
-        language.load()
         if port < 0 or port > 65535:
-            raise typer.BadParameter("Port must be between 0 and 65535")
+            raise typer.BadParameter(t("Port must be between 0 and 65535"))
         workspace = (root or Path.cwd()).expanduser().resolve()
         if not workspace.is_dir():
-            raise typer.BadParameter(f"Workspace does not exist: {workspace}")
+            raise typer.BadParameter(t("Workspace does not exist: {path}", path=workspace))
         try:
             run_screen(workspace, port=port, open_browser=open_browser)
         except OSError as exc:
@@ -716,7 +711,7 @@ if HAS_TYPER:
         from anka.desktop import DesktopError, install, run
 
         if folder is not None and not folder.is_dir():
-            raise typer.BadParameter(f"Folder does not exist: {folder}")
+            raise typer.BadParameter(t("Folder does not exist: {path}", path=folder))
         if not install.installed() and sys.stdin.isatty() and sys.stdout.isatty():
             question = t("Anka Desktop needs pywebview, which draws its window. Install it now?")
             if typer.confirm(question, default=False):
@@ -728,7 +723,7 @@ if HAS_TYPER:
         try:
             run(folder.resolve() if folder is not None else None)
         except DesktopError as exc:
-            typer.echo(f"Error: {exc}", err=True)
+            typer.echo(f"{t('Error:')} {exc}", err=True)
             raise typer.Exit(1) from exc
 
     @app.command("inspect")
@@ -854,13 +849,13 @@ if HAS_TYPER:
         is_piped = task == "-"
         if is_piped:
             if stdin or sys.stdin.isatty():
-                raise typer.BadParameter("- reads the task itself from standard input")
+                raise typer.BadParameter(t("- reads the task itself from standard input"))
             task = sys.stdin.buffer.read().decode("utf-8", errors="replace").strip()
             if not task:
-                raise typer.BadParameter("The task is empty")
+                raise typer.BadParameter(t("The task is empty"))
 
         if budget <= 0:
-            raise typer.BadParameter("Budget must be greater than zero")
+            raise typer.BadParameter(t("Budget must be greater than zero"))
         normalized_mode = _approval_mode(approval_mode)
         workspace = resolve_workspace(root)
         chosen_effort = _effort(effort)
@@ -873,15 +868,18 @@ if HAS_TYPER:
             console.print(f"[yellow]! {escape(problem)}[/yellow]")
 
         console.print()
-        console.print("[bold cyan]Task[/bold cyan]")
+        console.print(f"[bold cyan]{t('Task')}[/bold cyan]")
         console.print(f"  [bold white]{escape(task)}[/bold white]")
         if until:
             goal = t("until this succeeds: {command}", command=until.strip())
             console.print(f"  [dim]{escape(goal)}[/dim]")
-        console.print(
-            f"  [dim]{escape(str(workspace))} · {normalized_mode} mode · "
-            f"${budget:.2f} budget[/dim]\n"
+        facts = t(
+            "{path} · {mode} mode · ${budget} budget",
+            path=str(workspace),
+            mode=normalized_mode,
+            budget=f"{budget:.2f}",
         )
+        console.print(f"  [dim]{escape(facts)}[/dim]\n")
 
         executor = AutonomousExecutor(
             root_path=workspace,
@@ -986,12 +984,14 @@ if HAS_TYPER:
     ) -> None:
         """Solve a GitHub issue and open a pull request, leaving your checkout alone."""
         if budget <= 0:
-            raise typer.BadParameter("Budget must be greater than zero")
+            raise typer.BadParameter(t("Budget must be greater than zero"))
         console, workspace = make_console(), resolve_workspace(root)
         try:
             issue = read_issue(workspace, number)
             base = default_branch(workspace)
-            console.print(f"[bold cyan]Issue {number}[/bold cyan] {escape(issue.title)}\n")
+            console.print(
+                f"[bold cyan]{t('Issue {number}', number=number)}[/bold cyan] {escape(issue.title)}\n"
+            )
             with fresh_checkout(workspace, base) as checkout:
                 executor = AutonomousExecutor(
                     root_path=checkout,
@@ -1033,7 +1033,7 @@ if HAS_TYPER:
         except GitHubError as exc:
             console.print(f"[red]{escape(str(exc))}[/red]")
             raise typer.Exit(code=1) from exc
-        console.print(f"[green]✓ Pull request[/green] {address}")
+        console.print(f"[green]✓ {t('Pull request')}[/green] {address}")
 
     @app.command("ci")
     def ci_cmd(
@@ -1049,14 +1049,14 @@ if HAS_TYPER:
         """Fix what the failed GitHub checks of this branch complain about."""
         mode = _approval_mode(approval_mode)
         if budget <= 0:
-            raise typer.BadParameter("Budget must be greater than zero")
+            raise typer.BadParameter(t("Budget must be greater than zero"))
         console, workspace = make_console(), resolve_workspace(root)
         try:
             checks = read_failed_checks(workspace)
         except GitHubError as exc:
             console.print(f"[red]{escape(str(exc))}[/red]")
             raise typer.Exit(code=1) from exc
-        console.print(f"[bold cyan]Failed[/bold cyan] {escape(', '.join(checks.names))}")
+        console.print(f"[bold cyan]{t('Failed')}[/bold cyan] {escape(', '.join(checks.names))}")
         console.print(f"[dim]{escape(checks.address)}[/dim]\n")
         executor = AutonomousExecutor(root_path=workspace, console=console, model_name=model)
         executor.attempts = attempts or executor.attempts
@@ -1103,10 +1103,9 @@ if HAS_TYPER:
         With --fix the important findings are repaired, the repair is tested and asked about,
         and the repaired change is reviewed once more.
         """
-        language.load()
         mode = _approval_mode(approval_mode)
         if mode == "Plan":
-            raise typer.BadParameter("--fix takes Safe or Autonomous, not Plan")
+            raise typer.BadParameter(t("--fix takes Safe or Autonomous, not Plan"))
         console = make_console(sys.stderr) if as_json else make_console()
         workspace = resolve_workspace(root)
         try:
@@ -1168,8 +1167,7 @@ if HAS_TYPER:
         """Work through the open review comments of this branch's pull request."""
         mode = _approval_mode(approval_mode)
         if budget <= 0:
-            raise typer.BadParameter("Budget must be greater than zero")
-        language.load()
+            raise typer.BadParameter(t("Budget must be greater than zero"))
         if everyone and mode == "Autonomous":
             # Anybody could then change the project's code with a comment.
             raise typer.BadParameter(
@@ -1232,18 +1230,24 @@ if HAS_TYPER:
         """Measure how well models work with Anka, on small tasks with hidden tests."""
         known = {item.name: item for item in ALL_TASKS}
         if unknown := [name for name in task if name not in known]:
-            raise typer.BadParameter(f"Unknown task {unknown[0]}. Known: {', '.join(known)}")
+            raise typer.BadParameter(
+                t("Unknown task {name}. Known: {names}", name=unknown[0], names=", ".join(known))
+            )
         if level not in {"basic", "hard", "all"}:
-            raise typer.BadParameter("Level must be basic, hard, or all")
+            raise typer.BadParameter(t("Level must be basic, hard, or all"))
         if wrong := [command for command in agent if "{request}" not in command]:
-            raise typer.BadParameter(f"{wrong[0]!r} needs {{request}} where the task belongs")
+            raise typer.BadParameter(
+                t("{command} needs {{request}} where the task belongs", command=repr(wrong[0]))
+            )
         if budget <= 0:
-            raise typer.BadParameter("Budget must be greater than zero")
+            raise typer.BadParameter(t("Budget must be greater than zero"))
         console = make_console(sys.stderr) if as_json else make_console()
         chosen = [known[name] for name in task]
         for item in [] if chosen else ALL_TASKS:
             if item.needs and shutil.which(item.needs) is None:
-                console.print(f"[dim]- {item.name} left out: {item.needs} is missing[/dim]")
+                console.print(
+                    f"[dim]{t('- {name} left out: {needs} is missing', name=item.name, needs=item.needs)}[/dim]"
+                )
             elif level in {item.level, "all"}:
                 chosen.append(item)
 
@@ -1277,7 +1281,7 @@ if HAS_TYPER:
             return
         table = Table(box=None, padding=(0, 2, 0, 0))
         for name in ("Model", "Solved", "Tries", "Time", "Tokens", "Cost"):
-            table.add_column(name)
+            table.add_column(t(name))
         for line in summary(results):
             table.add_row(
                 escape(line["model"]),
@@ -1309,16 +1313,17 @@ if HAS_TYPER:
         """Queue a task for `anka work`."""
         try:
             if every and until:
-                raise ValueError("--until cannot be combined with --every")
+                raise ValueError(t("--until cannot be combined with --every"))
             if every:
                 schedule = TaskStore().repeat(resolve_workspace(root), task, every, budget)
                 when = datetime.fromtimestamp(schedule.next_at).strftime("%Y-%m-%d %H:%M")
-                make_console().print(f"[green]✓ Planned[/green] {schedule.id} · next: {when}")
+                next_run = t("next: {time}", time=when)
+                make_console().print(f"[green]✓ {t('Planned')}[/green] {schedule.id} · {next_run}")
                 return
             record = TaskStore().submit(resolve_workspace(root), task, budget, until=until)
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
-        make_console().print(f"[green]✓ Queued[/green] {record.id}")
+        make_console().print(f"[green]✓ {t('Queued')}[/green] {record.id}")
 
     @queue_app.command("list")
     def queue_list_cmd(root: Optional[Path] = ROOT_OPTION) -> None:
@@ -1328,22 +1333,22 @@ if HAS_TYPER:
         for schedule in store.schedules(workspace):
             when = datetime.fromtimestamp(schedule.next_at).strftime("%Y-%m-%d %H:%M")
             console.print(
-                f"{schedule.id}  {schedule.rule}  [dim]next: {when}[/dim]  "
+                f"{schedule.id}  {schedule.rule}  [dim]{t('next: {time}', time=when)}[/dim]  "
                 f"{escape(schedule.description)}"
             )
         records = store.list(workspace)
         if not records:
-            console.print("[dim]No tasks have been queued for this workspace.[/dim]")
+            console.print(f"[dim]{t('No tasks have been queued for this workspace.')}[/dim]")
             return
         table = Table()
         for column in ("Task", "Status", "Tests", "Cost", "Description"):
-            table.add_column(column, no_wrap=column != "Description")
+            table.add_column(t(column), no_wrap=column != "Description")
         for record in records:
             table.add_row(
                 record.id,
                 wait_text(record.wait_until)
                 if record.wait_until is not None and record.status in (QUEUED, RUNNING)
-                else record.status,
+                else t(record.status),
                 record.result.get("validation") or "-",
                 f"${record.result.get('cost_usd', 0.0):.4f}",
                 escape(record.description),
@@ -1362,21 +1367,21 @@ if HAS_TYPER:
         try:
             record = TaskStore().get(task_id)
         except KeyError as exc:
-            raise typer.BadParameter(f"Unknown task: {task_id}") from exc
+            raise typer.BadParameter(t("Unknown task: {task_id}", task_id=task_id)) from exc
         typer.echo(json.dumps(asdict(record), indent=2, ensure_ascii=False))
 
     @queue_app.command("cancel")
     def queue_cancel_cmd(task_id: str = typer.Argument(..., help="Task ID")) -> None:
         """Cancel a queued task, stop a running one, or stop repeating one."""
         if TaskStore().stop_repeating(task_id):
-            make_console().print(f"{task_id}: no longer repeated")
+            make_console().print(f"{task_id}: {t('no longer repeated')}")
             return
         try:
             record = TaskStore().cancel(task_id)
         except KeyError as exc:
-            raise typer.BadParameter(f"Unknown task: {task_id}") from exc
+            raise typer.BadParameter(t("Unknown task: {task_id}", task_id=task_id)) from exc
         state = "stopping" if record.cancel_requested else record.status
-        make_console().print(f"{record.id}: {state}")
+        make_console().print(f"{record.id}: {t(state)}")
 
     @spec_app.command("list")
     def spec_list_cmd(root: Optional[Path] = ROOT_OPTION) -> None:
@@ -1407,9 +1412,9 @@ if HAS_TYPER:
     ) -> None:
         """Carry out open tasks of a spec unattended, on a copy; only tested changes are kept."""
         if budget <= 0:
-            raise typer.BadParameter("Budget must be greater than zero")
+            raise typer.BadParameter(t("Budget must be greater than zero"))
         if task and everything:
-            raise typer.BadParameter("--task names one task; --all runs every open one")
+            raise typer.BadParameter(t("--task names one task; --all runs every open one"))
         console, workspace = make_console(), resolve_workspace(root)
 
         def make_executor() -> AutonomousExecutor:
@@ -1461,7 +1466,7 @@ if HAS_TYPER:
     ) -> None:
         """Redo the tasks finished with an old wording of a requirement, and only those."""
         if budget <= 0:
-            raise typer.BadParameter("Budget must be greater than zero")
+            raise typer.BadParameter(t("Budget must be greater than zero"))
         console, workspace = make_console(), resolve_workspace(root)
 
         def make_executor() -> AutonomousExecutor:
@@ -1495,7 +1500,7 @@ if HAS_TYPER:
     ) -> None:
         """Write one property test per requirement, run it, and keep the results beside the spec."""
         if budget <= 0:
-            raise typer.BadParameter("Budget must be greater than zero")
+            raise typer.BadParameter(t("Budget must be greater than zero"))
         console, workspace = make_console(), resolve_workspace(root)
         gateway = AIGateway(credential_manager=CredentialManager())
         try:
@@ -1540,7 +1545,7 @@ if HAS_TYPER:
         """Run queued tasks unattended, applying only changes whose tests pass."""
         _narrowed(Policy(), deny, allow)
         if total_budget <= 0:
-            raise typer.BadParameter("Total budget must be greater than zero")
+            raise typer.BadParameter(t("Total budget must be greater than zero"))
         chosen_effort = _effort(effort)
         workspace = resolve_workspace(root)
         console = make_console()
@@ -1569,7 +1574,7 @@ if HAS_TYPER:
             if side_by_side is not None:
                 side_by_side.finished(record)
             color = "green" if record.status == "succeeded" else "red"
-            console.print(f"[{color}]{record.id} {record.status}[/{color}]")
+            console.print(f"[{color}]{record.id} {t(record.status)}[/{color}]")
 
         worker = TaskWorker(
             TaskStore(),
@@ -1588,13 +1593,20 @@ if HAS_TYPER:
                 asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, running.cancel)
             await running
 
-        console.print(f"[bold cyan]Working[/bold cyan] [dim]{escape(str(workspace))}[/dim]")
+        console.print(f"[bold cyan]{t('Working')}[/bold cyan] [dim]{escape(str(workspace))}[/dim]")
         try:
             asyncio.run(run_worker())
         except (KeyboardInterrupt, asyncio.CancelledError):
-            console.print("[yellow]Stopped.[/yellow] [dim]Unfinished work stays queued.[/dim]")
+            console.print(
+                f"[yellow]{t('Stopped.')}[/yellow] [dim]{t('Unfinished work stays queued.')}[/dim]"
+            )
         console.print(
-            f"{worker.completed} succeeded, {worker.failed} failed, ${worker.spent_usd:.4f} spent"
+            t(
+                "{done} succeeded, {failed} failed, ${spent} spent",
+                done=worker.completed,
+                failed=worker.failed,
+                spent=f"{worker.spent_usd:.4f}",
+            )
         )
         if worker.failed:
             raise typer.Exit(code=1)
@@ -1612,8 +1624,7 @@ if HAS_TYPER:
     ) -> None:
         """Run the affected tests whenever you save, and offer to fix what fails."""
         if budget <= 0:
-            raise typer.BadParameter("Budget must be greater than zero")
-        language.load()
+            raise typer.BadParameter(t("Budget must be greater than zero"))
         workspace, console = resolve_workspace(root), make_console()
         if not isolation_available():
             console.print(f"[red]{escape(why_impossible())}[/red]")
@@ -1643,7 +1654,6 @@ if HAS_TYPER:
 
     def network_server(name: str) -> McpServerConfig:
         """Find a server with an address in the user's settings."""
-        language.load()
         manager = ConfigManager()
         server = manager.load_config().mcp_servers.get(name)
         if server is None or not server.url:
@@ -1695,7 +1705,6 @@ if HAS_TYPER:
     @permissions_app.command("list")
     def permissions_list_cmd(root: Optional[Path] = ROOT_OPTION) -> None:
         """List the rules with the file each comes from."""
-        language.load()
         manager = ConfigManager(resolve_workspace(root))
         render_rules(
             make_console(), policy_from(manager.load_config()), str(manager.global_config_path)
@@ -1717,8 +1726,7 @@ if HAS_TYPER:
     ) -> None:
         """Show what the rules say about one action, and which rule decides. Runs nothing."""
         if access not in {"read", "write", "net", "full"}:
-            raise typer.BadParameter("Access must be read, write, net, or full")
-        language.load()
+            raise typer.BadParameter(t("Access must be read, write, net, or full"))
         policy, console = _rules(root, deny, allow), make_console()
         kind, _, rest = what.partition(":")
         if kind == "edit" and rest:
@@ -1748,7 +1756,7 @@ if HAS_TYPER:
         except RuntimeError as exc:
             console.print(f"[red]{escape(str(exc))}[/red]")
             raise typer.Exit(code=1) from exc
-        console.print(f"[green]✓ Undone:[/green] {escape(manifest['description'])}")
+        console.print(f"[green]✓ {t('Undone:')}[/green] {escape(manifest['description'])}")
         for entry in manifest["files"]:
             verb = t("Restored") if entry["blob"] else t("Removed")
             console.print(f"  {verb} {escape(entry['path'])}")
@@ -1764,7 +1772,11 @@ if HAS_TYPER:
                 "Project": str(workspace),
                 "Git": project.git_branch,
                 "Model": resolve_default_model(CredentialManager().load_credentials()),
-                "Queue": f"{counts.get(QUEUED, 0)} queued, {counts.get(RUNNING, 0)} running",
+                "Queue": t(
+                    "{queued} queued, {running} running",
+                    queued=counts.get(QUEUED, 0),
+                    running=counts.get(RUNNING, 0),
+                ),
             }
         )
 
@@ -1779,7 +1791,6 @@ if HAS_TYPER:
         workspace = resolve_workspace(None)
         seen = ledger.overview(days, workspace)
         if not as_json:
-            language.load()
             render_overview(make_console(), seen)
             return
         part = shares(seen)
@@ -1809,7 +1820,6 @@ if HAS_TYPER:
         root: Optional[Path] = ROOT_OPTION,
     ) -> None:
         """List the saved conversations of this project, newest first."""
-        language.load()
         workspace, console = resolve_workspace(root), make_console()
         found, unreadable = SessionManager().summaries(str(workspace), search.strip(), limit)
         # One line each in a terminal; a pipe or a file gets the whole text, for grep.
@@ -1867,7 +1877,6 @@ if HAS_TYPER:
         ),
     ) -> None:
         """Update Anka the way it was installed, from where it was installed."""
-        language.load()
         console = make_console()
         code = update.check(console) if check else update.update(console)
         if code:

@@ -25,6 +25,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.31.
 | `anka review` | Only committed changes, up to 150,000 characters of diff. Tried with stand-ins for GitHub, not yet on real pull requests. |
 | `anka acp` | Not tried in a real editor yet. |
 | Notes | Kept by the path of the project, so a moved project starts without them. |
+| Commands in other languages | The help screens (`anka --help` and each command's `--help`), option names and option descriptions stay English, as do the messages that Click and Typer write themselves, such as `Usage:` and `Missing argument`. Commit messages, GitHub comments and the requests sent to models stay English. Task status words in `anka run` and `anka work` output are translated, but a value that a plugin or a model wrote is shown as it is. |
 | Languages of the console | Translations other than Turkish and English were written by a model and not yet read by native speakers. Corrections are welcome in `anka/cli/languages`. Languages written from right to left are missing. |
 | Pages | `look_at_page` sees the page as a headless Chrome shows it one second after the load event. Scripts that wait longer, clicks, logins, and hover states are not covered. Layout checks find only width and cut-off text; overlapping elements are not checked. |
 | Page picture | Only the window, not the whole page. Large pictures are sent as JPEG; if still over 3.5 MB, none is sent. |
