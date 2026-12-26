@@ -631,6 +631,8 @@ if HAS_TYPER:
                 console.print(t("No page tests are kept in this project"))
                 return
             browser = pages.find_browser(ConfigManager().load_config().browser)
+            # Typed by the user here: the kept tests of this project run in turns from now on.
+            play.agree(root)
             failed = False
             for name in names:
                 report = play.run_saved(
@@ -640,14 +642,15 @@ if HAS_TYPER:
                 console.print(t("Test {name}:", name=name))
                 for number, outcome in enumerate(report.outcomes, 1):
                     mark = "ok  " if outcome.done else "FAIL"
-                    console.print(f"  {mark} {number}. {outcome.step.said()}: {outcome.text}")
+                    said = f"{outcome.step.said().shown()}: {play.show(outcome.text)}"
+                    console.print(f"  {mark} {number}. {said}")
                 if report.failed:
-                    console.print(f"  FAIL {report.failed}")
+                    console.print(f"  FAIL {play.show(report.failed)}")
                 elif report.failure:
                     shot = config_root() / "plays" / f"{name}.png"
                     console.print(t("  A picture of the failure: {path}", path=str(shot)))
         except play.PlayError as exc:
-            console.print(str(exc))
+            console.print(play.show(exc.args[0]))
             failed = True
         if failed:
             raise typer.Exit(code=1)

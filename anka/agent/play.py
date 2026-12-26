@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import difflib
+import hashlib
 import json
 import re
 import threading
@@ -18,9 +19,12 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from urllib.parse import urlsplit
 
 from anka.agent import pages, point
 from anka.agent.devtools import DevTools
+from anka.cli.language import t
+from anka.workspace import config_root
 
 ACTIONS = ("open", "click", "type", "choose", "press", "wait_for", "expect", "picture")
 ACTING = ("click", "type", "choose", "press")
@@ -158,12 +162,42 @@ REST_LIMIT = 5.0
 QUIET = 0.3
 
 
+class Say(str):
+    """A text for the model, in English; ``shown`` is the same text in the person's language."""
+
+    def __new__(cls, english: str, /, **values: Any) -> "Say":
+        plain = {name: _joined(value, str) for name, value in values.items()}
+        item = super().__new__(cls, english.format(**plain) if values else english)
+        item.key, item.values = english, values
+        return item
+
+    def shown(self) -> str:
+        values = {name: _joined(value, show) for name, value in self.values.items()}
+        return t(self.key, **values)
+
+
+def show(text: Any) -> str:
+    """The text as the person reads it: translated when it is a Say, else as it is."""
+    return text.shown() if isinstance(text, Say) else str(text)
+
+
+def _joined(value: Any, one: Callable[[Any], str]) -> str:
+    """A list of texts is one text, its items in order and separated by semicolons."""
+    if isinstance(value, list):
+        return "; ".join(one(item) for item in value)
+    return one(value)
+
+
 class PlayError(ValueError):
     """A step that is not allowed, or that cannot be read; the message is for the model."""
 
 
 class Refused(Exception):
     """A step that did not work on the page; the text says what is there instead."""
+
+    def __init__(self, text: Say) -> None:
+        super().__init__(text)
+        self.text = text
 
 
 @dataclass
@@ -179,24 +213,31 @@ class Step:
     # Set when the text went into a password field; the answer then does not repeat it.
     secret: bool = False
 
-    def said(self) -> str:
+    def said(self) -> Say:
         """The step as a person reads it, for the answer."""
         if self.action == "open":
-            return f"open {self.target}"
+            return Say("open {target}", target=self.target)
         if self.action == "type":
-            shown = "(hidden)" if self.secret else f'"{_short(self.text)}"'
-            return f"type {shown} in {_short(self.target)}"
+            if self.secret:
+                return Say("type (hidden) in {target}", target=_short(self.target))
+            return Say(
+                'type "{text}" in {target}', text=_short(self.text), target=_short(self.target)
+            )
         if self.action == "choose":
-            return f'choose "{_short(self.text)}" in {_short(self.target)}'
+            return Say(
+                'choose "{text}" in {target}', text=_short(self.text), target=_short(self.target)
+            )
         if self.action == "press":
-            return f"press {self.text}"
+            return Say("press {key}", key=self.text)
         if self.action == "wait_for":
-            return f'wait for "{_short(self.text or self.target)}"'
+            return Say('wait for "{text}"', text=_short(self.text or self.target))
         if self.action == "expect":
-            return f"expect {self.expect} {_short(self.target or self.text)}"
+            return Say(
+                "expect {kind} {text}", kind=self.expect, text=_short(self.target or self.text)
+            )
         if self.action == "picture":
-            return "picture"
-        return f"click {_short(self.target or self.selector)}"
+            return Say("picture")
+        return Say("click {target}", target=_short(self.target or self.selector))
 
 
 @dataclass
@@ -325,8 +366,11 @@ def pick(items: Sequence[Dict[str, Any]], step: Step, fields: bool = False) -> D
             close = difflib.get_close_matches(step.target, names, n=5, cutoff=0.4)
             listed = "; ".join(f'"{_short(name, 60)}"' for name in close)
             raise Refused(
-                f"no element is named {_short(step.target)}. "
-                f"What is there instead: {listed or 'no names close to it'}"
+                Say(
+                    "no element is named {target}. What is there instead: {listed}",
+                    target=_short(step.target),
+                    listed=listed or "no names close to it",
+                )
             )
         matches = []
         for item in found:
@@ -339,13 +383,20 @@ def pick(items: Sequence[Dict[str, Any]], step: Step, fields: bool = False) -> D
     if fields:
         matches = [item for item in matches if item["field"]]
         if not matches:
-            raise Refused(f"{_short(step.target)} is not a field that takes text or a choice")
+            raise Refused(
+                Say(
+                    "{target} is not a field that takes text or a choice",
+                    target=_short(step.target),
+                )
+            )
     if step.nth:
         if step.nth > len(matches):
-            raise Refused(f"there are {len(matches)} matches, not {step.nth}")
+            raise Refused(
+                Say("there are {found} matches, not {nth}", found=len(matches), nth=step.nth)
+            )
         return matches[step.nth - 1]
     if not matches:
-        raise Refused(f"no element matches {_short(step.selector)}")
+        raise Refused(Say("no element matches {selector}", selector=_short(step.selector)))
     if len(matches) > 1:
         lines = []
         for number, item in enumerate(matches[:MAX_MATCHES], 1):
@@ -355,9 +406,13 @@ def pick(items: Sequence[Dict[str, Any]], step: Step, fields: bool = False) -> D
         more = " (more not listed)" if len(matches) > MAX_MATCHES else ""
         named = _short(step.target or step.selector)
         raise Refused(
-            f"{len(matches)} elements are named {named}{more}: "
-            + " ".join(lines)
-            + " Say which one with nth."
+            Say(
+                "{found} elements are named {named}{more}: {lines} Say which one with nth.",
+                found=len(matches),
+                named=named,
+                more=more,
+                lines=" ".join(lines),
+            )
         )
     return matches[0]
 
@@ -387,7 +442,7 @@ def perform(
             return report
     except (RuntimeError, OSError, ValueError, KeyError) as exc:
         report = Report()
-        report.failed = f"The page did not open: {exc}"
+        report.failed = Say("The page did not open: {reason}", reason=str(exc))
         return report
 
 
@@ -413,7 +468,7 @@ def run(
         try:
             done, text = _step(page, step, report, open_url, stop)
         except Refused as exc:
-            done, text = False, str(exc)
+            done, text = False, exc.text
         everything = page.result.problems + page.result.blocked
         report.outcomes.append(Outcome(step, done, text, everything[seen:]))
         if not done and report.failure is None:
@@ -435,29 +490,33 @@ def _step(
     started = time.monotonic()
     if step.action == "open":
         page.navigate(open_url(step.target))
-        return True, "opened"
+        return True, Say("opened")
     if step.action == "picture":
         report.picture = pages._picture(client)
-        return (True, "picture taken") if report.picture else (False, "no picture could be taken")
+        if report.picture:
+            return True, Say("picture taken")
+        return False, Say("no picture could be taken")
     if step.action == "wait_for":
         needle = step.text or step.target
         if _wait_text(client, needle, stop):
-            return True, f"{_short(needle)} is on the page"
-        return False, f"{_short(needle)} did not come; the page says: {_snippet(client)}"
+            return True, Say("{text} is on the page", text=_short(needle))
+        return False, Say(
+            "{text} did not come; the page says: {page}", text=_short(needle), page=_snippet(client)
+        )
     if step.action == "expect":
         return _expect(client, step)
     if step.action == "press":
         _press(client, step.text)
         _rest(page, started)
-        return True, f"pressed {step.text}"
+        return True, Say("pressed {key}", key=step.text)
     listed = _call(client, LIST, {"selector": step.selector} if step.selector else {})
     if not isinstance(listed, dict) or listed.get("error"):
-        raise Refused("that is not a CSS selector")
+        raise Refused(Say("that is not a CSS selector"))
     items = listed.get("items", [])
     if step.action == "type":
         item = pick(items, step, fields=True)
         if item["password"] and not page.local_host:
-            raise Refused("a password is not typed on a page that is not on this computer")
+            raise Refused(Say("a password is not typed on a page that is not on this computer"))
         x, y = _place(client, item)
         _click(client, x, y)
         _call(client, SELECT, item["id"])
@@ -465,31 +524,37 @@ def _step(
         _rest(page, started)
         if item["password"]:
             step.secret = True
-            return True, "typed a value in a password field of a page on this computer"
-        return True, f"typed in {_short(item['name'] or item['tag'])}"
+            return True, Say("typed a value in a password field of a page on this computer")
+        return True, Say("typed in {name}", name=_short(item["name"] or item["tag"]))
     if step.action == "choose":
         item = pick(items, step, fields=True)
         if item["tag"] == "select":
             if _call(client, ACT, item["id"], "choose", step.text) == "no option":
-                raise Refused(f"{_short(item['name'])} has no option {_short(step.text)}")
+                raise Refused(
+                    Say(
+                        "{name} has no option {text}",
+                        name=_short(item["name"]),
+                        text=_short(step.text),
+                    )
+                )
             _rest(page, started)
-            return True, f'chose "{_short(step.text)}"'
+            return True, Say('chose "{text}"', text=_short(step.text))
         x, y = _place(client, item)
         _click(client, x, y)
         option = pick(_call(client, LIST, {}).get("items", []), Step("click", target=step.text))
         x, y = _place(client, option)
         _click(client, x, y)
         _rest(page, started)
-        return True, f'chose "{_short(step.text)}"'
+        return True, Say('chose "{text}"', text=_short(step.text))
     item = pick(items, step)
     if item["type"] == "file":
-        raise Refused("uploads are not done; say which file the page needs instead")
+        raise Refused(Say("uploads are not done; say which file the page needs instead"))
     if item["disabled"]:
-        raise Refused(f"{_short(item['name'] or item['tag'])} is disabled")
+        raise Refused(Say("{name} is disabled", name=_short(item["name"] or item["tag"])))
     x, y = _place(client, item)
     _click(client, x, y)
     _rest(page, started)
-    return True, f"clicked {_short(item['name'] or item['tag'])}"
+    return True, Say("clicked {name}", name=_short(item["name"] or item["tag"]))
 
 
 def _place(client: DevTools, item: Dict[str, Any]) -> Tuple[float, float]:
@@ -497,12 +562,16 @@ def _place(client: DevTools, item: Dict[str, Any]) -> Tuple[float, float]:
     name = _short(item["name"] or item["tag"])
     spot = _call(client, PLACE, item["id"])
     if not isinstance(spot, dict):
-        raise Refused(f"{name} is no longer on the page")
+        raise Refused(Say("{name} is no longer on the page", name=name))
     if not spot["sized"]:
-        raise Refused(f"{name} has no size on the page, so nobody can see it")
+        raise Refused(Say("{name} has no size on the page, so nobody can see it", name=name))
     if not spot["clear"]:
         raise Refused(
-            f"{name} is covered by {spot['cover']}. Close that first, or say which element to use"
+            Say(
+                "{name} is covered by {cover}. Close that first, or say which element to use",
+                name=name,
+                cover=spot["cover"],
+            )
         )
     return spot["x"], spot["y"]
 
@@ -540,30 +609,33 @@ def _rest(page: pages.Page, started: float) -> None:
             return
 
 
-def _expect(client: DevTools, step: Step) -> Tuple[bool, str]:
+def _expect(client: DevTools, step: Step) -> Tuple[bool, Say]:
     text = _evaluate(client, "document.body ? document.body.innerText : ''") or ""
     if step.expect == "text":
         ok = _norm(step.target) in _norm(text)
-        said = "is on the page" if ok else "is not on the page"
-        return ok, f"{_short(step.target)} {said}"
+        if ok:
+            return ok, Say("{text} is on the page", text=_short(step.target))
+        return ok, Say("{text} is not on the page", text=_short(step.target))
     if step.expect == "gone":
         ok = _norm(step.target) not in _norm(text)
-        said = "is gone" if ok else "is still on the page"
-        return ok, f"{_short(step.target)} {said}"
+        if ok:
+            return ok, Say("{text} is gone", text=_short(step.target))
+        return ok, Say("{text} is still on the page", text=_short(step.target))
     listed = _call(client, LIST, {})
     items = listed.get("items", []) if isinstance(listed, dict) else []
     if step.expect == "value":
         item = pick(items, step, fields=True)
         if item["password"]:
-            raise Refused("the value of a password field is not read")
-        ok = item["value"] == step.text
-        return ok, f"the value is {_short(item['value'])}" + (
-            "" if ok else f", not {_short(step.text)}"
+            raise Refused(Say("the value of a password field is not read"))
+        if item["value"] == step.text:
+            return True, Say("the value is {value}", value=_short(item["value"]))
+        return False, Say(
+            "the value is {value}, not {text}", value=_short(item["value"]), text=_short(step.text)
         )
     shown = len([item for item in items if _norm(step.target) in _norm(item["name"])])
-    return shown == step.count, f"{shown} found" + (
-        "" if shown == step.count else f", not {step.count}"
-    )
+    if shown == step.count:
+        return True, Say("{found} found", found=shown)
+    return False, Say("{found} found, not {count}", found=shown, count=step.count)
 
 
 def _wait_text(client: DevTools, needle: str, stop: Optional[threading.Event]) -> bool:
@@ -619,7 +691,7 @@ class Saved:
 
 def check_name(name: str) -> str:
     if not NAME.fullmatch(name):
-        raise PlayError("a name is lower-case letters, digits, - or _, up to 40 characters")
+        raise PlayError(Say("a name is lower-case letters, digits, - or _, up to 40 characters"))
     return name
 
 
@@ -653,7 +725,89 @@ def save(root: Path, name: str, page_value: str, width: int, steps: List[Step]) 
         "steps": [_record(step) for step in steps],
     }
     _write(path, body)
+    _trust_change(
+        lambda body: (
+            body.setdefault("made", {}).setdefault(_key(root), {}).update({name: _digest(path)})
+        )
+    )
     return path
+
+
+# Which kept tests this computer made, and which projects the user ran by hand. The record is in
+# the user's own folder, so a project cannot put itself on the list.
+def _trust_file() -> Path:
+    return config_root() / "plays" / "trust.json"
+
+
+def _trust_read() -> Dict[str, Any]:
+    try:
+        body = json.loads(_trust_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def _trust_change(change: Callable[[Dict[str, Any]], None]) -> None:
+    body = _trust_read()
+    change(body)
+    _trust_file().parent.mkdir(parents=True, exist_ok=True)
+    _trust_file().write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
+
+
+def _key(root: Path) -> str:
+    return str(root.resolve())
+
+
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def agree(root: Path) -> None:
+    """The user ran this project's kept tests by hand: they run again in turns without asking."""
+
+    def change(body: Dict[str, Any]) -> None:
+        agreed = body.setdefault("agreed", [])
+        if _key(root) not in agreed:
+            agreed.append(_key(root))
+
+    _trust_change(change)
+
+
+def failures(report: "Report") -> Say:
+    """Each step that did not pass, with what it said: for the model and for the person."""
+    told = [
+        Say(
+            "step {number}: {said}: {text}",
+            number=number,
+            said=outcome.step.said(),
+            text=outcome.text,
+        )
+        for number, outcome in enumerate(report.outcomes, 1)
+        if not outcome.done
+    ]
+    if told:
+        return Say("{steps}", steps=told)
+    return Say("{reason}", reason=report.failed or Say("no step ran"))
+
+
+def not_run(root: Path, saved: "Saved", server: bool) -> Say | str:
+    """Why a kept test does not run in a turn of the agent; "" when it runs.
+
+    A test that came from another copy of the project runs only after the user ran it by hand.
+    A page on this computer needs the project's own server, when one runs in this conversation.
+    """
+    body = _trust_read()
+    agreed = _key(root) in body.get("agreed", [])
+    made = body.get("made", {}).get(_key(root), {})
+    path = root / PLAYS / f"{saved.name}.json"
+    if not agreed and not (path.is_file() and made.get(saved.name) == _digest(path)):
+        return Say("came from another copy of this project; run `anka play` to run it")
+    if saved.page.lower().startswith(("http://", "https://")):
+        if not pages.is_local(urlsplit(saved.page).hostname):
+            return Say("not on this computer")
+        if not server:
+            return Say("no server")
+    return ""
 
 
 def keep_last(root: Path, page_value: str, width: int, steps: List[Step]) -> None:
@@ -666,13 +820,13 @@ def read(path: Path, name: str) -> Saved:
     try:
         body = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise PlayError(f"{name} cannot be read: {exc}") from exc
+        raise PlayError(Say("{name} cannot be read: {reason}", name=name, reason=str(exc))) from exc
     if not isinstance(body, dict) or not isinstance(body.get("page"), str):
-        raise PlayError(f"{name} has no page")
+        raise PlayError(Say("{name} has no page", name=name))
     try:
         width = int(body.get("width") or DEFAULT_WIDTH)
     except (TypeError, ValueError) as exc:
-        raise PlayError(f"{name}: width must be a number of pixels") from exc
+        raise PlayError(Say("{name}: width must be a number of pixels", name=name)) from exc
     return Saved(name, body["page"], width, parse(body.get("steps")))
 
 
@@ -687,15 +841,30 @@ def load(root: Path, name: str) -> Saved:
     check_name(name)
     path = root / PLAYS / f"{name}.json"
     if not path.is_file():
-        raise PlayError(f"there is no test named {name}")
+        raise PlayError(Say("there is no test named {name}", name=name))
     return read(path, name)
 
 
 def last(root: Path) -> Saved:
     path = root / LAST
     if not path.is_file():
-        raise PlayError("no page was played in this project yet; use_page runs it first")
+        raise PlayError(Say("no page was played in this project yet; use_page runs it first"))
     return read(path, "the last page run")
+
+
+@dataclass
+class Kept:
+    """What one kept test of a project came to in a turn: passed, failed, or not run, and why."""
+
+    name: str
+    status: str
+    text: Any = ""
+
+    def as_dict(self) -> Dict[str, str]:
+        return {"name": self.name, "status": self.status, "text": str(self.text)}
+
+    def shown(self) -> str:
+        return show(self.text)
 
 
 def run_saved(
@@ -706,7 +875,7 @@ def run_saved(
     The first failed step's picture is written to ``picture_folder`` when one is given.
     """
     if not browser:
-        raise PlayError("no Chrome, Chromium or Edge is installed to run the test with")
+        raise PlayError(Say("no Chrome, Chromium or Edge is installed to run the test with"))
     inside = point.project_inside(root)
     url = point.address_of(root, saved.page, inside)
     urls = {}

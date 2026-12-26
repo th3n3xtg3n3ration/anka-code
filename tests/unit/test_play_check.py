@@ -113,5 +113,5 @@ async def test_a_kept_test_that_fails_after_a_change_goes_back_to_the_model(proj
         "The kept page tests fail after your change" in text and "saving:" in text
         for text in repair
     )
-    passed, failed = await agent.toolbox.run_kept_tests()
-    assert (passed, failed) == (1, [])
+    results = await agent.toolbox.run_kept_tests()
+    assert [(item.name, item.status) for item in results] == [("saving", "passed")]

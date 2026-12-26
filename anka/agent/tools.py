@@ -1838,35 +1838,38 @@ class Toolbox(WorkspaceTools):
             )
         return ToolOutcome(text, failed=not report.passed, note=f"{width} px", images=images)
 
-    async def run_kept_tests(self) -> Tuple[int, List[str]]:
-        """Run the kept page tests of project pages again; the count that passed, and what failed.
+    async def run_kept_tests(self) -> List[play.Kept]:
+        """Run the kept page tests of this project again, once a turn ends; what came of each.
 
-        Tests whose page is an address are left out: the server that serves it is not known here.
+        Tests from another copy of the project, pages on this computer without a server of this
+        conversation, and addresses that are not on this computer are not run; the answer says so.
         """
         if self.browser is None:
-            return 0, []
-        passed, failed = 0, []
+            return []
+        server = self.programs is not None and bool(self.programs.running())
+        results = []
         for name in play.names(self.root_path):
             try:
                 saved = play.load(self.root_path, name)
-                if saved.page.lower().startswith(("http://", "https://")):
-                    continue
+            except play.PlayError as exc:
+                results.append(play.Kept(name, "failed", exc.args[0]))
+                continue
+            why = play.not_run(self.root_path, saved, server)
+            if why:
+                results.append(play.Kept(name, "not run", why))
+                continue
+            try:
                 report = await asyncio.to_thread(
                     play.run_saved, self.root_path, saved, self.browser, config_root() / "plays"
                 )
             except play.PlayError as exc:
-                failed.append(f"{name}: {exc}")
+                results.append(play.Kept(name, "failed", exc.args[0]))
                 continue
             if report.passed:
-                passed += 1
+                results.append(play.Kept(name, "passed"))
                 continue
-            told = [
-                f"step {number}: {outcome.step.said()}: {outcome.text}"
-                for number, outcome in enumerate(report.outcomes, 1)
-                if not outcome.done
-            ]
-            failed.append(f"{name}: " + ("; ".join(told) or report.failed or "no step ran"))
-        return passed, failed
+            results.append(play.Kept(name, "failed", play.failures(report)))
+        return results
 
     async def _may_act(self, url: str, others: Iterable[str], turn: TurnContext) -> None:
         """Clicking and typing change the user's page, so they follow the rules of commands.
