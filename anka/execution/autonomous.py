@@ -832,6 +832,8 @@ class AutonomousExecutor:
                 other_rules=self.other_rules,
             )
             agent.effort = self.effort
+            # A model named on the command line stays for every job of this run.
+            agent.model_pinned = bool(self.model_name)
             agent.toolbox.project = self.project
             self.validator.project = self.project
             work = self._work_until_it_holds if self.until else self._work_and_test

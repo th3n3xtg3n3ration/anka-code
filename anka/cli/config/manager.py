@@ -59,6 +59,21 @@ class EndpointConfig(BaseModel):
     output_usd_per_million: float = Field(default=0.0, ge=0)
 
 
+class ModelRolesConfig(BaseModel):
+    """Models for particular jobs; empty uses the current model. Only from the user's own file."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Requests in plan mode.
+    plan: str = ""
+    # Sub-agents, research and specialists that have no model of their own.
+    subagents: str = ""
+    # /review and `anka review`.
+    review: str = ""
+    # Summaries of a long conversation, by /compact or when it has to make room.
+    summary: str = ""
+
+
 class McpToolsConfig(BaseModel):
     """Which tools of a server Anka offers; names as the server gives them."""
 
@@ -209,6 +224,8 @@ class AnkaCLIConfig(BaseModel):
     endpoints: Dict[str, EndpointConfig] = Field(default_factory=dict)
     # Models that take over, in this order, when the chosen one does not answer.
     fallback_models: List[str] = Field(default_factory=list)
+    # Other models for some jobs; see ModelRolesConfig.
+    models: ModelRolesConfig = Field(default_factory=ModelRolesConfig)
     mcp_servers: Dict[str, McpServerConfig] = Field(default_factory=dict)
     search: SearchConfig = Field(default_factory=SearchConfig)
     # Hosts that commands with network access may reach; from the global file alone.
@@ -248,6 +265,7 @@ class AnkaCLIConfig(BaseModel):
 PERSONAL_SETTINGS = (
     "endpoints",
     "fallback_models",
+    "models",
     "mcp_servers",
     "search",
     "sandbox",

@@ -426,10 +426,6 @@ def _default_gateway() -> Any:
     return MeteredGateway(AIGateway(credential_manager=CredentialManager()))
 
 
-def _default_model(gateway: Any) -> str:
-    return getattr(gateway, "gateway", gateway).default_model()
-
-
 @dataclass(frozen=True)
 class Rules:
     """What `anka run` gives its agents: the user's permissions and effort setting."""
@@ -454,6 +450,7 @@ async def _ask_reviewer(
     request: str,
     budget: float,
     rules: Rules,
+    pinned: bool,
 ) -> str:
     with tempfile.TemporaryDirectory(prefix="anka-reviewer-") as folder:
         agent = Agent(
@@ -468,6 +465,8 @@ async def _ask_reviewer(
             policy=rules.policy,
         )
         agent.effort = rules.effort
+        # Only a model named on the command line stays; otherwise the user's review setting applies.
+        agent.model_pinned = pinned
         # No commands, no programs, no servers: nothing from the change runs.
         agent.toolbox.only = EXPLORING
         agent.instructions = instructions
@@ -493,6 +492,7 @@ async def _every_check(
     title: str,
     budget: float,
     rules: Rules,
+    pinned: bool,
 ) -> List[CheckResult]:
     request = (
         f"Review this change. Its title: {json.dumps(title, ensure_ascii=False)}\n\n"
@@ -505,7 +505,7 @@ async def _every_check(
             parts.append(f"Guidance of the project, from its base branch:\n{guidance}")
         share = budget / len(checks)
         answer = await _ask_reviewer(
-            gateway, model, checkout, "\n\n".join(parts), request, share, rules
+            gateway, model, checkout, "\n\n".join(parts), request, share, rules, pinned
         )
         return parse_answer(answer, check.name)
 
@@ -524,6 +524,7 @@ def _review(
     model: str,
     budget: float,
     rules: Rules,
+    pinned: bool,
     continued: bool = False,
 ) -> ReviewOutcome:
     outcome = ReviewOutcome(label, head, base=base)
@@ -545,7 +546,7 @@ def _review(
     if starter is not None and not continued:  # A continued review shares the budget before it.
         starter(budget)
     outcome.results = asyncio.run(
-        _every_check(gateway, model, checkout, checks, guidance, diff, title, budget, rules)
+        _every_check(gateway, model, checkout, checks, guidance, diff, title, budget, rules, pinned)
     )
     # Where each finding's line is in the diff, so that its key does not depend on the wording.
     lines = commentable_lines(diff)
@@ -576,10 +577,12 @@ def run_review(
     if budget <= 0:
         raise ReviewError(t("Budget must be greater than zero"))
     gateway = gateway or _default_gateway()
-    model = model or _default_model(gateway)
+    # A model named here stays for the whole review; the user's review setting is used otherwise.
+    pinned = model is not None
+    model = model or getattr(gateway, "gateway", gateway).default_model()
     rules = _rules(root, config)
     if pr is None:
-        return _branch_review(root, base, model, budget, gateway, rules)
+        return _branch_review(root, base, model, budget, gateway, rules, pinned)
     info = read_pull_request(root, pr)
     with fresh_checkout(root, f"pull/{pr}/head") as checkout:
         _git(root, "fetch", "--quiet", "origin", info.base, timeout=600.0)
@@ -596,6 +599,7 @@ def run_review(
             model=model,
             budget=budget,
             rules=rules,
+            pinned=pinned,
         )
     if comment:
         outcome.posted = _post(root, info.number, outcome)
@@ -603,7 +607,13 @@ def run_review(
 
 
 def _branch_review(
-    root: Path, base: Optional[str], model: str, budget: float, gateway: Any, rules: Rules
+    root: Path,
+    base: Optional[str],
+    model: str,
+    budget: float,
+    gateway: Any,
+    rules: Rules,
+    pinned: bool,
 ) -> ReviewOutcome:
     name = base or _default_branch(root)
     base_commit = _commit(root, name)
@@ -624,6 +634,7 @@ def _branch_review(
             model=model,
             budget=budget,
             rules=rules,
+            pinned=pinned,
         )
 
 
@@ -710,9 +721,10 @@ def run_fix(
     meter = gateway or _default_gateway()
     if not isinstance(meter, MeteredGateway):
         meter = MeteredGateway(meter)
-    model = model or _default_model(meter)
+    pinned = model is not None
+    model = model or meter.gateway.default_model()
     rules = _rules(root, config)
-    review = _branch_review(root, base, model, budget, meter, rules)
+    review = _branch_review(root, base, model, budget, meter, rules, pinned)
     if console is not None:
         show_review(console, review)
     fix = FixOutcome(review)
@@ -736,7 +748,7 @@ def run_fix(
     executor = AutonomousExecutor(
         root_path=root,
         console=console,
-        model_name=model,
+        model_name=model if pinned else None,
         gateway=meter,
         input_reader=input_reader,
         chooser=chooser,
@@ -761,7 +773,7 @@ def run_fix(
         fix.note = t("The repair is applied, but there is no budget left to review it")
     else:
         try:
-            fix.after = _repaired_review(root, review, fix.files, model, left, meter, rules)
+            fix.after = _repaired_review(root, review, fix.files, model, left, meter, rules, pinned)
         except (ReviewError, GitHubError) as exc:
             fix.note = t(
                 "The repair is applied, but its review failed: {why}", why=_one_line(str(exc))
@@ -826,6 +838,7 @@ def _repaired_review(
     budget: float,
     gateway: Any,
     rules: Rules,
+    pinned: bool,
 ) -> ReviewOutcome:
     """Review the reviewed commit with the repair on top, as one more commit that no ref names."""
     with _detached(root, review.head) as checkout:
@@ -862,6 +875,7 @@ def _repaired_review(
             model=model,
             budget=budget,
             rules=rules,
+            pinned=pinned,
             continued=True,
         )
 

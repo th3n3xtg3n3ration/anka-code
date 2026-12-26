@@ -107,6 +107,8 @@ NO_IMAGE_SUPPORT = re.compile(r"image|vision|multimodal", re.IGNORECASE)
 # About what providers count for a screenshot.
 IMAGE_TOKENS = 1_500
 CHANGED_HISTORY = "bound to a different conversation"
+# The modes whose requests take the model the user set for them; see ModelRolesConfig.
+MODE_JOBS = {"plan": "plan", "review": "review"}
 
 
 @dataclass
@@ -200,6 +202,8 @@ class Agent:
         self._replacement = ""
         # "low", "medium" or "high" for every request; empty leaves it to the model.
         self.effort = ""
+        # True when the user named the model of this agent with --model: no job takes another.
+        self.model_pinned = False
         # Who hears that a model takes no effort setting; a helper passes it on.
         self._tell = self.events.notice
         # Whether the hooks heard of this conversation, and what they added for its start.
@@ -287,6 +291,8 @@ class Agent:
         ``into`` collects the usage, also when the request fails.
         """
         started = time.monotonic()
+        self.gateway.check_roles()  # A job's model that cannot be used stops the work at once.
+        model = self.model_for(MODE_JOBS.get(mode, ""), model)
         report = TurnReport(usage=into or TaskUsage())
         # Whoever starts helpers and unattended work runs the hooks around them.
         own = mode not in {UNATTENDED, "research"}
@@ -378,8 +384,15 @@ class Agent:
         for problem in problems:
             self.events.notice(t("A hook failed: {problem}", problem=problem))
 
+    def model_for(self, job: str, model: str) -> str:
+        """Return the model the user set for a job; ``model`` if none is set or one was named."""
+        if self.model_pinned or not job:
+            return model
+        return self.gateway.role_model(job) or model
+
     async def _research(self, questions: List[str], model: str, report: TurnReport) -> str:
         """Let one helper per question work at the same time."""
+        model = self.model_for("subagents", model)
         # A local server answers one after the other; waiting there would time out.
         free = asyncio.Semaphore(1 if _is_local(model) else MAX_QUESTIONS)
         left = None
@@ -405,6 +418,7 @@ class Agent:
     async def _ask_specialist(
         self, agent: Specialist, task: str, model: str, report: TurnReport
     ) -> str:
+        model = self.model_for("subagents", model)
         left = None
         if self.max_budget_usd is not None:
             left = max(0.0, self.max_budget_usd - report.usage.cost_usd) / self._asked
@@ -438,6 +452,7 @@ class Agent:
             helper.instructions = specialist.instructions if specialist else ""
             helper.max_steps = MAX_HELPER_STEPS
             helper.effort = (specialist.effort if specialist else "") or self.effort
+            helper.model_pinned = self.model_pinned
             helper._tell = self._tell
             helper._text_models = self._text_models
             usage = TaskUsage()
@@ -470,6 +485,7 @@ class Agent:
                 f"the limit is {MAX_SUBAGENTS_PER_TURN} sub-agents per request, "
                 f"and {self.subagents.left_this_request()} can still start"
             )
+        model = self.model_for("subagents", model)
         left = None
         if self.max_budget_usd is not None:
             left = max(0.0, self.max_budget_usd - report.usage.cost_usd)
@@ -527,6 +543,7 @@ class Agent:
             sub.instructions = specialist.instructions if specialist is not None else ""
             sub.effort = (specialist.effort if specialist is not None else "") or self.effort
             sub_model = (specialist.model if specialist is not None else "") or model
+            sub.model_pinned = self.model_pinned
             sub._tell = self._tell
             sub._text_models = self._text_models
             try:
@@ -942,6 +959,7 @@ class Agent:
         """Replace the conversation by a summary of it; ``keep`` is what the user wants in it."""
         if not self.messages:
             raise RuntimeError("There is no conversation to summarize")
+        model = self.model_for("summary", model)
         system = COMPACT_PROMPT
         if keep:
             # From the user, so it is an instruction, unlike the conversation that follows.
