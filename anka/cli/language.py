@@ -35,6 +35,7 @@ LANGUAGES = {
 FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
+    "Step {number}: its change could not be taken back, because the files changed meanwhile; it stays.": "{number}. adımın değişikliği geri alınamadı, çünkü dosyalar bu arada değişti; yerinde kalıyor.",
     "A recipe name has only the letters a-z, digits, - and _, at most 64 characters": "Bir tarif adı yalnız a-z harfleri, rakamlar, - ve _ içerir, en çok 64 karakter",
     "There is no recipe named {name}": "{name} adında bir tarif yok",
     "{label} is a link out of the project": "{label} projenin dışına bir bağlantı",

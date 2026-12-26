@@ -45,6 +45,7 @@ DONE = "Recipe {name} is done: {total} steps."
 DONE_OF = "{done} of {total} done"
 START = "Step {number} {title}, try {attempt}"
 RETRY = "Step {number}: the check failed; one more try."
+KEPT = "Step {number}: its change could not be taken back, because the files changed meanwhile; it stays."
 PLAN = "Recipe {name}: {description}"
 LINE = "  {number}. {title}{kind}"
 READER = " (agent: {agent})"
@@ -179,6 +180,8 @@ async def _go(
         if status == "start":
             line = t(START, number=step.number, title=_plain(step.title), attempt=attempt)
             console.print(Text(line, LOOK.muted))
+        elif status == "kept":
+            console.print(Text(t(KEPT, number=step.number), LOOK.warn))
         else:
             console.print(Text(t(RETRY, number=step.number), LOOK.warn))
 

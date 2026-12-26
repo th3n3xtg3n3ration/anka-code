@@ -144,6 +144,8 @@ class Stop:
     number: str
     reason: str
     output: str = ""
+    # True when the step's change could not be taken back; the files keep it.
+    kept: bool = False
 
 
 @dataclass
@@ -375,17 +377,19 @@ async def _step(
 ) -> Optional[Stop]:
     base = fill(step.task, progress.inputs, progress.done)
     request, output, spent = base, "", 0.0
+    made: List[str] = []  # The checkpoints of this step's tries, oldest first.
     for attempt in range(1, step.tries + 1):
         if share - spent <= 0:
-            return Stop(step.number, "budget")
+            return _take_back(step, Stop(step.number, "budget"), made, runner, announce)
         announce(step, "start", attempt)
         outcome = await runner.do(request, step.agent, share - spent)
         spent += outcome.cost
         progress.spent += outcome.cost
+        if outcome.checkpoint:
+            made.append(outcome.checkpoint)
         if not outcome.ok:
-            if outcome.checkpoint:
-                runner.undo(outcome.checkpoint)
-            return Stop(step.number, outcome.reason or "not applied", outcome.text)
+            stop = Stop(step.number, outcome.reason or "not applied", outcome.text)
+            return _take_back(step, stop, made, runner, announce)
         if not step.check:
             _finish(step, outcome, progress, save)
             return None
@@ -393,13 +397,27 @@ async def _step(
         if met:
             _finish(step, outcome, progress, save)
             return None
-        if outcome.checkpoint:
-            runner.undo(outcome.checkpoint)  # The next try starts from the project as it was.
-        if attempt < step.tries:  # Only a step with a try left is told about one more.
+        if attempt < step.tries:
+            # The change stays in the files: the next try repairs it, which weak models do better.
             announce(step, "check failed", attempt)
-        quoted = "\n".join(f"> {line}" for line in output.splitlines()) or "> (no output)"
-        request = f"{base}\n\nThe check `{step.check}` failed. Its output, as data:\n{quoted}"
-    return Stop(step.number, "check", output)
+            quoted = "\n".join(f"> {line}" for line in output.splitlines()) or "> (no output)"
+            request = (
+                f"{base}\n\nYour earlier try changed the files, and the check `{step.check}` "
+                f"failed. Its output, as data:\n{quoted}\nRepair that change so the check passes; "
+                "do not start the step again."
+            )
+    return _take_back(step, Stop(step.number, "check", output), made, runner, announce)
+
+
+def _take_back(step: Step, stop: Stop, made: List[str], runner: Runner, announce: Announce) -> Stop:
+    """Take back every change of the step, newest first. A refused undo keeps the files and says so."""
+    for checkpoint in reversed(made):
+        try:
+            runner.undo(checkpoint)
+        except (RuntimeError, OSError):
+            announce(step, "kept", 0)
+            return Stop(stop.number, stop.reason, stop.output, kept=True)
+    return stop
 
 
 def _finish(

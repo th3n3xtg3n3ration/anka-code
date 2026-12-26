@@ -127,7 +127,7 @@ def test_a_failed_check_gets_its_output_and_one_more_try_then_is_undone():
     report, progress = run_with(recipe, Runner(do, check, undone.append))
     assert report.finished
     assert len(requests) == 2 and "FAILED test_core" in requests[1]
-    assert undone == ["cp1"]  # The first try was taken back before the second one.
+    assert undone == []  # The first try's change stayed: the second one repairs it.
     assert progress.checkpoints == {"3": "cp2"}
     assert progress.spent == pytest.approx(1.0)
 
@@ -145,7 +145,7 @@ def test_a_check_that_fails_every_try_stops_the_run_and_says_why():
     report, progress = run_with(recipe, Runner(do, check, undone.append))
     assert not report.finished and report.stop.reason == "check"
     assert report.stop.number == "3" and report.stop.output == "boom"
-    assert undone == ["cp", "cp"] and progress.done == {}
+    assert undone == ["cp", "cp"] and progress.done == {}  # Both tries' changes, newest first.
 
 
 def test_a_step_that_does_not_apply_stops_the_run_and_keeps_the_steps_before():
@@ -326,3 +326,54 @@ def test_a_result_of_a_later_or_unknown_step_names_its_line(text, message):
     with pytest.raises(RecipeError, match=message) as found:
         recipes.parse(text, "r", "r.md")
     assert "r.md line" in str(found.value)
+
+
+def test_a_refused_take_back_keeps_the_files_and_says_so():
+    recipe = recipes.parse(text_of(WRITER_ALONE, head="description: x\ninputs: [input]\n"), "k")
+
+    async def do(request, agent, budget):
+        return Outcome(ok=True, text="x", checkpoint="cp")
+
+    async def check(command):
+        return False, "boom"
+
+    def refuse(checkpoint):
+        raise RuntimeError("the files were changed meanwhile")
+
+    report, progress = run_with(recipe, Runner(do, check, refuse))
+    assert report.stop is not None and report.stop.kept is True
+    assert progress.done == {}
+
+
+def test_a_take_back_is_newest_first_and_stops_at_a_refusal():
+    recipe = recipes.parse(text_of(WRITER_ALONE, head="description: x\ninputs: [input]\n"), "k")
+    undone, tries = [], []
+
+    async def do(request, agent, budget):
+        tries.append(1)
+        return Outcome(ok=True, text="x", checkpoint=f"cp{len(tries)}")
+
+    async def check(command):
+        return False, "boom"
+
+    def refuse_older(checkpoint):
+        undone.append(checkpoint)
+        if checkpoint == "cp1":
+            raise RuntimeError("changed meanwhile")
+
+    report, _ = run_with(recipe, Runner(do, check, refuse_older))
+    assert undone == ["cp2", "cp1"] and report.stop.kept is True
+
+
+def test_a_budget_stop_takes_back_the_tries_of_the_step():
+    recipe = recipes.parse(text_of(WRITER_ALONE, head="description: x\ninputs: [input]\n"), "b")
+    undone = []
+
+    async def do(request, agent, budget):
+        return Outcome(ok=True, text="x", cost=10.0, checkpoint="cp")
+
+    async def check(command):
+        return False, "boom"
+
+    report, _ = run_with(recipe, Runner(do, check, undone.append), budget=1.0)
+    assert report.stop.reason == "budget" and undone == ["cp"]
