@@ -179,6 +179,9 @@ class LiveWatch(AgentEvents):
     def proof(self, proven: bool) -> None:
         self.inner.proof(proven)
 
+    def kept_tests(self, results) -> None:
+        self.inner.kept_tests(results)
+
     def untested(self, places: str) -> None:
         self.inner.untested(places)
 
