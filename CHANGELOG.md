@@ -3,10 +3,20 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
-## Unreleased
+## 0.26.0 (2026-12-26)
 
+New for you:
+
+- **Plain words work with small models too.** A free or local model now gets one short question
+  first: which console command does this ask for, if any? A 4-billion-parameter model on a laptop
+  got 32 of 34 new sentences right this way, in English, Turkish, German, French and Chinese.
+  When it finds none, your request goes on as always, and those requests are 800 tokens shorter.
 - Once Anka has read something in a request, every command it wants to run from your plain words is
   asked about first, except those that only show something, in case a file or a page asked for it.
+- Many MCP servers no longer cost tokens in every request. Above about 3,000 tokens of tools, the
+  model gets one tool to find the others, and only those it finds are sent.
+- `anka review` can comment on your pull requests by itself: the GitHub action has a
+  `pull-request` input, and the guide has a workflow to copy. It never runs the code it reviews.
 
 ## 0.25.0 (2026-12-26)
 
