@@ -475,6 +475,17 @@ of the change become comments on that line; the others go into the summary. Nobo
 mentioned, the review never approves or requests changes, and a hidden marker keeps a second run
 from repeating what was posted. `--json` prints everything, including minor findings.
 
+`anka review --fix` repairs the important findings of this branch. The repair is the agent of
+`anka run`: it works on a copy, its tests must pass, and you are asked before anything is
+written. Untested changes are not applied unless you pass `--allow-untested` (and
+`--allow-test-changes` for changes to existing tests). The findings reach the agent as data,
+clipped and without secrets. The review and the repair share one `--budget`. Afterwards the
+repaired change is reviewed once more, and the output says which findings are gone and which
+remain. The exit code is 1 while an important finding remains.
+
+`--fix` does not work with `--pr` or `--comment`, and it refuses when a file named by a finding
+has uncommitted changes. `--json` adds a `fix` object, and each finding has a `fixed` flag.
+
 ### Trying again
 
 Set in `~/.anka/anka.yaml` how hard Anka should try:

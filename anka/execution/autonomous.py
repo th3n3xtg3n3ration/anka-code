@@ -315,6 +315,8 @@ class AutonomousExecutor:
         self.project = self.root_path
         # Some tasks, such as renaming a function, have to change existing tests.
         self.allow_test_changes = False
+        # Refuses a change that failed its tests or that no test checked, in every approval mode.
+        self.strict = False
         # A repeated task, such as "fix what broke", often finds nothing to do.
         self.nothing_is_fine = False
         self.attempts = config.unattended.attempts
@@ -737,16 +739,17 @@ class AutonomousExecutor:
                 self._remember(user_prompt, changes, outcome)
             return
 
-        if unattended and report.status is ValidationStatus.FAILED:
+        strict = unattended or self.strict
+        if strict and report.status is ValidationStatus.FAILED:
             raise FailedTestsError(f"Tests failed, so nothing was applied: {report.reason}")
         if outcome.tests_replaced:
             message = TESTS_CHANGED
-            if unattended and not self.allow_test_changes:
+            if strict and not self.allow_test_changes:
                 raise FailedTestsError(
                     f"{message}; review this change with `anka run`, or use --allow-test-changes"
                 )
             self.console.print(Text(f"! {t(message)}\n", style=LOOK.warn))
-        if unattended and self.require_tests and report.status is not ValidationStatus.PASSED:
+        if strict and self.require_tests and report.status is not ValidationStatus.PASSED:
             raise RuntimeError(f"The change could not be tested: {report.reason}")
 
         # Before anything is written: a failure here must leave the project as it was.

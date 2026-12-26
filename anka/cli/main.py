@@ -83,7 +83,7 @@ from anka.github import (
 )
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
 from anka.pull_comments import read_pull_comments
-from anka.review_pr import ReviewError, run_review, show_review
+from anka.review_pr import ReviewError, run_fix, run_review, show_fix, show_review
 
 MAX_PIPED_CHARS = 100_000
 MAX_SCHEMA_CHARS = 100_000
@@ -661,20 +661,55 @@ if HAS_TYPER:
         as_json: bool = typer.Option(False, "--json", help="Print the findings as JSON"),
         model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),
         budget: float = typer.Option(2.0, "--budget", "-b", help="Max budget in USD"),
+        fix: bool = typer.Option(
+            False, "--fix", help="Repair the important findings, test the repair, and ask first"
+        ),
+        approval_mode: str = typer.Option(
+            "Safe", "--approval-mode", help="With --fix: Safe or Autonomous"
+        ),
+        allow_untested: bool = typer.Option(
+            False, "--allow-untested", help="With --fix: also apply a repair no test could check"
+        ),
+        allow_test_changes: bool = typer.Option(
+            False, "--allow-test-changes", help="With --fix: also apply changes to existing tests"
+        ),
         root: Optional[Path] = ROOT_OPTION,
     ) -> None:
-        """Review a branch or pull request; reads only, and exits 1 on an important finding."""
+        """Review a branch or pull request; reads only, and exits 1 on an important finding.
+
+        With --fix the important findings are repaired, the repair is tested and asked about,
+        and the repaired change is reviewed once more.
+        """
         language.load()
-        console, workspace = make_console(), resolve_workspace(root)
+        mode = _approval_mode(approval_mode)
+        if mode == "Plan":
+            raise typer.BadParameter("--fix takes Safe or Autonomous, not Plan")
+        console = make_console(sys.stderr) if as_json else make_console()
+        workspace = resolve_workspace(root)
         try:
-            outcome = run_review(
-                workspace,
-                pr=pr,
-                base=base,
-                comment=comment_on_github,
-                model=model,
-                budget=budget,
-            )
+            if fix:
+                outcome = run_fix(
+                    workspace,
+                    pr=pr,
+                    base=base,
+                    comment=comment_on_github,
+                    model=model,
+                    budget=budget,
+                    approval_mode=mode,
+                    allow_untested=allow_untested,
+                    allow_test_changes=allow_test_changes,
+                    console=console,
+                    input_reader=_ask_terminal if as_json else None,
+                )
+            else:
+                outcome = run_review(
+                    workspace,
+                    pr=pr,
+                    base=base,
+                    comment=comment_on_github,
+                    model=model,
+                    budget=budget,
+                )
         except (GitHubError, ReviewError) as exc:
             if as_json:  # Nothing on stdout, so that no failure reads as a result.
                 typer.echo(str(exc), err=True)
@@ -683,6 +718,8 @@ if HAS_TYPER:
             raise typer.Exit(code=1) from exc
         if as_json:
             print(json.dumps(outcome.as_dict(), ensure_ascii=False, indent=2))
+        elif fix:
+            show_fix(console, outcome)
         else:
             show_review(console, outcome)
         if outcome.failed:
