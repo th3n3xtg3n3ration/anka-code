@@ -597,6 +597,21 @@ Its models appear in `/model` as `lmstudio/<model>`. If the server does not list
 them, name them with `models: [...]`. Another provider never takes over for such a
 server.
 
+Gateways that want their own header or query, such as Azure OpenAI, take
+`headers` and `query`. A value written as `${NAME}` is read from the environment,
+so the secret need not be in the file:
+
+```yaml
+endpoints:
+  azure:
+    url: https://myresource.openai.azure.com/openai/deployments/gpt
+    headers: {api-key: "${AZURE_OPENAI_KEY}"}
+    query: {api-version: "2024-06-01"}
+```
+
+These settings come from `~/.anka/anka.yaml` only. They are never shown in
+errors, and they are not sent on when a server redirects to another host.
+
 ## MCP servers
 
 MCP servers give Anka further tools, such as a database or an issue tracker. Add

@@ -45,6 +45,11 @@ class EndpointConfig(BaseModel):
     url: str = Field(pattern=r"^https?://")
     # The variable that holds the key, so that no key ends up in this file.
     api_key_env: str = ""
+    # Sent with every request, for gateways that want their own header (Azure's api-key, say).
+    # ${NAME} stands for a variable of the environment, so a secret need not be written here.
+    headers: Dict[str, str] = Field(default_factory=dict, repr=False)
+    # Added to the address, such as Azure's api-version. ${NAME} works here too.
+    query: Dict[str, str] = Field(default_factory=dict)
     # Empty: ask the server.
     models: List[str] = Field(default_factory=list)
     context_window: int = Field(default=32_000, ge=2_000)
