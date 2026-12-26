@@ -52,6 +52,12 @@ COMMAND_LIST = (
         "[add|remove|edit] …",
     ),
     Command("/retry", "Send the last request again", "Work"),
+    Command(
+        "/loop",
+        "Run a request again on a timer; /loop stop ends it",
+        "Work",
+        "[5m <request> | stop]",
+    ),
     Command("/diff", "Show uncommitted changes", "Project", anytime=True),
     Command("/undo", "Revert everything the last request changed", "Project"),
     Command("/rewind", "Go back to before an earlier request", "Project"),

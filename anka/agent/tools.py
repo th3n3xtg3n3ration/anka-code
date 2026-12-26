@@ -1234,6 +1234,18 @@ class Toolbox(WorkspaceTools):
         await program.stop()
         return self._program_outcome(program)
 
+    async def _watch_program(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
+        assert self.programs is not None
+        pattern = str(args.get("pattern") or "")
+        try:
+            self.programs.watch(args["number"], pattern)
+        except RuntimeError as exc:
+            raise ToolError(str(exc)) from exc
+        return ToolOutcome(
+            f"Watching program {args['number']} for the text {pattern.strip()!r}. "
+            "Matching lines reach you as notes; the program is not read again."
+        )
+
     @staticmethod
     def _program_outcome(program: Program, failed: bool = False) -> ToolOutcome:
         text = program.news().rstrip()
