@@ -95,6 +95,18 @@ def money_matters(gateway: Any, model: str) -> bool:
     return gateway.resolve_provider_for_model(model) != "ollama"
 
 
+def recipe_money(gateway: Any, recipe: Recipe, model: str, workspace: Path) -> bool:
+    """Whether any model the steps may run costs money: the console's, or a step agent's own."""
+    if money_matters(gateway, model):
+        return True
+    agents = recipes.agents_for(workspace)
+    return any(
+        money_matters(gateway, agents[step.agent].model)
+        for step in recipe.steps
+        if step.reader and step.agent in agents and agents[step.agent].model
+    )
+
+
 def show_plan(console: Console, recipe: Recipe, progress: Optional[Progress]) -> None:
     done = len(progress.done) if progress is not None else 0
     console.print(
@@ -528,7 +540,8 @@ def add_commands(
             show_plan(console, recipe, progress)
             gateway = make_gateway()
             shown = model or gateway.default_model()
-            if not yes and not _confirm(console, limit, money_matters(gateway, shown)):
+            money = recipe_money(gateway, recipe, shown, workspace)
+            if not yes and not _confirm(console, limit, money):
                 raise typer.Exit(code=1)
             report = asyncio.run(
                 carry_out(

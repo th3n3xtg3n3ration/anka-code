@@ -148,7 +148,7 @@ async def _go(shell: Any, recipe: Recipe, progress: Progress, from_stored: bool)
         raise RuntimeError(t(PLAN_MODE))
     _show(shell, recipe, progress)
     model = shell._model_name()
-    money = cli.money_matters(shell.gateway, model)
+    money = cli.recipe_money(shell.gateway, recipe, model, shell.root_path)
     budget = cli.budget_of(shell.root_path)
     shown = t("recipe {name}", name=recipe.name)
     if money:
