@@ -23,7 +23,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tup
 from anka.agent import properties
 from anka.cli.language import counted
 from anka.execution.changes import FileChange, decides_tests, is_test_file
-from anka.execution.isolation import isolation_available, run_isolated
+from anka.execution.isolation import isolation_available, run_isolated, runs_isolated
 from anka.execution.schema import read_reply
 from anka.execution.validation import WorkspaceValidator
 from anka.gateway.router import FREE_MODEL
@@ -244,7 +244,7 @@ async def check(
     if reason or runner not in SHAPES or not isolation_available():
         return Report()
     base, reason = await asyncio.to_thread(properties._setup, root, runner, None, False)
-    if reason or not base:
+    if reason or not base or not runs_isolated(base):
         return Report()
     answer = await ask(SYSTEM, _prompt(root, request, changes, runner))
     examples = parse(answer, request, runner)

@@ -355,7 +355,7 @@ def test_names_and_file_names_are_cleaned_for_agents_display(project):  # noqa: 
 async def test_write_sub_agent_gets_commands_only_with_a_sandbox(project, monkeypatch, sandboxed):  # noqa: F811
     from anka.agent import subagents
 
-    monkeypatch.setattr(subagents, "isolation_available", lambda: sandboxed)
+    monkeypatch.setattr(subagents, "commands_isolated", lambda: sandboxed)
     scripts = {
         PARENT: [[batch(("task tests", "write"))], "ok"],
         "task tests": ["ran"],

@@ -30,7 +30,13 @@ from anka.execution.affected import (
 from anka.execution.behaviour import Difference
 from anka.execution.boundaries import Twist, twists
 from anka.execution.changes import TEST_SETTINGS, FileChange, is_test_file
-from anka.execution.isolation import CommandResult, isolation_available, run_isolated
+from anka.execution.isolation import (
+    CommandResult,
+    isolation_available,
+    run_isolated,
+    runs_isolated,
+)
+from anka.execution.process import WINDOWS
 from anka.execution.script_tests import RUNNABLE
 from anka.execution.threads import in_thread
 from anka.execution.toolchains import (
@@ -69,6 +75,9 @@ ONLY_AFFECTED = "\n[Only tests that the change affects ran. All tests run as soo
 MAX_CONDITION_CHARS = 4_000
 # Where the model's own commands find the project's tools as well.
 TOOL_FOLDERS = (".venv/bin", "venv/bin", "node_modules/.bin")
+if WINDOWS:
+    TOOL_FOLDERS = (".venv/Scripts", "venv/Scripts")
+ONLY_PYTHON = "on Windows only commands of Python run in the sandbox, not {command}"
 
 
 class ValidationStatus(str, Enum):
@@ -285,6 +294,16 @@ class WorkspaceValidator:
         cancelled = cancelled or threading.Event()
         if not isolation_available():
             return ConditionResult(False, "no sandbox is available on this system", ran=False)
+        argv = ["/bin/sh", "-c", command]
+        if WINDOWS:  # Its shells do not start in there, so this is a program and its arguments.
+            folders = [str(self.root_path / name) for name in TOOL_FOLDERS]
+            search = os.pathsep.join([*folders, os.environ.get("PATH", "")])
+            try:
+                argv = split_command(command)
+            except ValueError:
+                argv = []
+            if not runs_isolated(argv, search) or {"&&", "||", "|", ";", ">", "<"} & set(argv):
+                return ConditionResult(False, ONLY_PYTHON.format(command=command), ran=False)
         with tempfile.TemporaryDirectory(prefix="anka-until-") as directory:
             scratch = Path(directory).resolve()
             try:
@@ -296,7 +315,7 @@ class WorkspaceValidator:
             paths = [str(project / name) for name in TOOL_FOLDERS if (project / name).is_dir()]
             env["PATH"] = os.pathsep.join([*paths, os.environ.get("PATH", os.defpath)])
             result = run_isolated(
-                ["/bin/sh", "-c", command],
+                argv,
                 project,
                 scratch,
                 self.timeout_seconds,
@@ -602,7 +621,7 @@ class WorkspaceValidator:
                 return None, None
             self._write(project, changes)
             commands = [item for item in self._detect_commands(project) if item.label == label]
-            if not commands:
+            if not commands or not runs_isolated(commands[0].argv):
                 return None, None
             run = tests.run(label, targets, project, scratch / "affected", all_of_them)
             if not run.targets:
@@ -651,6 +670,10 @@ class WorkspaceValidator:
         trace: Optional[LineTrace] = None,
     ) -> ValidationReport:
         report = ValidationReport(ValidationStatus.NOT_RUN, "no tests were collected")
+        closed = [item.label for item in commands if not runs_isolated(item.argv)]
+        if closed:  # Passing the others would say too much.
+            report.reason = ONLY_PYTHON.format(command=", ".join(closed))
+            return report
         env, writable = self._environment(project)
         if trace is not None:
             env = trace.environment(env)
@@ -799,10 +822,11 @@ class WorkspaceValidator:
         return ["pytest", "pytest_asyncio"] if uses_asyncio else ["pytest"]
 
     def _find_python_with_pytest(self, modules: Sequence[str] = ("pytest",)) -> Optional[str]:
-        candidates = [
-            str(self.root_path / directory / "bin" / "python") for directory in (".venv", "venv")
-        ]
-        candidates += [shutil.which("python3") or "", sys.executable]
+        inner = "Scripts/python.exe" if WINDOWS else "bin/python"
+        candidates = [str(self.root_path / directory / inner) for directory in (".venv", "venv")]
+        candidates += [shutil.which("python3") or ""]
+        candidates += [shutil.which("python") or ""] if WINDOWS else []
+        candidates.append(sys.executable)
         if self._python is not None and self._python[0] == tuple(modules):
             known = self._python[1]
             # A .venv made in the meantime comes first.

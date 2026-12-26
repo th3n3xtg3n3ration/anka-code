@@ -113,7 +113,7 @@ async def test_problems_that_were_already_there_are_not_reported(root):
 async def test_a_project_checker_never_runs_without_a_sandbox(root, monkeypatch, tmp_path):
     marker = tmp_path / "ran"
     tool(root, "mypy", f"#!/bin/sh\ntouch {marker}\nexit 1\n")
-    monkeypatch.setattr(tools_module, "isolation_available", lambda: False)
+    monkeypatch.setattr(tools_module, "commands_isolated", lambda: False)
     agent, gateway, _events = make(root, WRITE_BAD, "Done.")
     await agent.run("go", model=MODEL, mode="auto")
     assert not marker.exists() and len(gateway.requests) == 2

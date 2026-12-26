@@ -864,6 +864,12 @@ TURKISH: Dict[str, str] = {
     "commands and tests run without network, secrets, or access outside the project": (
         "komutlar ve testler internetsiz, şifrelere ve proje dışına erişmeden çalışır"
     ),
+    "Python tests run without network and secrets; every command needs your approval": (
+        "Python testleri internetsiz ve şifrelere erişmeden çalışır; her komut onayını ister"
+    ),
+    "Available for Python tests; commands and other tests run only with your approval": (
+        "Python testleri için var; komutlar ve diğer testler yalnızca senin onayınla çalışır"
+    ),
     "unavailable here: every command needs your approval": (
         "burada yok: her komut için onayın gerekir"
     ),

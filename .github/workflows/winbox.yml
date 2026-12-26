@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 jobs:
-  spike:
+  sandbox:
     runs-on: ${{ matrix.system }}
     timeout-minutes: 10
     strategy:
@@ -33,7 +33,9 @@ jobs:
           python-version: "3.12"
 
       - name: Install dependencies
-        run: python -m pip install -q pytest
+        run: python -m pip install -q -e ".[dev,api]"
 
-      - name: Ask what holds
-        run: python tools/winbox_spike.py admin programs
+      - name: Try to get out as a normal user
+        env:
+          ANKA_TEST_SANDBOX: "1"
+        run: python tools/as_normal_user.py -m pytest -q -rs --tb=short tests/unit/test_winbox.py tests/unit/test_isolation.py

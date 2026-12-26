@@ -4,6 +4,7 @@ Commands may read the system but can write only inside one scratch directory
 and folders the caller names, have no network, and cannot read common
 credential stores. When the platform
 offers no such mechanism, callers must not run generated code at all.
+On Windows only Python runs that way, and only in copies of a project; see winbox.
 """
 
 from __future__ import annotations
@@ -21,8 +22,9 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from anka.execution import winbox
 from anka.execution.process import (
     NEW_GROUP,
     WINDOWS,
@@ -230,9 +232,24 @@ def _wrapper(
     return None
 
 
+def commands_isolated() -> bool:
+    """Whether any shell command can run in the sandbox, also in the project itself.
+
+    Windows would need changed ACLs all over the project, and its shells do not run inside.
+    """
+    return not WINDOWS and isolation_available()
+
+
+def runs_isolated(command: Sequence[str], path: Optional[str] = None) -> bool:
+    """Whether the sandbox of this system can run this program at all."""
+    return not WINDOWS or winbox.can_run(command, path or os.environ.get("PATH", ""))
+
+
 @lru_cache(maxsize=1)
 def isolation_available() -> bool:
     """Probe the sandbox once; an installed but unusable one does not count."""
+    if WINDOWS:
+        return winbox.available(_closed_on_windows())
     with tempfile.TemporaryDirectory(prefix="anka-probe-") as directory:
         wrapper = _wrapper(Path(directory).resolve())
         if wrapper is None:
@@ -244,6 +261,11 @@ def isolation_available() -> bool:
         except (OSError, subprocess.SubprocessError):
             return False
         return probe.returncode == 0
+
+
+def _closed_on_windows() -> List[Path]:
+    """No container is ever named in the ACLs of these, or of a folder around them."""
+    return [Path.home().resolve(), *_secret_paths()]
 
 
 def _kill_detached(home: Path) -> None:
@@ -320,6 +342,22 @@ def run_isolated(
     local port the command may reach, where the proxy of the allowed hosts listens.
     ``on_output`` receives output from this thread.
     """
+    if WINDOWS:
+        if proxy_port:
+            raise RuntimeError("No network access in the sandbox on this system")
+        # ``writable`` stays closed: Anka changes no rights outside its own folders.
+        cwd, scratch = cwd.resolve(), scratch.resolve()
+        for name in ("home", "tmp"):
+            (scratch / name).mkdir(exist_ok=True)
+        given = {"CI": "1", "PYTHONDONTWRITEBYTECODE": "1", **(extra_env or {})}
+        kept = [Path(os.path.abspath(path)) for path in hidden]
+
+        def start(stdin: Any, stdout: Any) -> winbox.Contained:
+            return winbox.sandbox.start(
+                command, cwd, scratch, given, kept, _closed_on_windows(), stdin, stdout
+            )
+
+        return run_command(command, cwd, given, timeout_seconds, cancelled, on_output, start=start)
     argv, env, home = _sandboxed(
         command,
         scratch,
@@ -496,15 +534,20 @@ def run_command(
     on_output: Optional[Callable[[str], None]] = None,
     home: Optional[Path] = None,
     data: bytes = b"",
+    start: Optional[Callable[[Any, Any], winbox.Contained]] = None,
 ) -> CommandResult:
-    """Run a program with everything it starts; no sandbox is added here."""
+    """Run a program with everything it starts; no sandbox is added here.
+
+    ``start`` starts it in some other way, with these files as its input and output.
+    """
     started = time.monotonic()
     timed_out = False
     forwarded = 0
     with closing(OutputFile()) as output, tempfile.TemporaryFile() as given:
         given.write(data)
         given.seek(0)
-        process = subprocess.Popen(
+        contained = start(given, output.target) if start is not None else None
+        process: Any = contained or subprocess.Popen(
             list(argv),
             cwd=str(cwd),
             env=env,
@@ -513,7 +556,8 @@ def run_command(
             stderr=subprocess.STDOUT,
             **NEW_GROUP,
         )
-        watch_group(process.pid)
+        if contained is None:
+            watch_group(process.pid)
         try:
             while process.poll() is None:
                 if cancelled is not None and cancelled.is_set():
@@ -528,8 +572,11 @@ def run_command(
                         on_output(fresh.decode("utf-8", errors="replace"))
                 time.sleep(0.05)
         finally:
-            end_group(process.pid)
-            process.wait()
+            if contained is not None:
+                contained.end()
+            else:
+                end_group(process.pid)
+                process.wait()
             if home is not None:
                 _kill_detached(home)
         if on_output is not None:  # Output written just before the end goes to the caller too.
@@ -539,8 +586,8 @@ def run_command(
                     break
                 forwarded += len(fresh)
                 on_output(fresh.decode("utf-8", errors="replace"))
-        start = max(0, output.size - MAX_OUTPUT_BYTES)
-        text = output.read(start, MAX_OUTPUT_BYTES).decode("utf-8", errors="replace")
+        first = max(0, output.size - MAX_OUTPUT_BYTES)
+        text = output.read(first, MAX_OUTPUT_BYTES).decode("utf-8", errors="replace")
     return CommandResult(
         returncode=None if timed_out else process.returncode,
         output=text,

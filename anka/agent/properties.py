@@ -26,7 +26,7 @@ from anka.agent.property_mutants import Mutant, combined, python_mutants
 from anka.agent.specs import DESIGN, REQUIREMENTS, Spec, SpecError
 from anka.execution.boundaries import twists
 from anka.execution.changes import FileChange
-from anka.execution.isolation import isolation_available, run_isolated
+from anka.execution.isolation import isolation_available, run_isolated, runs_isolated
 from anka.execution.workspace_copy import WorkspaceCopy
 from anka.workspace import atomic_write
 
@@ -57,6 +57,7 @@ FILE = re.compile(r"[\w./-]+\.\w+")
 
 NO_REQUIREMENTS = "requirements.md has no requirement headings such as '### Requirement 1: Title'"
 NO_SANDBOX = "the sandbox is not available here, so the tests are not run"
+ONLY_PYTHON = "on Windows only the tests of Python run in the sandbox"
 NO_RUNNER = (
     "no test runner is known for this project: Python, JavaScript (vitest or node:test) and Go"
 )
@@ -529,6 +530,8 @@ async def check(
     base: List[str] = []
     if runner and not reason:
         base, reason = await asyncio.to_thread(_setup, spec.root, runner, python, injected)
+        if not injected and not reason and not runs_isolated(base):
+            reason = ONLY_PYTHON
     files = _design_files(spec.root, spec.read(DESIGN))
     meter = Meter(ask, budget_usd)
     outcomes: List[Outcome] = []

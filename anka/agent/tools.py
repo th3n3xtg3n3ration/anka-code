@@ -98,7 +98,7 @@ from anka.execution.copies import (
 )
 from anka.execution.isolation import (
     CommandResult,
-    isolation_available,
+    commands_isolated,
     run_isolated,
     run_unrestricted,
 )
@@ -378,7 +378,7 @@ class Toolbox(WorkspaceTools):
             self.events.notice,
             hidden=self._secret_files,
             readable=lambda relative: not self._is_sensitive(relative),
-            sandboxed=lambda: isolation_available(),
+            sandboxed=lambda: commands_isolated(),
             users=lambda relative: users_of(relative, self._files(), self.root_path),
             naming=lambda name: self.code_map.holding(name, self._mapped()),
         )
@@ -1210,7 +1210,7 @@ class Toolbox(WorkspaceTools):
         if access == "net":
             # Never falls back to "full" when the sandbox is missing.
             hosts = self._net_hosts(turn.mode)
-        if not isolation_available():
+        if not commands_isolated():
             if access == "net":
                 raise ToolError("no sandbox is available, so network access cannot be given")
             access = "full"
@@ -1317,7 +1317,7 @@ class Toolbox(WorkspaceTools):
         before = turn.checkpoint.before
         for checker in self._checkers(linters):
             files = self._changed_files(checker.patterns, turn)
-            if not files or not isolation_available():
+            if not files or not commands_isolated():
                 continue
             # A whole-project checker reads its own config and checks everything, so it
             # gets no file names and a shorter time limit.
@@ -1362,7 +1362,7 @@ class Toolbox(WorkspaceTools):
         """Run the project's formatters on what this turn changed."""
         for patterns, template in formatters.items():
             files = self._changed_files(patterns, turn)
-            if not files or template in self._unwanted or not isolation_available():
+            if not files or template in self._unwanted or not commands_isolated():
                 continue
             command = with_files(template, files)
             rule = f"format:{template}"
