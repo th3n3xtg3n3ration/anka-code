@@ -162,6 +162,7 @@ Each step appears above a prompt that stays open.
 | `/race MODEL,MODEL task` | Several models try one task, each in its own copy; the tests pick the try. Asks first |
 | `/undo` | Revert everything the last request changed |
 | `/rewind` | Go back to before an earlier request |
+| `/why file:line` | Which request wrote these lines, and what tests proved it. `anka why file:line` does the same |
 | `/test` | Run the project's tests in the sandbox |
 | `/programs` | Programs Anka started, and stopping them |
 | `/status` | Project, model, and safety at a glance |
@@ -214,6 +215,13 @@ messages of Click and Typer (`Usage:`, `Missing argument`), and the help screens
 `/rewind` lists the requests of this session, also those from before a summary. Choosing
 one brings back the conversation as it was before it and, if you want, the files. It
 refuses if you have edited one of those files since.
+
+`/why app.py:12` and `/why app.py:10-20` (or `anka why app.py:12`) say which request wrote those
+lines: the request, when, the model, the tests that ran after it and the choices it made. Lines
+that no recorded request wrote are shown as "before Anka" with the commit from `git blame`, or as
+"not sure". A line that was moved or edited elsewhere keeps its request. Undone requests are not
+named. The record lives in Anka's data folder, not in the repository, and holds hashes of the
+lines, not the lines themselves; it keeps about 5 MB per project and forgets the oldest requests.
 
 `/fork 3 new request` tries request 3 another way. The new conversation holds what came before
 request 3, and it works in a copy of the project (a Git worktree in Anka's data folder) whose
