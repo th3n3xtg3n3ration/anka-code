@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
 from prompt_toolkit.application import Application
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
@@ -44,6 +44,7 @@ from rich.text import Text
 
 from anka.cli.commands import COMMAND_LIST, COMMANDS, COMMON, KEYS, find_commands
 from anka.cli.language import t
+from anka.cli.ui import drafts
 from anka.cli.ui.mascot import HEIGHT, WIDTH, picture
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.select import Menu, Option, menu_style
@@ -280,6 +281,10 @@ class TerminalComposer:
         self._exit_armed_until = 0.0
         # "?" in the empty box lists the keys in place of the commands; any key closes it.
         self.keys_open = False
+        # What stands for a long text or a picture, and what it stands for.
+        self._pastes: List[Tuple[str, str]] = []
+        # The text that Ctrl+C or Esc Esc cleared; Up in the empty box brings it back.
+        self._cleared: Optional[Tuple[str, List[Tuple[str, str]]]] = None
         # The outcome of the last request, until the next one.
         self.outcome = Status()
         self.buffer = Buffer(
@@ -561,7 +566,34 @@ class TerminalComposer:
         if not text.strip():
             return
         self.buffer.append_to_history()
+        drafts.forget(self.root_path)
         self.app.exit(result=text)
+
+    def _clear(self) -> None:
+        """Empty the box; what was in it comes back with Up."""
+        if self.buffer.text:
+            self._cleared = (self.buffer.text, list(self._pastes))
+        self.buffer.reset()
+        self._pastes.clear()
+
+    def _put_aside(self) -> None:
+        """Ctrl+S: keep the text for later, or bring back what was kept when the box is empty."""
+        if not self.buffer.text:
+            kept = drafts.load(self.root_path)
+            if kept is None:
+                self.console.print(Text(t("No request is put aside"), LOOK.muted))
+                return
+            self.buffer.text = kept[0]
+            self.buffer.cursor_position = len(kept[0])
+            self._pastes[:] = kept[1]
+            return
+        if drafts.keep(self.root_path, self.buffer.text, self._pastes):
+            self.console.print(
+                Text(t("Put aside. Ctrl+S in the empty box brings it back"), LOOK.muted)
+            )
+            self._clear()
+        else:
+            self.console.print(Text(t("Not kept: it looks like it holds a secret"), LOOK.warn))
 
     def _open_paste_at_cursor(self) -> bool:
         """Show the text of a long paste again, in place of its label; the composer keeps none."""
@@ -624,10 +656,22 @@ class TerminalComposer:
         def _clear(event) -> None:
             event.app.renderer.clear()
 
+        @bindings.add("c-s")
+        def _draft(_event) -> None:
+            self._put_aside()
+
+        @bindings.add("up", filter=Condition(lambda: not buffer.text and self._cleared is not None))
+        def _cleared_back(_event) -> None:
+            if self._cleared is not None:
+                text, self._pastes[:] = self._cleared
+                self._cleared = None
+                buffer.text = text
+                buffer.cursor_position = len(text)
+
         @bindings.add("c-c")
         def _interrupt(event) -> None:
             if buffer.text:
-                buffer.reset()
+                self._clear()
             elif time.monotonic() < self._exit_armed_until:
                 event.app.exit(exception=EOFError())
             else:

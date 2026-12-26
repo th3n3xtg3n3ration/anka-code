@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, List, Optional, Sequence
 
 from prompt_toolkit.application import in_terminal
 from prompt_toolkit.filters import Condition
@@ -30,6 +30,7 @@ from rich.text import Text
 
 from anka.agent.images import clipboard_image
 from anka.cli.language import t
+from anka.cli.ui import drafts
 from anka.cli.ui.composer import ComposerState, Status, TerminalComposer, rounded
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.select import MenuView, Option
@@ -95,8 +96,6 @@ class Screen(TerminalComposer):
         self.on_interrupt: Callable[[], bool] = lambda: False
         self.on_mode: Callable[[], None] = lambda: None
         self.on_details: Callable[[], None] = lambda: None
-        # What stands for a long text or a picture, and what it stands for.
-        self._pastes: List[Tuple[str, str]] = []
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._scheduled = False
         self._typed_at = float("-inf")
@@ -297,6 +296,7 @@ class Screen(TerminalComposer):
             return
         self.buffer.append_to_history()
         self.buffer.reset()
+        drafts.forget(self.root_path)
         self._typed_at = float("-inf")  # Done typing.
         for label, paste in self._pastes:
             text = text.replace(label, paste)
@@ -325,6 +325,18 @@ class Screen(TerminalComposer):
         )
         def _take_back(_event) -> None:
             self.take_back()
+
+        @bindings.add(
+            "escape",
+            "escape",
+            filter=~listing & Condition(lambda: not self.busy and self.menu is None),
+        )
+        def _escape_twice(_event) -> None:
+            # Twice clears the box; in the empty box it opens /rewind, as nothing runs.
+            if self.buffer.text:
+                self._clear()
+            else:
+                self.on_submit("/rewind")
 
         @bindings.add("s-tab")
         def _mode(_event) -> None:

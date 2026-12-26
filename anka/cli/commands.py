@@ -189,6 +189,11 @@ KEYS = (
     ("@path", "Mention a file; pictures are attached"),
     ("Ctrl+V", "Attach the picture in the clipboard"),
     ("!command", "Run a shell command yourself"),
+    ("Ctrl+S", "Put the request aside; in the empty box, bring it back"),
+    ("Esc Esc", "Clear the box; in the empty box, open /rewind"),
+    ("Up, in the empty box", "The text that Ctrl+C or Esc Esc cleared"),
+    ("Tab on a long paste", "Show the text of the paste again"),
+    ("?", "Show these keys in the box"),
     ("Ctrl+C twice, Ctrl+D", "Leave"),
 )
 # What most people need; "/" and "/help" show these first.
