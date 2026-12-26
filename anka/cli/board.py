@@ -19,8 +19,8 @@ from typing import Any, Dict, List, Optional
 
 from anka.cli.language import t
 from anka.conversation.session import SESSION_ID, SessionManager
+from anka.execution.process import pid_alive
 from anka.kernel.store import CANCELLED, FAILED, QUEUED, SUCCEEDED, TaskStore
-from anka.screen.data import _pid_alive
 from anka.screen.live import live_directory
 from anka.screen.privacy import redact
 from anka.workspace import config_root
@@ -98,7 +98,7 @@ def _live_runs(now: float) -> List[Dict[str, Any]]:
         if not isinstance(data, dict):
             continue
         pid = data.get("pid")
-        if isinstance(pid, bool) or not isinstance(pid, int) or not _pid_alive(pid):
+        if isinstance(pid, bool) or not isinstance(pid, int) or not pid_alive(pid):
             continue
         updated = _stamp(data.get("updated_at"))
         if updated is None or now - updated > LIVE_STALE_SECONDS:

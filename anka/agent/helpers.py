@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
 from anka.agent.notes import cleaned, looks_secret
+from anka.execution.process import pid_alive
 from anka.workspace import atomic_write, config_root
 
 FOLDER = "helpers"
@@ -317,20 +318,10 @@ def _goal_of(item: Any) -> Optional[Dict[str, str]]:
 
 
 def _running(pid: Any) -> bool:
-    """Whether a process still runs; where that cannot be asked (Windows), it is taken as ended."""
+    """Whether a process still runs; a task of a process that ended is taken back."""
     if not isinstance(pid, int) or isinstance(pid, bool):
         return False
-    if pid == os.getpid():
-        return True
-    if os.name == "nt":
-        return False
-    try:
-        os.kill(pid, 0)  # Signal 0 only asks whether the process is there.
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+    return pid == os.getpid() or pid_alive(pid)
 
 
 def _task_of(item: Any) -> Optional[Dict[str, Any]]:

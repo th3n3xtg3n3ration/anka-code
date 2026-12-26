@@ -299,9 +299,7 @@ def test_a_failed_task_and_a_run_without_one(project):
     box = store(project)
     box.add_task("Build it")
     run = HelperRun(box, 1)
-    assert run.call("task", {"result": "No compiler", "failed": True}).startswith(
-        "Task 1 is failed"
-    )
+    assert run.call("task", {"result": "No compiler", "failed": True}).startswith("Task 1 failed")
     assert box.tasks()[0]["state"] == "failed"
     with pytest.raises(HelperError, match="no open task"):
         HelperRun(box, None).call("task", {"result": "x"})
