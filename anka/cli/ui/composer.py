@@ -563,6 +563,10 @@ class TerminalComposer:
         self.buffer.append_to_history()
         self.app.exit(result=text)
 
+    def _open_paste_at_cursor(self) -> bool:
+        """Show the text of a long paste again, in place of its label; the composer keeps none."""
+        return False
+
     def _accept_completion(self) -> bool:
         """Insert the highlighted entry; return whether that changed the text."""
         state = self.buffer.complete_state
@@ -592,6 +596,8 @@ class TerminalComposer:
 
         @bindings.add("tab")
         def _tab(_event) -> None:
+            if self._open_paste_at_cursor():
+                return
             if buffer.complete_state is None:
                 buffer.start_completion(select_first=False)
             elif self._accept_completion():

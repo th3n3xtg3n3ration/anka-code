@@ -358,6 +358,21 @@ class Screen(TerminalComposer):
 
         return bindings
 
+    def _open_paste_at_cursor(self) -> bool:
+        text, cursor = self.buffer.text, self.buffer.cursor_position
+        for label, paste in self._pastes:
+            if not label.startswith("[pasted text"):
+                continue  # A picture stands for a file, not for its text.
+            start = text.find(label)
+            while start >= 0:
+                if start <= cursor <= start + len(label):
+                    self.buffer.text = text[:start] + paste + text[start + len(label) :]
+                    self.buffer.cursor_position = start
+                    self._pastes.remove((label, paste))
+                    return True
+                start = text.find(label, start + 1)
+        return False
+
     async def _paste_image(self) -> None:
         path = await asyncio.to_thread(clipboard_image)
         if path is None:
