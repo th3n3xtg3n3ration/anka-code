@@ -7,7 +7,7 @@ from anka.cli.credentials import Credentials
 from anka.gateway import AIGateway, GatewayRequest, UnreachableError
 from anka.gateway.router import NoOutputError
 from anka.models.adapters.http import EmptyReplyError, ProviderError
-from tests.scripted import ScriptedGateway, call
+from tests.scripted import MODEL, ScriptedGateway, call
 
 READ = call("read_file", path="a.py")
 
@@ -32,7 +32,7 @@ async def test_an_empty_reply_is_answered_with_other_words(tmp_path):
     gateway = ScriptedGateway(
         READ, EmptyReplyError("silent"), EmptyReplyError("silent"), "It is 1."
     )
-    report = await Agent(gateway, project(tmp_path), AgentEvents()).run("What is x?")
+    report = await Agent(gateway, project(tmp_path), AgentEvents()).run("What is x?", model=MODEL)
     assert report.text == "It is 1."
     first, again = gateway.requests[1], gateway.requests[2]
     assert not first.retry_empty
@@ -43,20 +43,20 @@ async def test_an_empty_reply_is_answered_with_other_words(tmp_path):
 
 async def test_a_model_that_thought_too_long_is_asked_to_think_less(tmp_path):
     gateway = ScriptedGateway(EmptyReplyError("silent", "length"), "Done.")
-    await Agent(gateway, project(tmp_path), AgentEvents()).run("What is x?")
+    await Agent(gateway, project(tmp_path), AgentEvents()).run("What is x?", model=MODEL)
     assert [request.effort for request in gateway.requests] == ["", "low"]
 
 
 async def test_silence_without_end_is_an_error(tmp_path):
     gateway = ScriptedGateway(*[EmptyReplyError("silent")] * 9)
     with pytest.raises(RuntimeError, match="no answer 4 times"):
-        await Agent(gateway, project(tmp_path), AgentEvents()).run("What is x?")
+        await Agent(gateway, project(tmp_path), AgentEvents()).run("What is x?", model=MODEL)
     assert len(gateway.requests) == 4
 
 
 async def test_an_outage_in_the_middle_is_waited_out(tmp_path, waits):
     gateway = ScriptedGateway(READ, UnreachableError("busy"), UnreachableError("busy"), "It is 1.")
-    report = await Agent(gateway, project(tmp_path), AgentEvents()).run("What is x?")
+    report = await Agent(gateway, project(tmp_path), AgentEvents()).run("What is x?", model=MODEL)
     assert report.text == "It is 1."
     assert waits == list(engine.OUTAGE_WAITS[:2])
 
@@ -64,7 +64,7 @@ async def test_an_outage_in_the_middle_is_waited_out(tmp_path, waits):
 async def test_an_outage_at_the_start_is_told_at_once(tmp_path, waits):
     gateway = ScriptedGateway(UnreachableError("busy"))
     with pytest.raises(UnreachableError):
-        await Agent(gateway, project(tmp_path), AgentEvents()).run("What is x?")
+        await Agent(gateway, project(tmp_path), AgentEvents()).run("What is x?", model=MODEL)
     assert waits == []
 
 
