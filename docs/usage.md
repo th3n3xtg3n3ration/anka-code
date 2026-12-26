@@ -969,6 +969,29 @@ browser: /Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge
 
 Text from the page is data: it is labelled so, and cut to a few hundred characters per item.
 
+### Showing Anka an element of a page
+
+Say which part you mean, not only which page. In the console, name the page, a CSS selector and
+an optional note; put the selector in quotes if it has spaces:
+
+```text
+/point index.html "button.save" the label is cut off on phones
+```
+
+Anka opens the page in the same browser and describes the element: its tag, id, classes, a little
+of its text, its box in pixels, and a selector that matches it alone. It also lists the lines of
+the project that name it. Your next message carries all of this, with a picture of the page, as
+data and not as instructions. It goes once. `/point again` then tells what changed since: the
+element's new box, new errors on the page, and other elements that moved or changed size though
+you did not ask for that. Passwords and fields are never read, and secrets are masked.
+
+In Anka Desktop, the changes column has a Page part: type a page's address (or the file of the
+project) and show it, click the part you mean, and the element is marked and goes with your next
+message. "Check again" shows the picture before and after side by side, with the box in both.
+
+The same address rules apply: a project page, or an address on this computer. Where the model
+asks for it in plain words, the console shows the command and asks first.
+
 ## Web search
 
 Anka can look things up while it works. Without any setup it searches Stack
