@@ -13,6 +13,7 @@ import tempfile
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
@@ -37,7 +38,7 @@ from anka.agent.images import find_images, image_names
 from anka.agent.instructions import Instructions
 from anka.agent.lint import lint_request
 from anka.agent.mcp import McpHub
-from anka.agent.notes import Notes
+from anka.agent.notes import MAX_RECALL, Notes
 from anka.agent.permissions import Permissions
 from anka.agent.policy import Policy
 from anka.agent.profile import SMALL_WINDOW
@@ -610,6 +611,8 @@ class Agent:
         hints = hint_block(await self.toolbox.request_hints(request))
         checkpoint = self.checkpoints.begin(" ".join(request.split())[:200])
         turn = self.turn = TurnContext(mode=mode, checkpoint=checkpoint, console=console)
+        self.toolbox.conversation = self.sessions.get_or_create_session().session_id
+        self.toolbox.recall_search = self._recall_source(mode)
         self.toolbox.nobody_there = mode == UNATTENDED
         small = _is_local(model) and self.gateway.context_window(model) <= SMALL_WINDOW
         self.toolbox.request_profile = (request, mode) if small else None
@@ -1675,6 +1678,37 @@ class Agent:
         """Estimated tokens the conversation sends, without the system prompt and tools."""
         return _estimate(self._to_send())
 
+    def _recall_source(self, mode: str) -> Optional[Callable[[str], List[Dict[str, str]]]]:
+        """Search of this project's earlier conversations, for the recall tool.
+
+        Only where the user is there and memory is on; never for unattended runs, research or
+        helpers, and only when there is an earlier conversation to find.
+        """
+        if self.toolbox.notes is None or self.toolbox.only is not None:
+            return None
+        if mode in {UNATTENDED, "research"}:
+            return None
+        workspace, current = str(self.root_path), self.toolbox.conversation
+        earlier, _unreadable = self.sessions.summaries(workspace, "", limit=2, strict=True)
+        if not any(item.session_id != current for item in earlier):
+            return None
+
+        def search(words: str) -> List[Dict[str, str]]:
+            found, _unreadable = self.sessions.summaries(
+                workspace, words, limit=MAX_RECALL + 1, strict=True
+            )
+            return [
+                {
+                    "when": date.fromtimestamp(item.updated).isoformat(),
+                    "title": item.title or item.first_request,
+                    "snippet": item.snippet,
+                }
+                for item in found
+                if item.session_id != current
+            ]
+
+        return search
+
     def _write_system_prompt(self) -> None:
         if self.toolbox.only is None:
             self.toolbox.skills = find_skills(self.root_path)
@@ -1682,7 +1716,7 @@ class Agent:
         self.toolbox.instructions = Instructions(
             self.root_path, self.other_rules, self.toolbox.project
         )
-        notes = self.toolbox.notes.all() if self.toolbox.notes is not None else []
+        notes = self.toolbox.notes.shown() if self.toolbox.notes is not None else []
         self.system_prompt = build_system_prompt(
             self.root_path,
             self.toolbox._files(),

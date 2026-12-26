@@ -151,7 +151,7 @@ Each step appears above a prompt that stays open.
 | `/comments [number] [everyone]` | Work through the open review comments of this branch's pull request |
 | `/init` | Write AGENTS.md: what Anka should know about this project |
 | `/remember <note>` | Note something for all later conversations |
-| `/memory [add\|remove\|edit] …` | The notes Anka wrote about this project, and removing or changing them |
+| `/memory [add\|remove\|edit\|check\|history\|restore] …` | The notes Anka wrote about this project; `check` looks for old ones, `history` and `restore` take a change back |
 | `/retry` | Send the last request again |
 | `/loop <5m> <request>` | Run a request again on a timer; `/loop` lists them, `/loop stop` ends it |
 | `/goal <command> [-- task]` | Keep working until a command of yours succeeds; `/goal` shows it, `/goal clear` drops it |
@@ -363,6 +363,14 @@ turns those off. `/init` writes a first version, and
 `/remember always use tabs` adds a note to the project's file or to your own.
 Notes are kept between conversations; `memory: false` in your settings stops Anka from
 keeping them.
+A note carries what Anka saw: the date, the conversation, and, if it says how to run
+something, that command, only when it ran in that request and exited 0. A note whose command
+is later not found is shown as uncertain. `/memory check` lists notes that name a file or script
+the project does not have, repeat another note, or were not confirmed for 90 days; it proposes
+a removal or a change and changes nothing. `/memory history` lists the last 50 changes, and
+`/memory restore <number>` puts one back. Earlier conversations of the project can be searched
+by the model with `recall`, where you are there and memory is on; what it finds is old data,
+and nothing it finds becomes a note in the same request.
 
 `/pr` needs the GitHub CLI (`gh`), signed in. You see every command that pushes or
 creates something before it runs, unless you allowed exactly that one for good.

@@ -233,7 +233,7 @@ class AnkaInteractiveShell:
                 "/queue": lambda: ("add", "cancel"),
                 "/mcp": lambda: ("restart",),
                 "/comments": lambda: ("everyone",),
-                "/memory": lambda: ("add", "remove", "edit"),
+                "/memory": lambda: ("add", "remove", "edit", "check", "history", "restore"),
                 "/spec": lambda: (
                     "new",
                     "list",
@@ -1017,8 +1017,18 @@ class AnkaInteractiveShell:
         if not action:
             self._show_notes(notes)
             return
+        if action == "check":
+            self._show_review(notes)
+            return
+        if action == "history":
+            self._show_history(notes)
+            return
         try:
-            if action == "add":
+            if action == "restore":
+                if not value.isdigit():
+                    raise RuntimeError(t("Usage: {usage}", usage="/memory restore <number>"))
+                done = t("Restored: {note}", note=printable(notes.restore(int(value))))
+            elif action == "add":
                 self._require(value, "/memory add")
                 done = t("Noted: {note}", note=printable(notes.add(value)))
             elif action in {"remove", "edit"}:
@@ -1036,15 +1046,60 @@ class AnkaInteractiveShell:
                     self._require(new.strip(), "/memory edit")
                     done = t("Changed to: {note}", note=printable(notes.replace(old, new)))
             else:
-                usage = "/memory [add <note> | remove <number> | edit <number> <note>]"
+                usage = (
+                    "/memory [add <note> | remove <number> | edit <number> <note> | check | "
+                    "history | restore <number>]"
+                )
                 raise RuntimeError(t("Usage: {usage}", usage=usage))
         except NoteError as exc:
             raise RuntimeError(t(exc.template, **exc.values)) from exc
         self.agent.notes_changed()
         self.console.print(Text.assemble(("✓ ", LOOK.good), done))
 
+    def _show_review(self, notes: Notes) -> None:
+        found = notes.review()
+        if not found:
+            self.console.print(Text(t("No note needs a look."), LOOK.muted))
+            return
+        for item in found:
+            number = item["number"]
+            self.console.print(
+                Text.assemble((f"{number:>3}  ", LOOK.muted), printable(item["text"]))
+            )
+            for reason in item["reasons"]:
+                self.console.print(Text(f"     - {printable(reason)}", LOOK.muted))
+            if item["proposal"] == "remove":
+                proposal = t("Proposed: remove. /memory remove {number} removes it", number=number)
+            else:
+                proposal = t("Proposed: keep or change. /memory edit {number} <note> changes it")
+                proposal = proposal.replace("{number}", str(number))
+            self.console.print(Text(f"     {proposal}", LOOK.muted))
+        self.console.print(Text(t("Nothing was changed. You decide each note."), LOOK.muted))
+
+    def _show_history(self, notes: Notes) -> None:
+        entries = notes.history()
+        if not entries:
+            self.console.print(Text(t("No changes to notes yet."), LOOK.muted))
+            return
+        for number, entry in enumerate(entries, start=1):
+            old, new = entry.get("old"), entry.get("new")
+            old_text = old.get("text", "") if isinstance(old, dict) else ""
+            new_text = new.get("text", "") if isinstance(new, dict) else ""
+            when = printable(str(entry.get("when", ""))[:16].replace("T", " "))
+            if old_text and new_text:
+                what = t("changed from {old} to {new}", old=old_text, new=new_text)
+            elif old_text:
+                what = t("removed: {note}", note=old_text)
+            else:
+                what = t("added: {note}", note=new_text)
+            self.console.print(
+                Text.assemble((f"{number:>3}  {when}  ", LOOK.muted), printable(what))
+            )
+        hint = t("/memory restore <number> puts a change back")
+        self.console.print(Text(hint, LOOK.muted))
+
     def _show_notes(self, notes: Notes) -> None:
-        known = notes.all()
+        known = notes.shown()
         where = t("Stored in {path}, outside the project", path=printable(str(notes.path)))
         if notes.damaged:
             broken = t("This file cannot be read and is left out; a new note starts a new one")
