@@ -861,3 +861,22 @@ def test_undo_brings_back_the_gap_that_was_taken(project, desk):
     assert (spec / "requirements.md").read_text(encoding="utf-8") == before
     [found] = api.call("project", {"root": str(project)})["specs"]
     assert [gap["text"] for gap in found["map"]["gaps"]] == ["Zero totals"]  # Offered again.
+
+
+def test_leave_it_hides_the_gap_for_this_text_only(project, desk):
+    spec = _shop_spec(project)
+    specs.save_gaps(
+        find_spec(project, "shop"),
+        [{"requirement": "2", "kind": "missing", "text": "Zero totals"}],
+    )
+    api = desk(project)
+    base = {"root": str(project), "spec": "shop"}
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    key = found["map"]["gaps"][0]["key"]
+    assert api.call("spec_leave_gap", {**base, "key": key}) == {"ok": True}
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    assert found["map"]["gaps"] == []
+    assert api.call("spec_leave_gap", {**base, "key": key})["ok"] is False  # Nothing left to leave.
+    api.call("spec_edit", {**base, "n": "1", "text": "As a shopper, I want two codes."})
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    assert found["map"]["gaps"] == []  # Requirement 2 did not change: it stays left.
