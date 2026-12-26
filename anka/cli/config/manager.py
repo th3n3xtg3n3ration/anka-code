@@ -20,6 +20,7 @@ from pydantic import (
     model_validator,
 )
 
+from anka.agent import trust
 from anka.cli.language import t
 from anka.execution.netproxy import parse_hosts
 
@@ -361,7 +362,8 @@ class ConfigManager:
 
         # 2. Workspace config override
         project_rules: Any = None
-        if self.workspace_config_path.exists():
+        # Not used until the user has said yes to the project's own files (see anka.agent.trust).
+        if self.workspace_config_path.exists() and trust.allowed(self.workspace_path):
             for section, value in self._parse_yaml(self.workspace_config_path).items():
                 if section == "permissions":
                     # Kept apart: a project adds rules, it never replaces those of the user.

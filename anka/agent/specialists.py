@@ -14,6 +14,7 @@ from typing import Any, Dict, Optional, Sequence
 
 import yaml
 
+from anka.agent import trust
 from anka.agent.plugins import enabled
 from anka.agent.skills import split_head
 from anka.gateway.base import EFFORTS
@@ -41,7 +42,8 @@ def find_specialists(root_path: Path) -> Dict[str, Specialist]:
     """Return all agents by name; the project's own come first."""
     own = config_root() / "agents"
     found: Dict[str, Specialist] = {}
-    for place in [*(root_path / name for name in FOLDERS), own, Path.home() / FOLDERS[2]]:
+    own_projects = [root_path / name for name in FOLDERS] if trust.allowed(root_path) else []
+    for place in [*own_projects, own, Path.home() / FOLDERS[2]]:
         for path in sorted(place.glob("*.md")) if place.is_dir() else []:
             item = _load(path, with_model=place == own)
             if item is not None and len(found) < MAX_AGENTS:

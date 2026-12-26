@@ -35,7 +35,7 @@ from typing import (
 )
 from urllib.parse import urlsplit
 
-from anka.agent import play
+from anka.agent import play, trust
 from anka.agent.arguments import fitted, shape, tool_name
 from anka.agent.choices import CHOICE_SPEC, MAX_PER_TASK, Choice, from_args
 from anka.agent.delegation import parse_tasks
@@ -174,6 +174,11 @@ LEFT_OUT_MARKS = ("#", "//", "/*", "*", "<!--", "--", ";", "%", "...", "…", "[
 MAX_WHOLE_FILE_LINES = 300
 # Where the user is there to see a note being written. Everywhere else notes are only read.
 NOTE_MODES = {"ask", "auto", "plan", "review"}
+# Said with a file that holds hidden characters: they are marks in what is shown.
+HIDDEN_NOTE = (
+    "[Hidden characters are shown as marks such as <U+202E>; the file holds them as they are. "
+    "In old_text, write the marks as they are shown and Anka finds the real text.]\n"
+)
 # Their file may be in a folder, or of a kind, that has instructions of its own.
 WITH_INSTRUCTIONS = {"read_file", "edit_file", "write_file", "delete_file"}
 
@@ -863,7 +868,10 @@ class Toolbox(WorkspaceTools):
                 text += f"\n\n[{count - last} more pages; continue with start={last + 1}]"
             return ToolOutcome(text, note=_count(last - first + 1, "page"))
         text = self._read_text(target)
-        result = _numbered(text, relative, args)
+        shown = trust.show(text)
+        result = _numbered(shown, relative, args)
+        if shown != text:
+            result.outcome.content = HIDDEN_NOTE + result.outcome.content
         # Only a file that was shown whole may be replaced whole; a part or a cut line may not.
         if result.whole and not result.cut:
             self._seen[relative] = target.read_bytes()
@@ -890,7 +898,7 @@ class Toolbox(WorkspaceTools):
         if not lines and files and not self._matching(files):
             return ToolOutcome(f"No matches: no file fits {args['files']}", note="0 matches")
         note = _count(len(lines), "match", "matches")
-        shown = [line[:300] for line in lines[:150]]
+        shown = [trust.show(line)[:300] for line in lines[:150]]
         if len(lines) > len(shown):
             shown.append(f"[{len(lines) - len(shown)} more matches; narrow the search]")
         return ToolOutcome("\n".join(shown) or "No matches", note=note)
@@ -1032,7 +1040,11 @@ class Toolbox(WorkspaceTools):
             before = target.read_bytes()
             self._read_text(target)  # Refuses what is no text.
             if args.get("edits"):
-                after, already = edited_all(before.decode("utf-8"), _edit_list(args))
+                text = before.decode("utf-8")
+                edits = [
+                    (trust.real(text, old), new, every) for old, new, every in _edit_list(args)
+                ]
+                after, already = edited_all(text, edits)
             else:
                 missing = [name for name in ("old_text", "new_text") if name not in args]
                 if missing:
@@ -1044,7 +1056,8 @@ class Toolbox(WorkspaceTools):
                 old, new = str(args["old_text"]), str(args["new_text"])
                 if not old:
                     raise ToolError("old_text is empty; use write_file to replace the whole file")
-                after = edited(before.decode("utf-8"), old, new, bool(args.get("replace_all")))
+                text = before.decode("utf-8")
+                after = edited(text, trust.real(text, old), new, bool(args.get("replace_all")))
                 already = []
             outcome = await self._change(relative, before, after, turn)
             if already:
@@ -1248,6 +1261,7 @@ class Toolbox(WorkspaceTools):
             if (target.read_bytes() if target.is_file() else None) != before:
                 raise ToolError(f"{relative} changed while the user was deciding; read it again")
         turn.checkpoint.write(relative, after, kept_test=kept_test)
+        trust.note_own_change(self.root_path, relative, before)
         turn.leftovers.discard(relative)
         turn.revision += 1
         if after is None:

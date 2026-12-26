@@ -40,7 +40,7 @@ from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
-from anka.agent import Agent, TurnReport, choices, context_view, point, properties, specs
+from anka.agent import Agent, TurnReport, choices, context_view, point, properties, specs, trust
 from anka.agent.documents import find_documents
 from anka.agent.excerpts import find_excerpts
 from anka.agent.goal import Goal, describe_goal, parse_goal, run_goal
@@ -1604,6 +1604,7 @@ class AnkaInteractiveShell:
         files += [name for name in (given.later if given else []) if name not in files]
         if not others:
             files.append(t("rule files of other tools are switched off"))
+        project_files = await asyncio.to_thread(trust.status, self.root_path)
         self._facts(
             {
                 "Project": str(self.root_path),
@@ -1614,6 +1615,7 @@ class AnkaInteractiveShell:
                 "Mode": t(MODES[self.state.mode]),
                 "Sandbox": sandbox,
                 "Instructions": "\n".join(files) or t("none"),
+                **({"Project files": t(project_files)} if project_files else {}),
                 "Queue": t(
                     "{queued} queued, {running} running",
                     queued=counts.get(QUEUED, 0),

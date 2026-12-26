@@ -30,7 +30,7 @@ from rich.table import Table
 from rich.text import Text
 
 from anka import __version__
-from anka.agent import choices, pages, play, properties, specs
+from anka.agent import choices, pages, play, properties, specs, trust
 from anka.agent.documents import find_documents
 from anka.agent.images import load_image
 from anka.agent.mcp import McpError
@@ -189,6 +189,8 @@ def run_interactive_shell(
     resume: bool = False, session_id: str = "", opening: str = "", send: bool = False
 ) -> None:
     """Launch interactive Anka REPL shell; a copy made by /fork opens in a console of its own."""
+    root = Path.cwd().resolve()
+    trust.ask_at_console(root, t, lambda: trust.earlier_conversations(root))
     shell = AnkaInteractiveShell()
     shell.start(resume=resume, session_id=session_id, opening=opening, send=send)
     if shell.handoff is not None:
