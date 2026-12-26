@@ -127,12 +127,10 @@ async def test_shared_budget_stops_the_batch_and_records_it(project):  # noqa: F
     agent, gateway, _events = make_agent(project, scripts, cost_usd=0.1, max_budget_usd=0.25)
     with pytest.raises(RuntimeError, match="budget"):
         await agent.run(PARENT, model=MODEL)
-    statuses = [item.status for item in agent.subagents.items]
-    assert "budget" in statuses and "done" in statuses
+    # The money is enough for one of the three; which one answers first is not fixed.
+    assert sorted(item.status for item in agent.subagents.items) == ["budget", "budget", "done"]
     # Only requests already under way when the budget ran out may still finish.
     assert len(gateway.requests) <= 1 + 3
-    assert agent.subagents.items[0].status == "done"
-    assert agent.subagents.items[-1].status == "budget"
 
 
 def test_pooled_usage_counts_against_the_pool():
