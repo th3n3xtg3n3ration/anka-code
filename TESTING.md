@@ -7,7 +7,7 @@ build, the whole suite once before a release.
 | --- | --- | --- |
 | `python tools/check.py` | Formatting, lint, the docs, and the tests of the files that changed | while you work, and before each commit |
 | `pytest` | Everything | once before a release; GitHub runs it on Linux with two versions of Python, and on Windows |
-| `anka bench --level all` | Twelve tasks with a real model, judged by tests it never sees | before and after a change to prompts, tools or checks |
+| `anka bench --level all` | Thirty tasks (six basic, 24 harder) with a real model, judged by tests it never sees | before and after a change to prompts, tools or checks |
 
 ## What a change brings
 

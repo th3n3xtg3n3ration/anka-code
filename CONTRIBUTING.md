@@ -19,10 +19,14 @@ python -m pip install -e ".[dev,api]"
 ## Quality gates
 
 ```bash
+python tools/check.py   # formatting, lint, the docs, and the tests of what changed
 ruff check .
 ruff format --check .
 pytest
 ```
+
+The short check is what to run while you work; the whole suite runs before a release. See
+[TESTING.md](TESTING.md).
 
 A change is not complete when it only produces plausible terminal output.
 Tests must verify the underlying state or side effect.
@@ -33,7 +37,8 @@ Tests must verify the underlying state or side effect.
 - Do not add placeholder subsystems that are disconnected from the CLI or API.
 - Keep model context bounded and avoid sending unrelated files.
 - Keep commands in the sandbox unless the user allowed an exception.
-- Keep user-facing texts short, and add their Turkish translation.
+- Keep user-facing texts short, and add their translations, Turkish included (see
+  [architecture](docs/architecture.md#texts)).
 - Avoid provider-specific logic outside the gateway and adapter packages.
 
 ## Pull requests

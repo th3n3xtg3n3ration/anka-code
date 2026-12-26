@@ -72,7 +72,7 @@ The following controls are enforced:
 - `anka issue` takes its task from an issue, which on a public repository anybody can write.
   The work stays in the sandbox, comments of strangers and changes to workflows are left out,
   and the result is a pull request that a person has to review.
-- Build results of Go and Rust are kept between runs in `~/.cache/anka`, where sandboxed code
+- Build results of Go, Rust, Gradle and Swift are kept between runs in `~/.cache/anka`, where sandboxed code
   can write. They are used for nothing but later sandboxed runs of the same project.
 - MCP servers run outside the sandbox with your permissions, without the keys of model
   providers. What their tools return is sent to the model.
@@ -86,7 +86,7 @@ for untrusted repositories and autonomous execution.
 
 Never commit:
 
-- `.anka/credentials.json`;
+- `~/.anka/credentials.json` (in your home folder, not in a project);
 - `.env` files;
 - private keys;
 - provider tokens;
