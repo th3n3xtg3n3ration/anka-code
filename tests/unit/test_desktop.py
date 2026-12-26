@@ -971,3 +971,12 @@ def test_a_message_with_only_a_picture_is_allowed(project, desk, monkeypatch):
     assert result == {"ok": True} and sent.prompts[0][0]["text"] == ""
     empty = api.call("send", {"conversation": conversation, "text": " ", "attachments": []})
     assert empty["ok"] is False
+
+
+def test_a_message_of_files_only_is_titled_by_their_names(project, desk, monkeypatch):
+    api = desk(project, "Hello there.")
+    conversation = start_conversation(api, project)
+    monkeypatch.setattr(api, "_engine", lambda _project: Sent())
+    files = [{"name": "dir/shot.png", "data": b64(PICTURE)}]
+    assert api.call("send", {"conversation": conversation, "text": "", "attachments": files})["ok"]
+    assert api._projects[str(project)].conversations[conversation]["title"] == "shot.png"

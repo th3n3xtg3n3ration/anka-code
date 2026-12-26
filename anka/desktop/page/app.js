@@ -2460,6 +2460,12 @@
   const MAX_ATTACH_FILES = 10
   const MAX_ATTACH_BYTES = 50 * 1024 * 1024
 
+  // The box grows with its text, up to about eight lines.
+  const fitBox = (box) => {
+    box.style.height = 'auto'
+    box.style.height = `${Math.min(box.scrollHeight, 168)}px`
+  }
+
   const readAsBase64 = (file) => new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result).split(',')[1] || '')
@@ -2467,16 +2473,28 @@
     reader.readAsDataURL(file)
   })
 
+  // A refused file is skipped; the others are kept, and the first refusal is said.
   const addFiles = async (files) => {
+    let problem = ''
     for (const file of Array.from(files)) {
-      if (state.attachments.length >= MAX_ATTACH_FILES) return sendError(t('attachments_many', { count: MAX_ATTACH_FILES }))
-      if (!ATTACH_TYPE.test(file.type) && !ATTACH_NAME.test(file.name)) return sendError(t('attachment_type', { name: file.name }))
-      if (file.size > MAX_ATTACH_BYTES) return sendError(t('attachment_size', { name: file.name }))
+      if (state.attachments.length >= MAX_ATTACH_FILES) {
+        problem = problem || t('attachments_many', { count: MAX_ATTACH_FILES })
+        break
+      }
+      if (!ATTACH_TYPE.test(file.type) && !ATTACH_NAME.test(file.name)) {
+        problem = problem || t('attachment_type', { name: file.name })
+        continue
+      }
+      if (file.size > MAX_ATTACH_BYTES) {
+        problem = problem || t('attachment_size', { name: file.name })
+        continue
+      }
       const data = await readAsBase64(file)
       state.attachments.push({ name: file.name, data })
     }
-    state.sendError = ''
     renderAttachments()
+    if (problem) return sendError(problem)
+    state.sendError = ''
   }
 
   const renderAttachments = () => {
@@ -2526,6 +2544,7 @@
     log.running = true
     log.turnStarted = Date.now()
     if (input.value.trim() === text) input.value = ''
+    fitBox(input)
     render()
     const answer = await call('send', { conversation: id, text, attachments: files })
     if (!answer.ok) {
@@ -2721,6 +2740,7 @@
     addFiles(event.target.files)
     event.target.value = ''
   })
+  $('ask').addEventListener('input', () => fitBox($('ask')))
   $('ask').addEventListener('paste', (event) => {
     const files = event.clipboardData && event.clipboardData.files
     if (files && files.length) {

@@ -412,11 +412,7 @@ def _attachments(given: Any) -> Tuple[List[Dict[str, Any]], List[str]]:
     pictures: List[Dict[str, Any]] = []
     documents: List[str] = []
     for item in given:
-        name = (
-            os.path.basename(str(item.get("name", "")).replace("\\", "/"))[:120]
-            if isinstance(item, dict)
-            else ""
-        )
+        name = _file_name(item)
         data = item.get("data") if isinstance(item, dict) else None
         if not isinstance(data, str) or len(data) > MAX_UPLOAD_CHARS:
             raise Refused(t("This file is too large: {name}", name=name or "?"))
@@ -436,6 +432,13 @@ def _attachments(given: Any) -> Tuple[List[Dict[str, Any]], List[str]]:
                 )
             )
     return pictures, documents
+
+
+def _file_name(item: Any) -> str:
+    """The name a page gives a file, without folders, and short."""
+    if not isinstance(item, dict):
+        return ""
+    return os.path.basename(str(item.get("name", "")).replace("\\", "/"))[:120]
 
 
 def _pdf_text(name: str, raw: bytes) -> str:
@@ -766,7 +769,9 @@ class Api:
                 raise Refused(t("This conversation is still working on the last message"))
             record["state"], record["updated"] = "working", _now()
             if not record["title"]:
-                record["title"] = " ".join(text.split())[:60]
+                # A message of files only is named by them, not left Untitled.
+                names = ", ".join(_file_name(item) for item in args.get("attachments") or [])
+                record["title"] = " ".join(text.split())[:60] or names[:60]
         identity = record["id"]
         pointed = self._pointing(project.root)
         prompt = [{"type": "text", "text": request}, *pictures, *_point_blocks(pointed)]
