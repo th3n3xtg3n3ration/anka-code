@@ -1694,6 +1694,20 @@ TURKISH: Dict[str, str] = {
     "A comment needs words: /spec comment <name> <file> <line> <what to change>": "Yorum sözcük ister: /spec comment <ad> <dosya> <satır> <ne değişsin>",
     "A task it depends on was finished with the old text": "Bağlı olduğu bir görev eski metinle bitirildi",
     "Its tests pass, and they fail without the change": "Testleri geçiyor ve değişiklik olmadan başarısız oluyorlar",
+    "Plan it first": "Önce planla",
+    "Anka writes the requirements first. You read and approve them, then the design, then the tasks.": "Anka önce gereksinimleri yazar. Okuyup onaylarsın, sonra tasarım, sonra görevler gelir.",
+    "The idea, feature or bug": "Fikir, özellik ya da hata",
+    "For example: a discount code box in the cart": "Örneğin: sepete indirim kodu kutusu",
+    "Name of the spec": "Belirtimin adı",
+    "discount-codes": "indirim-kodlari",
+    "The requirements are written. Next comes the design.": "Gereksinimler yazıldı. Sırada tasarım var.",
+    "Write the design": "Tasarımı yaz",
+    "The design is written. Next come the tasks.": "Tasarım yazıldı. Sırada görevler var.",
+    "Write the tasks": "Görevleri yaz",
+    "Plan {name}": "{name} planla",
+    "Write {file} first": "Önce {file} dosyasını yaz",
+    "Say the idea, feature or bug first": "Önce fikri, özelliği ya da hatayı yaz",
+    "A spec has the requirements, the design and the tasks": "Bir belirtimde gereksinimler, tasarım ve görevler vardır",
 }
 
 

@@ -368,6 +368,37 @@ def test_a_spec_shows_its_requirements_and_tasks_from_the_files(project, desk):
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
 
 
+def test_plan_it_first_starts_a_conversation_for_the_requirements(project, desk):
+    api = desk(project, "Requirements written.")
+    result = api.call(
+        "spec_plan", {"root": str(project), "name": "codes", "idea": "discount codes"}
+    )
+    assert result["ok"] is True and result["file"] == "requirements.md"
+    events = collect(api, finished)
+    said = "".join(item["text"] for item in events if item["type"] == "said")
+    assert "Requirements written." in said
+    titles = [
+        item["title"] for item in api.call("project", {"root": str(project)})["conversations"]
+    ]
+    assert "Plan codes" in titles
+
+
+def test_plan_it_first_keeps_the_order_and_the_names(project, desk):
+    api = desk(project)
+    plan = {"root": str(project), "name": "codes", "idea": "discount codes"}
+    assert api.call("spec_plan", {**plan, "idea": ""})["ok"] is False
+    assert api.call("spec_plan", {**plan, "name": "../codes"})["ok"] is False
+    assert api.call("spec_plan", {**plan, "file": "notes.md"})["ok"] is False
+    design = api.call("spec_plan", {**plan, "file": "design.md"})
+    assert design["ok"] is False and "requirements.md" in design["error"]
+    (project / "specs" / "codes").mkdir(parents=True)
+    (project / "specs" / "codes" / "requirements.md").write_text(
+        "# Requirements\n", encoding="utf-8"
+    )
+    assert api.call("spec_plan", {**plan, "file": "design.md", "idea": ""})["ok"] is True
+    assert api.call("spec_plan", {**plan, "file": "tasks.md"})["ok"] is False
+
+
 def test_a_marked_element_reaches_the_model_with_the_words_and_the_picture(
     project, monkeypatch, tmp_path
 ):

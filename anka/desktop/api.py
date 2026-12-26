@@ -28,7 +28,16 @@ from anka import __version__
 from anka.agent import point
 from anka.agent.pages import find_browser
 from anka.agent.point import Check, Mark, PointError
-from anka.agent.specs import SpecError, find_spec, spec_map
+from anka.agent.specs import (
+    DESIGN,
+    REQUIREMENTS,
+    TASKS,
+    SpecError,
+    find_spec,
+    open_spec,
+    phase_request,
+    spec_map,
+)
 from anka.cli import language, together
 from anka.cli import worktree as worktrees
 from anka.cli.language import t
@@ -51,6 +60,8 @@ LIMIT_URL = 2_000
 MODES = ("ask", "auto", "plan")
 WORKING = ("working", "waiting")
 HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+# Each file of a spec is written after the one before it.
+PLAN_ORDER = {REQUIREMENTS: "", DESIGN: REQUIREMENTS, TASKS: DESIGN}
 TASK_NUMBER = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,3}){0,3}")
 REMEMBERED = "desktop.json"
 DETAIL_CHARS = 4_000
@@ -358,6 +369,7 @@ class Api:
             "open_link": self._open_link,
             "run_task": self._run_task,
             "run_rest": self._run_rest,
+            "spec_plan": self._spec_plan,
             "point_look": self._point_look,
             "point_mark": self._point_mark,
             "point_again": self._point_again,
@@ -1264,6 +1276,30 @@ class Api:
                     found["stored"] = check["id"]
                 else:
                     found["checks"].append(check)
+
+    def _spec_plan(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Plan it first: a conversation writes one of the three files, the next one comes after."""
+        project = self._project(args)
+        name = self._text(args, "name", LIMIT_SHORT)
+        file = self._optional(args, "file") or REQUIREMENTS
+        if file not in PLAN_ORDER:
+            raise Refused(t("A spec has the requirements, the design and the tasks"))
+        try:
+            spec = open_spec(project.root, name)
+        except SpecError as exc:
+            raise Refused(t(exc.text, **exc.values)) from exc
+        earlier = PLAN_ORDER[file]
+        if earlier and not spec.path(earlier).is_file():
+            raise Refused(t("Write {file} first", file=earlier))
+        idea = (self._optional(args, "idea") or "").strip()
+        if file == REQUIREMENTS and not idea:
+            raise Refused(t("Say the idea, feature or bug first"))
+        created = self._new_conversation({"root": str(project.root)})
+        identity = created["conversation"]["id"]
+        with self._cond:
+            project.conversations[identity]["title"] = t("Plan {name}", name=spec.name)
+        self._send({"conversation": identity, "text": phase_request(spec, file, idea)})
+        return {"conversation": identity, "spec": spec.name, "file": file}
 
     def _run_task(self, args: Dict[str, Any]) -> Dict[str, Any]:
         return self._spec_run(args, rest=False)

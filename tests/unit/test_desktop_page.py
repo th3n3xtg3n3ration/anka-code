@@ -43,6 +43,7 @@ APP_CALLS = {
     "bring_in",
     "remove_copies",
     "fit",
+    "spec_plan",
 }
 TABS = ("tab_requirements", "tab_design", "tab_tasks")
 MODES = ("mode_ask", "mode_auto", "mode_plan")
@@ -107,7 +108,7 @@ def test_every_text_key_is_defined_and_translated():
     script = _read("app.js")
     used = set(re.findall(r'data-t[lp]?="([a-z_]+)"', html))
     used |= set(re.findall(r"\bt\('([a-z_]+)'", script))
-    used |= set(re.findall(r"'((?:state|step|comment_state|take_back)_[a-z]+)'", script))
+    used |= set(re.findall(r"'((?:state|step|comment_state|take_back|plan)_[a-z_]+)'", script))
     for pair in re.findall(r"counted\([^,]+, '([a-z_]+)', '([a-z_]+)'\)", script):
         used |= set(pair)
     used |= set(TABS) | set(MODES)

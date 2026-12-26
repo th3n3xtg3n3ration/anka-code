@@ -24,6 +24,7 @@
     commenting: '', // "path:line" of the line that gets a comment being written
     jobWhere: {}, // main folder -> where its next job runs: 'here' or 'own' (its own copy)
     together: {}, // main folder -> the bring-together card (see cardOf)
+    plan: { name: '', idea: '', error: '' }, // the Plan it first card of a new job
   }
   const changed = new Set()
   const KINDS = {
@@ -504,6 +505,57 @@
     render()
   }
 
+  // Plan it first: a conversation writes the requirements, then the design, then the tasks.
+  // Each file is an ordinary edit that the user approves in the conversation.
+  const startPlan = async (root, name, file, extra = {}) => {
+    const answer = await call('spec_plan', { root, name, file, ...extra })
+    if (!answer.ok) return { ok: false, error: answer.error }
+    state.selected = { kind: 'conversation', root, id: answer.conversation }
+    await refresh(root)
+    return { ok: true }
+  }
+
+  const planCard = (root) => {
+    const draft = state.plan
+    const idea = node('textarea', {
+      id: 'plan-idea',
+      rows: '2',
+      placeholder: t('plan_idea_placeholder'),
+      'aria-label': t('plan_idea_label'),
+      text: draft.idea,
+      oninput: (event) => { draft.idea = event.target.value },
+    })
+    const name = node('input', {
+      type: 'text',
+      id: 'plan-name',
+      placeholder: t('plan_name_placeholder'),
+      'aria-label': t('plan_name_label'),
+      value: draft.name,
+      oninput: (event) => { draft.name = event.target.value },
+    })
+    return node(
+      'form',
+      {
+        class: 'plan',
+        'aria-label': t('plan_title'),
+        onsubmit: async (event) => {
+          event.preventDefault()
+          draft.error = ''
+          const answer = await startPlan(root, draft.name.trim(), 'requirements.md', { idea: draft.idea.trim() })
+          if (!answer.ok) draft.error = answer.error
+          else Object.assign(draft, { idea: '', name: '' })
+          render()
+        },
+      },
+      node('h3', { text: t('plan_title') }),
+      node('p', { class: 'muted', text: t('plan_sub') }),
+      node('label', { class: 'plan-field' }, node('span', { text: t('plan_idea_label') }), idea),
+      node('label', { class: 'plan-field' }, node('span', { text: t('plan_name_label') }), name),
+      draft.error ? node('p', { class: 'error', role: 'alert', text: draft.error }) : '',
+      node('div', { class: 'buttons' }, node('button', { type: 'submit', class: 'btn primary', text: t('plan_button') })),
+    )
+  }
+
   const renderConversation = () => {
     const { root, id } = state.selected
     const conversation = (project(root).conversations || []).find((item) => item.id === id)
@@ -535,6 +587,7 @@
           node('h2', { text: t('conv_empty_title') }),
           node('p', { text: t('conv_empty_text') }),
         ),
+        id ? '' : planCard(root),
       )
     } else {
       body.replaceChildren(...items)
@@ -604,6 +657,30 @@
     return box
   }
 
+  // The next file of a plan is offered once the one before it is written; nothing starts by itself.
+  const nextPlan = (spec, root) => {
+    const missing = spec.missing || []
+    const file = missing.includes('design.md') ? 'design.md' : missing.includes('tasks.md') ? 'tasks.md' : ''
+    if (!file || missing.includes('requirements.md')) return ''
+    const design = file === 'design.md'
+    return node(
+      'div',
+      { class: 'next-plan' },
+      node('p', { class: 'muted', text: t(design ? 'plan_next_design' : 'plan_next_tasks') }),
+      node('button', {
+        type: 'button',
+        class: 'btn',
+        text: t(design ? 'plan_write_design' : 'plan_write_tasks'),
+        onclick: async () => {
+          state.specError = ''
+          const answer = await startPlan(root, spec.id, file)
+          if (!answer.ok) state.specError = answer.error
+          render()
+        },
+      }),
+    )
+  }
+
   const renderSpec = () => {
     const { root, id } = state.selected
     const spec = (project(root).specs || []).find((item) => item.id === id) || { tasks: [] }
@@ -630,6 +707,7 @@
         }),
       ),
       state.specError ? node('p', { class: 'error', role: 'alert', text: state.specError }) : '',
+      nextPlan(spec, root),
     )
 
     const tabs = node(
