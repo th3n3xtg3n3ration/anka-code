@@ -42,6 +42,7 @@ from anka.agent.policy import Policy, policy_from
 from anka.bench import BenchResult, as_dict, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
 from anka.cli import acp, board, language, plugins, recipe, together, update
+from anka.cli import settings as file_settings
 from anka.cli import worktree as worktrees
 from anka.cli.comments import show_answers, show_found
 from anka.cli.config import ConfigManager
@@ -438,6 +439,34 @@ def _delete_saved(name: str, yes: bool) -> None:
     console.print(f"[green]✓[/green] {escape(t('Deleted: {title}', title=title))}")
 
 
+def _config_set_cli(words: List[str]) -> None:
+    """`anka config set KEY VALUE`: asks first when the setting weakens a guard."""
+    if len(words) < 2:
+        raise typer.BadParameter(t("Say: anka config set KEY VALUE"))
+    key, text = words[0], " ".join(words[1:])
+    manager = ConfigManager()
+    try:
+        change, _before, updated = file_settings.plan(manager.global_config_path, key, text)
+        if change.question and not typer.confirm(change.question, default=False):
+            raise typer.Exit(1)
+        file_settings.write(manager.global_config_path, updated)
+    except (file_settings.SettingsError, ConfigError) as exc:
+        make_console().print(Text(str(exc), style="red"))
+        raise typer.Exit(1) from exc
+    make_console().print(Text(f"{key}: {change.old} → {change.new}"))
+
+
+def _config_show_cli(key: str) -> None:
+    try:
+        file_settings.check_key(key)
+    except file_settings.SettingsError as exc:
+        make_console().print(Text(str(exc), style="red"))
+        raise typer.Exit(1) from exc
+    make_console().print(
+        Text(f"{key}: {file_settings.current(ConfigManager().load_config(), key)}")
+    )
+
+
 def _facts(facts: Dict[str, str]) -> None:
     table = Table.grid(padding=(0, 2))
     for name, value in facts.items():
@@ -739,8 +768,18 @@ if HAS_TYPER:
         make_console().print(Text(guide_answer(" ".join(words or []))))
 
     @app.command("config")
-    def config_cmd() -> None:
-        """Show which settings and files are in use."""
+    def config_cmd(
+        words: Optional[List[str]] = typer.Argument(
+            None, help="`set KEY VALUE` changes one setting; `KEY` shows it"
+        ),
+    ) -> None:
+        """Show which settings and files are in use, or change one of them."""
+        if words and words[0] == "set":
+            _config_set_cli(words[1:])
+            return
+        if words:
+            _config_show_cli(words[0])
+            return
         manager, credentials = ConfigManager(), CredentialManager()
         cfg = manager.load_config()
         _facts(

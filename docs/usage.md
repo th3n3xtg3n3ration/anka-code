@@ -210,7 +210,7 @@ Each step appears above a prompt that stays open.
 | `/skills` | The skills Anka can use |
 | `/agents` | Your own agents, and the sub-agents of this session |
 | `/permissions` | What you allowed for good, and taking it back |
-| `/config` | Configuration files and limits |
+| `/config` | Configuration files and limits. `/config budget.max_usd_per_task 2` changes one value of your own `anka.yaml` after the schema has checked it, and shows the old one; `/config KEY` shows a value; `/config undo` takes the last change back in this console. A setting that weakens a guard (the sandbox's hosts, unattended network) asks first. Keys, passwords, endpoints and MCP servers are not written here; a file with comments is not rewritten, so it is changed by hand. The project's `.anka.yaml` is never written |
 | `/doctor` | Diagnose the installation |
 | `/help [all]` | Show the most used commands; `/help all` shows every command |
 | `/exit` | Leave Anka |
@@ -572,6 +572,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka undo [checkpoint]` | Revert the last applied task, or the given checkpoint; a number N takes back request N and keeps the later ones |
 | `anka login --provider <name>` | Store a provider key (`--key` gives it on the command line) |
 | `anka status`, `anka config`, `anka doctor` | Inspect the project, the settings, the installation |
+| `anka config set KEY VALUE` | The same change as `/config KEY VALUE`, from the terminal; a guard setting asks first |
 
 In scripts, `--stdin` adds what is piped in, `--approval-mode Plan` changes
 nothing, and `--json` prints the result as one document while the steps go to

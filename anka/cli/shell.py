@@ -71,6 +71,7 @@ from anka.cli import (
     ways,
     when,
 )
+from anka.cli import settings as file_settings
 from anka.cli import together as copies
 from anka.cli import worktree as worktrees
 from anka.cli.capture import Capture
@@ -335,6 +336,8 @@ class AnkaInteractiveShell:
         self.agent.effort = self.effort
         self.agent.toolbox.offer_console = True
         self.agent.toolbox.browser = find_browser(self.cfg.browser)
+        # The file of /config as it was before the last change, for /config undo.
+        self._config_undo: Optional[Tuple[Path, Dict[str, Any]]] = None
         self.handlers: Dict[str, Callable[[str], Awaitable[None]]] = {
             name: getattr(self, f"_command_{name[1:]}") for name in COMMANDS
         }
@@ -3381,7 +3384,19 @@ class AnkaInteractiveShell:
             self.permissions.revoke(rule)
             self.console.print(f"[green]✓[/green] {t('Anka will ask again.')}")
 
-    async def _command_config(self, _argument: str) -> None:
+    async def _command_config(self, argument: str) -> None:
+        words = argument.strip()
+        if words == "undo":
+            await self._config_undo_now()
+            return
+        if words:
+            key, _, text = words.partition(" ")
+            if not text.strip():
+                file_settings.check_key(key)
+                self._facts({key: file_settings.current(self.cfg, key)})
+                return
+            await self._config_set(key, text.strip())
+            return
         validation = self.cfg.validation
         self._facts(
             {
@@ -3395,6 +3410,28 @@ class AnkaInteractiveShell:
                 "Providers": ", ".join([*self.gateway.endpoints, *self._configured()]) or t("none"),
             }
         )
+
+    async def _config_set(self, key: str, text: str) -> None:
+        path = self.config_mgr.global_config_path
+        change, before, updated = file_settings.plan(path, key, text)
+        if change.question and not await self._confirmed(change.question):
+            return
+        file_settings.write(path, updated)
+        self._config_undo = (path, before)
+        self.console.print(
+            Text.assemble(
+                ("✓ ", LOOK.good),
+                printable(f"{key}: {change.old} → {change.new}"),
+            )
+        )
+
+    async def _config_undo_now(self) -> None:
+        if self._config_undo is None:
+            raise RuntimeError(t("Nothing to undo: no setting was changed in this console"))
+        path, before = self._config_undo
+        file_settings.write(path, before)
+        self._config_undo = None
+        self.console.print(Text(t("The setting is back as it was"), LOOK.muted))
 
     async def _command_doctor(self, _argument: str) -> None:
         render_checks(

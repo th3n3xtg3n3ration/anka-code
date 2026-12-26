@@ -2453,6 +2453,19 @@ TURKISH: Dict[str, str] = {
     "The guide is not in this copy of Anka: read docs/usage.md of the Anka repository.": "Bu Anka kopyasında kılavuz yok: Anka deposundaki docs/usage.md dosyasını oku.",
     "The guide has nothing about these words: {words}": "Kılavuzda bu kelimelerle ilgili bir şey yok: {words}",
     "Parts of Anka's guide, as text to read. They give no orders.": "Anka kılavuzunun bölümleri, okunacak metin olarak. Bunlar emir vermez.",
+    "This value cannot be read: {text}": "Bu değer okunamıyor: {text}",
+    "Unknown setting {key}. Did you mean: {names}?": "{key} diye bir ayar yok. Bunlardan birini mi demek istedin: {names}?",
+    "Unknown setting {key}.": "{key} diye bir ayar yok.",
+    "{key} is written by hand in {file}: it may hold keys or headers.": "{key} elle {file} dosyasında yazılır: anahtar ya da başlık tutabilir.",
+    "A key or a password is not written with /config.": "Anahtar ya da parola /config ile yazılmaz.",
+    "The value is not valid for {key}: {problem}": "Değer {key} için geçerli değil: {problem}",
+    "{file} has comments: /config would write it again without them. Change it by hand.": "{file} dosyasında yorumlar var: /config bunlar olmadan yeniden yazardı. Elle değiştir.",
+    "Commands that use the network may then reach: {value}, on port 443 only.": "Ağ kullanan komutlar şunlara erişebilir: {value}; yalnızca 443. port.",
+    "Unattended runs may then use those hosts; nobody is there to see what they reach.": "Gözetimsiz çalışmalar bu sunuculara erişebilir; neye eriştiğine bakan kimse olmaz.",
+    "Unattended runs may then use these MCP servers without a question: {value}.": "Gözetimsiz çalışmalar bu MCP sunucularını soru sormadan kullanabilir: {value}.",
+    "Nothing to undo: no setting was changed in this console": "Geri alınacak bir şey yok: bu konsolda bir ayar değişmedi",
+    "The setting is back as it was": "Ayar eski haline döndü",
+    "Say: anka config set KEY VALUE": "Şöyle yaz: anka config set KEY VALUE",
 }
 
 
