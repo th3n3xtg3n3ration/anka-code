@@ -539,6 +539,19 @@ TURKISH: Dict[str, str] = {
         "Bu oturumun token, ücret ve bağlam bilgisi, bir de bu ayın toplamı"
     ),
     "Clear the screen": "Ekranı temizle",
+    "Start a read-only local screen: running work, task queue, specs, changes, sessions": (
+        "Salt okunur yerel ekran başlat: çalışanlar, görev kuyruğu, spesifikasyonlar, değişiklikler, oturumlar"
+    ),
+    "Open the address in the browser": "Adresi tarayıcıda aç",
+    "Anka screen for {path}": "Anka ekranı: {path}",
+    "Open: {url}": "Aç: {url}",
+    "Could not open a browser; open the address above yourself.": (
+        "Tarayıcı açılamadı; yukarıdaki adresi kendiniz açın."
+    ),
+    "Listening on 127.0.0.1 only. Press Ctrl+C to stop.": (
+        "Yalnızca 127.0.0.1 dinleniyor. Durdurmak için Ctrl+C."
+    ),
+    "Anka screen stopped.": "Anka ekranı durduruldu.",
     "List tasks for later, or add / cancel one": "Sonraki işleri listele, ekle ya da iptal et",
     "Work through the queue without questions": "Sıradaki işleri soru sormadan yap",
     "Ask before edits, edit freely, or only plan": "Önce sor, serbest düzenle ya da yalnızca planla",

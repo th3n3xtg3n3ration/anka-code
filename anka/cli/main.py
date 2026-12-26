@@ -312,17 +312,19 @@ if HAS_TYPER:
             "-r",
             help="Workspace to show (defaults to the current directory)",
         ),
+        open_browser: bool = typer.Option(False, "--open", help="Open the address in the browser"),
     ) -> None:
-        """Start a read-only local screen showing plans, changes, specs and sessions."""
-        from anka.screen import run_screen
+        """Start a read-only local screen: running work, task queue, specs, changes, sessions."""
+        from anka.screen.server import run_screen
 
+        language.load()
         if port < 0 or port > 65535:
             raise typer.BadParameter("Port must be between 0 and 65535")
         workspace = (root or Path.cwd()).expanduser().resolve()
         if not workspace.is_dir():
             raise typer.BadParameter(f"Workspace does not exist: {workspace}")
         try:
-            run_screen(workspace, port=port)
+            run_screen(workspace, port=port, open_browser=open_browser)
         except OSError as exc:
             raise typer.BadParameter(str(exc)) from exc
 

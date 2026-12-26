@@ -277,6 +277,26 @@ card with its files, what the tests say, and *Show diff*, *Apply*, and *Discard*
 there until you decide, even if you ask for something else. The conversation ends when the
 window is closed or reloaded, and so do changes that you have not applied.
 
+## A screen of your work
+
+`anka screen` starts a read-only page on 127.0.0.1 that shows, for this project:
+
+- **Running now**: the plan as a checklist with progress, the current step or tool, the changed files, the cost, and the sub-agents. When Anka waits for you, the page says *Waiting for you in the terminal*.
+- **Task queue**: Waiting, Working, Done and Failed columns from `anka queue`.
+- **Specs**: progress and checkboxes from each `tasks.md`.
+- **Changes**: the files that differ from the last commit, with coloured diffs.
+- **Sessions**: the saved conversations of this project, with their cost.
+
+```bash
+anka screen          # prints the address; open it in a browser
+anka screen --open   # also opens the browser
+```
+
+The page refreshes about every two seconds and keeps what you opened. It only reads: it
+never changes the queue, a spec or a file. Keys and secrets are hidden. A running console
+or `anka run` writes a small file under the Anka folder while it works and removes it at the
+end; a file of a process that has stopped is ignored. The page follows your language setting.
+
 ## Working without you
 
 ```bash

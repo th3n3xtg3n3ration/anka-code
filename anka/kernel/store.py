@@ -99,6 +99,17 @@ class Schedule:
 class TaskStore:
     """SQLite-backed queue; every method is one transaction."""
 
+    # Set by open_read_only: such an instance never creates, repairs or writes the file.
+    _readonly = False
+
+    @classmethod
+    def open_read_only(cls, path: Path) -> "TaskStore":
+        """A view of an existing queue for `anka screen`: nothing is created, repaired or claimed."""
+        store = cls.__new__(cls)
+        store.path = path
+        store._readonly = True
+        return store
+
     def __init__(self, path: Optional[Path] = None) -> None:
         self.path = path or config_root() / "tasks.db"
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -375,6 +386,11 @@ class TaskStore:
         db.execute("UPDATE tasks SET status = ?, owner = NULL" + where, (QUEUED, *abandoned))
 
     def _connect(self) -> sqlite3.Connection:
+        if self._readonly:
+            uri = f"{self.path.resolve().as_uri()}?mode=ro"
+            connection = sqlite3.connect(uri, uri=True, timeout=5, isolation_level=None)
+            connection.row_factory = sqlite3.Row
+            return connection
         connection = sqlite3.connect(self.path, timeout=30, isolation_level=None)
         connection.row_factory = sqlite3.Row
         return connection
@@ -383,7 +399,8 @@ class TaskStore:
     def _transaction(self) -> Iterator[sqlite3.Connection]:
         connection = self._connect()
         try:
-            connection.execute("BEGIN IMMEDIATE")
+            # A reader takes no write lock, so it never waits for a worker that holds one.
+            connection.execute("BEGIN" if self._readonly else "BEGIN IMMEDIATE")
             try:
                 yield connection
             except BaseException:
