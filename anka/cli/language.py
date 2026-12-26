@@ -1714,8 +1714,6 @@ TURKISH: Dict[str, str] = {
     "{text} is not on the page": "{text} sayfada yok",
     "{text} is on the page": "{text} sayfada",
     "{text} is still on the page": "{text} hâlâ sayfada",
-    "Say a name: anka play save NAME": "Bir ad söyle: anka play save NAME",
-    "  A picture of the failure: {path}": "  Hatanın resmi: {path}",
 }
 
 
