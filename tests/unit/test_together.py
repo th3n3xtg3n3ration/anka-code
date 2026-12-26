@@ -5,6 +5,7 @@ import subprocess
 
 import pytest
 
+from anka.cli import together as copies
 from anka.cli import worktree
 from anka.cli.together import bring_in, check, remove_brought
 from anka.cli.worktree import WorktreeError
@@ -104,7 +105,8 @@ def test_tests_fail_only_together_and_both_copies_are_named(project):
     assert result.included == ["alpha", "beta"]
     assert result.tests is not None and result.tests.status.value == "failed"
     assert result.culprits == ["alpha", "beta"]  # Leaving either one out makes them pass.
-    with pytest.raises(WorktreeError, match="Together these tests fail"):
+    assert "alpha, beta do not work together" in "\n".join(copies.describe(result))
+    with pytest.raises(WorktreeError, match="do not work together"):
         bring_in(project, ["alpha", "beta"])
     assert not (project / "plugins").exists()
 
@@ -147,7 +149,7 @@ def test_bring_in_refuses_a_file_the_main_folder_has_changed(project):
     write(copy_of(project, "copy"), "app.py", APP + "\nX = 1\n")
     write(project, "app.py", APP + "\nMINE = 2\n")
 
-    with pytest.raises(WorktreeError, match="uncommitted changes in app.py"):
+    with pytest.raises(WorktreeError, match="uncommitted or untracked files in app.py"):
         bring_in(project, ["copy"])
 
     assert (project / "app.py").read_text(encoding="utf-8") == APP + "\nMINE = 2\n"
@@ -263,3 +265,118 @@ def test_the_desktop_lists_and_brings_in_copies_through_its_one_method(project):
         assert bad["ok"] is False
     finally:
         api._shutdown()
+
+
+def test_repository_filters_and_merge_drivers_are_refused_before_anything_runs(project, tmp_path):
+    copy = copy_of(project, "filtered")  # Made first: checking out a copy runs nothing here.
+    write(copy, "tax.py", "RATE = 0.1\n")
+    markers = {name: tmp_path / name for name in ("clean", "smudge", "process", "merge")}
+    write(
+        project, ".gitattributes", "*.c1 filter=cf\n*.s1 filter=sf\n*.p1 filter=pf\n*.m1 merge=md\n"
+    )
+    git(project, "add", ".gitattributes")
+    git(project, "commit", "-q", "-m", "attributes")
+    git(project, "config", "filter.cf.clean", f"touch '{markers['clean']}'; cat")
+    git(project, "config", "filter.sf.smudge", f"touch '{markers['smudge']}'; cat")
+    git(project, "config", "filter.pf.process", f"touch '{markers['process']}'")
+    git(project, "config", "merge.md.driver", f"touch '{markers['merge']}'; exit 1")
+    write(copy, "a.c1", "x\n")
+    write(copy, "b.s1", "x\n")
+    write(copy, "c.p1", "x\n")
+    write(copy, "d.m1", "x\n")
+
+    with pytest.raises(WorktreeError, match="defines filters or merge drivers"):
+        check(project, run_tests=False)
+    with pytest.raises(WorktreeError, match="defines filters or merge drivers"):
+        bring_in(project, ["filtered"])
+
+    assert not any(path.exists() for path in markers.values())
+
+
+def test_line_endings_are_converted_as_git_saves_them(project):
+    git(project, "config", "core.autocrlf", "true")
+    (project / "notes.txt").write_bytes(b"one\r\ntwo\r\nthree\r\n")
+    git(project, "add", "notes.txt")
+    git(project, "commit", "-q", "-m", "notes")
+    copy = copy_of(project, "lines")
+    (copy / "notes.txt").write_bytes(b"one\r\nTWO\r\nthree\r\n")
+
+    result = check(project, run_tests=False)
+
+    assert result.copies[0].files == ("notes.txt",)  # One changed line is one changed file.
+    bring_in(project, ["lines"])
+    assert (project / "notes.txt").read_bytes() == b"one\r\nTWO\r\nthree\r\n"
+
+
+def test_an_ignored_file_of_the_main_folder_is_never_overwritten(project):
+    write(project, ".gitignore", "build/\n")
+    git(project, "add", ".gitignore")
+    git(project, "commit", "-q", "-m", "ignore")
+    copy = copy_of(project, "builder")
+    write(copy, "build/x.txt", "from the copy\n")
+    git(copy, "add", "-f", "build/x.txt")
+    write(project, "build/x.txt", "my own build\n")
+
+    with pytest.raises(WorktreeError, match="untracked files in build/x.txt"):
+        bring_in(project, ["builder"])
+
+    assert (project / "build" / "x.txt").read_text(encoding="utf-8") == "my own build\n"
+
+
+def test_the_main_folder_that_moved_on_is_not_written_to(project):
+    write(copy_of(project, "tax"), "tax.py", "RATE = 0.1\n")
+    result = check(project, ["tax"], run_tests=False)
+    write(project, "other.txt", "later\n")
+    git(project, "add", "other.txt")
+    git(project, "commit", "-q", "-m", "later")
+
+    with pytest.raises(WorktreeError, match="changed while the copies were tried"):
+        copies.apply(result)
+
+    assert not (project / "tax.py").exists()
+
+
+def test_remove_on_the_command_line_asks_first_and_removes_brought_copies(project, monkeypatch):
+    from typer.testing import CliRunner
+
+    from anka.cli.main import app
+
+    monkeypatch.chdir(project)
+    copy = copy_of(project, "done")
+    write(copy, "tax.py", "RATE = 0.1\n")
+    bring_in(project, ["done"])
+    runner = CliRunner()
+
+    kept = runner.invoke(app, ["worktree", "together", "done", "--remove"], input="n\n")
+    assert kept.exit_code == 0 and copy.exists()
+
+    gone = runner.invoke(app, ["worktree", "together", "done", "--remove"], input="y\n")
+    assert gone.exit_code == 0, gone.output
+    assert not copy.exists()
+
+
+def test_the_desktop_removes_copies_only_after_a_yes(project):
+    from anka.desktop.api import Api
+
+    copy = copy_of(project, "kept")
+    write(copy, "tax.py", "RATE = 0.1\n")
+    bring_in(project, ["kept"])
+    api = Api(folder=project)
+    try:
+        refused = api.call("remove_copies", {"root": str(project), "names": ["kept"]})
+        assert refused["ok"] is False and copy.exists()
+        done = api.call(
+            "remove_copies", {"root": str(project), "names": ["kept"], "confirmed": True}
+        )
+        assert done == {"ok": True, "removed": ["kept"]}
+        assert not copy.exists()
+    finally:
+        api._shutdown()
+
+
+def test_the_actions_of_the_console_can_be_started_from_a_plain_sentence():
+    from anka.cli import actions
+
+    assert actions.describe("race", "a,b fix the parser") == "/race a,b fix the parser"
+    assert actions.ACTIONS["together"].command == "/together"
+    assert actions.ACTIONS["race"].kind == actions.SHOW

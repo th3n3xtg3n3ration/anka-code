@@ -54,6 +54,7 @@ from anka.agent.specialists import find_specialists
 from anka.agent.specs import Spec, SpecError, Task
 from anka.agent.websearch import WebSearch
 from anka.cli import actions, language, route, update
+from anka.cli import together as copies
 from anka.cli.commands import (
     COMMAND_LIST,
     COMMANDS,
@@ -90,6 +91,7 @@ from anka.cli.ui.select import Option
 from anka.cli.ui.spending import totals
 from anka.cli.ui.style import apply_look, duration, make_console, printable
 from anka.cli.ui.task_view import SideBySide
+from anka.cli.worktree import WorktreeError
 from anka.conversation.export import as_markdown, export_name, write_new
 from anka.conversation.session import ConversationSession
 from anka.execution import autocommit
@@ -1412,6 +1414,54 @@ class AnkaInteractiveShell:
         self._point_waiting = False
         block, images = point.attachment(self._pointed[0], self._pointed[1])
         return f"{text}\n\n{block}", [*pictures, *images]
+
+    async def _command_together(self, argument: str) -> None:
+        names = argument.split()
+        try:
+            result = await asyncio.to_thread(copies.check, self.root_path, names)
+        except WorktreeError as exc:
+            raise RuntimeError(str(exc)) from exc
+        for line in copies.describe(result):
+            self.console.print(escape(printable(line)), highlight=False)
+        if not result.included or result.tests is None:
+            return
+        if result.tests.status == ValidationStatus.FAILED:
+            return
+        options = [Option("", t("No"), key="n"), Option("yes", t("Yes"), key="y")]
+        if not await self.screen.choose_async(t("Bring them in?"), options, ""):
+            self.console.print(Text(t("Nothing was done."), LOOK.muted))
+            return
+        try:
+            applied = await asyncio.to_thread(copies.apply, result)
+        except WorktreeError as exc:
+            raise RuntimeError(str(exc)) from exc
+        for line in copies.describe(applied):
+            self.console.print(escape(printable(line)), highlight=False)
+
+    async def _command_race(self, argument: str) -> None:
+        models_text, _, task = argument.partition(" ")
+        models = [part.strip() for part in models_text.split(",") if part.strip()]
+        task = task.strip()
+        if not 2 <= len(models) <= 3 or not task:
+            raise RuntimeError(t("Usage: {usage}", usage="/race MODEL,MODEL task"))
+        cost = t("Every model works on its own copy, so it costs as much as all of them together.")
+        self.console.print(Text(cost, LOOK.muted))
+        if not await self._confirmed(f"/race {','.join(models)} {task}"):
+            return
+        executor = AutonomousExecutor(
+            root_path=self.root_path,
+            console=self.console,
+            gateway=self.gateway,
+            model_name=self._model_name(),
+            require_tests=True,
+            live=False,
+            lane=Lane(),
+        )
+        executor.effort = self.effort
+        executor.races = models
+        await executor.execute_autonomous_task(
+            task, approval_mode="Safe", max_budget_usd=self.cfg.budget.max_usd_per_task
+        )
 
     async def _command_copy(self, _argument: str) -> None:
         text = self.view.last_answer

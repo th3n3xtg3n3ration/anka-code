@@ -468,10 +468,25 @@ if HAS_TYPER:
             "--bring-in",
             help="Put the copies that go in together into the main folder as uncommitted changes",
         ),
+        remove: bool = typer.Option(
+            False,
+            "--remove",
+            help="Remove the named copies, whose files are all in the main folder; asks first",
+        ),
     ) -> None:
         """Try copies together on one result; bring them in when the tests pass."""
         language.load()
+
+        def confirm(chosen: str) -> bool:
+            return typer.confirm(t("Remove the copy {name}?", name=chosen), default=False)
+
         try:
+            if remove:
+                if not names:
+                    raise WorktreeError(t("Name the copies to remove"))
+                for name in together.remove_brought(Path.cwd(), names, confirm):
+                    typer.echo(t("Removed the copy {name}.", name=name))
+                return
             if bring_in:
                 result = together.bring_in(Path.cwd(), names or [])
             else:

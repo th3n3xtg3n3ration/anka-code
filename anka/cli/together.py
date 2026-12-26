@@ -81,30 +81,23 @@ def _lines(folder: Path, *args: str) -> List[str]:
 
 
 def _snapshot(path: Path, head: str, name: str) -> str:
-    """A commit with the copy's files as they are now, made without touching the copy."""
+    """A commit with the copy's files as they are now, made without touching the copy.
+
+    Git adds every file from the working folder to a temporary index that starts from HEAD, so
+    line endings are converted as Git does when saving. The copy's own index is not used: its
+    stored file information went stale once Git had looked at the copy, and then a change went
+    unseen.
+    """
     with tempfile.TemporaryDirectory(prefix="anka-snapshot-") as directory:
         env = {**IDENTITY, "GIT_INDEX_FILE": str(Path(directory) / "index")}
         worktrees._done(path, "read-tree", head, extra=env)
-        present = _lines(path, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-        gone = set(_lines(path, "ls-files", "-z", "--deleted"))
-        files = [item for item in present if item not in gone and (path / item).is_file()]
-        lines = []
-        for start in range(0, len(files), 200):
-            chunk = files[start : start + 200]
-            hashes = worktrees._done(path, "hash-object", "-w", "--no-filters", "--", *chunk)
-            for item, digest in zip(chunk, hashes.splitlines()):
-                mode = _mode_of(path / item)
-                lines.append(f"{mode} {digest}\t{item}")
-        lines.extend(f"0 {ZERO}\t{item}" for item in gone)
-        if lines:
-            worktrees._done(
-                path,
-                "update-index",
-                "-z",
-                "--index-info",
-                extra=env,
-                data="".join(f"{line}\0" for line in lines),
-            )
+        worktrees._done(path, "add", "-A", extra=env)
+        # Files the copy tracks although a rule ignores them: they are its work too.
+        forced = [
+            item for item in _lines(path, "ls-files", "-z", "--cached") if (path / item).is_file()
+        ]
+        for start in range(0, len(forced), 200):
+            worktrees._done(path, "add", "-f", "--", *forced[start : start + 200], extra=env)
         tree = worktrees._done(path, "write-tree", extra=env)
         return worktrees._done(
             path, "commit-tree", tree, "-p", "HEAD", "-m", f"Anka copy {name}", extra=env
@@ -132,6 +125,24 @@ def _copies(root: Path, names: Sequence[str]) -> List[Copy]:
         if files or names:  # Asked for by name, a copy without changes is still shown.
             copies.append(Copy(name, path, branch, base, commit, tuple(files)))
     return copies
+
+
+def _refuse_filters(root: Path) -> None:
+    """Git runs a repository's own filters and merge drivers; none may run here, so refuse."""
+    result = worktrees._git(
+        root, "config", "--local", "--name-only", "--get-regexp", r"^(filter|merge)\."
+    )
+    if result.returncode not in (0, 1):
+        raise WorktreeError(t("Git failed"))
+    names = sorted({line for line in result.stdout.splitlines() if line.strip()})
+    if names:
+        raise WorktreeError(
+            t(
+                "This repository defines filters or merge drivers ({names}), which Anka does not "
+                "run, so copies cannot be brought together here",
+                names=", ".join(names),
+            )
+        )
 
 
 def _text_at(root: Path, revision: str, relative: str) -> str:
@@ -241,6 +252,7 @@ def check(
 ) -> Together:
     """Try the copies together in a scratch folder: each alone, then in order, then the tests."""
     root = worktrees._repository(cwd)
+    _refuse_filters(root)
     copies = _copies(root, names)
     result = Together(root=root, copies=copies)
     if not copies:
@@ -295,7 +307,7 @@ def _discard(root: Path, scratch: Path) -> None:
 
 
 def _raw_changes(root: Path, head: str, result: str) -> List[Tuple[str, Optional[bytes], int]]:
-    """Each path that differs between two commits, with its new content and mode."""
+    """Each path that differs between two commits, with its content as a checkout writes it."""
     raw = worktrees._git(root, "diff-tree", "-r", "-z", "--no-renames", head, result, text=False)
     if raw.returncode:
         raise WorktreeError(t("Git failed"))
@@ -310,36 +322,59 @@ def _raw_changes(root: Path, head: str, result: str) -> List[Tuple[str, Optional
             continue
         if new_mode == "120000":
             raise WorktreeError(t("Symbolic links are not brought in: {file}", file=relative))
-        blob = worktrees._git(root, "cat-file", "blob", new_sha, text=False)
+        blob = worktrees._git(
+            root, "cat-file", "--filters", f"--path={relative}", new_sha, text=False
+        )
         if blob.returncode:
             raise WorktreeError(t("Git failed"))
         changes.append((relative, blob.stdout, 0o755 if new_mode == "100755" else 0o644))
     return changes
 
 
-def _dirty_paths(root: Path) -> Set[str]:
-    return {item[3:] for item in _lines(root, *STATUS, "--ignored=matching")}
+def _clashes(root: Path, head: str, paths: Sequence[str]) -> List[str]:
+    """Paths that exist in the main folder and are not tracked in HEAD, or have changed there."""
+    tracked = set(_lines(root, "ls-tree", "-r", "-z", "--name-only", head))
+    changed = {item[3:] for item in _lines(root, *STATUS)}
+    found = []
+    for relative in paths:
+        present = (root / relative).exists() or (root / relative).is_symlink()
+        if present and (relative not in tracked or relative in changed):
+            found.append(relative)
+    return found
 
 
 def bring_in(cwd: Path, names: Sequence[str]) -> Together:
     """Put the copies that go in together into the main folder as uncommitted changes."""
-    result = check(cwd, names)
+    return apply(check(cwd, names))
+
+
+def apply(result: Together) -> Together:
+    """Bring in what a check found, if its tests allow it and the main folder is unchanged."""
     if not result.included:
         raise WorktreeError(t("None of these copies goes in cleanly: nothing was brought in"))
     if result.tests is not None and result.tests.status == ValidationStatus.FAILED:
-        raise WorktreeError(
-            t(
-                "Together these tests fail, so nothing was brought in. Leave out {names}, "
-                "or fix the tests first.",
-                names=" or ".join(result.culprits) or t("the copies that are not checked"),
+        if result.culprits:
+            raise WorktreeError(
+                t(
+                    "{names} do not work together, so nothing was brought in. Leave one of "
+                    "them out, or fix the tests first.",
+                    names=", ".join(result.culprits),
+                )
             )
+        raise WorktreeError(
+            t("Together these tests fail, so nothing was brought in. Fix the tests first.")
+        )
+    # Tests take minutes: the main folder must still be where the trial started.
+    if worktrees._head(result.root) != result.head:
+        raise WorktreeError(
+            t("The main folder changed while the copies were tried: run together again")
         )
     changes = _raw_changes(result.root, result.head, result.result)
-    clash = sorted({path for path, _data, _mode in changes} & _dirty_paths(result.root))
+    clash = _clashes(result.root, result.head, [relative for relative, _data, _mode in changes])
     if clash:
         raise WorktreeError(
             t(
-                "The main folder has uncommitted changes in {files}; save or undo them first",
+                "The main folder has uncommitted or untracked files in {files}; save or undo them first",
                 files=", ".join(clash),
             )
         )
@@ -359,6 +394,7 @@ def bring_in(cwd: Path, names: Sequence[str]) -> Together:
 def remove_brought(cwd: Path, names: Sequence[str], confirm: Callable[[str], bool]) -> List[str]:
     """Remove copies whose files are all in the main folder already; nothing unsaved is lost."""
     root = worktrees._repository(cwd)
+    _refuse_filters(root)
     removed = []
     for name in names:
         entry = worktrees._owned(root, name)
@@ -419,13 +455,10 @@ def describe(result: Together) -> List[str]:
         lines.append(t("The tests did not run: {reason}", reason=result.tests.reason))
     else:
         lines.append(t("Together these tests fail"))
-        if result.culprits:
-            lines.append(
-                t(
-                    "Leaving one of these out makes them pass: {names}",
-                    names=", ".join(result.culprits),
-                )
-            )
+        if len(result.culprits) == 1:
+            lines.append(t("Leaving {name} out makes them pass", name=result.culprits[0]))
+        elif result.culprits:
+            lines.append(t("{names} do not work together", names=", ".join(result.culprits)))
         elif result.included:
             lines.append(t("They fail without the copies too, so the failure was there before"))
         if result.unchecked:
