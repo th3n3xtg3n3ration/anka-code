@@ -1,0 +1,21 @@
+# What we build on
+
+Ideas that were measured elsewhere, and what Anka does with them. A number from a paper is a reason
+to try something, not proof that it helps here: an idea stays only when paired runs of
+`anka bench` show it. The numbers come from different setups and do not add up.
+
+| Idea | Measured there | In Anka |
+|---|---|---|
+| Try again, and choose by a test that fails on the old code and passes on the new | 37.8% → 52.8% solved ([2610.03984](https://arxiv.org/html/2610.03984)) | being built for 0.28 |
+| Repair what one model gets wrong most often | 19.5% → 41.5% from a minimal start ([2606.09498](https://arxiv.org/pdf/2606.09498)) | being built for 0.28: silent, cut-off and stuck replies |
+| Name the tests that belong to an edited file | 6.1% → 1.8% of old tests broken, none more solved ([2603.17973](https://arxiv.org/html/2603.17973v1)) | to be tried |
+| A reviewer that reads the change before the request | 56.2% → 63.2% ([2608.08950](https://arxiv.org/html/2608.08950)) | `second_look`, off until measured |
+| Leave old tool output out | half the cost, about as many solved ([2508.21433](https://arxiv.org/abs/2508.21433)) | yes |
+
+Measured not to help, so not built: several agents with roles on one task
+([2612.28759](https://arxiv.org/html/2612.28759v1)), a loop in which the model audits itself
+([2610.03984](https://arxiv.org/html/2610.03984)), machine-written project overviews
+([2602.11988](https://arxiv.org/pdf/2602.11988)), a longer system prompt by itself
+([2604.25850](https://arxiv.org/pdf/2604.25850)).
+
+We also read the open source of other agents for ideas. No code is taken from them.
