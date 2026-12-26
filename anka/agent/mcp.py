@@ -456,6 +456,11 @@ class McpHub:
     def specs(self) -> List[Dict[str, Any]]:
         return [tool.spec for _server, tool in self._tools.values()]
 
+    @property
+    def listed(self) -> Dict[str, McpTool]:
+        """Every tool the servers offer now, by the name the model sees."""
+        return {name: tool for name, (_server, tool) in self._tools.items()}
+
     def find(self, public_name: str) -> Optional[McpTool]:
         entry = self._tools.get(public_name)
         return entry[1] if entry is not None else None

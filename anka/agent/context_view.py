@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, List, Tuple
 
 from anka.agent.instructions import find
+from anka.agent.mcp_find import FIND_TOOLS
 from anka.agent.skills import find_skills
 
 if TYPE_CHECKING:
@@ -61,6 +62,7 @@ def split(agent: "Agent") -> ContextSplit:
     found.skills = _tokens(listing)
     mcp = agent.toolbox.mcp
     mcp_names = {spec["name"] for spec in mcp.specs} if mcp is not None else set()
+    mcp_names.add(FIND_TOOLS)
     for spec in agent.toolbox.specs:
         size = _tokens(json.dumps(spec, ensure_ascii=False))
         if spec["name"] in mcp_names:

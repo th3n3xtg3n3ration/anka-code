@@ -25,6 +25,28 @@ TOOLS = [
 ]
 
 
+# With "many" in the arguments: enough tools with long descriptions to be found, not sent.
+MANY = [
+    {
+        "name": "list_issues",
+        "description": "List open issues of the tracker. " * 3,
+        "inputSchema": {"type": "object", "properties": {"project": {"type": "string"}}},
+        "annotations": {"readOnlyHint": True},
+    },
+    {"name": "delete_issue", "description": "Delete an issue for good", "inputSchema": {}},
+] + [
+    {
+        "name": f"tool_{number:02d}",
+        "description": f"Tool number {number} for the workspace. " + "It does a thing. " * 20,
+        "inputSchema": {
+            "type": "object",
+            "properties": {"item": {"type": "string", "description": "Which item " * 4}},
+        },
+    }
+    for number in range(40)
+]
+
+
 def send(message):
     print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
 
@@ -51,6 +73,8 @@ def main():
             send({"id": "s1", "method": "ping"})
             send({"id": "s2", "method": "roots/list"})
             send({"id": number, "result": {"capabilities": {"tools": {}}}})
+        elif method == "tools/list" and "many" in sys.argv:
+            send({"id": number, "result": {"tools": MANY}})
         elif method == "tools/list":
             page = {"tools": TOOLS[3:]} if params.get("cursor") else {"tools": TOOLS[:3]}
             if not params.get("cursor"):
@@ -64,6 +88,10 @@ def main():
             send({"id": number, "result": {"structuredContent": dict(os.environ)}})
         elif params["name"] == "die":
             sys.exit(3)
+        elif params["name"] == "hang":
+            continue
+        else:
+            send({"id": number, "result": text(f"ran {params['name']} {params['arguments']}")})
 
 
 main()

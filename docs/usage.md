@@ -863,6 +863,15 @@ Pictures a tool returns (up to three per result) go to the model with the next s
 result that is too large or not a picture is left out and says so. Servers that
 send `notifications/tools/list_changed` get their tools listed again.
 
+With many servers, their tools would cost tokens in every request. When the tools of all
+servers together come to more than about 3,000 tokens, the model gets one tool, `find_tools`,
+instead of all of them. It names the servers and their tools, and the model searches by words
+for what it needs. The tools it finds are sent in full from the next request on, for the rest
+of that conversation; a new conversation starts with none. A tool that was not sent yet does
+not run: the model gets its schema and calls it again. Tools that a deny rule or the
+`tools: except` setting keep out are never found, and asking for approval works as above.
+Smaller sets are sent as before.
+
 `anka run` and `anka work` use a server only when you name it, in your own
 `anka.yaml` under `unattended: mcp_servers: [issues]` or with `anka run --mcp issues`.
 Then a tool that says it only reads runs without a question. Any other tool runs only if
