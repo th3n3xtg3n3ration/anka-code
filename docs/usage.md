@@ -380,6 +380,21 @@ never changes the queue, a spec or a file. Keys and secrets are hidden. A runnin
 or `anka run` writes a small file under the Anka folder while it works and removes it at the
 end; a file of a process that has stopped is ignored. The page follows your language setting, and every text on it comes from the console's translations.
 
+## Anka Desktop
+
+`anka desktop` opens a window with your projects, their conversations, the changes, the specs
+and the queue. It is an app, not a page in the browser, and it needs pywebview:
+
+```bash
+pip install "anka-code[desktop]"
+anka desktop ~/my-project   # the folder opens first; leave it out to pick one in the window
+```
+
+Each open project runs its own engine, the same one as `anka acp`, so approval, the sandbox,
+the budget and the hiding of secrets work as in the console. Undo is the console's `/undo`.
+Spec runs are `anka spec run`. The folders you open are remembered in the Anka folder; a
+folder that no longer exists is dropped. In the console, `/desktop` opens the window too.
+
 ## Working without you
 
 ```bash

@@ -478,6 +478,21 @@ if HAS_TYPER:
         except OSError as exc:
             raise typer.BadParameter(str(exc)) from exc
 
+    @app.command("desktop")
+    def desktop_cmd(
+        folder: Optional[Path] = typer.Argument(None, help="Project folder to open first"),
+    ) -> None:
+        """Open Anka Desktop: projects, conversations, changes and specs in a window."""
+        from anka.desktop import DesktopError, run
+
+        if folder is not None and not folder.is_dir():
+            raise typer.BadParameter(f"Folder does not exist: {folder}")
+        try:
+            run(folder.resolve() if folder is not None else None)
+        except DesktopError as exc:
+            typer.echo(f"Error: {exc}", err=True)
+            raise typer.Exit(1) from exc
+
     @app.command("inspect")
     def inspect_cmd(
         path: Path = typer.Argument(..., help="A file written with `anka run --trajectory`"),
