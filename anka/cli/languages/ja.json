@@ -814,6 +814,7 @@
 "Carry out {command}?": "{command} を実行しますか？",
 "No": "いいえ",
 "Nothing was done.": "何も実行されませんでした。",
+"No, treat it as a normal request": "いいえ、通常の依頼として扱う",
 "plan mode": "プランモード",
 "sub-agents": "サブエージェント",
 "review": "レビュー",

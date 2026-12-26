@@ -814,6 +814,7 @@
 "Carry out {command}?": "执行 {command}？",
 "No": "否",
 "Nothing was done.": "未做任何操作。",
+"No, treat it as a normal request": "否，按普通请求处理",
 "plan mode": "计划模式",
 "sub-agents": "子代理",
 "review": "评审",

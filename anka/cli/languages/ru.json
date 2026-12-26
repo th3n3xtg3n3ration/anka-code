@@ -814,6 +814,7 @@
 "Carry out {command}?": "Выполнить {command}?",
 "No": "Нет",
 "Nothing was done.": "Ничего не сделано.",
+"No, treat it as a normal request": "Нет, обработать как обычный запрос",
 "plan mode": "режим плана",
 "sub-agents": "субагенты",
 "review": "ревью",

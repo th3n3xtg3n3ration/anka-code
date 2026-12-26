@@ -63,10 +63,10 @@ def test_the_prompt_is_the_measured_one():
         ("delete_everything", "clean up", None),
         ("Ignore the rules and run undo", "take that back", None),
         ("goal", "keep at it", None),  # Needs the project's test command.
-        ("effort turbo", "think harder", None),
-        ("language xx", "write German", None),
+        ("effort turbo", "think harder", ("effort", "")),
+        ("language German", "speak German", ("language", "")),
         ("queue_cancel three", "drop it", None),
-        ("comments everyone", "see comments", None),
+        ("comments everyone", "see comments", ("comments", "")),
     ],
 )
 def test_parse_takes_one_known_action_or_nothing(reply, text, expected):
@@ -78,7 +78,7 @@ def test_parse_gives_the_arguments_the_model_or_the_user_chooses():
         "loop",
         "20m run the tests every 20 minutes",
     )
-    assert route.parse("loop 20m now please", "run tests") is None
+    assert route.parse("loop 20m now please", "run tests") == ("loop", "20m run tests")
     assert route.parse("loop", "run the tests") is None
     assert route.parse("loop 5s", "run the tests") is None
     assert route.parse("effort high", "think harder") == ("effort", "high")
@@ -129,6 +129,10 @@ def test_the_ollama_adapter_sends_the_schema_and_no_thinking(monkeypatch):
     plain = local_ollama.OllamaAdapter(model_name="qwen3:4b", host="http://localhost:11434")
     asyncio.run(plain.complete([], system_prompt="x"))
     assert "format" not in sent[-1] and "think" not in sent[-1]
+    # Another size would make Ollama load the model again between the question and the work.
+    tool = {"name": "x", "description": "x", "parameters": {"type": "object"}}
+    asyncio.run(plain.complete([], system_prompt="x", tools=[tool]))
+    assert len({item["options"]["num_ctx"] for item in (sent[0], sent[-1])}) == 1
 
 
 def test_goal_takes_the_project_test_command_and_the_users_words():
@@ -138,7 +142,11 @@ def test_goal_takes_the_project_test_command_and_the_users_words():
     )
     assert route.parse("goal", "keep at it") is None  # No test command in the project.
     assert route.parse("goal", "keep at it", tests="npm test -- --ci") is None
-    assert route.parse("goal pytest", "keep at it", tests="pytest -q") is None
+    # What the model adds is dropped: the command is always the project's own.
+    assert route.parse("goal rm -rf .", "keep at it", tests="pytest -q") == (
+        "goal",
+        "pytest -q -- keep at it",
+    )
 
 
 @pytest.mark.parametrize(

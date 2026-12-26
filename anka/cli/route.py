@@ -96,6 +96,10 @@ make a dark theme for the website -> none
 write a script that commits files -> none
 add a flag and commit it -> none
 what does this project do? -> none
+yes, do that -> none
+go on -> none
+evet, devam et -> none
+the second one -> none
 sayfaya arama kutusu ekle -> none
 """
 
@@ -197,17 +201,17 @@ def build(
     if name in USER_WORDS:  # The user's own words, whatever the model added.
         argument = text
     elif name == "loop":  # The model gives the interval; the request is the user's words.
-        if not argument or " " in argument:
-            return None
-        argument = f"{argument} {text}"
+        argument = f"{argument.partition(' ')[0]} {text}"
     elif name == "goal":  # The project's own test command, then the user's words.
-        if argument or not tests or " -- " in tests:
+        if not tests or " -- " in tests:
             return None
         argument = f"{tests} -- {text}"
-    elif name == "language" and argument not in language.LANGUAGES:
-        return None
-    elif name == "effort" and argument not in EFFORTS:
-        return None
+    elif name == "language":  # Without a code, the console shows the choice.
+        argument = argument.lower() if argument.lower() in language.LANGUAGES else ""
+    elif name == "effort":
+        argument = argument.lower() if argument.lower() in EFFORTS else ""
+    elif name == "comments":
+        argument = argument if argument.lstrip("#").isdigit() else ""
     elif name == "queue_cancel" and not argument.isdigit():
         return None
     elif name not in MODEL_ARGUMENT:  # The others take none from the model.

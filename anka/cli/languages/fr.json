@@ -814,6 +814,7 @@
 "Carry out {command}?": "Exécuter {command} ?",
 "No": "Non",
 "Nothing was done.": "Rien n'a été fait.",
+"No, treat it as a normal request": "Non, traiter comme une demande normale",
 "plan mode": "mode plan",
 "sub-agents": "sous-agents",
 "review": "revue",
