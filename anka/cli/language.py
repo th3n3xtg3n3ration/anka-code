@@ -321,6 +321,7 @@ TURKISH: Dict[str, str] = {
     "{path} has no MCP server {name} with a url": (
         "{path} içinde url'si olan {name} adında bir MCP sunucusu yok"
     ),
+    "No MCP server {name} in anka.yaml": "anka.yaml içinde {name} adında bir MCP sunucusu yok",
     "Signing in needs you at a terminal": "Giriş yapmak için terminalin başında olman gerekir",
     "Sign in with your browser. If it does not open, go to:": (
         "Tarayıcında giriş yap. Açılmazsa şu adrese git:"

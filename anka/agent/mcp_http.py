@@ -13,7 +13,6 @@ from typing import Any, Dict, Iterator, List, Optional
 from urllib.parse import urlsplit
 
 from anka.agent.mcp import (
-    CALL_SECONDS,
     MAX_MESSAGE_BYTES,
     PROTOCOL_VERSION,
     McpError,
@@ -113,7 +112,9 @@ class HttpMcpServer(McpServer):
                         return None
                     if "method" not in item and item.get("id") == number:
                         return item
-                    if item.get("method") and item.get("id") is not None:
+                    # A list change comes without an id, and still has to reach the hub.
+                    listed = item.get("method") == "notifications/tools/list_changed"
+                    if item.get("method") and (item.get("id") is not None or listed):
                         loop.call_soon_threadsafe(other, item)
             return None
 
@@ -122,18 +123,18 @@ class HttpMcpServer(McpServer):
     def _open(self, request: urllib.request.Request) -> Any:
         """Send a request as the signed-in user, unless the settings say who it is."""
         if any(name.lower() == "authorization" for name in self.config.headers):
-            return _open(request)
+            return _open(request, seconds=self.config.call_seconds)
         login = f"anka mcp login {self.name}"
         token = token_for(self.config.url)
         try:
             try:
-                return _open(request, token)
+                return _open(request, token, self.config.call_seconds)
             except _Refusal as exc:
                 # It may have been withdrawn before its time.
                 renewed = token_for(self.config.url, token) if token and exc.status == 401 else ""
                 if not renewed:
                     raise
-                return _open(request, renewed)
+                return _open(request, renewed, self.config.call_seconds)
         except _Refusal as exc:
             if exc.status == 401:
                 raise McpError(
@@ -173,7 +174,7 @@ class HttpMcpServer(McpServer):
         self.tools = []
 
 
-def _open(request: urllib.request.Request, token: str = "") -> Any:
+def _open(request: urllib.request.Request, token: str = "", seconds: float = 300.0) -> Any:
     # A proxy handler changes the request it gets, which may be sent once more.
     request = copy.copy(request)
     request.headers = dict(request.headers)
@@ -185,7 +186,7 @@ def _open(request: urllib.request.Request, token: str = "") -> Any:
             handlers.append(urllib.request.ProxyHandler({}))
     try:
         opener = urllib.request.build_opener(*handlers)
-        return opener.open(request, timeout=CALL_SECONDS)
+        return opener.open(request, timeout=seconds)
     except urllib.error.HTTPError as exc:
         exc.close()
         raise _Refusal(exc.code, challenge(exc.headers)) from exc

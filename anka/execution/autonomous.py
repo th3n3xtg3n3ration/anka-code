@@ -24,6 +24,7 @@ from anka.agent.checks import (
 )
 from anka.agent.engine import THINKING, hook_note, repair_request
 from anka.agent.hooks import Hooks
+from anka.agent.mcp import McpHub
 from anka.agent.notes import Notes
 from anka.agent.permissions import Permissions
 from anka.agent.policy import policy_from
@@ -156,6 +157,8 @@ class TaskOutcome:
     # The command given with --until, if any.
     condition: Optional[Condition] = None
     usage: TaskUsage = field(default_factory=TaskUsage)
+    # MCP servers that were asked for but did not start, or are unknown; empty when all did.
+    mcp_problems: List[str] = field(default_factory=list)
 
     @property
     def succeeded(self) -> bool:
@@ -188,6 +191,7 @@ class TaskOutcome:
             "thinking_tokens": self.usage.thinking_tokens,
             "cost_usd": round(self.usage.cost_usd, 6),
             "models": dict(self.usage.models),
+            "mcp_problems": self.mcp_problems,
         }
 
 
@@ -278,6 +282,9 @@ class AutonomousExecutor:
         # Pictures that belong to the current task.
         self.images: List[Dict[str, str]] = []
         self.checkpoints = CheckpointStore(self.root_path)
+        # MCP servers an unattended run may use: those of the user's settings and of --mcp.
+        self.mcp_names: List[str] = list(config.unattended.mcp_servers)
+        self.mcp_configs = config.mcp_servers
         # What the current request continues, and whether it may be continued itself.
         self.earlier: Optional[LastTask] = None
         self.remembers = False
@@ -688,6 +695,7 @@ class AutonomousExecutor:
             async with self.lane.lock:
                 self._copied_at = self.lane.version
                 copy = await in_thread(lambda: WorkspaceCopy(self.root_path, scratch / "work"))
+            mcp = self._mcp_hub(outcome, copy.root)
             # Nothing the agent keeps for itself outlives the copy.
             agent = Agent(
                 self.gateway,
@@ -695,6 +703,7 @@ class AutonomousExecutor:
                 self.view,
                 session_manager=SessionManager(scratch / "sessions"),
                 permissions=Permissions(copy.root, scratch / "permissions.json"),
+                mcp=mcp,
                 checkpoints=CheckpointStore(copy.root, scratch / "checkpoints"),
                 formatters=self.formatters,
                 second_look=self.second_look,
@@ -713,6 +722,24 @@ class AutonomousExecutor:
                 return await work(outcome, agent, copy, user_prompt, model, unattended)
             finally:
                 agent.toolbox.close()
+                if mcp is not None:
+                    outcome.mcp_problems += mcp.problems
+                    await mcp.close()
+
+    def _mcp_hub(self, outcome: TaskOutcome, root: Path) -> Optional[McpHub]:
+        """The servers an unattended run may use; only those the user named, from the copy."""
+        if not self.mcp_names:
+            return None
+        known = {
+            name: self.mcp_configs[name] for name in self.mcp_names if name in self.mcp_configs
+        }
+        for name in self.mcp_names:
+            if name not in known:
+                outcome.mcp_problems.append(t("No MCP server {name} in anka.yaml", name=name))
+        hub = McpHub(known, root, unattended=known)
+        # What the user allowed for this project, not what this copy has allowed itself.
+        hub.granted = Permissions(self.root_path).allows
+        return hub
 
     async def _work_and_test(
         self,
