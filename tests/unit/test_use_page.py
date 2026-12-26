@@ -480,3 +480,16 @@ def test_a_script_error_on_click_is_reported_with_the_step(busy):
     outcome = report.outcomes[0]
     assert outcome.done is True
     assert any("script error" in item for item in outcome.problems), outcome.problems
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
+async def test_the_first_use_of_a_localhost_page_asks_once_for_clicks(form, served):
+    acting = {
+        "path": f"{served}/form.html",
+        "steps": [{"action": "click", "target": "Save", "nth": 1}],
+    }
+    box = Toolbox(form, Asking(allowed=True))
+    box.browser = BROWSER
+    outcome = await box._use_page(acting, _mode(form, "ask"))
+    assert "click Save: done" in outcome.content
+    assert [item.title for item in box.events.asked] == ["Click and type on 127.0.0.1?"]

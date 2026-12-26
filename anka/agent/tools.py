@@ -1731,8 +1731,12 @@ class Toolbox(WorkspaceTools):
         # A missing file is only a failed load; a folder would list its names.
         return not path.is_dir() and not hidden and not self._is_sensitive(relative)
 
-    async def _page_url(self, value: str, turn: TurnContext) -> str:
-        """The address a page tool opens: a project page, or an address on this computer, asked for."""
+    async def _page_url(self, value: str, turn: TurnContext, acting: bool = False) -> str:
+        """The address a page tool opens: a project page, or an address on this computer, asked for.
+
+        When the steps also click or type, the one question asked here says so, and the page is
+        then not asked about again by _may_act: a first use of a page asks once.
+        """
         if value.lower().startswith(("http://", "https://")):
             parts = urlsplit(value)
             if not is_local(parts.hostname) or parts.username:
@@ -1741,18 +1745,31 @@ class Toolbox(WorkspaceTools):
             self._refuse_denied(verdict)
             if turn.mode == UNATTENDED and verdict.level != "allow":
                 raise ToolError("nobody is there to allow this. Work without the web")
-            question = Approval("fetch", t("Open {host} in a browser?", host=parts.hostname), value)
+            if acting and turn.mode == "ask":
+                said = t("Click and type on {host}?", host=parts.hostname)
+            else:
+                said = t("Open {host} in a browser?", host=parts.hostname)
+            question = Approval("fetch", said, value)
+            asked = verdict.level == "ask"
             refused = await self._rule_question(verdict, turn, question)
             if refused is not None:
                 raise _NotOpened(refused)
             rule = fetch_rule(value)
-            if verdict.level not in {"ask", "allow"} and not self.permissions.allows(rule):
+            known = value in self._acted_pages
+            if (
+                verdict.level not in {"ask", "allow"}
+                and not self.permissions.allows(rule)
+                and not known
+            ):
                 question.rule = rule
                 decision = await self.events.approve(question)
+                asked = True
                 if decision.always:
                     self.permissions.grant(rule)
                 if not decision.allowed:
                     raise _NotOpened(_declined())
+            if asked and acting and turn.mode == "ask":
+                self._acted_pages.add(value)
             return value
         relative, target = self._readable(value)
         if target.suffix.lower() not in PAGE_SUFFIXES:
@@ -1786,17 +1803,18 @@ class Toolbox(WorkspaceTools):
                 play.check_name(keep)
         except play.PlayError as exc:
             raise ToolError(str(exc)) from exc
+        acting = any(step.action in play.ACTING for step in steps)
         try:
-            url = await self._page_url(value, turn)
+            url = await self._page_url(value, turn, acting)
             # Every page the steps open is allowed before the browser starts.
             urls = {}
             for step in steps:
                 if step.action == "open":
-                    urls[step.target] = await self._page_url(step.target, turn)
+                    urls[step.target] = await self._page_url(step.target, turn, acting)
         except _NotOpened as stopped:
             return stopped.outcome
         try:
-            if any(step.action in play.ACTING for step in steps):
+            if acting:
                 await self._may_act(url, urls.values(), turn)
         except _NotOpened as stopped:
             return stopped.outcome
