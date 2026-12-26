@@ -118,6 +118,23 @@ def test_the_cache_is_used_only_where_needed_and_does_not_grow_forever(tmp_path,
     assert not old.exists() and folder.exists()
 
 
+def test_all_caches_together_have_a_limit_and_one_in_use_stays(tmp_path, cache, monkeypatch):
+    monkeypatch.setattr(toolchains, "MAX_ALL_CACHES_BYTES", 250)
+    root = build(tmp_path / "go", GO)
+    folder = build_environment(root)[1][0]
+    for name, days in (("oldest", 9), ("older", 5), ("today", 0)):
+        build(folder.parent / name, {"used": "", "big": "x" * 100})
+        when = time.time() - days * 86_400
+        os.utime(folder.parent / name / "used", (when, when))
+    (folder / "used").unlink()
+    build_environment(root)
+    assert sorted(p.name for p in folder.parent.iterdir() if p != folder) == ["older", "today"]
+    monkeypatch.setattr(toolchains, "MAX_ALL_CACHES_BYTES", 1)
+    (folder / "used").unlink()
+    build_environment(root)
+    assert sorted(p.name for p in folder.parent.iterdir() if p != folder) == ["today"]
+
+
 def test_test_commands_of_other_languages_count_as_tests():
     for command in ("go test ./...", "cargo test", "mvn -o test", "bundle exec rspec"):
         assert _looks_like_tests(command)

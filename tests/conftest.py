@@ -52,6 +52,8 @@ def isolated_environment(monkeypatch, tmp_path_factory):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("ANKA_LANG", "en")
     monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path_factory.mktemp("anka-config")))
+    # Build caches of test projects would otherwise fill the developer's own cache folder.
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path_factory.getbasetemp() / "cache"))
     monkeypatch.setattr(credentials, "HAS_KEYRING", False)
     monkeypatch.setattr(router, "list_local_models", lambda _host: [])
     monkeypatch.setattr(language._Current, "code", "en")

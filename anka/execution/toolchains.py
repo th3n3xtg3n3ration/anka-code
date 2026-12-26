@@ -20,6 +20,10 @@ from typing import Dict, Iterator, List, Optional, Pattern, Tuple
 BUILT = {"target", "build", "bin", "obj", "node_modules", "vendor", "venv"}
 MAX_CACHE_BYTES = 3 * 1024 * 1024 * 1024
 UNUSED_DAYS = 30
+# All projects together; above it the ones not used for the longest time go first.
+MAX_ALL_CACHES_BYTES = 6 * 1024 * 1024 * 1024
+# The stamp is renewed once a day, so a younger one may belong to a run under way.
+IN_USE_SECONDS = 2 * 86_400
 # What the tools say when a package would have to be downloaded first.
 NOT_DOWNLOADED = re.compile(
     r"offline mode and the artifact|module lookup disabled by GOPROXY=off"
@@ -362,8 +366,24 @@ def _prepare(cache: Path) -> None:
             used = other / "used"
             if used.exists() and now - used.stat().st_mtime > UNUSED_DAYS * 86_400:
                 shutil.rmtree(other, ignore_errors=True)
+        _drop_oldest(cache.parent, now)
     except OSError:
         cache.mkdir(parents=True, exist_ok=True)
+
+
+def _drop_oldest(caches: Path, now: float) -> None:
+    """Keep the caches of all projects together below their limit."""
+    found = []
+    for folder in caches.iterdir():
+        used = folder / "used"
+        if used.exists() and not folder.is_symlink():
+            found.append((used.stat().st_mtime, _size(folder), folder))
+    total = sum(size for _used, size, _folder in found)
+    for last, size, folder in sorted(found):
+        if total <= MAX_ALL_CACHES_BYTES or now - last < IN_USE_SECONDS:
+            return
+        shutil.rmtree(folder, ignore_errors=True)
+        total -= size
 
 
 def _drop_link(path: Path) -> None:
