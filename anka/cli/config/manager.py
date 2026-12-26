@@ -105,6 +105,13 @@ class HooksConfig(BaseModel):
     compact: List[str] = Field(default_factory=list)
 
 
+class GitConfig(BaseModel):
+    """What Anka does with Git after a request in the console."""
+
+    # Commit exactly the files a request changed, once its tests passed. Off by default.
+    auto_commit: bool = False
+
+
 class UnattendedConfig(BaseModel):
     """How hard Anka tries when nobody watches."""
 
@@ -166,6 +173,7 @@ class AnkaCLIConfig(BaseModel):
     # How Anka asks for attention when it waits for the user or ends a long turn.
     notify: Literal["bell", "desktop", "off"] = "bell"
     unattended: UnattendedConfig = Field(default_factory=UnattendedConfig)
+    git: GitConfig = Field(default_factory=GitConfig)
     # How hard the model thinks. Empty sends nothing about it, and the model decides.
     effort: Literal["", "low", "medium", "high"] = ""
 
@@ -200,6 +208,7 @@ PERSONAL_SETTINGS = (
     "search",
     "hooks",
     "unattended",
+    "git",
     "effort",
     "notify",
     "memory",

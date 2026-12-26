@@ -452,6 +452,8 @@ TURKISH: Dict[str, str] = {
     ),
     "A side question; it is not kept in the conversation": ("Yan soru; konuşmada saklanmaz"),
     "(no answer)": "(yanıt yok)",
+    "Not committed: {why}": "Commit yapılmadı: {why}",
+    "Committed: {files}": "Commit edildi: {files}",
     "Clear the screen": "Ekranı temizle",
     "List tasks for later, or add / cancel one": "Sonraki işleri listele, ekle ya da iptal et",
     "Work through the queue without questions": "Sıradaki işleri soru sormadan yap",

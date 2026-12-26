@@ -15,7 +15,7 @@ import time
 from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 from rich.console import RenderableType
 from rich.markup import escape
@@ -66,6 +66,7 @@ from anka.cli.ui.style import apply_look, duration, make_console, printable
 from anka.cli.ui.task_view import SideBySide
 from anka.conversation.export import as_markdown, export_name, write_new
 from anka.conversation.session import ConversationSession
+from anka.execution import autocommit
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import isolation_available
@@ -431,6 +432,10 @@ class AnkaInteractiveShell:
             self.console.print(Text(f"! {printable(problem)}\n", style=LOOK.warn))
         mode = mode or self.state.mode
         model = await asyncio.to_thread(self._model_name)
+        # What was dirty before is the user's own; it stays out of an automatic commit.
+        dirty = None
+        if self.cfg.git.auto_commit:
+            dirty = await asyncio.to_thread(autocommit.snapshot, self.root_path)
         self.view.begin()
         try:
             with self._busy(self.view.render, self.view.status):
@@ -440,6 +445,8 @@ class AnkaInteractiveShell:
             window = self.gateway.context_window(model)
             self.state.context = self.agent.context_tokens / window
         self._count(report.usage.total_tokens, report.usage.cost_usd)
+        if dirty is not None and report.status == "done":
+            await self._auto_commit(report, dirty, text)
         if report.status == "refused":
             said = t("A hook of yours refused this request: {reason}", reason=report.text)
             self.console.print(Text(f"! {printable(said)}", style=LOOK.warn))
@@ -450,6 +457,25 @@ class AnkaInteractiveShell:
         if mode == "plan" and self.state.mode == "plan" and report.text:
             await self._offer_plan()
         return report
+
+    async def _auto_commit(self, report: TurnReport, dirty: Set[str], request: str) -> None:
+        """Commit what the request changed, but only once its tests passed."""
+        validation = report.validation
+        if not report.changed or validation is None:
+            return
+        if validation.status is not ValidationStatus.PASSED:
+            return
+        try:
+            done = await asyncio.to_thread(
+                autocommit.commit_turn, self.root_path, report.changed, dirty, request
+            )
+        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            said = t("Not committed: {why}", why=printable(str(exc)) or "git")
+            self.console.print(f"[yellow]{escape(said)}[/yellow]")
+            return
+        if done:
+            said = t("Committed: {files}", files=printable(", ".join(done)))
+            self.console.print(Text.assemble(("✓ ", LOOK.good), said))
 
     def _footer(self, report: TurnReport) -> None:
         details = [duration(report.seconds)]

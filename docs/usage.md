@@ -665,8 +665,21 @@ validation:
 ```
 
 `endpoints`, `fallback_models`, `mcp_servers`, `search`, `hooks`, and `unattended` are
-ignored in a project, so that a repository cannot choose where your code and searches are sent, what you spend, or which programs start.
+ignored in a project, so that a repository cannot choose where your code and searches are sent, what you spend, or which programs start. `git` is ignored in a project too.
 A project can lower `max_usd_per_task`, but not raise it.
+
+### Committing after each request
+
+```yaml
+git:
+  auto_commit: true     # off by default; your file only
+```
+
+When a request in the console changed files and its tests passed, Anka commits
+exactly those files, with the request's first words as the message. Files that already
+had changes before the request are left out, and so is anything you staged yourself.
+Hooks of the repository do not run, nothing is pushed, and a folder that is not the top
+of a Git repository is skipped.
 
 Conversations, the queue, restore points, and history are kept in `~/.anka`.
 `ANKA_CONFIG_DIR` moves that folder, `ANKA_LANG=en|tr` sets the first language.
