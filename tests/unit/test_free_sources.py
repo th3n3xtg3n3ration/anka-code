@@ -312,3 +312,96 @@ def test_a_move_event_names_both_sources_and_why():
     with pytest.raises(ValueError):
         free.moved_event("A", "B", "whim", None)
     assert free.FREE_MOVED == "free_moved"
+
+
+MINUTE = "Provider HTTP 429: Rate limit exceeded: too many requests per minute"
+
+
+def scripted_gateway(monkeypatch, plan, agreed=("gemini",), **keys):
+    """A gateway whose models fail as ``plan`` says, one error per call, then answer."""
+    monkeypatch.setattr(router, "list_local_models", lambda _host: [])
+    free.save_agreed(agreed, free.agreed_path())
+    gateway = AIGateway(credential_manager=StaticCredentialManager(Credentials(**keys)))
+    seen, events = [], []
+
+    async def invoke(request, _credentials):
+        seen.append(request.model_name)
+        if plan.get(request.model_name):
+            raise plan[request.model_name].pop(0)
+        return GatewayResponse(text="ok", model_name=request.model_name)
+
+    gateway._invoke_model_adapter = invoke
+    return gateway, seen, events
+
+
+def recording(events):
+    return lambda kind, text: events.append((kind, text))
+
+
+async def test_a_minute_limit_moves_at_once_to_the_next_source(monkeypatch):
+    plan = {router.FREE_MODEL: [ProviderError(MINUTE, status=429, retry_after=20.0)]}
+    gateway, seen, events = scripted_gateway(
+        monkeypatch, plan, openrouter_api_key="o", gemini_api_key="g"
+    )
+    before = time.time()
+    request = free_request(on_stream=recording(events))
+    response = await gateway.execute_request(request)
+    assert response.model_name == "free/gemini/gemini-3.8-flash"
+    assert seen == [router.FREE_MODEL, "free/gemini/gemini-3.8-flash"]
+    assert [kind for kind, _ in events] == [free.FREE_MOVED]
+    moved = json.loads(events[0][1])
+    assert moved["from"] == "OpenRouter" and moved["to"] == "Google Gemini"
+    assert moved["why"] == "minute" and before + 19 < moved["back_at"] <= time.time() + 20
+    # A minute is kept in memory only; the state file has no part of it.
+    assert "openrouter" not in free.load_rests(free.rests_path())
+
+
+async def test_a_task_stays_on_the_source_it_moved_to(monkeypatch):
+    plan = {router.FREE_MODEL: [ProviderError(MINUTE, status=429, retry_after=20.0)]}
+    gateway, seen, _events = scripted_gateway(
+        monkeypatch, plan, openrouter_api_key="o", gemini_api_key="g"
+    )
+    gemini = "free/gemini/gemini-3.8-flash"
+    await gateway.execute_request(free_request())
+    gateway._slow_until.pop(router.FREE_MODEL)  # OpenRouter is ready again...
+    task = [
+        AnkaMessage(role=MessageRole.USER, content="fix"),
+        AnkaMessage(role=MessageRole.TOOL, content="ok"),
+    ]
+    await gateway.execute_request(free_request(messages=task))
+    assert seen[2:] == [gemini]  # ...but the task goes on with the same model.
+    await gateway.execute_request(free_request(messages=task[:1]))
+    assert seen[3:] == [router.FREE_MODEL]  # A new request starts again at the first source.
+
+
+async def test_a_short_minute_wait_with_nothing_else_is_waited_for(monkeypatch):
+    plan = {router.FREE_MODEL: [ProviderError(MINUTE, status=429, retry_after=0.0)]}
+    gateway, seen, events = scripted_gateway(monkeypatch, plan, agreed=(), openrouter_api_key="o")
+    response = await gateway.execute_request(free_request(on_stream=recording(events)))
+    assert response.model_name == router.FREE_MODEL
+    assert seen == [router.FREE_MODEL] * 2 and events == []
+
+
+async def test_a_long_minute_wait_with_nothing_else_is_a_rest(monkeypatch):
+    plan = {router.FREE_MODEL: [ProviderError(MINUTE, status=429, retry_after=600.0)]}
+    gateway, seen, _events = scripted_gateway(monkeypatch, plan, agreed=(), openrouter_api_key="o")
+    before = time.time()
+    with pytest.raises(free.FreeRestError) as caught:
+        await gateway.execute_request(free_request())
+    assert caught.value.label == "OpenRouter"
+    assert before + 599 < caught.value.back_at <= time.time() + 600
+    with pytest.raises(free.FreeRestError):
+        await gateway.execute_request(free_request())
+    assert seen == [router.FREE_MODEL]  # The second request is not even sent.
+
+
+async def test_a_day_limit_names_when_the_source_comes_back(monkeypatch):
+    plan = {router.FREE_MODEL: [ProviderError(DAILY, status=429, reset_at=None)]}
+    gateway, _seen, events = scripted_gateway(
+        monkeypatch, plan, openrouter_api_key="o", gemini_api_key="g"
+    )
+    await gateway.execute_request(free_request(on_stream=recording(events)))
+    moved = json.loads(events[0][1])
+    assert moved["why"] == "day" and moved["back_at"] > time.time()
+    assert moved["back_at"] == pytest.approx(free.next_reset("utc", time.time()), abs=5)
+    assert "replaced" not in [kind for kind, _ in events]

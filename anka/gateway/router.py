@@ -9,7 +9,7 @@ import re
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Awaitable, Dict, List, Optional, Set
+from typing import Any, Awaitable, Dict, List, Optional, Set, Tuple
 
 from anka.cli.config.manager import ConfigManager, EndpointConfig
 from anka.cli.credentials import CredentialManager
@@ -56,6 +56,8 @@ SOON = re.compile(r"per[-_ ]?(?:minute|second)|retry in|try again in", re.IGNORE
 # a model without tools; another model would only hide that.
 REFUSED_REQUEST = {400, 413, 422}
 USED_UP_COOLDOWN_SECONDS = 1_800.0
+# A free source that says "too many requests" without saying when is rested this long.
+MINUTE_REST_SECONDS = 60.0
 # With one of these, the effort setting may be what the provider did not accept.
 EFFORT_REFUSED = {400, 422}
 
@@ -70,6 +72,11 @@ def is_used_up(error: Exception) -> bool:
         return error.status not in REFUSED_REQUEST
     unclear = error.retryable and QUOTA.search(str(error))
     return bool(unclear) and error.retry_after is None and not SOON.search(str(error))
+
+
+def _continues_task(request: GatewayRequest) -> bool:
+    """Whether this request is a step of a task already under way, not a new user request."""
+    return bool(request.messages) and request.messages[-1].role is not MessageRole.USER
 
 
 def _selection_path() -> Path:
@@ -206,6 +213,8 @@ class AIGateway:
         self._slow_until: Dict[str, float] = {}
         # Models that refused an effort setting; it is not sent to them again.
         self.no_effort: Set[str] = set()
+        # The free model the last request used; a task that goes on keeps it.
+        self._free_current = ""
         # When each free provider's daily limit comes back; kept so that a new process knows.
         self._free_rests = free.load_rests(free.rests_path())
         now = time.time()
@@ -304,10 +313,13 @@ class AIGateway:
             raise ValueError("max_retries must be at least one")
         if request.effort and request.effort not in EFFORTS:
             raise ValueError(f"effort must be one of: {', '.join(EFFORTS)}")
-        if request.model_name == FREE_MODEL:
-            attempted_models = self._free_chain(creds)
-        else:
-            attempted_models = [request.model_name]
+        free_chain = request.model_name == FREE_MODEL
+        chain = self._free_chain(creds) if free_chain else []
+        attempted_models = list(chain) if free_chain else [request.model_name]
+        # A task that goes on stays with the free source it moved to; a new request starts afresh.
+        if free_chain and self._free_current in chain and _continues_task(request):
+            attempted_models.remove(self._free_current)
+            attempted_models.insert(0, self._free_current)
         attempted_models.extend(self._chosen_fallbacks(request.model_name))
         if request.allow_fallbacks:
             attempted_models.extend(self._fallbacks(request.model_name, creds))
@@ -316,11 +328,16 @@ class AIGateway:
         rested = [m for m in attempted_models if self._slow_until.get(m, 0) <= time.time()]
         # The others are only asked if none of these can be used at all.
         attempted_models = rested + [m for m in attempted_models if m not in rested]
+        if free_chain and not any(m not in chain for m in attempted_models):
+            self._check_free_chain_rest(chain)
+        tried: List[str] = []
         failures: List[str] = []
         attempted = False
         unavailable_local = ""
         used_up = refused = False
         last: Optional[Exception] = None
+        # The free source given up in this request, and why.
+        leaving: Optional[Tuple[str, str]] = None
 
         for model in attempted_models:
             if attempted and model not in rested:
@@ -348,7 +365,14 @@ class AIGateway:
                 continue
 
             attempted = True
-            if model != request.model_name and request.on_stream is not None:
+            tried.append(model)
+            in_chain = free_chain and model in chain
+            if in_chain:
+                self._free_current = model
+                if leaving is not None and leaving[0] != model and request.on_stream is not None:
+                    request.on_stream(free.FREE_MOVED, self._moved(leaving, model))
+                leaving = None
+            elif model != request.model_name and request.on_stream is not None:
                 # A local model may take minutes; waiting without a word looks like a hang.
                 request.on_stream("replaced", model)
             for attempt in range(1, attempt_limit + 1):
@@ -372,7 +396,18 @@ class AIGateway:
                     if is_used_up(e):
                         self._rest_used_up(model, e)
                         used_up = True
+                        if in_chain:
+                            leaving = (model, "day")
                         break
+                    if in_chain and isinstance(e, ProviderError) and e.status == 429:
+                        self._rest_minute(model, e)
+                        if self._another_ready(rested, model):
+                            leaving = (model, "minute")
+                            break
+                        # Nothing else can take over: wait as before, unless the wait is long.
+                        if e.retry_after is None or e.retry_after > MAX_RETRY_AFTER_SECONDS:
+                            leaving = (model, "minute")
+                            break
                     if isinstance(e, ProviderError) and not e.retryable:
                         refused = e.status in REFUSED_REQUEST and model == request.model_name
                         break
@@ -395,6 +430,8 @@ class AIGateway:
             if refused and not request.allow_fallbacks:
                 break
 
+        if free_chain and not any(m not in chain for m in tried):
+            self._check_free_chain_rest(chain)
         if not attempted and unavailable_local:
             raise NoProviderError(
                 f"The local model {unavailable_local} is not available. Start Ollama, "
@@ -431,6 +468,43 @@ class AIGateway:
                 continue
             names.extend(item.id for item in source.models)
         return names or [FREE_MODEL]
+
+    def _check_free_chain_rest(self, chain: List[str]) -> None:
+        """Raise FreeRestError when every free source rests for longer than a short wait."""
+        now = time.time()
+        if not chain or any(self._slow_until.get(m, 0.0) <= now for m in chain):
+            return
+        back_at = min(self._slow_until[m] for m in chain)
+        if back_at - now <= MAX_RETRY_AFTER_SECONDS:
+            return  # A short wait is done by the retries, as it always was.
+        first = min(chain, key=lambda m: self._slow_until[m])
+        source = free.source_of(first)
+        raise free.FreeRestError(back_at, source.label if source else first)
+
+    def _another_ready(self, rested: List[str], model: str) -> bool:
+        now = time.time()
+        return any(m != model and self._slow_until.get(m, 0.0) <= now for m in rested)
+
+    def _rest_minute(self, model: str, error: ProviderError) -> None:
+        """Rest a free source for the time its provider named, in memory only."""
+        wait = MINUTE_REST_SECONDS if error.retry_after is None else error.retry_after
+        source = free.source_of(model)
+        ids = [item.id for item in source.models] if source else [model]
+        for name in ids:
+            self._slow_until[name] = time.time() + wait
+
+    def _moved(self, leaving: Tuple[str, str], to_model: str) -> str:
+        """Say, as a FREE_MOVED event, which source gave way to which, and why."""
+        from_model, why = leaving
+        source_from = free.source_of(from_model)
+        source_to = free.source_of(to_model)
+        back_at = self._slow_until.get(from_model) if why in ("day", "minute") else None
+        return free.moved_event(
+            source_from.label if source_from else from_model,
+            source_to.label if source_to else to_model,
+            why,
+            back_at,
+        )
 
     def _rest_used_up(self, model: str, error: ProviderError) -> None:
         """Keep a used-up model out of use until its limit comes back; free sources rest together."""
