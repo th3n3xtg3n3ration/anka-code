@@ -820,20 +820,30 @@ class Server:
             raise Refused(NOT_FOUND, t("There is no conversation {name}", name=name[:80])) from None
         session.id = name
         self.sessions[name] = session
-        self._replay(session, stored.messages, [item.user_prompt for item in stored.turns])
+        shown = self._replay(session, stored.messages, [item.user_prompt for item in stored.turns])
+        if not shown:
+            # A conversation kept without its messages still has its requests and answers.
+            for item in stored.turns:
+                self._replayed(session, "user_message_chunk", content=_text(item.user_prompt))
+                if item.assistant_response:
+                    self._replayed(
+                        session, "agent_message_chunk", content=_text(item.assistant_response)
+                    )
         return {"modes": self._modes(session)}
 
-    def _replay(self, session: Session, messages: List[Dict[str, Any]], prompts: List[str]) -> None:
+    def _replay(self, session: Session, messages: List[Dict[str, Any]], prompts: List[str]) -> int:
         """Tell the editor what the stored conversation said and did, in the order it went.
 
         Only what the user typed is a user's text: the notes the engine adds to a request are
         left out. Messages written before "typed" was kept are matched against the requests of
         the turns, in order.
         """
+        shown = 0
         for message in messages:
             role, content = message.get("role"), message.get("content")
             meta = message.get("metadata") if isinstance(message.get("metadata"), dict) else {}
             if role == "user" and isinstance(meta.get("typed"), str):
+                shown += 1
                 self._replayed(session, "user_message_chunk", content=_text(meta["typed"]))
             elif (
                 role == "user"
@@ -842,13 +852,17 @@ class Server:
                 and isinstance(content, str)
                 and prompts[0] in content
             ):
+                shown += 1
                 self._replayed(session, "user_message_chunk", content=_text(prompts.pop(0)))
             elif role == "assistant":
                 if isinstance(content, str) and content:
+                    shown += 1
                     self._replayed(session, "agent_message_chunk", content=_text(content))
                 for call in meta.get("tool_calls", []):
+                    shown += 1
                     self._replayed_call(session, call)
             elif role == "tool" and isinstance(meta.get("tool_call_id"), str):
+                shown += 1
                 status = "failed" if meta.get("is_error") else "completed"
                 text = content if isinstance(content, str) else ""
                 self._replayed(
@@ -858,6 +872,7 @@ class Server:
                     status=status,
                     content=[_content(text[:OUTPUT_CHARS])],
                 )
+        return shown
 
     def _replayed(self, session: Session, name: str, **fields: Any) -> None:
         self.notify(
