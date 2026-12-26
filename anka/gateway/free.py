@@ -21,6 +21,8 @@ from anka.workspace import atomic_write, config_root
 CHECKED = "2026-12-26"
 # Used when neither the provider's header nor the table says when a limit comes back.
 DEFAULT_REST_SECONDS = 1_800.0
+# A header that names a time further away than this is taken for a mistake.
+MAX_HEADER_REST_SECONDS = 26 * 3_600.0
 UTC = dt.timezone.utc
 
 
@@ -282,7 +284,7 @@ def next_reset(rule: str, now: float) -> float:
 
 def rest_until(source: FreeSource, now: float, header_reset: Optional[float] = None) -> float:
     """Return when a source that used up its daily limit can be asked again."""
-    if header_reset is not None and header_reset > now:
+    if header_reset is not None and now < header_reset <= now + MAX_HEADER_REST_SECONDS:
         return header_reset
     if source.reset:
         return next_reset(source.reset, now)
@@ -304,9 +306,17 @@ def load_rests(path: Path) -> Dict[str, float]:
     return {str(name): float(until) for name, until in data.items() if _is_number(until)}
 
 
-def save_rests(rests: Dict[str, float], path: Path) -> None:
+def save_rests(rests: Dict[str, float], path: Path) -> Dict[str, float]:
+    """Write the rests with those on disk, keeping the later time for each; return the result.
+
+    Another Anka process may have written the file since this one read it.
+    """
+    merged = dict(rests)
+    for name, until in load_rests(path).items():
+        merged[name] = max(until, merged.get(name, 0.0))
     path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write(path, json.dumps(rests, indent=2, sort_keys=True).encode("utf-8"))
+    atomic_write(path, json.dumps(merged, indent=2, sort_keys=True).encode("utf-8"))
+    return merged
 
 
 def _is_number(value: object) -> bool:

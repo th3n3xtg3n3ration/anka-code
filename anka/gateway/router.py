@@ -570,7 +570,7 @@ class AIGateway:
         until = free.next_reset("utc", time.time())
         self._slow_until[model] = until
         self._free_rests[free.REFUSED + model] = until
-        free.save_rests(self._free_rests, free.rests_path())
+        self._free_rests = free.save_rests(self._free_rests, free.rests_path())
         logger.info("Free model %s is not available until %s", model, until)
 
     def _rest_used_up(self, model: str, error: ProviderError) -> None:
@@ -583,7 +583,7 @@ class AIGateway:
         until = free.rest_until(source, now, error.reset_at)
         self._slow_until.update({item.id: until for item in source.models})
         self._free_rests[source.provider] = until
-        free.save_rests(self._free_rests, free.rests_path())
+        self._free_rests = free.save_rests(self._free_rests, free.rests_path())
         logger.info("Free source %s is used up until %s", source.provider, until)
 
     def _chosen_fallbacks(self, model: str) -> List[str]:

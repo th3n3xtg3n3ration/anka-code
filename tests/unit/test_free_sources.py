@@ -565,3 +565,32 @@ def test_login_asks_for_the_account_id_until_it_is_right(answers, stored):
     assert CredentialManager().load_credentials().cloudflare_account_id == stored
     if stored is None:
         assert "Nothing was saved" in result.output
+
+
+def test_a_header_reset_far_away_is_not_believed():
+    now = utc(2026, 12, 26, 12)
+    openrouter = free.SOURCES[0]
+    assert free.rest_until(openrouter, now, now + 25 * 3_600) == now + 25 * 3_600
+    assert free.rest_until(openrouter, now, now + 27 * 3_600) == utc(2026, 12, 27)
+
+
+async def test_two_processes_keep_the_later_rest(monkeypatch):
+    keys = dict(openrouter_api_key="o", gemini_api_key="g")
+    first_process, _seen, _events = scripted_gateway(monkeypatch, {}, **keys)
+    second_process, _seen, _events = scripted_gateway(monkeypatch, {}, **keys)
+    first_process._rest_used_up(router.FREE_MODEL, ProviderError(DAILY, status=429))
+    second_process._rest_used_up(
+        "free/gemini/gemini-3.8-flash", ProviderError(DAILY, status=429, reset_at=None)
+    )
+    rests = free.load_rests(free.rests_path())
+    assert set(rests) == {"openrouter", "gemini"}
+    assert rests["openrouter"] > time.time()
+    assert second_process._free_rests["openrouter"] == rests["openrouter"]
+
+
+def test_a_later_rest_on_disk_is_not_made_earlier(tmp_path):
+    path = tmp_path / "free_rest.json"
+    free.save_rests({"openrouter": 100.0}, path)
+    merged = free.save_rests({"openrouter": 50.0, "gemini": 70.0}, path)
+    assert merged == {"openrouter": 100.0, "gemini": 70.0}
+    assert free.load_rests(path) == merged
