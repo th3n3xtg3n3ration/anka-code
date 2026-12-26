@@ -938,7 +938,10 @@ class AutonomousExecutor:
     async def _best_try(
         self, tries: List[Try], known: Dict[Tuple[int, int], bool]
     ) -> Tuple[Try, str]:
-        """The best grade; of equals, the change most of the others' tests pass on; then the smaller."""
+        """Not a failing one; then most tests of the others passed, the best grade, the smallest.
+
+        A test that holds for most of the changes and not for this one says more than its grade.
+        """
         finished = [item for item in tries if item.finished() and item.error is None]
         if not finished:
             errors = [item.error for item in tries if item.error is not None]
@@ -974,15 +977,22 @@ class AutonomousExecutor:
             mine.counted = len(others)
         best = min(
             usable,
-            key=lambda item: (GRADES.index(item.grade), -share(item), item.lines(), item.index),
+            key=lambda item: (
+                item.grade == "fails",
+                -share(item),
+                GRADES.index(item.grade),
+                item.lines(),
+                item.index,
+            ),
         )
         rivals = [item for item in usable if item is not best]
-        peers = [item for item in rivals if item.grade == best.grade]
-        if not peers:
-            reason = t("its grade is the best")
-        elif all(share(item) < share(best) for item in peers):
+        peers = [item for item in rivals if item.grade != "fails" or best.grade == "fails"]
+        level = [item for item in peers if share(item) == share(best)]
+        if peers and not level:
             reason = t("most of the others' tests pass on it")
-        elif all(item.lines() > best.lines() for item in peers):
+        elif all(item.grade != best.grade for item in level):
+            reason = t("its grade is the best")
+        elif all(item.lines() > best.lines() for item in level if item.grade == best.grade):
             reason = t("its tests are as good as the others', and its change is the smaller")
         else:
             reason = t("all the tries are equal, so the first one is kept")

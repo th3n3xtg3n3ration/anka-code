@@ -753,8 +753,8 @@ to measure whether more tries solve more tasks.
 the same time. Each model works on its own copy, under the one budget, sandbox and approval
 rules of the task. When all are done, the tests of each try are also run against the change
 of every other try; a test that passes on most of the changes that were tried counts. The
-try delivered is the one with the best grade, then the one most of the others' counted tests
-pass on, then the smaller change. Anka says why in one sentence and prints a table with each
+try delivered is, of those that do not fail, the one most of the others' counted tests pass on,
+then the one with the best grade, then the smaller change. Anka says why in one sentence and prints a table with each
 model's grade, the tests of the others it passes, lines changed, cost and time; `--json`
 gives the same table under `race`.
 

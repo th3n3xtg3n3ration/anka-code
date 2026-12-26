@@ -11,7 +11,8 @@ from rich.console import Console
 from typer.testing import CliRunner
 
 from anka.cli.main import app
-from anka.execution.autonomous import AutonomousExecutor
+from anka.execution.autonomous import AutonomousExecutor, Try
+from anka.execution.changes import FileChange
 from tests.scripted import ScriptedGateway, call
 from tests.unit.test_unattended import (  # noqa: F401
     FIX,
@@ -261,3 +262,17 @@ async def test_cancelling_the_race_leaves_no_process_or_copy_behind(project, tmp
         await task
     assert not _alive(pid)
     assert list(scratch.iterdir()) == []
+
+
+async def test_a_test_that_most_changes_pass_counts_more_than_the_own_grade(project, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(AutonomousExecutor, "_proven_and_unbeaten", _nobody)
+    executor = racing(project, ByModel({}), ["alpha", "beta", "gamma"])
+    test = FileChange("test_x.py", None, b"x")
+    tries = [
+        Try(0, "alpha", executor, changes=[test], grade="proven"),
+        Try(1, "beta", executor, changes=[test], grade="tests_pass"),
+        Try(2, "gamma", executor, changes=[test], grade="tests_pass"),
+    ]
+    known = {(a, b): a != 0 for a in range(3) for b in range(3) if a != b}
+    best, _reason = await executor._best_try(tries, known)
+    assert best.model == "beta"  # Alpha's own grade is better, but the others' tests fail on it.
