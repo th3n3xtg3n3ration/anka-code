@@ -20,7 +20,6 @@ from pydantic import (
     model_validator,
 )
 
-from anka.agent import trust
 from anka.cli.language import t
 from anka.execution.netproxy import parse_hosts
 
@@ -361,6 +360,8 @@ class ConfigManager:
         personal = dict(config_dict)
 
         # 2. Workspace config override
+        from anka.agent import trust  # Here: the agent itself reads the configuration.
+
         project_rules: Any = None
         # Not used until the user has said yes to the project's own files (see anka.agent.trust).
         if self.workspace_config_path.exists() and trust.allowed(self.workspace_path):
