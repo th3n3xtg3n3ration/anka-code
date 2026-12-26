@@ -25,18 +25,21 @@ LOCAL_PREFIX = "ollama/"
 
 
 def list_local_models(host: str = "http://localhost:11434", timeout: float = 5.0) -> List[str]:
-    """Return installed chat models, most recently modified first, or an empty list.
+    """Return installed chat models, or an empty list: those that can use tools come first,
+    then the most recently modified.
 
     A stopped server refuses at once; only one that is busy generating is slow.
     """
     try:
         models = get_json(f"{host.rstrip('/')}/api/tags", timeout=timeout).get("models", [])
-        return [
-            str(model["name"])
+        # Embedding models cannot chat. Older servers do not say what a model can do.
+        able = [
+            (str(model["name"]), model.get("capabilities") or ["completion", "tools"])
             for model in models
-            # Embedding models cannot chat. Older servers do not say what a model can do.
-            if "completion" in (model.get("capabilities") or ["completion"])
         ]
+        chat = [(name, can) for name, can in able if "completion" in can]
+        # The first one stands in for others, and work needs tools. Sorting keeps the order.
+        return [name for name, _can in sorted(chat, key=lambda item: "tools" not in item[1])]
     except (ProviderError, ValueError, KeyError, TypeError):
         return []
 

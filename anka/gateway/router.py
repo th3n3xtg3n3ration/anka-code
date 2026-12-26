@@ -357,6 +357,10 @@ class AIGateway:
                         refused = e.status in REFUSED_REQUEST and model == request.model_name
                         break
                     if isinstance(e, NoOutputError):
+                        # The free router picks another model each time, so one silent model
+                        # says little about the next: ask once more before giving up on it.
+                        if model == FREE_MODEL and attempt == 1 < attempt_limit:
+                            continue
                         self._slow_until[model] = time.time() + SLOW_MODEL_COOLDOWN_SECONDS
                         if len(rested) > 1:
                             break

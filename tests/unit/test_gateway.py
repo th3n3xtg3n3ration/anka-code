@@ -144,8 +144,28 @@ async def test_free_model_falls_back_only_to_a_local_one(monkeypatch):
     for _ in range(2):
         request = GatewayRequest(prompt="hello", model_name="openrouter/free")
         assert (await gateway.execute_request(request)).model_name == "gemma3:4b"
-    # The second request does not wait for the quiet model again.
-    assert seen == ["openrouter/free", "gemma3:4b", "gemma3:4b"]
+    # The free router picks another model each time, so it is asked twice; the second
+    # request does not wait for it again.
+    assert seen == ["openrouter/free", "openrouter/free", "gemma3:4b", "gemma3:4b"]
+
+
+@pytest.mark.asyncio
+async def test_one_silent_free_model_does_not_bring_in_a_local_one(monkeypatch):
+    monkeypatch.setattr(router, "list_local_models", lambda _host: ["gemma3:4b"])
+    keys = Credentials(openrouter_api_key="test-key")
+    gateway = AIGateway(credential_manager=StaticCredentialManager(keys))
+    seen = []
+
+    async def once_quiet(request, _credentials):
+        seen.append(request.model_name)
+        if len(seen) == 1:
+            raise router.NoOutputError("no output for 20s")
+        return GatewayResponse(text="ok", model_name=request.model_name)
+
+    gateway._invoke_model_adapter = once_quiet
+    request = GatewayRequest(prompt="hello", model_name="openrouter/free")
+    assert (await gateway.execute_request(request)).model_name == "openrouter/free"
+    assert not gateway._slow_until
 
 
 @pytest.mark.asyncio
@@ -210,6 +230,9 @@ def test_local_models_that_cannot_chat_are_left_out(monkeypatch):
     ]
     monkeypatch.setattr(local_ollama, "get_json", lambda _url, **_options: {"models": models})
     assert local_ollama.list_local_models() == ["chat", "older"]
+    # The first one stands in for a silent cloud model, so it has to be able to use tools.
+    models.insert(0, {"name": "newest", "capabilities": ["completion", "vision"]})
+    assert local_ollama.list_local_models() == ["chat", "older", "newest"]
 
 
 DAILY = "Provider HTTP 429: Rate limit exceeded: free-models-per-day"
