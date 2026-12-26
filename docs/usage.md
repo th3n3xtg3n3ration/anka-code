@@ -719,6 +719,30 @@ finds one, once the model is done with a request: pyright or mypy (from their co
 seconds, and is left out for the rest of the session if it takes longer. Set
 `lint: false` to turn these checks off.
 
+## Language servers
+
+If a language server is installed for a language the project uses, Anka asks it about
+the code: `code_lookup` finds where a name is defined, where it is used, its type and
+docs, or the functions of a file. After a change, the errors that the server reports
+and the change brought in are passed on, but only where no linter or type checker has
+already reported something. Servers that Anka knows: `pyright-langserver` (or
+`basedpyright-langserver`, or `pylsp`), `typescript-language-server`, `gopls`,
+`rust-analyzer`, and `clangd`. Anka never installs one, and a program inside the project
+folder is not taken for a server. A server runs in the same sandbox as the linters, and
+one that fails or hangs is left out for the rest of the session.
+
+In `~/.anka/anka.yaml` you can switch one off, or add your own:
+
+```yaml
+lsp:
+  python: false
+  mylang:
+    command: my-language-server --stdio
+    extensions: [".ml"]
+```
+
+A project's own `.anka.yaml` cannot name a program here.
+
 ## Hooks
 
 Your own commands around the work, set in `~/.anka/anka.yaml`:

@@ -39,6 +39,7 @@ from anka.agent.events import AgentEvents, Approval, FileChange
 from anka.agent.hooks import Hooks
 from anka.agent.instructions import Instructions
 from anka.agent.lint import LINT_SECONDS, matching, only_new, run_linter, with_files
+from anka.agent.lsp import ACTIONS, CODE_LOOKUP_SPEC, LanguageServers, LookupFailure
 from anka.agent.mcp import McpHub, McpTool
 from anka.agent.mcp_find import (
     FIND_TOOLS,
@@ -339,6 +340,14 @@ class Toolbox(WorkspaceTools):
         # Type checkers the project uses, found once; those too slow for this session.
         self._detected: Optional[List[Checker]] = None
         self._slow: set[str] = set()
+        # Language servers start when first asked; see anka.agent.lsp.
+        self.language_servers = LanguageServers(
+            self.root_path,
+            self.events.notice,
+            hidden=self._secret_files,
+            readable=lambda relative: not self._is_sensitive(relative),
+            sandboxed=lambda: isolation_available(),
+        )
         # Set by the agent; helpers have none, and only the tools named in "only".
         self.research: Optional[Callable[[List[str]], Awaitable[str]]] = None
         self.only: Optional[Sequence[str]] = None
@@ -384,6 +393,7 @@ class Toolbox(WorkspaceTools):
         self._tools["apply_delegated"] = self._apply_delegated
         self._tools["remember"] = self._remember_note
         self._tools["use_console"] = self._use_console
+        self._tools["code_lookup"] = self._code_lookup
         self._tools["forget"] = self._forget_note
         for spec in PROGRAM_SPECS:
             self._tools[spec["name"]] = getattr(self, f"_{spec['name']}")
@@ -403,6 +413,7 @@ class Toolbox(WorkspaceTools):
             *([APPLY_SPEC] if self.subagents is not None else []),
             *([self.web.spec] if self.web is not None else []),
             *(PROGRAM_SPECS if self.programs is not None else []),
+            *([CODE_LOOKUP_SPEC] if self.language_servers.offered() else []),
             *(NOTE_SPECS if self.notes is not None and not self.notes.read_only else []),
             *mcp_specs,
             *([USE_CONSOLE_SPEC] if self.offer_console and self.only is None else []),
@@ -460,6 +471,7 @@ class Toolbox(WorkspaceTools):
         return self.instructions.for_file(relative) if self.instructions is not None else ""
 
     def close(self) -> None:
+        self.language_servers.close()
         copies, self._copies = self._copies, None
         if copies is not None:
             copies.close()
@@ -753,6 +765,22 @@ class Toolbox(WorkspaceTools):
             "\n".join(lines) or "No definitions found; use list_files.",
             note=_count(len(lines), "line"),
         )
+
+    async def _code_lookup(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
+        action = str(args.get("action") or "").strip()
+        if action not in ACTIONS:
+            raise ToolError(f"action must be one of: {', '.join(ACTIONS)}")
+        relative, _target = self._readable(args.get("path") or "")
+        symbol = str(args.get("symbol") or "").strip()
+        try:
+            line = int(args["line"]) if args.get("line") not in (None, "") else None
+        except (TypeError, ValueError) as exc:
+            raise ToolError("line must be a number") from exc
+        try:
+            text = await self.language_servers.lookup(action, relative, symbol, line)
+        except LookupFailure as exc:
+            raise ToolError(str(exc)) from exc
+        return ToolOutcome(text, note=_count(len(text.splitlines()), "line"))
 
     def _globs(self, files: str) -> List[str]:
         """Read what models send to limit files: a folder, "*.{js,ts}", or "*.js, *.ts"."""
@@ -1238,6 +1266,12 @@ class Toolbox(WorkspaceTools):
             if problems:
                 return template, problems
         return "", ""
+
+    async def language_problems(self, turn: TurnContext) -> Tuple[str, str]:
+        """New errors the language servers report for this turn's files; see anka.agent.lsp."""
+        before = turn.checkpoint.before
+        changed = {path: before[path] for path in turn.checkpoint.changed if path in before}
+        return await self.language_servers.problems(changed)
 
     async def format_files(self, formatters: Dict[str, str], turn: TurnContext) -> None:
         """Run the project's formatters on what this turn changed."""

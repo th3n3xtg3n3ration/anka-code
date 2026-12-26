@@ -21,7 +21,7 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from anka.execution.process import (
     NEW_GROUP,
@@ -320,6 +320,28 @@ def run_isolated(
     local port the command may reach, where the proxy of the allowed hosts listens.
     ``on_output`` receives output from this thread.
     """
+    argv, env, home = _sandboxed(
+        command,
+        scratch,
+        writable,
+        hidden,
+        extra_env,
+        proxy_port,
+        max(1, int(timeout_seconds)),
+    )
+    return run_command(argv, cwd, env, timeout_seconds, cancelled, on_output, home)
+
+
+def _sandboxed(
+    command: Sequence[str],
+    scratch: Path,
+    writable: Sequence[Path],
+    hidden: Sequence[Path],
+    extra_env: Optional[Dict[str, str]],
+    proxy_port: Optional[int],
+    cpu_seconds: int,
+) -> Tuple[List[str], Dict[str, str], Path]:
+    """The command line, environment and home folder of a command inside the sandbox."""
     scratch = scratch.resolve()
     wrapper = _wrapper(
         scratch,
@@ -343,10 +365,60 @@ def run_isolated(
         "PYTHONDONTWRITEBYTECODE": "1",
         **(extra_env or {}),
     }
-    cpu_seconds = max(1, int(timeout_seconds))
     limits = f'ulimit -t {cpu_seconds}; ulimit -f {MAX_FILE_BYTES // 512}; exec "$@"'
     argv = [*wrapper, "/bin/sh", "-c", limits, "sh", *command]
-    return run_command(argv, cwd, env, timeout_seconds, cancelled, on_output, home)
+    return argv, env, home
+
+
+class SandboxedProcess:
+    """A program that runs for a long time inside the sandbox, with its input and output as pipes."""
+
+    def __init__(self, process: subprocess.Popen, home: Optional[Path] = None) -> None:
+        self.process = process
+        self.home = home
+        self.stdin = process.stdin
+        self.stdout = process.stdout
+
+    def stop(self) -> None:
+        """End it with everything it started, and wait for it."""
+        end_group(self.process.pid)
+        try:
+            self.process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        if self.home is not None:
+            _kill_detached(self.home)
+        for pipe in (self.process.stdin, self.process.stdout):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+
+
+def start_isolated(
+    command: Sequence[str],
+    cwd: Path,
+    scratch: Path,
+    hidden: Sequence[Path] = (),
+    cpu_seconds: int = 3600,
+) -> SandboxedProcess:
+    """Start a long-running command in the sandbox; the caller stops it with ``stop``.
+
+    Like ``run_isolated`` it has no network and cannot write outside ``scratch``.
+    """
+    argv, env, home = _sandboxed(command, scratch, (), hidden, None, None, cpu_seconds)
+    process = subprocess.Popen(
+        argv,
+        cwd=str(cwd),
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        **NEW_GROUP,
+    )
+    watch_group(process.pid)
+    return SandboxedProcess(process, home)
 
 
 def user_environment() -> Dict[str, str]:
