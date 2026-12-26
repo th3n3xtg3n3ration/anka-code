@@ -2471,6 +2471,10 @@ TURKISH: Dict[str, str] = {
     "Nothing was removed.": "Hiçbir şey silinmedi.",
     "Removed the saved {provider} key.": "Kayıtlı {provider} anahtarı silindi.",
     "Still found in {where}: Anka removes only the saved key. Remove it there too.": "Hâlâ şurada bulunuyor: {where}. Anka yalnızca kayıtlı anahtarı siler; onu orada da sil.",
+    "{name} is larger than 3.5 MB; install Pillow (pip install pillow) and Anka shrinks it": "{name} 3,5 MB'den büyük; Pillow'u kur (pip install pillow), Anka onu küçültsün",
+    "{name} is larger than 3.5 MB; make it smaller first": "{name} 3,5 MB'den büyük; önce onu küçült",
+    "Configuration files and limits; a setting changes with its new value, undo takes it back": "Yapılandırma dosyaları ve sınırlar; bir ayar yeni değeriyle değişir, undo onu geri alır",
+    "Remove a saved provider API key, after a yes": "Kayıtlı bir sağlayıcı API anahtarını, onaydan sonra sil",
 }
 
 
