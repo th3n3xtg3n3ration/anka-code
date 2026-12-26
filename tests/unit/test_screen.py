@@ -82,7 +82,7 @@ def populated_project(tmp_path: Path) -> Path:
     (spec_dir / "tasks.md").write_text(
         "- [x] 1. First step\n- [ ] 2. Second <b>step</b>\n", encoding="utf-8"
     )
-    bad_dir = workspace / "specs" / "bad name<b>"
+    bad_dir = workspace / "specs" / "bad name&b"
     bad_dir.mkdir()
     (bad_dir / "requirements.md").write_text("ignored\n", encoding="utf-8")
     (spec_dir / "secret.key").write_text("KEY-MATERIAL\n", encoding="utf-8")
@@ -281,7 +281,7 @@ def test_endpoints_return_json_for_populated_project(running_server):
     specs = json.loads(_request(running_server, "/test-token-value/api/specs", host=host)[2])
     names = [spec["name"] for spec in specs["specs"]]
     assert "xss-probe" in names
-    assert "bad name<b>" not in names  # names outside the safe pattern are skipped
+    assert "bad name&b" not in names  # names outside the safe pattern are skipped
     body = _request(running_server, "/test-token-value/api/specs", host=host)[2]
     assert b"OUTSIDE-SECRET" not in body
     assert b"KEY-MATERIAL" not in body

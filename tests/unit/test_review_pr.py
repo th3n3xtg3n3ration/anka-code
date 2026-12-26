@@ -11,8 +11,10 @@ import subprocess
 import pytest
 from typer.testing import CliRunner
 
-from anka.github import GitHubError, _json_pieces, pull_request_items
+from anka import github
+from anka.github import GitHubError, _json_pieces, pull_request_items, signed_in_login
 from anka.review_pr import (
+    Finding,
     ReviewError,
     commentable_lines,
     load_checks,
@@ -401,3 +403,23 @@ def test_invalid_model_output_exits_with_an_error(repository, monkeypatch):
     result = CliRunner().invoke(main.app, ["review", "--base", "main", "--root", str(repository)])
     assert result.exit_code == 1
     assert "gave no" in result.output
+
+
+def test_a_workflow_writes_as_the_bot(monkeypatch, tmp_path):
+    def refuse(*_arguments):
+        raise GitHubError("Resource not accessible by integration")
+
+    monkeypatch.setattr(github, "_run", refuse)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert signed_in_login(tmp_path) == "github-actions[bot]"
+    monkeypatch.delenv("GITHUB_ACTIONS")
+    with pytest.raises(GitHubError):
+        signed_in_login(tmp_path)
+
+
+def test_findings_on_two_lone_brackets_are_two_findings():
+    def key(line, anchor):
+        return Finding("bugs", "a.js", line, "high", "It breaks", anchor=anchor).key
+
+    assert key(3, "}") != key(9, "}")
+    assert key(3, "return total;") == key(9, "return total;")

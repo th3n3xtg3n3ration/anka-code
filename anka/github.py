@@ -7,6 +7,7 @@ default branch in a folder of its own, and only a tested change is pushed.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -309,7 +310,13 @@ def post_review(
 
 def signed_in_login(root: Path) -> str:
     """The account that gh is signed in as; only its markers count as ours."""
-    return _run(["gh", "api", "user", "--jq", ".login"], root).strip()
+    try:
+        return _run(["gh", "api", "user", "--jq", ".login"], root).strip()
+    except GitHubError:
+        # The token of a workflow is no user, so GitHub refuses the question; it writes as the bot.
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            return "github-actions[bot]"
+        raise
 
 
 def pull_request_items(root: Path, number: int) -> List[Dict[str, Any]]:

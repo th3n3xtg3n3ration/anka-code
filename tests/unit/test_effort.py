@@ -321,6 +321,7 @@ class Task:
         self.last_outcome = None
         self.policy = Policy()
         self.until, self.max_rounds = "", 5
+        self.mcp_names, self.mcp_problems = [], []
         Task.made.append(self)
 
     async def execute_autonomous_task(self, *_arguments, **_options):

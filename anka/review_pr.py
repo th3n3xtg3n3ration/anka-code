@@ -105,7 +105,10 @@ class Finding:
     @property
     def key(self) -> str:
         """Path and line text, not the wording: a model words the same problem differently."""
-        where = self.anchor or f"line {self.line}"
+        where = self.anchor
+        if sum(character.isalnum() for character in where) < 4:
+            # A lone bracket or "else:" is in a file many times, so its place counts too.
+            where += f"line {self.line}"
         return _key(f"{self.path}\n{where}")
 
 
