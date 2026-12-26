@@ -56,7 +56,8 @@ def gateway_with(monkeypatch, failing=(), agreed=("gemini",), **keys):
 
 
 def free_request(**options):
-    return GatewayRequest(prompt="hello", model_name=router.FREE_MODEL, **options)
+    options.setdefault("prompt", "hello")
+    return GatewayRequest(model_name=router.FREE_MODEL, **options)
 
 
 def test_the_table_holds_free_models_of_known_providers_only():
@@ -405,3 +406,57 @@ async def test_a_day_limit_names_when_the_source_comes_back(monkeypatch):
     assert moved["why"] == "day" and moved["back_at"] > time.time()
     assert moved["back_at"] == pytest.approx(free.next_reset("utc", time.time()), abs=5)
     assert "replaced" not in [kind for kind, _ in events]
+
+
+async def test_a_request_too_big_for_a_source_goes_to_the_next(monkeypatch):
+    small = free.FreeSource(
+        "openrouter", "OpenRouter", (free.FreeModel("openrouter/free", "openrouter/free", 4_000),)
+    )
+    monkeypatch.setattr(free, "SOURCES", (small, free.SOURCES[1]))
+    gateway, seen, events = scripted_gateway(
+        monkeypatch, {}, openrouter_api_key="o", gemini_api_key="g"
+    )
+    big = "word " * 10_000  # About 12,500 tokens, more than the small window holds.
+    response = await gateway.execute_request(free_request(prompt=big, on_stream=recording(events)))
+    assert response.model_name == "free/gemini/gemini-3.8-flash"
+    assert seen == ["free/gemini/gemini-3.8-flash"]
+    moved = json.loads(events[0][1])
+    assert moved["why"] == "size" and moved["from"] == "OpenRouter"
+
+
+def test_a_per_minute_token_limit_is_a_size_too(monkeypatch):
+    groq = "free/groq/openai/gpt-oss-120b"
+    assert router._fits(groq, 1_000, 2_048)
+    assert not router._fits(groq, 7_000, 2_048)
+    assert router._fits(router.FREE_MODEL, 90_000, 2_048)
+    assert not router._fits(router.FREE_MODEL, 200_000, 2_048)
+
+
+async def test_a_413_means_too_big_for_this_request_only(monkeypatch):
+    plan = {router.FREE_MODEL: [ProviderError("Payload too large", status=413, retryable=False)]}
+    gateway, seen, events = scripted_gateway(
+        monkeypatch, plan, openrouter_api_key="o", gemini_api_key="g"
+    )
+    response = await gateway.execute_request(free_request(on_stream=recording(events)))
+    assert response.model_name == "free/gemini/gemini-3.8-flash"
+    assert json.loads(events[0][1])["why"] == "size"
+    assert router.FREE_MODEL not in gateway._slow_until
+    assert seen == [router.FREE_MODEL, "free/gemini/gemini-3.8-flash"]
+
+
+def test_the_compaction_window_is_the_largest_ready_source(monkeypatch):
+    table = (
+        free.FreeSource(
+            "openrouter",
+            "OpenRouter",
+            (free.FreeModel("openrouter/free", "openrouter/free", 8_000),),
+        ),
+        free.FreeSource("gemini", "Google Gemini", (free.FreeModel("free/gemini/g", "g", 32_000),)),
+    )
+    monkeypatch.setattr(free, "SOURCES", table)
+    gateway, _seen, _events = scripted_gateway(
+        monkeypatch, {}, openrouter_api_key="o", gemini_api_key="g"
+    )
+    assert gateway.context_window(router.FREE_MODEL) == 32_000
+    gateway._slow_until["free/gemini/g"] = time.time() + 600
+    assert gateway.context_window(router.FREE_MODEL) == 8_000

@@ -142,6 +142,15 @@ def model_providers() -> Dict[str, str]:
     return {item.id: source.provider for source in SOURCES for item in source.models}
 
 
+def model_of(model: str) -> Optional[FreeModel]:
+    """Return the table's entry for a free model id, if it is one."""
+    for source in SOURCES:
+        for item in source.models:
+            if item.id == model:
+                return item
+    return None
+
+
 def api_model(model: str) -> str:
     """Return the id a provider knows for a free model id; any other name is returned as is."""
     for source in SOURCES:

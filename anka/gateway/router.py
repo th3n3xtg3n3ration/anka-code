@@ -3,6 +3,7 @@ Anka AI Gateway - Router, Provider Registry, Fallback & Retry Engine
 """
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -72,6 +73,24 @@ def is_used_up(error: Exception) -> bool:
         return error.status not in REFUSED_REQUEST
     unclear = error.retryable and QUOTA.search(str(error))
     return bool(unclear) and error.retry_after is None and not SOON.search(str(error))
+
+
+def _request_tokens(request: GatewayRequest) -> int:
+    """Estimate the tokens a request sends, as the conversation's compaction does: a quarter each."""
+    messages = request.messages or [AnkaMessage(role=MessageRole.USER, content=request.prompt)]
+    size = sum(len(message.content) for message in messages) + len(request.system_prompt or "")
+    size += len(json.dumps(request.tools, ensure_ascii=False)) if request.tools else 0
+    return size // 4
+
+
+def _fits(model: str, tokens: int, answer: int) -> bool:
+    """Whether a free model's window and its per-minute tokens hold the request and its answer."""
+    item = free.model_of(model)
+    if item is None:
+        return True
+    if tokens > item.context_window:
+        return False
+    return not item.tokens_per_minute or tokens + answer <= item.tokens_per_minute
 
 
 def _continues_task(request: GatewayRequest) -> bool:
@@ -315,6 +334,7 @@ class AIGateway:
             raise ValueError(f"effort must be one of: {', '.join(EFFORTS)}")
         free_chain = request.model_name == FREE_MODEL
         chain = self._free_chain(creds) if free_chain else []
+        size = _request_tokens(request) if free_chain else 0
         attempted_models = list(chain) if free_chain else [request.model_name]
         # A task that goes on stays with the free source it moved to; a new request starts afresh.
         if free_chain and self._free_current in chain and _continues_task(request):
@@ -364,9 +384,13 @@ class AIGateway:
                 logger.info("Skipping model '%s': provider credentials are not configured", model)
                 continue
 
+            in_chain = free_chain and model in chain
+            if in_chain and not _fits(model, size, request.max_tokens):
+                # The request is too big for this source; the next one may hold it.
+                leaving = (model, "size")
+                continue
             attempted = True
             tried.append(model)
-            in_chain = free_chain and model in chain
             if in_chain:
                 self._free_current = model
                 if leaving is not None and leaving[0] != model and request.on_stream is not None:
@@ -398,6 +422,9 @@ class AIGateway:
                         used_up = True
                         if in_chain:
                             leaving = (model, "day")
+                        break
+                    if in_chain and isinstance(e, ProviderError) and e.status == 413:
+                        leaving = (model, "size")
                         break
                     if in_chain and isinstance(e, ProviderError) and e.status == 429:
                         self._rest_minute(model, e)
@@ -468,6 +495,13 @@ class AIGateway:
                 continue
             names.extend(item.id for item in source.models)
         return names or [FREE_MODEL]
+
+    def _free_window(self, chain: List[str]) -> int:
+        """The largest window of a ready free source, so that compaction makes a request fit it."""
+        now = time.time()
+        items = [free.model_of(model) for model in chain]
+        ready = [item.context_window for item in items if self._slow_until.get(item.id, 0.0) <= now]
+        return max(ready or [item.context_window for item in items] or [FREE_CONTEXT_WINDOW])
 
     def _check_free_chain_rest(self, chain: List[str]) -> None:
         """Raise FreeRestError when every free source rests for longer than a short wait."""
@@ -582,7 +616,7 @@ class AIGateway:
     def context_window(self, model: str) -> int:
         """Return how many tokens a conversation with this model may hold."""
         if model == FREE_MODEL:
-            return FREE_CONTEXT_WINDOW
+            return self._free_window(self._free_chain(self.cred_mgr.load_credentials()))
         creds = self.cred_mgr.load_credentials()
         return self._make_adapter(model, creds).capabilities().max_context_window
 
