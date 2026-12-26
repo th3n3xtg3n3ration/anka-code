@@ -187,12 +187,19 @@ def _write_tree(path: Path, state: State) -> None:
 
 
 def discard(way: Way) -> None:
-    """Take a copy away again: its worktree, its branch and its record. Nothing of the main folder."""
-    try:
-        tip = worktrees._done(way.path, "rev-parse", "HEAD")
-        worktrees._remove(way.main, way.path, worktrees.BRANCH_PREFIX + way.name, tip)
-    except WorktreeError:
-        pass  # Still listed by Git; the next sweep finds it.
+    """Take a copy away that no console was opened in: its worktree, its branch and its record.
+
+    Git is told to remove it with its changes: they are the state that ``make`` put there, not work.
+    """
+    if way.path.exists():
+        try:
+            tip = worktrees._done(way.path, "rev-parse", "HEAD")
+            worktrees._done(way.main, "worktree", "remove", "--force", str(way.path))
+            branch = f"refs/heads/{worktrees.BRANCH_PREFIX}{way.name}"
+            worktrees._done(way.main, "update-ref", "-d", branch, tip)
+        except WorktreeError:
+            return  # The record stays, so that the next sweep finds it.
+    worktrees._base_file(way.path).unlink(missing_ok=True)
     record_of(way.path).unlink(missing_ok=True)
 
 
@@ -292,7 +299,7 @@ def copy_changes(way: Way) -> Dict[str, Tuple[Optional[bytes], int]]:
         if relative in start:
             if _same(_stamp(entry), start[relative]):
                 continue
-        elif _same(_stamp(entry), _commit_stamp(way, relative)):
+        elif _as_committed(way, relative, entry):
             continue  # Committed and taken back, or only listed because of its line ends.
         changed[relative] = entry if entry is not None else (None, 0)
     return changed
@@ -389,8 +396,12 @@ def plan_keep(way: Way) -> Keep:
         if relative in changed:
             data, mode = changed[relative]
             if relative not in before:
-                expected = start[relative] if relative in start else _commit_stamp(way, relative)
-                if not _same(_stamp(_file_entry(way.main, relative)), expected):
+                present = _file_entry(way.main, relative)
+                if relative in start:
+                    kept = _same(_stamp(present), start[relative])
+                else:
+                    kept = _as_committed(way, relative, present)
+                if not kept:
                     conflicts.append(relative)
                     continue
         else:
@@ -545,17 +556,27 @@ def _base(way: Way) -> str:
     return base
 
 
-def _commit_stamp(way: Way, relative: str) -> List[Any]:
-    """The stamp of a file in the commit the copy started from; [None, 0] when it has no such file."""
+def _as_committed(way: Way, relative: str, entry: Optional[Tuple[bytes, int]]) -> bool:
+    """Whether a file is as the commit has it that the copy started from.
+
+    Its content may be the commit's own or what a checkout makes of it: with Git for Windows the main
+    folder often has a file with the line ends of the one, and the copy with those of the other.
+    """
     base = _base(way)
     listed = worktrees._git(way.path, "ls-tree", "-z", base, "--", relative)
-    if listed.returncode or not listed.stdout:
-        return [None, 0]
+    if listed.returncode:
+        raise WorktreeError(listed.stderr.strip() or t("Git failed"))
     meta = listed.stdout.rstrip("\0").split("\t", 1)[0].split()
-    if meta[1] != "blob" or meta[0] == "120000":
-        return [None, 0]
-    # As a checkout writes it: with the line ends of this computer.
-    blob = worktrees._git(way.path, "cat-file", "--filters", f"{base}:{relative}", text=False)
-    if blob.returncode:
-        raise WorktreeError(t("Git failed"))
-    return [digest(blob.stdout), 0o644 if os.name == "nt" else int(meta[0], 8) & 0o777]
+    if not meta or meta[1] != "blob" or meta[0] == "120000":
+        return entry is None
+    if entry is None:
+        return False
+    if os.name != "nt" and bool(entry[1] & 0o100) != bool(int(meta[0], 8) & 0o100):
+        return False
+    for form in (("blob", meta[2]), ("--filters", f"{base}:{relative}")):
+        found = worktrees._git(way.path, "cat-file", *form, text=False)
+        if found.returncode:
+            raise WorktreeError(t("Git failed"))
+        if found.stdout == entry[0]:
+            return True
+    return False

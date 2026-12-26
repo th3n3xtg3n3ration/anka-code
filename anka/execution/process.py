@@ -113,7 +113,8 @@ def ends_with_us(pid: int, folder: str) -> Iterator[None]:
     if WINDOWS:
         yield
         return
-    script = 'read -r _; kill -KILL -- "-$1"; sleep 1; rm -rf -- "$2"'
+    # Not "kill -KILL --": the shell of Debian and Ubuntu takes the "--" for a process.
+    script = 'read -r _; kill -s KILL -- "-$1"; sleep 1; rm -rf -- "$2"'
     guard = subprocess.Popen(
         ["/bin/sh", "-c", script, "anka-guard", str(pid), folder],
         stdin=subprocess.PIPE,

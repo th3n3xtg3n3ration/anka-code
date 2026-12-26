@@ -81,8 +81,10 @@ def tree(project):
     for relative in listed:
         path = project / relative
         if relative and path.is_file():
+            content = path.read_bytes()
             found[relative] = (
-                path.read_bytes(),
+                # Git for Windows gives a checkout its own line ends.
+                content.replace(b"\r\n", b"\n") if os.name == "nt" else content,
                 bool(path.stat().st_mode & 0o111) and os.name != "nt",
             )
     return found
@@ -367,6 +369,7 @@ def test_the_comparison_table_names_both_ways_and_gives_no_verdict(tmp_path):
 
 def test_a_process_killed_while_it_makes_a_copy_leaves_nothing_behind(tmp_path):
     project = repo(tmp_path)
+    (project / "own.txt").write_bytes(b"not committed yet\n")  # So the copy has changes in it.
     two = request(project, [("a.txt", b"one\n")])
     script = (
         "import os, sys\n"
@@ -400,6 +403,7 @@ def test_a_process_killed_while_it_makes_a_copy_leaves_nothing_behind(tmp_path):
 
 def test_a_copy_that_fails_while_it_is_made_is_taken_away_again(tmp_path):
     project = repo(tmp_path)
+    (project / "own.txt").write_bytes(b"not committed yet\n")  # So the copy has changes in it.
     two = request(project, [("a.txt", b"one\n")])
     state, _unknown = ways.start_state(project, two)
     real = ways._write_tree
@@ -571,6 +575,7 @@ def test_after_a_keep_the_comparison_starts_from_the_kept_result(tmp_path):
     assert way.record["kept"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Git for Windows checks a link out as a plain file")
 def test_a_tracked_link_that_the_main_folder_also_has_stays_a_link_in_the_copy(tmp_path):
     project = repo(tmp_path)
     (project / "link.txt").symlink_to("a.txt")
@@ -660,6 +665,19 @@ def test_line_ends_of_a_checkout_are_no_conflict(tmp_path):
     assert (project / "b.txt").read_bytes() == b"b\r\n"
     two = request(project, [("a.txt", b"one\n")])
     way, _unknown = make_copy(project, two)
+    (way.path / "b.txt").write_bytes(b"second way\r\n")
+    assert ways.plan_keep(_as_ready(way)).conflicts == []
+
+
+def test_a_main_folder_without_the_line_ends_of_a_checkout_is_no_conflict_either(tmp_path):
+    project = repo(tmp_path)
+    (project / ".gitattributes").write_bytes(b"b.txt text eol=crlf\n")
+    (project / "b.txt").write_bytes(b"b\n")  # As an editor or Anka wrote it.
+    git(project, "add", "-A")
+    git(project, "commit", "-q", "-m", "line ends")
+    two = request(project, [("a.txt", b"one\n")])
+    way, _unknown = make_copy(project, two)
+    assert (way.path / "b.txt").read_bytes() == b"b\r\n"
     (way.path / "b.txt").write_bytes(b"second way\r\n")
     assert ways.plan_keep(_as_ready(way)).conflicts == []
 
