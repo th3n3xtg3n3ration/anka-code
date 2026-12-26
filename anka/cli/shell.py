@@ -3228,6 +3228,37 @@ class AnkaInteractiveShell:
             "{provider}, free" if model == FREE_MODEL else "{provider}, paid", provider=provider
         )
 
+    async def _command_logout(self, argument: str) -> None:
+        """Remove a saved key after a yes; an environment variable is named, never shown."""
+        self._require(argument, "/logout")
+        provider = argument.strip().lower()
+        if provider not in self._login_providers():
+            raise RuntimeError(
+                t("Choose one of: {names}", names=", ".join(self._login_providers()))
+            )
+        if not self.cred_mgr.is_saved(provider):
+            raise RuntimeError(
+                t("No key of {provider} is saved on this computer", provider=provider)
+            )
+        question = t("Remove the saved {provider} key from this computer?", provider=provider)
+        choice = await self.screen.choose_async(
+            question, [Option("", t("No"), key="n"), Option("yes", t("Yes"), key="y")], ""
+        )
+        if choice != "yes":
+            self.console.print(f"[dim]{t('Nothing was removed.')}[/dim]")
+            return
+        still = self.cred_mgr.remove_saved(provider)
+        self.console.print(
+            f"[green]✓ {t('Removed the saved {provider} key.', provider=provider)}[/green]"
+        )
+        if still:
+            where = ", ".join(still)
+            message = t(
+                "Still found in {where}: Anka removes only the saved key. Remove it there too.",
+                where=where,
+            )
+            self.console.print(Text(message, LOOK.warn))
+
     async def _command_login(self, argument: str) -> None:
         provider = argument.lower()
         if not provider:

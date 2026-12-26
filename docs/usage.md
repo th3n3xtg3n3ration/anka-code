@@ -206,6 +206,7 @@ Each step appears above a prompt that stays open.
 | `/theme [name]` | Colors and mascot, with a preview |
 | `/language [code]` | Language of the console: `en`, `tr`, `de`, `es`, `fr`, `it`, `pt`, `ru`, `zh`, `ja`, `ko` |
 | `/login [provider]` | Save a provider API key |
+| `/logout provider` | Remove a saved API key from this computer, after a yes. An environment variable with the key is only named: remove it in your shell |
 | `/mcp [restart]` | Tools from MCP servers, and starting them again |
 | `/skills` | The skills Anka can use |
 | `/agents` | Your own agents, and the sub-agents of this session |
@@ -571,6 +572,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka update` | Update Anka the way it was installed (`--check` only looks) |
 | `anka undo [checkpoint]` | Revert the last applied task, or the given checkpoint; a number N takes back request N and keeps the later ones |
 | `anka login --provider <name>` | Store a provider key (`--key` gives it on the command line) |
+| `anka auth remove <provider>` | Remove a saved API key after a yes; an environment variable with the key is only named |
 | `anka status`, `anka config`, `anka doctor` | Inspect the project, the settings, the installation |
 | `anka config set KEY VALUE` | The same change as `/config KEY VALUE`, from the terminal; a guard setting asks first |
 

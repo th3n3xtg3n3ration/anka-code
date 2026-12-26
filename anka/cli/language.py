@@ -2466,6 +2466,11 @@ TURKISH: Dict[str, str] = {
     "Nothing to undo: no setting was changed in this console": "Geri alınacak bir şey yok: bu konsolda bir ayar değişmedi",
     "The setting is back as it was": "Ayar eski haline döndü",
     "Say: anka config set KEY VALUE": "Şöyle yaz: anka config set KEY VALUE",
+    "No key of {provider} is saved on this computer": "Bu bilgisayarda {provider} anahtarı kayıtlı değil",
+    "Remove the saved {provider} key from this computer?": "Kayıtlı {provider} anahtarı bu bilgisayardan silinsin mi?",
+    "Nothing was removed.": "Hiçbir şey silinmedi.",
+    "Removed the saved {provider} key.": "Kayıtlı {provider} anahtarı silindi.",
+    "Still found in {where}: Anka removes only the saved key. Remove it there too.": "Hâlâ şurada bulunuyor: {where}. Anka yalnızca kayıtlı anahtarı siler; onu orada da sil.",
 }
 
 

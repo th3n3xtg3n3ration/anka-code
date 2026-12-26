@@ -127,6 +127,8 @@ if HAS_TYPER:
     app.add_typer(worktree_app, name="worktree")
     mcp_app = typer.Typer(help="Sign in to MCP servers on the network", no_args_is_help=True)
     app.add_typer(mcp_app, name="mcp")
+    auth_app = typer.Typer(help="Saved API keys: remove one", no_args_is_help=True)
+    app.add_typer(auth_app, name="auth")
     permissions_app = typer.Typer(
         help="The rules of deny, ask and allow, and what they say", no_args_is_help=True
     )
@@ -510,6 +512,30 @@ if HAS_TYPER:
     def shell_cmd() -> None:
         """Start the interactive console (same as `anka` alone)."""
         run_interactive_shell()
+
+    @auth_app.command("remove")
+    def auth_remove(
+        provider: str = typer.Argument(..., help="The provider, such as openai"),
+    ) -> None:
+        """Remove the saved API key of a provider, after asking."""
+        console = make_console()
+        cred_mgr = CredentialManager()
+        name = provider.strip().lower()
+        if not cred_mgr.is_saved(name):
+            console.print(Text(t("No key of {provider} is saved on this computer", provider=name)))
+            raise typer.Exit(1)
+        question = t("Remove the saved {provider} key from this computer?", provider=name)
+        if not typer.confirm(question, default=False):
+            raise typer.Exit(1)
+        still = cred_mgr.remove_saved(name)
+        console.print(Text(t("Removed the saved {provider} key.", provider=name)))
+        if still:
+            where = ", ".join(still)
+            message = t(
+                "Still found in {where}: Anka removes only the saved key. Remove it there too.",
+                where=where,
+            )
+            console.print(Text(message, style="yellow"))
 
     @app.command("login")
     def login_cmd(
