@@ -69,6 +69,7 @@ TURKISH: Dict[str, str] = {
     "Use it for free work? Google uses free requests to improve its products. Only if billing is off in this project.": "Ücretsiz işler için kullanılsın mı? Google, ücretsiz istekleri ürünlerini geliştirmek için kullanır. Yalnızca bu projede faturalandırma kapalıysa.",
     "Use it for free work? Only with the free plan: a paid plan's key costs money.": "Ücretsiz işler için kullanılsın mı? Yalnızca ücretsiz planla: ücretli planın anahtarı para tutar.",
     "Use it for free work? Only the free models Anka lists are used.": "Ücretsiz işler için kullanılsın mı? Yalnızca Anka'nın listelediği ücretsiz modeller kullanılır.",
+    "The worker stopped unexpectedly too often": "Görevi çalıştıran süreç beklenmedik biçimde çok kez durdu",
     "Arrow keys move the mark, Shift for bigger steps, Enter marks it.": "Ok tuşları işareti taşır, daha büyük adım için Shift, işaretlemek için Enter.",
     "Marked {element}": "{element} işaretlendi",
     "Page": "Sayfa",

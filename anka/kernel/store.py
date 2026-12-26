@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
+from anka.cli.language import t
 from anka.kernel.schedule import next_time
 from anka.workspace import config_root
 
@@ -21,6 +22,9 @@ logger = logging.getLogger(__name__)
 # A running task whose worker has been silent this long is presumed crashed.
 HEARTBEAT_TIMEOUT_SECONDS = 60.0
 MAX_ATTEMPTS = 2
+# A worker killed on this computer interrupts its task; that is no crash of the task itself.
+MAX_INTERRUPTIONS = 20
+STOPPED_TOO_OFTEN = "The worker stopped unexpectedly too often"
 
 QUEUED = "queued"
 RUNNING = "running"
@@ -47,6 +51,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     finished_at REAL,
     error TEXT,
     result TEXT,
+    interrupted INTEGER NOT NULL DEFAULT 0,
     UNIQUE (workspace, idempotency_key)
 );
 CREATE TABLE IF NOT EXISTS schedules (
@@ -60,6 +65,55 @@ CREATE TABLE IF NOT EXISTS schedules (
 );
 CREATE INDEX IF NOT EXISTS tasks_by_status ON tasks (workspace, status, sequence);
 """
+
+
+def _computer() -> str:
+    """This computer or container: with a shared Anka folder, a pid means something else there."""
+    return hashlib.sha256(platform.node().encode("utf-8")).hexdigest()[:8]
+
+
+def owner_name(pid: int) -> str:
+    """A name for the worker with this pid, which no other worker has."""
+    return f"{pid}-{_computer()}-{uuid.uuid4().hex[:8]}"
+
+
+def _owner_gone(owner: Optional[str]) -> bool:
+    """True when the worker that holds a task has exited on this computer.
+
+    The owner comes from owner_name(). Checking a pid never stops the process; any doubt counts
+    as alive, and then the heartbeat decides as before.
+    """
+    parts = (owner or "").split("-")
+    if len(parts) != 3 or not parts[0].isdigit() or parts[1] != _computer():
+        return False
+    pid = int(parts[0])
+    if os.name == "nt":
+        return _windows_process_gone(pid)
+    try:
+        os.kill(pid, 0)  # Sends nothing; POSIX only, since Windows reads 0 as a Ctrl+C.
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def _windows_process_gone(pid: int) -> bool:
+    import ctypes
+    from ctypes import wintypes
+
+    still_active, no_such_pid = 259, 87
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ctypes.get_last_error() == no_such_pid  # Access denied means it is still there.
+    try:
+        code = wintypes.DWORD()
+        if not kernel.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return False
+        return code.value != still_active
+    finally:
+        kernel.CloseHandle(handle)
 
 
 @dataclass
@@ -85,6 +139,8 @@ class TaskRecord:
     until: str = ""
     # When every free model rests, the time (seconds since 1970) the task waits for; else None.
     wait_until: Optional[float] = None
+    # How many times a dead worker left this task running.
+    interrupted: int = 0
 
 
 @dataclass
@@ -135,34 +191,27 @@ class TaskStore:
         connection = self._connect()
         try:
             connection.executescript(SCHEMA)
-            self._add_until_column(connection)
-            self._add_wait_column(connection)
+            self._add_missing_columns(connection)
         finally:
             connection.close()
 
     @staticmethod
-    def _add_until_column(connection: sqlite3.Connection) -> None:
-        """Give databases made before --until a column for it; old rows keep NULL."""
+    def _add_missing_columns(connection: sqlite3.Connection) -> None:
+        """Give databases made by older versions the columns added since; old rows keep the default."""
         columns = {row[1] for row in connection.execute("PRAGMA table_info(tasks)")}
-        if "until_command" in columns:
-            return
-        try:
-            connection.execute("ALTER TABLE tasks ADD COLUMN until_command TEXT")
-        except sqlite3.OperationalError as exc:
-            if "duplicate column" not in str(exc):  # Another process added it first.
-                raise
-
-    @staticmethod
-    def _add_wait_column(connection: sqlite3.Connection) -> None:
-        """Give databases made before free models a column for the wait; old rows keep NULL."""
-        columns = {row[1] for row in connection.execute("PRAGMA table_info(tasks)")}
-        if "wait_until" in columns:
-            return
-        try:
-            connection.execute("ALTER TABLE tasks ADD COLUMN wait_until REAL")
-        except sqlite3.OperationalError as exc:
-            if "duplicate column" not in str(exc):
-                raise
+        added = {
+            "until_command": "TEXT",
+            "interrupted": "INTEGER NOT NULL DEFAULT 0",
+            "wait_until": "REAL",
+        }
+        for name, kind in added.items():
+            if name in columns:
+                continue
+            try:
+                connection.execute(f"ALTER TABLE tasks ADD COLUMN {name} {kind}")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc):  # Another process added it first.
+                    raise
 
     def set_wait(self, task_id: str, owner: str, until: Optional[float]) -> None:
         """Note until when a running task waits for free requests; None once it goes on."""
@@ -394,6 +443,31 @@ class TaskStore:
 
     @staticmethod
     def _recover_abandoned(db: sqlite3.Connection, root: str, now: float) -> None:
+        killed = db.execute(
+            "SELECT id, owner, cancel_requested, interrupted FROM tasks"
+            " WHERE workspace = ? AND status = ?",
+            (root, RUNNING),
+        ).fetchall()
+        for row in killed:
+            if not _owner_gone(row["owner"]):
+                continue
+            if row["cancel_requested"]:
+                db.execute(
+                    "UPDATE tasks SET status = ?, finished_at = ? WHERE id = ?",
+                    (CANCELLED, now, row["id"]),
+                )
+            elif row["interrupted"] + 1 >= MAX_INTERRUPTIONS:
+                db.execute(
+                    "UPDATE tasks SET status = ?, finished_at = ?, error = ? WHERE id = ?",
+                    (FAILED, now, t(STOPPED_TOO_OFTEN), row["id"]),
+                )
+            else:
+                # Interrupted, not tried: the attempt does not count, as with release().
+                db.execute(
+                    "UPDATE tasks SET status = ?, owner = NULL, attempts = attempts - 1,"
+                    " wait_until = NULL, interrupted = interrupted + 1 WHERE id = ?",
+                    (QUEUED, row["id"]),
+                )
         abandoned = (root, RUNNING, now - HEARTBEAT_TIMEOUT_SECONDS)
         where = " WHERE workspace = ? AND status = ? AND heartbeat_at < ?"
         db.execute(
@@ -406,7 +480,12 @@ class TaskStore:
             + " AND attempts >= ?",
             (FAILED, now, "The worker stopped unexpectedly", *abandoned, MAX_ATTEMPTS),
         )
-        db.execute("UPDATE tasks SET status = ?, owner = NULL" + where, (QUEUED, *abandoned))
+        # It may have stopped in the middle of applying, so what it wrote is taken back first.
+        db.execute(
+            "UPDATE tasks SET status = ?, owner = NULL, wait_until = NULL,"
+            " interrupted = interrupted + 1" + where,
+            (QUEUED, *abandoned),
+        )
 
     def _connect(self) -> sqlite3.Connection:
         if self._readonly:
@@ -458,4 +537,5 @@ class TaskStore:
             repeated=(row["idempotency_key"] or "").startswith("every-"),
             until=row["until_command"] or "",
             wait_until=row["wait_until"],
+            interrupted=row["interrupted"],
         )

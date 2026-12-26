@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from anka.execution.autonomous import AutonomousExecutor
-from anka.kernel.store import CANCELLED, FAILED, SUCCEEDED, TaskRecord, TaskStore
+from anka.kernel.store import CANCELLED, FAILED, SUCCEEDED, TaskRecord, TaskStore, owner_name
 
 HEARTBEAT_SECONDS = 2.0
 
@@ -38,7 +38,7 @@ class TaskWorker:
         self.parallel = parallel
         # What running tasks may still spend.
         self.reserved_usd = 0.0
-        self.owner = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        self.owner = owner_name(os.getpid())
         self.spent_usd = 0.0
         self.completed = 0
         self.failed = 0
