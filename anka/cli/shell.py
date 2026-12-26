@@ -79,6 +79,7 @@ from anka.github import read_failed_checks
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
 from anka.models.adapters.local_ollama import list_local_models
 from anka.pull_comments import read_pull_comments
+from anka.screen.live import LiveWatch
 from anka.workspace import config_root
 
 logger = logging.getLogger("anka.cli.shell")
@@ -179,6 +180,8 @@ class AnkaInteractiveShell:
         self.view = AgentView(
             self.console, self.screen, on_always=self._stop_asking, on_waiting=self._waiting
         )
+        # Lets `anka screen` show this run; every event still reaches the view.
+        self.watch = LiveWatch(self.view, self.root_path, cost=lambda: self.state.cost_usd)
         validation = self.cfg.validation
         self.validator = WorkspaceValidator(
             self.root_path, validation.commands, validation.timeout_seconds
@@ -190,7 +193,7 @@ class AnkaInteractiveShell:
         self.agent = Agent(
             self.gateway,
             self.root_path,
-            self.view,
+            self.watch,
             validator=self.validator,
             permissions=self.permissions,
             max_repairs=validation.max_repairs,
@@ -432,10 +435,12 @@ class AnkaInteractiveShell:
         mode = mode or self.state.mode
         model = await asyncio.to_thread(self._model_name)
         self.view.begin()
+        self.watch.begin(typed, mode, model)
         try:
             with self._busy(self.view.render, self.view.status):
                 report = await self.agent.run(text, model=model, mode=mode, images=images)
         finally:
+            self.watch.end()
             self.view.end()
             window = self.gateway.context_window(model)
             self.state.context = self.agent.context_tokens / window

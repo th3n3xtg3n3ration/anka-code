@@ -60,6 +60,7 @@ from anka.gateway import (
     TaskUsage,
 )
 from anka.gateway.router import FREE_MODEL
+from anka.screen.live import LiveWatch
 from anka.workspace import resolve_workspace_path
 
 UNATTENDED_MODES = {"autonomous", "unrestricted"}
@@ -239,6 +240,8 @@ class AutonomousExecutor:
         self.root_path = (root_path or Path.cwd()).resolve()
         self.console = console or Console()
         self.view = TaskView(self.console)
+        # Lets `anka screen` show the run; the events still reach the view.
+        self.watch = LiveWatch(self.view, self.root_path)
         # Off when the caller draws ``view`` itself.
         self.live = live
         self.plan = PlanRenderer(self.console)
@@ -315,6 +318,7 @@ class AutonomousExecutor:
         self.last_outcome = outcome
         self.images = list(images)
         self.view.begin()
+        self.watch.begin(user_prompt, approval_mode, self.model_name)
         try:
             self.gateway.start_task(max_budget_usd)
             self.gateway.project = str(self.project)
@@ -337,6 +341,7 @@ class AutonomousExecutor:
             if state is not None and not state.met and not state.stopped:
                 state.stopped = outcome.error  # Such as the budget.
         finally:
+            self.watch.end()
             self.view.end()
         if outcome.status == "cancelled":
             outcome.failure = "declined"
@@ -692,7 +697,7 @@ class AutonomousExecutor:
             agent = Agent(
                 self.gateway,
                 copy.root,
-                self.view,
+                self.watch,
                 session_manager=SessionManager(scratch / "sessions"),
                 permissions=Permissions(copy.root, scratch / "permissions.json"),
                 checkpoints=CheckpointStore(copy.root, scratch / "checkpoints"),

@@ -234,9 +234,11 @@ class SessionManager:
         return sessions
 
     def summaries(
-        self, workspace: str = "", search: str = "", limit: int = 50
+        self, workspace: str = "", search: str = "", limit: int = 50, strict: bool = False
     ) -> Tuple[List[SessionSummary], int]:
         """Return the conversations of a project, newest first, and how many files were unreadable.
+
+        With ``strict``, those without a project do not count as this project's.
 
         A search looks at titles, requests, and answers, the same texts that an export
         writes. What tools returned is neither searched nor shown: it can hold anything.
@@ -262,7 +264,8 @@ class SessionManager:
                 unreadable += 1
                 continue
             # Like /resume: one without a project, as the API writes it, belongs to all.
-            if summary is None or (workspace and summary[0] not in {"", workspace}):
+            allowed = {workspace} if strict else {"", workspace}
+            if summary is None or (workspace and summary[0] not in allowed):
                 continue
             found.append(summary[1])
         return found, unreadable
