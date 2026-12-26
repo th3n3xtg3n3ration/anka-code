@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from anka.agent import lsp
+from anka.agent import lsp, trust
 from anka.cli import credentials, language
 from anka.gateway import router
 
@@ -57,6 +57,9 @@ def isolated_environment(monkeypatch, tmp_path_factory):
     # Build caches of test projects would otherwise fill the developer's own cache folder.
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path_factory.getbasetemp() / "cache"))
     monkeypatch.setattr(credentials, "HAS_KEYRING", False)
+    # What one test answered about a project's own files says nothing to the next one.
+    monkeypatch.setattr(trust, "_decided", {})
+    monkeypatch.setattr(trust, "_approved", None)
     monkeypatch.setattr(router, "list_local_models", lambda _host: [])
     monkeypatch.setattr(language._Current, "code", "en")
     # A language server installed here would answer for the test projects; test_lsp sets one up.

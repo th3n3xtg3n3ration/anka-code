@@ -3,6 +3,23 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.34.0 (unreleased)
+
+New for you:
+
+- **Recipes: a plan of steps you can read, run again and check.** `/recipe` runs one from
+  `.anka/recipes`. Steps that only read run side by side, those that change files run alone, and a
+  command can prove each. A step that fails gets the reason and another try; the last failure is taken
+  back. A stopped run goes on where it was. "Write a recipe that updates the packages" makes one.
+- **The window catches up.** Drop or paste pictures and PDF files into Anka Desktop, choose the model
+  beside the box, search, open and delete earlier conversations. It asks, like the console, before a
+  new project's own instructions count.
+
+Changed:
+
+- A saved conversation that another console or window has open is not deleted, on Windows as well.
+- In a narrow window the changes wait behind a button instead of making the page scroll sideways.
+
 ## 0.33.0 (2026-12-27)
 
 New for you:

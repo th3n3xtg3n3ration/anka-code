@@ -67,6 +67,10 @@ class Store:
         return {}
 
 
+# A check that works in every shell, also in the one of Windows.
+THERE = "python -c \"open('done.txt')\""
+
+
 def shell_for(root, gateway, screen, writes=None):
     console = Console(file=StringIO(), color_system=None, width=400)
     store = Store()
@@ -173,7 +177,7 @@ def test_several_inputs_are_asked_one_after_the_other(tmp_path):
 
 def test_a_writer_step_is_a_turn_that_undo_can_take_back(tmp_path):
     root = project(tmp_path)
-    write(root, "touch", touch_recipe("test -f done.txt"))
+    write(root, "touch", touch_recipe(THERE))
     shell = shell_for(root, ScriptedGateway(), Screen(), writes=[("done.txt", "hi\n")])
     asyncio.run(recipe_console.command(shell, "touch hi"))
     assert "is done" in shell.output()
@@ -193,7 +197,7 @@ def test_a_failing_check_takes_the_turns_change_back_with_its_checkpoint(tmp_pat
 
 def test_escape_stops_the_run_and_the_steps_done_stay(tmp_path):
     root = project(tmp_path)
-    write(root, "touch", touch_recipe("test -f done.txt"))
+    write(root, "touch", touch_recipe(THERE))
     shell = shell_for(root, ScriptedGateway(), Screen())
 
     async def cancelled(text, mode="", typed=None, pictures=()):
@@ -229,7 +233,7 @@ def test_continue_without_a_run_says_so(tmp_path):
 
 def test_plan_mode_refuses_a_recipe_with_writing_steps(tmp_path):
     root = project(tmp_path)
-    write(root, "touch", touch_recipe("test -f done.txt"))
+    write(root, "touch", touch_recipe(THERE))
     shell = shell_for(root, ScriptedGateway(), Screen())
     shell.state.mode = "plan"
     with pytest.raises(RuntimeError, match="plan mode"):
