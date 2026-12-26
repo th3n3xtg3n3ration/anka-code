@@ -784,6 +784,13 @@ TURKISH: Dict[str, str] = {
     ),
     "Open the address in the browser": "Adresi tarayıcıda aç",
     "Open {host} in a browser?": "{host} tarayıcıda açılsın mı?",
+    "Click and type on {host}?": "{host} üzerinde tıklayıp yazayım mı?",
+    "Kept as {path}": "{path} olarak kaydedildi",
+    "No page tests are kept in this project": "Bu projede saklanmış sayfa testi yok",
+    "Say a name: anka play save NAME": "Bir ad ver: anka play save NAME",
+    "Test {name}:": "Test {name}:",
+    "Kept tests: {passed} passed, {failed} failed": "Saklı testler: {passed} geçti, {failed} kaldı",
+    "  A picture of the failure: {path}": "  Hatanın resmi: {path}",
     "Anka screen for {path}": "Anka ekranı: {path}",
     "Open: {url}": "Aç: {url}",
     "Could not open a browser; open the address above yourself.": (

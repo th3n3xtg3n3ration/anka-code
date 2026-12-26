@@ -418,3 +418,65 @@ async def test_a_password_is_typed_only_on_this_computer_and_its_value_is_never_
     )
     assert "typed a value in a password field of a page on this computer" in outcome.content
     assert "made-up-1" not in outcome.content
+
+
+@pytest.fixture
+def busy(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "busy.html").write_text(
+        "<!DOCTYPE html><html><head><title>Busy</title></head><body>"
+        "<button onclick=\"document.getElementById('list').insertAdjacentHTML('beforeend', "
+        "'<li>Item ' + (document.querySelectorAll('li').length + 1) + '</li>')\">Add</button>"
+        '<ul id="list"></ul>'
+        '<button onclick="null.explode()">Boom</button>'
+        "<button aria-expanded=\"false\" onclick=\"this.setAttribute('aria-expanded', 'true'); "
+        "document.getElementById('menu').hidden = false\">Menu</button>"
+        '<ul id="menu" hidden><li role="menuitem" onclick="document.body.insertAdjacentText('
+        "'beforeend', ' Settings opened')\">Settings</li></ul>"
+        "</body></html>",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    return root
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
+def test_a_list_that_grows_is_counted_and_a_menu_opens_under_its_button(busy):
+    steps = play.parse(
+        [
+            {"action": "click", "target": "Add"},
+            {"action": "click", "target": "Add"},
+            {"action": "expect", "expect": "count", "target": "Item", "count": 2},
+            {"action": "click", "target": "Menu"},
+            {"action": "click", "target": "Settings"},
+            {"action": "expect", "expect": "text", "target": "Settings opened"},
+        ]
+    )
+    report = play.perform(
+        BROWSER,
+        (busy / "busy.html").resolve().as_uri(),
+        800,
+        project_inside_for(busy),
+        steps,
+        {},
+        threading.Event(),
+    )
+    assert [item.done for item in report.outcomes] == [True] * 6, report.outcomes
+    assert report.outcomes[2].text == "2 found"
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
+def test_a_script_error_on_click_is_reported_with_the_step(busy):
+    report = play.perform(
+        BROWSER,
+        (busy / "busy.html").resolve().as_uri(),
+        800,
+        project_inside_for(busy),
+        play.parse([{"action": "click", "target": "Boom"}]),
+        {},
+        threading.Event(),
+    )
+    outcome = report.outcomes[0]
+    assert outcome.done is True
+    assert any("script error" in item for item in outcome.problems), outcome.problems

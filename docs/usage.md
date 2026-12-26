@@ -29,6 +29,7 @@ What do you want to do?
 - [Linters and type checkers](#linters-and-type-checkers)
 - [Looking at a web page](#looking-at-a-web-page)
 - [Showing Anka an element of a page](#showing-anka-an-element-of-a-page)
+- [Using a web page](#using-a-web-page)
 - [Reviewing a branch or a pull request](#reviewing-a-branch-or-a-pull-request)
 - [Reviewing pull requests in GitHub Actions](#reviewing-pull-requests-in-github-actions)
 - [When GitHub's checks fail](#when-githubs-checks-fail)
@@ -1302,6 +1303,44 @@ with the arrow keys (Shift for bigger steps) and marked with Enter.
 
 The same address rules apply: a project page, or an address on this computer. Where the model
 asks for it in plain words, the console shows the command and asks first.
+
+## Using a web page
+
+Anka can also play through a page: open it, click, type, choose a menu entry, press a key, wait
+for text, check what is there, and take a picture. The model does this in one call with a short
+list of at most 15 steps. Each step names an element as a person would, by its visible text, its
+label, its placeholder or its role; a CSS selector is only the last resort. When several match,
+the answer lists them with numbers, and the next try says which one with `nth`.
+
+- The same pages and addresses as for looking at a page: project files and addresses on this
+  computer. Downloads and uploads are refused, dialogs are answered with OK and reported, and
+  a password field is typed into only on an address on this computer, with a value the model made
+  up. The value of a password field is never read.
+- Clicks, typing and key presses are real mouse and keyboard events. The element is brought into
+  view first, and a step is refused, with what covers it, when another element is on top of it.
+- After a step the page is given time to finish: its requests, and its changes, until it has been
+  still for a moment, at most five seconds.
+- Plan and review modes only look. Unattended runs do not click or type. In the asking mode Anka
+  asks once per page and conversation before the first step that acts on an address on this
+  computer; in auto mode it does not ask.
+- After a change to a web page, when the request says what happens when someone acts on it, such
+  as "when I click Save, the word Saved appears", Anka asks the model once to play that through.
+
+To keep a run as a test, say so: "keep this as a test" makes the model pass a name. Or run
+`anka play save NAME` after a page run, which keeps the last one. The test is a plain JSON file in
+`.anka/plays`, and you can read and change it. Then:
+
+```text
+anka play            runs every kept test again, with no model
+anka play signup     runs one of them
+```
+
+After a change to a web page, the kept tests of project pages run again by themselves, and a test
+that fails goes back to the model. Tests of an address are not run then, because Anka does not
+know how that server is started.
+
+Each step is one line, `ok` or `FAIL`. The exit code is 0 when all tests pass and 1 when one does
+not. The picture of the first failing step is written to the Anka folder, in `plays`.
 
 ## Web search
 
