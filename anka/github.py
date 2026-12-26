@@ -275,9 +275,19 @@ def read_pull_request(root: Path, number: int) -> PullRequest:
     )
 
 
-def post_review(root: Path, number: int, body: str, comments: Sequence[Dict[str, Any]]) -> None:
-    """Post one review that only comments: never an approval, never a change request."""
-    payload = {"event": "COMMENT", "body": _quiet(body)[:MAX_REVIEW_CHARS], "comments": comments}
+def post_review(
+    root: Path, number: int, body: str, comments: Sequence[Dict[str, Any]], commit: str
+) -> None:
+    """Post one review that only comments: never an approval, never a change request.
+
+    ``commit`` is the commit that was reviewed; if the branch moved, the lines do not match.
+    """
+    payload = {
+        "event": "COMMENT",
+        "commit_id": commit,
+        "body": _quiet(body)[:MAX_REVIEW_CHARS],
+        "comments": comments,
+    }
     command = ["gh", "api", "--method", "POST", f"repos/{{owner}}/{{repo}}/pulls/{number}/reviews"]
     try:
         result = subprocess.run(
@@ -297,9 +307,43 @@ def post_review(root: Path, number: int, body: str, comments: Sequence[Dict[str,
         raise GitHubError(f"The review was not posted: {problem[-600:]}")
 
 
-def pull_request_texts(root: Path, number: int) -> str:
-    """The raw text of the reviews and comments on a pull request, to find hidden markers."""
-    return "\n".join(
-        _run(["gh", "api", f"repos/{{owner}}/{{repo}}/pulls/{number}/{kind}?per_page=100"], root)
-        for kind in ("comments", "reviews")
-    )
+def signed_in_login(root: Path) -> str:
+    """The account that gh is signed in as; only its markers count as ours."""
+    return _run(["gh", "api", "user", "--jq", ".login"], root).strip()
+
+
+def pull_request_items(root: Path, number: int) -> List[Dict[str, Any]]:
+    """The reviews and comments of a pull request, all pages."""
+    items: List[Dict[str, Any]] = []
+    for kind in ("comments", "reviews"):
+        text = _run(
+            [
+                "gh",
+                "api",
+                "--paginate",
+                f"repos/{{owner}}/{{repo}}/pulls/{number}/{kind}?per_page=100",
+            ],
+            root,
+        )
+        items += _json_pieces(text)
+    return items
+
+
+def _json_pieces(text: str) -> List[Dict[str, Any]]:
+    """Read what --paginate prints: one JSON array per page, one after another."""
+    decoder = json.JSONDecoder()
+    found: List[Dict[str, Any]] = []
+    index = 0
+    while True:
+        while index < len(text) and text[index].isspace():
+            index += 1
+        if index >= len(text):
+            return found
+        try:
+            value, index = decoder.raw_decode(text, index)
+        except ValueError as exc:
+            raise GitHubError("GitHub's answer could not be read") from exc
+        if isinstance(value, list):
+            found += [item for item in value if isinstance(item, dict)]
+        elif isinstance(value, dict):
+            found.append(value)

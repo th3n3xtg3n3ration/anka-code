@@ -13,7 +13,7 @@ import json
 import re
 import tempfile
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
@@ -24,8 +24,10 @@ from rich.text import Text
 from anka.agent.engine import Agent
 from anka.agent.hooks import Hooks
 from anka.agent.instructions import INSTRUCTION_FILES, OTHER_FILES
+from anka.agent.policy import Policy, policy_from
 from anka.agent.skills import split_head
 from anka.agent.tools import EXPLORING
+from anka.cli.config import ConfigManager
 from anka.cli.credentials import CredentialManager
 from anka.cli.language import t
 from anka.cli.ui.palette import LOOK
@@ -39,8 +41,9 @@ from anka.github import (
     _run,
     fresh_checkout,
     post_review,
-    pull_request_texts,
+    pull_request_items,
     read_pull_request,
+    signed_in_login,
 )
 
 MAX_DIFF_CHARS = 150_000
@@ -53,7 +56,6 @@ MAX_GUIDANCE_CHARS = 10_000
 MAX_SCENARIO_CHARS = 1_000
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
-FENCE = re.compile(r"```(?:json)?[ \t]*\n(.*?)```", re.DOTALL)
 VERDICT = re.compile(r"VERDICT\W{0,3}(PASS|FAIL)\b", re.IGNORECASE)
 MARKER = re.compile(r"anka-finding:([0-9a-f]{16})")
 SEVERITIES = ("important", "minor")
@@ -97,11 +99,14 @@ class Finding:
     severity: str
     scenario: str
     suggestion: str = ""
+    # The text of its line in the new file, from the diff; empty when the diff does not show it.
+    anchor: str = ""
 
     @property
     def key(self) -> str:
-        """The same problem has the same key, even when its line has moved."""
-        return _key(f"{self.path}\n{' '.join(self.scenario.lower().split())}")
+        """Path and line text, not the wording: a model words the same problem differently."""
+        where = self.anchor or f"line {self.line}"
+        return _key(f"{self.path}\n{where}")
 
 
 @dataclass
@@ -122,12 +127,16 @@ class ReviewOutcome:
 
     @property
     def findings(self) -> List[Finding]:
-        """Every finding once, in the order the checks gave them."""
-        seen: Dict[str, Finding] = {}
+        """Every finding once. Two with one key become one that keeps both texts and the worse
+        severity, so that no important finding is lost."""
+        merged: Dict[str, Finding] = {}
         for result in self.results:
             for finding in result.findings:
-                seen.setdefault(finding.key, finding)
-        return list(seen.values())
+                if finding.key in merged:
+                    merged[finding.key] = _merge(merged[finding.key], finding)
+                else:
+                    merged[finding.key] = finding
+        return list(merged.values())
 
     @property
     def failed(self) -> bool:
@@ -148,6 +157,19 @@ class ReviewOutcome:
             ],
             "posted": self.posted,
         }
+
+
+def _merge(first: Finding, second: Finding) -> Finding:
+    scenario = first.scenario
+    if second.scenario not in first.scenario:
+        scenario = f"{first.scenario} / {second.scenario}"
+    severity = "important" if "important" in (first.severity, second.severity) else first.severity
+    return replace(
+        first,
+        severity=severity,
+        scenario=scenario[:MAX_SCENARIO_CHARS],
+        suggestion=first.suggestion or second.suggestion,
+    )
 
 
 def _key(text: str) -> str:
@@ -186,9 +208,9 @@ def _diff(root: Path, base: str, head: str) -> str:
     )
 
 
-def commentable_lines(diff: str) -> Set[Tuple[str, int]]:
-    """The (path, line) pairs of the new file that the diff shows; comments fit only there."""
-    lines: Set[Tuple[str, int]] = set()
+def commentable_lines(diff: str) -> Dict[Tuple[str, int], str]:
+    """The lines of the new file that the diff shows, with their text; comments fit only there."""
+    lines: Dict[Tuple[str, int], str] = {}
     path: Optional[str] = None
     number, inside = 0, False
     for text in diff.split("\n"):
@@ -205,7 +227,7 @@ def commentable_lines(diff: str) -> Set[Tuple[str, int]]:
             continue
         if text[:1] in (" ", "+"):
             if path is not None:
-                lines.add((path, number))
+                lines[(path, number)] = text[1:].strip()
             number += 1
         # Removed lines and "\ No newline" marks do not count in the new file.
     return lines
@@ -309,20 +331,22 @@ def review_guidance(root: Path, base: str) -> str:
 
 
 def parse_answer(text: str, check: str) -> CheckResult:
-    """Read one reviewer's answer; anything that is not what was asked is an error."""
-    verdicts = VERDICT.findall(text)
-    if not verdicts:
-        raise ReviewError(t("The reviewer of {check} gave no verdict", check=check))
-    blocks = FENCE.findall(text)
-    if blocks:
-        source = blocks[-1]
-    else:
-        start, end = text.find("{"), text.rfind("}")
-        source = text[start : end + 1] if start >= 0 and end > start else ""
+    """Read one reviewer's answer; anything that is not what was asked is an error.
+
+    The JSON is read by its own syntax, from the first brace after the last ```json, so a fence
+    inside a suggestion cannot cut it short. The verdict counts only after the JSON, so a
+    scenario that quotes "VERDICT: PASS" cannot pass a check.
+    """
+    brace = text.find("{", max(text.rfind("```json"), 0))
+    if brace < 0:
+        raise ReviewError(t("The reviewer of {check} gave no JSON", check=check))
     try:
-        data = json.loads(source)
+        data, end = json.JSONDecoder().raw_decode(text, brace)
     except ValueError as exc:
         raise ReviewError(t("The reviewer of {check} gave no JSON", check=check)) from exc
+    verdicts = VERDICT.findall(text[end:])
+    if not verdicts:
+        raise ReviewError(t("The reviewer of {check} gave no verdict", check=check))
     if not isinstance(data, dict) or not isinstance(data.get("findings"), list):
         raise ReviewError(t("The reviewer of {check} gave no JSON", check=check))
     findings = [_finding(item, check) for item in data["findings"][:MAX_FINDINGS]]
@@ -351,14 +375,37 @@ def _finding(item: Any, check: str) -> Finding:
     )
     if not valid:
         raise bad
+    # A marker in the text would be read as one of ours; such a suggestion is dropped.
+    suggestion = suggestion.rstrip("\n")
+    if _neutral(suggestion) != suggestion or "```" in suggestion or "\n" in suggestion:
+        suggestion = ""
     return Finding(
         check,
         path.strip(),
         line,
         str(severity),
-        scenario.strip()[:MAX_SCENARIO_CHARS],
-        suggestion.rstrip("\n"),
+        _neutral(scenario.strip())[:MAX_SCENARIO_CHARS],
+        suggestion,
     )
+
+
+def _neutral(text: str) -> str:
+    """Text that cannot open or close a comment, or copy a marker of the review."""
+    return (
+        text.replace("<!--", "&lt;!--")
+        .replace("-->", "--&gt;")
+        .replace("anka-finding", "anka finding")
+    )
+
+
+def _plain(text: str) -> str:
+    """One line of markdown: no control characters, backticks, or line breaks."""
+    kept = "".join(char if char.isprintable() else " " for char in text)
+    return _neutral(" ".join(kept.replace("`", "'").split()))
+
+
+def _one_line(text: str) -> str:
+    return " ".join(_plain(text).split())[:300]
 
 
 # Asking the reviewers -----------------------------------------------
@@ -372,8 +419,30 @@ def _default_model(gateway: Any) -> str:
     return getattr(gateway, "gateway", gateway).default_model()
 
 
+@dataclass(frozen=True)
+class Rules:
+    """What `anka run` gives its agents: the user's permissions and effort setting."""
+
+    policy: Policy
+    effort: str
+
+
+def _rules(root: Path, config: Any) -> Rules:
+    settings = config if config is not None else ConfigManager(root).load_config()
+    try:
+        return Rules(policy_from(settings), settings.effort)
+    except Exception as exc:  # A broken settings file is reported, not raised.
+        raise ReviewError(t("The settings are not valid. {why}", why=_one_line(str(exc)))) from exc
+
+
 async def _ask_reviewer(
-    gateway: Any, model: str, checkout: Path, instructions: str, request: str, budget: float
+    gateway: Any,
+    model: str,
+    checkout: Path,
+    instructions: str,
+    request: str,
+    budget: float,
+    rules: Rules,
 ) -> str:
     with tempfile.TemporaryDirectory(prefix="anka-reviewer-") as folder:
         agent = Agent(
@@ -385,12 +454,17 @@ async def _ask_reviewer(
             # The project's own hooks and rule files would come from the code under review.
             hooks=Hooks(),
             other_rules=False,
+            policy=rules.policy,
         )
+        agent.effort = rules.effort
         # No commands, no programs, no servers: nothing from the change runs.
         agent.toolbox.only = EXPLORING
         agent.instructions = instructions
         try:
             report = await agent.run(request, model=model, mode="review")
+        except Exception as exc:  # A budget or provider error ends the review cleanly.
+            why = _one_line(str(exc) or type(exc).__name__)
+            raise ReviewError(t("The review stopped: {why}", why=why)) from exc
         finally:
             agent.toolbox.close()
     if report.status != "done":
@@ -407,6 +481,7 @@ async def _every_check(
     diff: str,
     title: str,
     budget: float,
+    rules: Rules,
 ) -> List[CheckResult]:
     request = (
         f"Review this change. Its title: {json.dumps(title, ensure_ascii=False)}\n\n"
@@ -418,7 +493,9 @@ async def _every_check(
         if guidance:
             parts.append(f"Guidance of the project, from its base branch:\n{guidance}")
         share = budget / len(checks)
-        answer = await _ask_reviewer(gateway, model, checkout, "\n\n".join(parts), request, share)
+        answer = await _ask_reviewer(
+            gateway, model, checkout, "\n\n".join(parts), request, share, rules
+        )
         return parse_answer(answer, check.name)
 
     return list(await asyncio.gather(*(one(check) for check in checks)))
@@ -435,6 +512,7 @@ def _review(
     gateway: Any,
     model: str,
     budget: float,
+    rules: Rules,
 ) -> ReviewOutcome:
     outcome = ReviewOutcome(label, head)
     _clean(checkout)
@@ -455,8 +533,15 @@ def _review(
     if starter is not None:
         starter(budget)
     outcome.results = asyncio.run(
-        _every_check(gateway, model, checkout, checks, guidance, diff, title, budget)
+        _every_check(gateway, model, checkout, checks, guidance, diff, title, budget, rules)
     )
+    # Where each finding's line is in the diff, so that its key does not depend on the wording.
+    lines = commentable_lines(diff)
+    for result in outcome.results:
+        result.findings = [
+            replace(finding, anchor=lines.get((finding.path, finding.line), ""))
+            for finding in result.findings
+        ]
     return outcome
 
 
@@ -469,6 +554,7 @@ def run_review(
     model: Optional[str] = None,
     budget: float = 2.0,
     gateway: Any = None,
+    config: Any = None,
 ) -> ReviewOutcome:
     """Review a pull request, or the commits of this branch that the base branch lacks."""
     if pr is not None and base:
@@ -479,8 +565,9 @@ def run_review(
         raise ReviewError(t("Budget must be greater than zero"))
     gateway = gateway or _default_gateway()
     model = model or _default_model(gateway)
+    rules = _rules(root, config)
     if pr is None:
-        return _branch_review(root, base, model, budget, gateway)
+        return _branch_review(root, base, model, budget, gateway, rules)
     info = read_pull_request(root, pr)
     with fresh_checkout(root, f"pull/{pr}/head") as checkout:
         _git(root, "fetch", "--quiet", "origin", info.base, timeout=600.0)
@@ -496,6 +583,7 @@ def run_review(
             gateway=gateway,
             model=model,
             budget=budget,
+            rules=rules,
         )
     if comment:
         outcome.posted = _post(root, info.number, outcome)
@@ -503,7 +591,7 @@ def run_review(
 
 
 def _branch_review(
-    root: Path, base: Optional[str], model: str, budget: float, gateway: Any
+    root: Path, base: Optional[str], model: str, budget: float, gateway: Any, rules: Rules
 ) -> ReviewOutcome:
     name = base or _default_branch(root)
     base_commit = _commit(root, name)
@@ -523,6 +611,7 @@ def _branch_review(
             gateway=gateway,
             model=model,
             budget=budget,
+            rules=rules,
         )
 
 
@@ -538,7 +627,13 @@ def _default_branch(root: Path) -> str:
 
 def _post(root: Path, number: int, outcome: ReviewOutcome) -> Dict[str, int]:
     """Post what is new, as one review with comments only; a second run posts nothing new."""
-    known = set(MARKER.findall(pull_request_texts(root, number)))
+    # Only markers that this account wrote count: anybody can type one into a comment.
+    me = signed_in_login(root).lower()
+    known: Set[str] = set()
+    for item in pull_request_items(root, number) if me else []:
+        author = item.get("user") or {}
+        if str(author.get("login") or "").lower() == me:
+            known.update(MARKER.findall(str(item.get("body") or "")))
     commentable = commentable_lines(outcome.diff)
     fresh = [
         finding
@@ -553,24 +648,19 @@ def _post(root: Path, number: int, outcome: ReviewOutcome) -> Dict[str, int]:
     if not inline and not summary:
         return counted
     comments = [
-        {
-            "path": finding.path,
-            "line": finding.line,
-            "side": "RIGHT",
-            "body": _inline_body(finding),
-        }
+        {"path": finding.path, "line": finding.line, "side": "RIGHT", "body": _inline_body(finding)}
         for finding in inline
     ]
-    post_review(root, number, _summary_body(outcome, summary), comments)
+    body = _summary_body(outcome, summary)
+    post_review(root, number, body, comments, outcome.head)
     return counted
 
 
 def _inline_body(finding: Finding) -> str:
     text = f"**{finding.severity}**: {_quiet(finding.scenario)}"
-    suggestion = finding.suggestion
-    if suggestion and "\n" not in suggestion and "```" not in suggestion:
+    if finding.suggestion:
         # Code in a fence does not notify anybody, so it is kept as it is.
-        text += f"\n\n```suggestion\n{suggestion}\n```"
+        text += f"\n\n```suggestion\n{finding.suggestion}\n```"
     return f"{text}\n<!-- anka-finding:{finding.key} -->"
 
 
@@ -578,14 +668,14 @@ def _summary_body(outcome: ReviewOutcome, summary: Sequence[Finding]) -> str:
     lines = [t("Anka Code review of {target}.", target=outcome.target), ""]
     for result in outcome.results:
         state = t("failed") if result.failed else t("passed")
-        lines.append(f"- {result.name}: {state}")
+        lines.append(f"- {_plain(result.name)}: {state}")
     if summary:
         lines += ["", t("Not on a line of the change, or too many for inline comments:")]
         for finding in summary:
-            where = f"`{finding.path}:{finding.line}`"
+            where = f"`{_plain(finding.path)}:{finding.line}`"
             scenario = " ".join(finding.scenario.split())
             marker = f"<!-- anka-finding:{finding.key} -->"
-            lines.append(f"- {where} ({finding.severity}): {scenario} {marker}")
+            lines.append(f"- {where} ({_plain(finding.severity)}): {scenario} {marker}")
     return "\n".join(lines)
 
 

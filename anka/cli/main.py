@@ -639,7 +639,10 @@ if HAS_TYPER:
                 budget=budget,
             )
         except (GitHubError, ReviewError) as exc:
-            console.print(f"[red]{escape(str(exc))}[/red]")
+            if as_json:  # Nothing on stdout, so that no failure reads as a result.
+                typer.echo(str(exc), err=True)
+            else:
+                console.print(f"[red]{escape(str(exc))}[/red]")
             raise typer.Exit(code=1) from exc
         if as_json:
             print(json.dumps(outcome.as_dict(), ensure_ascii=False, indent=2))

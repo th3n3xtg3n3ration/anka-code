@@ -297,6 +297,8 @@ TURKISH: Dict[str, str] = {
         "Gönderildi: {inline} satır içi, {summary} özette; {skipped} dışarıda bırakıldı."
     ),
     "Nothing new to post.": "Gönderilecek yeni bir şey yok.",
+    "The review stopped: {why}": "İnceleme durdu: {why}",
+    "The settings are not valid. {why}": "Ayarlar geçerli değil. {why}",
     "{count} more did not fit. Resolve the finished ones on GitHub, then start again.": (
         "{count} tanesi daha sığmadı. Bitenleri GitHub'da çözüldü olarak işaretleyip yeniden başlat."
     ),
