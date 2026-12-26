@@ -1693,14 +1693,29 @@ class AnkaInteractiveShell:
                 raise RuntimeError(t("A command watch needs the sandbox, which is not here."))
             if not await self._confirmed(t("{command}, again and again", command=spec.target)):
                 return
+        if spec.kind in {"checks", "pr"} and shutil.which("gh") is None:
+            raise RuntimeError(t("This needs the GitHub CLI: https://cli.github.com"))
         look = when.make_look(spec, self.root_path)
         watch = when.Watch(spec)
 
         def tell(news: str) -> None:
             self.console.print(Text(f"! {t('Watch')} {spec.label}: {printable(news)}", LOOK.warn))
 
+        loop, failed = asyncio.get_running_loop(), []
+
+        def looking() -> Any:
+            try:
+                return look()
+            except when.LOOK_ERRORS:
+                if not failed:  # Said once: without a word, a wrong name would wait forever.
+                    failed.append(True)
+                    loop.call_soon_threadsafe(
+                        tell, t("Could not look at it now; Anka keeps trying")
+                    )
+                raise
+
         async def follow() -> None:
-            await when.drive(watch, look, self._timer_busy, tell, self._timer_fire)
+            await when.drive(watch, looking, self._timer_busy, tell, self._timer_fire)
             self._watches = [pair for pair in self._watches if pair[0] is not watch]
             self.console.print(Text(f"! {t('Watch')} {spec.label}: {t(watch.reason)}", LOOK.muted))
 

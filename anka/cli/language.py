@@ -1000,6 +1000,7 @@ TURKISH: Dict[str, str] = {
     "Diagnose the installation": "Kurulumu denetle",
     "Show this help": "Bu yardımı göster",
     "Leave Anka": "Anka'dan çık",
+    "Could not look at it now; Anka keeps trying": "Şu an bakılamadı; Anka denemeyi sürdürüyor",
     "it started its request 20 times": "isteğini 20 kez başlattı",
     "What finished, was decided, or waits for you since you were last here": (
         "Son gelişinden beri ne bitti, neye karar verildi, ne seni bekliyor"
