@@ -82,7 +82,7 @@ def populated_project(tmp_path: Path) -> Path:
     (spec_dir / "tasks.md").write_text(
         "- [x] 1. First step\n- [ ] 2. Second <b>step</b>\n", encoding="utf-8"
     )
-    bad_dir = workspace / "specs" / "bad name<b>"
+    bad_dir = workspace / "specs" / "bad name&b"
     bad_dir.mkdir()
     (bad_dir / "requirements.md").write_text("ignored\n", encoding="utf-8")
     (spec_dir / "secret.key").write_text("KEY-MATERIAL\n", encoding="utf-8")
@@ -281,7 +281,7 @@ def test_endpoints_return_json_for_populated_project(running_server):
     specs = json.loads(_request(running_server, "/test-token-value/api/specs", host=host)[2])
     names = [spec["name"] for spec in specs["specs"]]
     assert "xss-probe" in names
-    assert "bad name<b>" not in names  # names outside the safe pattern are skipped
+    assert "bad name&b" not in names  # names outside the safe pattern are skipped
     body = _request(running_server, "/test-token-value/api/specs", host=host)[2]
     assert b"OUTSIDE-SECRET" not in body
     assert b"KEY-MATERIAL" not in body
@@ -373,6 +373,25 @@ def test_script_has_a_nonce_matching_the_policy(running_server):
     assert "unsafe-inline" not in policy
     assert f'<script nonce="{nonce}">'.encode() in body
     assert b"__NONCE__" not in body
+
+
+def test_page_has_no_style_attributes_and_no_markup_from_data():
+    from anka.screen.page import SCREEN_PAGE
+
+    assert 'style="' not in SCREEN_PAGE and "style='" not in SCREEN_PAGE
+    assert "innerHTML" not in SCREEN_PAGE
+    assert "outerHTML" not in SCREEN_PAGE
+
+
+def test_page_texts_come_from_the_server_not_the_page():
+    from anka.screen.page import SCREEN_PAGE
+    from anka.screen.texts import TEXTS
+
+    # Only the English "Loading..." lives in the page; every other text is sent by the server.
+    body = SCREEN_PAGE.split("<body>", 1)[1]
+    assert "Loading..." in body
+    for english in TEXTS.values():
+        assert english not in body.split("<script", 1)[0] or english == "Loading..."
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
@@ -591,6 +610,45 @@ def test_live_files_of_other_projects_and_dead_processes_are_ignored(tmp_path, c
     runs = ScreenData(project).live()["runs"]
     assert len(runs) == 1
     assert runs[0]["title"] == "T"
+
+
+def test_subagent_tasks_reach_the_page_and_are_redacted(tmp_path, config_home):
+    project = tmp_path / "agents"
+    project.mkdir()
+    watch = LiveWatch(Recorder(), project)
+    watch.begin("parallel", "Safe", "model")
+    watch.tool_started(
+        "delegate",
+        {
+            "tasks": [
+                {"agent": "reviewer", "task": "Check the api_key=sk-ant-abcdefghijklmnop1234 path"},
+                {"task": "x" * 300},
+            ]
+        },
+    )
+    run = ScreenData(project).live()["runs"][0]
+    first, second = run["subagents"]
+    assert first["name"] == "reviewer" and first["status"] == "running"
+    assert "sk-ant-abcdefghijklmnop1234" not in first["task"]
+    assert len(second["task"]) <= 120
+    watch.tool_finished("delegate", {}, type("Out", (), {"failed": True})())
+    run = ScreenData(project).live()["runs"][0]
+    assert {agent["status"] for agent in run["subagents"]} == {"failed"}
+    watch.end()
+
+
+def test_plan_is_written_at_once_even_right_after_another_update(
+    tmp_path, config_home, monkeypatch
+):
+    project = tmp_path / "quick"
+    project.mkdir()
+    watch = LiveWatch(Recorder(), project)
+    watch.begin("quick", "Safe", "model")
+    watch.tool_started("read_file", {"path": "a.py"})  # starts the throttle window
+    watch.plan([{"step": "Read it", "status": "in_progress"}])
+    document = json.loads(_live_files(config_home)[0].read_text(encoding="utf-8"))
+    assert document["plan"] == [{"step": "Read it", "status": "in_progress"}]
+    watch.end()
 
 
 def test_live_text_is_cleaned_before_it_is_shown(tmp_path, config_home):
