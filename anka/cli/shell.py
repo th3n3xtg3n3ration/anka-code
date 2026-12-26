@@ -107,6 +107,7 @@ from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import commands_isolated, isolation_available
 from anka.execution.lane import Lane
 from anka.execution.process import GIT
+from anka.execution.redo import Redo
 from anka.execution.validation import (
     ConditionResult,
     ValidationReport,
@@ -1151,7 +1152,7 @@ class AnkaInteractiveShell:
         return report
 
     async def _command_undo(self, _argument: str) -> None:
-        manifest = CheckpointStore(self.root_path).undo()
+        manifest = Redo(CheckpointStore(self.root_path)).undo()
         self.console.print(
             f"[green]✓ {t('Undone:')}[/green] {escape(manifest['description'])}", highlight=False
         )
@@ -1160,6 +1161,19 @@ class AnkaInteractiveShell:
             self.console.print(f"  [dim]{verb} {escape(entry['path'])}[/dim]", highlight=False)
         names = ", ".join(entry["path"] for entry in manifest["files"])
         self.agent.tell(f"the user undid your changes to {names}")
+        self.agent.toolbox.forget()
+
+    async def _command_redo(self, _argument: str) -> None:
+        manifest = Redo(CheckpointStore(self.root_path)).redo()
+        self.console.print(
+            f"[green]✓ {t('Redone:')}[/green] {escape(manifest['description'])}", highlight=False
+        )
+        for entry in manifest["files"]:
+            self.console.print(
+                f"  [dim]{t('Changed again')} {escape(entry['path'])}[/dim]", highlight=False
+            )
+        names = ", ".join(entry["path"] for entry in manifest["files"])
+        self.agent.tell(f"the user brought back your changes to {names}")
         self.agent.toolbox.forget()
 
     async def _command_rewind(self, _argument: str) -> None:
