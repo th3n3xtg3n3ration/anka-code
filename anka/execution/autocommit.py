@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Commit what a console request changed, when ``git.auto_commit`` is on.
 
 Only the paths the request changed are committed. A file that already had changes

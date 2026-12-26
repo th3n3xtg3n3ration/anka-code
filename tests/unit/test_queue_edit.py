@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The up arrow in an empty box takes the last queued request back for editing."""
 
 import asyncio

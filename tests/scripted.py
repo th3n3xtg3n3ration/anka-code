@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """A model that follows a script."""
 
 from anka.gateway import GatewayResponse

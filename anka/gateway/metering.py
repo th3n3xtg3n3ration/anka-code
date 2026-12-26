@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Per-task accounting for every model request, including retries and repairs."""
 
 from __future__ import annotations

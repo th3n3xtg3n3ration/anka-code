@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Tests of a task that comes through a pipe."""
 
 import importlib

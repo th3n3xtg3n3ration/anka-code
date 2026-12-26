@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Language servers: what the code means, asked of the servers already on this computer.
 
 A server starts on first need, inside the sandbox the linters use, and is given up for the session

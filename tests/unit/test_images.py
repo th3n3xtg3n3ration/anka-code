@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Pictures: found in what the user wrote, sent to each provider, never kept."""
 
 import base64

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The network proxy of commands: every refusal, with local test servers only.
 
 Names are resolved by a fake resolver and connections go to a local echo server, so nothing here

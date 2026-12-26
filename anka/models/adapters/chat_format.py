@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Translate Anka's messages and tools to the OpenAI-compatible wire format.
 
 Anka keeps one provider-neutral shape. An assistant message carries its calls in

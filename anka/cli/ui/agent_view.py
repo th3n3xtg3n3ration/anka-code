@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """How the agent's work looks in the console."""
 
 from __future__ import annotations

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """`anka watch`: run the tests that a save affects, and offer to fix what fails."""
 
 from __future__ import annotations

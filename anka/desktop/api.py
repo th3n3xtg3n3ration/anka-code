@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """What the Anka Desktop page may ask for: one door, `Api.call`, checked before anything runs.
 
 The page names a method and gives its arguments as a plain object. Unknown names, wrong types

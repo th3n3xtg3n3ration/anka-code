@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Find the text a model wants to replace, and change nothing else.
 
 Models copy imperfectly. Whatever has one possible meaning is put right here, since

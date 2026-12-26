@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Summaries: an empty or absurdly short answer is never kept; what is left is still whole."""
 
 import json

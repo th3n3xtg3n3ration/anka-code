@@ -1,3 +1,5 @@
+// Copyright 2026 The Anka Code Authors
+// SPDX-License-Identifier: MIT
 // Start a real VS Code with the extension and run suite.js in it.
 const fs = require('node:fs')
 const os = require('node:os')

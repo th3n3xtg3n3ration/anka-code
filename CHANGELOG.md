@@ -27,6 +27,7 @@ New for you:
 - **Edits that forgive.** A change that is already in the file is recognized, and several edits of a
   file go in one call, all or none.
 
+- Every code file names its copyright (The Anka Code Authors) and licence (MIT) in its first lines.
 - **Small models mix up less.** A model of 4B often took work on the code for a command ("check that
   the email is valid" started a review). A pick is now checked with one more short question: of 14
   such requests, 14 were read right with two local models, before 8 and 12.

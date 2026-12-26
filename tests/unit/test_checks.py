@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """What Anka checks beyond passing tests, and what it leaves out of requests."""
 
 import subprocess

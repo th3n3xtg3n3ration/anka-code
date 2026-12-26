@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Calls a model writes as text in other forms, names and arguments, and the help it gets after failed edits."""
 
 import pytest

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The console's commands, shared by help, completion, and dispatch."""
 
 from __future__ import annotations

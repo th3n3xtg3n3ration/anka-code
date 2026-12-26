@@ -1,3 +1,5 @@
+// Copyright 2026 The Anka Code Authors
+// SPDX-License-Identifier: MIT
 // Runs inside VS Code.
 const assert = require('node:assert')
 const fs = require('node:fs')

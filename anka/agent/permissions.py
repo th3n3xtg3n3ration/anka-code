@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """What the agent may do without asking, and what the user has allowed for good."""
 
 from __future__ import annotations

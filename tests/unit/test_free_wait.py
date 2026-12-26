@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Every free source rests: the turn and the unattended task wait for the first to come back."""
 
 import pytest

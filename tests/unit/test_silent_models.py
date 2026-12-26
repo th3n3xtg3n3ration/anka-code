@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """A model that says nothing, or a provider that is away for a minute, must not end the work."""
 
 import pytest

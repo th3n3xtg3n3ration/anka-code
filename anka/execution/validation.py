@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Run a project's own tests against proposed changes before they are applied."""
 
 from __future__ import annotations

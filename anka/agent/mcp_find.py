@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Finding MCP tools on demand, so that many servers do not cost tokens in every request.
 
 When the tools of all servers together are small, the model gets them all, as before. Above

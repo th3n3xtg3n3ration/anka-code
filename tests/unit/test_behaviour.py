@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Same calls, old code and new code: what a change changed, found by running it."""
 
 import sys

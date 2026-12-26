@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """`anka acp`: the agent for editors that speak the Agent Client Protocol.
 
 The editor starts this program and exchanges JSON-RPC 2.0 messages with it, one per line, on

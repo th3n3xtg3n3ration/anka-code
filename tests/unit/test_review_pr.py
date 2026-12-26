@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """anka review: findings from a branch or pull request, and comments that only add.
 
 GitHub is never reached: a stand-in for gh answers from files, and the model is scripted.

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The sandbox on Windows: ways out of it, and that it leaves nothing behind."""
 
 import json

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Measure how well a model works with Anka, on small tasks with hidden checks."""
 
 from __future__ import annotations

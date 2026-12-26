@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """What a change changed, found by running the same calls on the old and the new code.
 
 The project's tests record the calls of the changed functions and methods (behaviour_record.py),

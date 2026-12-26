@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Models behind any server that speaks the OpenAI chat protocol."""
 
 from __future__ import annotations

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Goal mode in the console: keep working until a command of the user succeeds.
 
 Only the user sets a goal, with /goal; the model cannot. After each turn the command runs

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Copies of a folder in Anka Desktop: the bring-together as plain data, and the request for a conflict.
 
 The page gets states and file names here, never sentences to read. The other side of a conflict

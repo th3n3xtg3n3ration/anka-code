@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """How each language runs its tests, without network and without the user's home folder.
 
 Downloaded packages are read from where the language keeps them. What it builds

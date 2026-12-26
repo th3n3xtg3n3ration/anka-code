@@ -1,3 +1,5 @@
+// Copyright 2026 The Anka Code Authors
+// SPDX-License-Identifier: MIT
 // A small part of Markdown for text that nobody vouches for: it becomes a tree here, and
 // elements with textContent below. Whatever is not known stays text.
 const INLINE =

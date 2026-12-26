@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Type checkers the project already uses run after a change when no lint is configured."""
 
 import shutil

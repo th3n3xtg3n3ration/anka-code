@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """/context: where the tokens of the next request go."""
 
 from anka.agent import context_view

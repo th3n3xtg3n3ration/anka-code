@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """What a task of ``anka bench`` consists of."""
 
 from __future__ import annotations

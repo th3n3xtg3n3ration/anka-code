@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """API task execution, authentication, and abuse-limit tests."""
 
 import asyncio

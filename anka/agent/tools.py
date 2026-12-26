@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The tools an agent can call, each limited to one project."""
 
 from __future__ import annotations

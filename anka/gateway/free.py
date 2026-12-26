@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Free model sources, and the order in which they take over from each other.
 
 The table was read from the providers' pages on CHECKED; change it there when a page changes.

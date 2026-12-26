@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Tries: each one starts from the project as it was; the best one is delivered."""
 
 from types import SimpleNamespace

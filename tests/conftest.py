@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Keep the test suite away from the developer's real credentials and state."""
 
 import os

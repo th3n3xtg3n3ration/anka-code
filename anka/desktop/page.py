@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """
 The page of Anka Desktop: index.html with its style and script inlined.
 

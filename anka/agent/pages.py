@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Looking at a web page the way a person would: in an installed browser, headless, and alone.
 
 The browser starts with a new empty profile, no extensions and no downloads. Every request of the

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Linters and type checkers on what a turn changed."""
 
 from __future__ import annotations

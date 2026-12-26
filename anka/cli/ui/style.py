@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Colors and small layout helpers shared by everything the console prints."""
 
 from __future__ import annotations

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Sub-agents side by side: parallel start, shared budget, cancel, apply_delegated and its refusals."""
 
 import asyncio

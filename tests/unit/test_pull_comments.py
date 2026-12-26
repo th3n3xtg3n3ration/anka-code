@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Reading the review of a pull request, with a stand-in for gh that answers page by page."""
 
 import importlib

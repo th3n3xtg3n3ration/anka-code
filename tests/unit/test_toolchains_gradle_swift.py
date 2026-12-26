@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Gradle and Swift packages; Gradle is a stand-in, because it is rarely installed."""
 
 import os

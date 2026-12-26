@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The screen's watch must not come between a run and the interface that shows it."""
 
 from rich.console import Console

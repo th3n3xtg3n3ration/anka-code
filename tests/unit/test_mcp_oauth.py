@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Signing in to MCP servers, against a local service that plays both sides."""
 
 import base64

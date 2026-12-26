@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Ask whether proposed changes may be written."""
 
 from __future__ import annotations

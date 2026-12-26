@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """use_page: a short list of steps a person would take on a page, run in the browser, and what came of each.
 
 Steps name elements the way a person does: their visible text, their label, placeholder or role.

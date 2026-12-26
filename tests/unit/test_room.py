@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """A small local model: one window, what it is sent fits it, a short tool list, and code hints."""
 
 import json

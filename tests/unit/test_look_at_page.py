@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """look_at_page: what may be opened, what the browser may load, and what comes back."""
 
 import base64

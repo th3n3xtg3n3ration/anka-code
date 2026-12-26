@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Remember the recent tasks of a project, so that the next request can build on one."""
 
 from __future__ import annotations

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The spec as one map: requirements with their tasks and states, tasks in waves."""
 
 import json

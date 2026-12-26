@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Requests in the user's own words: the console runs the command they mean.
 
 The model asks for one of these with ``use_console``; the console carries it out

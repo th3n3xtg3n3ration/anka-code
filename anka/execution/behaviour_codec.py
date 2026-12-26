@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Values of the behaviour check as JSON: what a run records, replays and compares.
 
 Only the standard library, because the sandbox gets a copy of this file as well.

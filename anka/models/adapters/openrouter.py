@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Anka model adapter for the OpenRouter unified API."""
 
 import logging

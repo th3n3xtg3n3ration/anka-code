@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Installing plugins from Git or a folder: reading them safely, showing them, and storing them.
 
 Nothing here runs a file of a plugin. Git only copies objects: no checkout, no hooks, no

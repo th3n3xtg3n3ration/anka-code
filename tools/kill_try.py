@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Kill an unattended `anka work` at seeded random moments and check that the task still ends right.
 
 A scripted model answers on localhost (Ollama's wire format), so no real provider is called.

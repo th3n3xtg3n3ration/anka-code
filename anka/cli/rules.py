@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Show the rules of deny, ask and allow, and what they say about one action."""
 
 from __future__ import annotations

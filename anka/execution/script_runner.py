@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """How a project calls Jest, Vitest, or Node's own tests, and how to ask them for more."""
 
 from __future__ import annotations

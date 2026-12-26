@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """New lines of Go and JavaScript that no test runs, from what their own tools record."""
 
 from __future__ import annotations

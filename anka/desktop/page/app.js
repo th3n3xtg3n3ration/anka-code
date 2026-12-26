@@ -1,3 +1,5 @@
+// Copyright 2026 The Anka Code Authors
+// SPDX-License-Identifier: MIT
 // The page of Anka Desktop. Anka answers only through window.pywebview.api.call(name, args).
 // Every text comes from start().texts; every value is written with textContent, never as markup.
 // A link from an answer never opens in this window: it goes through open_link.

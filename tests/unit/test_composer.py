@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Terminal composer behavior without launching an interactive terminal."""
 
 from prompt_toolkit.completion import CompleteEvent

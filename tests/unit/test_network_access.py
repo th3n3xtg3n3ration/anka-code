@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Commands with access "net": refusals, the question to the user, and one real sandboxed run.
 
 Only local test servers are contacted. The real run on macOS shows that a sandboxed command

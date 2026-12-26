@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """`anka watch`: what counts as a save, what runs then, and what it may cost."""
 
 import ast

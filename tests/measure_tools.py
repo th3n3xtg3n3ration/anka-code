@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """What the tools cost a model in steps, characters, and seconds. No model is asked.
 
 Run it with ``python -m tests.measure_tools [project]``; pytest does not collect it.

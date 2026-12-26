@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Where kept tests and their trust are kept: in the project only what the user reads, never links."""
 
 import os

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Results that are cut or left out of the conversation stay reachable, by a call the mark names."""
 
 import os

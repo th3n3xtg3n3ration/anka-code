@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """A proxy through which sandboxed commands reach only the hosts the user allowed.
 
 Anka starts it on a random loopback port with a password made for one run. It takes CONNECT

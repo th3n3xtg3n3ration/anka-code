@@ -1,3 +1,5 @@
+// Copyright 2026 The Anka Code Authors
+// SPDX-License-Identifier: MIT
 // What the extension does apart from the editor: run Anka and read its answer.
 const { execFile, spawn } = require('node:child_process')
 const fs = require('node:fs/promises')

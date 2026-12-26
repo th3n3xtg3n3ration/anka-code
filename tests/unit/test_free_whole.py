@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The real gateway and the real agent together, with stand-in providers: work never stops."""
 
 import time

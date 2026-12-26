@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The benchmark's own tasks have to be fair: solvable, and not solved already."""
 
 import json

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """PDF files as text, page by page."""
 
 from __future__ import annotations

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """What a running conversation is doing, for `anka screen`.
 
 While the console or `anka run` works, it keeps one small JSON file under

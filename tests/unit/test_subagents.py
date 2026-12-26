@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Sub-agents: depth, count, read and write modes, the parent's rules, truncation, /agents."""
 
 import asyncio

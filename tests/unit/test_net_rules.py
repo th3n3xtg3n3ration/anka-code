@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Rules and network access: a rule written before "net" existed must not grant it."""
 
 from anka.agent.policy import Policy, parse_rule

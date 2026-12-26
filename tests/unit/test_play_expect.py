@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """A step never passes on an empty page without having looked for something; later steps wait."""
 
 import threading

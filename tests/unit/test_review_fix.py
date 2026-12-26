@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """anka review --fix: the important findings are repaired on a copy, tested, asked about, and
 reviewed once more. The model is scripted and the tests are stubbed; GitHub is never reached."""
 

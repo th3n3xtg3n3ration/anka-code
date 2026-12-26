@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Plugins from Git or a folder: what is read, what is refused, and what the user sees first."""
 
 import os

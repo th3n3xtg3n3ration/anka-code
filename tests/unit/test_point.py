@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Point at an element of a page: what it is, what the model gets, what changed after a change.
 
 The pure parts run everywhere. The browser parts need Chrome, Chromium or Edge and are skipped

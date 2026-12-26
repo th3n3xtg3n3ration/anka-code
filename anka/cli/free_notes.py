@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """What the user is told when free models take over from each other: one calm line per change."""
 
 from __future__ import annotations

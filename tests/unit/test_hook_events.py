@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Hooks around a conversation, their answers, and the notice that Anka waits."""
 
 import asyncio

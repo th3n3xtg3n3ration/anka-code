@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """How a task looks that runs without a prompt: `anka run`, `anka work`, `/work`."""
 
 from __future__ import annotations

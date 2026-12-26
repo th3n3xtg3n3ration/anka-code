@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The page steps with a scripted DevTools client: the same answers on every machine, no browser.
 
 The client answers the few commands the steps send, in the shapes the page would. Input events

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Small tasks with checks that the model never sees, for ``anka bench``."""
 
 from __future__ import annotations

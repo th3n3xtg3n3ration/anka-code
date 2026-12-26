@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Notice which files of a project were saved, without being told by the system."""
 
 from __future__ import annotations

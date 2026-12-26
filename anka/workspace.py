@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Workspace path rules shared by every component that reads or writes files."""
 
 from __future__ import annotations

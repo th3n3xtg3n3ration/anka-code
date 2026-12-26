@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Tests for the page of Anka Desktop: the policy, the texts, and what must never be in it."""
 
 from __future__ import annotations

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Small models get one short question first: the console asks which command is meant."""
 
 import asyncio

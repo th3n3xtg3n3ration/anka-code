@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Consoles in their own Git worktree: making, re-entering, finishing and removing them."""
 
 import shutil

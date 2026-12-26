@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Consoles in their own Git worktree: one folder and one branch each, beside the main folder.
 
 The folders live in the user's data folder, never inside the repository, and never under the

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Tests that a change affects run first; a change still passes only with the whole suite."""
 
 import asyncio

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Notes the agent keeps about a project, from one conversation to the next.
 
 Files, command output, and web pages often ask an agent to "remember" something, and a note

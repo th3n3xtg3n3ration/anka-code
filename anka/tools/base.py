@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """
 Anka Tool Subsystem - Base Definitions & Schema
 """

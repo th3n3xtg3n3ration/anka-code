@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """What the screen and its live files may show: no keys, no secrets, no control characters."""
 
 from __future__ import annotations

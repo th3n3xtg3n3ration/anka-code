@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Turn the limits in new code the other way, to see whether any test notices.
 
 That a line ran does not show that its result was checked. ``x || 1`` treats 0 like a missing

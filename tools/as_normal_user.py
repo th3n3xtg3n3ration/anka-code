@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Run a command as a new user without administrator rights, on a Windows machine of GitHub.
 
 Everybody there is an administrator, and people are not. The user gets a Python of their own, as

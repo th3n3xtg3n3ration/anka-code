@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Helpers with their own conversations, and going back in one."""
 
 import asyncio

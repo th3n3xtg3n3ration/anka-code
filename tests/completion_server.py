@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """A small MCP server for the tests of pictures, tool lists, roots, and timeouts."""
 
 import base64

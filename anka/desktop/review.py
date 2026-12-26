@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Review in Anka Desktop: comments on the lines of a change, and the proof card of a task.
 
 Nothing here invents a fact. The proof card is built from what was recorded: the commands the

@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 # Install or update Anka Code: curl -LsSf <address of this file> | sh
 # ANKA_VERSION=<version> installs that release. uv or pipx is used when one is installed.
 set -eu

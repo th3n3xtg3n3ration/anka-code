@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """A transient live region that draws only on the event loop's thread."""
 
 from __future__ import annotations

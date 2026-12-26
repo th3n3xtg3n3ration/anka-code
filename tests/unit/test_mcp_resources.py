@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """MCP resources: "@server:uri" in a request puts the resource in as data, never as a command."""
 
 import asyncio

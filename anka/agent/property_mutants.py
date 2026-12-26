@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Small changes of Python code that a property must notice: + and -, a number off by one, and a
 return value replaced by an empty one of its kind. The limits and joins are boundaries.py's.
 """

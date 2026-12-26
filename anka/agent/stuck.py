@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Notice when the model is stuck: one call keeps failing, or two calls take turns.
 
 Results count. A model that waits for a server by checking its health again and again is

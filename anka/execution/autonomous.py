@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Let the agent work on a copy, test the result, and apply it as a whole."""
 
 from __future__ import annotations

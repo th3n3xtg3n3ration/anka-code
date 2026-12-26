@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """A private copy of a project, and what became different in it."""
 
 from __future__ import annotations

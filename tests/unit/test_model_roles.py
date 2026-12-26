@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Models for particular jobs: which model each request takes, and where the setting comes from."""
 
 import pytest

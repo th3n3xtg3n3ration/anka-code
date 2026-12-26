@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """What a program reads that follows `anka run --events`: one JSON object per line."""
 
 from __future__ import annotations

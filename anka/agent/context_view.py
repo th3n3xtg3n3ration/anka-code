@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Where the tokens of the next request go, for /context.
 
 The split counts characters, four to a token, so it is an estimate. The total the

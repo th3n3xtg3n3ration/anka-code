@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Projects in other languages are tested without configuration, inside the sandbox."""
 
 import os

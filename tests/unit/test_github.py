@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """From an issue to a pull request, with a real Git remote and a stand-in for gh."""
 
 import importlib

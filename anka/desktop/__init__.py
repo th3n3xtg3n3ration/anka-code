@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Anka Desktop: a window with projects, conversations, changes and specs.
 
 The window is pywebview's, and it shows one page that is kept inside the program. Each open

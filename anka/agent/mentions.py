@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Files named in a request, the way people write them and terminals paste them."""
 
 from __future__ import annotations

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Rules for what must never happen, what is asked about, and what needs no question.
 
 Deny beats ask beats allow. The rules guard against mistakes of a model. They are no boundary

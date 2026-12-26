@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Write the calls of changed functions and methods that the tests make, with plain arguments.
 
 A pytest plugin, copied into the folder of the run beside anka_codec.py; it is not imported by

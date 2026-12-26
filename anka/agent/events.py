@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """What the agent tells its surroundings, and what it asks them."""
 
 from __future__ import annotations

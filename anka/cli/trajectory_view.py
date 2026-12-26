@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """``anka inspect``: show a trajectory file step by step, as text or as JSON lines.
 
 The file may come from anyone, so every text is cleaned of control characters, damaged lines

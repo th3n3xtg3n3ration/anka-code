@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Small models get one short question first: which console command the request means.
 
 A small model picks the right tool among many poorly, but answers one plain question well.

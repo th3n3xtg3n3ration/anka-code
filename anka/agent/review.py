@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """
 V2 Project Generation Architecture - File Code Reviewer & Syntax Validator
 """

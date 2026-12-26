@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Provider adapters used by the model gateway."""
 
 from anka.models.adapters import (

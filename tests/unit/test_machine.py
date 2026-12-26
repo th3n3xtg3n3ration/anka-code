@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """`anka run` for programs: events, exit codes, a time limit, an answer in a given shape."""
 
 import asyncio

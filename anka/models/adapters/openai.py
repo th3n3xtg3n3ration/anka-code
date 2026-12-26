@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """
 Anka Model Adapter - OpenAI (GPT-4o, GPT-4o-mini, o3)
 """

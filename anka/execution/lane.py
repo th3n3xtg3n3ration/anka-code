@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The one place where tasks that run side by side meet."""
 
 from __future__ import annotations

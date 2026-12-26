@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Programs that keep running while the agent works, such as a development server."""
 
 from __future__ import annotations

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Reference solutions for the harder bench tasks; never put in the workspace an agent sees."""
 
 from anka.bench_hard_more import HARD_MORE_TASKS

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Many MCP servers' tools are found on demand, not sent with every request."""
 
 import re

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """edit_file: a change that is in the file already is not a failure; several edits go together."""
 
 import pytest

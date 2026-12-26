@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """What a command changed comes back, whatever its size, and copies stay private and few."""
 
 import asyncio

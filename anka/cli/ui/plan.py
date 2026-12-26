@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Summary and full diff of proposed changes."""
 
 from __future__ import annotations

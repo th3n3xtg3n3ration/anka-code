@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The console's colors, which can change while it runs."""
 
 from __future__ import annotations

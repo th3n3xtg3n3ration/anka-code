@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The small generators that each property test imports: the same in Python, JavaScript and Go.
 
 Each one draws seeded inputs, and a failing input is made smaller until nothing smaller fails.

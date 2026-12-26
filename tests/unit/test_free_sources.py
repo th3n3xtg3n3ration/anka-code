@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Free model sources take over from each other; only agreed sources and free ids are used."""
 
 import datetime as dt

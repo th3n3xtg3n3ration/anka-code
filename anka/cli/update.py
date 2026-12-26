@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """`anka update`, and the daily look for a newer version.
 
 The look is the only request Anka makes without being asked. It goes to one fixed address,

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """What the tools make of typical mistakes: one meaning is put right, a guess is refused."""
 
 import errno

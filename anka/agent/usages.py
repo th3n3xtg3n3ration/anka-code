@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Which files use another one, judged by their import lines."""
 
 from __future__ import annotations

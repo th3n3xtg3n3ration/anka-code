@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """A request that the console runs again on a timer, as `/loop 5m <request>`."""
 
 from __future__ import annotations

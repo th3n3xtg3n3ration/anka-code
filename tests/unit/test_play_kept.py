@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Kept page tests in a turn: which run, what they say, and that they run once a turn ends."""
 
 import functools

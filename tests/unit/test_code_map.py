@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Finding definitions and uses, and agents the user describes."""
 
 import asyncio

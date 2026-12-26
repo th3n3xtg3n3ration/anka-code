@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Harder tasks for ``anka bench --level hard``."""
 
 from __future__ import annotations

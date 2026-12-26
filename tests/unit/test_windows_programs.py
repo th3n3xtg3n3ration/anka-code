@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """On Windows, a program that lies in the project must not run in place of the real one."""
 
 import os

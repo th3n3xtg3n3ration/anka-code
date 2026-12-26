@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """CLI output contract tests for the user-facing task flow."""
 
 import asyncio

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """A scripted language server for tests: the protocol, no analyser.
 
 Run as ``python lsp_server.py MODE``. Lines with ``ERROR: text`` in a document give an error

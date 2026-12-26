@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Checks of a finished change that go beyond "the tests pass"."""
 
 from __future__ import annotations

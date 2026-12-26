@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Commands of the user that run around the work: before and after tools, when a
 conversation starts, when a request arrives or is done, and when Anka has to wait.
 

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """What finished model requests used, kept in one file per month on this computer."""
 
 from __future__ import annotations

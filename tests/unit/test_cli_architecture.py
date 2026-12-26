@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """CLI configuration and workspace detection tests."""
 
 from pathlib import Path

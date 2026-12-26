@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Keeping a page test is a change of the turn: approved, shown, and undone like a file's."""
 
 import functools

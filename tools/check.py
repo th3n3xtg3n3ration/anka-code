@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The short check: formatting, lint, the docs, and the tests of what changed since main.
 
 The whole suite is `pytest`; GitHub runs it for every push.

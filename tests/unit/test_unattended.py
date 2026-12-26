@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Tasks that run on a copy: what they may do, and what reaches the project."""
 
 import asyncio

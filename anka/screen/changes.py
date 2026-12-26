@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The workspace's changes against its last commit, read without running Git's filters.
 
 A repository's own Git configuration can start programs: a file monitor, clean and

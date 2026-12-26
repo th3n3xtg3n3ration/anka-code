@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The docs say what the code does: these fail when one of them falls behind."""
 
 import re

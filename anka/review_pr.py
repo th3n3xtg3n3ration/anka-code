@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Review a branch or a pull request: findings, and with --comment, comments on GitHub.
 
 The code under review is never run. Reviewers only read and search files, with no commands,

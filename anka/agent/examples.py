@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Examples written from the request, run on the old and the new code.
 
 The model is asked once, outside the conversation, to turn each statement of the request into a

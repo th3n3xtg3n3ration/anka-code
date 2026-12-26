@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Specs at the command line: what is shown of them, and running their tasks unattended."""
 
 from __future__ import annotations

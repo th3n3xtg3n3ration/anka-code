@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Anka Desktop's Python side: the api over a real `anka acp` child with a scripted model.
 
 No window is opened here: pywebview is kept out, and the page is not needed.

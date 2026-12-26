@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Put pywebview, which draws the window of Anka Desktop, next to Anka itself."""
 
 from __future__ import annotations

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Choices the model made for the user, where the request left something open.
 
 A request always leaves something open, such as what an empty value means. The model reports

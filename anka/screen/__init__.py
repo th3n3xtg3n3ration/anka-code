@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """
 Anka Screen: a read-only local panel that shows what Anka is doing.
 

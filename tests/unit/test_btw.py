@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """/btw: a side question that uses the conversation, no tools, and is not kept."""
 
 import asyncio

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Copies of a project's files from before a command, so that its changes can be undone.
 
 Small files go one after the other into a single file, which is faster than anything else. Large

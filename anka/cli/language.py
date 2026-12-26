@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The console's language. English texts are the keys of the translations.
 
 Turkish is kept here; the other languages are in ``languages/<code>.json``. A text

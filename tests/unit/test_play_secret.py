@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """A value typed into a password field is never written to disk, in a text, or in the steps kept."""
 
 import functools

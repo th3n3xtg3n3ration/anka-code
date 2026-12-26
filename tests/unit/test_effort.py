@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The effort setting, from the user's word to what each provider is sent."""
 
 import importlib

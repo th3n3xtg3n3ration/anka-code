@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Fit what a model sent to what a tool takes.
 
 Models mix up the names of similar tools of other agents, and send text where a tool

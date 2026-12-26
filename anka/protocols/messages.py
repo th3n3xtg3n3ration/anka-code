@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Message values passed to model adapters."""
 
 from dataclasses import dataclass, field

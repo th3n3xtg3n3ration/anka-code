@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Operating-system isolation for running generated code.
 
 Commands may read the system but can write only inside one scratch directory

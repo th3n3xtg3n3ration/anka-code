@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Where things are defined and used, so that finding out does not mean reading files."""
 
 from __future__ import annotations

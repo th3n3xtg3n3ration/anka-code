@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Work that counts as done only when a command of the user succeeds."""
 
 import json

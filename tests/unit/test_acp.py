@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """`anka acp` over real pipes, with a scripted model."""
 
 import asyncio

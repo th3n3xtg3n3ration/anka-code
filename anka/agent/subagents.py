@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Sub-agents: focused tasks, each in a conversation of its own, side by side.
 
 A "read" sub-agent only searches and reads, and returns a summary. A "write"

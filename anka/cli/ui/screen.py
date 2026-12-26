@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The console's screen: output scrolls away above a prompt that never closes."""
 
 from __future__ import annotations

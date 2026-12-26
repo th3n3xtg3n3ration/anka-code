@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Signing in to MCP servers on the network, as the MCP authorization spec describes it.
 
 Only ``login`` opens a browser, and only ``anka mcp login`` calls it. Everything else

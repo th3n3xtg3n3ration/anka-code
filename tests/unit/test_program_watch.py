@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Watches that pass lines of a program on to the turn, checked with a fake clock."""
 
 import pytest

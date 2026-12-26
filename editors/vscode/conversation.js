@@ -1,3 +1,5 @@
+// Copyright 2026 The Anka Code Authors
+// SPDX-License-Identifier: MIT
 // What was asked and answered in one folder, and what the panel may know and say.
 const path = require('node:path')
 const { verdict } = require('./core')

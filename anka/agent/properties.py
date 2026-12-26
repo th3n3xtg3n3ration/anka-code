@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Requirements checked with inputs nobody thought of: one property test per requirement.
 
 The test runs on a copy of the project, in the sandbox. A property counts as holding only when it

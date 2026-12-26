@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Requirements checked with generated inputs: a property must fail for changed code to count."""
 
 import asyncio

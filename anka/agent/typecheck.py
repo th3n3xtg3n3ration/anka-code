@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Type checkers that run without setup, when the project shows it already uses one.
 
 Only used when the user configured no `lint`. Each checker checks the whole project,

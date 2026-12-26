@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """MCP prompts as console commands: what a server sends is data, never a command."""
 
 import asyncio

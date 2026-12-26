@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """git.auto_commit: commit what a request changed, leave the user's own changes alone."""
 
 import asyncio

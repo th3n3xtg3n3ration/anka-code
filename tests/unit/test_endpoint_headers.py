@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Headers and query of custom endpoints: values from the environment, and never sent on."""
 
 import asyncio

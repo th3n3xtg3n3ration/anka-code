@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Web searches: which service, what it is sent, and who is asked."""
 
 import gzip

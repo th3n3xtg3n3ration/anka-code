@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Replay scenarios on the project's code, one clean start each; run inside the sandbox.
 
 Usage: python runner.py SCENARIOS OUT START END. The project is the working folder. Every

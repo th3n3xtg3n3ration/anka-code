@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Tools from MCP servers: programs the user configured, spoken to over a pipe."""
 
 from __future__ import annotations

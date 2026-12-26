@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Unattended execution of queued tasks for one workspace."""
 
 from __future__ import annotations

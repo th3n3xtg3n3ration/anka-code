@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Which parts of the original JavaScript or TypeScript ran, when something else was executed.
 
 Two sources: the source maps that Node notes along with what ran, and the reports of Jest and

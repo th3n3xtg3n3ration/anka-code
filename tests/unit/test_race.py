@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """A race: several models try the task at once; the tests of the others decide the winner."""
 
 import asyncio

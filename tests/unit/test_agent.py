@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The agent loop with a scripted model, real files, and the real sandbox."""
 
 import asyncio

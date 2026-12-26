@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Showing Anka what the user means on a page: the element under a click, or the one a selector names.
 
 The page is opened the way look_at_page opens it (same browser, same rules for what it may load).

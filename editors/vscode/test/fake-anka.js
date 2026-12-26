@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Copyright 2026 The Anka Code Authors
+// SPDX-License-Identifier: MIT
 // Stands in for Anka: answers with what the test put into FAKE_ANKA.
 const answer = JSON.parse(process.env.FAKE_ANKA || '{}')
 process.stderr.write('● Read a.txt\n')

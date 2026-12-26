@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Instruction files: which there are, when each applies, and how much of them is read.
 
 Besides AGENTS.md, the rule files that other coding tools keep in a project are read, each

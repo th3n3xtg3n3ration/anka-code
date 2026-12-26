@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """New lines that no test runs are named, and nothing is claimed without knowing."""
 
 import json

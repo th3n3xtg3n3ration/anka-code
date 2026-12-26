@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Notes the agent writes itself: who may write them, and what a planted one can do."""
 
 import asyncio

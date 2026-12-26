@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Single key presses while no prompt is on screen."""
 
 from __future__ import annotations

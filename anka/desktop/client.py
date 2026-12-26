@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """One `anka acp` child process for one project, spoken to over JSON-RPC on its pipes.
 
 The child is the same engine the editors use, so approval, the sandbox, the budget and the

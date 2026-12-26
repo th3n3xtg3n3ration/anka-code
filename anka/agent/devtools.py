@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """A small client for the DevTools protocol of one browser page, over a plain socket.
 
 Only what looking at a page needs: a websocket of one connection, text messages, and commands

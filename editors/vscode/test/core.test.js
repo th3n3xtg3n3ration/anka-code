@@ -1,3 +1,5 @@
+// Copyright 2026 The Anka Code Authors
+// SPDX-License-Identifier: MIT
 const assert = require('node:assert')
 const { execFileSync } = require('node:child_process')
 const fs = require('node:fs')

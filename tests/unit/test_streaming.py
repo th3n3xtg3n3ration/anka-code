@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Streaming transports against a real local HTTP server, and what the user sees."""
 
 import asyncio

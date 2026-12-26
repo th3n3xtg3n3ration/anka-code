@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Agents the user describes in a file: their own instructions, and a look at the project.
 
 They read, search, and run commands that change nothing; what they find goes to the

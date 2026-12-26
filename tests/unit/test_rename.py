@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Renaming in all files at once, without touching what the user would not expect."""
 
 import os

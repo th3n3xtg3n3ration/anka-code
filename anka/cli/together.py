@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Copies brought together: their changes tried on one result, then put in the main folder.
 
 Nothing is committed, pushed or deleted by itself. The trial runs in a scratch worktree under

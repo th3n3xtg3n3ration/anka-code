@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Every text the Anka Desktop page shows, in English.
 
 The page gets them with start(), translated by the console (anka/cli/language.py holds the

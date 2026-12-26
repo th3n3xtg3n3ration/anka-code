@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Read-only chat tools and the loop that drives them."""
 
 import subprocess

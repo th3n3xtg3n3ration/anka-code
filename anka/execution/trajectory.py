@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Keep what a run did, one step per JSON line, and read such a file back.
 
 The file is private (mode 0600), is never written through a symbolic link, and holds no known

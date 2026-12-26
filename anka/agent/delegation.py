@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Running sub-agents side by side: their tasks, one shared budget, live progress.
 
 The engine starts each sub-agent. This module checks what was asked, counts what the

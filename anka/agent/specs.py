@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Specs: requirements, a design, and a task list as files that drive the work."""
 
 from __future__ import annotations

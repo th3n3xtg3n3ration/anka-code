@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Tests for `anka screen`: loopback binding, token, Host check, endpoints, escaping."""
 
 from __future__ import annotations

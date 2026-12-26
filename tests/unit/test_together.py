@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Copies brought together: tried on one result, put in the main folder, undone, removed."""
 
 import shutil

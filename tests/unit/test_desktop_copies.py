@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Copies in Anka Desktop: a job in its own copy, found again after a restart, brought together.
 
 The copies are real Git worktrees; the engines are real `anka acp` children with a scripted model.

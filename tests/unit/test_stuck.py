@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """When the model is stuck: the same call failing, or two calls taking turns."""
 
 from anka.agent.stuck import StuckWatch

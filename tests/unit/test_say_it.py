@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Requests in the user's own words: the console carries out the command they mean."""
 
 import asyncio

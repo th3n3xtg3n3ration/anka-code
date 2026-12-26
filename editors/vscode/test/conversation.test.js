@@ -1,3 +1,5 @@
+// Copyright 2026 The Anka Code Authors
+// SPDX-License-Identifier: MIT
 const assert = require('node:assert')
 const test = require('node:test')
 const { Conversation, accept, addStep, nameOf, page, stepReader, viewOf } = require('../conversation')

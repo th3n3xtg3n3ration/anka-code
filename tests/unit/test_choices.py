@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Choices Anka made for the user where the request left something open."""
 
 import pytest

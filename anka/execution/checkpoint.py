@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Restore points for applied changes, so unattended work can be undone."""
 
 from __future__ import annotations

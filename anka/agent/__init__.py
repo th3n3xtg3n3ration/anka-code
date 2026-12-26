@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The agent: a model that works on a project step by step with tools."""
 
 from anka.agent.engine import Agent, TurnReport

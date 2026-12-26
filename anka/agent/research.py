@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Helpers that look into questions side by side, each in a conversation of its own.
 
 What they read stays with them; the agent gets only their answers. That keeps

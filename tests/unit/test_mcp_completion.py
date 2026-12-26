@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """MCP for unattended runs, pictures, tool filters, approvals, list changes, roots, timeouts."""
 
 import asyncio

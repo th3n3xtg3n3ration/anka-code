@@ -34,6 +34,7 @@ Waiting for a test is no stop: the next part begins meanwhile.
 
 - Python 3.9 and later, on macOS, Linux and Windows. No new dependency without an agreed reason.
 - Short and plain. A comment says why, not what the next line does.
+- Every code file starts with the two copyright lines; `python tools/headers.py` adds them.
 - Texts for people go through `t()`: English is the key, and every language in `anka/cli/languages` has it.
 - What belongs to one provider stays in `anka/gateway` and `anka/models`.
 

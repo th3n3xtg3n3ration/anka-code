@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Console behavior, driven through its real command dispatch."""
 
 import asyncio

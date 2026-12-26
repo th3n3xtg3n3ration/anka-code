@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The built-in tools a small local model is shown. Every other tool stays callable by name."""
 
 from __future__ import annotations

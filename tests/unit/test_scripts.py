@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Checks for TypeScript and compiled JavaScript: what ran, and which tests a change concerns.
 
 The tools themselves are not needed: what TypeScript's compiler made is part of this file, and a

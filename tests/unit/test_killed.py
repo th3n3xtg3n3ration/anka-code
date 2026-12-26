@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """A worker that is killed: its task is taken again, and nothing it wrote is left half done."""
 
 import importlib.util

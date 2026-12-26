@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Durable task queue shared by the CLI, the worker, and the API."""
 
 from __future__ import annotations

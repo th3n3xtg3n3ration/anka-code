@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Plugins: commands, skills, and agents that others wrote, installed from Git or a folder.
 
 This is the reading side. Installing is in anka/cli/plugins.py; it writes the folders read here.

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Which JavaScript and TypeScript tests a change concerns, and how to run only those.
 
 Jest and Vitest find related tests themselves. What the files name is still compared with what

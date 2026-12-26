@@ -1,3 +1,5 @@
+// Copyright 2026 The Anka Code Authors
+// SPDX-License-Identifier: MIT
 // Anka Code for VS Code: ask, look at the change as a diff, apply it or not.
 const crypto = require('node:crypto')
 const path = require('node:path')

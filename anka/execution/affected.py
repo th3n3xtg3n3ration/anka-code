@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Which tests a change concerns, and how to run only those.
 
 They can only show that a change is wrong. That it is right takes the whole suite.

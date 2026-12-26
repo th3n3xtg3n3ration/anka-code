@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Trajectory files: what is kept, how secrets stay out, how the file is protected and read."""
 
 import json

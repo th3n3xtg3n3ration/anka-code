@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """How `anka comments` and `/comments` show what was asked and what became of it."""
 
 from __future__ import annotations

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Replies that end too early: a promise to edit with no edit, a cut-off answer, the last step."""
 
 import subprocess

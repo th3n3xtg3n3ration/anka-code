@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """From a GitHub issue to a pull request, through the GitHub CLI.
 
 The user's checkout stays as it is: the work happens on the newest state of the

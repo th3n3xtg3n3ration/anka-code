@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Language servers: framing, columns, URIs, give-up rules, and the diagnostics compared with before.
 
 The servers here are tests/lsp_server.py, run without the sandbox so that the tests also pass on

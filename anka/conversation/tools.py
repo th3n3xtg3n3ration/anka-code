@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Read-only project tools that chat models can call.
 
 The protocol is plain text so that it works with every provider and with local

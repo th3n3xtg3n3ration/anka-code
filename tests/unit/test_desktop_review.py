@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Review in Anka Desktop, over a real `anka acp` child with the scripted model.
 
 The child writes down what the model was sent, so each test can see the request itself.

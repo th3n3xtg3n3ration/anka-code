@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Anka Code. Writes code. Runs the tests. Fixes what broke."""
 
 __version__ = "0.31.0"

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Tools of other programs: starting, calling, asking, and ending them."""
 
 import asyncio

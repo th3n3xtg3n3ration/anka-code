@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Instruction files in the folders above and below, and the rule files of other tools."""
 
 import subprocess

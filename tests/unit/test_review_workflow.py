@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The pull request review in GitHub Actions: the documented workflow and the action's review step."""
 
 import os

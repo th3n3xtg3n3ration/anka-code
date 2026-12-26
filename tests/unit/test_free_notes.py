@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """When free models take over from each other, the user is told once, in one calm line."""
 
 from io import StringIO

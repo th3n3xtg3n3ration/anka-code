@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Pictures that belong to a request: finding, reading, and pasting them."""
 
 from __future__ import annotations

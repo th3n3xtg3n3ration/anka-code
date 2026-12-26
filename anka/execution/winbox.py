@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The sandbox on Windows: an AppContainer without any capability of Windows, in a job.
 
 Such a process reaches only what an ACL names its container for, and Windows gives the network

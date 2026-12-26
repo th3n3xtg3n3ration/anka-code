@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Specs: three files that drive the work, and whose boxes only tested work ticks."""
 
 import asyncio

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """MCP servers on the network, spoken to with one HTTP request per message."""
 
 from __future__ import annotations

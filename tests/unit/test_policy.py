@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Rules of deny, ask and allow, and the ways around them that must not work."""
 
 import pytest

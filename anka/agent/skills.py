@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Skills: folders with instructions for one kind of task, read only when needed.
 
 The format is the open one of agentskills.io, so skills made for other agents work.

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Programs that keep running, and formatters after a change."""
 
 import asyncio

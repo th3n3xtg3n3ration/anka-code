@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """tools/try_examples.py: the examples check on the solutions of a bench run, with a scripted model."""
 
 import json

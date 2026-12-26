@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Ask for the user's attention: the terminal's bell, or a notification on the desktop."""
 
 from __future__ import annotations

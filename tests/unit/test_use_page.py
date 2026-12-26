@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """use_page: steps a person takes on a page, names found the way a person names them."""
 
 import functools

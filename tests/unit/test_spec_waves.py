@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Tasks that need nothing from each other run side by side, each in a copy of its own."""
 
 import asyncio

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Work in threads that nobody abandons."""
 
 from __future__ import annotations

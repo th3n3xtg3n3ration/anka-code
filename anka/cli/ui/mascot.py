@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Anka's mascot: a small animated picture of what Anka is doing.
 
 Pictures are grids of letters, one per pixel. A terminal cell shows two pixels,

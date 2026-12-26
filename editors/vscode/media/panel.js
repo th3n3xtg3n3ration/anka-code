@@ -1,3 +1,5 @@
+// Copyright 2026 The Anka Code Authors
+// SPDX-License-Identifier: MIT
 // The panel: shows what the extension sends, and sends back what the user does.
 ;(() => {
   const vscode = acquireVsCodeApi()

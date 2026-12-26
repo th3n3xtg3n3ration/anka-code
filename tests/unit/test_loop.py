@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The /loop timer, checked with a fake clock: nothing here waits for real time."""
 
 import asyncio

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Goal mode: /goal keeps working until a command of the user succeeds."""
 
 import asyncio

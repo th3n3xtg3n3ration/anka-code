@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """New attempts after a failure, and tasks that meet when they are applied."""
 
 import asyncio

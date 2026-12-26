@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Promises whose breach loses the user's work or lets a stranger's project do harm."""
 
 import asyncio

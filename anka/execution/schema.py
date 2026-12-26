@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Check a JSON value against the common part of JSON Schema."""
 
 from __future__ import annotations

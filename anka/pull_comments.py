@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """The open review comments of a pull request, as a task for the model.
 
 Reading is all that happens here: nothing is posted, resolved, or pushed. Everybody can

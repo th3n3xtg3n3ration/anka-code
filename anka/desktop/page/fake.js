@@ -1,3 +1,5 @@
+// Copyright 2026 The Anka Code Authors
+// SPDX-License-Identifier: MIT
 // Development and tests only: a stand-in for the window's API, so the page opens in a browser
 // with the example data of the design and a scripted run. It is not part of the page that
 // anka/desktop/page.py serves. The texts come from window.__ANKA_TEXTS__ when a harness sets it.

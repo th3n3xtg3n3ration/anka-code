@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Tool calls on the wire: what each provider is sent and how replies are read."""
 
 import json

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """use_page in the agent: offered with a browser and pages, and one check after a page changed."""
 
 import subprocess

@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Kept page tests: written where people can read them, run again without a model."""
 
 import importlib

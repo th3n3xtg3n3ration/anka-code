@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Saved conversations: titles, copies, the list, and the search."""
 
 import json
