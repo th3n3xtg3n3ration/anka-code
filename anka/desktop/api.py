@@ -30,8 +30,10 @@ from anka.agent.pages import find_browser
 from anka.agent.point import Check, Mark, PointError
 from anka.agent.specs import SpecError, find_spec
 from anka.cli import language, together
+from anka.cli import worktree as worktrees
 from anka.cli.language import t
 from anka.cli.worktree import WorktreeError
+from anka.desktop import copies as copy_view
 from anka.desktop import review
 from anka.desktop.client import STOP_WAIT_SECONDS, AcpClient, EngineError, anka_command
 from anka.desktop.review import ReviewError
@@ -90,11 +92,23 @@ class _Pointed:
 
 
 class _Project:
-    """One folder open in the app: its engine, its conversations and its spec runs."""
+    """One folder open in the app: its engine, its conversations and its spec runs.
 
-    def __init__(self, root: Path, command: Optional[List[str]], api: "Api") -> None:
+    A copy (`copy_of` names its main folder) is a worktree the app made for one job; it has its
+    own engine and is listed under its main folder.
+    """
+
+    def __init__(
+        self,
+        root: Path,
+        command: Optional[List[str]],
+        api: "Api",
+        copy_of: str = "",
+        copy_name: str = "",
+    ) -> None:
         self.root = root
-        self.name = root.name or str(root)
+        self.copy_of = copy_of
+        self.name = copy_name or root.name or str(root)
         self.conversations: Dict[str, Dict[str, str]] = {}
         self.runs: Dict[str, _Run] = {}
         self.comments: Dict[str, Dict[str, Any]] = {}
@@ -280,6 +294,23 @@ def _remembered() -> List[str]:
     return [item for item in folders if isinstance(item, str)] if isinstance(folders, list) else []
 
 
+def _remembered_copies() -> List[Dict[str, str]]:
+    """The copies the app made, as the folder of each, its main folder and its name."""
+    try:
+        data = json.loads((config_root() / REMEMBERED).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    found = data.get("copies") if isinstance(data, dict) else None
+    if not isinstance(found, list):
+        return []
+    keys = ("root", "main", "name")
+    return [
+        item
+        for item in found
+        if isinstance(item, dict) and all(isinstance(item.get(k), str) for k in keys)
+    ]
+
+
 def _picture_url(picture: Optional[Dict[str, str]]) -> str:
     """A picture of a page as an image address: the page allows data: pictures and nothing else."""
     if not picture:
@@ -315,6 +346,7 @@ class Api:
         # Turns sent with a marked element: the mark and the changed files when they were sent.
         self._pointed_turns: Dict[str, Tuple[Mark, frozenset]] = {}
         self._asks: Dict[str, _Ask] = {}
+        self._last_together: Dict[str, Any] = {}  # main folder -> the last check of its copies.
         self._closed = False
         self._methods: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
             "start": self._start,
@@ -344,10 +376,13 @@ class Api:
             "together": self._together,
             "bring_in": self._bring_in,
             "remove_copies": self._remove_copies,
+            "fit": self._fit,
         }
         for path in _remembered():
             if os.path.isdir(path):
                 self._open(Path(path))
+        for item in _remembered_copies():
+            self._open_remembered_copy(item)
         if folder is not None:
             self._open(Path(folder))
         self._save()
@@ -407,20 +442,46 @@ class Api:
 
     # Folders ---------------------------------------------------------------
 
-    def _open(self, path: Path) -> _Project:
+    def _open(self, path: Path, copy_of: str = "", copy_name: str = "") -> _Project:
         root = path.expanduser().resolve()
         key = str(root)
         if key not in self._projects:
-            self._projects[key] = _Project(root, self._command, self)
+            self._projects[key] = _Project(root, self._command, self, copy_of, copy_name)
         return self._projects[key]
+
+    def _open_remembered_copy(self, item: Dict[str, str]) -> None:
+        """A copy the app made earlier is found again while its worktree is still there."""
+        main = self._projects.get(item["main"])
+        if main is None or not os.path.isdir(item["root"]):
+            return
+        try:
+            listed = worktrees.listing(main.root)
+        except WorktreeError:
+            return
+        for name, _branch, path, _changed in listed:
+            if name == item["name"] and str(path.resolve()) == item["root"]:
+                self._open(Path(item["root"]), copy_of=item["main"], copy_name=name)
 
     def _save(self) -> None:
         config_root().mkdir(parents=True, exist_ok=True)
-        data = {"projects": list(self._projects)}
+        projects = [key for key, item in self._projects.items() if not item.copy_of]
+        copies = [
+            {"root": key, "main": item.copy_of, "name": item.name}
+            for key, item in self._projects.items()
+            if item.copy_of
+        ]
+        data = {"projects": projects, "copies": copies}
         atomic_write(config_root() / REMEMBERED, json.dumps(data, indent=2).encode("utf-8"))
 
     def _summary(self) -> List[Dict[str, str]]:
-        return [{"root": key, "name": project.name} for key, project in self._projects.items()]
+        return [
+            {
+                "root": key,
+                "name": project.name,
+                **({"copy_of": project.copy_of} if project.copy_of else {}),
+            }
+            for key, project in self._projects.items()
+        ]
 
     def _pick_folder(self) -> str:
         if self._window is None:
@@ -517,6 +578,11 @@ class Api:
 
     def _new_conversation(self, args: Dict[str, Any]) -> Dict[str, Any]:
         project = self._project(args)
+        where = args.get("copy", "here")
+        if where not in ("here", "own"):
+            raise Refused(t("A job runs in this folder or in its own copy"))
+        if where == "own":
+            project = self._copy_for_job(self._main_of(project))
         engine = self._engine(project)
         result = engine.call("session/new", {"cwd": str(project.root), "mcpServers": []})
         identity = result.get("sessionId") if isinstance(result, dict) else None
@@ -525,7 +591,27 @@ class Api:
         record = {"id": identity, "title": "", "state": "idle", "updated": _now()}
         with self._cond:
             project.conversations[identity] = record
-        return {"conversation": dict(record)}
+        return {
+            "conversation": dict(record),
+            "root": str(project.root),
+            "name": project.name,
+            "copy_of": project.copy_of,
+        }
+
+    def _main_of(self, project: _Project) -> _Project:
+        if not project.copy_of or project.copy_of not in self._projects:
+            return project
+        return self._projects[project.copy_of]
+
+    def _copy_for_job(self, main: _Project) -> _Project:
+        """A copy of the folder for one job: a worktree the app makes, with its own engine."""
+        try:
+            session = worktrees.start(main.root)
+        except WorktreeError as exc:
+            raise Refused(str(exc)) from exc
+        project = self._open(session.folder, copy_of=str(main.root), copy_name=session.name)
+        self._save()
+        return project
 
     def _send(self, args: Dict[str, Any]) -> Dict[str, Any]:
         project, record = self._conversation(args)
@@ -766,7 +852,20 @@ class Api:
             "stored": self._stored(sessions, project),
             "comments": review.comments_view(project.root, project.comments),
             "last_change": review.last_change_view(project.root),
+            "copy_of": project.copy_of,
+            **self._copy_facts(project),
         }
+
+    @staticmethod
+    def _copy_facts(project: _Project) -> Dict[str, Any]:
+        """Whether a job here can have its own copy, and in words why not."""
+        if project.copy_of:
+            return {"can_copy": False, "copy_reason": ""}
+        try:
+            worktrees._repository(project.root)
+        except WorktreeError as exc:
+            return {"can_copy": False, "copy_reason": str(exc)}
+        return {"can_copy": True, "copy_reason": ""}
 
     def _stored(self, found: List[Dict[str, Any]], project: _Project) -> List[Dict[str, str]]:
         """Earlier conversations of this folder that are not open here; each can be opened."""
@@ -866,39 +965,134 @@ class Api:
         return given
 
     def _together(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Try the copies together. Slow: the tests run, and the page waits for the answer."""
         project = self._project(args)
         try:
             result = together.check(project.root, self._copies(args))
         except WorktreeError as exc:
             raise Refused(str(exc)) from exc
-        return {"lines": together.describe(result), "included": result.included}
+        with self._cond:
+            self._last_together[str(project.root)] = result
+        return {
+            "lines": together.describe(result),
+            "included": result.included,
+            "result": copy_view.together_view(result),
+        }
+
+    def _copies_busy(self, project: _Project, names: List[str]) -> bool:
+        """A conversation of the folder or of a chosen copy is at work, or a spec run is."""
+        with self._cond:
+            if any(item["state"] in WORKING for item in project.conversations.values()):
+                return True
+            if project.runs:
+                return True
+            for other in self._projects.values():
+                chosen = other.copy_of == str(project.root) and (not names or other.name in names)
+                if chosen and any(
+                    item["state"] in WORKING for item in other.conversations.values()
+                ):
+                    return True
+        return False
 
     def _bring_in(self, args: Dict[str, Any]) -> Dict[str, Any]:
         project = self._project(args)
-        with self._cond:
-            busy = any(item["state"] in WORKING for item in project.conversations.values())
-            if busy or project.runs:
-                raise Refused(t("Wait until the work stops, then bring the copies in"))
+        names = self._copies(args)
+        if self._copies_busy(project, names):
+            raise Refused(t("Wait until the work stops, then bring the copies in"))
         try:
-            result = together.bring_in(project.root, self._copies(args))
+            # What was tried goes in as it was tried, without running minutes of tests again.
+            tried = self._last_together.pop(str(project.root), None)
+            fits = tried is not None and names and sorted(tried.included) == sorted(names)
+            if fits and together.still_current(tried):
+                result = together.apply(tried)
+            else:
+                result = together.bring_in(project.root, names)
         except WorktreeError as exc:
             raise Refused(str(exc)) from exc
         self._emit({"type": "changed", "conversation": "", "root": str(project.root)})
-        return {"lines": together.describe(result), "files": result.brought}
+        return {
+            "lines": together.describe(result),
+            "files": result.brought,
+            "result": copy_view.together_view(result),
+        }
 
     def _remove_copies(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Remove copies whose changes are all in the main folder. Nothing unsaved is lost."""
         project = self._project(args)
+        names = self._copies(args)
         if args.get("confirmed") is not True:
             raise Refused(t("Removing a copy needs your yes first"))
-        with self._cond:
-            busy = any(item["state"] in WORKING for item in project.conversations.values())
-            if busy or project.runs:
-                raise Refused(t("Wait until the work stops, then remove the copies"))
+        if not names:
+            raise Refused(t("Name the copies one by one"))
+        if self._copies_busy(project, names):
+            raise Refused(t("Wait until the work stops, then remove the copies"))
         try:
-            removed = together.remove_brought(project.root, self._copies(args), lambda _: True)
+            together.remove_brought(project.root, names, confirm=lambda _name: False)
         except WorktreeError as exc:
             raise Refused(str(exc)) from exc
+        with self._cond:
+            found = [
+                item
+                for item in self._projects.values()
+                if item.copy_of == str(project.root) and item.name in names
+            ]
+        for item in found:
+            self._close(item)
+            with self._cond:
+                self._projects.pop(str(item.root), None)
+        try:
+            removed = together.remove_brought(project.root, names, confirm=lambda _name: True)
+        except WorktreeError as exc:
+            raise Refused(str(exc)) from exc
+        self._save()
+        self._emit({"type": "changed", "conversation": "", "root": str(project.root)})
         return {"removed": removed}
+
+    def _fit(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Hand a conflict to the copy's job: the other side's change goes along as data."""
+        project = self._project(args)
+        name = self._text(args, "name", LIMIT_SHORT)
+        result = self._last_together.get(str(project.root))
+        if result is None:
+            raise Refused(t("Check the copies together first"))
+        verdict = result.combined.get(name) or result.alone.get(name)
+        if verdict is None or verdict.clean or not verdict.conflicts:
+            raise Refused(t("This copy has no conflict to fit"))
+        with self._cond:
+            copy = next(
+                (
+                    item
+                    for item in self._projects.values()
+                    if item.copy_of == str(project.root) and item.name == name
+                ),
+                None,
+            )
+            record = list(copy.conversations.values())[-1] if copy and copy.conversations else None
+        if record is None:
+            raise Refused(t("Open a job in this copy first, then it can make its change fit"))
+        sides = []
+        for path in verdict.conflicts:
+            for other in result.copies:
+                if other.name != name and path in other.files:
+                    sides.append(
+                        {
+                            "file": path,
+                            "from": t("copy {name}", name=other.name),
+                            "diff": self._diff_between(project, other, path),
+                        }
+                    )
+        message = copy_view.fit_message(name, sides)
+        self._send({"conversation": record["id"], "text": message})
+        return {"conversation": record["id"]}
+
+    @staticmethod
+    def _diff_between(project: _Project, other: Any, path: str) -> str:
+        """One copy's change to one file, as the copy's own commits show it, cut short."""
+        found = worktrees._git(
+            project.root, "diff", "--no-ext-diff", "--no-color", other.base, other.commit,
+            "--", path,
+        )  # fmt: skip
+        return found.stdout[: copy_view.DIFF_CHARS] if found.returncode == 0 else ""
 
     def _open_link(self, args: Dict[str, Any]) -> Dict[str, Any]:
         url = self._text(args, "url", LIMIT_URL)

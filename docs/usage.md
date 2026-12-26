@@ -491,6 +491,25 @@ is kept with its conversation, and the command to run the tests yourself can be 
 Earlier conversations of the folder are listed under the conversations. Opening one shows what
 the user typed, its answers and its steps, and it goes on from there.
 
+### Jobs in their own copy
+
+A new job says where it runs: **In this folder**, or **In its own copy**. The copy is a Git
+worktree that starts from the folder's last commit; the job has its own engine there, and it is
+listed under its project with an "Own copy" note. Changes, comments, Undo, the proof and the page
+view of that job work on the copy. The default is the copy when other work runs in the folder
+and the folder is a Git repository. A folder that is not a repository says why it cannot have a
+copy. Copies are found again after the window is closed and opened.
+
+When copies have changes, the changes column has a **Bring together** card. Tick the copies,
+then **Check**: the tests run once on the copies merged in order, which can take several
+minutes, and the window stays usable meanwhile. The card says per copy whether it goes in
+cleanly, which files conflict, which copies change the same files, and whether the tests pass.
+**Bring in** puts the copies that go in into this folder as uncommitted changes; the Undo of the
+folder takes them back. It is refused in words while a job of the folder or a chosen copy is at
+work. For a conflict, **Let the job make it fit** sends the copy's job a request with the other
+side's change as quoted data. **Remove copy** asks first and only removes a copy whose changes
+are all in the folder already.
+
 The window is drawn by [pywebview](https://pywebview.flowrl.com). The first time, Anka asks
 whether to install it next to itself. On Linux it also needs GTK or Qt from your distribution.
 
@@ -1270,8 +1289,7 @@ result, and the project's tests run once on it, in the sandbox.
 - In the console: `/together` checks the copies and then asks "Bring them in?"; "bring my copies
   together" starts the same. `/race MODEL,MODEL task` runs the race of `anka run --race` after
   asking, since it costs as much as all the models together.
-- Anka Desktop's `together`, `bring_in` and `remove_copies` methods do the same; the window does
-  not yet show a card for them.
+- Anka Desktop shows the same check and bring-in as the **Bring together** card (see above).
 
 ## Settings and files
 

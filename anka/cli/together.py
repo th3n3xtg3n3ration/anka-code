@@ -355,6 +355,20 @@ def bring_in(cwd: Path, names: Sequence[str]) -> Together:
     return apply(check(cwd, names))
 
 
+def still_current(result: Together) -> bool:
+    """Whether the copies are as they were when they were tried."""
+    wanted = {copy.name: copy for copy in result.copies if copy.name in result.included}
+    try:
+        now = {copy.name: copy for copy in _copies(result.root, sorted(wanted))}
+        return all(
+            worktrees._done(result.root, "rev-parse", f"{now[name].commit}^{{tree}}")
+            == worktrees._done(result.root, "rev-parse", f"{copy.commit}^{{tree}}")
+            for name, copy in wanted.items()
+        )
+    except WorktreeError:  # Such as a copy that was removed.
+        return False
+
+
 def apply(result: Together) -> Together:
     """Bring in what a check found, if its tests allow it and the main folder is unchanged."""
     if not result.included:

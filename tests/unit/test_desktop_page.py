@@ -39,6 +39,10 @@ APP_CALLS = {
     "open_link",
     "run_task",
     "run_rest",
+    "together",
+    "bring_in",
+    "remove_copies",
+    "fit",
 }
 TABS = ("tab_requirements", "tab_design", "tab_tasks")
 MODES = ("mode_ask", "mode_auto", "mode_plan")

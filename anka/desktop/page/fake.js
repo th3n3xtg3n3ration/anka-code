@@ -6,9 +6,12 @@
   const texts = window.__ANKA_TEXTS__ || {}
   const shop = '/Users/example/shop'
   const blog = '/Users/example/blog'
+  const copyA = '/Users/example/.local/share/anka/worktrees/calm-otter-1a2b'
+  const copyB = '/Users/example/.local/share/anka/worktrees/quiet-maple-9c'
   const lines = (rows) => rows.map(([kind, old, next, text]) => ({ kind, old, new: next, text }))
   const data = {
     [shop]: {
+      can_copy: true,
       stored: [{ id: 'session-eski1', title: 'Eski sepet işi', updated: '2026-12-20T10:00:00+03:00' }],
       last_change: {
         id: 'cp1',
@@ -92,6 +95,51 @@
         { id: 'kargo', title: 'Kargo ücreti hatası', state: 'done', updated: '2026-12-25T18:00:00' },
       ],
     },
+    [copyA]: {
+      copy_of: shop,
+      changes: {
+        files: [
+          {
+            path: 'shop/fees.py',
+            added: 3,
+            removed: 0,
+            lines: lines([
+              ['+', null, 1, 'FEE = 2'],
+              ['+', null, 2, ''],
+              ['+', null, 3, 'def fee(total):'],
+            ]),
+          },
+        ],
+        added: 3,
+        removed: 0,
+      },
+      specs: [],
+      queue: [],
+      cost_today: 0,
+      conversations: [{ id: 'kargo-kopya', title: 'Kargo ücreti', state: 'done', updated: '2026-12-26T09:00:00' }],
+    },
+    [copyB]: {
+      copy_of: shop,
+      changes: {
+        files: [
+          {
+            path: 'shop/cart.py',
+            added: 1,
+            removed: 1,
+            lines: lines([
+              ['-', 15, null, '    return amount'],
+              ['+', null, 15, '    return amount * 0.9'],
+            ]),
+          },
+        ],
+        added: 1,
+        removed: 1,
+      },
+      specs: [],
+      queue: [],
+      cost_today: 0,
+      conversations: [{ id: 'indirim-kopya', title: 'İndirim oranı', state: 'waiting', updated: '2026-12-26T10:05:00' }],
+    },
     [blog]: {
       changes: { files: [], added: 0, removed: 0 },
       specs: [],
@@ -172,6 +220,8 @@
           version: '0.28.0',
           projects: [
             { root: shop, name: 'shop' },
+            { root: copyA, name: 'calm-otter-1a2b', copy_of: shop },
+            { root: copyB, name: 'quiet-maple-9c', copy_of: shop },
             { root: blog, name: 'blog' },
           ],
         }
@@ -194,7 +244,35 @@
           }
         })
       }
-      if (name === 'new_conversation') return { ok: true, conversation: { id: 'yeni-is', title: 'Untitled', state: 'idle' } }
+      if (name === 'new_conversation') {
+        const root = args.copy === 'own' ? copyA : args.root
+        return { ok: true, root, name: root.split('/').pop(), copy_of: args.copy === 'own' ? shop : undefined, conversation: { id: 'yeni-is', title: 'Untitled', state: 'idle' } }
+      }
+      if (name === 'together' || name === 'bring_in') {
+        const sides = [
+          { name: 'calm-otter-1a2b', state: 'in', files: ['shop/fees.py'], conflicts: [], reason: '' },
+          { name: 'quiet-maple-9c', state: 'conflict', files: ['shop/cart.py'], conflicts: ['shop/cart.py'], reason: '' },
+        ]
+        const brought = name === 'bring_in' ? ['shop/fees.py'] : []
+        return {
+          ok: true,
+          included: ['calm-otter-1a2b'],
+          lines: [],
+          result: {
+            copies: sides,
+            included: ['calm-otter-1a2b'],
+            overlaps: [],
+            overlap_words: [],
+            tests: { status: 'passed', reason: '' },
+            culprits: [],
+            unchecked: 0,
+            brought,
+          },
+          files: brought,
+        }
+      }
+      if (name === 'remove_copies') return { ok: true, removed: args.names }
+      if (name === 'fit') return { ok: true, conversation: 'indirim-kopya' }
       if (name === 'send') {
         if (args.conversation === conversationId) {
           script()
@@ -285,6 +363,24 @@
       const button = [...document.querySelectorAll('#approvals button')].find((element) => element.textContent.includes('Reddet'))
       if (button) button.click()
     })
+  }
+  if (location.hash.includes('together')) {
+    later(1500, () => {
+      const button = document.querySelector('.together .actions .btn')
+      if (button) button.click()
+    })
+  }
+  if (location.hash.includes('bring')) {
+    later(2600, () => {
+      const button = document.querySelector('.together .actions .btn.primary')
+      if (button && !button.disabled) button.click()
+    })
+  }
+  if (location.hash.includes('aside')) {
+    later(900, () => document.getElementById('changes-toggle').click())
+  }
+  if (location.hash.includes('newjob')) {
+    later(1200, () => document.getElementById('new-job').click())
   }
   if (location.hash.includes('spec')) {
     later(1500, () => {
