@@ -2,28 +2,83 @@
 
 The command is `anka`, and Anka is what this guide calls the agent.
 
+What do you want to do?
+
+**Start working**
+
 - [Say it in your own words](#say-it-in-your-own-words)
 - [The console](#the-console)
+- [Work in a second copy of the project](#two-consoles-on-one-project)
+- [Open the window, the screen or the editor](#anka-desktop)
+- [A screen of your work](#a-screen-of-your-work)
+- [In VS Code](#in-vs-code)
+
+**Change code**
+
+- [One task from the command line](#one-task-from-the-command-line)
+- [Going on from there](#going-on-from-there)
+- [While you write](#while-you-write)
+- [Larger work from a spec](#larger-work-from-a-spec)
+- [Checking requirements with inputs nobody thought of](#checking-requirements-with-inputs-nobody-thought-of)
+- [Several models at once](#several-models-at-once)
+
+**Check the work**
+
+- [Tests](#tests)
+- [Formatters](#formatters)
+- [Linters and type checkers](#linters-and-type-checkers)
+- [Looking at a web page](#looking-at-a-web-page)
+- [Showing Anka an element of a page](#showing-anka-an-element-of-a-page)
+- [Reviewing a branch or a pull request](#reviewing-a-branch-or-a-pull-request)
+- [Reviewing pull requests in GitHub Actions](#reviewing-pull-requests-in-github-actions)
+- [When GitHub's checks fail](#when-githubs-checks-fail)
+
+**Let Anka work without you**
+
+- [Working without you](#working-without-you)
+- [Goal: work until a command succeeds](#goal-work-until-a-command-succeeds)
+- [Keeping the steps of a run](#keeping-the-steps-of-a-run)
+- [Again and again](#again-and-again)
+- [From a GitHub issue to a pull request](#from-a-github-issue-to-a-pull-request)
+- [Trying again](#trying-again)
+
+**Decide what Anka may do**
+
 - [What Anka may do](#what-anka-may-do)
+- [Hooks](#hooks)
+
+**Teach Anka about the project**
+
 - [Project instructions and your own commands](#project-instructions-and-your-own-commands)
 - [Skills](#skills)
 - [Your own agents](#your-own-agents)
 - [Plugins from Git or a folder](#plugins-from-git-or-a-folder)
-- [One task from the command line](#one-task-from-the-command-line)
-- [In VS Code](#in-vs-code)
-- [Working without you](#working-without-you)
-- [Tests](#tests)
 - [Formatters](#formatters)
-- [Linters and type checkers](#linters-and-type-checkers)
-- [Hooks](#hooks)
+- [Language servers](#language-servers)
+
+**Choose models and keys**
+
 - [Models and keys](#models-and-keys)
+- [A model for some jobs](#a-model-for-some-jobs)
+- [Which model is good enough?](#which-model-is-good-enough)
+- [What it cost](#what-it-cost)
+- [Your own model server](#your-own-model-server)
+- [Models that write their calls as text](#models-that-write-their-calls-as-text)
+
+**Give Anka more to read and use**
+
 - [PDF files](#pdf-files)
 - [Pictures](#pictures)
 - [Web search](#web-search)
-- [Your own model server](#your-own-model-server)
 - [MCP servers](#mcp-servers)
+
+**Settings, files and other programs**
+
 - [Settings and files](#settings-and-files)
+- [Committing after each request](#committing-after-each-request)
 - [REST API](#rest-api)
+
+Commands are listed in [The console](#the-console) and [One task from the command line](#one-task-from-the-command-line).
 
 ## Say it in your own words
 
@@ -40,12 +95,12 @@ languages of the console, and Anka does what the matching command would do:
 Anka shows the command it runs as `→ /command`, so you learn the command, and
 you can always type it yourself. Commands stay for those who like them.
 
-Smaller models, such as local ones, free ones, and models with mini, nano, small or 14b or
-less in their name, pick the command less reliably. For a short line of words they get one
-extra short request first, which only asks which command the line means and costs a few
-tokens. With such a model, undo, new and
-commands that are easily mistaken for coding work, such as rename or theme, always ask first; "No"
-makes it a normal request.
+Smaller models, such as local ones, free ones, and models with mini, nano, small, lite or
+tiny in their name, or a size of 14b or less, pick the command less reliably. For a short
+line of words they get one extra short request first, which only asks which command the
+line means and costs a few tokens. With such a model, undo, new and
+commands that are easily mistaken for coding work, such as rename or theme, always ask
+first; "No" makes it a normal request.
 
 Some things Anka asks about first, with the whole command shown and No as the
 default: undo, rewind, new, resume, fork, loop, goal, work, queue changes,
@@ -76,12 +131,16 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `Ctrl+R` | Search earlier requests |
 | `Ctrl+G` | Write the request in your editor |
 | `Ctrl+J` or `Esc Enter` | New line |
+| `Tab` | Complete a command, or a name after `@` |
+| `Up` in an empty box | Take back the last request that waits |
+| `Ctrl+C` while Anka works | Stop the current work, as `Esc` does |
+| `Ctrl+L` | Clear the screen |
 | `Ctrl+C` twice, or `Ctrl+D` | Leave |
 
 | Command | Purpose |
 | --- | --- |
 | `/plan [request]` | Think a change through first, without touching files |
-| `/spec [new\|list\|run] …` | Requirements, design, and tasks as files, and working through them; see below |
+| `/spec [new\|list\|run\|check] …` | Requirements, design, and tasks as files, and working through them; `check` tests each requirement; see below |
 | `/review [branch] [focus]` | Look for bugs in the uncommitted changes, or in all since a branch |
 | `/commit [hint]` | Commit the current changes with a fitting message |
 | `/pr [hint]` | Open a pull request for the work on this branch |
@@ -94,6 +153,8 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `/loop <5m> <request>` | Run a request again on a timer; `/loop` lists them, `/loop stop` ends it |
 | `/goal <command> [-- task]` | Keep working until a command of yours succeeds; `/goal` shows it, `/goal clear` drops it |
 | `/diff` | Show uncommitted changes |
+| `/desktop` | Open Anka Desktop, a window for this project |
+| `/point <page> <selector> [note]`, `/point again` | Show Anka an element of a page, or tell what changed since; see below |
 | `/together [name...]` | Try the copies of this project together, then ask whether to bring them in; see below |
 | `/race MODEL,MODEL task` | Several models try one task, each in its own copy; the tests pick the try. Asks first |
 | `/undo` | Revert everything the last request changed |
@@ -112,7 +173,7 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `/btw <question>` | A quick question about this conversation, with no tools. The answer is printed and not kept; its tokens count in `/usage` |
 | `/context` | Where the tokens of the next request go: prompt, instruction files, skills, tools, MCP tools, conversation. The split is an estimate |
 | `/clear` | Clear the screen |
-| `/queue [add\|cancel] …` | List tasks for later, or add / cancel one |
+| `/queue [add\|every\|cancel] …` | List tasks for later, or add, repeat or cancel one |
 | `/work [1-8]` | Work through the queue without questions |
 | `/mode [ask\|auto\|plan]` | Ask before edits, edit freely, or only plan |
 | `/model [model-id]` | Choose the model; the choice is remembered |
@@ -121,11 +182,15 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `/language [code]` | Language of the console: `en`, `tr`, `de`, `es`, `fr`, `it`, `pt`, `ru`, `zh`, `ja`, `ko` |
 | `/login [provider]` | Save a provider API key |
 | `/mcp [restart]` | Tools from MCP servers, and starting them again |
+| `/skills` | The skills Anka can use |
+| `/agents` | Your own agents, and the sub-agents of this session |
 | `/permissions` | What you allowed for good, and taking it back |
 | `/config` | Configuration files and limits |
 | `/doctor` | Diagnose the installation |
 | `/help` | Show this help |
 | `/exit` | Leave Anka |
+
+Some commands have a short form: `/quit` and `/q` leave, `/info` shows the status, `/?` shows the help, `/models` chooses the model, `/mascot` and `/colors` open the theme, `/sessions` lists the conversations to resume, and `/tools` shows the status.
 
 The console starts in the language of the computer if it speaks it, otherwise in
 English: English, Turkish, German, Spanish, French, Italian, Brazilian Portuguese,
@@ -174,7 +239,8 @@ lists the hosts. Unattended runs are refused `net` unless you also set
 what they reach. Without any hosts, or on Linux and Windows, `net` is refused. Every
 allowed host is also a place data can be sent to, so list only registries you trust.
 
-In `permissions:`, a rule that should cover network access says so in front, as
+In `permissions:`, there are three lists: `deny:` (never), `ask:` (always asked about),
+and `allow:` (no question). A rule that should cover network access says so in front, as
 `net: pip install *`, and `--allow` works the same way. Rules without a word, written
 before network access existed, never grant it; `full:` rules do, and deny and ask rules
 without a word still cover it.
@@ -204,8 +270,13 @@ there is none. Inside WSL, Anka works as on Linux.
 ## Project instructions and your own commands
 
 Anka reads `AGENTS.md` (or `ANKA.md`, `CLAUDE.md`) in the project folder and
-`~/.anka/AGENTS.md`. `/init` writes a first version, and
+`~/.anka/AGENTS.md`. Rule files of other tools are read too: `GEMINI.md`, `.cursorrules`,
+`.cursor/rules`, `.github/copilot-instructions.md`, `.github/instructions`, `.windsurfrules`,
+`.windsurf/rules`, and `.kiro/steering`. In your settings, `instructions: others: false`
+turns those off. `/init` writes a first version, and
 `/remember always use tabs` adds a note to the project's file or to your own.
+Notes are kept between conversations; `memory: false` in your settings stops Anka from
+keeping them.
 
 `/pr` needs the GitHub CLI (`gh`), signed in. You see every command that pushes or
 creates something before it runs, unless you allowed exactly that one for good.
@@ -313,28 +384,34 @@ sandbox, so nothing can be downloaded or installed.
 
 | Command | Purpose |
 | --- | --- |
-| `anka` | Start the console (`--continue` picks up the latest conversation) |
+| `anka` | Start the console. `--continue` (`-c`) picks up the latest conversation, `--worktree` (`-w`) `[NAME]` starts it in its own worktree, see below; `--version` shows the version |
 | `anka shell` | The same as `anka` alone |
-| `anka run "<task>"` | Run one task (`--model`, `--budget`, `--approval-mode`, `--root`, `--stdin`, `--image`, `--json`) |
-| `anka issue <number>` | Solve a GitHub issue and open a pull request |
+| `anka run "<task>"` | Run one task on a copy. Options: `--model`, `--budget`, `--approval-mode`, `--root`, `--stdin`, `--image`, `--json`, `--events`, `--attempts`, `--retry-model`, `--effort`, `--second-look`, `--until`, `--max-rounds`, `--race`, `--timeout`, `--output-schema`, `--trajectory`, `--allow`, `--deny`, `--mcp`, `--allow-test-changes`; with `--continue` and `--task` it builds on an earlier task |
+| `anka issue <number>` | Solve a GitHub issue and open a pull request. Options: `--budget`, `--model`, `--attempts`, `--retry-model`, `--allow-untested`, `--allow-test-changes`, `--comment`, `--root` |
 | `anka watch` | Run the affected tests after each save, and offer to fix failures (`--fix`, `--budget`, `--model`, `--root`) |
-| `anka ci` | Fix what the failed GitHub checks of this branch complain about |
-| `anka comments [number]` | Work through the open review comments of this branch's pull request (`--everyone` also reads people outside the project) |
-| `anka spec list\|run\|check` | List the specs, carry out their open tasks unattended on a copy, or check each requirement with generated inputs (`--requirement`, `--budget`, `--model`, `--root`) |
-| `anka review` | Review this branch against `--base`, or a pull request with `--pr`; reads only, `--comment` posts to GitHub, `--json` prints findings (`--budget`, `--model`, `--root`) |
-| `anka mcp login\|logout <server>` | Sign in to an MCP server on the network |
-| `anka queue add\|list\|show\|cancel` | Manage queued tasks |
+| `anka ci` | Fix what the failed GitHub checks of this branch complain about. Options: `--budget`, `--approval-mode`, `--model`, `--attempts`, `--retry-model`, `--root` |
+| `anka comments [number]` | Work through the open review comments of this branch's pull request. Options: `--everyone` (also reads people outside the project), `--budget`, `--approval-mode`, `--model`, `--attempts`, `--retry-model`, `--root` |
+| `anka spec list`, `anka spec run <name>`, `anka spec check <name>` | List the specs; carry out their open tasks unattended on a copy (`--task`, `--all`, `--allow-untested`, `--budget`, `--model`, `--root`); or check each requirement with generated inputs (`--requirement`, `--budget`, `--model`, `--root`) |
+| `anka review` | Review this branch against `--base`, or a pull request with `--pr`; reads only, `--comment` posts to GitHub, `--json` prints findings. Options: `--budget`, `--model`, `--root`, `--fix`, `--approval-mode`, `--allow-untested`, `--allow-test-changes` |
+| `anka bench` | Measure models on small tasks with hidden tests. Options: `--model`, `--task`, `--agent`, `--level`, `--rounds`, `--parallel`, `--budget`, `--second-look`, `--attempts`, `--timeout`, `--json` |
+| `anka mcp login <server>`, `anka mcp logout <server>` | Sign in to an MCP server on the network, or forget the sign-in |
+| `anka queue add "<task>"` | Queue a task for `anka work`. Options: `--budget`, `--every`, `--until`, `--root` |
+| `anka queue list`, `anka queue show <id>`, `anka queue cancel <id>` | List recent tasks, show one task as JSON, or cancel it. `list` takes `--root` |
 | `anka --worktree [NAME]` | Start the console in its own Git worktree and branch, see below |
-| `anka worktree list\|remove NAME` | List the worktrees of consoles, or remove one that has nothing left in it |
+| `anka worktree list`, `anka worktree remove NAME` | List the worktrees of consoles, or remove one that has nothing left in it |
 | `anka worktree together [NAME...] [--bring-in \| --remove]` | Try copies together on one result; bring them in as uncommitted changes, or remove brought copies |
-| `anka work` | Run queued tasks without questions |
+| `anka work` | Run queued tasks without questions. Options: `--watch`, `--total-budget`, `--parallel`, `--attempts`, `--retry-model`, `--effort`, `--allow-untested`, `--allow-test-changes`, `--model`, `--allow`, `--deny`, `--root` |
 | `anka usage` | Requests, tokens, and cost per day and per model (`--days`, `--json`) |
-| `anka sessions` | The saved conversations of this project (`--search`, `--limit`) |
-| `anka permissions list\|check` | The rules of deny, ask and allow, and what they say about one action |
+| `anka sessions` | The saved conversations of this project (`--search`, `--limit`, `--root`) |
+| `anka permissions list`, `anka permissions check <action>` | The rules of deny, ask and allow, and what they say about one action (`--access`, `--allow`, `--deny`, `--root`) |
+| `anka desktop [folder]` | Open Anka Desktop, see below |
+| `anka screen` | Start the read-only screen (`--port`, `--root`, `--open`), see below |
+| `anka inspect <file>` | Show what a run did, from a file that `anka run --trajectory` wrote (`--step`, `--json`) |
+| `anka plugin add\|list\|update\|remove` | Install a plugin, list them, look for newer commits, or remove one; see below |
 | `anka acp` | Serve an editor that speaks the Agent Client Protocol |
 | `anka update` | Update Anka the way it was installed (`--check` only looks) |
-| `anka undo` | Revert the last applied task |
-| `anka login --provider <name>` | Store a provider key |
+| `anka undo [checkpoint]` | Revert the last applied task, or the given checkpoint |
+| `anka login --provider <name>` | Store a provider key (`--key` gives it on the command line) |
 | `anka status`, `anka config`, `anka doctor` | Inspect the project, the settings, the installation |
 
 In scripts, `--stdin` adds what is piped in, `--approval-mode Plan` changes
@@ -379,6 +456,10 @@ and install it:
 ```bash
 code --install-extension anka-code.vsix
 ```
+
+Three settings: `anka.command` (the program, if `anka` is not on the path), `anka.model`
+(empty: the model the terminal uses), and `anka.budget` (the most USD one request may
+cost; 2 by default).
 
 `Cmd+Alt+A` or `Ctrl+Alt+A` asks for a change, about the selection if there is one. Anka
 works on a copy, runs the tests, and opens a diff; nothing is written before you choose
@@ -640,6 +721,11 @@ jobs:
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
 ```
+
+The action takes these inputs: `model` (required), `budget` (2 by default), `issue` (the
+issue that started the workflow, by default), `pull-request` (a pull request to review
+instead of an issue), and `options` (more flags for `anka issue`, such as
+`--allow-test-changes`).
 
 Allow GitHub Actions to create pull requests in the repository's settings. Whoever may
 set labels can start it, so issues from strangers wait for you.
@@ -946,17 +1032,26 @@ hooks:
     "edit_file, write_file": ~/.anka/log-change.sh
   done:
     - osascript -e 'display notification "Anka is done"'
+  session_start:
+    - ~/.anka/on-start.sh
 ```
 
 Each hook reads a JSON object from its standard input. It holds `event`,
 `project`, and for tools `tool`, `arguments`, `mode`, and after them `failed`; for
-`done` it holds `status`, `changed`, and `text`.
+`done` it holds `status`, `changed`, and `text`. The other events hold these fields:
+`session_start` holds `resumed`, `prompt` holds `mode` and `text`, `needs_input`
+holds `mode`, `kind`, and `title`, and `compact` holds `trigger`.
 
 - `before_tool`: exit code 0 lets the call happen. Anything else stops it, also when
   the hook is broken or takes longer than 60 seconds, and the model reads what the hook printed.
 - `after_tool`: with an exit code other than 0, the model reads what the hook printed.
 - `done` runs after each request in the console, and after each task of `anka run`,
   `anka work`, and the API.
+- `session_start` runs when a conversation starts; `resumed` tells whether it goes on
+  from earlier messages.
+- `prompt` runs for each request that is sent to the model.
+- `needs_input` runs when Anka waits for you, such as for an approval or an answer.
+- `compact` runs when a conversation is summarized, by `/compact` or to make room.
 
 Names of tools can hold `*`, and several are separated by commas. Hooks run
 outside the sandbox with your access, but without your model keys. They apply to
@@ -1139,7 +1234,7 @@ Any server that speaks the OpenAI chat protocol works. Add it to
 endpoints:
   lmstudio:
     url: http://localhost:1234/v1
-    context_window: 32000
+    context_window: 32000            # the default; in tokens
   groq:
     url: https://api.groq.com/openai/v1
     api_key_env: GROQ_API_KEY        # the variable that holds the key
@@ -1209,7 +1304,8 @@ If the sign-in service does not register programs by itself, register Anka there
 address, enter `http://127.0.0.1/callback`; Anka uses a different port each time, which the
 service has to allow.
 
-They start with your first request. `/mcp` shows them and their tools, and
+`enabled: false` keeps a server in the file without starting it. They start with your
+first request. `/mcp` shows them and their tools, and
 `/mcp restart` starts them again. They are outside the sandbox, so Anka asks
 before using a tool until you allow it for this project.
 
@@ -1330,9 +1426,21 @@ validation:
   max_repairs: 2
 ```
 
-`endpoints`, `fallback_models`, `models`, `mcp_servers`, `search`, `hooks`, and `unattended` are
-ignored in a project, so that a repository cannot choose where your code and searches are sent, what you spend, or which programs start. `git` is ignored in a project too.
+These settings are read from your own `~/.anka/anka.yaml` only, and a project file cannot set them:
+`endpoints`, `fallback_models`, `models`, `mcp_servers`, `search`, `sandbox`, `hooks`,
+`unattended`, `git`, `effort`, `lsp`, `browser`, `notify`, `memory`, `instructions`, and
+`update_check`. So a repository cannot choose where your code and searches are sent, what you spend, or which programs start.
 A project can lower `max_usd_per_task`, but not raise it.
+
+Other settings:
+
+- `notify`: `bell` (the default), `desktop`, or `off`. How Anka asks for your attention when
+  it waits for you or ends a long turn.
+- `effort`: `low`, `medium`, or `high`; empty by default, which lets the model decide how
+  hard it thinks.
+- `memory`: `true` by default. See [Project instructions](#project-instructions-and-your-own-commands).
+- `update_check`: `true` by default. Anka looks once a day whether a newer version exists.
+  `ANKA_NO_UPDATE_CHECK=1` turns that off as well.
 
 ### Committing after each request
 
@@ -1357,7 +1465,17 @@ or a signing program (`gpg.program`) is not committed to; the console says why. 
 that is not the top of a Git repository is skipped.
 
 Conversations, the queue, restore points, and history are kept in `~/.anka`.
-`ANKA_CONFIG_DIR` moves that folder, `ANKA_LANG=de` sets the first language.
+These environment variables change the settings and files:
+
+- `ANKA_CONFIG_DIR`: moves the `~/.anka` folder;
+- `ANKA_LANG`: the first language of the console, such as `de`;
+- `ANKA_MODEL`: the model, as `/model` does;
+- `ANKA_NO_UPDATE_CHECK=1`: no daily check for a newer version;
+- `XDG_DATA_HOME`: the folder where the worktrees of consoles are kept (in `anka/worktrees`);
+  `XDG_CACHE_HOME`: the folder where build results of the sandbox are kept (in `anka/builds`);
+- `OLLAMA_HOST`: the address of your Ollama server.
+
+Provider keys can be given by variable too; see [Models and keys](#models-and-keys).
 
 ## REST API
 
@@ -1383,7 +1501,9 @@ curl -X POST http://127.0.0.1:8000/v1/tasks/submit \
 ```
 
 Query `/v1/tasks/<task_id>` for the result and post to
-`/v1/tasks/<task_id>/cancel` to stop it. Without `ANKA_API_TOKEN` every `/v1`
+`/v1/tasks/<task_id>/cancel` to stop it. `/v1/status` shows the state of the service and
+`/v1/metrics` the figures of the API, both with the token. `/` answers with the name, the
+version, and `running` without a token. Without `ANKA_API_TOKEN` every `/v1`
 endpoint refuses requests. `auto_apply` additionally requires the operator to set
 `ANKA_API_ALLOW_AUTO_APPLY=1`.
 
