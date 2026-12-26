@@ -12,6 +12,7 @@ from anka.gateway import AIGateway, GatewayRequest, GatewayResponse, free, route
 from anka.models.adapters import http
 from anka.models.adapters.http import ProviderError
 from anka.models.adapters.openai import OpenAIAdapter
+from anka.models.base import ModelCapabilities, ModelResponse
 from anka.protocols.messages import AnkaMessage, MessageRole
 
 DAILY = "Provider HTTP 429: Rate limit exceeded: free-models-per-day"
@@ -594,3 +595,48 @@ def test_a_later_rest_on_disk_is_not_made_earlier(tmp_path):
     merged = free.save_rests({"openrouter": 50.0, "gemini": 70.0}, path)
     assert merged == {"openrouter": 100.0, "gemini": 70.0}
     assert free.load_rests(path) == merged
+
+
+class PricedAdapter:
+    """Stands for an adapter that guesses a price for a name it does not know."""
+
+    def __init__(self, answered):
+        self.answered = answered
+        self.effort, self.schema, self.think_refused = "", None, False
+        self.on_stream = None
+
+    def complete(self, messages, **_options):
+        async def reply():
+            return ModelResponse(
+                content="ok",
+                tokens_input=1_000,
+                tokens_output=1_000,
+                cost_usd=0.00075,
+                model_name=self.answered,
+            )
+
+        return reply()
+
+    def capabilities(self):
+        return ModelCapabilities(input_cost_per_1m=0.15, output_cost_per_1m=0.6)
+
+
+async def test_a_free_request_costs_nothing_and_the_ledger_names_the_answer(monkeypatch):
+    gateway, _seen, _events = scripted_gateway(monkeypatch, {}, gemini_api_key="g")
+    del gateway._invoke_model_adapter  # The real path, with an adapter that prices by name.
+    entries = []
+    monkeypatch.setattr(router.ledger, "record", entries.append)
+    gateway._make_adapter = lambda model, _creds: PricedAdapter(free.api_model(model))
+    await gateway.execute_request(free_request())
+    await gateway.execute_request(GatewayRequest(prompt="x", model_name="gemini-2.5-flash"))
+    free_entry, named_entry = entries
+    assert free_entry.cost_usd == 0.0 and free_entry.model == "gemini-3.8-flash"
+    assert named_entry.cost_usd == pytest.approx(0.00075)
+
+
+def test_a_source_the_user_agreed_to_makes_free_the_default(monkeypatch):
+    creds = Credentials(gemini_api_key="g")
+    assert router.resolve_default_model(creds) == "gemini-2.5-flash"
+    free.save_agreed(["gemini"], free.agreed_path())
+    assert router.resolve_default_model(creds) == router.FREE_MODEL
+    assert router.resolve_default_model(Credentials(anthropic_api_key="a")) == "claude-sonnet-5-6"

@@ -142,8 +142,8 @@ def resolve_default_model(creds: Any) -> str:
     selected = saved_model()
     if selected:
         return selected
-    if creds.openrouter_api_key:
-        return "openrouter/free"
+    if creds.openrouter_api_key or _agreed_free_source(creds):
+        return FREE_MODEL
     if creds.anthropic_api_key:
         return "claude-sonnet-5-6"
     if creds.openai_api_key:
@@ -157,6 +157,15 @@ def resolve_default_model(creds: Any) -> str:
         return own[0]
     local_models = list_local_models(creds.ollama_host)
     return local_models[0] if local_models else "llama3.3:70b"
+
+
+def _agreed_free_source(creds: Any) -> bool:
+    """Whether a free source the user agreed to has its key, so that free work can start."""
+    agreed = free.load_agreed(free.agreed_path())
+    return any(
+        source.wired and source.provider in agreed and creds.is_provider_configured(source.provider)
+        for source in free.SOURCES
+    )
 
 
 def load_fallbacks() -> List[str]:
@@ -716,21 +725,24 @@ class AIGateway:
         else:
             res = await self._watch(adapter, reply, request)
 
-        cost_known = res.cost_known
-        if cost_known is None:
+        cost_usd, cost_known = res.cost_usd, res.cost_known
+        if free.model_of(request.model_name) is not None:
+            # A free model costs nothing, whatever price the adapter guesses for its name.
+            cost_usd, cost_known = 0.0, True
+        elif cost_known is None:
             prices = adapter.capabilities()
-            free = not (prices.input_cost_per_1m or prices.output_cost_per_1m)
+            unpriced = not (prices.input_cost_per_1m or prices.output_cost_per_1m)
             # For other names the adapters guess, so that the budget still counts.
             listed = request.model_name in self.SUPPORTED_MODELS or isinstance(
                 adapter, CompatibleAdapter
             )
-            cost_known = free or (listed and bool(res.tokens_input or res.tokens_output))
+            cost_known = unpriced or (listed and bool(res.tokens_input or res.tokens_output))
         return GatewayResponse(
             text=res.content,
             model_name=res.model_name,
             prompt_tokens=res.tokens_input,
             completion_tokens=res.tokens_output,
-            cost_usd=res.cost_usd,
+            cost_usd=cost_usd,
             cost_known=cost_known,
             finish_reason=res.finish_reason,
             tool_calls=res.tool_calls,
