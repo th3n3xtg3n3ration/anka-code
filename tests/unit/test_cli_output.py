@@ -1,6 +1,9 @@
 """CLI output contract tests for the user-facing task flow."""
 
 import asyncio
+import os
+import subprocess
+import sys
 from io import StringIO
 
 import pytest
@@ -110,3 +113,18 @@ def test_model_names_do_not_turn_into_pictures():
     out = StringIO()
     make_console(out).print("[dim]z-ai/glm-5.3:free: busy[/dim]")
     assert out.getvalue() == "z-ai/glm-5.3:free: busy\n"
+
+
+@pytest.mark.parametrize("encoding", ["cp1252", "ascii", ""])
+def test_a_sign_the_output_cannot_show_stops_nothing(encoding):
+    """Windows gives output that goes to a file an old character set: `anka work > log.txt`."""
+    code = (
+        "from anka.cli.main import _write_any_text; _write_any_text(); print('\u25cf \u015f end')"
+    )
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONIOENCODING"}
+    if encoding:
+        env["PYTHONIOENCODING"] = encoding
+    done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    shown = done.stdout.decode("utf-8", "replace").strip()
+    assert shown == ("? ? end" if encoding else "\u25cf \u015f end")

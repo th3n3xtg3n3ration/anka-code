@@ -158,7 +158,12 @@ def worker_env(config: Path, host: str) -> Dict[str, str]:
 def anka(args: List[str], project: Path, config: Path, host: str) -> subprocess.CompletedProcess:
     command = [sys.executable, "-m", "anka.cli.main", *args]
     return subprocess.run(
-        command, cwd=project, env=worker_env(config, host), capture_output=True, text=True
+        command,
+        cwd=project,
+        env=worker_env(config, host),
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
     )
 
 
