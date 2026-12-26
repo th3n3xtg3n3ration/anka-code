@@ -1,0 +1,232 @@
+// Development and tests only: a stand-in for the window's API, so the page opens in a browser
+// with the example data of the design and a scripted run. It is not part of the page that
+// anka/desktop/page.py serves. The texts come from window.__ANKA_TEXTS__ when a harness sets it.
+(() => {
+  'use strict'
+  const texts = window.__ANKA_TEXTS__ || {}
+  const shop = '/Users/example/shop'
+  const blog = '/Users/example/blog'
+  const lines = (rows) => rows.map(([kind, old, next, text]) => ({ kind, old, new: next, text }))
+  const data = {
+    [shop]: {
+      changes: {
+        files: [
+          {
+            path: 'shop/cart.py',
+            added: 6,
+            removed: 1,
+            lines: lines([
+              [' ', 12, 12, 'def total(cart, code=None):'],
+              [' ', 13, 13, '    amount = sum(i.price * i.count'],
+              [' ', 14, 14, '                 for i in cart.items)'],
+              ['-', 15, null, '    return amount'],
+              ['+', null, 15, '    if code is None:'],
+              ['+', null, 16, '        return amount'],
+              ['+', null, 17, '    found = CODES.get(code.upper())'],
+              ['+', null, 18, '    if found is None:'],
+              ['+', null, 19, '        raise UnknownCode(code)'],
+              ['+', null, 20, '    return found.apply(amount)'],
+            ]),
+          },
+          {
+            path: 'tests/test_codes.py',
+            added: 7,
+            removed: 0,
+            lines: lines([
+              ['+', null, 1, 'def test_code_lowers_total():'],
+              ['+', null, 2, '    cart = Cart([Item(100, 2)])'],
+              ['+', null, 3, '    assert total(cart, "yaz10") == 180'],
+              ['+', null, 4, ''],
+              ['+', null, 5, 'def test_unknown_code_is_refused():'],
+              ['+', null, 6, '    with pytest.raises(UnknownCode):'],
+              ['+', null, 7, '        total(Cart([]), "yok")'],
+            ]),
+          },
+        ],
+        added: 13,
+        removed: 1,
+      },
+      specs: [
+        {
+          id: 'indirim-kodlari',
+          title: 'İndirim kodları',
+          done: 2,
+          total: 5,
+          requirements: [
+            { n: 1, text: 'Kodlar ve süreleri tek bir yerde tanımlanır.' },
+            { n: 2, text: 'Süresi geçmiş kodlar da listede görünür.' },
+            { n: 3, text: 'Kod toplamı tek bir fonksiyonda hesaplanır.' },
+            { n: 4, text: 'Süresi geçmiş bir kod girildiğinde toplam değişmez ve müşteri kodun ne zaman bittiğini görür.' },
+            { n: 5, text: 'Kod kutusu sepete eklenir.' },
+            { n: 6, text: 'Kullanılan kodlar rapora yazılır.' },
+          ],
+          design: 'Kodlar tek bir sözlükte tutulur. Bilinmeyen kod sessizce geçmez, hata verir.',
+          tasks: [
+            { n: 1, text: 'Kodları ve süreleri tanımla', requirement: 1, state: 'done' },
+            { n: 2, text: 'Kodu toplama uygula', requirement: 3, state: 'done' },
+            { n: 3, text: 'Süresi geçen kodu söyle', requirement: 4, state: 'running' },
+            { n: 4, text: 'Kod kutusunu sepete ekle', requirement: 5, state: 'running' },
+            { n: 5, text: 'Kullanılan kodları raporla', requirement: 6, state: 'open' },
+          ],
+        },
+      ],
+      queue: [{ id: 'q1' }, { id: 'q2' }],
+      cost_today: 0.42,
+      conversations: [
+        { id: 'indirim-kodu', title: 'İndirim kodu ekle', state: 'waiting', updated: '2026-12-26T10:00:00' },
+        { id: 'sepet-testleri', title: 'Sepet testleri', state: 'running', updated: '2026-12-26T09:50:00' },
+        { id: 'kargo', title: 'Kargo ücreti hatası', state: 'done', updated: '2026-12-25T18:00:00' },
+      ],
+    },
+    [blog]: {
+      changes: { files: [], added: 0, removed: 0 },
+      specs: [],
+      queue: [],
+      cost_today: 0,
+      conversations: [{ id: 'rss', title: 'RSS akışı', state: 'done', updated: '2026-12-25T12:00:00' }],
+    },
+  }
+
+  const pending = []
+  let waiting = null
+  const send = (...events) => {
+    pending.push(...events)
+    if (waiting) {
+      const done = waiting
+      waiting = null
+      done({ ok: true, events: pending.splice(0) })
+    }
+  }
+  const later = (ms, fn) => setTimeout(fn, ms)
+  const conversationId = 'indirim-kodu'
+
+  const script = () => {
+    const steps = [
+      [60, { type: 'plan', conversation: conversationId, items: [
+        { text: 'Sepeti oku', state: 'done' },
+        { text: 'Kodu uygula', state: 'done' },
+        { text: 'Testlerini yaz', state: 'done' },
+        { text: 'Kütüphaneyi kur', state: 'running' },
+        { text: 'Arayüze ekle', state: 'open' },
+      ] }],
+      [120, { type: 'said', conversation: conversationId, text: 'Toplam tek bir yerde hesaplanıyor. Kodu oraya ekliyorum; bilinmeyen kod sessizce geçmeyecek, hata verecek.' }],
+      [180, { type: 'step', conversation: conversationId, id: 's1', kind: 'read', state: 'done', title: 'shop/cart.py, shop/codes.py', output: 'shop/cart.py\nshop/codes.py' }],
+      [240, { type: 'step', conversation: conversationId, id: 's2', kind: 'edit', state: 'done', title: 'shop/cart.py', diff: { added: 6, removed: 1 } }],
+      [300, { type: 'step', conversation: conversationId, id: 's3', kind: 'write', state: 'done', title: 'tests/test_codes.py', diff: { added: 7, removed: 0 } }],
+      [360, { type: 'step', conversation: conversationId, id: 's4', kind: 'test', state: 'done', title: 'pytest tests/test_codes.py', output: '2 passed' }],
+      [420, { type: 'step', conversation: conversationId, id: 's5', kind: 'run', state: 'running', title: 'pip install python-dateutil' }],
+      [480, { type: 'approval', conversation: conversationId, request: 'r1', title: 'Bu komut internete çıkmak istiyor', detail: 'Tarihleri okumak için küçük bir kütüphane kuracak. Korumalı alanın dışında çalışır.', command: 'pip install python-dateutil', options: [
+        { id: 'once', label: 'Bir kez izin ver', kind: 'allow_once' },
+        { id: 'no', label: 'Reddet', kind: 'deny' },
+      ] }],
+    ]
+    for (const [ms, event] of steps) later(ms, () => send(event))
+  }
+
+  const afterApproval = (option) => {
+    send({ type: 'approval_gone', conversation: conversationId, request: 'r1' })
+    if (option === 'once') {
+      send(
+        { type: 'step', conversation: conversationId, id: 's5', kind: 'run', state: 'done', title: 'pip install python-dateutil' },
+        { type: 'plan', conversation: conversationId, items: [
+          { text: 'Sepeti oku', state: 'done' },
+          { text: 'Kodu uygula', state: 'done' },
+          { text: 'Testlerini yaz', state: 'done' },
+          { text: 'Kütüphaneyi kur', state: 'done' },
+          { text: 'Arayüze ekle', state: 'running' },
+        ] },
+        { type: 'said', conversation: conversationId, text: 'Kütüphane kuruldu. **Tarihler** artık okunuyor.' },
+        { type: 'changed', root: shop },
+        { type: 'finished', conversation: conversationId, reason: 'done' },
+      )
+    } else {
+      send(
+        { type: 'step', conversation: conversationId, id: 's5', kind: 'run', state: 'failed', title: 'pip install python-dateutil' },
+        { type: 'failed', conversation: conversationId, error: 'kurulum izni verilmedi' },
+      )
+    }
+  }
+
+  const api = {
+    call: async (name, args = {}) => {
+      if (name === 'start') {
+        return {
+          ok: true,
+          texts,
+          language: 'tr',
+          theme: 'dark',
+          version: '0.28.0',
+          projects: [
+            { root: shop, name: 'shop' },
+            { root: blog, name: 'blog' },
+          ],
+        }
+      }
+      if (name === 'project') {
+        const found = data[args.root]
+        return found ? { ok: true, ...JSON.parse(JSON.stringify(found)) } : { ok: false, error: 'Bu klasör artık yok.' }
+      }
+      if (name === 'events') {
+        return new Promise((resolve) => {
+          if (pending.length) resolve({ ok: true, events: pending.splice(0) })
+          else {
+            waiting = resolve
+            later(1000, () => {
+              if (waiting === resolve) {
+                waiting = null
+                resolve({ ok: true, events: [] })
+              }
+            })
+          }
+        })
+      }
+      if (name === 'new_conversation') return { ok: true, conversation: { id: 'yeni-is', title: 'Untitled', state: 'idle' } }
+      if (name === 'send') {
+        if (args.conversation === conversationId) {
+          script()
+          return { ok: true }
+        }
+        return { ok: true }
+      }
+      if (name === 'answer') {
+        later(60, () => afterApproval(args.option))
+        return { ok: true }
+      }
+      if (name === 'stop' || name === 'set_mode' || name === 'open_link') return { ok: true }
+      if (name === 'undo') return { ok: true }
+      if (name === 'run_task' || name === 'run_rest') return { ok: true }
+      if (name === 'open_project') return { ok: true, project: null }
+      return { ok: false, error: 'Bu komut bilinmiyor.' }
+    },
+  }
+  window.pywebview = { api }
+  setTimeout(() => window.dispatchEvent(new Event('pywebviewready')), 0)
+
+  // Harness only: '#demo' types and sends the design's first message; '#demo-spec' opens the spec.
+  if (location.hash.includes('demo')) {
+    later(400, () => {
+      const input = document.getElementById('ask')
+      if (!input) return
+      input.value = 'Sepete indirim kodu ekle. Süresi geçmiş kodlar da söylensin.'
+      document.getElementById('composer').requestSubmit()
+    })
+  }
+  if (location.hash.includes('allow')) {
+    later(2400, () => {
+      const button = [...document.querySelectorAll('#approvals button')].find((element) => element.textContent.includes('izin'))
+      if (button) button.click()
+    })
+  }
+  if (location.hash.includes('deny')) {
+    later(2400, () => {
+      const button = [...document.querySelectorAll('#approvals button')].find((element) => element.textContent.includes('Reddet'))
+      if (button) button.click()
+    })
+  }
+  if (location.hash.includes('spec')) {
+    later(1500, () => {
+      const item = [...document.querySelectorAll('.item')].find((element) => element.textContent.includes('İndirim kodları'))
+      if (item) item.click()
+    })
+  }
+})()
