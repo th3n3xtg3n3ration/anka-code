@@ -507,6 +507,7 @@
     }
     if (log && log.running) body.append(node('p', { class: 'thinking', role: 'status', text: t('thinking') }))
     if (log && log.proof && !log.running) body.append(proofCard(log.proof))
+    ensureProof(id, log)
     if (atBottom) body.scrollTop = body.scrollHeight
 
     const foot = $('foot')
@@ -719,42 +720,7 @@
     $('aside-note').textContent = t('spec_note')
   }
 
-  const diffLines = (given, path = '') =>
-    (given || []).flatMap((line) => {
-      if (line.kind === '@') return [node('div', { class: 'diff-line hunk' }, node('span', { class: 'n' }), node('span', { class: 'sign' }), node('span', { class: 'code', text: line.text }))]
-      const kind = line.kind === '+' || line.kind === '-' ? line.kind : ' '
-      const number = kind === '-' ? line.old : line.new
-      const className = kind === '+' ? 'add' : kind === '-' ? 'del' : ''
-      // Only lines of the new file take a comment: the number is where the comment points.
-      const commentable = Boolean(path) && kind !== '-' && number !== null && number !== undefined
-      const rows = [
-        node(
-          'div',
-          { class: `diff-line ${className}` },
-          commentable ? lineNumber(path, number) : node('span', { class: 'n', text: number ?? '' }),
-          node('span', { class: 'sign', text: kind }),
-          node('span', { class: 'code', text: line.text }),
-        ),
-      ]
-      if (commentable) rows.push(...lineComments(path, number))
-      return rows
-    })
-
-  const diffFile = (file) => {
-    const lines = diffLines(file.lines, file.path)
-    return [
-      node(
-        'div',
-        { class: 'file-head' },
-        node('code', { text: file.path }),
-        node('span', { class: 'add', text: `+${file.added || 0}` }),
-        node('span', { class: 'del', text: `−${file.removed || 0}` }),
-      ),
-      lines.length ? node('div', { class: 'diff' }, lines) : node('p', { class: 'empty-note', text: t('no_diff') }),
-    ]
-  }
-
-  // Review: comments on lines, taking back the last change, and the proof of a task.
+  // Lines of a change. A line number opens a comment; the parts of the last change take back.
   const COMMENT_STATES = {
     draft: 'comment_state_draft',
     open: 'comment_state_open',
@@ -765,6 +731,8 @@
     changed: 'take_back_changed',
     binary: 'take_back_binary',
   }
+  const PROOF_MARKS = { ok: '\u2713', warning: '!', not_checked: '\u2013', info: '' }
+
   const conversationOf = (root) => {
     const sel = state.selected
     if (!sel || sel.kind !== 'conversation' || sel.root !== root || !sel.id) return null
@@ -781,15 +749,18 @@
     render()
   }
 
-  const lineNumber = (path, line) =>
+  const commentKey = (path, side, line) => `${path}|${side}|${line}`
+
+  const lineNumber = (path, side, line, text, around) =>
     node('button', {
       type: 'button',
       class: 'n line-button',
       text: String(line),
       'aria-label': t('comment_on_line', { line }),
       onclick: () => {
-        state.commenting = `${path}:${line}`
+        state.commenting = commentKey(path, side, line)
         state.reviewError = ''
+        state.commentAround = { text, ...around }
         render()
       },
     })
@@ -813,24 +784,29 @@
         : '',
     )
 
-  const lineComments = (path, line) => {
-    const root = currentRoot()
-    const found = (project(root).comments || []).filter((item) => item.path === path && item.line === line)
-    const rows = found.map(commentNote)
-    if (state.commenting === `${path}:${line}`) rows.push(commentForm(root, path, line))
-    return rows.map((row) => node('div', { class: 'comment-row' }, row))
-  }
-
-  const commentForm = (root, path, line) => {
-    const box = node('textarea', { rows: '2', 'aria-label': t('comment_label', { line }) })
+  const commentForm = (root, path, side, line) => {
+    const around = state.commentAround || {}
+    const box = node('textarea', { rows: '2', id: 'comment-box', 'aria-label': t('comment_label', { line }) })
     const save = async () => {
       const body = box.value.trim()
       if (!body) return
-      const answer = await call('comment', { root, path, line, body })
+      const args = { root, path, side, line, body }
+      if (side === 'old') Object.assign(args, { text: around.text, before: around.before, after: around.after })
+      const answer = await call('comment', args)
       if (answer.ok) state.commenting = ''
       await reviewed(answer, root)
     }
+    const cancel = () => {
+      state.commenting = ''
+      render()
+    }
     queueMicrotask(() => box.focus())
+    box.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        cancel()
+      }
+    })
     return node(
       'form',
       {
@@ -841,109 +817,166 @@
         },
       },
       node('label', { class: 'sr', for: 'comment-box', text: t('comment_label', { line }) }),
-      Object.assign(box, { id: 'comment-box' }),
+      box,
       node(
         'div',
         { class: 'comment-actions' },
         node('button', { type: 'submit', class: 'btn primary', text: t('comment_save') }),
-        node('button', {
-          type: 'button',
-          class: 'btn',
-          text: t('comment_cancel'),
-          onclick: () => {
-            state.commenting = ''
-            render()
-          },
-        }),
+        node('button', { type: 'button', class: 'btn', text: t('comment_cancel'), onclick: cancel }),
       ),
     )
   }
 
-  const reviewPanels = (data, conversation) => {
+  const lineComments = (root, path, side, line, text, around) => {
+    const found = (project(root).comments || []).filter(
+      (item) => item.path === path && item.side === side && item.line === line,
+    )
+    const rows = found.map(commentNote)
+    if (state.commenting === commentKey(path, side, line)) rows.push(commentForm(root, path, side, line))
+    return rows.map((row) => node('div', { class: 'comment-row' }, row))
+  }
+
+  // The lines next to a removed line, from the same change, or from its context when none is there.
+  const aroundOf = (list, index, context) => {
+    const near = (step) => {
+      for (let i = index + step; i >= 0 && i < list.length; i += step) {
+        if (list[i].kind === ' ' || list[i].kind === '+') return list[i].text
+      }
+      return null
+    }
+    const before = near(-1)
+    const after = near(1)
+    return {
+      before: before ?? (context ? context.before : null),
+      after: after ?? (context ? context.after : null),
+    }
+  }
+
+  const diffLines = (given, path = '', context = null) => {
+    const list = given || []
+    const rows = []
+    const root = currentRoot()
+    list.forEach((line, index) => {
+      if (line.kind === '@') {
+        rows.push(node('div', { class: 'diff-line hunk' }, node('span', { class: 'n' }), node('span', { class: 'sign' }), node('span', { class: 'code', text: line.text })))
+        return
+      }
+      const kind = line.kind === '+' || line.kind === '-' ? line.kind : ' '
+      const removed = kind === '-'
+      const number = removed ? line.old : line.new
+      const className = kind === '+' ? 'add' : removed ? 'del' : ''
+      const side = removed ? 'old' : 'new'
+      const commentable = Boolean(path) && number !== null && number !== undefined
+      const around = removed ? aroundOf(list, index, context) : {}
+      rows.push(
+        node(
+          'div',
+          { class: `diff-line ${className}` },
+          commentable ? lineNumber(path, side, number, line.text, around) : node('span', { class: 'n', text: number ?? '' }),
+          node('span', { class: 'sign', text: kind }),
+          node('span', { class: 'code', text: line.text }),
+        ),
+      )
+      if (commentable) rows.push(...lineComments(root, path, side, number, line.text, around))
+    })
+    return rows
+  }
+
+  const takeBackButton = (root, path, part) =>
+    node('button', {
+      type: 'button',
+      class: part === null ? 'btn' : 'btn link',
+      text: t(part === null ? 'take_back_file' : 'take_back_hunk'),
+      onclick: async () => {
+        const args = part === null ? { root, path } : { root, path, hunk: part }
+        await reviewed(await call('take_back', args), root)
+      },
+    })
+
+  const countsOf = (lines) => ({
+    added: lines.filter((line) => line.kind === '+').length,
+    removed: lines.filter((line) => line.kind === '-').length,
+  })
+
+  // A file of the last change: its parts, each with its own Take back.
+  const lastChangeFile = (root, item) => {
+    const whole = item.state === 'ok'
+    const counts = item.hunks.reduce(
+      (sum, hunk) => ({ added: sum.added + hunk.added, removed: sum.removed + hunk.removed }),
+      { added: 0, removed: 0 },
+    )
+    return node(
+      'section',
+      { class: 'change-file' },
+      node(
+        'div',
+        { class: 'file-head' },
+        node('code', { text: item.path }),
+        node('span', { class: 'add', text: `+${counts.added}` }),
+        node('span', { class: 'del', text: `\u2212${counts.removed}` }),
+        whole ? takeBackButton(root, item.path, null) : node('span', { class: 'note', text: t(TAKE_BACK_WHY[item.state] || 'take_back_changed') }),
+      ),
+      item.hunks.map((hunk, index) =>
+        node(
+          'div',
+          { class: 'hunk-block' },
+          node('div', { class: 'diff' }, diffLines(hunk.lines, item.path, hunk)),
+          whole ? node('div', { class: 'hunk-action' }, takeBackButton(root, item.path, index)) : '',
+        ),
+      ),
+    )
+  }
+
+  const diffFile = (file) => {
+    const lines = diffLines(file.lines, file.path)
+    return [
+      node(
+        'div',
+        { class: 'file-head' },
+        node('code', { text: file.path }),
+        node('span', { class: 'add', text: `+${file.added || 0}` }),
+        node('span', { class: 'del', text: `\u2212${file.removed || 0}` }),
+      ),
+      lines.length ? node('div', { class: 'diff' }, lines) : node('p', { class: 'empty-note', text: t('no_diff') }),
+    ]
+  }
+
+  const reviewPanel = (data, conversation) => {
     const root = currentRoot()
     const comments = data.comments || []
     const drafts = comments.filter((item) => item.state === 'draft')
-    const panels = []
-    if (comments.length) {
-      panels.push(
+    if (!comments.length) return []
+    return [
+      node(
+        'section',
+        { class: 'review', 'aria-label': t('comments_title') },
+        node('h3', { text: t('comments_title') }),
         node(
-          'section',
-          { class: 'review', 'aria-label': t('comments_title') },
-          node('h3', { text: t('comments_title') }),
-          node(
-            'ul',
-            { class: 'comment-list' },
-            comments.map((item) =>
-              node(
-                'li',
-                {},
-                node('code', { text: `${item.path}:${item.line}` }),
-                node('span', { class: 'comment-state', text: t(COMMENT_STATES[item.state] || 'comment_state_draft') }),
-              ),
+          'ul',
+          { class: 'comment-list' },
+          comments.map((item) =>
+            node(
+              'li',
+              {},
+              node('code', { text: `${item.path}:${item.line}` }),
+              node('span', { class: 'comment-state', text: t(COMMENT_STATES[item.state] || 'comment_state_draft') }),
             ),
           ),
-          node('p', { class: 'muted', text: conversation ? '' : t('comments_need_conversation') }),
-          node('button', {
-            type: 'button',
-            class: 'btn primary',
-            text: `${t('comments_send')} (${drafts.length})`,
-            hidden: !drafts.length,
-            disabled: !conversation,
-            onclick: async () => {
-              const answer = await call('send_comments', { conversation: conversation.id })
-              await reviewed(answer, root)
-            },
-          }),
         ),
-      )
-    }
-    const change = data.last_change
-    if (change && change.files.length) {
-      panels.push(
-        node(
-          'section',
-          { class: 'last-change', 'aria-label': t('last_change_title') },
-          node('h3', { text: t('last_change_title') }),
-          node('p', { class: 'muted', text: change.description }),
-          change.files.map((file) => {
-            const whole = file.state === 'ok'
-            return node(
-              'div',
-              { class: 'taken-file' },
-              node(
-                'div',
-                { class: 'file-head' },
-                node('code', { text: file.path }),
-                whole ? '' : node('span', { class: 'note', text: t(TAKE_BACK_WHY[file.state] || 'take_back_changed') }),
-                node('button', {
-                  type: 'button',
-                  class: 'btn',
-                  text: t('take_back_file'),
-                  disabled: !whole,
-                  onclick: async () => reviewed(await call('take_back', { root, path: file.path }), root),
-                }),
-              ),
-              file.hunks.map((hunk, index) =>
-                node(
-                  'div',
-                  { class: 'hunk-block' },
-                  node('div', { class: 'diff' }, diffLines(hunk.lines)),
-                  node('button', {
-                    type: 'button',
-                    class: 'btn link',
-                    text: t('take_back_hunk'),
-                    disabled: !whole,
-                    onclick: async () =>
-                      reviewed(await call('take_back', { root, path: file.path, hunk: index }), root),
-                  }),
-                ),
-              ),
-            )
-          }),
-        ),
-      )
-    }
-    return panels
+        node('p', { class: 'muted', text: conversation || !drafts.length ? '' : t('comments_need_conversation') }),
+        drafts.length
+          ? node('button', {
+              type: 'button',
+              class: 'btn primary',
+              text: `${t('comments_send')} (${drafts.length})`,
+              disabled: !conversation,
+              onclick: async () => {
+                await reviewed(await call('send_comments', { conversation: conversation.id }), root)
+              },
+            })
+          : '',
+      ),
+    ]
   }
 
   const proofCard = (proof) =>
@@ -955,7 +988,10 @@
         'ul',
         {},
         proof.items.map((item) =>
-          node('li', { class: item.checked ? 'checked' : 'unchecked', text: item.text }),
+          node(
+            'li',
+            { class: item.state, 'data-mark': PROOF_MARKS[item.state] || '', text: item.text },
+          ),
         ),
       ),
       proof.command
@@ -964,15 +1000,20 @@
             { class: 'proof-command' },
             node('span', { text: t('proof_try') }),
             node('code', { text: proof.command }),
-            node('button', {
-              type: 'button',
-              class: 'btn',
-              text: t('copy'),
-              onclick: () => copyText(proof.command),
-            }),
+            node('button', { type: 'button', class: 'btn', text: t('copy'), onclick: () => copyText(proof.command) }),
           )
         : '',
     )
+
+  // The proof of a conversation that ended is asked for once, when it is shown.
+  const ensureProof = (id, log) => {
+    if (!id || !log || log.proof !== undefined || log.proofAsked || log.running) return
+    log.proofAsked = true
+    call('proof', { conversation: id }).then((answer) => {
+      log.proof = answer.ok && answer.proof ? answer.proof : null
+      render()
+    })
+  }
 
   const openStored = async (root, item) => {
     const answer = await call('open_conversation', { root, session: item.id, title: item.title || '' })
@@ -991,6 +1032,8 @@
     const data = project(root)
     const files = (data.changes && data.changes.files) || []
     const added = (data.changes && data.changes.added) || 0
+    const last = (data.last_change && data.last_change.files) || []
+    const elsewhere = files.filter((file) => !last.some((item) => item.path === file.path))
     const aside = $('aside')
     aside.classList.remove('spec')
     $('aside-title').textContent = t('changes')
@@ -1000,11 +1043,15 @@
           added: counted(added, 'count_line', 'count_lines'),
         })
       : ''
-    $('undo').hidden = !files.length
+    $('undo').hidden = !files.length && !last.length
     $('aside-error').textContent = state.undoError || state.reviewError
+    const sections = [
+      ...last.map((item) => lastChangeFile(root, item)),
+      ...elsewhere.flatMap(diffFile),
+    ]
     $('aside-body').replaceChildren(
-      ...reviewPanels(data, conversationOf(root)),
-      ...(files.length ? files.flatMap(diffFile) : [node('p', { class: 'empty-note', text: t('changes_none') })]),
+      ...reviewPanel(data, conversationOf(root)),
+      ...(sections.length ? sections : [node('p', { class: 'empty-note', text: t('changes_none') })]),
     )
     $('aside-note').textContent = data.ok === false ? data.error : ''
   }

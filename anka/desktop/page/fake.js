@@ -212,7 +212,7 @@
       if (name === 'open_project') return { ok: true, project: null }
       if (name === 'comment') {
         const found = data[args.root]
-        const comment = { id: `c${Date.now()}`, path: args.path, line: args.line, text: 'def total(cart, code=None):', body: args.body, state: 'draft', conversation: '' }
+        const comment = { id: `c${Date.now()}`, path: args.path, side: args.side || 'new', line: args.line, text: args.text || 'def total(cart, code=None):', body: args.body, state: 'draft', conversation: '' }
         found.comments = [...(found.comments || []), comment]
         return { ok: true, comment }
       }
@@ -238,11 +238,11 @@
           proof: {
             command: 'python -m pytest -q',
             items: [
-              { key: 'tests', checked: true, text: 'Tests passed: python -m pytest -q' },
-              { key: 'old_code', checked: false, text: 'Whether the new tests fail on the old code: not checked' },
-              { key: 'untested', checked: false, text: 'Lines no test reaches: not checked' },
-              { key: 'changed_tests', checked: true, text: 'Tests changed: shop/test_cart.py' },
-              { key: 'cost', checked: true, text: 'Cost of the task: $0.0123' },
+              { key: 'tests', state: 'ok', text: 'Tests passed after 2 tries: python -m pytest -q' },
+              { key: 'old_code', state: 'warning', text: 'The changed tests also pass without the change' },
+              { key: 'untested', state: 'warning', text: 'No test runs these new lines: shop/cart.py:17-19' },
+              { key: 'changed_tests', state: 'ok', text: 'No test file was changed' },
+              { key: 'cost', state: 'info', text: 'Cost of the task: $0.0123' },
             ],
           },
         }

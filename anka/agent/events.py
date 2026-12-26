@@ -66,6 +66,9 @@ class AgentEvents:
     def untested(self, places: str) -> None:
         """New lines that no test runs, such as "a.py:3, 7-9"."""
 
+    def untested_result(self, found: Dict[str, List[int]]) -> None:
+        """The result of looking for untested lines, empty when every new line has a test."""
+
     async def approve(self, request: Approval) -> Decision:
         """Ask for permission."""
         return Decision(allowed=False)

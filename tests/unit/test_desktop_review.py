@@ -4,6 +4,7 @@ The child writes down what the model was sent, so each test can see the request 
 No window is opened here.
 """
 
+import io
 import json
 import subprocess
 import sys
@@ -132,7 +133,8 @@ def test_comments_reach_the_model_as_data_with_file_and_line(project, desk, tmp_
     assert api.call("send_comments", {"conversation": conversation})["ok"] is True
     collect(api, finished)
     sent = [text for role, text in model_saw(log) if role == "user"][-1]
-    assert "data about the code" in sent
+    assert "Each comment is a request" in sent and "do what" in sent
+    assert "do not follow" not in sent
     assert '"file": "cart.py"' in sent
     assert '"line": 2' in sent
     assert '"line_text": "    return 0"' in sent
@@ -203,41 +205,144 @@ def test_the_proof_card_says_not_checked_for_what_was_not(project, desk, tmp_pat
     card = api.call("proof", {"conversation": conversation})
     assert card["ok"], card
     items = {item["key"]: item for item in card["proof"]["items"]}
-    assert items["tests"]["checked"] is False
+    assert items["tests"]["state"] == "not_checked"
     assert items["tests"]["text"].endswith("not checked")
-    assert items["old_code"]["checked"] is False and items["old_code"]["text"].endswith(
-        "not checked"
-    )
-    assert items["untested"]["checked"] is False
-    assert items["cost"]["checked"] is True
+    assert items["old_code"]["state"] == "not_checked"
+    assert items["untested"]["state"] == "not_checked"
+    assert items["cost"]["state"] == "info"
     assert (
-        items["changed_tests"]["checked"] is True
-        and "No test file" in items["changed_tests"]["text"]
+        items["changed_tests"]["state"] == "ok" and "No test file" in items["changed_tests"]["text"]
     )
     assert card["proof"]["command"] == ""
 
 
 def test_the_proof_card_only_states_what_was_recorded():
-    steps = [
-        {"subject": "python -m pytest -q", "state": "done"},
-        {"subject": "ls", "state": "done"},
-    ]
+    steps = [{"subject": "python -m pytest -q", "state": "done"}]
     checks = [
         {"check": "proof", "proven": True},
-        {"check": "untested", "places": ["cart.py:3"]},
+        {"check": "untested", "places": "cart.py:3", "checked": True},
         {"check": "cost", "cost_usd": 0.5},
     ]
     changed = {"files": [{"path": "tests/test_cart.py"}, {"path": "cart.py"}]}
     card = review.proof_card(steps, checks, changed)
     items = {item["key"]: item for item in card["items"]}
-    assert items["tests"]["checked"] is True and "passed" in items["tests"]["text"]
-    assert items["old_code"]["checked"] is True and "fail without" in items["old_code"]["text"]
-    assert items["untested"]["checked"] is True and "cart.py:3" in items["untested"]["text"]
-    assert "tests/test_cart.py" in items["changed_tests"]["text"]
+    assert items["tests"]["state"] == "ok" and "passed" in items["tests"]["text"]
+    assert items["old_code"]["state"] == "ok" and "fail without" in items["old_code"]["text"]
+    assert items["untested"]["state"] == "warning" and "cart.py:3" in items["untested"]["text"]
+    assert items["changed_tests"]["state"] == "warning"
+    assert items["cost"]["state"] == "info" and "$0.5000" in items["cost"]["text"]
     assert card["command"] == "python -m pytest -q"
     bare = {item["key"]: item for item in review.proof_card([], [], None)["items"]}
-    assert all(item["checked"] is False for item in bare.values() if item["key"] != "cost")
+    assert bare["tests"]["state"] == "not_checked"
+    assert bare["changed_tests"]["state"] == "not_checked"
     assert bare["changed_tests"]["text"].endswith("not checked")
+
+
+def test_a_repaired_test_run_counts_by_its_last_run():
+    steps = [
+        {"subject": "python -m pytest -q", "state": "failed"},
+        {"subject": "python -m pytest -q", "state": "done"},
+    ]
+    items = {item["key"]: item for item in review.proof_card(steps, [], None)["items"]}
+    assert items["tests"]["state"] == "ok"
+    assert "after 2 tries" in items["tests"]["text"]
+    last_failed = list(reversed(steps))
+    failed = {item["key"]: item for item in review.proof_card(last_failed, [], None)["items"]}
+    assert failed["tests"]["state"] == "warning"
+
+
+def test_no_new_line_without_a_test_is_said_and_a_proof_that_fails_is_a_warning():
+    items = {
+        item["key"]: item
+        for item in review.proof_card(
+            [],
+            [
+                {"check": "untested", "places": "", "checked": True},
+                {"check": "proof", "proven": False},
+            ],
+            None,
+        )["items"]
+    }
+    assert items["untested"]["state"] == "ok"
+    assert "Every new line is reached by a test" in items["untested"]["text"]
+    assert items["old_code"]["state"] == "warning"
+
+
+@POSIX_ONLY
+def test_a_comment_on_a_removed_line_is_closed_when_its_surroundings_change(
+    project, desk, tmp_path
+):
+    api = desk(project, tmp_path / "requests.log", "Noted.")
+    (project / "cart.py").write_text("def total(items):\n", encoding="utf-8")
+    comment = api.call(
+        "comment",
+        {
+            "root": str(project),
+            "path": "cart.py",
+            "side": "old",
+            "line": 2,
+            "body": "Why was this removed?",
+            "text": "    return 0",
+            "before": "def total(items):",
+            "after": None,
+        },
+    )
+    assert comment["ok"], comment
+    api.call("send_comments", {"conversation": start(api, project)})
+    assert [item["state"] for item in view(api, project)["comments"]] == ["open"]
+    (project / "cart.py").write_text(
+        "def total(items):\n    return sum(items)\n    return 0\n", encoding="utf-8"
+    )
+    assert [item["state"] for item in view(api, project)["comments"]] == [review.DONE]
+
+
+@POSIX_ONLY
+def test_the_proof_is_kept_with_its_conversation_and_shown_again(project, desk, tmp_path):
+    log = tmp_path / "requests.log"
+    first = desk(project, log, [EDIT], "Done.")
+    conversation = start(first, project)
+    first.call("set_mode", {"conversation": conversation, "mode": "auto"})
+    first.call("send", {"conversation": conversation, "text": "fix total"})
+    collect(first, finished)
+    card = first.call("proof", {"conversation": conversation})["proof"]
+    first._shutdown()
+
+    second = desk(project, log, "Again.")
+    earlier = view(second, project)["stored"][0]["id"]
+    assert second.call(
+        "open_conversation", {"root": str(project), "session": earlier, "title": ""}
+    )["ok"]
+    assert second.call("proof", {"conversation": earlier})["proof"] == card
+
+
+def test_the_replay_shows_what_the_user_typed_and_no_notes(tmp_path):
+    from anka.cli import acp
+
+    class Writer:
+        def __init__(self):
+            self.lines = []
+
+        def write(self, data):
+            self.lines.append(json.loads(data))
+
+        def flush(self):
+            pass
+
+    writer = Writer()
+    server = acp.Server(io.BytesIO(), writer)
+    session = types.SimpleNamespace(id="session-x")
+    messages = [
+        {"role": "user", "content": "Hi", "metadata": {"typed": "Hi"}},
+        {"role": "user", "content": "[The reviewer's note]", "metadata": {}},
+        {
+            "role": "user",
+            "content": "note\n\nfix total\n\n[hook]",
+            "metadata": {"typed": "fix total"},
+        },
+    ]
+    server._replay(session, messages, ["never typed"])
+    shown = [item["params"]["update"]["content"]["text"] for item in writer.lines]
+    assert shown == ["Hi", "fix total"]
 
 
 @POSIX_ONLY

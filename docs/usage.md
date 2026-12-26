@@ -435,23 +435,24 @@ folder that no longer exists is dropped. In the console, `/desktop` opens the wi
 
 ### Reviewing a change in the window
 
-Click a line number of a change (only lines of the new file take a comment) and write what
-you want changed there. Comments wait in the changes column until you press **Send comments**;
-they then go to the conversation as one request. Each comment carries its file, its line and
-the text of that line, as JSON data: the model weighs them and does not take a line as an
-order. A comment stays open until its line changes.
+Click a line number of a change, a new line or a removed one, and write what you want changed
+there (also with the keyboard: Enter on the number, Escape to leave). Comments wait in the
+changes column until you press **Send comments**; they then go to the conversation as one
+request. Each comment is a request for the model, with its file, its line and the text of that
+line as JSON. A comment stays open while its line and the lines around it are still there.
 
-The **Last change** part of the changes column takes back one file or one hunk of the last
-change, through the same restore points as `/undo`. A file that changed since the task is
-refused with the reason; take it back by hand then.
+The parts of the last change carry **Take back file** and **Take back this part** in the diff
+itself. A file that changed since the task is refused with the reason; take it back by hand
+then. The same restore points as `/undo` are used.
 
-When a task ends, its **Proof** card lists what was recorded: the test commands that ran and
-how they ended, whether the new tests fail on the old code, the lines no test reaches, the test
-files that changed, and the cost. Anything that was not recorded says "not checked". The
-command to run the tests yourself can be copied.
+When a task ends, its **Proof** card lists what was recorded: ✓ what was checked and holds,
+! what was checked and needs a look (a test that fails, a new line no test reaches, a changed
+test, a changed test that passes on the old code), and what was not checked. The cost has no
+mark. Tests count by their last run, so a run that was repaired and then passed is ✓. The card
+is kept with its conversation, and the command to run the tests yourself can be copied.
 
-Earlier conversations of the folder are listed under the conversations. Opening one shows its
-texts and steps again, and it goes on from there.
+Earlier conversations of the folder are listed under the conversations. Opening one shows what
+the user typed, its answers and its steps, and it goes on from there.
 
 The window is drawn by [pywebview](https://pywebview.flowrl.com). The first time, Anka asks
 whether to install it next to itself. On Linux it also needs GTK or Qt from your distribution.

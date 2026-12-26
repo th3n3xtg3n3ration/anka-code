@@ -42,6 +42,7 @@ from anka.cli.ui.composer import MODES
 from anka.cli.ui.screen import plain
 from anka.conversation.session import SESSION_ID
 from anka.execution.changes import FileChange
+from anka.execution.untested import places as untested_places
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.gateway import AIGateway, resolve_default_model
 
@@ -384,10 +385,11 @@ class EditorEvents(AgentEvents):
             self._say(t("The changed tests also pass without this change"), new=True)
 
     def untested(self, places: str) -> None:
-        self.check(
-            check="untested", places=[item.strip() for item in places.split(",") if item.strip()]
-        )
+        self.check(check="untested", places=places, checked=True)
         self._say(f"{t('No test runs these new lines')}: {places}", new=True)
+
+    def untested_result(self, found: Dict[str, List[int]]) -> None:
+        self.check(check="untested", places=untested_places(found) if found else "", checked=True)
 
     # Questions ----------------------------------------------------------
 
@@ -779,16 +781,29 @@ class Server:
             raise Refused(NOT_FOUND, t("There is no conversation {name}", name=name[:80])) from None
         session.id = name
         self.sessions[name] = session
-        self._replay(session, stored.messages)
+        self._replay(session, stored.messages, [item.user_prompt for item in stored.turns])
         return {"modes": self._modes(session)}
 
-    def _replay(self, session: Session, messages: List[Dict[str, Any]]) -> None:
-        """Tell the editor what the stored conversation said and did, in the order it went."""
+    def _replay(self, session: Session, messages: List[Dict[str, Any]], prompts: List[str]) -> None:
+        """Tell the editor what the stored conversation said and did, in the order it went.
+
+        Only what the user typed is a user's text: the notes the engine adds to a request are
+        left out. Messages written before "typed" was kept are matched against the requests of
+        the turns, in order.
+        """
         for message in messages:
             role, content = message.get("role"), message.get("content")
             meta = message.get("metadata") if isinstance(message.get("metadata"), dict) else {}
-            if role == "user" and isinstance(content, str):
-                self._replayed(session, "user_message_chunk", content=_text(content))
+            if role == "user" and isinstance(meta.get("typed"), str):
+                self._replayed(session, "user_message_chunk", content=_text(meta["typed"]))
+            elif (
+                role == "user"
+                and prompts
+                and prompts[0]
+                and isinstance(content, str)
+                and prompts[0] in content
+            ):
+                self._replayed(session, "user_message_chunk", content=_text(prompts.pop(0)))
             elif role == "assistant":
                 if isinstance(content, str) and content:
                     self._replayed(session, "agent_message_chunk", content=_text(content))
@@ -902,6 +917,8 @@ class Server:
             model = await asyncio.to_thread(self._model)
             report = await session.agent.run(request, model=model, mode=session.mode, images=images)
             session.events.check(check="cost", cost_usd=float(report.usage.cost_usd))
+            stored = session.agent.sessions.get_or_create_session().session_id
+            session.events.check(check="session", id=stored)
             if not session.cancelled:
                 answer = {"result": {"stopReason": STOP_REASONS.get(report.status, "end_turn")}}
         except asyncio.CancelledError:

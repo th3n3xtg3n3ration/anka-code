@@ -306,6 +306,17 @@ class Api:
             )
         return value
 
+    @staticmethod
+    def _optional(args: Dict[str, Any], key: str) -> Optional[str]:
+        value = args.get(key)
+        if value is None:
+            return None
+        if not isinstance(value, str) or len(value) > LIMIT_TEXT:
+            raise Refused(
+                t("{key} must be text of at most {limit} characters", key=key, limit=LIMIT_TEXT)
+            )
+        return value
+
     def _project(self, args: Dict[str, Any]) -> _Project:
         project = self._projects.get(self._text(args, "root", LIMIT_URL))
         if project is None:
@@ -490,6 +501,7 @@ class Api:
                 reason = str(result.get("stopReason", "end_turn"))
                 self._emit({"type": "finished", "conversation": identity, "reason": reason})
             self._emit({"type": "changed", "conversation": identity, "root": str(project.root)})
+        self._keep_card(project, identity)
 
     def _stop(self, args: Dict[str, Any]) -> Dict[str, Any]:
         project, record = self._conversation(args)
@@ -755,7 +767,7 @@ class Api:
         try:
             manifest = CheckpointStore(project.root).undo(None)
         except RuntimeError as exc:
-            raise Refused(t(str(exc))) from exc
+            raise Refused(str(exc)) from exc
         self._emit({"type": "changed", "conversation": "", "root": str(project.root)})
         return {
             "undone": str(manifest.get("description", "")),
@@ -831,10 +843,19 @@ class Api:
         if isinstance(line, bool) or not isinstance(line, int) or line < 1:
             raise Refused(t("A line is a number from 1"))
         body = self._text(args, "body", review.COMMENT_CHARS)
+        side = args.get("side", review.NEW)
+        if side not in (review.NEW, review.OLD):
+            raise Refused(t("A comment is on a new line or a removed one"))
+        around = {}
+        if side == review.OLD:
+            around = {key: self._optional(args, key) for key in ("text", "before", "after")}
         with self._cond:
             if len(project.comments) >= review.MAX_COMMENTS:
                 raise Refused(t("There are too many comments; send them first"))
-        item = review.new_comment(project.root, path, line, body)
+        try:
+            item = review.new_comment(project.root, path, side, line, body, **around)
+        except ReviewError as exc:
+            raise Refused(str(exc)) from exc
         with self._cond:
             project.comments[item["id"]] = item
         return {"comment": dict(item)}
@@ -874,7 +895,7 @@ class Api:
         try:
             taken = CheckpointStore(project.root).take_back(path, hunk)
         except RuntimeError as exc:
-            raise Refused(t(str(exc))) from exc
+            raise Refused(str(exc)) from exc
         self._emit({"type": "changed", "conversation": "", "root": str(project.root)})
         return {"taken": taken}
 
@@ -882,9 +903,24 @@ class Api:
         project, record = self._conversation(args)
         with self._cond:
             found = dict(project.evidence.get(record["id"], {}))
+        saved = review.load_card(found.get("stored") or record["id"])
+        if saved is not None:
+            return {"proof": saved}
+        if not found:
+            return {"proof": None}
+        return {"proof": self._card_of(project, found)}
+
+    def _card_of(self, project: _Project, found: Dict[str, Any]) -> Dict[str, Any]:
         steps = list(found.get("steps", {}).values())
         changed = review.last_change_view(project.root)
-        return {"proof": review.proof_card(steps, found.get("checks", []), changed)}
+        return review.proof_card(steps, found.get("checks", []), changed)
+
+    def _keep_card(self, project: _Project, identity: str) -> None:
+        """At the end of a task, keep its proof with the stored conversation it belongs to."""
+        with self._cond:
+            found = dict(project.evidence.get(identity, {}))
+        if found.get("stored"):
+            review.save_card(found["stored"], self._card_of(project, found))
 
     def _open_conversation(self, args: Dict[str, Any]) -> Dict[str, Any]:
         """Open an earlier conversation: the engine replays its transcript, then it goes on."""
@@ -919,7 +955,11 @@ class Api:
                 if len(found["steps"]) > review.MAX_STEPS:
                     del found["steps"][next(iter(found["steps"]))]
             elif update.get("sessionUpdate") == "anka_check":
-                found["checks"].append({k: v for k, v in update.items() if k != "sessionUpdate"})
+                check = {k: v for k, v in update.items() if k != "sessionUpdate"}
+                if check.get("check") == "session" and isinstance(check.get("id"), str):
+                    found["stored"] = check["id"]
+                else:
+                    found["checks"].append(check)
 
     def _run_task(self, args: Dict[str, Any]) -> Dict[str, Any]:
         return self._spec_run(args, rest=False)

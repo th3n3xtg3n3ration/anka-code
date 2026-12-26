@@ -432,6 +432,7 @@ class Agent:
         self._add(
             MessageRole.USER,
             f"{content}\n\n{hook_note(added)}" if added else content,
+            typed=request,
             **({"images": list(images)} if images else {}),
         )
         try:
@@ -928,8 +929,10 @@ class Agent:
         if turn.untested[0] != turn.revision:
             self.events.working("Looking for new lines without a test")
             # The files are in place already.
-            found = await self.validator.untested_async(self._changes(turn), passed) or {}
-            turn.untested = (turn.revision, found)
+            found = await self.validator.untested_async(self._changes(turn), passed)
+            turn.untested = (turn.revision, found or {})
+            if found is not None:  # None: not known, so nothing may be said about it.
+                self.events.untested_result(found)
         return turn.untested[1]
 
     async def _ask_once(self, system: str, text: str, model: str, usage: TaskUsage) -> str:
@@ -964,6 +967,8 @@ class Agent:
         proven = await tests_need_the_change(self.validator, old_code)
         if proven and report.validation is not None:
             self.events.proof(True)
+        elif proven is False:
+            self.events.proof(False)
         return proven is False
 
     @staticmethod
@@ -1316,7 +1321,7 @@ class Agent:
         typed = self.events.take_messages()
         for text in typed:
             images, problems = find_images(text, self.root_path)
-            self._add(MessageRole.USER, text, **({"images": images} if images else {}))
+            self._add(MessageRole.USER, text, typed=text, **({"images": images} if images else {}))
             for problem in problems:
                 self.events.notice(problem)
         # Program notes carry the program's text, so they never attach images.
