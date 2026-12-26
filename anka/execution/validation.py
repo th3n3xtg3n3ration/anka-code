@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import os
 import shlex
@@ -14,9 +15,10 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Pattern, Sequence, Set, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Pattern, Sequence, Set, Tuple
 
 from anka.conversation.tools import secret_files
+from anka.execution import behaviour
 from anka.execution.affected import (
     GO,
     NPM,
@@ -25,6 +27,7 @@ from anka.execution.affected import (
     ProjectTests,
     seconds_allowed,
 )
+from anka.execution.behaviour import Difference
 from anka.execution.boundaries import Twist, twists
 from anka.execution.changes import TEST_SETTINGS, FileChange, is_test_file
 from anka.execution.isolation import CommandResult, isolation_available, run_isolated
@@ -55,6 +58,12 @@ TRACE_SECONDS = 60.0
 MAX_TWISTED_SECONDS = 5.0
 TWIST_SECONDS = 30.0
 MAX_UNNOTICED = 3
+# Running the same calls on the old and the new code; longer test runs are not followed.
+MAX_BEHAVIOUR_TEST_SECONDS = 20.0
+BEHAVIOUR_SECONDS = 10.0
+# Confirming what differs, and making a difference small; one that is not made smaller is kept as found.
+BEHAVIOUR_CONFIRM_SECONDS = 5.0
+BEHAVIOUR_SHRINK_SECONDS = 5.0
 ONLY_AFFECTED = "\n[Only tests that the change affects ran. All tests run as soon as these pass.]\n"
 # Of what the user's own command printed, only the end is kept and goes back to the model.
 MAX_CONDITION_CHARS = 4_000
@@ -244,6 +253,15 @@ class WorkspaceValidator:
             self._seconds = known  # Of runs with real code.
         return found
 
+    async def behaviour_async(
+        self, changes: Sequence[FileChange], passed: ValidationReport
+    ) -> List[Difference]:
+        """Return the ways the same calls differ on the old and the new code; see behaviour.py."""
+        if passed.duration_seconds > MAX_BEHAVIOUR_TEST_SECONDS:
+            return []
+        self._cancelled = threading.Event()
+        return await asyncio.to_thread(self.behaviour, changes)
+
     async def condition_async(self, command: str, changes: Sequence[FileChange]) -> ConditionResult:
         """Run the user's command off the event loop, stopping it on cancellation."""
         cancelled = threading.Event()
@@ -300,6 +318,142 @@ class WorkspaceValidator:
             result.timed_out,
             duration_seconds=result.duration_seconds,
         )
+
+    def behaviour(self, changes: Sequence[FileChange]) -> List[Difference]:
+        """Record the calls the tests make on the new code, and replay them on both copies.
+
+        Nothing runs without the sandbox, and a scenario that hangs is stopped by the runner.
+        Each phase has its own time: the replays, the confirmation of what differs, and the
+        making of each difference small.
+        """
+        cancelled = self._cancelled
+        modules = behaviour.modules_of(changes)
+        if not modules or not isolation_available():
+            return []
+        python = self._find_python_with_pytest(self._pytest_modules(self.root_path))
+        if python is None:
+            return []
+        with tempfile.TemporaryDirectory(prefix="anka-behaviour-") as directory:
+            scratch = Path(directory).resolve()
+            (scratch / "new").mkdir()
+            (scratch / "old").mkdir()
+            try:
+                new = self._copy(scratch / "new", cancelled)
+                old = self._copy(scratch / "old", cancelled)
+            except (OSError, RuntimeError):
+                return []
+            self._write(new, changes)
+            self._write(
+                old,
+                [FileChange(item.path, item.before, item.before, item.mode) for item in changes],
+            )
+            commands = self._detect_commands(new)
+            if not commands:
+                return []
+            recorder = behaviour.CallRecorder(scratch / "calls", new, modules)
+            if (
+                self._run(commands, new, scratch, cancelled, recorder).status
+                is not ValidationStatus.PASSED
+            ):
+                return []
+            scenarios = behaviour.scenarios(
+                recorder.events(), behaviour.sources_of(changes), modules
+            )
+            if not scenarios:
+                return []
+            rounds = itertools.count(1)  # Every run writes its own files.
+
+            def sides(seconds: float) -> Tuple[behaviour.RunRound, behaviour.RunRound]:
+                deadline = time.monotonic() + seconds
+                return (
+                    self._behaviour_round(old, scratch, python, modules, deadline, "old", rounds),
+                    self._behaviour_round(new, scratch, python, modules, deadline, "new", rounds),
+                )
+
+            run_old, run_new = sides(BEHAVIOUR_SECONDS)
+            old_answers = behaviour.replay(scenarios, run_old)
+            new_answers = behaviour.replay(scenarios, run_new)
+            found = [
+                index
+                for index in range(len(scenarios))
+                if behaviour.first_difference(old_answers[index], new_answers[index]) is not None
+            ]
+            # Only an answer that the old code gives again, and the new code too, is a difference.
+            run_old, run_new = sides(BEHAVIOUR_CONFIRM_SECONDS)
+            again_old = behaviour.replay([scenarios[index] for index in found], run_old)
+            again_new = behaviour.replay([scenarios[index] for index in found], run_new)
+            kept = [
+                index
+                for position, index in enumerate(found)
+                if behaviour.same_answers(old_answers[index], again_old[position])
+                and behaviour.same_answers(new_answers[index], again_new[position])
+            ]
+            shrink_old, shrink_new = sides(BEHAVIOUR_SHRINK_SECONDS)
+
+            def pair(candidates: List[List[Dict[str, Any]]]) -> List[Tuple[Any, Any]]:
+                old_side = behaviour.replay(candidates, shrink_old)
+                new_side = behaviour.replay(candidates, shrink_new)
+                return list(zip(old_side, new_side))
+
+            differences = []
+            for index in kept[: behaviour.MAX_SHRUNK]:
+                steps, old_done, new_done = behaviour.shrink(scenarios[index], pair)
+                if behaviour.first_difference(old_done, new_done) is None:
+                    steps, old_done, new_done = (
+                        scenarios[index],
+                        old_answers[index],
+                        new_answers[index],
+                    )
+                where = behaviour.first_difference(old_done, new_done)
+                if where is not None:
+                    differences.append(behaviour.difference_of(steps, old_done, new_done, where))
+        return behaviour.summarize(differences)
+
+    def _behaviour_round(
+        self,
+        project: Path,
+        scratch: Path,
+        python: str,
+        modules: Dict[str, str],
+        deadline: float,
+        side: str,
+        rounds: Iterator[int],
+    ) -> behaviour.RunRound:
+        """Return a function that runs scenarios on one copy of the project, in the sandbox."""
+        folder = scratch / "calls"
+        env, writable = self._environment(project)
+
+        def run(scenarios: Sequence[Any], start: int) -> Tuple[str, bool]:
+            left = deadline - time.monotonic()
+            if left <= 0 or self._cancelled.is_set():
+                return "", True
+            number = next(rounds)
+            spec = folder / f"{side}-{number}.json"
+            spec.write_text(
+                json.dumps({"modules": modules, "scenarios": list(scenarios)}), encoding="utf-8"
+            )
+            out = folder / f"{side}-{number}.txt"
+            result = run_isolated(
+                [
+                    python,
+                    str(folder / behaviour.RUNNER),
+                    str(spec),
+                    str(out),
+                    str(start),
+                    str(len(scenarios)),
+                ],
+                project,
+                scratch,
+                max(1.0, left),
+                env,
+                self._cancelled,
+                writable=writable,
+                hidden=self._hidden(),
+            )
+            text = out.read_text(encoding="utf-8", errors="replace") if out.exists() else ""
+            return text, result.timed_out or time.monotonic() >= deadline
+
+        return run
 
     def validate(
         self,

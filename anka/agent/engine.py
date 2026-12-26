@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 from anka.agent.arguments import tool_name
 from anka.agent.checks import (
     LAX_TESTS,
+    behaviour_notice,
     leftovers_request,
     revise_request,
     second_look,
@@ -69,6 +70,7 @@ from anka.agent.websearch import WebSearch
 from anka.cli.language import t
 from anka.conversation.session import ConversationTurn, SessionManager
 from anka.conversation.tools import ToolError
+from anka.execution.behaviour import behaviour_request
 from anka.execution.changes import FileChange, decides_tests
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.untested import places
@@ -213,6 +215,8 @@ class TurnReport:
     mixed: List[str] = field(default_factory=list)
     usage: TaskUsage = field(default_factory=TaskUsage)
     validation: Optional[ValidationReport] = None
+    # Where the same calls answer differently now, one text each; see execution/behaviour.py.
+    behaviour: List[str] = field(default_factory=list)
     seconds: float = 0.0
     # The console action the model asked for: (action, argument, first call of the request).
     console: Optional[Tuple[str, str, bool]] = None
@@ -249,6 +253,8 @@ class Agent:
         programs: Optional[Programs] = None,
         formatters: Optional[Dict[str, str]] = None,
         second_look: bool = False,
+        # Whether the same calls are run on the old and the new code; see execution/behaviour.py.
+        behaviour: bool = True,
         # None: nothing configured, so the project's type checkers run; {} or False: off.
         linters: Optional[Union[Dict[str, str], bool]] = None,
         hooks: Optional[Hooks] = None,
@@ -266,6 +272,7 @@ class Agent:
         self.toolbox = Toolbox(self.root_path, self.events, permissions, mcp, web, programs)
         self.formatters = formatters or {}
         self.second_look = second_look
+        self.behaviour = behaviour
         self.linters = linters
         # Whether the rule files of other coding tools count.
         self.other_rules = other_rules
@@ -893,6 +900,7 @@ class Agent:
         if await self._tests_are_lax(turn, report):
             return LAX_TESTS
         # Whoever asked for no tests is only told; see _loop.
+        notes: List[str] = []
         if tests_and_code(self._changes(turn)):
             untested = await self._untested(turn, report)
             notes = [untested_request(untested)] if untested else []
@@ -906,8 +914,31 @@ class Agent:
                 changes = self._changes(turn)
                 unnoticed = await self.validator.unnoticed_async(changes, passed, untested)
                 notes += [unnoticed_request(unnoticed)] if unnoticed else []
-            return "\n\n".join(notes) or None
-        return None
+        notes += await self._behaviour_notes(turn, report)
+        return "\n\n".join(notes) or None
+
+    async def _behaviour_notes(self, turn: TurnContext, report: TurnReport) -> List[str]:
+        """Tell what the same calls answer differently with the old and the new code.
+
+        The project's tests still record the calls when the change has no tests of its own; then
+        the user is told, and the model is asked only if the change comes with tests.
+        """
+        passed = report.validation
+        if (
+            not self.behaviour
+            or self.validator is None
+            or passed is None
+            or passed.status is not ValidationStatus.PASSED
+        ):
+            return []
+        self.events.working("Running the same calls on the old and the new code")
+        differences = await self.validator.behaviour_async(self._changes(turn), passed)
+        if not differences:
+            return []
+        report.behaviour = [item.text() for item in differences]
+        self.events.notice(behaviour_notice(differences))
+        # Without tests of its own, a change is only told, as with untested lines; no request follows.
+        return [behaviour_request(differences)] if tests_and_code(self._changes(turn)) else []
 
     @staticmethod
     def _changes(turn: TurnContext) -> List[FileChange]:

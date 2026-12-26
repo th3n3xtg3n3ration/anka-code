@@ -869,6 +869,7 @@ class Server:
             programs=programs,
             formatters=config.format,
             second_look=validation.second_look,
+            behaviour=validation.behaviour,
             linters=config.lint,
             hooks=Hooks(**config.hooks.model_dump()),
             web=WebSearch(config.search.engine, config.search.url, self.credentials.get_key),

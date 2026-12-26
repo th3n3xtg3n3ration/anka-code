@@ -849,6 +849,32 @@ The model then describes the patch without knowing your request, compares that
 description with the request, and revises the change if something is missing. This
 takes at least two more requests per change.
 
+For Python, Anka also checks what the change *did*. While the tests run on the new code, it
+records the calls of the changed functions and methods that the tests make, with their
+arguments where these are plain data (numbers, text, lists, dicts, sets, dates, dataclasses).
+From those it makes more calls: neighbouring numbers, empty and repeated values, a key used
+twice, longer sequences of method calls on one object, a returned list changed and read
+again, and functions no test reaches whose arguments were seen under the same names. Each
+call runs in the sandbox on a copy with the old code and on one with the new code, each from
+a fresh import. A difference counts only if the old code gives the same answer twice, so
+results that are random or depend on the time are skipped, and a call that does not end is
+stopped after a second. Up to five differences are shown, each made as small as it can be:
+
+```
+Behaviour changed for 1 kind of calls: index.range(1,1): ['a'] -> ['a', 'a']
+```
+
+If the change came with tests, the model is asked once whether each difference is wanted. If
+it is not, the model fixes the change. A change without tests of its own is only reported to
+you, as untested lines are. `anka run --json` reports the differences as `behaviour`. Values
+that look like keys or passwords are hidden. The calls take about 10 seconds at most, and
+confirming and shrinking a difference a few seconds more. Turn it off with:
+
+```yaml
+validation:
+  behaviour: false
+```
+
 ## Formatters
 
 Name a command per kind of file in `.anka.yaml`, and Anka runs it on the files it
