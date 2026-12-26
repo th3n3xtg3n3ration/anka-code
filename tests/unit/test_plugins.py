@@ -299,3 +299,18 @@ def test_unknown_plugin_name_is_an_error(tmp_path):
         install.prepare_update("nothing")
     with pytest.raises(PluginError):
         install.remove("nothing")
+
+
+def test_a_description_cannot_drive_the_terminal(tmp_path):
+    files = {**PLUGIN, "plugin.yaml": 'name: tools\ndescription: "a\\e[2Jb"\n'}
+    proposal = install.prepare_add(str(make_repo(tmp_path / "tools", files)))
+    assert "\x1b" not in "\n".join(install.describe(proposal))
+
+
+def test_a_ref_of_a_local_repository_is_used(tmp_path):
+    repo = make_repo(tmp_path / "tools")
+    first = git(repo, "rev-parse", "HEAD")
+    (repo / "commands" / "more.md").write_text("More\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "more")
+    assert install.prepare_add(str(repo), first).plugin.commands == ("review",)

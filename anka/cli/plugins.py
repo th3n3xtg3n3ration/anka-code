@@ -23,6 +23,7 @@ import yaml
 
 from anka.agent.plugins import KINDS, MANIFESTS, MARKER, NAME, Plugin, installed, plugins_root
 from anka.cli.language import t
+from anka.cli.ui.style import printable
 from anka.workspace import stays_inside
 
 MAX_FILES = 300
@@ -75,7 +76,7 @@ class Proposal:
 
 def prepare_add(source: str, ref: str = "") -> Proposal:
     address, local, fallback = _address(source)
-    if ref and local:
+    if ref and local and not (Path(address) / ".git").exists():
         raise PluginError(t("--ref needs a Git repository; a plain folder has no branches or tags"))
     if ref.startswith("-"):
         raise PluginError(t("The ref {ref} is not allowed", ref=ref))
@@ -119,9 +120,17 @@ def apply(proposal: Proposal) -> Plugin:
             json.dumps(_record(proposal.plugin), indent=2), encoding="utf-8"
         )
         final = proposal.plugin.folder
+        # The old one goes only once the new one is in place.
+        old = staging.with_name(staging.name + "-old")
         if final.exists():
-            shutil.rmtree(final)
-        os.replace(staging, final)
+            os.replace(final, old)
+        try:
+            os.replace(staging, final)
+        except OSError:
+            if old.exists():
+                os.replace(old, final)
+            raise
+        shutil.rmtree(old, ignore_errors=True)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
@@ -400,8 +409,8 @@ def _assemble(
         source=source,
         commit=pinned,
         ref=ref,
-        version=str(fields.get("version") or "")[:40],
-        description=" ".join(str(fields.get("description") or "").split())[:300],
+        version=printable(str(fields.get("version") or "")[:40]),
+        description=printable(" ".join(str(fields.get("description") or "").split())[:300]),
         commands=commands,
         skills=skills,
         agents=agents,
@@ -423,7 +432,7 @@ def _safe_path(path: str) -> None:
     """Refuse names that escape the folder or that Windows cannot store."""
     if not path or "\\" in path or ":" in path or path.startswith("/") or len(path) > 1000:
         raise PluginError(t("The path {path} is not allowed", path=path))
-    if any(ord(char) < 32 for char in path):
+    if not path.isprintable():
         raise PluginError(t("The path {path} is not allowed", path=path))
     for part in PurePosixPath(path).parts:
         if part in ("", ".", "..") or part != part.rstrip(" ."):

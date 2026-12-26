@@ -490,7 +490,7 @@ if HAS_TYPER:
         for item in found:
             table.add_row(
                 item.name,
-                item.version,
+                escape(item.version),
                 escape(item.source),
                 item.commit[:12],
                 str(len(item.commands)),
