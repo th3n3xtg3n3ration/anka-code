@@ -243,3 +243,23 @@ def test_the_command_shows_each_copy_and_brings_in_only_on_request(project, monk
     assert brought.exit_code == 0, brought.output
     assert "Brought in 1 files" in brought.output
     assert (project / "tax.py").exists()
+
+
+def test_the_desktop_lists_and_brings_in_copies_through_its_one_method(project):
+    from anka.desktop.api import Api
+
+    write(copy_of(project, "tax"), "tax.py", "RATE = 0.1\n")
+    api = Api(folder=project)
+    try:
+        listed = api.call("together", {"root": str(project), "names": ["tax"]})
+        assert listed["ok"] and listed["included"] == ["tax"]
+        assert not (project / "tax.py").exists()
+        brought = api.call("bring_in", {"root": str(project), "names": ["tax"]})
+        assert brought["ok"] and brought["files"] == ["tax.py"]
+        assert (project / "tax.py").exists()
+        refused = api.call("together", {"root": str(project.parent), "names": []})
+        assert refused["ok"] is False
+        bad = api.call("bring_in", {"root": str(project), "names": ["../x"]})
+        assert bad["ok"] is False
+    finally:
+        api._shutdown()

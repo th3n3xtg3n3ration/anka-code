@@ -1258,6 +1258,8 @@ result, and the project's tests run once on it, in the sandbox.
   It never commits, pushes or deletes a branch.
 - Copies are merged as Git merges them, but the Git calls run with hooks, the file monitor and
   external diff tools switched off, so a repository's own hooks and config run nothing.
+- Anka Desktop's `together` and `bring_in` methods do the same; the window does not yet show
+  a card for them.
 - Symbolic links and ignored files are not brought in. Filters and merge drivers that a
   repository defines in its own config are not switched off.
 
