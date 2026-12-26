@@ -116,7 +116,9 @@ this: Anka tells you the command to type.
 
 `anka` opens the console in the current folder. Anka works step by step: it
 searches and reads the project, makes small edits, runs commands, looks at the
-results, and corrects itself. Each step appears above a prompt that stays open.
+results, and corrects itself. A change that is in the file already is reported as such,
+and several edits to one file apply together or not at all.
+Each step appears above a prompt that stays open.
 
 | Key | Action |
 | --- | --- |
@@ -167,6 +169,7 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `/fork` | Go on in a copy; the conversation so far stays as it is |
 | `/rename <title>` | Give this conversation a title for the lists |
 | `/compact` | Summarize the conversation to free up context |
+| `/unsummarize` | Bring back the conversation as it was before the last summary; "undo the summary" works too |
 | `/copy` | Copy the last answer to the clipboard |
 | `/export [file]` | Save the conversation as a Markdown file |
 | `/usage` | Tokens, cost, and context of this session, and the totals of today and this month |
@@ -199,9 +202,20 @@ choice is remembered. Answers come in the language you write in, whatever the co
 speaks. Windows under 60 columns and terminals without colors show the
 console without the mascot.
 
-`/rewind` lists the requests of this session. Choosing one brings back the
-conversation as it was before it and, if you want, the files. It refuses if you have
-edited one of those files since. There is no way back behind `/compact`.
+`/rewind` lists the requests of this session, also those from before a summary. Choosing
+one brings back the conversation as it was before it and, if you want, the files. It
+refuses if you have edited one of those files since.
+
+A summary, whether made by `/compact` or when the conversation fills the window, keeps the
+whole conversation before it in the session's folder, next to the saved conversation. The
+requests of the conversation stay in every later summary, word for word. After a summary
+Anka says how to bring the conversation back: `/unsummarize`, or "undo the summary" in
+plain words. Then the whole conversation is sent again, as long as the window holds it.
+
+A tool result that Anka cuts, or leaves out of a long conversation, is kept in full in the
+same folder, with secrets hidden. The mark where it was cut names the call that reads it,
+`read_file` with a path such as `saved:1a2b3c4d`. Only this conversation's own results can
+be read that way, and they are removed with the conversation.
 
 For questions that need much reading, Anka sends helpers. They work at the same
 time, can only search and read, and count towards the budget.

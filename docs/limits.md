@@ -56,3 +56,4 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.30.
 | A killed `anka work` | A worker whose process has gone is recognized at once; a pid that another program has since taken looks alive until the 60-second heartbeat runs out. |
 
 Security boundaries are described in [SECURITY.md](../SECURITY.md).
+| Long conversations | A summary made without a model, used when no model gives a usable one, keeps the requests word for word only as far as the window allows; longer requests are shortened, and what the model saw is still in the saved conversation. A summary is accepted only if it is not empty and not far shorter than what it replaces. Kept results are stored up to 2 MB each. They go with their conversation when the code removes it; Anka has no command yet that deletes a conversation. |
