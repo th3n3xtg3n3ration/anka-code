@@ -173,3 +173,19 @@ def test_removing_a_conversation_removes_what_was_kept_beside_it(tmp_path):
     assert (folder / "compactions.json").is_file()
     manager.remove(session.session_id)
     assert not folder.exists() and not (tmp_path / f"{session.session_id}.json").exists()
+
+
+async def test_later_summaries_keep_the_requests_once(tmp_path):
+    gateway = ScriptedGateway(
+        "The first part of the work, summarized in a few lines of text.",
+        "The second part, summarized in a few lines of text as well.",
+    )
+    agent = Agent(gateway, tmp_path, Recorder(answers=[]))
+    agent.messages = conversation()
+    await agent.compact(MODEL)
+    agent.messages.append(AnkaMessage(USER, "Now the tests"))
+    agent.messages.append(AnkaMessage(ASSISTANT, "Done."))
+    await agent.compact(MODEL)
+    text = agent.messages[0].content
+    assert text.count("Add a total to cart.py") == 1 and text.count("Now the tests") == 1
+    assert text.count("[The user's requests, word for word]") == 1

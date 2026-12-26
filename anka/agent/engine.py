@@ -1391,7 +1391,8 @@ class Agent:
         model = self.model_for("summary", model)
         window = self.gateway.context_window(model)
         summary = await self._summary(model, window, usage, keep)
-        requests = _requests_text(self.messages, window)
+        asked = _asked(self.messages)
+        requests = _requests_text(asked, window)
         text = f"{SUMMARY_HEAD}\n{summary}"
         if requests:
             text = f"{requests}\n\n{text}"
@@ -1408,7 +1409,9 @@ class Agent:
             metadata = {"images": with_images[-1].metadata["images"]} if with_images else {}
         self.compactions.append(Compaction(list(self.messages), list(self.points)))
         self._save_compactions()
-        self.messages = [AnkaMessage(MessageRole.USER, text, metadata)]
+        # The requests stay in the summary's metadata, so that later summaries keep them too.
+        kept = {**metadata, "summary": True, "asked": asked}
+        self.messages = [AnkaMessage(MessageRole.USER, text, kept)]
         self.points = []  # Kept in the compaction above, for /rewind.
         self._left_out_before = 0
         self._write_system_prompt()
@@ -1669,17 +1672,19 @@ def _transcript(messages: Sequence[AnkaMessage], level: str, limit: int) -> str:
     return transcript
 
 
-def _requests_text(messages: Sequence[AnkaMessage], window: int) -> str:
-    """The user's requests, word for word; when they do not fit, each keeps its first part."""
+def _asked(messages: Sequence[AnkaMessage]) -> List[str]:
+    """The user's requests in order, also those that earlier summaries hold."""
     asked: List[str] = []
     for item in messages:
-        if item.role is not MessageRole.USER or item.content.startswith(("[Note:", "[Summary of")):
-            continue
-        if item.content.startswith(REQUESTS_HEAD):  # An earlier summary: only its requests.
-            listed = item.content[len(REQUESTS_HEAD) :].split(SUMMARY_HEAD, 1)[0].strip()
-            asked.extend(text for text in ("\n" + listed).split("\n- ") if text.strip())
-        else:
+        if item.metadata.get("summary"):
+            asked += item.metadata.get("asked", [])
+        elif item.role is MessageRole.USER and not item.content.startswith("[Note:"):
             asked.append(item.metadata.get("typed") or item.content)
+    return asked
+
+
+def _requests_text(asked: List[str], window: int) -> str:
+    """The user's requests, word for word; when they do not fit, each keeps its first part."""
     budget = max(summary_tokens(window) * 2, SUMMARY_CHARS_LEAST) * 4
     if sum(len(text) for text in asked) > budget:
         share = max(budget // max(len(asked), 1), 120)
