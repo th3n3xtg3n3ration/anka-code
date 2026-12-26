@@ -37,7 +37,6 @@ from anka.cli.ui.palette import LOOK
 from anka.cli.ui.style import printable
 from anka.conversation.session import SessionManager
 from anka.execution.checkpoint import CheckpointStore
-from anka.execution.validation import WorkspaceValidator
 from anka.gateway import TaskUsage
 from anka.workspace import config_root
 
@@ -47,7 +46,6 @@ NO_HELPER = "There is no helper named {name}. A helper is an agent you describe 
 NONE_YET = "No helpers yet. Describe one in a file in .anka/agents or in your own agents folder."
 LINE = "{name}: {open} open, last result: {last}"
 PAGE_GOAL = "Goal: {text}"
-PAGE_COMMAND = "  it is done when this passes: {command}"
 PAGE_NO_GOAL = "No goal set. /helper NAME goal <sentence> sets one."
 PAGE_OPEN = "Open tasks"
 PAGE_DONE = "Last results"
@@ -58,15 +56,19 @@ ASK_RUN_FREE = "Run {name}? Type y to go on: "
 REFUSED = "Nothing runs without a yes: answer in a terminal, or pass --yes."
 NO_OPEN = "No task is open for {name}."
 ROUND = "Round {number} of {limit} for the goal."
-GOAL_MET = "The goal is met: its command passes."
-GOAL_STUCK = "The helper says why not: {why}"
-GOAL_LIMIT = "The goal is not met after {limit} rounds. Run it again to go on."
+GOAL_DONE = "No next step is left: the goal is done."
+GOAL_FAILED = "A round failed, so the goal stops here."
+GOAL_LIMIT = "The goal stops after {limit} rounds. The next steps stay open for you."
+GOAL_CLEARED = "The goal of {name} is cleared."
+FOLLOW_HINT = "\n\nIf more is needed, name the next step as follow_up in the task tool."
 PRIVATE = "Helpers keep notes on this computer; a private conversation keeps none. /new ends it."
 CLEARED = "Everything {name} kept about this project is removed."
 CLEAR_ASK = "Remove everything {name} kept about this project? Type y to remove: "
 NOT_CLEARED = "Nothing was removed."
 FORGOT = "Struck: {text}"
-DONE_TASK = "Task {number} is {state}: {result}"
+TASK_DONE_LINE = "Task {number} is done: {result}"
+TASK_FAILED_LINE = "Task {number} failed: {result}"
+SHORT_CHARS = 100
 NOT_STARTED = "Task {number} was not started: the budget is used up."
 NO_GOAL = "There is no goal to work toward. Set one with goal <sentence>."
 
@@ -110,8 +112,6 @@ def page(store: HelperStore) -> List[str]:
     goal = store.goal()
     if goal:
         lines.append(t(PAGE_GOAL, text=goal["text"]))
-        if goal["command"]:
-            lines.append(t(PAGE_COMMAND, command=goal["command"]))
     else:
         lines.append(t(PAGE_NO_GOAL))
     tasks = store.tasks()
@@ -231,6 +231,7 @@ async def run_task(
     model: str,
     budget: float,
     task: Dict[str, Any],
+    hint: str = "",
 ) -> Result:
     """Work on one open task with the helper's agent; the task ends done, failed or open again."""
     number = task["id"]
@@ -248,11 +249,14 @@ async def run_task(
             )
             agent.toolbox.only = SPECIALIST_TOOLS
             agent.toolbox.helper = run
-            agent.instructions = instructions_with_notes(specialist.instructions, store.notes())
+            goal = store.goal()
+            agent.instructions = instructions_with_notes(
+                specialist.instructions, store.notes(), goal["text"] if goal else ""
+            )
             agent.effort = specialist.effort or agent.effort
             try:
                 found = await agent.run(
-                    task["text"],
+                    task["text"] + hint,
                     model=specialist.model or model,
                     mode="research",
                     into=usage,
@@ -332,41 +336,63 @@ async def pursue(
     gateway: Any,
     model: str,
     budget: float,
-    rounds: int = DEFAULT_ROUNDS,
     say: Any = None,
-) -> str:
-    """Work toward the goal: a round is a task, and the command (if any) decides when it is met."""
-    store.recover()
+) -> Tuple[List[Result], str]:
+    """Work toward the goal. Round 1 works on the goal itself and may name the next step as a
+    follow-up; each later round works on a follow-up added since this run began. It ends when
+    none is left, when a round failed, or after MAX_ROUNDS rounds. Returns the rounds and why."""
     goal = store.goal()
     if goal is None:
         raise HelperError(NO_GOAL)
-    limit = max(1, min(rounds, MAX_ROUNDS))
+    store.recover()
+    start = max([task["id"] for task in store.tasks()] + [0])
+    task = store.add_task(goal["text"])
+    results: List[Result] = []
     spent = 0.0
-    for number in range(1, limit + 1):
+    for number in range(1, MAX_ROUNDS + 1):
         if say:
-            say(t(ROUND, number=number, limit=limit))
-        text = goal["text"]
-        if goal["command"]:
-            text += f" It is done when this command succeeds: {goal['command']}"
-        task = store.add_task(text)
+            say(t(ROUND, number=number, limit=MAX_ROUNDS))
         left = budget - spent
         if left <= 0:
-            return t(NOT_STARTED, number=task["id"])
-        result = await run_task(root, specialist, store, gateway, model, left, task)
+            results.append(Result(task["id"], "open", t(NOT_STARTED, number=task["id"])))
+            return results, t(NOT_STARTED, number=task["id"])
+        result = await run_task(root, specialist, store, gateway, model, left, task, FOLLOW_HINT)
         spent += result.cost
+        results.append(result)
         if result.state == "failed":
-            return t(GOAL_STUCK, why=result.text)
-        if goal["command"]:
-            check = await WorkspaceValidator(root).condition_async(goal["command"], [])
-            if check.met:
-                return t(GOAL_MET)
-        else:
-            return result.text
-    return t(GOAL_LIMIT, limit=limit)
+            return results, t(GOAL_FAILED)
+        pending = [item for item in store.tasks() if item["state"] == "open" and item["id"] > start]
+        if not pending:
+            return results, t(GOAL_DONE)
+        if number == MAX_ROUNDS:
+            return results, t(GOAL_LIMIT, limit=MAX_ROUNDS)
+        task = pending[0]
+    return results, t(GOAL_LIMIT, limit=MAX_ROUNDS)  # Not reached: the loop returns first.
+
+
+def goal_summary(results: List[Result], ending: str) -> List[str]:
+    """Each round in one short line, the last one whole, then why the goal stopped."""
+    lines = []
+    for index, result in enumerate(results):
+        last = index == len(results) - 1
+        text = " ".join(result.text.split())
+        if not last and len(text) > SHORT_CHARS:
+            text = text[: SHORT_CHARS - 1] + "…"
+        lines.append(_round_line(result.number, result.state, printable(text)))
+    lines.append(ending)
+    return lines
+
+
+def _round_line(number: int, state: str, text: str) -> str:
+    if state == "done":
+        return t(TASK_DONE_LINE, number=number, result=text)
+    if state == "failed":
+        return t(TASK_FAILED_LINE, number=number, result=text)
+    return t(NOT_STARTED, number=number)
 
 
 def say_result(console: Console, result: Result) -> None:
-    shown = t(DONE_TASK, number=result.number, state=result.state, result=printable(result.text))
+    shown = _round_line(result.number, result.state, printable(result.text))
     console.print(Text(shown, LOOK.good if result.state == "done" else LOOK.warn))
 
 
@@ -426,7 +452,7 @@ def add_commands(
             gateway = recipe_cli.make_gateway()
             used = model or gateway.default_model()
             if not yes:
-                _ask(console, specialist.name, workspace, gateway, used)
+                _ask(console, specialist.name, workspace, gateway, specialist.model or used)
             task = add_task(store, text)
             results = [
                 asyncio.run(
@@ -466,7 +492,7 @@ def add_commands(
                 console.print(Text(t(NO_OPEN, name=name), LOOK.muted))
                 return
             if not yes:
-                _ask(console, specialist.name, workspace, gateway, used)
+                _ask(console, specialist.name, workspace, gateway, specialist.model or used)
             results = asyncio.run(
                 work_open(
                     workspace, specialist, store, gateway, used, recipe_cli.budget_of(workspace)
@@ -481,24 +507,33 @@ def add_commands(
     @helper_app.command("goal")
     def helper_goal_cmd(
         name: str,
-        words: List[str] = typer.Argument(None, help="The goal in one sentence"),  # noqa: B008
-        command: Optional[str] = typer.Option(None, "--command", "-c", help="Proves the goal"),  # noqa: B008,E501
-        rounds: int = typer.Option(DEFAULT_ROUNDS, "--rounds", help="At most this many rounds"),  # noqa: B008,E501
+        words: List[str] = typer.Argument(None, help="What the helper is for, in one sentence"),  # noqa: B008,E501
+        clear: bool = typer.Option(False, "--clear", help="Remove the goal"),  # noqa: B008
         yes: bool = typer.Option(False, "--yes", help="Work without asking"),  # noqa: B008
         model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),  # noqa: B008
         root: Optional[Path] = root_option,
     ) -> None:
-        """Set a helper's goal and work toward it until its command passes, or it says why not."""
+        """Set a helper's goal and work toward it: round 1 is the goal, then its follow-ups."""
         console, workspace = Console(), resolve_workspace(root)
         try:
             specialist = find(workspace, name)
             store = store_of(workspace, specialist.name)
-            store.set_goal(" ".join(words or []), command or "")
+            sentence = " ".join(words or []).strip()
+            if clear:
+                store.clear_goal()
+                console.print(Text(t(GOAL_CLEARED, name=specialist.name), LOOK.good))
+                return
+            if not sentence:
+                goal = store.goal()
+                console.print(Text(t(PAGE_GOAL, text=goal["text"]) if goal else t(PAGE_NO_GOAL)))
+                return
+            store.set_goal(sentence)
             gateway = recipe_cli.make_gateway()
             used = model or gateway.default_model()
+            # The model that really runs: the helper's own, if its file names one.
             if not yes:
-                _ask(console, specialist.name, workspace, gateway, used)
-            answer = asyncio.run(
+                _ask(console, specialist.name, workspace, gateway, specialist.model or used)
+            results, ending = asyncio.run(
                 pursue(
                     workspace,
                     specialist,
@@ -506,14 +541,14 @@ def add_commands(
                     gateway,
                     used,
                     recipe_cli.budget_of(workspace),
-                    rounds=rounds,
                     say=lambda line: console.print(Text(line, LOOK.muted)),
                 )
             )
         except HelperError as exc:
             console.print(Text(t(exc.template, **exc.values), LOOK.warn))
             raise typer.Exit(code=1) from exc
-        console.print(Text(printable(answer)))
+        for line in goal_summary(results, ending):
+            console.print(Text(printable(line)))
 
     @helper_app.command("forget")
     def helper_forget_cmd(

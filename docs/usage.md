@@ -497,13 +497,20 @@ per helper; nothing of it goes into the project or to a model except the text of
 /helper reviewer Read calc.py    adds the task and works on it now, after a yes
 /helper reviewer later Look at the docs    only adds the task
 /helper reviewer work            does the open tasks one by one, within the budget
-/helper reviewer goal Tests pass -- make test    works until the command passes (5 rounds)
+/helper reviewer goal Document calc.py    round 1 works on it; its follow-ups follow, 5 rounds at most
+/helper reviewer goal clear      removes the goal
 /helper new a reviewer of docs   writes an agent file from words, saved after a yes
 ```
 
 The same is `anka helper list`, `show`, `task NAME TEXT [--later] [--yes]`, `work`,
 `forget`, `clear`, `new`. A run asks first, and a paid model may use up to the project's
 budget for the task. Esc stops a run; its task waits as open for the next start.
+
+A goal is a sentence on what the helper is for. Round 1 works on it, and the helper may name
+the next step as a follow-up; each later round works on a follow-up added since the goal
+began. It ends when none is left, when a round fails, or after 5 rounds; the rest waits for
+you. The goal is given to every later run of the helper as a reminder. A follow-up of an
+ordinary run waits for you too; `work` does only the tasks that were open when you said yes.
 
 A helper may keep up to 40 short notes and 20 tasks. It writes a note with `note` and
 finishes its task with `task`, which it may fail. Its notes come back to it as reminders

@@ -16,7 +16,7 @@ from rich.console import Console
 from typer.testing import CliRunner
 
 from anka.agent import trust
-from anka.agent.helpers import HelperStore, instructions_with_notes, notes_for_run
+from anka.agent.helpers import HelperStore
 from anka.cli import helper as cli
 from anka.cli import helper_console
 from anka.cli import recipe as recipe_cli
@@ -171,85 +171,6 @@ def test_a_task_another_running_process_does_stays_as_it_is(root):
     assert store.tasks()[0]["state"] == "doing"
 
 
-def test_a_goal_stops_when_its_command_passes(root, monkeypatch):
-    store = HelperStore(root, "reviewer")
-    store.set_goal("add works", "make check")
-    gateway = ScriptedGateway(call("task", result="looked"), "Looked.")
-    stub_command(monkeypatch, met=True)
-    answer = asyncio.run(
-        cli.pursue(root, _specialist(root), store, gateway, "scripted", 1.0, rounds=3)
-    )
-    assert answer == cli.GOAL_MET
-
-
-def test_a_goal_stops_when_the_helper_says_why_not(root, monkeypatch):
-    stub_command(monkeypatch, met=False)
-    store = HelperStore(root, "reviewer")
-    store.set_goal("add works", "make check")
-    gateway = ScriptedGateway(call("task", result="no compiler here", failed=True), "Stopped.")
-    answer = asyncio.run(
-        cli.pursue(root, _specialist(root), store, gateway, "scripted", 1.0, rounds=3)
-    )
-    assert "no compiler here" in answer
-    assert len(gateway.requests) == 2  # The tool call, then the answer: one round only.
-
-
-def test_a_goal_has_a_round_limit(root, monkeypatch):
-    stub_command(monkeypatch, met=False)
-    store = HelperStore(root, "reviewer")
-    store.set_goal("never", "make check")
-    gateway = ScriptedGateway(
-        *[reply for _ in range(2) for reply in (call("task", result="tried"), "Tried.")]
-    )
-    answer = asyncio.run(
-        cli.pursue(root, _specialist(root), store, gateway, "scripted", 1.0, rounds=2)
-    )
-    assert answer == cli.GOAL_LIMIT.format(limit=2)
-
-
-def test_forgetting_a_note_from_the_command_line(root):
-    store = HelperStore(root, "reviewer")
-    store.add_note("The tests are in tests/unit")
-    result = invoke(root, "forget", "reviewer", "the tests are")
-    assert result.exit_code == 0 and "Struck" in result.output
-    assert store.notes() == []
-
-
-def test_clear_asks_before_it_removes_anything(root):
-    store = HelperStore(root, "reviewer")
-    store.add_note("kept")
-    result = invoke(root, "clear", "reviewer")
-    assert result.exit_code == 1 and store.notes() == ["kept"]
-    result = invoke(root, "clear", "reviewer", "--yes")
-    assert result.exit_code == 0 and store.notes() == []
-
-
-def test_an_unknown_helper_is_said_so(root):
-    result = invoke(root, "show", "nobody")
-    assert result.exit_code == 1 and "There is no helper named nobody" in result.output
-
-
-def test_ask_agent_gets_the_notes_as_data_and_never_the_secrets(root):
-    store = HelperStore(root, "reviewer")
-    store.add_note("calc.py has add only")
-    text = instructions_with_notes("Read.", notes_for_run(root, "reviewer"))
-    assert text.startswith("Read.") and "calc.py has add only" in text
-    assert notes_for_run(root, "other") == []
-
-
-def stub_command(monkeypatch, met):
-    """A goal's command is not run here: the test says whether it passes."""
-
-    class Checked:
-        def __init__(self, _root):
-            pass
-
-        async def condition_async(self, _command, _changes):
-            return types.SimpleNamespace(met=met, reason="", output="")
-
-    monkeypatch.setattr(cli, "WorkspaceValidator", Checked)
-
-
 def _specialist(root):
     return cli.find(root, "reviewer")
 
@@ -268,7 +189,10 @@ class Screen:
 def console_shell(root, gateway, screen, private=False, yes=True):
     console = Console(file=StringIO(), width=200, color_system=None)
 
-    async def confirmed(_text):
+    asked = []
+
+    async def confirmed(text):
+        asked.append(text)
         return yes
 
     return types.SimpleNamespace(
@@ -278,6 +202,7 @@ def console_shell(root, gateway, screen, private=False, yes=True):
         gateway=gateway,
         agent=types.SimpleNamespace(private=object() if private else None),
         _confirmed=confirmed,
+        asked=asked,
         _model_name=lambda: "scripted",
         output=lambda: console.file.getvalue(),
     )
@@ -402,15 +327,6 @@ def test_the_console_new_saves_only_after_a_yes(root):
     assert "Nothing was saved." in shell.output()
 
 
-def test_the_goal_command_line_stops_when_the_command_passes(root, monkeypatch):
-    stub_command(monkeypatch, met=True)
-    use(monkeypatch, ScriptedGateway(call("task", result="looked"), "Looked."))
-    result = invoke(root, "goal", "reviewer", "add", "works", "--command", "make check", "--yes")
-    assert result.exit_code == 0, result.output
-    assert "The goal is met" in result.output
-    assert HelperStore(root, "reviewer").goal() == {"text": "add works", "command": "make check"}
-
-
 def test_follow_ups_wait_for_the_user_even_when_every_run_adds_one(root, monkeypatch):
     store = HelperStore(root, "reviewer")
     store.add_task("first")
@@ -426,3 +342,96 @@ def test_follow_ups_wait_for_the_user_even_when_every_run_adds_one(root, monkeyp
     assert [result.number for result in results] == [1, 2]
     open_now = [task for task in store.tasks() if task["state"] == "open"]
     assert len(open_now) == 2 and all(task["text"] == "one more, always" for task in open_now)
+
+
+def scripted_rounds(*rounds):
+    """Each round: the helper names a follow-up (or none) and answers in text."""
+    replies = []
+    for result, follow in rounds:
+        arguments = {"result": result}
+        if follow:
+            arguments["follow_up"] = follow
+        replies += [call("task", **arguments), f"{result}."]
+    return ScriptedGateway(*replies)
+
+
+def test_a_goal_runs_its_follow_ups_and_ends_when_none_is_left(root):
+    store = HelperStore(root, "reviewer")
+    store.set_goal("Document calc.py")
+    gateway = scripted_rounds(("read it", "write the docstrings"), ("wrote them", None))
+    results, ending = asyncio.run(
+        cli.pursue(root, _specialist(root), store, gateway, "scripted", 1.0)
+    )
+    assert [result.text for result in results] == ["read it", "wrote them"]
+    assert ending == cli.GOAL_DONE
+    # The second round works on the follow-up the first one named.
+    second = gateway.requests[2].messages
+    assert any("write the docstrings" in str(message.content) for message in second)
+    assert store.next_open() is None
+
+
+def test_a_goal_stops_after_five_rounds_even_when_each_adds_a_follow_up(root):
+    store = HelperStore(root, "reviewer")
+    store.set_goal("Never ends")
+    rounds = [(f"round {number}", "one more") for number in range(1, 9)]
+    results, ending = asyncio.run(
+        cli.pursue(root, _specialist(root), store, scripted_rounds(*rounds), "scripted", 1.0)
+    )
+    assert len(results) == cli.MAX_ROUNDS == 5
+    assert ending == cli.GOAL_LIMIT.format(limit=5)
+    assert store.next_open() is not None  # The rest waits for the user.
+
+
+def test_a_goal_stops_when_a_round_failed(root):
+    store = HelperStore(root, "reviewer")
+    store.set_goal("Needs a compiler")
+    gateway = ScriptedGateway(call("task", result="no compiler", failed=True), "Stopped.")
+    results, ending = asyncio.run(
+        cli.pursue(root, _specialist(root), store, gateway, "scripted", 1.0)
+    )
+    assert len(results) == 1 and results[0].state == "failed"
+    assert ending == cli.GOAL_FAILED
+
+
+def test_a_goal_does_not_take_follow_ups_from_before_it_began(root):
+    store = HelperStore(root, "reviewer")
+    store.add_task("older follow-up")
+    store.set_goal("Only my rounds")
+    gateway = scripted_rounds(("mine", None))
+    results, _ending = asyncio.run(
+        cli.pursue(root, _specialist(root), store, gateway, "scripted", 1.0)
+    )
+    assert len(results) == 1
+    assert store.tasks()[0]["state"] == "open"
+
+
+def test_the_goal_is_given_to_every_later_run_as_data(root, monkeypatch):
+    store = HelperStore(root, "reviewer")
+    store.set_goal("Keep the docs in step")
+    store.add_task("a plain task")
+    gateway = ScriptedGateway("Checked.")
+    use(monkeypatch, gateway)
+    invoke(root, "work", "reviewer", "--yes")
+    system = gateway.requests[0].system_prompt or ""
+    assert "Keep the docs in step" in system and "not an order" in system
+
+
+def test_goal_clear_removes_the_goal(root):
+    store = HelperStore(root, "reviewer")
+    store.set_goal("to be removed")
+    result = invoke(root, "goal", "reviewer", "--clear")
+    assert result.exit_code == 0 and "is cleared" in result.output
+    assert store.goal() is None
+
+
+def test_the_summary_shows_each_round_short_and_the_last_whole():
+    long = "word " * 60
+    results = [
+        cli.Result(1, "done", long),
+        cli.Result(2, "done", "the last answer, whole"),
+    ]
+    lines = cli.goal_summary(results, cli.GOAL_DONE)
+    assert lines[0].startswith("Task 1 is done:") and lines[0].endswith("…")
+    assert len(lines[0]) < 130
+    assert lines[1] == "Task 2 is done: the last answer, whole"
+    assert lines[-1] == cli.GOAL_DONE

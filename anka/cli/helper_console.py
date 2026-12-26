@@ -20,7 +20,7 @@ from anka.cli.ui.palette import LOOK
 from anka.cli.ui.select import Option
 from anka.cli.ui.style import printable
 
-USAGE = "Use /helper, /helper NAME, /helper NAME <task>, /helper NAME later <task>, /helper NAME work, /helper NAME goal <sentence> [-- command]"  # noqa: E501
+USAGE = "Use /helper, /helper NAME, /helper NAME <task>, /helper NAME later <task>, /helper NAME work, /helper NAME goal <sentence> or goal clear"  # noqa: E501
 WHICH = "Which helper?"
 ACTION = "What now?"
 GIVE = "Give a task"
@@ -33,7 +33,6 @@ ASK_NOTE = "The start of the note to strike?"
 ASK_CLEAR = "Remove everything {name} kept about this project?"
 NOT_SAID = "Nothing was done."
 NONE_YET = cli.NONE_YET
-GOAL_SPLIT = " -- "
 NEW_SHOWN = "This is the helper. Anka saves it only after a yes."
 
 
@@ -154,7 +153,7 @@ async def _confirmed_runs(shell: Any, name: str, given: Optional[str]) -> None:
     model = shell._model_name()
     budget = recipe_cli.budget_of(shell.root_path)
     shown = t("helper {name}", name=name)
-    if recipe_cli.money_matters(shell.gateway, model):
+    if recipe_cli.money_matters(shell.gateway, specialist.model or model):
         shown = t("helper {name}, up to {budget} USD in all", name=name, budget=f"{budget:.2f}")
     if not await shell._confirmed(shown):
         shell.console.print(Text(t(NOT_SAID), LOOK.muted))
@@ -195,27 +194,33 @@ async def _new(shell: Any, what: str) -> None:
 
 
 async def _goal(shell: Any, name: str, rest: str) -> None:
-    goal_text, _, goal_command = (rest or "").partition(GOAL_SPLIT)
+    text = (rest or "").strip()
     store = _store(shell, name)
+    if text == "clear":
+        store.clear_goal()
+        shell.console.print(Text(t(cli.GOAL_CLEARED, name=name), LOOK.good))
+        return
+    if not text:
+        current = store.goal()
+        if current is None:
+            raise RuntimeError(t(cli.PAGE_NO_GOAL))
+        shell.console.print(Text(t(cli.PAGE_GOAL, text=current["text"]), LOOK.muted))
+        return
     try:
-        if not goal_text.strip():
-            current = store.goal()
-            if current is None:
-                raise RuntimeError(t(cli.PAGE_NO_GOAL))
-            shell.console.print(Text(t(cli.PAGE_GOAL, text=current["text"]), LOOK.muted))
-            return
-        store.set_goal(goal_text, goal_command.strip())
+        store.set_goal(text)
     except HelperError as error:
         raise RuntimeError(t(error.template, **error.values)) from error
     specialist = cli.find(shell.root_path, name)
     model = shell._model_name()
     budget = recipe_cli.budget_of(shell.root_path)
-    if not await shell._confirmed(
-        t("helper {name}, goal, up to {budget} USD", name=name, budget=f"{budget:.2f}")
-    ):  # noqa: E501
+    # The question names money only when the model that really runs costs some.
+    shown = t("helper {name}, goal", name=name)
+    if recipe_cli.money_matters(shell.gateway, specialist.model or model):
+        shown = t("helper {name}, goal, up to {budget} USD", name=name, budget=f"{budget:.2f}")
+    if not await shell._confirmed(shown):
         shell.console.print(Text(t(NOT_SAID), LOOK.muted))
         return
-    answer = await cli.pursue(
+    results, ending = await cli.pursue(
         shell.root_path,
         specialist,
         store,
@@ -224,4 +229,5 @@ async def _goal(shell: Any, name: str, rest: str) -> None:
         budget,
         say=lambda line: shell.console.print(Text(line, LOOK.muted)),
     )
-    shell.console.print(Text(printable(answer)))
+    for line in cli.goal_summary(results, ending):
+        shell.console.print(Text(printable(line)))

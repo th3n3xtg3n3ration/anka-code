@@ -233,18 +233,30 @@ def _ended_pid():
 
 def test_goal_is_kept_and_checked(project):
     box = store(project)
-    box.set_goal("All tests pass", "pytest -q")
-    assert box.goal() == {"text": "All tests pass", "command": "pytest -q"}
+    box.set_goal("All tests pass")
+    assert box.goal() == {"text": "All tests pass"}
     with pytest.raises(HelperError, match="empty"):
         box.set_goal("")
     with pytest.raises(HelperError, match="at most 300"):
         box.set_goal("g" * 301)
-    with pytest.raises(HelperError, match="at most 200"):
-        box.set_goal("ok", "c" * 201)
     with pytest.raises(HelperError, match="password or a key"):
-        box.set_goal("ok", "curl -u a:password=hunter22222")
+        box.set_goal("log in with password=hunter22222")
     box.clear_goal()
     assert box.goal() is None
+
+
+def test_a_goal_from_an_older_file_loads_without_its_command(project):
+    box = store(project)
+    box.path.parent.mkdir(parents=True, exist_ok=True)
+    old = {
+        "project": box.key,
+        "helper": "reviewer",
+        "notes": [],
+        "tasks": [],
+        "goal": {"text": "Tests pass", "command": "pytest -q"},
+    }
+    box.path.write_text(json.dumps(old), encoding="utf-8")
+    assert box.goal() == {"text": "Tests pass"}
 
 
 def test_everything_can_be_removed(project):
