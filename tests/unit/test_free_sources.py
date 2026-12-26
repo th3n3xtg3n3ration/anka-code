@@ -1,0 +1,196 @@
+"""Free model sources take over from each other; only agreed sources and free ids are used."""
+
+import datetime as dt
+import json
+
+import pytest
+
+from anka.cli.credentials import Credentials
+from anka.gateway import AIGateway, GatewayRequest, GatewayResponse, free, router
+from anka.models.adapters import http
+from anka.models.adapters.http import ProviderError
+from anka.models.adapters.openai import OpenAIAdapter
+from anka.protocols.messages import AnkaMessage, MessageRole
+
+DAILY = "Provider HTTP 429: Rate limit exceeded: free-models-per-day"
+ALL_KEYS = dict(
+    openrouter_api_key="or-key",
+    gemini_api_key="gm-key",
+    groq_api_key="gq-key",
+    zai_api_key="zi-key",
+    anthropic_api_key="paid-key",
+    openai_api_key="paid-key",
+    deepseek_api_key="paid-key",
+)
+
+
+class StaticCredentialManager:
+    def __init__(self, credentials):
+        self.credentials = credentials
+
+    def load_credentials(self):
+        return self.credentials
+
+
+def utc(*parts):
+    return dt.datetime(*parts, tzinfo=dt.timezone.utc).timestamp()
+
+
+def gateway_with(monkeypatch, failing=(), agreed=("gemini",), **keys):
+    """A gateway whose models answer, except those named in ``failing``, which are used up."""
+    monkeypatch.setattr(router, "list_local_models", lambda _host: [])
+    free.save_agreed(agreed, free.agreed_path())
+    gateway = AIGateway(credential_manager=StaticCredentialManager(Credentials(**keys)))
+    seen = []
+
+    async def invoke(request, _credentials):
+        seen.append((request.model_name, request.messages, request.tools))
+        if request.model_name in failing:
+            raise ProviderError(DAILY, status=429, reset_at=None)
+        return GatewayResponse(text="ok", model_name=request.model_name)
+
+    gateway._invoke_model_adapter = invoke
+    return gateway, seen
+
+
+def free_request(**options):
+    return GatewayRequest(prompt="hello", model_name=router.FREE_MODEL, **options)
+
+
+def test_the_table_holds_free_models_of_known_providers_only():
+    providers = {source.provider for source in free.SOURCES}
+    assert providers <= {"openrouter", "gemini", "groq", "zai", "cloudflare"}
+    names = [item.name for source in free.SOURCES for item in source.models]
+    assert len(names) == len(set(names))
+    gateway = AIGateway(credential_manager=StaticCredentialManager(Credentials()))
+    for source in free.SOURCES:
+        for item in source.models:
+            assert gateway.resolve_provider_for_model(item.name) == source.provider
+            assert gateway.is_known_model(item.name)
+
+
+def test_a_paid_key_never_brings_a_paid_model_into_the_chain(monkeypatch):
+    gateway, _seen = gateway_with(
+        monkeypatch, agreed=[s.provider for s in free.SOURCES], **ALL_KEYS
+    )
+    chain = gateway._free_chain(gateway.cred_mgr.load_credentials())
+    assert chain and set(chain) <= set(free.model_providers())
+    assert "cloudflare" not in {free.source_of(name).provider for name in chain}
+
+
+def test_pacific_midnight_follows_us_daylight_saving():
+    # Winter: Pacific is 8 hours behind UTC; summer: 7 hours.
+    assert free.midnight_utc("pacific", dt.date(2026, 12, 26)) == dt.datetime(
+        2026, 12, 26, 8, tzinfo=dt.timezone.utc
+    )
+    assert free.midnight_utc("pacific", dt.date(2026, 7, 1)) == dt.datetime(
+        2026, 7, 1, 7, tzinfo=dt.timezone.utc
+    )
+    # 8 March 2026 is the second Sunday: its midnight is still standard time.
+    assert not free.pacific_is_summer(dt.date(2026, 3, 8))
+    assert free.pacific_is_summer(dt.date(2026, 3, 9))
+    # 1 November 2026 is the first Sunday: its midnight is still daylight time.
+    assert free.pacific_is_summer(dt.date(2026, 11, 1))
+    assert not free.pacific_is_summer(dt.date(2026, 11, 2))
+
+
+@pytest.mark.parametrize(
+    "rule, now, expected",
+    [
+        ("utc", utc(2026, 12, 26, 23, 59), utc(2026, 12, 27)),
+        ("utc", utc(2026, 12, 26, 0, 0), utc(2026, 12, 27)),
+        ("pacific", utc(2026, 12, 26, 7, 59), utc(2026, 12, 26, 8)),
+        ("pacific", utc(2026, 12, 26, 8, 0), utc(2026, 12, 27, 8)),
+        ("pacific", utc(2026, 7, 1, 6, 0), utc(2026, 7, 1, 7)),
+        ("pacific", utc(2026, 7, 1, 7, 30), utc(2026, 7, 2, 7)),
+    ],
+)
+def test_the_next_midnight_of_the_zone(rule, now, expected):
+    assert free.next_reset(rule, now) == expected
+
+
+def test_a_rest_uses_the_header_then_the_table_then_half_an_hour():
+    now = utc(2026, 12, 26, 12)
+    openrouter = free.SOURCES[0]
+    assert free.rest_until(openrouter, now, now + 600) == now + 600
+    assert free.rest_until(openrouter, now, now - 5) == utc(2026, 12, 27)
+    unknown = free.FreeSource("nobody", "Nobody", (free.FreeModel("x:1"),))
+    assert free.rest_until(unknown, now) == now + free.DEFAULT_REST_SECONDS
+
+
+def test_the_reset_header_is_read_in_milliseconds():
+    assert http._reset_at({"X-RateLimit-Reset": "1798000000000"}) == 1_798_000_000.0
+    assert http._reset_at({}) is None
+    assert http._reset_at({"X-RateLimit-Reset": "2m59s"}) is None
+
+
+async def test_the_next_source_takes_over_in_the_middle_of_a_task(monkeypatch):
+    tools = [{"name": "read_file", "description": "", "parameters": {}}]
+    history = [
+        AnkaMessage(role=MessageRole.USER, content="fix it"),
+        AnkaMessage(role=MessageRole.ASSISTANT, content="", metadata={"tool_calls": []}),
+    ]
+    gateway, seen = gateway_with(
+        monkeypatch, failing={router.FREE_MODEL}, openrouter_api_key="o", gemini_api_key="g"
+    )
+    response = await gateway.execute_request(free_request(messages=history, tools=tools))
+    assert response.model_name == "gemini-3.8-flash"
+    assert seen[0][0] == router.FREE_MODEL and seen[1][0] == "gemini-3.8-flash"
+    # The same conversation and tools go on, so the task does not start over.
+    assert seen[1][1] == history and seen[1][2] == tools
+
+
+async def test_a_rest_is_remembered_by_a_new_process(monkeypatch):
+    keys = dict(openrouter_api_key="o", gemini_api_key="g")
+    first, _ = gateway_with(monkeypatch, failing={router.FREE_MODEL}, **keys)
+    await first.execute_request(free_request())
+    assert free.load_rests(free.rests_path())["openrouter"] > 0
+    second, seen = gateway_with(monkeypatch, **keys)
+    assert (await second.execute_request(free_request())).model_name == "gemini-3.8-flash"
+    assert [name for name, _m, _t in seen] == ["gemini-3.8-flash"]
+
+
+async def test_the_state_file_never_holds_a_key(monkeypatch):
+    gateway, _ = gateway_with(
+        monkeypatch,
+        failing={router.FREE_MODEL},
+        openrouter_api_key="SECRET-OR-1",
+        gemini_api_key="g",
+    )
+    await gateway.execute_request(free_request())
+    text = free.rests_path().read_text(encoding="utf-8")
+    assert "SECRET" not in text and set(json.loads(text)) == {"openrouter"}
+
+
+async def test_a_source_nobody_agreed_to_is_never_asked(monkeypatch):
+    gateway, seen = gateway_with(
+        monkeypatch,
+        failing={router.FREE_MODEL},
+        agreed=(),
+        openrouter_api_key="o",
+        gemini_api_key="g",
+    )
+    with pytest.raises(RuntimeError):
+        await gateway.execute_request(free_request())
+    assert [name for name, _m, _t in seen] == [router.FREE_MODEL]
+
+
+async def test_a_model_the_user_named_is_not_replaced_by_another_provider(monkeypatch):
+    gateway, seen = gateway_with(
+        monkeypatch, failing={"gemini-3.8-flash"}, gemini_api_key="g", openai_api_key="o"
+    )
+    with pytest.raises(RuntimeError):
+        await gateway.execute_request(GatewayRequest(prompt="x", model_name="gemini-3.8-flash"))
+    assert [name for name, _m, _t in seen] == ["gemini-3.8-flash"]
+
+
+def test_groq_is_asked_through_its_own_address(monkeypatch):
+    gateway, _ = gateway_with(monkeypatch, groq_api_key="gq")
+    adapter = gateway._make_adapter("openai/gpt-oss-120b", gateway.cred_mgr.load_credentials())
+    assert isinstance(adapter, OpenAIAdapter)
+    assert adapter.api_url == free.SOURCES[2].url and adapter.api_key == "gq"
+
+
+def test_the_source_of_a_model_is_found_by_name():
+    assert free.source_of("gemini-3.6-flash").provider == "gemini"
+    assert free.source_of("gpt-4o") is None

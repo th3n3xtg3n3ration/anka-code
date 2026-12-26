@@ -14,7 +14,7 @@ from typing import Any, Awaitable, Dict, List, Optional, Set
 from anka.cli.config.manager import ConfigManager, EndpointConfig
 from anka.cli.credentials import CredentialManager
 from anka.cli.language import t
-from anka.gateway import ledger
+from anka.gateway import free, ledger
 from anka.gateway.base import EFFORTS, GatewayRequest, GatewayResponse
 from anka.models.adapters.anthropic import AnthropicAdapter
 from anka.models.adapters.compatible import CompatibleAdapter, is_local, list_endpoint_models
@@ -179,6 +179,7 @@ class AIGateway:
         "openrouter/free": "openrouter",
         "openrouter/auto-beta": "openrouter",
         "openrouter/auto": "openrouter",
+        **free.model_providers(),
         "anthropic/claude-3.5-sonnet": "openrouter",
         "meta-llama/llama-3.3-70b-instruct": "openrouter",
         "llama3.3:70b": "ollama",
@@ -205,6 +206,13 @@ class AIGateway:
         self._slow_until: Dict[str, float] = {}
         # Models that refused an effort setting; it is not sent to them again.
         self.no_effort: Set[str] = set()
+        # When each free provider's daily limit comes back; kept so that a new process knows.
+        self._free_rests = free.load_rests(free.rests_path())
+        now = time.time()
+        for source in free.SOURCES:
+            until = self._free_rests.get(source.provider, 0.0)
+            if until > now:
+                self._slow_until.update({item.name: until for item in source.models})
 
     def list_available_models(self) -> List[str]:
         """Return list of supported models across configured and default providers."""
@@ -267,6 +275,9 @@ class AIGateway:
 
     def resolve_provider_for_model(self, model_name: str) -> str:
         """Resolve provider name for a given model string."""
+        source = free.source_of(model_name)
+        if source is not None:
+            return source.provider
         if model_name.partition("/")[0] in self.endpoints:
             return model_name.partition("/")[0]
         if model_name.startswith(LOCAL_PREFIX):
@@ -293,7 +304,10 @@ class AIGateway:
             raise ValueError("max_retries must be at least one")
         if request.effort and request.effort not in EFFORTS:
             raise ValueError(f"effort must be one of: {', '.join(EFFORTS)}")
-        attempted_models = [request.model_name]
+        if request.model_name == FREE_MODEL:
+            attempted_models = self._free_chain(creds)
+        else:
+            attempted_models = [request.model_name]
         attempted_models.extend(self._chosen_fallbacks(request.model_name))
         if request.allow_fallbacks:
             attempted_models.extend(self._fallbacks(request.model_name, creds))
@@ -356,7 +370,7 @@ class AIGateway:
                     failures.append(f"{model}: {e}")
                     logger.info("Attempt %d failed for model '%s': %s", attempt, model, e)
                     if is_used_up(e):
-                        self._slow_until[model] = time.time() + USED_UP_COOLDOWN_SECONDS
+                        self._rest_used_up(model, e)
                         used_up = True
                         break
                     if isinstance(e, ProviderError) and not e.retryable:
@@ -401,6 +415,35 @@ class AIGateway:
         message = "Model request failed: " + "; ".join(dict.fromkeys(tried[-5:])) + hint
         passing = isinstance(last, ProviderError) and last.retryable and not used_up
         raise UnreachableError(message) if passing else RuntimeError(message)
+
+    def _free_chain(self, creds: Any) -> List[str]:
+        """Return the free models in the order they take over; FREE_MODEL leads when it is set.
+
+        OpenRouter's free router is the first link whenever its key is set, as it always was.
+        Every other source must be agreed to by the user and have its key.
+        """
+        agreed = free.load_agreed(free.agreed_path())
+        names: List[str] = []
+        for source in free.SOURCES:
+            if not source.wired or not creds.is_provider_configured(source.provider):
+                continue
+            if source.provider != "openrouter" and source.provider not in agreed:
+                continue
+            names.extend(item.name for item in source.models)
+        return names or [FREE_MODEL]
+
+    def _rest_used_up(self, model: str, error: ProviderError) -> None:
+        """Keep a used-up model out of use until its limit comes back; free sources rest together."""
+        now = time.time()
+        source = free.source_of(model)
+        if source is None:
+            self._slow_until[model] = now + USED_UP_COOLDOWN_SECONDS
+            return
+        until = free.rest_until(source, now, error.reset_at)
+        self._slow_until.update({item.name: until for item in source.models})
+        self._free_rests[source.provider] = until
+        free.save_rests(self._free_rests, free.rests_path())
+        logger.info("Free source %s is used up until %s", source.provider, until)
 
     def _chosen_fallbacks(self, model: str) -> List[str]:
         """Return the user's own substitutes; a local model is only replaced by local ones."""
@@ -478,6 +521,13 @@ class AIGateway:
             return OllamaAdapter(model_name=model, host=creds.ollama_host)
         if provider_name == "openai":
             return OpenAIAdapter(model_name=model, api_key=creds.openai_api_key)
+        source = free.source_of(model)
+        if source is not None and provider_name in ("groq", "zai"):
+            adapter = OpenAIAdapter(
+                model_name=model, api_key=getattr(creds, f"{provider_name}_api_key")
+            )
+            adapter.api_url = source.url
+            return adapter
         if provider_name == "openrouter":
             return OpenRouterAdapter(model_name=model, api_key=creds.openrouter_api_key)
         if provider_name == "gemini":

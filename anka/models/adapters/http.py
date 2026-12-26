@@ -26,10 +26,13 @@ class ProviderError(RuntimeError):
         status: Optional[int] = None,
         retry_after: Optional[float] = None,
         retryable: bool = True,
+        reset_at: Optional[float] = None,
     ) -> None:
         super().__init__(message)
         self.status = status
         self.retry_after = retry_after
+        # Seconds since 1970 when a limit comes back, if the provider says so.
+        self.reset_at = reset_at
         self.retryable = retryable
 
 
@@ -55,6 +58,14 @@ def _error_detail(body: str, fallback: str) -> str:
 def _retry_after(headers: Any) -> Optional[float]:
     try:
         return max(0.0, float(headers.get("Retry-After")))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def _reset_at(headers: Any) -> Optional[float]:
+    """X-RateLimit-Reset tells, in milliseconds since 1970, when a limit comes back."""
+    try:
+        return float(headers.get("X-RateLimit-Reset")) / 1000
     except (AttributeError, TypeError, ValueError):
         return None
 
@@ -105,6 +116,7 @@ def _open(
             status=exc.code,
             retry_after=_retry_after(exc.headers),
             retryable=exc.code in RETRYABLE_STATUS,
+            reset_at=_reset_at(exc.headers),
         ) from exc
     except (TimeoutError, socket.timeout) as exc:
         raise ProviderError(f"Provider request timed out after {timeout:.0f}s") from exc

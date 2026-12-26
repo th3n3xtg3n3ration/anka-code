@@ -1,0 +1,178 @@
+"""Free model sources, and the order in which they take over from each other.
+
+The table was read from the providers' pages on CHECKED; change it there when a page changes.
+Only the models named here are ever used as free, so a paid model cannot come in through a
+name in a project, an answer or a setting.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, Iterable, Optional, Set, Tuple
+
+from anka.workspace import atomic_write, config_root
+
+CHECKED = "2026-12-26"
+# Used when neither the provider's header nor the table says when a limit comes back.
+DEFAULT_REST_SECONDS = 1_800.0
+UTC = dt.timezone.utc
+
+
+@dataclass(frozen=True)
+class FreeModel:
+    name: str
+    # Not every provider says it; the guess is small so that a request fits most of them.
+    context_window: int = 100_000
+    # 0 when the table knows no such limit.
+    tokens_per_minute: int = 0
+
+
+@dataclass(frozen=True)
+class FreeSource:
+    provider: str
+    label: str
+    models: Tuple[FreeModel, ...]
+    # "utc" or "pacific": when the daily limit comes back, at midnight in that zone. "": unknown.
+    reset: str = ""
+    # Address of an OpenAI-compatible chat server; "" when the provider has its own adapter.
+    url: str = ""
+    # False while the source cannot be reached yet, for example without the account id it needs.
+    wired: bool = True
+
+
+SOURCES: Tuple[FreeSource, ...] = (
+    FreeSource("openrouter", "OpenRouter", (FreeModel("openrouter/free"),), reset="utc"),
+    FreeSource(
+        "gemini",
+        "Google Gemini",
+        (FreeModel("gemini-3.8-flash"), FreeModel("gemini-3.6-flash")),
+        reset="pacific",
+    ),
+    FreeSource(
+        "groq",
+        "Groq",
+        (
+            FreeModel("openai/gpt-oss-120b", tokens_per_minute=8_000),
+            FreeModel("qwen/qwen3.8-27b", tokens_per_minute=8_000),
+        ),
+        url="https://api.groq.com/openai/v1/chat/completions",
+    ),
+    FreeSource(
+        "zai",
+        "Z.ai",
+        (FreeModel("glm-4.7-flash"),),
+        url="https://api.z.ai/api/paas/v4/chat/completions",
+    ),
+    FreeSource(
+        "cloudflare",
+        "Cloudflare Workers AI",
+        (FreeModel("@cf/openai/gpt-oss-120b"),),
+        reset="utc",
+        wired=False,
+    ),
+)
+
+
+def source_of(model: str) -> Optional[FreeSource]:
+    """Return the free source that offers this model id, if it is one of the table's."""
+    for source in SOURCES:
+        if any(item.name == model for item in source.models):
+            return source
+    return None
+
+
+def model_providers() -> Dict[str, str]:
+    """Return every free model id with the provider that serves it."""
+    return {item.name: source.provider for source in SOURCES for item in source.models}
+
+
+def nth_sunday(year: int, month: int, n: int) -> dt.date:
+    first = dt.date(year, month, 1)
+    return first + dt.timedelta(days=(6 - first.weekday()) % 7 + 7 * (n - 1))
+
+
+def pacific_is_summer(day: dt.date) -> bool:
+    """Whether midnight of this day is in US daylight time (the change itself is at 2 a.m.).
+
+    The rule since 2007: from the second Sunday of March to the first Sunday of November.
+    No zone data is needed, which matters on Windows.
+    """
+    return nth_sunday(day.year, 3, 2) < day <= nth_sunday(day.year, 11, 1)
+
+
+def midnight_utc(rule: str, day: dt.date) -> dt.datetime:
+    if rule == "utc":
+        hours = 0
+    elif rule == "pacific":
+        hours = 7 if pacific_is_summer(day) else 8
+    else:
+        raise ValueError(f"unknown reset rule: {rule}")
+    return dt.datetime(day.year, day.month, day.day, tzinfo=UTC) + dt.timedelta(hours=hours)
+
+
+def next_reset(rule: str, now: float) -> float:
+    """Return the first midnight of the rule's zone after ``now``, in seconds since 1970."""
+    current = dt.datetime.fromtimestamp(now, UTC)
+    # Pacific is 7 or 8 hours behind UTC, so the zone's date is one of these three.
+    first = (current - dt.timedelta(hours=8)).date()
+    for offset in range(3):
+        reset = midnight_utc(rule, first + dt.timedelta(days=offset)).timestamp()
+        if reset > now:
+            return reset
+    raise AssertionError("no midnight in three days")  # pragma: no cover
+
+
+def rest_until(source: FreeSource, now: float, header_reset: Optional[float] = None) -> float:
+    """Return when a source that used up its daily limit can be asked again."""
+    if header_reset is not None and header_reset > now:
+        return header_reset
+    if source.reset:
+        return next_reset(source.reset, now)
+    return now + DEFAULT_REST_SECONDS
+
+
+def rests_path() -> Path:
+    return config_root() / "free_rest.json"
+
+
+def load_rests(path: Path) -> Dict[str, float]:
+    """Return when each provider can be asked again; a damaged file counts as none."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(name): float(until) for name, until in data.items() if _is_number(until)}
+
+
+def save_rests(rests: Dict[str, float], path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(path, json.dumps(rests, indent=2, sort_keys=True).encode("utf-8"))
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def agreed_path() -> Path:
+    return config_root() / "free_sources.json"
+
+
+def load_agreed(path: Path) -> Set[str]:
+    """Return the providers the user agreed to use for free; anything else counts as none."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    names = data.get("agreed", []) if isinstance(data, dict) else []
+    return {str(name) for name in names if isinstance(name, str)}
+
+
+def save_agreed(names: Iterable[str], path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {"agreed": sorted(set(names))}
+    atomic_write(path, json.dumps(data, indent=2).encode("utf-8"))

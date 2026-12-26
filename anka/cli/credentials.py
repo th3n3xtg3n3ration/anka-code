@@ -28,7 +28,17 @@ logger = logging.getLogger("anka.cli.credentials")
 
 # The former name stays: saved keys are stored under it.
 KEYRING_SERVICE_NAME = "anka_aios_credentials"
-SUPPORTED_PROVIDERS = {"openai", "anthropic", "openrouter", "gemini", "ollama", "deepseek"}
+SUPPORTED_PROVIDERS = {
+    "openai",
+    "anthropic",
+    "openrouter",
+    "gemini",
+    "ollama",
+    "deepseek",
+    "groq",
+    "zai",
+    "cloudflare",
+}
 # Not for models: their keys are only used for web searches.
 SEARCH_SERVICES = ("brave", "tavily")
 
@@ -42,6 +52,9 @@ class Credentials:
     openrouter_api_key: Optional[str] = None
     gemini_api_key: Optional[str] = None
     deepseek_api_key: Optional[str] = None
+    groq_api_key: Optional[str] = None
+    zai_api_key: Optional[str] = None
+    cloudflare_api_key: Optional[str] = None
     ollama_host: str = "http://localhost:11434"
     ollama_configured: bool = False
 
@@ -58,6 +71,8 @@ class Credentials:
             return bool(self.gemini_api_key)
         elif p == "deepseek":
             return bool(self.deepseek_api_key)
+        elif p in ("groq", "zai", "cloudflare"):
+            return bool(getattr(self, f"{p}_api_key"))
         elif p == "ollama":
             return self.ollama_configured
         return False
@@ -181,6 +196,9 @@ class CredentialManager:
             openrouter_api_key=self._resolve_key("openrouter", file_data),
             gemini_api_key=self._resolve_key("gemini", file_data),
             deepseek_api_key=self._resolve_key("deepseek", file_data),
+            groq_api_key=self._resolve_key("groq", file_data),
+            zai_api_key=self._resolve_key("zai", file_data),
+            cloudflare_api_key=self._resolve_key("cloudflare", file_data),
             ollama_host=self._resolve_key("ollama", file_data) or "http://localhost:11434",
             ollama_configured=ollama_configured,
         )
