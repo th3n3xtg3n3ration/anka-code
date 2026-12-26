@@ -72,6 +72,7 @@ TEXTS: Dict[str, str] = {
     "spec_note": "Each task runs in its own copy. A change that passes its tests is added to the project.",
     "spec_progress": "{done} of {total} tasks finished",
     "spec_sub": "{done} of {total} tasks done, {running} running at once",
+    "spec_done_only": "{done} of {total} tasks done",
     "specs": "Specs",
     "start_rest": "Start the rest",
     "task_start": "Start",

@@ -704,7 +704,12 @@
       node(
         'div',
         { class: 'title-row' },
-        node('p', { class: 'sub', text: t('spec_sub', { done: spec.done || 0, total: spec.total || tasks.length, running }) }),
+        node('p', {
+          class: 'sub',
+          text: running
+            ? t('spec_sub', { done: spec.done || 0, total: spec.total || tasks.length, running })
+            : t('spec_done_only', { done: spec.done || 0, total: spec.total || tasks.length }),
+        }),
         node('button', {
           type: 'button',
           class: 'btn solid',

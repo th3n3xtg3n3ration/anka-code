@@ -1123,7 +1123,7 @@
 "Running now": "Läuft gerade",
 "Each task runs in its own copy. A change that passes its tests is added to the project.": "Jede Aufgabe läuft in ihrer eigenen Kopie. Eine Änderung, die ihre Tests besteht, wird dem Projekt hinzugefügt.",
 "{done} of {total} tasks done, {running} running at once": "{done} von {total} Aufgaben erledigt, {running} laufen gleichzeitig",
-"{done} of {total} tasks finished": "{done} von {total} Aufgaben fertig",
+"{done} of {total} tasks finished": "{done} von {total} Aufgaben erledigt",
 "Needs you": "Braucht dich",
 "Start the rest": "Den Rest starten",
 "Start": "Starten",
