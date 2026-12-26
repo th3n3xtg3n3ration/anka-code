@@ -93,7 +93,7 @@ COMMAND_LIST = (
         "Work",
         "MODEL,MODEL task",
     ),
-    Command("/undo", "Revert everything the last request changed", "Project"),
+    Command("/undo", "Revert everything the last request changed", "Project", "[number | list]"),
     Command("/redo", "Bring back what the last /undo took", "Project"),
     Command("/rewind", "Go back to before an earlier request", "Project"),
     Command("/why", "Which request wrote these lines, and what proved it", "Project", "file:line"),

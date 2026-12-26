@@ -104,7 +104,7 @@ from anka.cli.ui.task_view import SideBySide
 from anka.cli.worktree import WorktreeError
 from anka.conversation.export import as_markdown, export_name, write_new
 from anka.conversation.session import ConversationSession
-from anka.execution import autocommit
+from anka.execution import autocommit, takeback
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import commands_isolated, isolation_available
@@ -1193,7 +1193,10 @@ class AnkaInteractiveShell:
             self.view.tests(report, 0)
         return report
 
-    async def _command_undo(self, _argument: str) -> None:
+    async def _command_undo(self, argument: str) -> None:
+        if argument.strip():
+            await self._take_back(argument.strip())
+            return
         manifest = Redo(CheckpointStore(self.root_path)).undo()
         self.console.print(
             f"[green]✓ {t('Undone:')}[/green] {escape(manifest['description'])}", highlight=False
@@ -1217,6 +1220,55 @@ class AnkaInteractiveShell:
         names = ", ".join(entry["path"] for entry in manifest["files"])
         self.agent.tell(f"the user brought back your changes to {names}")
         self.agent.toolbox.forget()
+
+    async def _take_back(self, argument: str) -> None:
+        """Take back request N and keep the later ones; ``list`` shows which can be taken back."""
+        store = CheckpointStore(self.root_path)
+        if argument == "list":
+            rows = takeback.overview(store)
+            if not rows:
+                raise RuntimeError(t("There is nothing to undo in this workspace"))
+            for row in rows:
+                state = t("clean") if row.clean else row.reason
+                files = ", ".join(row.files)
+                line = f"{row.number}. {' '.join(row.description.split())[:60]} · {files} · {state}"
+                self.console.print(Text(printable(line), LOOK.muted))
+            return
+        if not argument.isdigit():
+            raise RuntimeError(t("Give the number of the request, or list"))
+        number = int(argument)
+        shown = takeback.plan(store, number)
+        for line in takeback.describe(shown):
+            self.console.print(Text(printable(line), LOOK.muted))
+        if not await self._confirmed(f"/undo {number}"):
+            return
+        current = takeback.take_back(store, number, shown)
+        changed = [step.relative for step in current.steps if step.changed]
+        self.console.print(
+            f"[green]✓ {t('Taken back:')}[/green] {escape(printable(current.description))}",
+            highlight=False,
+        )
+        names = ", ".join(changed)
+        self.agent.tell(
+            f"the user took back request {number} and its changes to {names}; later changes stay"
+        )
+        self.agent.toolbox.forget()
+        if changed:
+            await self._tests_after_take_back(changed)
+
+    async def _tests_after_take_back(self, paths: List[str]) -> None:
+        self.view.begin()
+        self.view.working("Running the tests")
+        with self._busy(self.view.render, self.view.status):
+            report = await self.validator.current_async(paths)
+        if report is None or report.status is ValidationStatus.NOT_RUN:
+            said = t("The tests for these files are not known; run them yourself")
+            self.console.print(Text(said, LOOK.muted))
+            return
+        self.view.tests(report, 0)
+        if report.status is ValidationStatus.FAILED:
+            said = t("The tests fail now. /undo brings the request back.")
+            self.console.print(f"[yellow]{escape(said)}[/yellow]")
 
     async def _command_rewind(self, _argument: str) -> None:
         points = self.agent.rewind_points()

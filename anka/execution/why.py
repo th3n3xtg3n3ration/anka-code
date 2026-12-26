@@ -177,6 +177,14 @@ def mark_undone(root: Path, checkpoint_id: str, directory: Optional[Path] = None
         logger.debug("why: the undo of a request was not noted", exc_info=True)
 
 
+def mark_back(root: Path, checkpoint_id: str, directory: Optional[Path] = None) -> None:
+    """Note that a request that was undone is in the files again."""
+    try:
+        _append(_file(root, directory), {"back": checkpoint_id})
+    except Exception:
+        logger.debug("why: the return of a request was not noted", exc_info=True)
+
+
 def proof_of(validation: Any) -> Dict[str, Any]:
     """What the tests of a request said, as it is kept."""
     if validation is None:
@@ -206,6 +214,8 @@ def _load(root: Path, directory: Optional[Path] = None) -> List[Dict[str, Any]]:
             continue
         if "undone" in item:
             undone.add(str(item["undone"]))
+        elif "back" in item:
+            undone.discard(str(item["back"]))
         elif isinstance(item.get("files"), dict):
             records.append(item)
     records = [item for item in records if str(item.get("checkpoint", "")) not in undone]

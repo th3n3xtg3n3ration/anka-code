@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from anka.cli.language import t
+from anka.execution import takeback, why
 from anka.execution.checkpoint import CheckpointStore, _before, _mode_now, _state
 from anka.execution.copies import copy_file, put_back
 from anka.workspace import resolve_workspace_path
@@ -41,6 +42,10 @@ class Redo:
         if not available:
             raise RuntimeError(t("There is nothing to undo in this workspace"))
         directory = available[-1]
+        if takeback.is_record(directory):
+            # It moved requests out of the list; /undo N does that again, a slot cannot.
+            self._drop()
+            return self.store.undo(directory.name)
         staging = self.folder / f"{SLOT}.staging"
         shutil.rmtree(staging, ignore_errors=True)
         staging.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -111,6 +116,7 @@ class Redo:
         shutil.rmtree(target, ignore_errors=True)
         os.replace(checkpoint, target)
         shutil.rmtree(slot, ignore_errors=True)
+        why.mark_back(self.store.root_path, name)
         return manifest
 
     def _drop(self) -> None:

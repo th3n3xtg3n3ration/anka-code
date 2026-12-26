@@ -77,6 +77,7 @@ from anka.cli.ui.task_view import SideBySide
 from anka.cli.watch import Watcher, why_impossible
 from anka.cli.worktree import WorktreeError
 from anka.conversation.session import SessionManager
+from anka.execution import takeback
 from anka.execution.autonomous import MAX_ROUNDS, AutonomousExecutor, TaskOutcome
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.followup import new_id
@@ -1810,8 +1811,25 @@ if HAS_TYPER:
         checkpoint: Optional[str] = typer.Argument(None, help="Checkpoint ID (default: latest)"),
         root: Optional[Path] = ROOT_OPTION,
     ) -> None:
-        """Revert the files changed by the last applied task."""
+        """Revert the files changed by the last applied task; a number takes back that request."""
         console = make_console()
+        if checkpoint and checkpoint.isdigit():
+            store = CheckpointStore(resolve_workspace(root))
+            try:
+                shown = takeback.plan(store, int(checkpoint))
+                for line in takeback.describe(shown):
+                    console.print(escape(printable(line)), highlight=False)
+                if not typer.confirm(t("Take back request {number}?", number=int(checkpoint))):
+                    console.print(t("Nothing was done."))
+                    return
+                current = takeback.take_back(store, int(checkpoint), shown)
+            except RuntimeError as exc:
+                console.print(f"[red]{escape(str(exc))}[/red]")
+                raise typer.Exit(code=1) from exc
+            console.print(
+                f"[green]✓ {t('Taken back:')}[/green] {escape(printable(current.description))}"
+            )
+            return
         try:
             manifest = CheckpointStore(resolve_workspace(root)).undo(checkpoint)
         except RuntimeError as exc:
