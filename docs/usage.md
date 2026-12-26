@@ -861,8 +861,8 @@ The model does this after it changes a page; you need not ask.
 - An address on this computer (`localhost`, `127.0.0.1`, `[::1]`) is asked for once, as a web
   page is; `/permissions` takes it back. Unattended runs use one only if you allowed it, and
   they open the project's copy.
-- Every other address is blocked, also those a page asks for itself, so nothing leaves the
-  computer. Blocked requests are listed in what the model sees.
+- A page from a file reaches no address at all, and a page from an address only that same host
+  and port: neither the internet nor other services of this computer. Blocked requests are listed in what the model sees.
 - The browser runs headless, with a new empty profile that is deleted afterwards, and its
   sandbox stays on. It is stopped after 30 seconds at most.
 - The first of Chrome, Chromium and Edge that is found is used. To choose another, name its

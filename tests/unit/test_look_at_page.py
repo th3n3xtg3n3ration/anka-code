@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import http.server
 import socket
 import subprocess
 import threading
@@ -40,13 +41,10 @@ def _inside(root: Path):
     return inside
 
 
-def test_the_browser_loads_only_project_files_and_this_computer(project, tmp_path):
+def test_the_browser_loads_only_project_files_and_the_allowed_address(project, tmp_path):
     inside = _inside(project)
     allowed = [
         (project / "index.html").resolve().as_uri(),
-        "http://localhost:8000/app.js",
-        "https://127.0.0.1/a",
-        "http://[::1]:3000/",
         "data:text/html,hi",
         "about:blank",
         "blob:http://localhost/1",
@@ -57,6 +55,8 @@ def test_the_browser_loads_only_project_files_and_this_computer(project, tmp_pat
         f"file://other-computer{(project / 'index.html').resolve().as_posix()}",
         (project / ".." / "outside.txt").as_uri(),
         "https://example.com/",
+        "http://localhost:8000/app.js",
+        "ws://127.0.0.1:8000/",
         "http://localhost.example.com/",
         "https://localhost@example.com/",
         "http://[2001:db8::1]/",
@@ -67,6 +67,13 @@ def test_the_browser_loads_only_project_files_and_this_computer(project, tmp_pat
         assert pages.blocked_reason(url, inside) is None, url
     for url in blocked:
         assert pages.blocked_reason(url, inside), url
+    home = "localhost:8000"
+    for url in ("http://localhost:8000/app.js", "ws://localhost:8000/live"):
+        assert pages.blocked_reason(url, inside, home) is None, url
+    for url in ("http://localhost:9000/", "http://127.0.0.1:8000/", allowed[0]):
+        assert pages.blocked_reason(url, inside, home), url
+    assert pages._place("http://[::1]:3000/a") == "[::1]:3000"
+    assert pages._place("https://LOCALHOST/a") == "localhost:443"
 
 
 def test_every_request_of_the_page_is_answered_by_its_rule(project):
@@ -82,7 +89,7 @@ def test_every_request_of_the_page_is_answered_by_its_rule(project):
 
     def paused(url, request_id):
         data = {"requestId": request_id, "request": {"url": url}}
-        pages._collect(result, names, client, "Fetch.requestPaused", data, inside)
+        pages._collect(result, names, client, "Fetch.requestPaused", data, inside, "localhost:8000")
 
     paused("https://example.com/x.js", "1")
     paused("http://localhost:8000/app.js", "2")
@@ -241,3 +248,58 @@ async def test_nobody_is_there_to_allow_an_address_in_an_unattended_run(project)
     turn = TurnContext("unattended", CheckpointStore(project, project.parent / "state").begin("t"))
     with pytest.raises(ToolError, match="nobody is there"):
         await box._look_at_page({"path": "http://localhost:8000/"}, turn)
+
+
+@pytest.mark.skipif(pages.find_browser() is None, reason="no browser")
+@pytest.mark.parametrize("as_address", [False, True])
+def test_a_hostile_page_reaches_no_other_service_and_no_other_file(tmp_path, as_address):
+    reached = []
+
+    class Service(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            reached.append((self.server.server_port, self.path))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(page.encode("utf-8"))
+
+        do_POST = do_GET
+
+        def log_message(self, *_args):
+            pass
+
+    servers = [http.server.ThreadingHTTPServer(("127.0.0.1", 0), Service) for _ in range(2)]
+    for server in servers:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    own, other = (server.server_port for server in servers)
+    root = tmp_path / "project"
+    root.mkdir()
+    secret = tmp_path / "secret.txt"
+    secret.write_text("secret", encoding="utf-8")
+    there = f"http://127.0.0.1:{other}"
+    page = f"""<title>hostile</title>
+<iframe src="{secret.as_uri()}"></iframe><iframe sandbox src="{secret.as_uri()}"></iframe>
+<iframe sandbox="allow-scripts"
+ srcdoc="<script>fetch('{there}/frame',{{method:'POST',mode:'no-cors'}})</script>"></iframe>
+<script>
+new WebSocket('ws://127.0.0.1:{other}/socket');
+new Image().src = '{there}/image';
+navigator.sendBeacon('{there}/beacon', 'x');
+fetch('{there}/fetch', {{method: 'POST', mode: 'no-cors'}}).catch(() => 0);
+new Worker(URL.createObjectURL(new Blob(["fetch('{there}/worker',{{mode:'no-cors'}})"])));
+</script>"""
+    (root / "index.html").write_text(page, encoding="utf-8")
+    url = f"http://127.0.0.1:{own}/" if as_address else (root / "index.html").as_uri()
+    try:
+        found = pages.look(pages.find_browser(), url, 800, _inside(root), threading.Event())
+    finally:
+        for server in servers:
+            server.shutdown()
+            server.server_close()
+    if not found.loaded:
+        pytest.skip(f"the browser does not run here: {found.problems}")
+    assert found.title == "hostile"
+    assert not [path for port, path in reached if port == other]
+    assert any("another service" in item for item in found.blocked)
+    if not as_address:
+        assert sum("outside the project" in item for item in found.blocked) == 2

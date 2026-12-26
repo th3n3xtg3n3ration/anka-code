@@ -1,8 +1,10 @@
 """Looking at a web page the way a person would: in an installed browser, headless, and alone.
 
 The browser starts with a new empty profile, no extensions and no downloads. Every request of the
-page passes ``allowed`` first: project files and addresses on this computer only. Whatever the
-page says is data of a stranger; it is cut and labelled before the model reads it.
+page passes ``blocked_reason`` first: a project file may load project files, and an address the
+user allowed may load from that same address. No page reaches another service of this computer,
+which nobody was asked about; that also holds for sockets, which only the browser's own proxy
+rules see. Whatever the page says is data of a stranger; it is cut and labelled before the model reads it.
 """
 
 from __future__ import annotations
@@ -107,16 +109,17 @@ def is_local(host: Optional[str]) -> bool:
     return (host or "").lower().rstrip(".") in LOCAL_HOSTS
 
 
-def blocked_reason(url: str, inside: Callable[[Path], bool]) -> Optional[str]:
+def blocked_reason(url: str, inside: Callable[[Path], bool], home: str = "") -> Optional[str]:
     """Why the browser may not load this address, or None if it may.
 
     ``inside`` tells whether a file of the project may be read; it is the same rule the model's
-    own reads follow, so secrets and hidden files stay out of reach here too.
+    own reads follow, so secrets and hidden files stay out of reach here too. ``home`` is the
+    host and port the user allowed, for a page that is an address.
     """
     if url.startswith(("data:", "about:", "blob:")):
         return None
     parts = urlsplit(url)
-    if parts.scheme == "file":
+    if parts.scheme == "file" and not home:
         if parts.netloc not in ("", "localhost"):
             return "a file of another computer"
         path = Path(url2pathname(unquote(parts.path)))
@@ -126,9 +129,21 @@ def blocked_reason(url: str, inside: Callable[[Path], bool]) -> Optional[str]:
         except (OSError, RuntimeError, ValueError):
             pass
         return "a file outside the project"
+    if parts.scheme == "file":
+        return "a file, asked for by a page that is an address"
     if parts.scheme in {"http", "https", "ws", "wss"} and is_local(parts.hostname):
-        return None
+        if home and _place(url) == home:
+            return None
+        return "another service of this computer"
     return "an address that is not on this computer"
+
+
+def _place(url: str) -> str:
+    """Host and port of an address, as the browser writes them in its proxy rules."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").rstrip(".")
+    port = parts.port or (443 if parts.scheme in {"https", "wss"} else 80)
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
 
 
 def look(
@@ -144,6 +159,10 @@ def look(
     height = 844 if width < 768 else 800
     result = Look()
     names: Dict[str, str] = {}
+    home = _place(url) if url.startswith(("http://", "https://")) else ""
+    # Everything goes to a proxy that is not there, except the one allowed address.
+    direct = f"<-loopback>;{home}" if home else "<-loopback>"
+    known = f", EXCLUDE {home.rpartition(':')[0]}" if home else ""
     proc = None
     client = None
     log = os.path.join(profile, "stderr.log")
@@ -164,8 +183,14 @@ def look(
                     "--disable-component-update",
                     "--disable-default-apps",
                     "--disable-domain-reliability",
-                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost",
+                    f"--host-resolver-rules=MAP * ~NOTFOUND{known}",
                     "--proxy-server=http://127.0.0.1:9",
+                    f"--proxy-bypass-list={direct}",
+                    # WebRTC would go around the proxy.
+                    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                    # Frames in a process of their own would not ask us before they load.
+                    "--disable-site-isolation-trials",
+                    "--disable-features=IsolateSandboxedIframes,IsolateOrigins",
                     "about:blank",
                 ],
                 stdin=subprocess.DEVNULL,
@@ -182,7 +207,7 @@ def look(
             address,
             deadline,
             stop,
-            lambda name, data: _collect(result, names, client, name, data, inside),
+            lambda name, data: _collect(result, names, client, name, data, inside, home),
         )
         _setup(client, width, height)
         client.call("Page.navigate", {"url": url})
@@ -251,6 +276,7 @@ def _collect(
     name: str,
     data: Dict,
     inside: Callable[[Path], bool],
+    home: str = "",
 ) -> None:
     """Keep what the page did wrong, and answer every request: allowed ones go on, the rest fail."""
     if name == "Page.loadEventFired":
@@ -258,7 +284,7 @@ def _collect(
     elif name == "Fetch.requestPaused" and client is not None:
         request = data.get("request", {})
         url = str(request.get("url", ""))
-        reason = blocked_reason(url, inside)
+        reason = blocked_reason(url, inside, home)
         if reason is None:
             client.send("Fetch.continueRequest", {"requestId": data["requestId"]})
         else:
