@@ -201,3 +201,22 @@ def test_unknown_source_and_nothing_found_say_so(shell, home):
         asyncio.run(shell._command_resume("from gemini"))
     with pytest.raises(RuntimeError, match="no conversation of Codex"):
         asyncio.run(shell._command_resume("from codex"))
+
+
+def test_what_the_program_added_itself_is_no_request(home, tmp_path):
+    project = tmp_path / "project"
+    project.mkdir(exist_ok=True)
+    text = {"role": "user", "content": "fix the cart"}
+    folder = import_session.claude_folder(project, home)
+    write_lines(
+        folder / "own.jsonl",
+        [
+            {"type": "user", "isMeta": True, "message": {"role": "user", "content": "caveat"}},
+            {"type": "user", "message": {"role": "user", "content": "<command-name>/x</command>"}},
+            {"type": "user", "isSidechain": True, "message": {"role": "user", "content": "helper"}},
+            {"type": "user", "cwd": str(project.resolve()), "message": text},
+        ],
+    )
+    write_lines(folder / "other.jsonl", [{"type": "user", "cwd": "/else", "message": text}])
+    found = import_session.list_found(project, home, "claude")
+    assert [(item.path.name, item.turns) for item in found] == [("own.jsonl", 1)]

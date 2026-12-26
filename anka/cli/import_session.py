@@ -88,13 +88,24 @@ def _files(source: str, project: Path, home: Path) -> Iterator[Path]:
     if source == "claude":
         folder = claude_folder(project, home)
         if folder.is_dir():
-            yield from sorted(folder.glob("*.jsonl"))
+            for path in sorted(folder.glob("*.jsonl")):
+                # Two folders can share a name there: "a-b" and "a/b".
+                if _claude_cwd(path) in {None, str(project)}:
+                    yield path
     elif source == "codex":
         folder = codex_folder(home)
         if folder.is_dir():
             for path in sorted(folder.rglob("rollout-*.jsonl")):
                 if _codex_cwd(path) == str(project):
                     yield path
+
+
+def _claude_cwd(path: Path) -> Optional[str]:
+    """The folder a Claude Code conversation was started in, when its first lines tell."""
+    for line in _lines(path, limit=20):
+        if isinstance(line.get("cwd"), str):
+            return line["cwd"]
+    return None
 
 
 def _codex_cwd(path: Path) -> Optional[str]:
@@ -112,22 +123,20 @@ def _lines(path: Path, limit: Optional[int] = None) -> List[Dict[str, Any]]:
     try:
         if path.stat().st_size > MAX_FILE_BYTES:
             return []
-        text = path.read_text(encoding="utf-8", errors="replace")
+        found: List[Dict[str, Any]] = []
+        with path.open(encoding="utf-8", errors="replace") as file:
+            for raw in file:  # Line by line: the first line alone tells whose folder it is.
+                try:
+                    value = json.loads(raw)
+                except (ValueError, RecursionError):
+                    continue
+                if isinstance(value, dict):
+                    found.append(value)
+                if limit is not None and len(found) >= limit:
+                    break
+        return found
     except OSError:
         return []
-    found: List[Dict[str, Any]] = []
-    for raw in text.splitlines():
-        if not raw.strip():
-            continue
-        try:
-            value = json.loads(raw)
-        except ValueError:
-            continue
-        if isinstance(value, dict):
-            found.append(value)
-        if limit is not None and len(found) >= limit:
-            break
-    return found
 
 
 def _read(source: str, path: Path) -> Optional[Taken]:
@@ -165,21 +174,25 @@ def _claude_messages(path: Path):
         return None
     messages = []
     for line in lines:
+        if line.get("isMeta") or line.get("isSidechain"):
+            continue  # What the program added itself, and the work of its helpers.
         message = line.get("message") if isinstance(line.get("message"), dict) else {}
         role = message.get("role") or line.get("type")
         content = message.get("content")
         if role == "user":
             # Results of tools come back as user messages too; only the typed text counts.
             if isinstance(content, str):
-                messages.append(("user", content.strip(), []))
+                text = content.strip()
             elif isinstance(content, list):
-                texts = [
-                    block.get("text", "")
+                text = "\n".join(
+                    str(block.get("text", ""))
                     for block in content
                     if isinstance(block, dict) and block.get("type") == "text"
-                ]
-                if texts:
-                    messages.append(("user", "\n".join(texts).strip(), []))
+                ).strip()
+            else:
+                continue
+            if text and not text.startswith("<"):  # Such as the output of its own commands.
+                messages.append(("user", text, []))
         elif role == "assistant" and isinstance(content, list):
             texts, files = [], []
             for block in content:

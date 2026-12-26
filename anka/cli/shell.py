@@ -303,8 +303,8 @@ class AnkaInteractiveShell:
         self._console_turn = False
         self._automatic: set[str] = set()
         # The side conversation that is open: the main one, the side one, and the restore points
-        # that existed when it began; see /side.
-        self._side: Optional[Tuple[str, str, Set[str]]] = None
+        # and the number of turns that existed when it began; see /side.
+        self._side: Optional[Tuple[str, str, Set[str], int]] = None
 
     @property
     def state(self) -> ComposerState:
@@ -1378,7 +1378,13 @@ class AnkaInteractiveShell:
 
     # Commands: conversation ---------------------------------------------
 
+    def _leave_side(self) -> None:
+        """A side conversation that is left open stays a conversation of its own."""
+        self._side = None
+        self.screen.in_side = False
+
     async def _command_new(self, _argument: str) -> None:
+        self._leave_side()
         self.agent.new_conversation()
         self.state.context = 0.0
         self.console.print(f"[dim]{t('New conversation.')}[/dim]")
@@ -1507,8 +1513,7 @@ class AnkaInteractiveShell:
         ]
 
     def _resume(self, session_id: str) -> None:
-        self._side = None  # A side conversation left open stays a conversation of its own.
-        self.screen.in_side = False
+        self._leave_side()
         try:
             turns = self.agent.resume(session_id)
         except (KeyError, ValueError) as exc:
@@ -1603,6 +1608,7 @@ class AnkaInteractiveShell:
 
     def _fork_conversation(self) -> None:
         original = self.agent.fork()
+        self._leave_side()
         self.console.print(f"[green]✓[/green] {t('You go on in a copy of the conversation.')}")
         back = t("The original stays as it was: /resume {name}", name=original)
         self.console.print(Text(f"  {back}", LOOK.muted))
@@ -1785,8 +1791,8 @@ class AnkaInteractiveShell:
             raise RuntimeError(t("There is nothing to start a side conversation from yet"))
         checkpoints = self._restore_points()
         origin = self.agent.fork()
-        side = self.agent.sessions.get_or_create_session().session_id
-        self._side = (origin, side, checkpoints)
+        side = self.agent.sessions.get_or_create_session()
+        self._side = (origin, side.session_id, checkpoints, len(side.turns))
         self.screen.in_side = True
         self.console.print(f"[green]✓[/green] {t('You are in a side conversation.')}")
         self.console.print(
@@ -1801,12 +1807,12 @@ class AnkaInteractiveShell:
     async def _side_back(self) -> None:
         if self._side is None:
             raise RuntimeError(t("You are not in a side conversation"))
-        origin, side, checkpoints = self._side
+        origin, _side, checkpoints, known = self._side
         # Only what the side conversation itself said; the main one has its own answers.
         answer = next(
             (
                 turn.assistant_response
-                for turn in reversed(self.agent.sessions.get_or_create_session().turns)
+                for turn in reversed(self.agent.sessions.get_or_create_session().turns[known:])
                 if turn.assistant_response
             ),
             "",
@@ -1827,7 +1833,7 @@ class AnkaInteractiveShell:
     async def _side_drop(self) -> None:
         if self._side is None:
             raise RuntimeError(t("You are not in a side conversation"))
-        origin, side, checkpoints = self._side
+        origin, side, checkpoints, _known = self._side
         changed = self._restore_points() - checkpoints
         self._end_side(origin)
         self.agent.sessions.remove(side)
@@ -1839,8 +1845,7 @@ class AnkaInteractiveShell:
 
     def _end_side(self, origin: str) -> None:
         self.agent.resume(origin)
-        self._side = None
-        self.screen.in_side = False
+        self._leave_side()
         self.agent.toolbox.forget()
 
     def _restore_points(self) -> Set[str]:

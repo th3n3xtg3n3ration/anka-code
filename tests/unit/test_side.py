@@ -93,3 +93,18 @@ def test_the_box_title_says_side_while_it_is_open(shell):
 def test_side_is_a_command_and_btw_stays():
     names = {command.name for command in COMMAND_LIST}
     assert "/side" in names and "/btw" in names
+
+
+def test_back_without_a_word_on_the_side_brings_no_answer_of_the_main_one(shell):
+    start_with_a_request(shell)
+    asyncio.run(shell._command_side(""))
+    asyncio.run(shell._command_side("back"))
+    assert "Fixed the lexer." not in shell.console.file.getvalue()
+    assert not any("side conversation ended" in str(m.content) for m in shell.agent.messages)
+
+
+def test_a_new_conversation_leaves_the_side_one(shell):
+    start_with_a_request(shell)
+    asyncio.run(shell._command_side(""))
+    asyncio.run(shell._command_new(""))
+    assert shell._side is None and shell.screen.in_side is False
