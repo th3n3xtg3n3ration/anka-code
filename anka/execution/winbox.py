@@ -118,9 +118,16 @@ def forget_package(name: str) -> None:
     _dll("userenv").DeleteAppContainerProfile(name)
 
 
-def new_capability() -> bytes:
-    """A right only Anka knows, for what every one of its containers may read."""
-    return struct.pack("<BB6s10I", 1, 10, b"\0\0\0\0\0\x0f", 3, 1024, *_words(8))
+# What opens a file for our containers: a capability only Anka knows, and a name of nobody. Windows
+# asks for the first because of the container, and for the second because of the restricted token.
+Key = Tuple[bytes, ...]
+
+
+def new_key() -> Key:
+    return (
+        struct.pack("<BB6s10I", 1, 10, b"\0\0\0\0\0\x0f", 3, 1024, *_words(8)),
+        struct.pack("<BB6s5I", 1, 5, b"\0\0\0\0\0\x05", 21, *_words(4)),
+    )
 
 
 def _words(count: int) -> Tuple[int, ...]:
@@ -363,14 +370,16 @@ def _names(handle: Any) -> int:
     return int(facts[10])
 
 
-def add_right(path: Path, sid: bytes, mask: int, folder: bool) -> None:
+def add_right(path: Path, key: Key, mask: int, folder: bool) -> None:
     """Name the container in the ACL of one file or folder; nothing below it is changed."""
-    entry = _entry(sid, mask, folder)
+    wanted = [_entry(sid, mask, folder) for sid in key]
     with _Opened(path, change=True) as handle:
         control, revision, entries = _read_acl(handle)
         if entries is None:
             raise SandboxError(f"{path} has no ACL")
-        if any(old[0] == _ALLOWED and old[4:] == entry[4:] for old in entries):
+        known = {old[4:] for old in entries if old[0] == _ALLOWED}
+        wanted = [entry for entry in wanted if entry[4:] not in known]
+        if not wanted:
             return
         if mask != READ and not folder and _names(handle) != 1:
             return  # A file that has another name elsewhere is not the project's alone.
@@ -382,14 +391,14 @@ def add_right(path: Path, sid: bytes, mask: int, folder: bool) -> None:
             and not entries[place][1] & _INHERITED
         ):
             place += 1
-        _write_acl(handle, control, revision, [*entries[:place], entry, *entries[place:]])
+        _write_acl(handle, control, revision, [*entries[:place], *wanted, *entries[place:]])
 
 
-def remove_right(path: Path, sid: bytes) -> bool:
+def remove_right(path: Path, key: Key) -> bool:
     """Take every entry of the container out again; return whether there was one."""
     with _Opened(path, change=True) as handle:
         control, revision, entries = _read_acl(handle)
-        kept = [entry for entry in entries or [] if entry[8:] != sid]
+        kept = [entry for entry in entries or [] if entry[8:] not in key]
         if entries is None or len(kept) == len(entries):
             return False
         _write_acl(handle, control, revision, kept)
@@ -481,7 +490,7 @@ class Contained:
         cwd: Path,
         env: Dict[str, str],
         package: bytes,
-        capabilities: Sequence[bytes],
+        keys: Sequence[Key],
         stdin: Any,
         stdout: Any,
         processes: int = 256,
@@ -509,7 +518,7 @@ class Contained:
                 handle = msvcrt.get_osfhandle(stream.fileno())  # type: ignore[attr-defined]
                 os.set_handle_inheritable(handle, True)  # type: ignore[attr-defined]
                 handles.append(handle)
-            self._start(argv, cwd, env, package, capabilities, handles)
+            self._start(argv, cwd, env, package, keys, handles)
         except BaseException:
             self.end()
             raise
@@ -520,13 +529,13 @@ class Contained:
         cwd: Path,
         env: Dict[str, str],
         package: bytes,
-        capabilities: Sequence[bytes],
+        keys: Sequence[Key],
         handles: List[int],
     ) -> None:
         kernel = self._kernel
         # Everything here must live until the process has been made.
         package_buffer = ctypes.create_string_buffer(package, len(package))
-        buffers = [ctypes.create_string_buffer(item, len(item)) for item in capabilities]
+        buffers = [ctypes.create_string_buffer(item, len(item)) for item, _name in keys]
         rights = (_SidAndAttributes * max(1, len(buffers)))()
         for index, buffer in enumerate(buffers):
             rights[index].Sid, rights[index].Attributes = ctypes.addressof(buffer), 4
@@ -562,7 +571,7 @@ class Contained:
             )
             # With attributes, a Unicode environment, no window, and a process group.
             flags = 0x00080000 | 0x00000400 | 0x08000000 | 0x00000200
-            with _restricted_token(capabilities) as token:
+            with _restricted_token([name for _capability, name in keys]) as token:
                 started = _dll("advapi32").CreateProcessAsUserW(
                     token, None, line, None, None, True, flags, block, str(cwd),
                     ctypes.byref(info), ctypes.byref(made),
@@ -651,13 +660,13 @@ def _one_at_a_time() -> Iterator[None]:
         kernel.CloseHandle(mutex)
 
 
-def _name_in(root: Path, sid: bytes, mask: int, most: int = 0) -> None:
+def _name_in(root: Path, key: Key, mask: int, most: int = 0) -> None:
     """Name a container in the ACLs of a folder and everything in it."""
     for count, (path, folder) in enumerate(tree(root)):
         if most and count > most:
             raise SandboxError(f"{root} has more than {most} files")
         try:
-            add_right(path, sid, mask, folder)
+            add_right(path, key, mask, folder)
         except FileNotFoundError:
             continue
         except PermissionError as exc:
@@ -665,14 +674,14 @@ def _name_in(root: Path, sid: bytes, mask: int, most: int = 0) -> None:
                 raise SandboxError(f"the rights of {root} cannot be changed") from exc
 
 
-def _take_out_of(root: Path, sid: bytes) -> bool:
+def _take_out_of(root: Path, key: Key) -> bool:
     """Take a container out of all ACLs of a folder again; return whether that worked."""
     done = True
     if not root.is_dir():
         return done
     for path, _folder in tree(root):
         try:
-            remove_right(path, sid)
+            remove_right(path, key)
         except FileNotFoundError:
             continue
         except OSError:
@@ -686,7 +695,7 @@ class _Box:
     def __init__(self, name: str) -> None:
         self.name = name
         self.package = new_package(name)
-        self.own = new_capability()
+        self.own = new_key()
 
 
 class Sandbox:
@@ -696,12 +705,12 @@ class Sandbox:
         self._lock = threading.RLock()
         self._journal: Optional[_Journal] = None
         self._boxes: Dict[Path, _Box] = {}
-        self._reader = b""
+        self._reader: Key = ()
         self._readable: Set[Path] = set()
 
     def _opened(self) -> _Journal:
         if self._journal is None:
-            self._reader = new_capability()
+            self._reader = new_key()
             self._journal = _Journal(config_root() / "sandbox")
             atexit.register(self.close)
         return self._journal
@@ -723,7 +732,7 @@ class Sandbox:
         with self._lock:
             if root in self._readable or _open_to_all(root):
                 return
-            self._opened().note(folder=str(root), sid=sid_text(self._reader))
+            self._opened().note(folder=str(root), key=" ".join(map(sid_text, self._reader)))
             with _one_at_a_time():
                 try:
                     _name_in(root, self._reader, READ, MAX_PYTHON_FILES)
@@ -766,9 +775,9 @@ class Sandbox:
         (help_folder / "nothing").write_bytes(b"")
         _name_in(scratch, box.own, CHANGE)
         for path in hidden:  # A refusal would not count for a container, so it is not named.
-            for sid in (box.own, self._reader):
+            for key in (box.own, self._reader):
                 try:
-                    remove_right(path, sid)
+                    remove_right(path, key)
                 except OSError:
                     if path.exists() and (scratch in path.parents or cwd in path.parents):
                         raise
@@ -822,7 +831,12 @@ def recover() -> None:
                     forget_package(facts["package"])
                 else:
                     with _one_at_a_time():
-                        done = _take_out_of(Path(facts["folder"]), sid_bytes(facts["sid"])) and done
+                        done = (
+                            _take_out_of(
+                                Path(facts["folder"]), tuple(map(sid_bytes, facts["key"].split()))
+                            )
+                            and done
+                        )
         if done:
             try:
                 path.unlink()

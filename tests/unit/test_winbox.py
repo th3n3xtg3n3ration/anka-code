@@ -56,9 +56,10 @@ def test_the_sandbox_works_where_the_tests_say_it_must():
 
 
 def test_a_sid_reads_the_same_as_text():
-    sid = winbox.new_capability()
-    assert winbox.sid_text(sid).startswith("S-1-15-3-1024-")
-    assert winbox.sid_bytes(winbox.sid_text(sid)) == sid
+    capability, name = map(winbox.sid_text, winbox.new_key())
+    assert capability.startswith("S-1-15-3-1024-") and name.startswith("S-1-5-21-")
+    key = winbox.new_key()
+    assert tuple(winbox.sid_bytes(winbox.sid_text(sid)) for sid in key) == key
     assert winbox.sid_bytes("S-1-1-0") == bytes.fromhex("010100000000000100000000")
 
 
@@ -417,7 +418,7 @@ def test_a_torn_journal_is_no_obstacle(tmp_path, monkeypatch):
     monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path))
     (tmp_path / "sandbox").mkdir()
     journal = tmp_path / "sandbox" / "1-x.journal"
-    gone = json.dumps({"folder": str(tmp_path / "gone"), "sid": "S-1-15-3-1024-1"})
+    gone = json.dumps({"folder": str(tmp_path / "gone"), "key": "S-1-15-3-1024-1 S-1-5-21-1"})
     journal.write_text(gone + '\n{"folder": "C:\\\\x', encoding="utf-8")
     winbox.recover()
     assert not journal.exists()
