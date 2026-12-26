@@ -19,6 +19,22 @@ bozduğunu düzeltir. Her adımı görürsün, "bunu geri al" dersen hepsi geri 
 
 <p align="center"><sub>Ücretsiz bir modelle gerçek bir oturum, gerçek hızında.</sub></p>
 
+## Neden Anka
+
+Çoğu ajan testler yeşil olunca durur. Zayıf modeller ise hiçbir şey kanıtlamayan testler yazar. Anka daha
+fazlasını sorar:
+
+| | |
+| --- | --- |
+| **Test gerçekten işe yarıyor mu?** | Yeni testler eski kodda başarısız olmalı. Hiçbir testin çalıştırmadığı yeni satırları söyler, `<` gibi sınırları tersine çevirip testlerin fark edip etmediğine bakar (Python, JavaScript, Go). |
+| **Başka ne değişti?** | Aynı çağrılar eski ve yeni kodda çalışır (Python). Yanıtlar ayrılıyorsa model bunu görür. |
+| **Verilen söz tutuldu mu?** | Belirtimdeki gereksinimler rastgele girdili denetimlere dönüşür. Bir denetim, ancak hafifçe bozulmuş bir kopyayı yakalarsa sayılır. |
+| **İki iş birbirine uyuyor mu?** | Her iş kendi kopyasında yürür. Anka aynı koda dokunanları söyler, birlikte test eder, sonra projeye alır. |
+| **Hangi model daha iyi yaptı?** | `anka run --race A,B "görev"` modelleri yarıştırır. Her deneme diğerlerinin testlerinden de geçmelidir. |
+| **Ya yanlışsa?** | "Bunu geri al" son isteği geri alır. Pencerede tek dosyayı ya da tek parçayı da alabilirsin. |
+
+Ücretsiz ve yerel modellerle çalışır, dosya değiştirmeden önce sorar, komutları korumalı alanda tutar.
+
 ## Kurulum
 
 macOS ve Linux'ta, Git ve Python 3.9 veya üstüyle (ya da [uv](https://docs.astral.sh/uv) ile):
@@ -50,55 +66,50 @@ cd projem
 anka
 ```
 
+Pencere mi istersin? `anka desktop` açar. Tarayıcıda bir sayfa değil, bir uygulamadır; gerekeni sorup kurar.
+
+![Anka Desktop: solda işler, ortada konuşma ve bir soru, sağda değişiklikler](docs/assets/desktop.tr.png)
+
+<p align="center"><sub>Örnek verilerle Anka Desktop.</sub></p>
+
 ## Neler yapar
 
-- **Komut ezberletmez.** "Ne kadar harcadım?", "testler geçene kadar uğraş", "önce planla":
-  kendi cümlenle söyle, Anka bunu yapan komutu kendisi çalıştırır.
-- **Yaptığını test eder.** Değişiklikten sonra testlerini (Python, JavaScript, Go,
-  Rust, Java, Ruby, Swift ya da kendi komutun) projenin bir kopyasında
-  çalıştırır, kendi bozduğunu onarır. Yeni testlerinin değişiklik olmadan
-  başarısız olduğunu da denetler, hiçbir testin çalıştırmadığı yeni satırları
-  söyler ve `<` gibi sınırları tersine çevirip testlerin bunu fark edip etmediğine
-  bakar (Python, JavaScript, Go).
-- **Önce sorar.** Dosya değişmeden önce farkı görürsün. `Shift+Tab` serbest
-  düzenlemeye ya da yalnızca planlamaya geçirir.
-- **Korumalı alanda kalır.** Komutlar internetsiz, şifrelerine ve proje dışına
-  erişmeden çalışır; istersen tek tek izin verirsin.
-- **Çalıştırıp dener.** Geliştirme sunucunu başlatır, çıktısını okur, sonra durdurur.
-- **Geri döner.** `/undo`, son isteğin değiştirdiği her şeyi geri alır.
-- **Çalışırken dinler.** İstediğin an yaz; Anka sonraki adımında okur.
-- **Sen yokken çalışır.** İşleri sıraya koyup `anka work` çalıştır: yalnızca
-  testleri geçen değişiklikler uygulanır. İşler yan yana yürüyebilir, ucuz model
-  başaramazsa daha güçlüsü devralabilir.
-- **İşi paylaştırır.** En çok dört alt ajan, projenin kopyaları üzerinde aynı anda çalışır;
-  sonuçlar projene sen onaylayınca girer.
-- **Kendi penceresi var.** `anka desktop` projeleri, konuşmaları, değişiklikleri ve belirtimleri
-  bir uygulamada gösterir; oradan ister, izin verir, geri alırsın.
-- **Yaptığı sayfaya bakar.** Değiştirdiği web sayfasını açar, neyin bozuk olduğunu görür ve düzeltir.
-- **Eklenti alır.** `anka plugin add sahip/depo` komutlar, beceriler ve ajanlar getirir.
-- **Ekranda gösterir.** `anka screen --open`, süren planı, görev kuyruğunu, belirtimleri ve
-  değişiklikleri gösteren yerel bir sayfa açar.
-- **GitHub sorunlarını çözer.** `anka issue 12` ya da bir etiket, test edilmiş bir
-  pull request açar. `anka ci`, GitHub'da başarısız olan denetimleri düzeltir.
-  `anka review` bir pull request'i inceler.
-- **Siz yazarken test eder.** `anka watch`, her kayıttan sonra etkilenen testleri çalıştırır ve
-  başarısız olanı düzeltmeyi önerir.
-- **Kodda yolunu bulur.** Kod haritası neyin nerede tanımlanıp kullanıldığını gösterir;
-  Anka bir düzenlemeden sonra değiştirdiği şeyin kullanıldığı yerlere de bakar.
-- **Seçtiğin modeli kullanır.** Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter
-  Ollama ile kendi bilgisayarındaki bir model ya da OpenAI protokolünü konuşan
-  herhangi bir sunucu. Sınırı dolunca seçtiğin başka modeller devralabilir.
-- **Resimlere ve PDF'lere bakar.** Terminale sürükle ya da `Ctrl+V` yap.
-- **Webde arar.** Stack Overflow kurulumsuz, bütün web bir anahtarla.
-- **Yeni araçlar öğrenir.** MCP sunucuları bağla; Anka kullanmadan önce sorar.
-- **Kurallarına uyar.** Her değişiklikten sonra linter, her adımda kendi komutların
-  ve bir metin dosyasında tarif ettiğin beceriler ile ajanlar.
-- **Ölçülebilir.** `anka bench` hangi modelin sana yettiğini gösterir, Anka'yı başka
-  ajanlarla karşılaştırır.
-- **VS Code'da çalışır.** [Eklenti](editors/vscode), sorup sürdürmek için bir panel açar ve test
-  edilen her değişikliği fark olarak gösterir.
-- **Betiklere uyar.** `anka run --json` yama ve test sonucuyla yanıt verir.
-- **Senin dilini konuşur.** Konsol on bir dilde; `/language` ile değiştirirsin.
+**Sen konuşursun, o yapar**
+
+- Komut ezberletmez: "ne kadar harcadım?", "testler geçene kadar uğraş", "önce planla".
+- Çalışırken dinler. İstediğin an yaz; Anka sonraki adımında okur.
+- On bir dil konuşur; `/language` ile değiştirirsin.
+- Resim ve PDF alır: terminale sürükle ya da `Ctrl+V` yap.
+
+**Kendini denetler**
+
+- Testlerini projenin bir kopyasında çalıştırır, bozduğunu onarır: Python, JavaScript, Go, Rust, Java,
+  Ruby, Swift ya da kendi komutun.
+- Linter'larını çalıştırır, değiştirdiği şeyin kullanıldığı yerlere bakar.
+- Değiştirdiği web sayfasını açıp neyin bozuk olduğunu görür. `/point` ile ya da pencerede tıklayarak
+  hangi öğeyi kastettiğini gösterirsin; öncesinin ve sonrasının resmi gelir.
+
+**Söz sende kalır**
+
+- Dosya değişmeden önce farkı görürsün. `Shift+Tab` serbest düzenlemeye ya da yalnızca planlamaya geçirir.
+- Sen izin vermedikçe komutlar internetsiz, şifrelerine ve proje dışına erişmeden çalışır.
+- İş bitince bir kart neyin test edildiğini, neyin edilmediğini ve kaça mal olduğunu söyler.
+
+**Sen yokken sürdürür**
+
+- `anka work` sıradaki işleri yapar, yalnızca testleri geçen değişiklikleri uygular. `/goal` bir komut
+  başarılı olana dek çalışır, `/loop` bir isteği yineler.
+- `anka issue 12` bir GitHub sorununu test edilmiş bir pull request'e çevirir, `anka ci` başarısız
+  denetimleri onarır, `anka review` bir pull request'i inceler.
+- En çok dört alt ajan aynı anda bütün birer iş alır.
+
+**Düzenine uyar**
+
+- Modeller: Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, Ollama ya da OpenAI protokolünü konuşan
+  herhangi bir sunucu. Sınırı dolunca başkaları devralabilir.
+- MCP sunucuları, eklentiler (`anka plugin add sahip/depo`), beceriler, kendi ajanların ve kendi komutların.
+- [VS Code](editors/vscode), betikler (`anka run --json`) ve REST API.
+- `anka bench` hangi modelin sana yettiğini ölçer, Anka'yı başka ajanlarla karşılaştırır.
 
 ![Anka farkı gösterip düzenlemeden önce soruyor](docs/assets/question.png)
 
@@ -129,10 +140,11 @@ Köşedeki küçük anka kuşu o an ne yapıldığını gösterir.
 Ayrıntılı belgeler İngilizcedir.
 
 - [Kullanım kılavuzu](docs/usage.md): komutlar, tuşlar, gözetimsiz çalışma, ayarlar, API
+- [Yol haritası](ROADMAP.md): sırada ne var, bir adım ne zaman bitmiş sayılır
 - [Mimari](docs/architecture.md) ve [bilinen sınırlar](docs/limits.md)
 - [Güvenlik](SECURITY.md) · [Katkı](CONTRIBUTING.md) · [Değişiklikler](CHANGELOG.md)
 
-Anka Code daha genç: 0.28 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
+Anka Code daha genç: 0.29 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
 değişiklikleri yayına almadan önce oku.
 
 ## Lisans
