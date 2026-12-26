@@ -714,6 +714,51 @@ the fix that makes it pass, and a check that what must stay still works.
 `/spec comments <name>` lists the open ones, and `/spec send <name>` sends the comments of each file
 together. The model changes that file with an edit you approve; only then are its comments answered.
 
+## Plans of steps in a recipe
+
+A recipe is a file of steps that a person can read and run again. It lives in `.anka/recipes/<name>.md`
+in the project, or in `recipes/<name>.md` in your own Anka folder (`~/.anka`, or `ANKA_CONFIG_DIR`).
+A project's recipe follows the same trust rule as the project's own agents and instructions: the
+console asks once in a terminal (see [Project instructions](#project-instructions-and-your-own-commands)).
+
+- `anka recipe list` shows the recipes; `anka recipe check <name>` shows the plan and runs nothing.
+- `anka recipe run <name> --input target=parser` shows the plan and asks once, with what it may cost;
+  `--yes` goes on without asking, `--budget` sets the most it may spend, `--allow-untested` applies
+  what no test checks.
+- `anka recipe continue <name>` goes on from the first step that is not done, after a stop or a restart.
+  It says when the recipe's text changed since the last run; the steps done keep their results.
+
+A recipe starts with a head, then one `## N. Title` per step (at most 12, at most 8 KB each):
+
+```
+description: Review the change with two readers, then keep the real problems
+inputs: [change]
+
+## 1. Read the change
+agent: reader
+
+Read {change} and list the files and lines it touches.
+
+## 2. Keep the real problems
+agent: judge
+needs: 1
+
+Keep only the findings the code really shows. Reading: {result of 1}
+```
+
+- `agent` names one of your agents. Such a step only reads: ready steps with an agent run side by side.
+  A step without one changes files, and runs alone, on a copy, with a checkpoint of its own.
+- `needs` lists the steps that must be done first. `check` is a command that must pass before the next
+  step begins. A failing check gives the step its output and one more try (`tries`: 1 to 3, two by default).
+  If the check still fails, the change of that step is taken back and the run stops and says which step.
+- `{input}` is the one input, `{name}` any input, and `{result of 1}` the text step 1 gave, quoted as data.
+- A recipe never names a model, a provider, a server or a right: such a line is refused. Budget and
+  tests are the ones of the run.
+
+Three recipes to copy into your own folder are in [docs/recipes](recipes/): review a change, write tests
+for a module, and upgrade a dependency step by step. The review one needs agents named `reviewer` and
+`judge`; the other two need `reader`. `anka recipe check` says when one is missing.
+
 ## A screen of your work
 
 `anka screen` starts a read-only page on 127.0.0.1 that shows, for this project:
