@@ -1121,18 +1121,19 @@ used for free work, and a no or no answer keeps it out.
 | Google Gemini | `gemini` | `gemini-3.8-flash`, `gemini-3.6-flash` | midnight Pacific |
 | Groq | `groq` | `openai/gpt-oss-120b`, `qwen/qwen3.8-27b` | not stated; 30 minutes is assumed |
 | Z.ai | `zai` | `glm-4.7-flash` | not stated; 30 minutes is assumed |
+| Cloudflare Workers AI | `cloudflare`, and the account id login asks for | `@cf/openai/gpt-oss-120b` | 00:00 UTC |
 
 These limits were read on 26 December 2026 and can change; the table is in
 `anka/gateway/free.py`. Google uses free requests to improve its products. Groq's free
-plan is small per minute; Anka does not yet skip it for a large request (see `docs/limits.md`). A paid plan's key costs money and is
-never used for free work by Anka.
+plan is small per minute, so a request too large for it goes to the next source. Anka cannot see
+which plan a key belongs to: agree only with a key of a free plan, or it may cost money.
 
-A source whose limit is used up rests until the time the provider gives, or the table's
+A model whose limit is used up rests until the time the provider gives, or the table's
 time, and that is remembered in `~/.anka/free_rest.json` (no keys in it). Only the models
 of the table are ever used as free; a model you named yourself is never replaced by another
 provider. Projects cannot choose these sources.
 
-When a source takes over, the console says so in one line, such as "OpenRouter's free requests
+A limit per minute rests a model only for that minute. When a source takes over, the console says so in one line, such as "OpenRouter's free requests
 are used up until 03:00. Going on with Google Gemini, also free." When every agreed source
 rests, the console waits until the first one comes back, and Esc stops the wait. An unattended
 task waits too, up to `unattended.wait_for_free_hours` (12 by default; 0 means it does not wait);
