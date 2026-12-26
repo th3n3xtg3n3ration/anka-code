@@ -74,6 +74,12 @@ COMMAND_LIST = (
         "[5m <request> | stop]",
     ),
     Command(
+        "/when",
+        "Look at a thing from time to time, and start a request when it changes; /when stop ends it",
+        "Work",
+        "[checks | pr N | file PATH | command CMD] -> [request] | stop",
+    ),
+    Command(
         "/goal",
         "Keep working until a command of yours succeeds",
         "Work",

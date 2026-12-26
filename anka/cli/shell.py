@@ -66,6 +66,7 @@ from anka.cli import (
     route,
     update,
     ways,
+    when,
 )
 from anka.cli import together as copies
 from anka.cli import worktree as worktrees
@@ -318,6 +319,8 @@ class AnkaInteractiveShell:
         # The /loop timer, and the task that hands its request to the console.
         self._timer: Optional[TimedLoop] = None
         self._timer_task: Optional[asyncio.Future[None]] = None
+        # The /when watches: each one is a watch and the task that looks at it.
+        self._watches: List[Tuple[Any, asyncio.Future[None]]] = []
         # The goal of /goal, kept after it ends so that /goal can show how it went.
         self.goal: Optional[Goal] = None
         # Whether the next request is the user's own words, which may ask for an action;
@@ -1440,6 +1443,53 @@ class AnkaInteractiveShell:
 
     def _program_notice(self, template: str, fields: Dict[str, Any]) -> None:
         self.view.notice(t(template, **fields))
+
+    async def _command_when(self, argument: str) -> None:
+        """Look at a thing from time to time, without a model; news starts the request."""
+        if not argument:
+            live = [watch for watch, _ in self._watches if watch.active]
+            text = "; ".join(f"{watch.spec.label}" for watch in live)
+            line = (
+                t("Watching: {what}", what=text)
+                if live
+                else t("Nothing is watched. /when checks -> <request> starts one.")
+            )
+            self.console.print(Text(line, LOOK.muted))
+            return
+        if argument.strip().lower() == "stop":
+            for watch, task in self._watches:
+                watch.stop("stopped by you")
+                task.cancel()
+            self._watches = []
+            self.console.print(f"[green]✓[/green] {t('Stopped.')}")
+            return
+        try:
+            spec = when.parse(argument, self.root_path)
+        except ValueError as exc:
+            raise RuntimeError(t(str(exc))) from exc
+        if spec.kind == "command":
+            if not isolation_available():
+                raise RuntimeError(t("A command watch needs the sandbox, which is not here."))
+            if not await self._confirmed(t("{command}, again and again", command=spec.target)):
+                return
+        look = when.make_look(spec, self.root_path)
+        watch = when.Watch(spec)
+
+        def tell(news: str) -> None:
+            self.console.print(Text(f"! {t('Watch')} {spec.label}: {printable(news)}", LOOK.warn))
+
+        task = asyncio.ensure_future(
+            when.drive(
+                watch,
+                look,
+                busy=self._timer_busy,
+                tell=tell,
+                fire=self._timer_fire,
+            )
+        )
+        self._watches.append((watch, task))
+        started = t("Watching {what}", what=spec.label)
+        self.console.print(f"[green]✓[/green] {started}")
 
     async def _command_status(self, _argument: str) -> None:
         workspace = await asyncio.to_thread(self.detector.detect)

@@ -154,6 +154,7 @@ Each step appears above a prompt that stays open.
 | `/memory [add\|remove\|edit] …` | The notes Anka wrote about this project, and removing or changing them |
 | `/retry` | Send the last request again |
 | `/loop <5m> <request>` | Run a request again on a timer; `/loop` lists them, `/loop stop` ends it |
+| `/when <what> -> <request>` | Look at checks, a pull request, a file or a command from time to time; start the request when it changes; `/when stop` ends it |
 | `/goal <command> [-- task]` | Keep working until a command of yours succeeds; `/goal` shows it, `/goal clear` drops it |
 | `/diff` | Show uncommitted changes |
 | `/desktop` | Open Anka Desktop, a window for this project |
@@ -320,6 +321,15 @@ note every ten seconds. When Anka is idle, the line is shown to you instead.
 apart, at most 20 times. It runs only while the console is idle. It stops with
 Esc, when you decline a permission, when the session budget is used up, or when
 you leave. Up in an empty box takes the last queued request back for editing.
+
+`/when <what> -> <request>` looks at one thing from time to time, without a model:
+`checks` (the CI checks of this branch have finished), `pr N` (a new comment, review,
+or merge), `file PATH` (changed, inside the project), or `command CMD` (its exit code or
+output changed; it runs in the sandbox, and you approve it once). The first look is the
+baseline and tells nothing. A change starts the request, with what was seen given as
+data. Without `->` it only tells you. It looks every minute, slower while nothing changes
+(at most every five minutes), ends after 24 hours, and `/when stop` ends it. A failed look,
+such as no network, is no news. Watches last as long as the console runs.
 
 The sandbox is `sandbox-exec` on macOS and `bwrap` (bubblewrap) on Linux. Without
 either, every command needs your approval and changes are not tested. On Windows, the tests
