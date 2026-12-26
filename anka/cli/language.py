@@ -1443,7 +1443,7 @@ TURKISH: Dict[str, str] = {
     "Requirement {number} holds. The property fails for {caught} of {tried} changed copies of the code.": "Gereksinim {number} geçerli. Özellik, kodun değiştirilmiş {tried} kopyasından {caught} tanesinde başarısız oluyor.",
     "Requirement {number} fails for: {input}": "Gereksinim {number} şu girdi için başarısız: {input}",
     "/spec check {name} writes one property test per requirement and runs it.": "/spec check {name} her gereksinim için bir özellik testi yazar ve çalıştırır.",
-    "check the requirements of a spec with generated inputs; add its name": "üretilmiş girdilerle bir belirtimin gereksinimlerini denetle; adını ekle",
+    "test spec requirements: name": "üretilmiş girdilerle bir belirtimin gereksinimlerini denetle; adını ekle",
     "holds": "geçerli",
     "fails": "başarısız",
     "not checkable": "denetlenemez",
