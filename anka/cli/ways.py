@@ -34,7 +34,7 @@ BUILDING, READY = "building", "ready"
 # A copy still being made is left alone for this long: another console may be making it.
 STALE_SECONDS = 600.0
 
-State = Dict[str, Tuple[bytes, int]]  # Path -> content and mode.
+State = Dict[str, Optional[Tuple[bytes, int]]]  # Path -> content and mode; None when absent.
 
 
 @dataclass
@@ -80,17 +80,19 @@ def is_git(cwd: Path) -> bool:
 
 
 def start_state(root: Path, checkpoint_id: str) -> Tuple[State, List[str]]:
-    """The files as they were before the request of a checkpoint, and the paths that cannot be rebuilt.
+    """The files that differ from the last commit, as they were before the request of a checkpoint.
 
+    Every other file is as the commit has it, so it is not listed. A file that was absent maps to None.
     The paths that cannot be rebuilt keep their present content; the caller says so and asks.
     """
     before, since, earlier = CheckpointStore(root).before_from(checkpoint_id)
-    state: State = {
-        relative: item for relative, item in _tree(root).items() if relative not in before
-    }
-    for relative, (data, mode) in before.items():
-        if data is not None:
-            state[relative] = (data, mode)
+    state: State = {}
+    for relative in sorted(set(_status(root)) | set(before)):
+        if relative in before:
+            data, mode = before[relative]
+            state[relative] = None if data is None else (data, mode)
+        elif not (root / relative).is_symlink():
+            state[relative] = _file_entry(root, relative)
     return state, sorted(set(since) | set(earlier))
 
 
@@ -144,10 +146,8 @@ def make(cwd: Path, checkpoint_id: str, state: State) -> Way:
     try:
         session = worktrees.start(main, name)
         way.path = session.path
-        _write_tree(session.path, state, main)
-        record["start"] = {
-            relative: [digest(data), mode] for relative, (data, mode) in state.items()
-        }
+        _write_tree(session.path, state)
+        record["start"] = {relative: _stamp(item) for relative, item in state.items()}
         _write_record(session.path, record)
     except BaseException:
         discard(way)
@@ -155,25 +155,21 @@ def make(cwd: Path, checkpoint_id: str, state: State) -> Way:
     return way
 
 
-def _write_tree(path: Path, state: State, main: Path) -> None:
-    """Make the worktree hold ``state``: changed files written, tracked files that are gone removed.
+def _write_tree(path: Path, state: State) -> None:
+    """Make the listed files of the copy hold ``state``; a file that is None is removed.
 
-    A tracked link stays a link when the main folder has one too, since state leaves links out. A
-    link is never written through: it is replaced by the file.
+    The copy is a checkout of the commit, so the other files already hold what the request had. A file
+    is never written through a link.
     """
-    listed = worktrees._git(path, "ls-files", "-z", "--cached")
-    tracked = {item for item in listed.stdout.split("\0") if item}
-    links = {item for item in tracked if (path / item).is_symlink() and (main / item).is_symlink()}
-    for relative in sorted(tracked - set(state) - links):
+    for relative, item in state.items():
         target = path / relative
-        if target.is_file() or target.is_symlink():
-            target.unlink()
-    for relative, (data, mode) in state.items():
-        target = path / relative
+        if item is None:
+            if target.is_symlink() or target.is_file():
+                target.unlink()
+            continue
+        data, mode = item
         if target.is_symlink():
             target.unlink()
-        elif target.is_file() and target.read_bytes() == data:
-            continue
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         if os.name != "nt":
@@ -258,28 +254,8 @@ def _line_counts(old: Optional[bytes], new: Optional[bytes]) -> Tuple[int, int]:
     return added, removed
 
 
-def _tree(root: Path) -> State:
-    """The files that Git does not ignore, as they are now; symbolic links are left out."""
-    listed = worktrees._git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-    if listed.returncode:
-        raise WorktreeError(listed.stderr.strip() or t("Git failed"))
-    tree: State = {}
-    for relative in listed.stdout.split("\0"):
-        if not relative:
-            continue
-        path = root / relative
-        if not path.is_symlink() and path.is_file():
-            tree[relative] = (path.read_bytes(), _mode(path))
-    return tree
-
-
 def _mode(path: Path) -> int:
     return path.stat().st_mode & 0o777 if os.name != "nt" else 0o644
-
-
-def _entry(root: Path, relative: str) -> Optional[Tuple[bytes, int]]:
-    path = resolve_workspace_path(root, relative)
-    return (path.read_bytes(), _mode(path)) if path.is_file() else None
 
 
 def _current(root: Path, relative: str) -> Optional[bytes]:
@@ -288,18 +264,20 @@ def _current(root: Path, relative: str) -> Optional[bytes]:
 
 
 def copy_changes(way: Way) -> Dict[str, Tuple[Optional[bytes], int]]:
-    """What the copy changed since it was made: path to new content and mode; None when deleted."""
+    """What the copy changed since it was made: path to new content and mode; None when deleted.
+
+    Only the paths that the record lists, and those that differ from the commit now, can have changed:
+    a file in neither was as the commit has it when the copy was made, and it is still so.
+    """
     start: Dict[str, List[Any]] = way.record["start"]
-    now = _tree(way.path)
     changed: Dict[str, Tuple[Optional[bytes], int]] = {}
-    for relative in set(start) | set(now):
-        was = start[relative][0] if relative in start else None
-        if relative in now:
-            data, mode = now[relative]
-            if [digest(data), mode] != start.get(relative, [None, None]):
-                changed[relative] = (data, mode)
-        elif was is not None:
-            changed[relative] = (None, 0)
+    for relative in sorted(set(start) | set(_status(way.path))):
+        if (way.path / relative).is_symlink():
+            continue  # Links are not part of a way.
+        entry = _file_entry(way.path, relative)
+        if relative in start and _stamp(entry) == start[relative]:
+            continue
+        changed[relative] = entry if entry is not None else (None, 0)
     return changed
 
 
@@ -392,14 +370,14 @@ def plan_keep(way: Way) -> Keep:
     for relative in sorted(set(before) | set(changed)):
         if relative in changed:
             data, mode = changed[relative]
-            if relative not in before and digest(_current(way.main, relative)) != (
-                start[relative][0] if relative in start else None
-            ):
-                conflicts.append(relative)
-                continue
+            if relative not in before:
+                expected = start[relative] if relative in start else _head_stamp(way.main, relative)
+                if _stamp(_file_entry(way.main, relative)) != expected:
+                    conflicts.append(relative)
+                    continue
         else:
             data, mode = before[relative]
-        now = _entry(way.main, relative)
+        now = _file_entry(way.main, relative)
         if now == (None if data is None else (data, mode)):
             continue
         writes.append((relative, data, mode))
@@ -483,7 +461,8 @@ def apply_keep(way: Way, keep: Keep) -> List[str]:
         kept=kept,
         checkpoint=kept + "~",  # Sorts after this keep's own checkpoint, before any later one.
         start={
-            relative: [digest(data), mode] for relative, (data, mode) in _tree(way.path).items()
+            relative: _stamp(_file_entry(way.path, relative))
+            for relative in sorted(set(_status(way.path)) | set(way.record["start"]))
         },
     )
     _write_record(way.path, way.record)
@@ -503,3 +482,36 @@ def latest(root: Path, origin: str) -> Optional[Way]:
         ):
             found.append((record.get("created", 0.0), Way(name, path, root, record)))
     return max(found, key=lambda item: item[0])[1] if found else None
+
+
+def _status(root: Path) -> List[str]:
+    """The paths that differ from the last commit, untracked ones included, as Git lists them."""
+    listed = worktrees._git(
+        root, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames"
+    )
+    if listed.returncode:
+        raise WorktreeError(listed.stderr.strip() or t("Git failed"))
+    return [item[3:] for item in listed.stdout.split("\0") if item]
+
+
+def _file_entry(root: Path, relative: str) -> Optional[Tuple[bytes, int]]:
+    """Content and mode of a plain file; None when it is gone or is a link."""
+    path = resolve_workspace_path(root, relative)
+    return (path.read_bytes(), _mode(path)) if path.is_file() and not path.is_symlink() else None
+
+
+def _stamp(entry: Optional[Tuple[bytes, int]]) -> List[Any]:
+    """What a record keeps of a file: its digest and mode; [None, 0] when it is absent."""
+    return [None, 0] if entry is None else [digest(entry[0]), entry[1]]
+
+
+def _head_stamp(root: Path, relative: str) -> List[Any]:
+    """The stamp of a file in the last commit; [None, 0] when the commit has no such plain file."""
+    listed = worktrees._git(root, "ls-tree", "-z", "HEAD", "--", relative)
+    if listed.returncode or not listed.stdout:
+        return [None, 0]
+    meta = listed.stdout.rstrip("\0").split("\t", 1)[0].split()
+    if meta[1] != "blob" or meta[0] == "120000":
+        return [None, 0]
+    blob = worktrees._git(root, "cat-file", "blob", meta[2], text=False)
+    return [digest(blob.stdout), int(meta[0], 8) & 0o777]

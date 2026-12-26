@@ -110,9 +110,7 @@ def test_the_state_before_each_request_is_rebuilt_from_the_checkpoints(tmp_path)
     for checkpoint, expected in [(one, before_one), (two, before_two), (three, before_three)]:
         state, unknown = ways.start_state(project, checkpoint)
         assert unknown == []
-        assert {
-            path: (data, bool(mode & 0o111)) for path, (data, mode) in state.items()
-        } == expected
+        assert at_request(project, checkpoint) == expected
     assert tree(project) != before_one  # The main folder keeps its present state.
 
 
@@ -155,17 +153,48 @@ def test_the_copy_holds_the_files_of_that_request_and_the_main_folder_does_not_c
     way, unknown = make_copy(project, two)
 
     assert unknown == []
-    assert tree(way.path) == {
-        path: (data, executable) for path, (data, executable) in tree_of_state(project, two).items()
-    }
+    assert tree(way.path) == at_request(project, two)
     assert tree(project) == main_before
     assert git(project, "rev-parse", "HEAD") == head_before
     assert way.record["status"] == ways.BUILDING
 
 
-def tree_of_state(project, checkpoint):
+def commit_tree(project):
+    """The plain files of the last commit, with content and whether executable."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_ENV)
+    listed = subprocess.run(
+        ["git", "ls-tree", "-r", "-z", "HEAD"], cwd=str(project), env=env, capture_output=True
+    ).stdout
+    found = {}
+    for item in listed.split(b"\0"):
+        if not item:
+            continue
+        meta, path = item.split(b"\t", 1)
+        mode, kind, sha = meta.split()
+        if kind != b"blob" or mode == b"120000":
+            continue
+        data = subprocess.run(
+            ["git", "cat-file", "blob", sha.decode()],
+            cwd=str(project),
+            env=env,
+            capture_output=True,
+        ).stdout
+        found[path.decode()] = (data, mode == b"100755")
+    return found
+
+
+def at_request(project, checkpoint):
+    """The whole project as the request had it: the commit, with the state of the request laid over."""
+    files = commit_tree(project)
     state, _unknown = ways.start_state(project, checkpoint)
-    return {path: (data, bool(mode & 0o111)) for path, (data, mode) in state.items()}
+    for relative, item in state.items():
+        if item is None:
+            files.pop(relative, None)
+        else:
+            data, mode = item
+            files[relative] = (data, bool(mode & 0o111))
+    return files
 
 
 def test_the_copy_is_a_worktree_of_the_last_commit_with_its_own_branch(tmp_path):
@@ -341,8 +370,8 @@ def test_a_process_killed_while_it_makes_a_copy_leaves_nothing_behind(tmp_path):
         "from pathlib import Path\n"
         "from anka.cli import ways\n"
         "real = ways._write_tree\n"
-        "def killed(path, state, main):\n"
-        "    real(path, state, main)\n"
+        "def killed(path, state):\n"
+        "    real(path, state)\n"
         "    os._exit(9)\n"
         "ways._write_tree = killed\n"
         "state, _ = ways.start_state(Path(sys.argv[1]), sys.argv[2])\n"
@@ -372,8 +401,8 @@ def test_a_copy_that_fails_while_it_is_made_is_taken_away_again(tmp_path):
     state, _unknown = ways.start_state(project, two)
     real = ways._write_tree
 
-    def dies(path, state, main):
-        real(path, state, main)
+    def dies(path, state):
+        real(path, state)
         raise KeyboardInterrupt
 
     ways._write_tree = dies
@@ -573,3 +602,10 @@ def test_keeping_a_change_of_the_executable_bit_is_undone_with_it(tmp_path):
     assert not (project / "run.sh").stat().st_mode & 0o111
     CheckpointStore(project).undo()
     assert (project / "run.sh").stat().st_mode & 0o777 == 0o755
+
+
+def test_the_state_of_a_request_holds_only_the_files_that_differ_from_the_last_commit(tmp_path):
+    project = repo(tmp_path)
+    one = request(project, [("a.txt", b"one\n")])
+    delta, unknown = ways.start_state(project, one)
+    assert set(delta) == {"a.txt"} and unknown == []  # The other files are as the commit has them.
