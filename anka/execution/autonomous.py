@@ -67,6 +67,7 @@ from anka.execution.validation import (
     ValidationReport,
     ValidationStatus,
     WorkspaceValidator,
+    passed_count,
     split_command,
 )
 from anka.execution.workspace_copy import WorkspaceCopy
@@ -230,6 +231,7 @@ class TaskOutcome:
             "validation": validation.status.value if validation else None,
             "validation_reason": validation.reason if validation else None,
             "validation_commands": validation.commands if validation else [],
+            "tests_passed": passed_count(validation.output) if validation else None,
             "repairs": self.repairs,
             "attempts": self.attempts,
             "try_taken": self.taken,

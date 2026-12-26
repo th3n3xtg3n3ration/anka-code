@@ -189,6 +189,14 @@ class UnattendedConfig(BaseModel):
     wait_for_free_hours: float = Field(default=12.0, ge=0, le=168)
 
 
+class AgentsConfig(BaseModel):
+    """How many sub-agents run at the same time. A project may lower it, never raise it."""
+
+    # Four as before; a local model runs one at a time whatever this says. Six is the most a
+    # request may start.
+    at_once: int = Field(default=4, ge=1, le=6)
+
+
 class PermissionsConfig(BaseModel):
     """What must never happen, what is always asked about, and what needs no question.
 
@@ -252,7 +260,10 @@ class AnkaCLIConfig(BaseModel):
     hooks: HooksConfig = Field(default_factory=HooksConfig)
     # How Anka asks for attention when it waits for the user or ends a long turn.
     notify: Literal["bell", "desktop", "off"] = "bell"
+    # A sound with the desktop notice; where the system has none, the bell rings instead.
+    notify_sound: bool = False
     unattended: UnattendedConfig = Field(default_factory=UnattendedConfig)
+    agents: AgentsConfig = Field(default_factory=AgentsConfig)
     git: GitConfig = Field(default_factory=GitConfig)
     # How hard the model thinks. Empty sends nothing about it, and the model decides.
     effort: Literal["", "low", "medium", "high"] = ""
@@ -311,6 +322,7 @@ PERSONAL_SETTINGS = (
     "lsp",
     "browser",
     "notify",
+    "notify_sound",
     "memory",
     "instructions",
     "update_check",
@@ -373,6 +385,8 @@ class ConfigManager:
             )
             # Whether the examples run is the user's choice; a repository cannot switch it off.
             config.validation.examples = own.validation.examples
+            # Sub-agents may run side by side only as many as the user allows; a project lowers it.
+            config.agents.at_once = min(own.agents.at_once, config.agents.at_once)
             self._config = config
         except ValidationError as exc:
             problems = "; ".join(

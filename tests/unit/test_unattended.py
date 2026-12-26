@@ -580,3 +580,12 @@ def test_piped_text_is_part_of_the_request(run, project, monkeypatch):
     result, _gateway = run("Fix it", "--stdin", replies=[FIX, "Done."], text="y")
     # 5 is the code of a change that nobody accepted.
     assert asked and result.exit_code == 5 and (project / "calc.py").read_text() == OLD
+
+
+async def test_a_queued_task_that_is_stuck_gets_the_note_too(project):
+    again = call("read_file", path="missing.py")
+    executor, gateway = make(project, *[again] * 6, statuses=[])
+    assert not await executor.execute_autonomous_task("Implement add", "Autonomous")
+    note = gateway.requests[3].messages[-1].content
+    assert "read_file" in note and "failed the same way 3 times" in note
+    assert "stopped before the task was done" in executor.last_outcome.error

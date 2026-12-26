@@ -57,6 +57,7 @@ from anka.cli.machine import (
     known_secrets,
     stdout_for_events,
 )
+from anka.cli.notify import Notifier
 from anka.cli.rules import explain, parts_of, render_rules
 from anka.cli.shell import AnkaInteractiveShell
 from anka.cli.specs import (
@@ -1605,7 +1606,9 @@ if HAS_TYPER:
         workspace = resolve_workspace(root)
         console = make_console()
 
-        together = parallel or ConfigManager(workspace).load_config().unattended.parallel
+        settings = ConfigManager(workspace).load_config()
+        together = parallel or settings.unattended.parallel
+        notifier = Notifier(settings.notify, workspace, sound=settings.notify_sound)
         side_by_side = SideBySide(console) if together > 1 else None
         lane = Lane()
 
@@ -1639,6 +1642,7 @@ if HAS_TYPER:
             on_finished=report,
             on_started=side_by_side.started if side_by_side else None,
             parallel=together,
+            notifier=notifier,
         )
 
         async def run_worker() -> None:
@@ -1655,6 +1659,8 @@ if HAS_TYPER:
             console.print(
                 f"[yellow]{t('Stopped.')}[/yellow] [dim]{t('Unfinished work stays queued.')}[/dim]"
             )
+        finally:
+            notifier.flush(wait=True)  # Tasks that ended just now are told before the end.
         console.print(
             t(
                 "{done} succeeded, {failed} failed, ${spent} spent",

@@ -5,6 +5,7 @@
 from anka.agent.stuck import StuckWatch
 from tests.scripted import call
 from tests.unit.test_agent import make
+from tests.unit.test_subagents import DELEGATE
 
 
 def named(name, **arguments):
@@ -189,3 +190,17 @@ def test_a_request_gets_only_a_few_notes_whatever_works_in_between():
         given += watch.first_time()
         watch.add(LIST, "a.py", False, 0)
     assert given == 3
+
+
+async def test_a_sub_agent_that_is_stuck_gets_the_note_and_then_stops(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    # The parent delegates; the sub-agent repeats a failing read: a note after three, a stop at four.
+    agent, gateway, _events = make(project, DELEGATE, *[MISSING_REPLY] * 4, "final")
+    report = await agent.run("look", model="scripted")
+    assert report.status == "done"
+    [item] = agent.subagents.items
+    assert item.status == "stopped"
+    # Requests: the parent's, then the sub-agent's four; the fifth one carries the note.
+    note = gateway.requests[4].messages[-1].content
+    assert "read_file" in note and "failed the same way 3 times" in note

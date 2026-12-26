@@ -79,6 +79,8 @@ from anka.agent.tools import (
     TurnContext,
 )
 from anka.agent.websearch import WebSearch
+from anka.cli.config import ConfigManager
+from anka.cli.config.manager import ConfigError
 from anka.cli.language import t
 from anka.conversation.session import ConversationTurn, SessionManager
 from anka.conversation.tools import ToolError
@@ -396,6 +398,7 @@ class Agent:
         # 0 for the agent the user talks to; sub-agents have 1 and cannot start more.
         self.depth = 0
         self.subagents = SubAgentLedger()
+        self.at_once = MAX_PARALLEL  # Sub-agents running side by side; see agents.at_once.
         # Per request: how often the reply was cut off, and whether the intent note was given.
         self._cut_offs = 0
         self._intent_noted = False
@@ -622,6 +625,9 @@ class Agent:
         if self.toolbox.only is None:
             self.subagents.begin_request()
             self.toolbox.subagents = self.subagents
+            self.at_once = self._at_once()
+            # A call may name as many tasks as can run at once; with one at a time they queue.
+            self.toolbox.task_limit = max(MAX_PARALLEL, self.at_once)
             self.toolbox.delegate = lambda tasks: self._delegate_batch(tasks, model, report)
             self.toolbox.research = lambda questions: self._research(questions, model, report)
             self.toolbox.ask_specialist = lambda agent, task: self._ask_specialist(
@@ -798,6 +804,13 @@ class Agent:
                 helper.toolbox.close()
         return answer
 
+    def _at_once(self) -> int:
+        """The user's agents.at_once; a settings file that cannot be read keeps the default."""
+        try:
+            return ConfigManager(self.root_path).load_config().agents.at_once
+        except ConfigError:
+            return MAX_PARALLEL
+
     async def _delegate(self, task: str, mode: str, model: str, report: TurnReport) -> str:
         """Run one sub-agent; the same as a batch of one."""
         return await self._delegate_batch([{"task": task, "mode": mode}], model, report)
@@ -819,7 +832,7 @@ class Agent:
             left = max(0.0, self.max_budget_usd - report.usage.cost_usd)
         shared = SharedBudget(left)
         # A local server answers one after the other; waiting there would time out.
-        limit = 1 if _is_local(model) else MAX_PARALLEL
+        limit = 1 if _is_local(model) else self.at_once
 
         async def runner(item, task, pool, events):
             usage = PooledUsage(pool)

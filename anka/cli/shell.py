@@ -74,7 +74,7 @@ from anka.cli.diagnostics import render_checks, run_checks
 from anka.cli.free_notes import wait_text
 from anka.cli.language import counted, t
 from anka.cli.loop import REASON_BUDGET, TimedLoop, parse_interval, run_timer
-from anka.cli.notify import Notifier
+from anka.cli.notify import Notifier, of_turn
 from anka.cli.rules import render_rules
 from anka.cli.specs import (
     make_ask,
@@ -233,7 +233,9 @@ class AnkaInteractiveShell:
             history_path=config_root() / "history",
             resource_names=lambda: self.mcp.resource_names(),
         )
-        self.notifier = Notifier(self.cfg.notify, self.root_path, self.screen.ring)
+        self.notifier = Notifier(
+            self.cfg.notify, self.root_path, self.screen.ring, sound=self.cfg.notify_sound
+        )
         self.view = AgentView(
             self.console, self.screen, on_always=self._stop_asking, on_waiting=self._waiting
         )
@@ -662,6 +664,9 @@ class AnkaInteractiveShell:
                 report = await self.agent.run(
                     text, model=model, mode=mode, images=images, console=console
                 )
+        except Exception:
+            self.notifier.turn_failed(time.monotonic() - self.view.started)
+            raise
         finally:
             self.watch.end()
             self.view.end()
@@ -679,7 +684,7 @@ class AnkaInteractiveShell:
             return report
         self._footer(report)
         self._show_choices(report.choices)
-        self.notifier.turn_ended(report.seconds)
+        self.notifier.turn_ended(report.seconds, of_turn(report))
         if mode == "plan" and self.state.mode == "plan" and report.text:
             await self._offer_plan()
         if report.console is not None and report.status == "done":

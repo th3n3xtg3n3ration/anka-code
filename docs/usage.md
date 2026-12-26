@@ -248,8 +248,9 @@ be read that way, and they are removed with the conversation.
 For questions that need much reading, Anka sends helpers. They work at the same
 time, can only search and read, and count towards the budget.
 
-Sub-agents take whole tasks. The model gives `delegate` one to four tasks; they run at
-the same time, share one budget, and at most six start per request. `read` sub-agents
+Sub-agents take whole tasks. The model gives `delegate` one to four tasks (more when
+`agents.at_once` is raised); at most `agents.at_once` of them run at the same time, they
+share one budget, and at most six start per request. `read` sub-agents
 only search and read. `write` sub-agents work on a copy of the project, may run tests
 in the sandbox (never with network), and report their changes. Nothing changes until
 the model applies a finished one with `apply_delegated`: each file goes through the
@@ -1706,7 +1707,13 @@ A project can lower `max_usd_per_task`, but not raise it.
 Other settings:
 
 - `notify`: `bell` (the default), `desktop`, or `off`. How Anka asks for your attention when
-  it waits for you or ends a long turn.
+  it waits for you or ends a long turn. The notice at the end says the result: done, tests
+  passed or failed, stopped at a limit, or stopped with an error. `anka work` sends a desktop
+  notice when a task ends, one for the tasks that end within a few seconds, with their counts.
+- `notify_sound`: `false` by default. With `desktop`, a sound comes with the notice on macOS,
+  and on Linux where `notify-send` can name a sound; elsewhere the bell rings instead.
+- `agents.at_once`: how many sub-agents run at the same time: `4` by default, `1` for a local
+  model whatever this says, up to `6`. A project file can lower it, never raise it.
 - `effort`: `low`, `medium`, or `high`; empty by default, which lets the model decide how
   hard it thinks.
 - `memory`: `true` by default. See [Project instructions](#project-instructions-and-your-own-commands).
