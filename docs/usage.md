@@ -66,6 +66,7 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `/copy` | Copy the last answer to the clipboard |
 | `/export [file]` | Save the conversation as a Markdown file |
 | `/usage` | Tokens, cost, and context of this session, and the totals of today and this month |
+| `/context` | Where the tokens of the next request go: prompt, instruction files, skills, tools, MCP tools, conversation. The split is an estimate |
 | `/clear` | Clear the screen |
 | `/queue [add\|cancel] …` | List tasks for later, or add / cancel one |
 | `/work [1-8]` | Work through the queue without questions |

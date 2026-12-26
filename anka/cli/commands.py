@@ -76,6 +76,12 @@ COMMAND_LIST = (
         "Conversation",
         anytime=True,
     ),
+    Command(
+        "/context",
+        "Where the tokens of the next request go: prompt, instructions, tools, conversation",
+        "Conversation",
+        anytime=True,
+    ),
     Command("/clear", "Clear the screen", "Conversation", anytime=True),
     Command(
         "/queue", "List tasks for later, or add / cancel one", "Unattended", "[add|every|cancel] …"
@@ -115,7 +121,6 @@ ALIASES = {
     "/colors": "/theme",
     "/sessions": "/resume",
     "/tools": "/status",
-    "/context": "/usage",
 }
 
 

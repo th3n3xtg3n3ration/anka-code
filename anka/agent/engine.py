@@ -833,6 +833,10 @@ class Agent:
         self._write_system_prompt()
         self.context_tokens = _estimate(self.messages)
 
+    def conversation_size(self) -> int:
+        """Estimated tokens the conversation sends, without the system prompt and tools."""
+        return _estimate(self._to_send())
+
     def _write_system_prompt(self) -> None:
         if self.toolbox.only is None:
             self.toolbox.skills = find_skills(self.root_path)

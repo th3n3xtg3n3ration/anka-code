@@ -404,7 +404,6 @@ TURKISH: Dict[str, str] = {
     # Command list
     "Work": "Çalışma",
     "Project": "Proje",
-    "Conversation": "Konuşma",
     "Unattended": "Gözetimsiz",
     "Settings": "Ayarlar",
     "Keys": "Tuşlar",
@@ -431,6 +430,22 @@ TURKISH: Dict[str, str] = {
     "Copy the last answer to the clipboard": "Son yanıtı panoya kopyala",
     "Tokens, cost, and context of this session, and the month so far": (
         "Bu oturumun token, ücret ve bağlam bilgisi, bir de bu ayın toplamı"
+    ),
+    "Where the tokens of the next request go: prompt, instructions, tools, conversation": (
+        "Bir sonraki isteğin tokenları nereye gidiyor: istem, talimatlar, araçlar, konuşma"
+    ),
+    "System prompt": "Sistem istemi",
+    "Instruction file {name}": "Talimat dosyası {name}",
+    "Skills": "Beceriler",
+    "Tools": "Araçlar",
+    "MCP tools": "MCP araçları",
+    "Conversation": "Konuşma",
+    "Total (estimate)": "Toplam (tahmini)",
+    "Estimate: the parts are counted in characters, four to a token.": (
+        "Tahmin: parçalar karakterle sayılır, bir token dört karakterdir."
+    ),
+    "The model counted {used} tokens for the last request.": (
+        "Model son istek için {used} token saydı."
     ),
     "Clear the screen": "Ekranı temizle",
     "List tasks for later, or add / cancel one": "Sonraki işleri listele, ekle ya da iptal et",

@@ -22,7 +22,7 @@ from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
-from anka.agent import Agent, TurnReport, specs
+from anka.agent import Agent, TurnReport, context_view, specs
 from anka.agent.documents import find_documents
 from anka.agent.hooks import Hooks
 from anka.agent.images import find_images, image_names
@@ -996,6 +996,32 @@ class AnkaInteractiveShell:
                 "Limit per request": f"${self.cfg.budget.max_usd_per_task:.2f}",
             }
         )
+
+    async def _command_context(self, _argument: str) -> None:
+        parts = context_view.split(self.agent)
+        window = self.gateway.context_window(self._model_name())
+        rows = [
+            (t("System prompt"), parts.system),
+            *(
+                (t("Instruction file {name}", name=name), tokens)
+                for name, tokens in parts.instructions
+            ),
+            (t("Skills"), parts.skills),
+            (t("Tools"), parts.tools),
+            (t("MCP tools"), parts.mcp),
+            (t("Conversation"), parts.conversation),
+        ]
+        table = Table.grid(padding=(0, 2))
+        for label, tokens in rows:
+            table.add_row(f"  [dim]{escape(label)}[/dim]", f"{tokens:,}", f"{tokens / window:.1%}")
+        table.add_row(f"  [bold]{t('Total (estimate)')}[/bold]", f"{parts.total:,}")
+        self.console.print(t("Estimate: the parts are counted in characters, four to a token."))
+        self.console.print(table)
+        if self.agent.context_tokens:
+            used = self.agent.context_tokens
+            self.console.print(
+                t("The model counted {used} tokens for the last request.", used=f"{used:,}")
+            )
 
     async def _command_clear(self, _argument: str) -> None:
         self.screen.app.renderer.clear()
