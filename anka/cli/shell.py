@@ -212,7 +212,7 @@ class AnkaInteractiveShell:
                 "/mcp": lambda: ("restart",),
                 "/comments": lambda: ("everyone",),
                 "/memory": lambda: ("add", "remove", "edit"),
-                "/spec": lambda: ("new", "list", "run", "update", "check", "check-text"),
+                "/spec": lambda: ("new", "list", "run", "update", "check", "check-text", "bug"),
                 "/goal": lambda: ("clear",),
             },
             extra_commands=self._own_command_names,
@@ -1603,6 +1603,8 @@ class AnkaInteractiveShell:
                 await self._spec_update(name)
             elif action == "check-text":
                 await self._spec_check_text(name)
+            elif action == "bug":
+                await self._spec_bug(name, more.strip())
             elif action not in {"", "list"}:
                 raise RuntimeError(
                     t(
@@ -1669,6 +1671,51 @@ class AnkaInteractiveShell:
             "/spec check {name} writes one property test per requirement and runs it.", name=name
         )
         self.console.print(Text(offer, LOOK.muted))
+
+    async def _spec_bug(self, name: str, what: str) -> None:
+        """A bug fix as a spec: what happens now, what should be, what must stay. The requirements
+        are written first and approved; then the steps are the same for every bug."""
+        if not what:
+            raise RuntimeError(t("Usage: {usage}", usage="/spec bug <name> <what is wrong>"))
+        spec = specs.open_spec(self.root_path, name)
+        if spec.missing() != list(specs.FILES):
+            raise RuntimeError(
+                t("The spec {name} exists already. /spec run {name} works on it", name=name)
+            )
+        mode = "ask" if self.state.mode == "plan" else self.state.mode
+        report = await self._run_agent(specs.bug_request(spec, what), mode=mode, typed=what)
+        if report.status != "done" or not spec.path(specs.REQUIREMENTS).is_file():
+            failed = t(
+                "{path} was not written. /spec bug {name} tries again.",
+                path=spec.relative(specs.REQUIREMENTS),
+                name=name,
+            )
+            self.console.print(Text(f"! {failed}", LOOK.warn))
+            return
+        self._spec_written(spec, specs.REQUIREMENTS)
+        choice = await self.screen.choose_async(
+            t("Is the bug described right? The steps come next"),
+            [
+                Option("yes", t("Yes, go on"), key="y"),
+                Option("", t("Not yet, I want changes"), key="n"),
+            ],
+        )
+        if not choice:
+            self.console.print(
+                Text(
+                    t(
+                        "Say what to change, or edit the file. /spec bug {name} then goes on.",
+                        name=name,
+                    ),
+                    LOOK.muted,
+                )
+            )
+            return
+        specs.write_bug_files(spec)
+        self._spec_written(spec, specs.DESIGN)
+        self._spec_written(spec, specs.TASKS)
+        ready = t("The bug spec is ready. /spec run {name} carries out its first step.", name=name)
+        self.console.print(Text(ready, LOOK.muted))
 
     async def _spec_check_text(self, name: str) -> None:
         """Look for contradictions, unclear words and missing cases before work starts. One model

@@ -499,3 +499,52 @@ def test_check_text_lists_gaps_and_changes_nothing(console_shell, monkeypatch):
     assert "Requirement 1: Missing case" in printed and "IF the sum overflows" in printed
     assert spec.read(specs.REQUIREMENTS) == before
     assert specs.spec_map(Path.cwd(), spec)["gaps"][0]["kind"] == "missing"
+
+
+BUG_TEXT = """\
+# Bug Requirements
+
+## Now
+The sum of an empty list is None.
+
+## Should be
+
+### Requirement 1: Empty sums
+
+**User Story:** As a user, I want 0 for an empty list, so that I can add nothing.
+
+#### Acceptance Criteria
+
+1. WHEN the list is empty THE SYSTEM SHALL return 0
+
+## Must stay as it is
+
+### Requirement 2: Sums of numbers
+
+#### Acceptance Criteria
+
+1. WHEN the list is [1, 2] THE SYSTEM SHALL return 3
+"""
+
+
+def test_a_bug_spec_is_three_files_with_the_same_steps(console_shell, monkeypatch):
+    choosing(monkeypatch, console_shell, "yes")
+    printed = run_task(
+        console_shell,
+        monkeypatch,
+        PASSED,
+        write("specs/emptysum/requirements.md", BUG_TEXT),
+        "Done.",
+        command="/spec bug emptysum the sum of an empty list is None",
+    )
+    assert "requirements.md" in printed
+    spec = specs.find_spec(Path.cwd(), "emptysum")
+    assert spec.missing() == []
+    plan = spec.plan()
+    assert [task.number for task in plan.steps] == ["1", "2", "3"]
+    assert plan.tasks["1"].needs == () and "fails now" in plan.tasks["1"].title
+    assert plan.tasks["2"].needs == ("1",) and plan.tasks["3"].needs == ("2",)
+    states = {item["n"]: item["tasks"] for item in specs.spec_map(Path.cwd(), spec)["requirements"]}
+    assert states == {"1": ["1", "2"], "2": ["3"]}
+    with pytest.raises(RuntimeError, match="Usage"):
+        console_shell.run("/spec bug onlyname")

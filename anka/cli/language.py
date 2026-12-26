@@ -1680,6 +1680,11 @@ TURKISH: Dict[str, str] = {
     "No gaps found. Nothing was changed.": "Eksik bulunmadı. Hiçbir şey değişmedi.",
     "Proposed": "Önerilen",
     "Nothing was changed. Edit the requirements file to take a sentence.": "Hiçbir şey değişmedi. Bir cümleyi almak için gereksinim dosyasını düzenle.",
+    "Is the bug described right? The steps come next": "Hata doğru anlatılmış mı? Adımlar bundan sonra gelir",
+    "Say what to change, or edit the file. /spec bug {name} then goes on.": "Neyin değişeceğini söyle ya da dosyayı düzenle. /spec bug {name} sonra devam eder.",
+    "The bug spec is ready. /spec run {name} carries out its first step.": "Hata belirtimi hazır. /spec run {name} ilk adımı yürütür.",
+    "The spec {name} exists already. /spec run {name} works on it": "{name} belirtimi zaten var. /spec run {name} onunla çalışır",
+    "{path} was not written. /spec bug {name} tries again.": "{path} yazılmadı. /spec bug {name} yeniden dener.",
     "A task it depends on was finished with the old text": "Bağlı olduğu bir görev eski metinle bitirildi",
     "Its tests pass, and they fail without the change": "Testleri geçiyor ve değişiklik olmadan başarısız oluyorlar",
 }
