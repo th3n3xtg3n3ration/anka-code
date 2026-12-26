@@ -105,7 +105,12 @@ COMMAND_LIST = (
     Command("/programs", "Programs Anka started, and stopping them", "Project"),
     Command("/status", "Project, model, and safety at a glance", "Project", anytime=True),
     Command("/new", "Start a new conversation", "Conversation"),
-    Command("/resume", "Continue an earlier conversation", "Conversation", "[session-id]"),
+    Command(
+        "/resume",
+        "Continue an earlier conversation; words find one, from claude or from codex takes one up",
+        "Conversation",
+        "[words | from claude]",
+    ),
     Command(
         "/fork",
         "Go on in a copy from before a request, with its files",

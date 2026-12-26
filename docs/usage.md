@@ -161,19 +161,21 @@ Each step appears above a prompt that stays open.
 | `/together [name...]` | Try the copies of this project together, then ask whether to bring them in; see below |
 | `/race MODEL,MODEL task` | Several models try one task, each in its own copy; the tests pick the try. Asks first |
 | `/undo` | Revert everything the last request changed |
+| `/redo` | Bring back what the last `/undo` took, while the files are as the undo left them |
 | `/rewind` | Go back to before an earlier request |
 | `/test` | Run the project's tests in the sandbox |
 | `/programs` | Programs Anka started, and stopping them |
 | `/status` | Project, model, and safety at a glance |
 | `/new` | Start a new conversation |
-| `/resume [session-id]` | Continue an earlier conversation |
+| `/resume [session-id]` | Continue an earlier conversation. `/resume parser` finds this project's conversations with those words; `/resume all parser` looks in every project, and a match from another project is only named: start Anka in its folder. `/resume from claude` or `/resume from codex` takes up a conversation of those agents kept for this folder; its text goes to the model you use, and Anka asks first |
+| `/side <question>` | Ask on the side, with everything known so far and all tools. `/side back` returns and leaves a short summary; `/side drop` leaves nothing. Files changed there stay changed |
 | `/fork` | Try again from an earlier request in a copy of the files; `/fork 3 new request` |
 | `/ways` | Compare the two ways: the main folder and the copy |
 | `/keep` | Bring the copy's result into the main folder; Undo takes it back |
 | `/rename <title>` | Give this conversation a title for the lists |
 | `/compact` | Summarize the conversation to free up context |
 | `/unsummarize` | Bring back the conversation as it was before the last summary; "undo the summary" works too |
-| `/copy` | Copy the last answer to the clipboard |
+| `/copy` | Copy the last answer to the clipboard; `/copy 2` the one before it; `/copy code` the code blocks of the last answer, with a choice when there are several |
 | `/export [file]` | Save the conversation as a Markdown file |
 | `/usage` | Tokens, cost, and context of this session, and the totals of today and this month |
 | `/btw <question>` | A quick question about this conversation, with no tools. The answer is printed and not kept; its tokens count in `/usage` |
@@ -248,6 +250,11 @@ the model applies a finished one with `apply_delegated`: each file goes through 
 same approval as an edit, and the usual undo works. A file that changed in the project
 since the copy was made, by you or by another sub-agent, is refused.
 `/agents` lists this session's sub-agents with their status. Press Esc to stop them all.
+
+### Finding and going on with conversations
+
+When you leave Anka, one line says how to go on: `anka --continue` for the latest conversation
+of the folder, or `anka` and then `/resume` with the name. `/resume` by itself lists them.
 
 ## What Anka may do
 
