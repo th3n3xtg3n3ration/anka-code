@@ -123,22 +123,32 @@ def way_of(cwd: Path) -> Optional[Way]:
 
 
 def make(cwd: Path, checkpoint_id: str, state: State) -> Way:
-    """A worktree with a new name, at the last commit, holding ``state``; the main folder is not touched."""
+    """A worktree with a new name, at the last commit, holding ``state``; the main folder is not touched.
+
+    The record is written first, so that a copy which a killed process leaves behind is known to be ours.
+    """
     main = worktrees._repository(cwd)
     clear_abandoned(main)
     name = f"{PREFIX}{worktrees.generated_name()}"
-    session = worktrees.start(main, name)
-    way = Way(name, session.path, main, {})
+    home = worktrees._home(main)
+    home.mkdir(parents=True, exist_ok=True)
+    record: Dict[str, Any] = {
+        "status": BUILDING,
+        "main": str(main),
+        "checkpoint": checkpoint_id,
+        "start": {},
+        "created": time.time(),
+    }
+    _write_record(home / name, record)
+    way = Way(name, home / name, main, record)
     try:
+        session = worktrees.start(main, name)
+        way.path = session.path
         _write_tree(session.path, state)
-        way.record = {
-            "status": BUILDING,
-            "main": str(main),
-            "checkpoint": checkpoint_id,
-            "start": {relative: [digest(data), mode] for relative, (data, mode) in state.items()},
-            "created": time.time(),
+        record["start"] = {
+            relative: [digest(data), mode] for relative, (data, mode) in state.items()
         }
-        _write_record(session.path, way.record)
+        _write_record(session.path, record)
     except BaseException:
         discard(way)
         raise
@@ -174,25 +184,33 @@ def discard(way: Way) -> None:
 
 
 def clear_abandoned(main: Path) -> None:
-    """Remove copies that a process left half made, with the conversation started for them."""
-    for name, _branch, path, _changed in worktrees.listing(main):
-        if not name.startswith(PREFIX):
+    """Remove copies that a process left half made, with the conversation started for them.
+
+    Only a folder with a record of Anka's own is touched: a worktree the user made, whatever its name,
+    has no such record and stays as it is.
+    """
+    home = worktrees._home(main)
+    if not home.is_dir():
+        return
+    listed = {path.name: path for name, _branch, path, _changed in worktrees.listing(main)}
+    for record_file in sorted(home.glob(f"{PREFIX}*{RECORD}")):
+        name = record_file.name[: -len(RECORD)]
+        try:
+            record = json.loads(record_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue  # Not one we can read: left as it is.
+        if record.get("status") == READY or record.get("main") != str(main):
             continue
-        record = _read_record(path)
-        if record is not None and record.get("status") == READY:
-            continue
-        created = (
-            record.get("created", 0.0)
-            if record
-            else (path.stat().st_mtime if path.exists() else 0.0)
-        )
-        if time.time() - created < STALE_SECONDS:
-            continue
-        if record and record.get("session"):
+        if time.time() - record.get("created", 0.0) < STALE_SECONDS:
+            continue  # Another console may be making it right now.
+        if record.get("session"):
             manager = SessionManager()
             (manager.storage_dir / f"{record['session']}.json").unlink(missing_ok=True)
             _rmtree(manager.session_folder(record["session"]))
-        discard(Way(name, path, main, record or {}))
+        if name in listed:
+            discard(Way(name, listed[name], main, record))
+        else:
+            record_file.unlink(missing_ok=True)  # Killed before the worktree was made.
 
 
 def _rmtree(folder: Path) -> None:

@@ -442,3 +442,26 @@ def test_the_comparison_counts_each_way_and_runs_the_same_check_on_both(tmp_path
     assert (first.tests, second.tests) == ("passed", "failed")
     assert sorted(checked, key=str) == sorted([project, way.path], key=str)
     assert second.requests == 0 and first.requests == 0
+
+
+def test_a_worktree_of_the_users_own_named_like_a_copy_is_never_taken_away(tmp_path, monkeypatch):
+    project = repo(tmp_path)
+    own = worktree.start(project, "way-foo")  # Made with `anka -w way-foo`, with no record of Anka's.
+    (own.path / "b.txt").write_text("the user's own work\n", encoding="utf-8")  # Not yet committed.
+    git(own.path, "-c", "user.name=Test", "-c", "user.email=t@localhost", "commit", "-q", "-am", "own")
+    (own.path / "b.txt").write_text("unsaved\n", encoding="utf-8")
+    monkeypatch.setattr(ways, "STALE_SECONDS", 0.0)
+    two = request(project, [("a.txt", b"one\n")])
+    ways.make(project, two, ways.start_state(project, two)[0])  # Sweeps old copies first.
+    assert (own.path / "b.txt").read_text(encoding="utf-8") == "unsaved\n"
+    assert "anka/way-foo" in git(project, "branch", "--list")
+    assert own.path.is_dir()
+
+
+def test_a_clean_worktree_of_the_user_named_way_is_not_taken_away_either(tmp_path, monkeypatch):
+    project = repo(tmp_path)
+    own = worktree.start(project, "way-bar")
+    monkeypatch.setattr(ways, "STALE_SECONDS", 0.0)
+    two = request(project, [("a.txt", b"one\n")])
+    ways.make(project, two, ways.start_state(project, two)[0])
+    assert own.path.is_dir() and "anka/way-bar" in git(project, "branch", "--list")
