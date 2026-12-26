@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -15,12 +16,13 @@ from rich.console import Console
 from rich.markup import escape
 from rich.text import Text
 
-from anka.agent import Agent, recipes
+from anka.agent import Agent, recipes, trust
 from anka.agent.recipes import Outcome, Progress, Recipe, RecipeError, Report, Runner, Step
 from anka.agent.specialists import SPECIALIST_TOOLS, Specialist
 from anka.cli.config import ConfigManager
 from anka.cli.credentials import CredentialManager
 from anka.cli.language import t
+from anka.cli.specs import make_ask
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.style import printable
 from anka.conversation.session import SessionManager
@@ -54,6 +56,9 @@ PLAN = "Recipe {name}: {description}"
 LINE = "  {number}. {title}{kind}"
 READER = " (agent: {agent})"
 CHECK = "     check: {command}"
+SAVE_ASK = "Save this recipe as {name} in .anka/recipes? Type y to save: "
+NOT_SAVED = "Nothing was saved."
+SAVED = "Saved {path}. Run it with: anka recipe run {name}"
 
 
 def said(error: RecipeError) -> str:
@@ -212,10 +217,12 @@ async def carry_out(
     model: Optional[str] = None,
     require_tests: bool = True,
     gateway: Any = None,
+    runner: Optional[Runner] = None,
 ) -> Report:
     """Run the steps that are not done; the console and the command line both come here."""
     agents = check_agents(recipe, workspace)
-    runner = make_runner(workspace, console, model, require_tests, agents, gateway)
+    if runner is None:
+        runner = make_runner(workspace, console, model, require_tests, agents, gateway)
     total = len(recipe.steps)
 
     def save(current: Progress) -> None:
@@ -308,6 +315,79 @@ def prepare(
     return recipe, recipes.new_progress(recipe, recipes.inputs_of(recipe, given))
 
 
+NEW_SYSTEM = """You write one recipe file for Anka Code. Answer with the file only: no comment, no code fence.
+The head is lines `description: <one line>` and, if needed, `inputs: [a, b]`; then a blank line; then the steps.
+Each step starts with `## N. Title` (N = 1, 2, 3 ...) and then key lines, each on its own line:
+`agent: reader` for a step that only reads and changes nothing; `needs: N` for a step that waits for step N;
+`check: <shell command>` for a step that changes files and passes only when the command succeeds;
+`tries: 1` to `3`. Then a blank line and the task text. Use {name} for an input and {result of N} for the
+result of step N. At most 12 steps. Never write these keys: model, provider, url, key, budget, allow,
+tools, permission, sandbox, mode, effort.
+
+Example:
+description: Write tests for one module, then make them pass
+inputs: [module]
+
+## 1. Find the module and its tests
+agent: reader
+
+Find the module {module} and the tests that already cover it. Name the functions and the tests, with files and lines.
+
+## 2. Write the missing tests
+needs: 1
+check: python -m pytest -q tests
+tries: 3
+
+Add tests for the public functions of {module} that no test covers yet. Make no change to the module itself.
+{result of 1}
+"""
+
+
+def _file_only(text: str) -> str:
+    """The model's answer without a code fence around it."""
+    lines = text.strip().split("\n")
+    if len(lines) > 2 and lines[0].startswith("```") and lines[-1].strip() == "```":
+        lines = lines[1:-1]
+    return "\n".join(lines).strip() + "\n"
+
+
+async def write_recipe(ask: Callable[[str, str], Any], what: str, root: Path) -> tuple:
+    """A recipe from words: the model writes the file; a file with an error gets one more try."""
+    text, cost = await ask(NEW_SYSTEM, what)
+    text = _file_only(text)
+    try:
+        recipe = recipes.parse(text, "new", own=False)
+    except RecipeError as first:
+        text, more = await ask(
+            NEW_SYSTEM,
+            f"{what}\n\nThe file you wrote has this error: {said(first)}\nWrite the whole file again, corrected.",
+        )
+        text, cost = _file_only(text), cost + more
+        recipe = recipes.parse(text, "new", own=False)
+    return _slug(recipe.description), text, cost
+
+
+def _slug(words: str) -> str:
+    """A file name from the description: short, plain, never empty."""
+    slug = re.sub(r"[^a-z0-9]+", "-", words.lower()).strip("-")[:40].strip("-")
+    return slug or "recipe"
+
+
+def save_new(root: Path, name: str, text: str) -> tuple:
+    """Write the recipe as .anka/recipes/NAME.md, never over a file that exists; trust it. Returns name, path."""
+    folder = root / ".anka" / "recipes"
+    folder.mkdir(parents=True, exist_ok=True)
+    unique, number = name, 2
+    while (folder / f"{unique}.md").exists():
+        unique, number = f"{name}-{number}", number + 1
+    path = folder / f"{unique}.md"
+    with path.open("x", encoding="utf-8") as handle:
+        handle.write(text)
+    relative = path.relative_to(root).as_posix()
+    trust.approve_new(root, relative)
+    return unique, relative
+
+
 def add_commands(
     recipe_app: typer.Typer,
     root_option: Any,
@@ -330,6 +410,38 @@ def add_commands(
                     LOOK.muted,
                 )
             )
+
+    @recipe_app.command("new")
+    def recipe_new_cmd(
+        words: List[str] = typer.Argument(None, help="What the recipe should do"),  # noqa: B008
+        yes: bool = typer.Option(False, "--yes", help="Save without asking"),  # noqa: B008
+        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),  # noqa: B008
+        root: Optional[Path] = root_option,
+    ) -> None:
+        """Write a recipe from words; it is saved to the project only after you say yes."""
+        console, workspace = Console(), resolve_workspace(root)
+        what = " ".join(words or []).strip()
+        if not what:
+            raise typer.BadParameter(t("Say what the recipe should do"))
+        gateway = make_gateway()
+        try:
+            name, text, _cost = asyncio.run(
+                write_recipe(make_ask(gateway, model or gateway.default_model()), what, workspace)
+            )
+        except RecipeError as exc:
+            console.print(Text(said(exc), LOOK.warn))
+            raise typer.Exit(code=1) from exc
+        recipe = recipes.parse(text, name, own=False)
+        show_plan(console, recipe, None)
+        if not yes:
+            if not _terminal():
+                console.print(Text(t(REFUSED), LOOK.warn))
+                raise typer.Exit(code=1)
+            if input(t(SAVE_ASK, name=name)).strip().lower() not in ("y", "yes", "e", "evet"):
+                console.print(Text(t(NOT_SAVED), LOOK.muted))
+                return
+        used, relative = save_new(workspace, name, text)
+        console.print(Text(t(SAVED, path=relative, name=used), LOOK.good))
 
     @recipe_app.command("check")
     def recipe_check_cmd(name: str, root: Optional[Path] = root_option) -> None:

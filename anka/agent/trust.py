@@ -225,6 +225,20 @@ def note_own_change(root: Path, relative: str, before: Optional[bytes]) -> None:
         _save(projects, since)
 
 
+def approve_new(root: Path, relative: str) -> None:
+    """Trust a file that Anka wrote for the user, once the user said yes to its text."""
+    if not allowed(root):
+        return
+    projects, since = _load()
+    now = fingerprints(root).get(relative)
+    if now is None:
+        return
+    projects.setdefault(_key(root), {})[relative] = now
+    if _approved is not None:
+        _approved.add(now)
+    _save(projects, since)
+
+
 def _may_steer(relative: str) -> bool:
     """A quick look, so that not every edit reads all these files again."""
     from anka.agent import instructions

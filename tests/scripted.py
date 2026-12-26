@@ -26,6 +26,9 @@ class ScriptedGateway:
         self.cost_usd = cost_usd
         self.roles = dict(roles or {})
 
+    def resolve_provider_for_model(self, _model):
+        return "scripted"  # Not local, so the question about money is asked.
+
     def default_model(self):
         return MODEL
 
