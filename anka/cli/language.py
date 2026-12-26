@@ -202,6 +202,9 @@ TURKISH: Dict[str, str] = {
     "Researched": "Araştırıldı",
     "Testing together with the other task": "Diğer görevle birlikte test ediliyor",
     "Checking the code": "Kod denetleniyor",
+    "{command} took more than {seconds:.0f}s; Anka stops running it in this session": (
+        "{command} {seconds:.0f} saniyeden uzun sürdü; Anka bu oturumda artık çalıştırmaz"
+    ),
     "Reading a skill": "Beceri okunuyor",
     "Renaming": "Yeniden adlandırıyor",
     "Renamed": "Yeniden adlandırıldı",

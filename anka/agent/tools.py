@@ -37,7 +37,7 @@ from anka.agent.edits import edited
 from anka.agent.events import AgentEvents, Approval, FileChange
 from anka.agent.hooks import Hooks
 from anka.agent.instructions import Instructions
-from anka.agent.lint import matching, only_new, run_linter, with_files
+from anka.agent.lint import LINT_SECONDS, matching, only_new, run_linter, with_files
 from anka.agent.mcp import McpHub
 from anka.agent.notes import MAX_NOTES_PER_REQUEST, NOTE_SPECS, Notes, cleaned
 from anka.agent.permissions import Permissions, command_rule, fetch_rule
@@ -56,6 +56,7 @@ from anka.agent.symbols import (
     CodeMap,
     changed_symbols,
 )
+from anka.agent.typecheck import CHECK_SECONDS, Checker, detect
 from anka.agent.usages import users_of
 from anka.agent.websearch import SearchError, WebSearch
 from anka.cli.language import t
@@ -305,6 +306,9 @@ class Toolbox(WorkspaceTools):
         self.programs = programs
         # Formatters the user did not want in this session.
         self._unwanted: set[str] = set()
+        # Type checkers the project uses, found once; those too slow for this session.
+        self._detected: Optional[List[Checker]] = None
+        self._slow: set[str] = set()
         # Set by the agent; helpers have none, and only the tools named in "only".
         self.research: Optional[Callable[[List[str]], Awaitable[str]]] = None
         self.only: Optional[Sequence[str]] = None
@@ -1078,15 +1082,46 @@ class Toolbox(WorkspaceTools):
         changed = [path for path in turn.checkpoint.changed if (self.root_path / path).is_file()]
         return matching(patterns, changed)
 
-    async def lint_files(self, linters: Dict[str, str], turn: TurnContext) -> Tuple[str, str]:
-        """Return the first linter that finds new problems in this turn's work, and those."""
+    def _checkers(self, linters: Optional[Dict[str, str]]) -> List[Checker]:
+        """The configured linters, or without any, the type checkers the project uses."""
+        if linters is not None:
+            return [Checker(patterns, template) for patterns, template in linters.items()]
+        if self._detected is None:
+            self._detected = detect(self.root_path)
+        return [c for c in self._detected if c.command not in self._slow]
+
+    def _too_slow(self, checker: Checker) -> None:
+        self._slow.add(checker.command)
+        self.events.notice(
+            t(
+                "{command} took more than {seconds:.0f}s; Anka stops running it in this session",
+                command=checker.command,
+                seconds=CHECK_SECONDS,
+            )
+        )
+
+    async def lint_files(
+        self, linters: Optional[Dict[str, str]], turn: TurnContext
+    ) -> Tuple[str, str]:
+        """Return the first checker that finds new problems in this turn's work, and those.
+
+        None: the user configured no lint, so the project's own type checkers run.
+        """
         before = turn.checkpoint.before
-        for patterns, template in linters.items():
-            files = self._changed_files(patterns, turn)
+        for checker in self._checkers(linters):
+            files = self._changed_files(checker.patterns, turn)
             if not files or not isolation_available():
                 continue
-            result = await run_linter(with_files(template, files), self.root_path)
+            # A whole-project checker reads its own config and checks everything, so it
+            # gets no file names and a shorter time limit.
+            seconds = CHECK_SECONDS if checker.whole else LINT_SECONDS
+            template = checker.command
+            command = template if checker.whole else with_files(template, files)
+            result = await run_linter(command, self.root_path, seconds=seconds)
             if result.status is not ValidationStatus.FAILED:
+                continue
+            if checker.whole and "exceeded" in result.reason:
+                self._too_slow(checker)
                 continue
             if NOT_STARTED.search(result.reason):
                 why = (result.output.splitlines() or [result.reason.rpartition(" ")[2]])[-1]
@@ -1094,12 +1129,16 @@ class Toolbox(WorkspaceTools):
                 continue
             problems = result.output or "(no output)"
             existed = [path for path in files if before.get(path) is not None]
-            if existed:
+            # Whole-project output also lists old problems in files this turn never touched.
+            if existed or checker.whole:
                 old_code = [
                     FileChange(path, None, before[path]) for path in turn.checkpoint.readable
                 ]
-                command = with_files(template, existed)
-                old = await run_linter(command, self.root_path, old_code)
+                old_command = command if checker.whole else with_files(template, existed)
+                old = await run_linter(old_command, self.root_path, old_code, seconds=seconds)
+                if checker.whole and "exceeded" in old.reason:
+                    self._too_slow(checker)
+                    continue
                 if old.status is ValidationStatus.FAILED:
                     problems = only_new(result.output, old.output)
             if problems:

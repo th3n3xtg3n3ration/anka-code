@@ -38,13 +38,16 @@ def with_files(template: str, files: Sequence[str]) -> str:
 
 
 async def run_linter(
-    command: str, root_path: Path, old_code: Sequence[FileChange] = ()
+    command: str,
+    root_path: Path,
+    old_code: Sequence[FileChange] = (),
+    seconds: float = LINT_SECONDS,
 ) -> ValidationReport:
     """Run a linter in a throwaway copy, where it can keep its caches."""
     folders = [str(root_path / name) for name in (".venv/bin", "venv/bin", "node_modules/.bin")]
     script = f'PATH={shlex.quote(":".join(folders))}:"$PATH"; {command}'
     validator = WorkspaceValidator(
-        root_path, [f"/bin/sh -c {shlex.quote(script)}"], timeout_seconds=LINT_SECONDS
+        root_path, [f"/bin/sh -c {shlex.quote(script)}"], timeout_seconds=seconds
     )
     report = await validator.validate_async(old_code)
     # The first line repeats the command.

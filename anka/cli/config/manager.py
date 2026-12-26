@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Union
 
 import yaml
 from pydantic import (
@@ -150,7 +150,8 @@ class AnkaCLIConfig(BaseModel):
     # File patterns such as "*.py", and the command that formats them.
     format: Dict[str, str] = Field(default_factory=dict)
     # The same for linters and type checkers.
-    lint: Dict[str, str] = Field(default_factory=dict)
+    # Unset runs the project's own type checkers; {} or false turns checks off.
+    lint: Union[Dict[str, str], Literal[False], None] = None
     # Only from the global file; see PERSONAL_SETTINGS.
     endpoints: Dict[str, EndpointConfig] = Field(default_factory=dict)
     # Models that take over, in this order, when the chosen one does not answer.

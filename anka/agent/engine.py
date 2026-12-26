@@ -129,7 +129,8 @@ class Agent:
         programs: Optional[Programs] = None,
         formatters: Optional[Dict[str, str]] = None,
         second_look: bool = False,
-        linters: Optional[Dict[str, str]] = None,
+        # None: nothing configured, so the project's type checkers run; {} or False: off.
+        linters: Optional[Union[Dict[str, str], bool]] = None,
         hooks: Optional[Hooks] = None,
         notes: Optional[Notes] = None,
         policy: Optional[Policy] = None,
@@ -145,7 +146,7 @@ class Agent:
         self.toolbox = Toolbox(self.root_path, self.events, permissions, mcp, web, programs)
         self.formatters = formatters or {}
         self.second_look = second_look
-        self.linters = linters or {}
+        self.linters = linters
         # Whether the rule files of other coding tools count.
         self.other_rules = other_rules
         self.toolbox.hooks = hooks or Hooks()
@@ -653,7 +654,7 @@ class Agent:
 
     async def _lint(self, turn: TurnContext, last: bool) -> str:
         """Let the linters look at the change; return what to tell the model."""
-        if not self.linters:
+        if self.linters is not None and not self.linters:
             return ""
         self.events.working("Checking the code")
         template, problems = await self.toolbox.lint_files(self.linters, turn)
