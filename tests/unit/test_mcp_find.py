@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from anka.agent import AgentEvents, Decision, mcp_find
-from anka.agent.mcp import McpHub
+from anka.agent.mcp import McpHub, McpTool
 from anka.agent.mcp_find import DEFER_ABOVE_TOKENS, FIND_TOOLS, deferred, tokens_of
 from anka.agent.policy import USER, Policy, parse_rule
 from anka.agent.tools import Toolbox, TurnContext
@@ -75,7 +75,7 @@ async def test_the_list_of_tools_is_cut_and_says_how_many_are_left_out(many, pro
     find = next(spec for spec in box.specs if spec["name"] == FIND_TOOLS)
     assert "many: list_issues, delete_issue, tool_00" in find["description"]
     assert "tool_39" not in find["description"]
-    assert re.search(r"\.\.\. \d+ more tools are not listed", find["description"])
+    assert re.search(r"\.\.\. \d+ more, search", find["description"])
 
 
 async def test_found_tools_are_sent_from_the_next_request_on(project, many):
@@ -174,3 +174,16 @@ def test_helpers_get_only_their_own_tools(project, many):
     box = Toolbox(project, AgentEvents(), mcp=many)
     box.only = ["read_file"]
     assert names(box.specs) == ["read_file"]
+
+
+def test_words_match_in_the_plural_and_inside_joined_names():
+    tools = [McpTool("tracker", name, "", {}) for name in ("createIssue", "list_users")]
+    assert [tool.name for tool in mcp_find.search(tools, "issues")] == ["createIssue"]
+    assert [tool.name for tool in mcp_find.search(tools, "user")] == ["list_users"]
+
+
+def test_every_server_is_named_even_after_one_with_many_tools():
+    tools = [McpTool("big", f"tool_number_{n}", "", {}) for n in range(200)]
+    tools.append(McpTool("small", "search_mail", "", {}))
+    text = mcp_find.find_spec(tools)["description"]
+    assert "small: search_mail" in text and len(text) < 1_600

@@ -22,6 +22,7 @@ MAX_CATALOG_CHARS = 1_000
 MAX_NAME_CHARS = 40
 MAX_FOUND_DESCRIPTION_CHARS = 200
 WORD = re.compile(r"[^\W_]+")
+CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
 
 
@@ -39,22 +40,22 @@ def find_spec(tools: Iterable[McpTool]) -> Dict[str, Any]:
     by_server: Dict[str, List[str]] = {}
     for tool in tools:
         by_server.setdefault(tool.server, []).append(UNSAFE.sub("_", tool.name))
-    total = sum(len(names) for names in by_server.values())
-    lines, used, shown = [], 0, 0
+    # Every server gets its share, so that one with many tools does not hide the others.
+    share = MAX_CATALOG_CHARS // max(1, len(by_server))
+    lines = []
     for server, names in by_server.items():
-        picked = []
+        picked, used = [], len(server)
         for name in names:
             short = shortened(name, MAX_NAME_CHARS)
-            if used + len(server) + len(short) + 4 > MAX_CATALOG_CHARS:
-                break
             used += len(short) + 2
+            if used > share:
+                break
             picked.append(short)
-        shown += len(picked)
-        if picked:
-            lines.append(f"{server}: {', '.join(picked)}")
+        left = len(names) - len(picked)
+        if left:
+            picked.append(f"... {left} more, search for them by words")
+        lines.append(f"{server}: {', '.join(picked)}")
     listing = "\n".join(lines) or "(none)"
-    if total > shown:
-        listing += f"\n... {total - shown} more tools are not listed; search for them by words."
     description = (
         "Find the tools of the connected MCP servers that you need, by words for what you need. "
         "Tools are not sent until they are found. Each tool found can be used from the next "
@@ -94,10 +95,11 @@ def search(tools: Sequence[McpTool], query: str) -> List[McpTool]:
 
 
 def _hits(word: str, text: str) -> int:
-    """How many words of the text are the word, or start with it when it is long enough."""
+    """How many words of the text are the word, or begin alike when both are long enough."""
     found = 0
-    for item in WORD.findall(text.lower()):
-        if item == word or (len(word) >= 4 and item.startswith(word)):
+    for item in WORD.findall(CAMEL.sub(" ", text).lower()):
+        alike = item.startswith(word) or word.startswith(item)
+        if item == word or (alike and min(len(item), len(word)) >= 4):
             found += 1
     return found
 
