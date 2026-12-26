@@ -436,3 +436,40 @@ def test_a_finished_requirement_without_a_named_test_says_so(tmp_path):
     requirement = specs.spec_map(tmp_path, spec)["requirements"][0]
     assert requirement["state"] == "done"
     assert requirement["why"] == "Its tasks are finished; no test is named for it"
+
+
+def test_a_change_of_the_record_waits_for_the_change_before_it(tmp_path):
+    # The window, the console and `anka spec run` share state.json: one read-change-write at a time.
+    import threading
+
+    spec = make(tmp_path)
+    holder = specs._state_lock(spec)
+    holder.__enter__()
+    done = threading.Event()
+
+    def comment():
+        specs.add_comment(spec, "requirements.md", 3, "say what fast means")
+        done.set()
+
+    thread = threading.Thread(target=comment)
+    thread.start()
+    try:
+        assert not done.wait(0.3)  # Another change holds the record: this one waits.
+    finally:
+        holder.__exit__(None, None, None)
+    thread.join(5)
+    assert done.is_set()
+    assert len(specs.open_comments(spec)) == 1
+
+
+def test_a_gap_stays_while_the_wording_of_its_own_requirement_does(tmp_path):
+    spec = make(tmp_path)
+    specs.save_gaps(
+        spec,
+        [
+            {"requirement": "1", "kind": "unclear", "text": "say what fast means"},
+            {"requirement": "2", "kind": "missing", "text": "say what happens with zero"},
+        ],
+    )
+    reword(spec, "return their sum", "return their total")  # Only requirement 1 changed.
+    assert [gap["requirement"] for gap in specs.spec_map(tmp_path, spec)["gaps"]] == ["2"]

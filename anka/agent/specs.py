@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import re
 import secrets
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from anka.agent.prompts import safe_to_send
 from anka.cli.language import t
@@ -479,6 +481,7 @@ def task_request(spec: Spec, task: Task) -> str:
 # The map ------------------------------------------------------------------
 
 STATE = "state.json"
+STATE_LOCK = "state.lock"
 REQUIREMENT_HEAD = re.compile(
     r"^#{2,4}\s*Requirements?\s+(?P<number>\d+)\s*[:.)-]?\s*(?P<title>.*)$", re.IGNORECASE
 )
@@ -664,6 +667,45 @@ def _write_state(spec: Spec, state: Dict[str, Any]) -> None:
     atomic_write(spec.path(STATE), text.encode("utf-8"))
 
 
+@contextlib.contextmanager
+def _state_lock(spec: Spec) -> Iterator[None]:
+    """Hold the lock file beside the spec: the window, the console and `anka spec run` all change
+    state.json, and each change reads, changes and writes it in one go while the lock is held."""
+    spec.path(STATE_LOCK).parent.mkdir(parents=True, exist_ok=True)
+    with open(spec.path(STATE_LOCK), "a+b") as handle:
+        if sys.platform == "win32":
+            import msvcrt
+
+            handle.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:  # Busy for about ten seconds: try again.
+                    continue
+        else:
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if sys.platform == "win32":
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def _update_state(spec: Spec, change: Callable[[Dict[str, Any]], Any]) -> Any:
+    """Read state.json, change it, and write it back, all under the lock. Returns what change gives."""
+    with _state_lock(spec):
+        state = load_state(spec)
+        result = change(state)
+        _write_state(spec, state)
+    return result
+
+
 def add_comment(spec: Spec, file: str, line: int, body: str) -> Dict[str, Any]:
     """A comment on one line of one of the three files, kept until it is answered."""
     if file not in FILES:
@@ -682,10 +724,12 @@ def add_comment(spec: Spec, file: str, line: int, body: str) -> Dict[str, Any]:
         "body": words,
         "state": "open",
     }
-    state = load_state(spec)
-    comments = [item for item in state.get("comments", []) if isinstance(item, dict)]
-    state["comments"] = [*comments, comment]
-    _write_state(spec, state)
+
+    def add(state: Dict[str, Any]) -> None:
+        comments = [item for item in state.get("comments", []) if isinstance(item, dict)]
+        state["comments"] = [*comments, comment]
+
+    _update_state(spec, add)
     return comment
 
 
@@ -697,11 +741,13 @@ def open_comments(spec: Spec) -> List[Dict[str, Any]]:
 
 def mark_comments(spec: Spec, ids: List[str], label: str) -> None:
     """Set the state of the comments with these ids: "sent", "answered" or "open" again."""
-    state = load_state(spec)
-    for item in state.get("comments", []):
-        if isinstance(item, dict) and item.get("id") in ids:
-            item["state"] = label
-    _write_state(spec, state)
+
+    def mark(state: Dict[str, Any]) -> None:
+        for item in state.get("comments", []):
+            if isinstance(item, dict) and item.get("id") in ids:
+                item["state"] = label
+
+    _update_state(spec, mark)
 
 
 def comments_request(spec: Spec, file: str, comments: List[Dict[str, Any]]) -> str:
@@ -721,72 +767,84 @@ def comments_request(spec: Spec, file: str, comments: List[Dict[str, Any]]) -> s
 
 def save_gaps(spec: Spec, gaps: List[Dict[str, Any]]) -> None:
     """Keep the gaps beside the spec, for the text they were found in only."""
-    state = load_state(spec)
-    state["gaps"] = gaps
-    state["gaps_for"] = hashlib.sha256(spec.read(REQUIREMENTS).encode("utf-8")).hexdigest()
-    atomic_write(
-        spec.path(STATE), (json.dumps(state, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-    )
+    document = spec.read(REQUIREMENTS)
+    kept = [{**gap, "wording": gap_wording(document, gap.get("requirement"))} for gap in gaps]
+
+    def save(state: Dict[str, Any]) -> None:
+        state["gaps"] = kept
+
+    _update_state(spec, save)
 
 
 def mark_running(spec: Spec, task: Task) -> None:
     """Mark a task as being carried out by this process. The mark counts only while that process
     lives, so a run that died never leaves a task that looks as if it works for ever."""
-    state = load_state(spec)
-    records = state.setdefault("tasks", {})
-    if not isinstance(records, dict):
-        records = state["tasks"] = {}
-    records[task.number] = {
-        **dict(records.get(task.number, {})),
-        "running": owner_name(os.getpid()),
-    }
-    _write_state(spec, state)
+
+    def mark(state: Dict[str, Any]) -> None:
+        records = state.setdefault("tasks", {})
+        if not isinstance(records, dict):
+            records = state["tasks"] = {}
+        records[task.number] = {
+            **dict(records.get(task.number, {})),
+            "running": owner_name(os.getpid()),
+        }
+
+    _update_state(spec, mark)
 
 
 def clear_running(spec: Spec, number: str) -> None:
-    state = load_state(spec)
-    record = dict(state.get("tasks", {})).get(number)
-    if isinstance(record, dict) and "running" in record:
-        del record["running"]
-        _write_state(spec, state)
+    def clear(state: Dict[str, Any]) -> None:
+        record = dict(state.get("tasks", {})).get(number)
+        if isinstance(record, dict) and "running" in record:
+            del record["running"]
+
+    _update_state(spec, clear)
 
 
 def record_task(spec: Spec, task: Task, finished: bool, **facts: Any) -> None:
     """Keep what a task was finished with, beside the spec: the wording of its requirements as
     they were, the files, the tests, the proof and the checkpoint. No secret is kept: names are
     redacted. A failed try only marks the task, so that the window can say so."""
-    state = load_state(spec)
-    records = state.setdefault("tasks", {})
-    if not isinstance(records, dict):
-        records = state["tasks"] = {}
     if not finished:
-        kept = {k: v for k, v in dict(records.get(task.number, {})).items() if k != "running"}
-        records[task.number] = {**kept, "failed": True}
-    else:
-        blocks = requirement_blocks(spec.read(REQUIREMENTS))
-        requirements: Dict[str, Dict[str, str]] = {}
-        for criterion in task.requirements:
-            number = criterion.split(".")[0]
-            if number in blocks and number not in requirements:
-                title, body = blocks[number]
-                text = f"{title}\n{body}".strip()
-                wording = requirement_wording(title, body)
-                requirements[number] = {"wording": wording, "text": redact(text)}
-        # The spec's own files are text, not code: only what the task changed elsewhere counts.
-        inside = spec.relative() + "/"
-        code = [name for name in facts.get("files", []) if not name.startswith(inside)]
-        records[task.number] = {
-            "requirements": requirements,
-            "files": sorted({redact(name) for name in code}),
-            "added": int(facts.get("added", 0)),
-            "removed": int(facts.get("removed", 0)),
-            "tests": [redact(name) for name in facts.get("tests", [])],
-            "proof": dict(facts.get("proof") or {}),
-            "checkpoint": facts.get("checkpoint"),
-        }
-    atomic_write(
-        spec.path(STATE), (json.dumps(state, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-    )
+
+        def fail(state: Dict[str, Any]) -> None:
+            records = state.setdefault("tasks", {})
+            if not isinstance(records, dict):
+                records = state["tasks"] = {}
+            kept = {k: v for k, v in dict(records.get(task.number, {})).items() if k != "running"}
+            records[task.number] = {**kept, "failed": True}
+
+        _update_state(spec, fail)
+        return
+    blocks = requirement_blocks(spec.read(REQUIREMENTS))
+    requirements: Dict[str, Dict[str, str]] = {}
+    for criterion in task.requirements:
+        number = criterion.split(".")[0]
+        if number in blocks and number not in requirements:
+            title, body = blocks[number]
+            text = f"{title}\n{body}".strip()
+            wording = requirement_wording(title, body)
+            requirements[number] = {"wording": wording, "text": redact(text)}
+    # The spec's own files are text, not code: only what the task changed elsewhere counts.
+    inside = spec.relative() + "/"
+    code = [name for name in facts.get("files", []) if not name.startswith(inside)]
+    record = {
+        "requirements": requirements,
+        "files": sorted({redact(name) for name in code}),
+        "added": int(facts.get("added", 0)),
+        "removed": int(facts.get("removed", 0)),
+        "tests": [redact(name) for name in facts.get("tests", [])],
+        "proof": dict(facts.get("proof") or {}),
+        "checkpoint": facts.get("checkpoint"),
+    }
+
+    def keep(state: Dict[str, Any]) -> None:
+        records = state.setdefault("tasks", {})
+        if not isinstance(records, dict):
+            records = state["tasks"] = {}
+        records[task.number] = record
+
+    _update_state(spec, keep)
 
 
 def spec_map(root: Path, spec: Spec) -> Dict[str, Any]:
@@ -881,25 +939,58 @@ def gap_key(gap: Dict[str, Any]) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
+def gap_wording(document: str, requirement: Any) -> Optional[str]:
+    """The fingerprint of the text a gap is about: the wording of its requirement, or for a gap
+    that would add a requirement the list of headings. None when the requirement is not there."""
+    if requirement:
+        blocks = requirement_blocks(document)
+        if str(requirement) not in blocks:
+            return None
+        return requirement_wording(*blocks[str(requirement)])
+    headings = [line for line in document.splitlines() if HEADING.match(line)]
+    return hashlib.sha256("\n".join(headings).encode("utf-8")).hexdigest()
+
+
 def _gaps_of(spec: Spec, state: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """The gaps of the text as it is now, without those left; gaps found in older words are not
-    shown."""
-    current = hashlib.sha256(spec.read(REQUIREMENTS).encode("utf-8")).hexdigest()
-    if state.get("gaps_for") != current:
-        return []
+    """The gaps that still apply to the text they were found in, without those left. A gap about
+    one requirement stops only when that requirement's wording changes."""
+    document = spec.read(REQUIREMENTS)
     left = set(state.get("left_gaps", []))
-    found = [dict(item) for item in state.get("gaps", []) if isinstance(item, dict)]
-    return [{**item, "key": gap_key(item)} for item in found if gap_key(item) not in left]
+    shown = []
+    for item in state.get("gaps", []):
+        if not isinstance(item, dict) or item.get("wording") is None:
+            continue
+        if item["wording"] != gap_wording(document, item.get("requirement")):
+            continue
+        gap = {k: v for k, v in item.items() if k != "wording"}
+        if gap_key(gap) not in left:
+            shown.append({**gap, "key": gap_key(gap)})
+    return shown
+
+
+def carry_gaps(spec: Spec, before: str, after: str, number: str) -> None:
+    """The window added a criterion to requirement ``number``: its gaps still apply to the new words."""
+    old, new = gap_wording(before, number), gap_wording(after, number)
+
+    def carry(state: Dict[str, Any]) -> None:
+        for item in state.get("gaps", []):
+            if isinstance(item, dict) and str(item.get("requirement")) == number:
+                if item.get("wording") == old:
+                    item["wording"] = new
+
+    _update_state(spec, carry)
 
 
 def leave_gap(spec: Spec, key: str) -> None:
     """Leave a gap as it is: it is not shown again for this text of the requirements."""
-    state = load_state(spec)
-    if key not in {item["key"] for item in _gaps_of(spec, state)}:
-        raise SpecError(NO_GAP)
-    left = [item for item in state.get("left_gaps", []) if isinstance(item, str)]
-    state["left_gaps"] = sorted({*left, key})
-    _write_state(spec, state)
+
+    def leave(state: Dict[str, Any]) -> None:
+        if key not in {item["key"] for item in _gaps_of(spec, state)}:
+            raise SpecError(NO_GAP)
+        left = [item for item in state.get("left_gaps", []) if isinstance(item, str)]
+        state["left_gaps"] = sorted({*left, key})
+
+    _update_state(spec, leave)
 
 
 def _is_changed(record: Dict[str, Any], blocks: Dict[str, Tuple[str, str]]) -> bool:
