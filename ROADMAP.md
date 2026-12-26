@@ -20,7 +20,7 @@ is true and a test or a measurement shows it. Work goes from the top down; the f
 
 | | Step | What it gives you | Done when |
 | --- | --- | --- | --- |
-| | **1. Work from the browser** | Give tasks, write to the running console, allow or deny from the page. | The three are tried in a real browser, and a page of another site can do none of them. |
+| | **1. Anka Desktop** | An app with its own window for macOS, Windows and Linux: projects and conversations, the plan, the changes as diffs, allow and deny, specs and the queue. | A task goes from the request to an approved change without a terminal, on macOS and on Windows. |
 | | **2. Language servers** | Errors in other files are seen right after an edit; definitions and uses by type, not by name. | Tried with a real Python and a real TypeScript server; a hanging server delays no turn. |
 | | **3. Plugins** | `anka plugin add owner/repo` brings commands, skills and agents. | A public plugin made for another agent installs and works; installing runs nothing. |
 | | **4. Measured against others** | The same model and tasks in Anka and in other agents, with the numbers in `docs/comparison.md`. | At least two other agents, three rounds each, repeatable with one command. |
@@ -40,5 +40,6 @@ New ideas go below and wait until a step is done, so that the road does not grow
 ## Later
 
 - Languages written from right to left.
+- Working from the browser: `anka screen` stays a page to look at.
 - Network access with approval on Linux.
 - Several users and a public address for the API.
