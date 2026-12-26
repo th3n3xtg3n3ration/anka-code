@@ -79,6 +79,7 @@ from anka.cli.specs import (
     show_changes,
     show_checks,
     show_done,
+    show_gaps,
     show_reopened,
     show_specs,
     show_spent,
@@ -211,7 +212,7 @@ class AnkaInteractiveShell:
                 "/mcp": lambda: ("restart",),
                 "/comments": lambda: ("everyone",),
                 "/memory": lambda: ("add", "remove", "edit"),
-                "/spec": lambda: ("new", "list", "run", "update", "check"),
+                "/spec": lambda: ("new", "list", "run", "update", "check", "check-text"),
                 "/goal": lambda: ("clear",),
             },
             extra_commands=self._own_command_names,
@@ -1600,6 +1601,8 @@ class AnkaInteractiveShell:
                 await self._spec_check(name)
             elif action == "update":
                 await self._spec_update(name)
+            elif action == "check-text":
+                await self._spec_check_text(name)
             elif action not in {"", "list"}:
                 raise RuntimeError(
                     t(
@@ -1666,6 +1669,16 @@ class AnkaInteractiveShell:
             "/spec check {name} writes one property test per requirement and runs it.", name=name
         )
         self.console.print(Text(offer, LOOK.muted))
+
+    async def _spec_check_text(self, name: str) -> None:
+        """Look for contradictions, unclear words and missing cases before work starts. One model
+        request; the requirements file is left as it is."""
+        spec = specs.find_spec(self.root_path, name)
+        ask = make_ask(self.gateway, self._model_name())
+        answer, _cost = await ask(specs.CHECK_SYSTEM, specs.check_text_request(spec))
+        gaps = specs.parse_gaps(answer)
+        specs.save_gaps(spec, gaps)
+        show_gaps(self.console, gaps)
 
     async def _spec_check(self, name: str) -> None:
         """Check each requirement with generated inputs; the results are kept beside the spec."""

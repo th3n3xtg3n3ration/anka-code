@@ -319,3 +319,37 @@ def test_the_next_task_is_one_whose_needs_are_done(tmp_path):
     assert found.pick().number == "2"
     with pytest.raises(SpecError, match="needs other tasks first"):
         found.pick("1")
+
+
+def test_gaps_are_read_from_a_model_answer_and_bad_ones_are_left_out():
+    answer = """Here:
+```json
+[{"requirement": "1", "kind": "unclear", "text": "THE SYSTEM SHALL say what 'fast' means"},
+ {"requirement": null, "kind": "missing", "text": "IF the input is empty THEN THE SYSTEM SHALL refuse it"},
+ {"requirement": "x", "kind": "unclear", "text": "bad number"},
+ {"requirement": "2", "kind": "invented", "text": "bad kind"},
+ {"requirement": "2", "kind": "contradiction", "text": ""},
+ "not an object"]
+```"""
+    gaps = specs.parse_gaps(answer)
+    assert gaps == [
+        {"requirement": "1", "kind": "unclear", "text": "THE SYSTEM SHALL say what 'fast' means"},
+        {
+            "requirement": None,
+            "kind": "missing",
+            "text": "IF the input is empty THEN THE SYSTEM SHALL refuse it",
+        },
+    ]
+    assert specs.parse_gaps("no list here") == []
+    assert specs.parse_gaps("[not json]") == []
+    assert specs.parse_gaps("[]") == []
+
+
+def test_gaps_are_shown_only_for_the_text_they_were_found_in(tmp_path):
+    spec = make(tmp_path)
+    gaps = [{"requirement": "1", "kind": "unclear", "text": "say what fast means"}]
+    specs.save_gaps(spec, gaps)
+    assert specs.spec_map(tmp_path, spec)["gaps"] == gaps
+    reword(spec, "return their sum", "return their total")
+    assert specs.spec_map(tmp_path, spec)["gaps"] == []
+    assert specs.CHECK_TEXT_REQUEST in specs.check_text_request(spec)

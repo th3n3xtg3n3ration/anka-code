@@ -215,6 +215,28 @@ def show_checks(console: Console, outcomes: Sequence[properties.Outcome]) -> Non
             console.print(Text(f"! {head}" + (f": {detail}" if detail else ""), LOOK.warn))
 
 
+GAP_LABELS = {
+    "contradiction": "Contradicts another criterion",
+    "unclear": "Unclear",
+    "missing": "Missing case",
+}
+
+
+def show_gaps(console: Console, gaps: List[Dict[str, Any]]) -> None:
+    """Each gap in a few words, with the sentence that could stand in its place."""
+    if not gaps:
+        console.print(Text(t("No gaps found. Nothing was changed."), LOOK.good))
+        return
+    for gap in gaps:
+        number = gap.get("requirement")
+        where = t("Requirement {number}", number=number) if number else t("The whole spec")
+        console.print(Text(f"! {where}: {t(GAP_LABELS[gap['kind']])}", LOOK.warn))
+        console.print(Text(f"  {t('Proposed')}: {printable(str(gap['text']))}", LOOK.muted))
+    console.print(
+        Text(t("Nothing was changed. Edit the requirements file to take a sentence."), LOOK.muted)
+    )
+
+
 def show_spent(console: Console, spent: float, budget: float) -> None:
     line = t("Spent ${spent} of the ${budget} budget", spent=f"{spent:.4f}", budget=f"{budget:g}")
     console.print(Text(line, LOOK.muted))

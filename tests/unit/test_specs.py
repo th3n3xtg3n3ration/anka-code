@@ -479,3 +479,23 @@ def test_spec_update_redoes_only_the_tasks_of_the_changed_requirement(console_sh
     records = specs.load_state(spec)["tasks"]
     assert records["1"] == kept  # The task that did not change is not touched.
     assert "return their total" in records["2"]["requirements"]["1"]["text"]
+
+
+def test_check_text_lists_gaps_and_changes_nothing(console_shell, monkeypatch):
+    spec = make_spec(Path.cwd())
+    before = spec.read(specs.REQUIREMENTS)
+    asked = []
+
+    async def ask(system, text):
+        asked.append((system, text))
+        answer = (
+            '[{"requirement": "1", "kind": "missing", "text": "IF the sum overflows THEN ..."}]'
+        )
+        return answer, 0.01
+
+    monkeypatch.setattr("anka.cli.shell.make_ask", lambda _gateway, _model: ask)
+    printed = console_shell.run("/spec check-text adder")
+    assert len(asked) == 1 and "[specs/adder/requirements.md]" in asked[0][1]
+    assert "Requirement 1: Missing case" in printed and "IF the sum overflows" in printed
+    assert spec.read(specs.REQUIREMENTS) == before
+    assert specs.spec_map(Path.cwd(), spec)["gaps"][0]["kind"] == "missing"
