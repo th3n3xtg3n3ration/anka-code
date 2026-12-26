@@ -456,7 +456,7 @@ def _attachments(given: Any) -> Tuple[List[Dict[str, Any]], List[str]]:
         else:
             raise Refused(
                 t(
-                    "{name} is not a PNG, JPEG, GIF, WebP picture or a PDF of at most 3.5 MB",
+                    "{name} is not a picture of at most 3.5 MB (PNG, JPEG, GIF, WebP) or a PDF",
                     name=name,
                 )
             )

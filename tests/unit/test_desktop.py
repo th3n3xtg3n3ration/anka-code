@@ -938,7 +938,7 @@ def test_a_picture_and_a_pdf_reach_the_prompt_as_the_console_sends_them(project,
 @pytest.mark.parametrize(
     "files, problem",
     [
-        ([{"name": "notes.txt", "data": b64(b"plain text")}], "notes.txt is not a PNG"),
+        ([{"name": "notes.txt", "data": b64(b"plain text")}], "notes.txt is not a picture of at most 3.5 MB"),
         ([{"name": "bad.png", "data": "%%%not base64"}], "This file could not be read: bad.png"),
         ([{"name": "x.png", "data": 3}], "This file is too large: x.png"),
         ([{"name": "a.png", "data": b64(PICTURE)}] * 11, "Too many files were attached"),
