@@ -82,6 +82,7 @@ from anka.agent.websearch import WebSearch
 from anka.cli.language import t
 from anka.conversation.session import ConversationTurn, SessionManager
 from anka.conversation.tools import ToolError
+from anka.execution import why
 from anka.execution.behaviour import behaviour_request
 from anka.execution.changes import FileChange, decides_tests
 from anka.execution.checkpoint import CheckpointStore
@@ -653,7 +654,27 @@ class Agent:
             report.choices = settle(turn.choices, request, report.changed)
             report.seconds = time.monotonic() - started
             self._save(request, model, report)
+            self._keep_why(request, model, report, checkpoint)
         return report
+
+    def _keep_why(self, request: str, model: str, report: TurnReport, checkpoint: Any) -> None:
+        """Keep which request wrote the changed lines; a failure here never fails the turn."""
+        if not checkpoint.changed:
+            return
+        try:
+            session = self.sessions.get_or_create_session()
+            why.remember(
+                self.root_path,
+                checkpoint,
+                session=session.session_id,
+                turn=session.turns[-1].turn_id if session.turns else "",
+                request=request,
+                model=next(reversed(report.usage.models), model),
+                proof=why.proof_of(report.validation),
+                choices=report.choices,
+            )
+        except Exception:
+            logger.debug("why: the record of a request was not kept", exc_info=True)
 
     async def _ask_hooks(self, request: str, mode: str) -> Tuple[str, str]:
         """Return why the user's hooks refuse the request, and what they add to it."""

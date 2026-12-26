@@ -873,6 +873,12 @@ class AnkaInteractiveShell:
             return False
         return True
 
+    async def _command_why(self, argument: str) -> None:
+        from anka.execution import why
+
+        for line in why.lines_for(self.agent.root_path, argument):
+            self.console.print(escape(line), highlight=False)
+
     async def _command_commit(self, argument: str) -> None:
         if not self._git("status", "--short"):
             self.console.print(f"[dim]{t('Nothing to commit.')}[/dim]")
