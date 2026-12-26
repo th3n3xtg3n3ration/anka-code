@@ -69,7 +69,7 @@ LIST = """(query) => {
     const own = [...el.childNodes].filter((node) => node.nodeType === 3).map((node) => node.textContent).join(' ');
     const isButton = tag === 'input' && ['button', 'submit', 'reset'].includes(type);
     const name = el.getAttribute('aria-label') || labels || (isButton ? el.value : '') ||
-      el.getAttribute('placeholder') || (interactive ? el.textContent : own) ||
+      el.getAttribute('placeholder') || (interactive ? (el.innerText || el.textContent) : own) ||
       el.getAttribute('title') || el.getAttribute('alt') || '';
     let value = '';
     if (tag === 'select') value = el.selectedOptions[0] ? el.selectedOptions[0].textContent : '';

@@ -410,3 +410,18 @@ def test_the_card_offers_the_other_option_of_each_choice_it_was_given():
     assert shown["text"] == "The later one wins (other option: an error) - a.py:4"
     assert shown["request"].startswith('You chose this: "The later one wins".')
     assert review.proof_card([], [], None)["choices"] == []
+
+
+def test_the_proof_card_says_what_the_kept_page_tests_came_to():
+    results = [
+        {"name": "shopping", "status": "passed", "text": ""},
+        {"name": "login", "status": "not run", "text": "no server", "shown": "sunucu yok"},
+    ]
+    items = review.proof_card([], [{"check": "kept_tests", "results": results}], None)["items"]
+    [total] = [item for item in items if item["key"] == "kept_tests"]
+    [one] = [item for item in items if item["key"] == "kept_test"]
+    assert total["state"] == review.WARNING and "1 passed" in total["text"]
+    assert one["text"] == "login: sunucu yok"
+    # A project without such tests is not told about them.
+    items = review.proof_card([], [{"check": "kept_tests", "results": []}], None)["items"]
+    assert not [item for item in items if item["key"].startswith("kept")]

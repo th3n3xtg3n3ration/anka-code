@@ -383,7 +383,10 @@ class EditorEvents(AgentEvents):
             self._say(f"{t('Not tested')}: {t(report.reason)}", new=True)
 
     def kept_tests(self, results) -> None:
-        self.check(check="kept_tests", results=[item.as_dict() for item in results])
+        self.check(
+            check="kept_tests",
+            results=[{**item.as_dict(), "shown": item.shown()} for item in results],
+        )
         failed = sum(1 for item in results if item.status == "failed")
         waiting = sum(1 for item in results if item.status == "not run")
         passed = sum(1 for item in results if item.status == "passed")

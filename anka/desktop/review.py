@@ -212,6 +212,10 @@ def proof_card(
     else:
         items.append(_item("untested", NOT_CHECKED, t("Lines no test reaches")))
 
+    pages = (found.get("kept_tests") or {}).get("results") or []
+    if pages:  # Said only when the project keeps such tests and a page changed.
+        items += _pages_items(pages)
+
     if changed is None:
         items.append(_item("changed_tests", NOT_CHECKED, t("Tests that were changed")))
     else:
@@ -237,6 +241,27 @@ def proof_card(
         if isinstance(item, dict)
     ]
     return {"items": items, "command": last, "choices": [c.shown() for c in from_dicts(decided)]}
+
+
+def _pages_items(results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The kept page tests: how many passed, and each of the others with its reason."""
+    count = {
+        status: sum(1 for item in results if item.get("status") == status)
+        for status in ("passed", "failed", "not run")
+    }
+    text = t(
+        "Kept tests: {passed} passed, {failed} failed, {waiting} not run",
+        passed=count["passed"],
+        failed=count["failed"],
+        waiting=count["not run"],
+    )
+    good = count["passed"] == len(results)
+    items = [_item("kept_tests", OK if good else WARNING, text)]
+    for item in results:
+        if item.get("status") != "passed":
+            why = item.get("shown") or item.get("text") or ""
+            items.append(_item("kept_test", WARNING, f"{item.get('name', '')}: {why}"[:400]))
+    return items
 
 
 def _tests_item(tests: List[Dict[str, Any]], check: Optional[Dict[str, Any]]) -> Dict[str, Any]:
