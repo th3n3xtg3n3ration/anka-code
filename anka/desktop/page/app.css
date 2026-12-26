@@ -51,7 +51,7 @@ code, pre { font-family: var(--mono); }
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 12px; }
 .brand span { font: 700 17px/1.2 var(--mono); }
-.brand svg, .mark-svg svg { display: block; width: 28px; height: 21px; flex: none; }
+.brand svg { display: block; width: 28px; height: 21px; flex: none; }
 .new, .link-button, .btn {
   min-height: 44px; padding: 0 18px; border-radius: 8px; border: 1px solid var(--line);
   background: transparent; color: var(--ink); font-weight: 600; font-size: 14px; line-height: 1;
@@ -132,7 +132,7 @@ code, pre { font-family: var(--mono); }
 .foot .error { padding: 0 32px; }
 
 .empty { max-width: 520px; margin: 48px auto 0; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
-.empty .mark-svg svg { width: 40px; height: 30px; }
+.empty svg { width: 40px; height: 30px; }
 .empty h2 { font-size: 17px; }
 .empty p { color: var(--sub); }
 

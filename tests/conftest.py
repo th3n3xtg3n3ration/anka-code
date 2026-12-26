@@ -16,6 +16,16 @@ if os.name == "nt":  # Tests compare bytes, so line ends must be the same everyw
 
     Path.write_text = write_text
 
+
+def pytest_collection_modifyitems(config, items):
+    """ANKA_TEST_PART=1/2 runs every second test file, so that two machines share the suite."""
+    part, _, parts = os.environ.get("ANKA_TEST_PART", "1/1").partition("/")
+    files = sorted({str(item.path) for item in items})
+    mine = set(files[int(part) - 1 :: int(parts)])
+    config.hook.pytest_deselected(items=[item for item in items if str(item.path) not in mine])
+    items[:] = [item for item in items if str(item.path) in mine]
+
+
 PROVIDER_VARIABLES = (
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
