@@ -689,7 +689,7 @@ TURKISH: Dict[str, str] = {
     "Anka stopped with an error": "Anka bir hata yüzünden durdu",
     "Anka stopped": "Anka durdu",
     "{count} tests passed": "{count} test geçti",
-    "Anka finished {count} tasks: {passed} passed, {failed} failed, {stopped} stopped": "Anka {count} işi bitirdi: {passed} geçti, {failed} başarısız, {stopped} durdu",
+    "Anka finished {count} tasks: {done} done, {failed} failed, {stopped} stopped": "Anka {count} işi bitirdi: {done} tamam, {failed} başarısız, {stopped} durdu",
     "Refused by a hook": "Bir kanca reddetti",
     "A hook failed: {problem}": "Bir kanca başarısız oldu: {problem}",
     "A hook of yours refused this request: {reason}": "Kancalarından biri bu isteği reddetti: {reason}",

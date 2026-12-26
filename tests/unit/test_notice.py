@@ -81,7 +81,7 @@ def test_the_notice_words_the_result(tmp_path, monkeypatch):
     desktop.turn_ended(31, Result("done", "passed", 4))
     desktop.turn_ended(31, Result("done", "failed"))
     desktop.turn_ended(31, Result("limit"))
-    desktop.turn_failed()
+    desktop.turn_failed(31)
     texts = [command[-2] for command in started]
     name = " · " + notify.folder_name(tmp_path)
     assert texts == [
@@ -99,7 +99,7 @@ def test_queued_tasks_that_end_together_give_one_notice_with_their_count(tmp_pat
     desktop.task_ended(record("failed"))
     desktop.flush()
     assert len(started) == 1
-    assert started[0][-2].startswith("Anka finished 3 tasks: 1 passed, 1 failed, 1 stopped")
+    assert started[0][-2].startswith("Anka finished 3 tasks: 1 done, 1 failed, 1 stopped")
     assert "secret request text" not in started[0][-2] and rung == []
 
 

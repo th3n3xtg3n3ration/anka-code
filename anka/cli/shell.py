@@ -665,7 +665,7 @@ class AnkaInteractiveShell:
                     text, model=model, mode=mode, images=images, console=console
                 )
         except Exception:
-            self.notifier.turn_failed()
+            self.notifier.turn_failed(time.monotonic() - self.view.started)
             raise
         finally:
             self.watch.end()

@@ -89,13 +89,12 @@ def sentence(result: Result) -> str:
 
 def summary(results: Sequence[Result]) -> str:
     """One notice for several tasks: only their counts, never their names."""
-    passed = sum(1 for item in results if item.tests == "passed")
-    failed = sum(1 for item in results if item.tests == "failed")
     stopped = sum(1 for item in results if item.kind != "done")
+    failed = sum(1 for item in results if item.kind == "done" and item.tests == "failed")
     return t(
-        "Anka finished {count} tasks: {passed} passed, {failed} failed, {stopped} stopped",
+        "Anka finished {count} tasks: {done} done, {failed} failed, {stopped} stopped",
         count=len(results),
-        passed=passed,
+        done=len(results) - stopped - failed,
         failed=failed,
         stopped=stopped,
     )
@@ -179,8 +178,9 @@ class Notifier:
         if seconds > LONG_TURN_SECONDS:
             self._send(sentence(result), terminal=True)
 
-    def turn_failed(self) -> None:
-        self._send(sentence(Result("error")), terminal=True)
+    def turn_failed(self, seconds: float) -> None:
+        if seconds > LONG_TURN_SECONDS:
+            self._send(sentence(Result("error")), terminal=True)
 
     def task_ended(self, record: Any) -> None:
         """A queued task ended. Those that end close together give one notice."""
