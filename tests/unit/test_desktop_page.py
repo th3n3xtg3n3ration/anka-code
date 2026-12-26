@@ -17,6 +17,12 @@ from anka.desktop.texts import TEXTS
 ROOT = Path(__file__).resolve().parents[2]
 APP_CALLS = {
     "start",
+    "comment",
+    "drop_comment",
+    "send_comments",
+    "take_back",
+    "proof",
+    "open_conversation",
     "events",
     "open_project",
     "project",
@@ -97,7 +103,7 @@ def test_every_text_key_is_defined_and_translated():
     script = _read("app.js")
     used = set(re.findall(r'data-t[lp]?="([a-z_]+)"', html))
     used |= set(re.findall(r"\bt\('([a-z_]+)'", script))
-    used |= set(re.findall(r"'((?:state|step)_[a-z]+)'", script))
+    used |= set(re.findall(r"'((?:state|step|comment_state|take_back)_[a-z]+)'", script))
     for pair in re.findall(r"counted\([^,]+, '([a-z_]+)', '([a-z_]+)'\)", script):
         used |= set(pair)
     used |= set(TABS) | set(MODES)

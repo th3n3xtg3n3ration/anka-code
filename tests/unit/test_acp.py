@@ -356,6 +356,14 @@ def test_streamed_text_comes_by_lines_without_reasoning_or_calls_written_as_text
     ]
 
 
+async def test_what_was_checked_goes_only_to_who_asked_for_it(project, editors):
+    # The kind is not in the protocol: another editor could take it for an error.
+    editor = editors("Hello.")
+    session = await editor.start(project)
+    assert "result" in await editor.answer(editor.prompt(session, "hi"))
+    assert editor.updates("agent_message_chunk") and not editor.updates("anka_check")
+
+
 async def test_a_question_between_two_steps_gets_a_step_of_its_own():
     sent, asked, answers = [], [], ["always", ""]
 

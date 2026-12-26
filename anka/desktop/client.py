@@ -26,6 +26,10 @@ STOP_WAIT_SECONDS = 5.0
 CALL_WAIT_SECONDS = 60.0
 
 
+# Asks the engine for what it checked, beside what the protocol has; see EditorEvents.check.
+CAPABILITIES = {"_meta": {"anka/checks": True}}
+
+
 class EngineError(RuntimeError):
     """The engine could not start, did not answer, or answered with an error."""
 
@@ -92,7 +96,10 @@ class AcpClient:
         """Start the engine and shake hands with it once, before its first request."""
         self.start()
         if not self._ready:
-            self.call("initialize", {"protocolVersion": PROTOCOL_VERSION, "clientCapabilities": {}})
+            self.call(
+                "initialize",
+                {"protocolVersion": PROTOCOL_VERSION, "clientCapabilities": CAPABILITIES},
+            )
             self._ready = True
 
     def _read(self, process: subprocess.Popen) -> None:

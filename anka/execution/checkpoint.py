@@ -8,9 +8,11 @@ import re
 import shutil
 import time
 import uuid
+from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Set, Union
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
+from anka.cli.language import t
 from anka.execution.copies import Content, allocated, clear_abandoned, copy_file, digest, put_back
 from anka.workspace import atomic_write, config_root, resolve_workspace_path
 
@@ -78,7 +80,7 @@ class CheckpointStore:
         """
         available = {path.name: path for path in self._list()}
         if set(checkpoint_ids) & _forgotten(self.directory):
-            raise RuntimeError(FORGOTTEN)
+            raise RuntimeError(t(FORGOTTEN))
         chosen = sorted((name for name in set(checkpoint_ids) if name in available), reverse=True)
         state: Dict[str, Optional[str]] = {}
         for name in chosen:
@@ -90,7 +92,9 @@ class CheckpointStore:
                     state[relative] = _state(path)
                 before = _before(entry, available[name])
                 if entry.get("mixed") or state[relative] not in (entry["after"], before):
-                    raise RuntimeError(f"{relative} was changed by someone else in between")
+                    raise RuntimeError(
+                        t("{path} was changed by someone else in between", path=relative)
+                    )
                 state[relative] = before
         for name in chosen:
             self.undo(name)
@@ -101,12 +105,14 @@ class CheckpointStore:
         available = self._list()
         if checkpoint_id is None:
             if not available:
-                raise RuntimeError("There is nothing to undo in this workspace")
+                raise RuntimeError(t("There is nothing to undo in this workspace"))
             directory = available[-1]
         else:
             directory = self._path(checkpoint_id)
             if directory not in available:
-                raise RuntimeError(f"Unknown checkpoint: {checkpoint_id}")
+                raise RuntimeError(
+                    t("Unknown checkpoint: {checkpoint_id}", checkpoint_id=checkpoint_id)
+                )
         manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
 
         waiting = []
@@ -115,15 +121,19 @@ class CheckpointStore:
             current = _state(path)
             if entry.get("mixed"):
                 raise RuntimeError(
-                    f"{entry['path']} was also changed by someone else during the task; "
-                    "undo it manually"
+                    t(
+                        "{path} was also changed by someone else during the task; undo it manually",
+                        path=entry["path"],
+                    )
                 )
             if current == _before(entry, directory):
                 continue  # Never written, or put back by an undo that was interrupted.
             if current != entry["after"]:
-                raise RuntimeError(f"{entry['path']} changed after the task; undo it manually")
+                raise RuntimeError(
+                    t("{path} changed after the task; undo it manually", path=entry["path"])
+                )
             if entry["blob"] and not (directory / entry["blob"]).is_file():
-                raise RuntimeError(f"The old content of {entry['path']} is gone")
+                raise RuntimeError(t("The old content of {path} is gone", path=entry["path"]))
             waiting.append((path, entry))
         for path, entry in waiting:
             if entry["blob"] is None:
@@ -134,6 +144,83 @@ class CheckpointStore:
         shutil.rmtree(directory, ignore_errors=True)
         return manifest
 
+    def last_change(self) -> Optional[Dict[str, Any]]:
+        """The files of the latest checkpoint, with their hunks, for taking back one of them."""
+        listed = self._list()
+        if not listed:
+            return None
+        directory = listed[-1]
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+        files = []
+        for entry in manifest["files"]:
+            path = resolve_workspace_path(self.root_path, entry["path"])
+            item: Dict[str, Any] = {"path": entry["path"], "state": "ok", "hunks": []}
+            if entry.get("mixed"):
+                item["state"] = "mixed"
+            elif _state(path) != entry["after"]:
+                item["state"] = "changed"
+            else:
+                try:
+                    old, new = _text_of(entry, directory), _text_now(path)
+                except (OSError, UnicodeDecodeError):
+                    item["state"] = "binary"
+                else:
+                    item["hunks"] = [_hunk_view(old, new, span) for span in hunks_of(old, new)]
+            files.append(item)
+        return {"id": directory.name, "description": manifest["description"], "files": files}
+
+    def take_back(self, relative: str, hunk: Optional[int] = None) -> List[str]:
+        """Take back one file, or one hunk of it, of the latest checkpoint; refuse if it changed since.
+
+        Return the paths that changed. A file taken back whole leaves the checkpoint, and so does
+        a file whose last hunk was taken back.
+        """
+        listed = self._list()
+        if not listed:
+            raise RuntimeError(t("There is nothing to take back in this workspace"))
+        directory = listed[-1]
+        manifest_path = directory / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        entry = next((item for item in manifest["files"] if item["path"] == relative), None)
+        if entry is None:
+            raise RuntimeError(t("{path} is not part of the last change", path=relative))
+        if entry.get("mixed"):
+            raise RuntimeError(
+                t("{path} was also changed by someone else during the task", path=relative)
+            )
+        path = resolve_workspace_path(self.root_path, relative)
+        if _state(path) != entry["after"]:
+            raise RuntimeError(
+                t("{path} changed after the task, so it is not taken back here", path=relative)
+            )
+        if hunk is None:
+            if entry["blob"] and not (directory / entry["blob"]).is_file():
+                raise RuntimeError(t("The old content of {path} is gone", path=relative))
+            if entry["blob"] is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                put_back(directory / entry["blob"], path, entry["mode"])
+            manifest["files"].remove(entry)
+        else:
+            old, new = _text_of(entry, directory), _text_now(path)
+            spans = hunks_of(old, new)
+            if not 0 <= hunk < len(spans):
+                raise RuntimeError(t("{path} has no part {number}", path=relative, number=hunk))
+            i1, i2, j1, j2 = spans[hunk]
+            old_lines, new_lines = old.splitlines(keepends=True), new.splitlines(keepends=True)
+            merged = "".join(new_lines[:j1] + old_lines[i1:i2] + new_lines[j2:])
+            atomic_write(path, merged.encode("utf-8"))
+            path.chmod(entry["mode"])
+            entry["after"] = digest(path)
+            if entry["after"] == _before(entry, directory):
+                manifest["files"].remove(entry)
+        if not manifest["files"]:
+            shutil.rmtree(directory, ignore_errors=True)
+        else:
+            atomic_write(manifest_path, json.dumps(manifest).encode("utf-8"))
+        return [relative]
+
     def written(self, checkpoint_id: str) -> Dict[str, Optional[str]]:
         """Return the hash of each file as the checkpoint's changes left it."""
         manifest = self._path(checkpoint_id) / "manifest.json"
@@ -142,7 +229,9 @@ class CheckpointStore:
 
     def _path(self, checkpoint_id: str) -> Path:
         if not re.fullmatch(r"[0-9]+-[0-9a-f]+", checkpoint_id):
-            raise RuntimeError(f"Invalid checkpoint id: {checkpoint_id!r}")
+            raise RuntimeError(
+                t("Invalid checkpoint id: {checkpoint_id}", checkpoint_id=repr(checkpoint_id))
+            )
         return self.directory / checkpoint_id
 
     def _list(self) -> List[Path]:
@@ -324,6 +413,43 @@ class RollingCheckpoint:
         self.store.prune()
         if any(str(entry["blob"]).endswith(".large") for entry in self._entries.values()):
             self.store.prune_large(self.id)
+
+
+def hunks_of(old: str, new: str) -> List[Tuple[int, int, int, int]]:
+    """The changed parts of a text, as line ranges (old start, old end, new start, new end)."""
+    before, after = old.splitlines(keepends=True), new.splitlines(keepends=True)
+    groups = SequenceMatcher(None, before, after, autojunk=False).get_grouped_opcodes(0)
+    return [(group[0][1], group[-1][2], group[0][3], group[-1][4]) for group in groups]
+
+
+def _text_of(entry: Dict[str, Any], directory: Path) -> str:
+    """The text a file had before the task; a file that did not exist is empty."""
+    return (directory / entry["blob"]).read_bytes().decode("utf-8") if entry["blob"] else ""
+
+
+def _text_now(path: Path) -> str:
+    return path.read_bytes().decode("utf-8") if path.is_file() else ""
+
+
+def _hunk_view(old: str, new: str, span: Tuple[int, int, int, int]) -> Dict[str, Any]:
+    i1, i2, j1, j2 = span
+    lines = [
+        {"kind": "-", "old": number + 1, "new": None, "text": text.rstrip("\r\n")}
+        for number, text in enumerate(old.splitlines()[i1:i2], start=i1)
+    ]
+    lines += [
+        {"kind": "+", "old": None, "new": number + 1, "text": text.rstrip("\r\n")}
+        for number, text in enumerate(new.splitlines()[j1:j2], start=j1)
+    ]
+    after = new.splitlines()
+    return {
+        "added": j2 - j1,
+        "removed": i2 - i1,
+        "lines": lines,
+        # The lines around the part in the file as it is, for a comment on a removed line.
+        "before": after[j1 - 1].rstrip("\r\n") if j1 > 0 else None,
+        "after": after[j2].rstrip("\r\n") if j2 < len(after) else None,
+    }
 
 
 def _forget(directory: Path) -> None:
