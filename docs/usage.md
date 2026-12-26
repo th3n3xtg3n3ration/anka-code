@@ -1335,9 +1335,17 @@ anka play            runs every kept test again, with no model
 anka play signup     runs one of them
 ```
 
-After a change to a web page, the kept tests of project pages run again by themselves, and a test
-that fails goes back to the model. Tests of an address are not run then, because Anka does not
-know how that server is started.
+At the end of a turn that changed a web page, the kept tests of the project run once by themselves.
+A test that fails goes back to the model. The proof lines of the turn say how each one came out,
+and an unattended run lists them in its JSON as `kept_tests`:
+
+- A test saved on this computer runs at once. A test that came with a copy of the project, from
+  Git for example, waits until you run `anka play` once in that project.
+- A test whose page is on this computer runs only while a server that Anka started in this
+  conversation is running. Otherwise it is shown as `not run: no server`.
+- A test whose page is on another address is never run.
+- Each test can open only the project's pages and addresses on this computer. A redirect or a
+  link to anything else is refused, and the page is told so.
 
 Each step is one line, `ok` or `FAIL`. The exit code is 0 when all tests pass and 1 when one does
 not. The picture of the first failing step is written to the Anka folder, in `plays`.
