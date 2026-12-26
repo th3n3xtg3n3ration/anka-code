@@ -50,7 +50,8 @@ WHY = {
 }
 DONE = "Recipe {name} is done: {total} steps."
 DONE_OF = "{done} of {total} done"
-START = "Step {number} {title}, try {attempt}"
+START = "Step {number}: {title}"
+START_NEXT = "Step {number}: {title}, try {attempt}"
 RETRY = "Step {number}: the check failed; one more try."
 KEPT = "Step {number}: its change could not be taken back, because the files changed meanwhile; it stays."  # noqa: E501
 PLAN = "Recipe {name}: {description}"
@@ -219,13 +220,23 @@ async def carry_out(
         runner = make_runner(workspace, console, model, require_tests, agents, gateway)
     total = len(recipe.steps)
 
+    shown = len(progress.done)
+
     def save(current: Progress) -> None:
+        nonlocal shown
         recipes.save_progress(workspace, current)
-        console.print(Text(f"  ✓ {len(current.done)}/{total}", LOOK.good))
+        if len(current.done) > shown:
+            shown = len(current.done)
+            console.print(Text(f"  ✓ {shown}/{total}", LOOK.good))
 
     def announce(step: Step, status: str, attempt: int) -> None:
         if status == "start":
-            line = t(START, number=step.number, title=_plain(step.title), attempt=attempt)
+            line = t(
+                START if attempt == 1 else START_NEXT,
+                number=step.number,
+                title=_plain(step.title),
+                attempt=attempt,
+            )
             console.print(Text(line, LOOK.muted))
         elif status == "kept":
             console.print(Text(t(KEPT, number=step.number), LOOK.warn))
@@ -238,6 +249,9 @@ async def carry_out(
 
 def report_outcome(console: Console, recipe: Recipe, progress: Progress, report: Report) -> None:
     if report.finished:
+        # What the last step answered is what the recipe was run for.
+        if answer := progress.done.get(recipe.steps[-1].number, "").strip():
+            console.print(Text(f"\n{printable(answer)}\n"))
         console.print(Text(t(DONE, name=recipe.name, total=len(recipe.steps)), LOOK.good))
         return
     stop = report.stop
@@ -283,6 +297,10 @@ def _start_again(console: Console, done: int, yes: bool) -> bool:
     return input(t(AGAIN, done=done)).strip().lower() in ("s", "b", "start", "baştan")
 
 
+def _unfinished(recipe: Recipe, stored: Optional[Progress]) -> bool:
+    return stored is not None and 0 < len(stored.done) < len(recipe.steps)
+
+
 def prepare(
     console: Console,
     workspace: Path,
@@ -301,7 +319,7 @@ def prepare(
             console.print(Text(t(CHANGED), LOOK.warn))
             stored.digest = recipe.digest
         return recipe, stored
-    if stored is not None and stored.done and not _start_again(console, len(stored.done), yes):
+    if _unfinished(recipe, stored) and not _start_again(console, len(stored.done), yes):
         if stored.digest != recipe.digest or recipes.files_changed(workspace, stored):
             console.print(Text(t(CHANGED), LOOK.warn))
             stored.digest = recipe.digest

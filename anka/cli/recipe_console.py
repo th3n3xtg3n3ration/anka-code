@@ -107,7 +107,7 @@ async def _continue(shell: Any, name: str) -> None:
 async def _start(shell: Any, name: str, words: List[str]) -> None:
     recipe = _load(shell, name)
     stored = recipes.load_progress(shell.root_path, name)
-    if stored is not None and stored.done:
+    if stored is not None and cli._unfinished(recipe, stored):
         choice = await shell.screen.choose_async(
             t(AGAIN),
             [Option("again", t(START_AGAIN), key="s"), Option("on", t(GO_ON), key="g")],
