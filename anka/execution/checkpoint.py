@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 from anka.cli.language import t
+from anka.execution import why
 from anka.execution.copies import Content, allocated, clear_abandoned, copy_file, digest, put_back
 from anka.workspace import atomic_write, config_root, resolve_workspace_path
 
@@ -155,6 +156,7 @@ class CheckpointStore:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 put_back(directory / entry["blob"], path, entry["mode"])
         shutil.rmtree(directory, ignore_errors=True)
+        why.mark_undone(self.root_path, directory.name)
         return manifest
 
     def last_change(self) -> Optional[Dict[str, Any]]:
@@ -230,6 +232,7 @@ class CheckpointStore:
                 manifest["files"].remove(entry)
         if not manifest["files"]:
             shutil.rmtree(directory, ignore_errors=True)
+            why.mark_undone(self.root_path, directory.name)
         else:
             atomic_write(manifest_path, json.dumps(manifest).encode("utf-8"))
         return [relative]

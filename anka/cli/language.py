@@ -35,6 +35,23 @@ LANGUAGES = {
 FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
+    "Write the file and the line, such as app.py:12 or app.py:10-20": "Dosyayı ve satırı yaz, örneğin app.py:12 ya da app.py:10-20",
+    "The lines count from 1 up, and the end is not before the start": "Satırlar 1'den sayılır; sonu başlangıçtan önce olamaz",
+    "{path} is not a file in this project": "{path} bu projede bir dosya değil",
+    "{path} has only {count} lines": "{path} dosyasında yalnızca {count} satır var",
+    "  request: {request}": "  istek: {request}",
+    "  when: {when}, model {model}": "  ne zaman: {when}, model {model}",
+    "  tests: {result}": "  testler: {result}",
+    "passed ({commands})": "geçti ({commands})",
+    "failed ({commands})": "başarısız ({commands})",
+    "not run: {reason}": "çalıştırılmadı: {reason}",
+    "  choice: {chosen} (other option: {other})": "  seçim: {chosen} (diğer seçenek: {other})",
+    "  probably: this text was written once, and its neighbours changed since": "  muhtemelen: bu metin bir kez yazıldı, çevresi sonradan değişti",
+    "  moved: the same line with the same lines around it is in another file": "  taşındı: aynı satır ve çevresi başka bir dosyada",
+    "  before Anka's records: commit {commit} by {author}": "  Anka kayıtlarından önce: işleme {commit}, {author}",
+    "  not sure": "  emin değilim",
+    "Which request wrote these lines, and what proved it": "Bu satırları hangi istek yazdı ve neyin kanıtladığı",
+    "which request wrote a line: file:line": "bir satırı hangi istek yazdı: dosya:satır",
     "Free models, one after another": "Ücretsiz modeller, sırayla",
     "{label} works now": "{label} şu an çalışıyor",
     "all rest; {label} comes back at {time}": "hepsi dinleniyor; {label} {time} saatinde geri döner",
