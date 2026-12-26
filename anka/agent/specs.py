@@ -17,7 +17,7 @@ from anka.agent.prompts import safe_to_send
 from anka.cli.language import t
 from anka.kernel.store import owner_name, worker_alive_here
 from anka.screen.privacy import redact
-from anka.workspace import atomic_write, stays_inside
+from anka.workspace import atomic_write, config_root, stays_inside
 
 # A plain folder: ".anka" is closed to the model's tools on purpose, because what lies there
 # (commands, skills, agents, settings) gives rights. Specs are written by normal, approved edits.
@@ -481,7 +481,6 @@ def task_request(spec: Spec, task: Task) -> str:
 # The map ------------------------------------------------------------------
 
 STATE = "state.json"
-STATE_LOCK = "state.lock"
 REQUIREMENT_HEAD = re.compile(
     r"^#{2,4}\s*Requirements?\s+(?P<number>\d+)\s*[:.)-]?\s*(?P<title>.*)$", re.IGNORECASE
 )
@@ -756,10 +755,13 @@ def _write_state(spec: Spec, state: Dict[str, Any]) -> None:
 
 @contextlib.contextmanager
 def _state_lock(spec: Spec) -> Iterator[None]:
-    """Hold the lock file beside the spec: the window, the console and `anka spec run` all change
-    state.json, and each change reads, changes and writes it in one go while the lock is held."""
-    spec.path(STATE_LOCK).parent.mkdir(parents=True, exist_ok=True)
-    with open(spec.path(STATE_LOCK), "a+b") as handle:
+    """The window, the console and `anka spec run` all change state.json; each change reads,
+    changes and writes it in one go while the lock is held. The lock lies in the user's own
+    folder, so that it never shows up among the changes of the project."""
+    name = hashlib.sha256(str(spec.path(TASKS).resolve().parent).encode("utf-8")).hexdigest()[:16]
+    lock = config_root() / "locks" / f"spec-{name}.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "a+b") as handle:
         if sys.platform == "win32":
             import msvcrt
 

@@ -850,7 +850,7 @@
                 node(
                   'li',
                   {},
-                  node('strong', { text: `${task.n}. ${task.text}` }),
+                  node('strong', { text: `${t('task_n', { n: task.n })}: ${task.text}` }),
                   node('span', { class: 'sub', text: t(TASK_WORDS[task.state] || 'req_open') }),
                 ),
               ),
