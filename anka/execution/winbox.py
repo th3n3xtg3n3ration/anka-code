@@ -437,24 +437,36 @@ def _sid_at(address: int) -> bytes:
     return ctypes.string_at(address, 8 + 4 * ctypes.string_at(address, 2)[1])
 
 
+def _who(token: Any, session: bool = False) -> bytes:
+    """The SID of the user, or of their session, which owns the windows and the like."""
+    buffer, size = ctypes.create_string_buffer(1024), ctypes.c_uint32()
+    kind, offset = (28, ctypes.sizeof(ctypes.c_void_p)) if session else (1, 0)
+    if not _dll("advapi32").GetTokenInformation(token, kind, buffer, 1024, ctypes.byref(size)):
+        raise _failure("reading the rights of this process")
+    return _sid_at(ctypes.c_void_p.from_buffer(buffer, offset).value or 0)
+
+
+@contextmanager
+def _own_token() -> Iterator[Any]:
+    token = ctypes.c_void_p()
+    if not _dll("advapi32").OpenProcessToken(ctypes.c_void_p(-1), 0x008B, ctypes.byref(token)):
+        raise _failure("reading the rights of this process")
+    try:
+        yield token
+    finally:
+        _dll("kernel32").CloseHandle(token)
+
+
 @contextmanager
 def _restricted_token(own: Sequence[bytes]) -> Iterator[Any]:
     """This user's token, but it opens only what Users, everybody, or ``own`` may open as well.
 
     What only the user may open, such as their part of the registry, stays closed.
     """
-    security, kernel = _dll("advapi32"), _dll("kernel32")
-    mine, token, size = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_uint32()
-    if not security.OpenProcessToken(ctypes.c_void_p(-1), 0x008B, ctypes.byref(mine)):
-        raise _failure("reading the rights of this process")
-    try:
-        known = {}
-        for name, kind, offset in (("user", 1, 0), ("session", 28, ctypes.sizeof(ctypes.c_void_p))):
-            buffer = ctypes.create_string_buffer(1024)
-            if not security.GetTokenInformation(mine, kind, buffer, 1024, ctypes.byref(size)):
-                raise _failure("reading the rights of this process")
-            known[name] = _sid_at(ctypes.c_void_p.from_buffer(buffer, offset).value or 0)
-        opening = [sid_bytes("S-1-1-0"), sid_bytes("S-1-5-32-545"), known["session"], *own]
+    security, token = _dll("advapi32"), ctypes.c_void_p()
+    with _own_token() as mine:
+        user, session = _who(mine), _who(mine, session=True)
+        opening = [sid_bytes("S-1-1-0"), sid_bytes("S-1-5-32-545"), session, *own]
         buffers = [ctypes.create_string_buffer(item, len(item)) for item in opening]
         named = (_SidAndAttributes * len(buffers))()
         for index, item in enumerate(buffers):
@@ -463,10 +475,9 @@ def _restricted_token(own: Sequence[bytes]) -> Iterator[Any]:
             mine, 0, 0, None, 0, None, len(named), named, ctypes.byref(token)
         ):
             raise _failure("restricting the rights")
+    try:
         # For what the program makes in memory: its own processes must be able to share it.
-        entries = b"".join(
-            _entry(sid, 0x10000000, False) for sid in (known["user"], known["session"], *own)
-        )
+        entries = b"".join(_entry(sid, 0x10000000, False) for sid in (user, session, *own))
         acl = struct.pack("<BBHHH", 2, 0, 8 + len(entries), 2 + len(own), 0) + entries
         kept = ctypes.create_string_buffer(acl, len(acl))
         pointer = ctypes.c_void_p(ctypes.addressof(kept))
@@ -476,9 +487,7 @@ def _restricted_token(own: Sequence[bytes]) -> Iterator[Any]:
             raise _failure("restricting the rights")
         yield token
     finally:
-        kernel.CloseHandle(mine)
-        if token:
-            kernel.CloseHandle(token)
+        _dll("kernel32").CloseHandle(token)
 
 
 class Contained:
@@ -707,10 +716,13 @@ class Sandbox:
         self._boxes: Dict[Path, _Box] = {}
         self._reader: Key = ()
         self._readable: Set[Path] = set()
+        self._user: Key = ()
 
     def _opened(self) -> _Journal:
         if self._journal is None:
             self._reader = new_key()
+            with _own_token() as token:
+                self._user = (_who(token),)
             self._journal = _Journal(config_root() / "sandbox")
             atexit.register(self.close)
         return self._journal
@@ -762,18 +774,20 @@ class Sandbox:
             if any(folder == path or folder in path.parents for path in closed):
                 raise SandboxError(f"{folder} holds more than Python")
             self.let_read(folder)
+        # Temporary folders belong to "the owner", and a restricted token never counts as one. So
+        # their user is named too.
         inside = cwd == scratch or scratch in cwd.parents
         if not inside:
             if not _is_copy(cwd):
                 raise SandboxError(f"{cwd} is not a copy made by Anka")
-            _name_in(cwd, self._reader, READ)
+            _name_in(cwd, (*self._reader, *self._user), READ)
         box = self.box(scratch)
         help_folder = scratch / "anka-help"
         for folder in (help_folder, scratch / "Packages" / box.name / "AC" / "Temp"):
             folder.mkdir(parents=True, exist_ok=True)
         (help_folder / "sitecustomize.py").write_text(HELP, encoding="utf-8")
         (help_folder / "nothing").write_bytes(b"")
-        _name_in(scratch, box.own, CHANGE)
+        _name_in(scratch, (*box.own, *self._user), CHANGE)
         for path in hidden:  # A refusal would not count for a container, so it is not named.
             for key in (box.own, self._reader):
                 try:
