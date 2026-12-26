@@ -19,6 +19,21 @@ broke. You see every step, and saying "take that back" undoes it all.
 
 <p align="center"><sub>A real session with a free model, in real time.</sub></p>
 
+## Why Anka
+
+Most agents stop when the tests are green. Weak models write tests that prove nothing, so Anka asks more:
+
+| | |
+| --- | --- |
+| **Is the test any good?** | New tests must fail on the old code. New lines that no test runs are named, and limits such as `<` are turned around to see whether a test notices (Python, JavaScript, Go). |
+| **What else changed?** | The same calls run on the old and the new code (Python). Where the answers differ, the model sees it. |
+| **Does it keep the promise?** | Requirements of a spec become checks with random inputs, and a check counts only if it catches a slightly broken copy. |
+| **Do two jobs fit together?** | Each works in its own copy. Anka names the ones that touch the same code, tests them together, and only then brings them in. |
+| **Which model did it best?** | `anka run --race A,B "task"` lets models compete. Every try must also pass the tests of the others. |
+| **What if it is wrong?** | "Take that back" undoes the last request. In the window, also one file or one part of it. |
+
+It runs with free and local models, asks before it changes a file, and keeps commands in a sandbox.
+
 ## Install
 
 On macOS and Linux, with Git and either Python 3.9 or newer or [uv](https://docs.astral.sh/uv):
@@ -50,61 +65,52 @@ cd my-project
 anka
 ```
 
+Prefer a window? `anka desktop` opens one. It is an app, not a page in your browser, and
+installs what it needs after asking.
+
+![Anka Desktop: jobs on the left, the conversation with a question in the middle, the changes on the right](docs/assets/desktop.png)
+
+<p align="center"><sub>Anka Desktop with example data.</sub></p>
+
 ## What it does
 
-- **Needs no commands.** "How much did I spend?", "keep at it until the tests pass", "plan it
-  first": say it in your own language, and Anka runs the command that does it.
-- **Tests its work.** After a change, Anka runs your tests (Python, JavaScript, Go,
-  Rust, Java, Ruby, Swift, or your own command) on a copy of the project and repairs
-  failures it caused. It also checks that its new tests fail
-  without the change, names new lines that no test runs, and tries limits such
-  as `<` the other way to see whether a test notices (Python, JavaScript, Go).
-- **Asks first.** You see the diff before a file changes. `Shift+Tab` switches to
-  editing freely, or to planning only.
-- **Stays in a sandbox.** Commands run without network, without your credentials,
-  and without access outside the project, unless you allow one.
-- **Tries things out.** Anka starts your development server, reads its output, and
-  stops it again.
-- **Goes back.** `/undo` reverts everything the last request changed.
-- **Listens while it works.** Type at any time; Anka reads it at its next step.
-- **Works while you are away.** Queue tasks and run `anka work`: only changes
-  whose tests pass are applied. Tasks can run side by side, and a stronger model
-  can take over when a cheap one fails.
-- **Shares the work.** Up to four sub-agents take whole tasks at the same time, on copies
-  of the project; you approve what comes back.
-- **Has a window of its own.** `anka desktop` shows projects, conversations, changes and specs
-  in an app, where you ask, allow and take back.
-- **Works side by side.** Each job in its own copy; Anka says which ones touch the same code and
-  tests them together before they come in. `anka run --race` lets models compete, and tests decide.
-- **Sees what a change changed.** The same calls run on the old and the new code, and the model
-  hears where the answers differ.
-- **Looks at its web pages.** Anka opens the page it changed, sees what is wrong, and corrects it.
-- **Takes plugins.** `anka plugin add owner/repo` brings commands, skills and agents.
-- **Shows it on a screen.** `anka screen --open` is a local page with the running plan, the
-  task queue, specs, and changes.
-- **Solves GitHub issues.** `anka issue 12`, or a label, leads to a tested pull request.
-  `anka ci` fixes what failed GitHub checks complain about, and `anka review` reviews a
-  pull request.
-- **Tests while you write.** `anka watch` runs the affected tests after each save and offers to
-  fix what fails.
-- **Knows its way around.** A code map shows where things are defined and used, and
-  after an edit, Anka looks at the places that use what it changed.
-- **Uses the model you choose.** Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter,
-  a local model through Ollama, or any server that speaks the OpenAI protocol. Others
-  can take over when its limit is used up.
-- **Looks at pictures and PDF files.** Drop them into the terminal, or press `Ctrl+V`.
-- **Searches the web.** Stack Overflow without any setup, everything with a key.
-- **Learns new tools.** Connect MCP servers for tools, prompts and resources; Anka asks before it
-  uses a tool.
-- **Works side by side.** `anka --worktree` gives a second console its own folder and branch.
-- **Follows your rules.** Linters after each change, hooks around each step, and
-  skills and agents that you describe in a text file.
-- **Can be measured.** `anka bench` shows which model is good enough for you, and compares
-  Anka with other agents.
-- **Works in VS Code.** [An extension](editors/vscode) has a panel to ask and go on, and
-  shows each tested change as a diff.
-- **Fits into scripts.** `anka run --json` answers with a patch and a test result.
-- **Speaks your language.** The console comes in eleven languages; `/language` switches.
+**You talk, it works**
+
+- Needs no commands: "how much did I spend?", "keep at it until the tests pass", "plan it first".
+- Listens while it works. Type at any time; Anka reads it at its next step.
+- Speaks eleven languages; `/language` switches.
+- Takes pictures and PDF files: drop them into the terminal, or press `Ctrl+V`.
+
+**It checks itself**
+
+- Runs your tests on a copy of the project and repairs what it broke: Python, JavaScript, Go, Rust,
+  Java, Ruby, Swift, or your own command.
+- Runs your linters, and looks at the places that use what it changed.
+- Opens the web page it changed and sees what is wrong. With `/point`, or a click in the window, you
+  show the element you mean, and get pictures from before and after.
+
+**You stay in charge**
+
+- You see the diff before a file changes. `Shift+Tab` switches to editing freely, or to planning only.
+- Commands run without network, without your credentials, and without access outside the project,
+  unless you allow one.
+- After a job, a card says what was tested, what was not, and what it cost.
+
+**It goes on without you**
+
+- `anka work` does queued tasks and applies only changes whose tests pass. `/goal` works until a
+  command succeeds, `/loop` repeats a request.
+- `anka issue 12` turns a GitHub issue into a tested pull request, `anka ci` repairs failed checks,
+  `anka review` reviews a pull request.
+- Up to four sub-agents take whole tasks at the same time.
+
+**It fits in**
+
+- Models: Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, Ollama, or any server that speaks the
+  OpenAI protocol. Others can take over when a limit is used up.
+- MCP servers, plugins (`anka plugin add owner/repo`), skills, your own agents, and hooks.
+- [VS Code](editors/vscode), scripts (`anka run --json`), and a REST API.
+- `anka bench` measures which model is good enough for you, and compares Anka with other agents.
 
 ![Anka shows a diff and asks before editing](docs/assets/question.png)
 
