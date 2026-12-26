@@ -3,6 +3,7 @@
 No window is opened here: pywebview is kept out, and the page is not needed.
 """
 
+import importlib
 import subprocess
 import sys
 import types
@@ -285,8 +286,9 @@ def test_without_pywebview_the_window_says_how_to_install_it(monkeypatch):
 def test_the_console_offers_to_install_what_the_window_needs(monkeypatch):
     from typer.testing import CliRunner
 
-    from anka.cli import main
     from anka.desktop import install
+
+    main = importlib.import_module("anka.cli.main")
 
     tried = []
     monkeypatch.setitem(sys.modules, "webview", None)
