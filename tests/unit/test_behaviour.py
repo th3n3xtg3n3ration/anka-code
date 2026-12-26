@@ -12,6 +12,7 @@ from anka.execution.behaviour import (
     Difference,
     behaviour_request,
     first_difference,
+    shrink,
 )
 from anka.execution.changes import FileChange
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
@@ -41,6 +42,9 @@ def python(monkeypatch):
     monkeypatch.setattr(
         WorkspaceValidator, "_find_python_with_pytest", lambda _self, _m=("pytest",): sys.executable
     )
+    # On a busy computer the smallest case takes longer to find.
+    for name in ("BEHAVIOUR_SECONDS", "BEHAVIOUR_CONFIRM_SECONDS", "BEHAVIOUR_SHRINK_SECONDS"):
+        monkeypatch.setattr(validation, name, 60.0)
 
 
 async def differences(root, changes):
@@ -283,3 +287,25 @@ def test_a_leak_is_explained_to_the_model():
     assert "changes what the next caller gets" in behaviour_request([leaks])
     fixed = Difference(leaks.calls, "result", leaks.now, leaks.before, "m.py")
     assert "next caller" not in behaviour_request([fixed])
+
+
+def test_a_call_that_was_slow_once_is_not_said_to_hang():
+    step = {"file": "m.py", "call": "f", "args": [8]}
+    asked = []
+
+    def pair(candidates):
+        asked.append(candidates)
+        slow = len(asked) == 2  # Only while smaller cases are tried.
+        return [([{"r": 1}], [{"hang": 1}] if slow else [{"r": 2}]) for _ in candidates]
+
+    steps, old, now = shrink([step], pair)
+    assert (steps, old, now) == ([step], [{"r": 1}], [{"r": 2}])
+
+
+@needs_sandbox
+async def test_waiting_for_the_computer_is_no_hang(tmp_path, python):
+    # Longer than the limit for work, without any work, as on a computer that is busy.
+    old = "import time\n\n\ndef f(n):\n    return n\n"
+    new = old.replace("    return n", "    time.sleep(1.5 if n == 1 else 0)\n    return n")
+    write(tmp_path, {"m.py": old, "test_m.py": TEST_M.format(names="f", body="assert f(1) == 1")})
+    assert texts(await differences(tmp_path, [change(tmp_path, "m.py", new)])) == []

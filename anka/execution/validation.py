@@ -397,8 +397,12 @@ class WorkspaceValidator:
 
             differences = []
             for index in kept[: behaviour.MAX_SHRUNK]:
-                steps, old_done, new_done = behaviour.shrink(scenarios[index], pair)
-                if behaviour.first_difference(old_done, new_done) is None:
+                hangs = behaviour.hanging(old_answers[index], new_answers[index])
+                steps, old_done, new_done = behaviour.shrink(scenarios[index], pair, hangs)
+                if (
+                    behaviour.first_difference(old_done, new_done) is None
+                    or behaviour.hanging(old_done, new_done) != hangs
+                ):
                     steps, old_done, new_done = (
                         scenarios[index],
                         old_answers[index],

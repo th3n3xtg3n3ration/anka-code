@@ -9,10 +9,13 @@ import json
 import os
 import sys
 import threading
+import time
 
 from anka_codec import decode, encode, import_qualname
 
+# On a busy computer a short call may wait long for its turn: only its own work counts at once.
 PER_SCENARIO_SECONDS = 1.0
+WAITING_SECONDS = 5.0
 MUTATION = "<changed by the check>"
 
 
@@ -122,22 +125,29 @@ def main(argv):
     sys.path[:0] = [root]
     with open(out_path, "a", encoding="utf-8") as out:
         for index in range(start, min(end, len(spec["scenarios"]))):
+            done, worked = threading.Event(), time.process_time()
 
-            def give_up(number=index):
+            def give_up(number=index, done=done, worked=worked):
+                until = time.monotonic() + WAITING_SECONDS
+                while time.process_time() - worked < PER_SCENARIO_SECONDS:
+                    if time.monotonic() >= until:
+                        break
+                    if done.wait(0.1):
+                        return
+                if done.is_set():
+                    return
                 out.write(f"hung {number}\n")
                 out.flush()
                 os._exit(3)
 
             out.write(f"start {index}\n")
             out.flush()
-            timer = threading.Timer(PER_SCENARIO_SECONDS, give_up)
-            timer.daemon = True
-            timer.start()
+            threading.Thread(target=give_up, daemon=True).start()
             try:
                 result = run_scenario(spec["scenarios"][index], root, modules)
             except Exception as exc:  # The code did not even import: say so, once.
                 result = [{"e": type(exc).__name__}]
-            timer.cancel()
+            done.set()
             out.write(f"end {index} {json.dumps(result)}\n")
             out.flush()
     sys.stdout = real_stdout

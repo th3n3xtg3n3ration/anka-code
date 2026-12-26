@@ -494,10 +494,13 @@ def _calls(steps: Sequence[Dict[str, Any]]) -> str:
 def shrink(
     steps: List[Dict[str, Any]],
     pair: Callable[[List[List[Dict[str, Any]]]], List[Tuple[Any, Any]]],
+    hangs: bool = False,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Make a difference small: drop steps and shorten values while it still shows.
 
-    ``pair`` runs candidates on both copies and returns their answers.
+    ``pair`` runs candidates on both copies and returns their answers. Only when the confirmed
+    difference ``hangs`` may a smaller one: a call that was slow once must not become
+    "does not end".
     """
     old, now = pair([steps])[0]
     index = first_difference(old, now)
@@ -518,7 +521,7 @@ def shrink(
             (item, old_now, index_now)
             for item, (old_now, new_now) in zip(candidates, answers)
             for index_now in [first_difference(old_now, new_now)]
-            if index_now is not None
+            if index_now is not None and hanging(old_now, new_now) == hangs
         ]
         if not found:
             break
@@ -526,6 +529,10 @@ def shrink(
         current = best[0][: best[2] + 1]
     old, now = pair([current])[0]
     return current, old, now
+
+
+def hanging(*answers: Optional[List[Dict[str, Any]]]) -> bool:
+    return any("hang" in step for answer in answers for step in answer or [])
 
 
 def _smaller_values(value: Any) -> List[Any]:
