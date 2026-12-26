@@ -35,6 +35,23 @@ LANGUAGES = {
 FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
+    "There is no such change in the history": "Geçmişte böyle bir değişiklik yok",
+    "uncertain: its command failed on {day}, check before you rely on it": "emin değil: komutu {day} tarihinde çalışmadı, güvenmeden önce kontrol et",
+    "names {path}, which is not in the project any more": "{path} dosyasını anıyor, ama artık projede yok",
+    "its command {command} needs {path}, which is gone": "{command} komutu {path} istiyor, ama o artık yok",
+    "a near copy of note {number}": "{number} numaralı notun neredeyse aynısı",
+    "its command failed on {day} because it was not found": "komutu {day} tarihinde bulunamadığı için çalışmadı",
+    "not confirmed since {day}": "{day} tarihinden beri doğrulanmadı",
+    "No note needs a look.": "Hiçbir notun bakılması gerekmiyor.",
+    "Proposed: remove. /memory remove {number} removes it": "Önerilen: silmek. /memory remove {number} onu siler",
+    "Proposed: keep or change. /memory edit {number} <note> changes it": "Önerilen: tutmak ya da değiştirmek. /memory edit {number} <not> onu değiştirir",
+    "Nothing was changed. You decide each note.": "Hiçbir şey değişmedi. Her notu sen karar verirsin.",
+    "No changes to notes yet.": "Notlarda henüz bir değişiklik yok.",
+    "changed from {old} to {new}": "{old} notu {new} olarak değiştirildi",
+    "removed: {note}": "silindi: {note}",
+    "added: {note}": "eklendi: {note}",
+    "/memory restore <number> puts a change back": "/memory restore <numara> bir değişikliği geri koyar",
+    "Restored: {note}": "Geri konuldu: {note}",
     "Write the file and the line, such as app.py:12 or app.py:10-20": "Dosyayı ve satırı yaz, örneğin app.py:12 ya da app.py:10-20",
     "The lines count from 1 up, and the end is not before the start": "Satırlar 1'den sayılır; sonu başlangıçtan önce olamaz",
     "{path} is not a file in this project": "{path} bu projede bir dosya değil",
