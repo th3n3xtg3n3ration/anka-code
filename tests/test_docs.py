@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import pytest
+import typer.main
 
 import anka
 from anka.cli.main import app
@@ -31,10 +32,49 @@ def test_every_link_leads_somewhere(path):
     assert not missing
 
 
+def headings(text):
+    """The anchors that GitHub gives the headings of a Markdown text."""
+    text = re.sub(r"```.*?```", "", text, flags=re.S)
+    found, seen = set(), {}
+    for title in re.findall(r"^#{1,6} (.+)$", text, flags=re.M):
+        slug = re.sub(r"[^\w\- ]", "", title.strip().lower()).replace(" ", "-")
+        count = seen.get(slug, 0)
+        found.add(slug if count == 0 else f"{slug}-{count}")
+        seen[slug] = count + 1
+    return found
+
+
+@pytest.mark.parametrize("path", DOCS, ids=lambda path: path.name)
+def test_every_anchor_leads_to_a_heading(path):
+    text = re.sub(r"```.*?```", "", path.read_text(encoding="utf-8"), flags=re.S)
+    missing = []
+    for target in LINK.findall(text):
+        name, _, anchor = target.partition("#")
+        if re.match(r"[a-z]+:", target) or not anchor:
+            continue
+        other = path.parent / name if name else path
+        if other.suffix == ".md" and other.is_file():
+            if anchor not in headings(other.read_text(encoding="utf-8")):
+                missing.append(target)
+    assert not missing
+
+
 def test_every_command_is_in_the_guide():
     guide = read("docs/usage.md")
     names = {command.name for command in app.registered_commands if not command.hidden}
     names |= {group.name for group in app.registered_groups}
+    assert not [name for name in sorted(names) if not re.search(rf"\banka {name}\b", guide)]
+
+
+def test_every_subcommand_is_in_the_guide():
+    guide = read("docs/usage.md")
+    root = typer.main.get_command(app)
+    names = [
+        f"{group} {name}"
+        for group, command in root.commands.items()
+        if hasattr(command, "commands")
+        for name in command.commands
+    ]
     assert not [name for name in sorted(names) if not re.search(rf"\banka {name}\b", guide)]
 
 
