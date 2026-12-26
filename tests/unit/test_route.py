@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -25,6 +26,46 @@ def users_text(gateway):
 
 def tool_names(request):
     return {spec["name"] for spec in request.tools}
+
+
+@pytest.fixture(autouse=True)
+def checked(monkeypatch):
+    """The second question: answered with console unless a test says otherwise, and kept apart."""
+    said = SimpleNamespace(answer="console", requests=[])
+    real = ScriptedGateway.execute_request
+
+    async def execute(self, request):
+        if request.schema != route.CHECK_SCHEMA:
+            return await real(self, request)
+        said.requests.append(request)
+        return await real(ScriptedGateway(said.answer, cost_usd=self.cost_usd), request)
+
+    monkeypatch.setattr(ScriptedGateway, "execute_request", execute)
+    return said
+
+
+def test_a_pick_that_is_work_on_the_code_goes_on_as_a_normal_request(shell, checked):  # noqa: F811
+    shell.model_override = SMALL
+    checked.answer = '{"answer": "code"}'
+    asks(["review", "It is valid."], shell)
+    shell.run("check that the email is valid")
+    assert shell.ran == [] and len(shell.agent.gateway.requests) == 2
+    [question] = checked.requests
+    assert "console - check my changes for bugs, without fixing them\n" in question.system_prompt
+    assert question.messages[0].content == "check that the email is valid"
+
+
+def test_no_second_question_when_no_action_was_picked(shell, checked):  # noqa: F811
+    shell.model_override = SMALL
+    asks(["none", "Done."], shell)
+    shell.run("fix the bug in cart.py")
+    assert checked.requests == []
+
+
+@pytest.mark.parametrize("reply", ["", "I think so", "console or code", "code"])
+def test_only_a_clear_console_counts(reply):
+    assert not route._is_console(reply)
+    assert route._is_console('{"answer": "console"}') and route._is_console("Console.")
 
 
 def test_the_prompt_is_the_measured_one():
@@ -363,7 +404,9 @@ def test_routing_counts_its_tokens_and_cost(shell):  # noqa: F811
     shell.agent.gateway = ScriptedGateway("usage", cost_usd=0.25)
     shell.model_override = SMALL
     shell.run("how much did I spend?")
-    assert shell.state.tokens == 15 and shell.state.cost_usd == pytest.approx(0.25)
+    assert shell.state.tokens == 30 and shell.state.cost_usd == pytest.approx(
+        0.5
+    )  # Both questions.
 
 
 def test_goal_uses_the_project_test_command(shell):  # noqa: F811
