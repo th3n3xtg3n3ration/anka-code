@@ -22,6 +22,8 @@
     points: {}, // project root -> the Page view: address, picture, marked element, check
     reviewError: '', // comments, take-back and proof errors, shown beside the changes
     commenting: '', // "path:line" of the line that gets a comment being written
+    jobWhere: {}, // main folder -> where its next job runs: 'here' or 'own' (its own copy)
+    together: {}, // main folder -> the bring-together card (see cardOf)
   }
   const changed = new Set()
   const KINDS = {
@@ -154,6 +156,23 @@
     return state.projects.length ? state.projects[0].root : ''
   }
 
+  // Copies are folders the app made for one job; each is listed under its main folder.
+  const entryOf = (root) => state.projects.find((entry) => entry.root === root) || {}
+  const mainOf = (root) => entryOf(root).copy_of || root
+  const copiesOf = (root) => state.projects.filter((entry) => entry.copy_of === root)
+  const copyHasChanges = (entry) => ((project(entry.root).changes || {}).files || []).length > 0
+  const busyIn = (root) =>
+    [root, ...copiesOf(root).map((entry) => entry.root)].some((item) =>
+      (project(item).conversations || []).some((conversation) => isRunning(conversation) || isWaiting(conversation)),
+    )
+  const defaultWhere = (root) => (busyIn(root) && project(root).can_copy ? 'own' : 'here')
+  const whereOf = (root) => state.jobWhere[root] || defaultWhere(root)
+  // The card of a main folder: what was chosen, the last check, and what is in progress.
+  const cardOf = (root) => {
+    state.together[root] ||= { busy: false, result: null, error: '', picked: null, brought: [], question: '', sent: '' }
+    return state.together[root]
+  }
+
   const openLink = (url) => {
     if (/^https?:\/\//i.test(url)) call('open_link', { url })
   }
@@ -261,26 +280,30 @@
       ),
     )
 
+  const conversationItems = (root) =>
+    (project(root).conversations || []).map((conversation) =>
+      sideItem(
+        conversation.title || t('untitled'),
+        stateText(conversation),
+        isWaiting(conversation) ? 'waiting' : isRunning(conversation) ? 'running' : conversation.state || '',
+        Boolean(
+          state.selected && state.selected.kind === 'conversation' && state.selected.id === conversation.id,
+        ),
+        () => {
+          state.selected = { kind: 'conversation', root, id: conversation.id }
+          render()
+        },
+      ),
+    )
+
   const renderNav = () => {
     const list = $('projects')
+    const mains = state.projects.filter((entry) => !entry.copy_of)
     list.replaceChildren(
-      ...state.projects.map((entry) => {
+      ...mains.map((entry) => {
         const data = project(entry.root)
         const selected = state.selected
-        const conversations = (data.conversations || []).map((conversation) =>
-          sideItem(
-            conversation.title || t('untitled'),
-            stateText(conversation),
-            isWaiting(conversation) ? 'waiting' : isRunning(conversation) ? 'running' : conversation.state || '',
-            Boolean(
-              selected && selected.kind === 'conversation' && selected.id === conversation.id,
-            ),
-            () => {
-              state.selected = { kind: 'conversation', root: entry.root, id: conversation.id }
-              render()
-            },
-          ),
-        )
+        const conversations = conversationItems(entry.root)
         const earlier = (data.stored || []).map((item) =>
           sideItem(
             item.title || t('untitled'),
@@ -304,11 +327,20 @@
             },
           ),
         )
+        const copies = copiesOf(entry.root).map((copy) =>
+          node(
+            'section',
+            { class: 'copy' },
+            node('h3', {}, node('span', { text: copy.name }), node('span', { class: 'note', text: t('own_copy') })),
+            node('ul', {}, conversationItems(copy.root)),
+          ),
+        )
         return node(
           'section',
           { class: 'project' },
           node('h2', { text: entry.name }),
           node('ul', {}, conversations, earlier, specs),
+          copies,
         )
       }),
     )
@@ -487,6 +519,7 @@
           class: 'mono',
           text: state.projects.find((entry) => entry.root === root)?.name || '',
         }),
+        entryOf(root).copy_of ? node('span', { class: 'note', text: t('own_copy') }) : '',
       ),
       log && log.plan.length ? planBar(log.plan) : '',
     )
@@ -511,7 +544,7 @@
     ensureProof(id, log)
     if (atBottom) body.scrollTop = body.scrollHeight
 
-    const foot = $('foot')
+    renderWhere(id ? null : root)
     $('detail').hidden = true
     $('approvals').replaceChildren(...(log ? approvalCards(log) : []))
     $('composer').hidden = false
@@ -1199,6 +1232,245 @@
     render()
   }
 
+  // Where a new job runs: in this folder, or in its own copy of it (a Git worktree the app made).
+  const renderWhere = (root) => {
+    const box = $('where')
+    box.hidden = !root
+    if (!root) {
+      box.replaceChildren()
+      return
+    }
+    const data = project(root)
+    const mine = whereOf(root)
+    const choice = (value, label, disabled) =>
+      node(
+        'label',
+        {},
+        node('input', {
+          type: 'radio',
+          name: 'where',
+          value,
+          checked: mine === value,
+          disabled,
+          onchange: () => {
+            state.jobWhere[root] = value
+            render()
+          },
+        }),
+        node('span', { text: label }),
+      )
+    box.replaceChildren(
+      node('legend', { text: t('where_legend') }),
+      choice('here', t('where_here'), false),
+      choice('own', t('where_own'), !data.can_copy),
+      node('p', { class: 'why', text: data.can_copy ? (busyIn(root) ? t('where_busy') : t('where_own_note')) : t('where_cannot', { reason: data.copy_reason || '' }) }),
+    )
+  }
+
+  // The bring-together card: the copies with changes, their checks, and what goes in.
+  const togetherWords = (verdict) => {
+    if (verdict.state === 'in') return t('together_in')
+    if (verdict.state === 'fails_together') return t('together_fails')
+    if (verdict.state === 'conflict') return t('together_conflict', { files: verdict.conflicts.join(', ') })
+    return t('together_cannot', { reason: verdict.reason || '' })
+  }
+
+  const togetherSummary = (result) => {
+    const lines = result.overlaps.map((pair) =>
+      t('together_overlap', { first: pair.copies[0], second: pair.copies[1], files: pair.files.join(', ') }),
+    )
+    const tests = result.tests
+    if (tests && tests.status === 'passed') lines.push(t('together_tests_passed'))
+    else if (tests && tests.status === 'failed') {
+      lines.push(t('together_tests_failed'))
+      if (result.culprits.length) lines.push(t('together_culprit', { names: result.culprits.join(', ') }))
+      else if (result.included.length) lines.push(t('together_failed_before'))
+    } else if (tests) lines.push(t('together_tests_none', { reason: tests.reason || '' }))
+    if (result.unchecked) lines.push(t('together_unchecked', { count: result.unchecked }))
+    return lines
+  }
+
+  const togglePick = (root, name, on) => {
+    const card = cardOf(root)
+    const visible = copiesOf(root).filter(copyHasChanges).map((entry) => entry.name)
+    const current = (card.picked || visible).filter((item) => visible.includes(item))
+    card.picked = on ? [...new Set([...current, name])] : current.filter((item) => item !== name)
+    render()
+  }
+
+  const pickedNames = (root) => {
+    const visible = copiesOf(root).filter(copyHasChanges).map((entry) => entry.name)
+    return cardOf(root).picked ? cardOf(root).picked.filter((name) => visible.includes(name)) : visible
+  }
+
+  // Each call waits for its answer; the rest of the window stays usable meanwhile.
+  const togetherCall = async (root, name, args, done) => {
+    const card = cardOf(root)
+    card.busy = true
+    card.error = ''
+    card.sent = ''
+    render()
+    const answer = await call(name, args)
+    card.busy = false
+    if (answer.ok) done(answer)
+    else card.error = answer.error
+    render()
+  }
+
+  const checkCopies = (root) =>
+    togetherCall(root, 'together', { root, names: pickedNames(root) }, (answer) => {
+      const card = cardOf(root)
+      card.result = answer.result
+      card.brought = []
+      card.question = ''
+    })
+
+  const bringCopies = (root) => {
+    const card = cardOf(root)
+    const names = card.result ? card.result.included : []
+    return togetherCall(root, 'bring_in', { root, names }, (answer) => {
+      cardOf(root).result = answer.result
+      cardOf(root).brought = names
+      refresh(root)
+    })
+  }
+
+  const fitCopy = (root, name) => {
+    const copy = copiesOf(root).find((entry) => entry.name === name)
+    return togetherCall(root, 'fit', { root, name }, () => {
+      cardOf(root).sent = name
+      if (copy) refresh(copy.root)
+    })
+  }
+
+  const removeCopy = (root, name) => {
+    const copy = copiesOf(root).find((entry) => entry.name === name)
+    return togetherCall(root, 'remove_copies', { root, names: [name] }, () => {
+      const card = cardOf(root)
+      card.question = ''
+      card.brought = card.brought.filter((item) => item !== name)
+      if (copy) {
+        state.projects = state.projects.filter((entry) => entry.root !== copy.root)
+        delete state.data[copy.root]
+        if (state.selected && state.selected.root === copy.root) state.selected = firstSelection(root)
+      }
+    })
+  }
+
+  const togetherCard = (root) => {
+    const card = cardOf(root)
+    const copies = copiesOf(root).filter(copyHasChanges)
+    const result = card.result
+    const verdicts = new Map(((result && result.copies) || []).map((item) => [item.name, item]))
+    const picked = pickedNames(root)
+    const rows = copies.map((entry) => {
+      const verdict = verdicts.get(entry.name)
+      const files = (project(entry.root).changes || {}).files || []
+      return node(
+        'li',
+        {},
+        node(
+          'label',
+          {},
+          node('input', {
+            type: 'checkbox',
+            checked: picked.includes(entry.name),
+            disabled: card.busy,
+            onchange: (event) => togglePick(root, entry.name, event.currentTarget.checked),
+          }),
+          node('span', { class: 't', text: entry.name }),
+          node('span', { class: 'note', text: counted(files.length, 'count_file', 'count_files') }),
+        ),
+        verdict ? node('p', { class: 'row-note', text: togetherWords(verdict) }) : '',
+        verdict && verdict.state === 'conflict'
+          ? node('button', {
+              type: 'button',
+              class: 'btn link',
+              text: t('together_fit'),
+              disabled: card.busy,
+              onclick: () => fitCopy(root, entry.name),
+            })
+          : '',
+        card.sent === entry.name ? node('p', { class: 'row-note', role: 'status', text: t('together_fit_sent', { name: entry.name }) }) : '',
+        card.brought.includes(entry.name) ? removeArea(root, entry.name) : '',
+      )
+    })
+    const summary = result ? togetherSummary(result) : []
+    const toBring = result ? result.included.filter((name) => !card.brought.includes(name)) : []
+    const canBring = toBring.length > 0 && !card.busy
+    return node(
+      'section',
+      { class: 'together', 'aria-label': t('together_title') },
+      node('h3', { text: t('together_title') }),
+      node('p', { class: 'muted', text: t('together_sub') }),
+      node('ul', { class: 'copy-list' }, rows),
+      card.busy ? node('p', { class: 'row-note', role: 'status', text: t('together_running') }) : '',
+      node(
+        'div',
+        { class: 'actions' },
+        node('button', {
+          type: 'button',
+          class: 'btn',
+          text: t('together_check'),
+          disabled: card.busy || !picked.length,
+          onclick: () => checkCopies(root),
+        }),
+        node('button', {
+          type: 'button',
+          class: 'btn primary',
+          text: t('together_bring'),
+          disabled: !canBring,
+          onclick: () => bringCopies(root),
+        }),
+      ),
+      result && result.included.length ? node('p', { class: 'muted', text: t('together_bring_note') }) : '',
+      summary.length ? node('ul', { class: 'words' }, summary.map((line) => node('li', { text: line }))) : '',
+      card.brought.length ? node('p', { class: 'row-note', role: 'status', text: t('together_brought', { count: card.brought.length }) }) : '',
+      card.error ? node('p', { class: 'error', role: 'alert', text: card.error }) : '',
+    )
+  }
+
+  const removeArea = (root, name) => {
+    const card = cardOf(root)
+    if (card.question !== name) {
+      return node('button', {
+        type: 'button',
+        class: 'btn link',
+        text: t('together_remove'),
+        disabled: card.busy,
+        onclick: () => {
+          card.question = name
+          render()
+        },
+      })
+    }
+    return node(
+      'div',
+      { class: 'question', role: 'group', 'aria-label': t('together_remove_question', { name }) },
+      node('p', { text: t('together_remove_question', { name }) }),
+      node(
+        'div',
+        { class: 'actions' },
+        node('button', { type: 'button', class: 'btn primary', text: t('together_remove_yes'), onclick: () => removeCopy(root, name) }),
+        node('button', {
+          type: 'button',
+          class: 'btn',
+          text: t('together_remove_no'),
+          onclick: () => {
+            card.question = ''
+            render()
+          },
+        }),
+      ),
+    )
+  }
+
+  const shownTogether = (root) => {
+    if (entryOf(root).copy_of) return false
+    const card = cardOf(root)
+    return copiesOf(root).some(copyHasChanges) || Boolean(card.result || card.brought.length)
+  }
+
   const renderConversationAside = () => {
     const root = currentRoot()
     const data = project(root)
@@ -1224,6 +1496,7 @@
       ...elsewhere.flatMap(diffFile),
     ]
     $('aside-body').replaceChildren(
+      ...(shownTogether(root) ? [togetherCard(root)] : []),
       ...(pointed ? [pointSection(root)] : []),
       ...reviewPanel(data, conversationOf(root)),
       ...(sections.length ? sections : [node('p', { class: 'empty-note', text: t('changes_none') })]),
@@ -1308,12 +1581,16 @@
     const text = input.value.trim()
     if (!text || !state.selected || state.selected.kind !== 'conversation') return
     state.sendError = ''
-    const root = state.selected.root
+    let root = state.selected.root
     let id = state.selected.id
     if (!id) {
-      const created = await call('new_conversation', { root })
+      const created = await call('new_conversation', { root, copy: whereOf(root) })
       if (!created.ok) return sendError(created.error)
       id = typeof created.conversation === 'string' ? created.conversation : created.conversation.id
+      root = created.root || root
+      if (!state.projects.some((entry) => entry.root === root)) {
+        state.projects.push({ root, name: created.name || root, ...(created.copy_of ? { copy_of: created.copy_of } : {}) })
+      }
       state.selected = { kind: 'conversation', root, id }
       await refresh(root)
       // The mode was chosen before there was a conversation; without it nothing may start.
@@ -1508,7 +1785,7 @@
 
   $('new-job').addEventListener('click', () => {
     if (!state.projects.length) return
-    state.selected = { kind: 'conversation', root: currentRoot(), id: null }
+    state.selected = { kind: 'conversation', root: mainOf(currentRoot()), id: null }
     render()
   })
   $('open-folder').addEventListener('click', openFolder)
