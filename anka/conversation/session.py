@@ -430,6 +430,10 @@ class SessionManager:
         self._active_session = None
         return self.get_or_create_session(session_id)
 
+    def active_session(self) -> Optional[ConversationSession]:
+        """The conversation that is open now, or None; nothing is created or read."""
+        return self._active_session
+
     def start_new(self) -> None:
         """Begin a new conversation with the next turn."""
         self._active_session = None

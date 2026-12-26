@@ -49,6 +49,7 @@ ACTIONS: Dict[str, Action] = {
     "help": Action("/help", "", SHOW, "commands"),
     "test": Action("/test", "", SHOW, "run tests"),
     "copy": Action("/copy", "", SHOW, ""),
+    "copy_code": Action("/copy", "code", SHOW, "copy the code of the last answer"),
     "plan": Action("/plan", "", WORK, "think a change through, change nothing: request", True),
     "review": Action("/review", "", WORK, "find bugs: branch, focus", True),
     "commit": Action("/commit", "", WORK, "commit changes: hint", True),

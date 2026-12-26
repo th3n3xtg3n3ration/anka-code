@@ -69,6 +69,7 @@ from anka.cli.commands import (
 from anka.cli.comments import show_answers, show_found
 from anka.cli.config import ConfigManager
 from anka.cli.context import WorkspaceDetector
+from anka.cli.copy_text import answer_back, code_blocks, first_line
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, CredentialManager
 from anka.cli.diagnostics import render_checks, run_checks
 from anka.cli.free_notes import wait_text
@@ -336,6 +337,21 @@ class AnkaInteractiveShell:
             self.agent.toolbox.close()
             self.screen.set_title("")
         self.console.print(f"[dim]{t('Goodbye.')}[/dim]")
+        leaving = self._leaving_line()
+        if leaving:
+            self.console.print(Text(leaving, LOOK.muted))
+
+    def _leaving_line(self) -> str:
+        """How to go on with the conversation that was open, or nothing if it had no request."""
+        session = self.agent.sessions.active_session()
+        if session is None or not session.turns:
+            return ""
+        latest = self._earlier_sessions()[:1]
+        if latest and latest[0].session_id == session.session_id:
+            return t("To go on with this conversation: anka --continue")
+        return t(
+            "To go on with this conversation: anka, then /resume {name}", name=session.session_id
+        )
 
     async def _run_screen(self) -> None:
         # Closing the window must end what was started here, like leaving does.
@@ -1751,10 +1767,47 @@ class AnkaInteractiveShell:
             task, approval_mode="Safe", max_budget_usd=self.cfg.budget.max_usd_per_task
         )
 
-    async def _command_copy(self, _argument: str) -> None:
+    async def _command_copy(self, argument: str) -> None:
+        argument = argument.strip()
+        if argument == "code":
+            await self._copy_code()
+            return
         text = self.view.last_answer
+        if argument:
+            # Counted from the end: 2 is the answer before the last one.
+            if not argument.isdigit() or int(argument) < 1:
+                raise RuntimeError(t("Say /copy, /copy 2, or /copy code"))
+            session = self.agent.sessions.active_session()
+            answers = [turn.assistant_response for turn in session.turns] if session else []
+            text = answer_back([answer for answer in answers if answer], int(argument))
+            if not text:
+                raise RuntimeError(t("There is no answer {number} back to copy", number=argument))
         if not text:
             raise RuntimeError(t("There is no answer to copy yet"))
+        self._to_clipboard(text)
+        self.console.print(
+            f"[green]✓ {t('Copied')}[/green] [dim]{t('{count} characters', count=len(text))}[/dim]"
+        )
+
+    async def _copy_code(self) -> None:
+        session = self.agent.sessions.active_session()
+        answers = [turn.assistant_response for turn in session.turns] if session else []
+        blocks = code_blocks(next((answer for answer in reversed(answers) if answer), ""))
+        if not blocks:
+            raise RuntimeError(t("The last answer has no code to copy"))
+        choice = "0"
+        if len(blocks) > 1:
+            options = [
+                Option(str(index), printable(first_line(block))[:60])
+                for index, block in enumerate(blocks)
+            ]
+            choice = await self.screen.choose_async(t("Which code to copy?"), options) or ""
+            if not choice:
+                return
+        self._to_clipboard(blocks[int(choice)])
+        self.console.print(f"[green]✓ {t('Copied')}[/green] [dim]{t('the code')}[/dim]")
+
+    def _to_clipboard(self, text: str) -> None:
         tool = next((name for name in ("pbcopy", "wl-copy") if shutil.which(name)), None)
         if tool is not None:
             subprocess.run([tool], input=text.encode("utf-8"), check=True, timeout=5)
@@ -1762,9 +1815,6 @@ class AnkaInteractiveShell:
             encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
             self.screen.app.output.write_raw(f"\x1b]52;c;{encoded}\x07")
             self.screen.app.output.flush()
-        self.console.print(
-            f"[green]✓ {t('Copied')}[/green] [dim]{t('{count} characters', count=len(text))}[/dim]"
-        )
 
     async def _command_export(self, argument: str) -> None:
         session = self.agent.sessions.get_or_create_session()

@@ -128,7 +128,13 @@ COMMAND_LIST = (
         "<question>",
         anytime=True,
     ),
-    Command("/copy", "Copy the last answer to the clipboard", "Conversation", anytime=True),
+    Command(
+        "/copy",
+        "Copy the last answer to the clipboard; /copy 2 the one before, /copy code its code",
+        "Conversation",
+        "[2 | code]",
+        anytime=True,
+    ),
     Command("/export", "Save the conversation as a Markdown file", "Conversation", "[file]"),
     Command(
         "/usage",
