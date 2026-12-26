@@ -10,6 +10,7 @@ from anka.bench import judge, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
 from anka.protocols.messages import AnkaMessage, MessageRole
 from tests.scripted import MODEL, ScriptedGateway, call
+from tests.unit.bench_hard_more_solutions import SOLUTIONS as MORE_SOLUTIONS
 from tests.unit.test_agent import needs_sandbox
 
 BY_NAME = {task.name: task for task in ALL_TASKS}
@@ -224,6 +225,8 @@ class Pool:
         ),
     }
 )
+
+SOLUTIONS.update(MORE_SOLUTIONS)
 
 
 def build(task, folder, changes=()):

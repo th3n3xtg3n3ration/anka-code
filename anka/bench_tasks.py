@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import List
 
 from anka.bench_hard import HARD_TASKS
+from anka.bench_hard_more import HARD_MORE_TASKS
 from anka.bench_task import BenchTask
 
 PAGES = '''\
@@ -231,4 +232,4 @@ TASKS: List[BenchTask] = [
     ),
 ]
 
-ALL_TASKS: List[BenchTask] = [*TASKS, *HARD_TASKS]
+ALL_TASKS: List[BenchTask] = [*TASKS, *HARD_TASKS, *HARD_MORE_TASKS]
