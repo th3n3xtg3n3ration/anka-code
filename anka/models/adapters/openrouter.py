@@ -10,7 +10,11 @@ from anka.models.adapters.chat_format import (
     read_tool_calls,
     reasoning_tokens,
 )
-from anka.models.adapters.http import post_json, stream_chat_completion
+from anka.models.adapters.http import (
+    EmptyReplyError,
+    post_json,
+    stream_chat_completion,
+)
 from anka.models.base import ModelAdapter, ModelCapabilities, ModelResponse
 from anka.protocols.messages import AnkaMessage
 
@@ -109,7 +113,9 @@ class OpenRouterAdapter(ModelAdapter):
         calls = read_tool_calls(message)
         choice = message.get("content") or ""
         if not isinstance(choice, str) or not (choice or calls):
-            raise RuntimeError("OpenRouter returned no text content")
+            raise EmptyReplyError(
+                "OpenRouter returned no text content", choices[0].get("finish_reason")
+            )
         usage = result.get("usage", {})
         input_tokens = int(usage.get("prompt_tokens", 0))
         output_tokens = int(usage.get("completion_tokens", 0))

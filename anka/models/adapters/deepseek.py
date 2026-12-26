@@ -12,7 +12,11 @@ from anka.models.adapters.chat_format import (
     read_tool_calls,
     reasoning_tokens,
 )
-from anka.models.adapters.http import post_json, stream_chat_completion
+from anka.models.adapters.http import (
+    EmptyReplyError,
+    post_json,
+    stream_chat_completion,
+)
 from anka.models.base import ModelAdapter, ModelCapabilities, ModelResponse
 from anka.protocols.messages import AnkaMessage
 
@@ -97,7 +101,9 @@ class DeepSeekAdapter(ModelAdapter):
         calls = read_tool_calls(message)
         content = message.get("content") or ""
         if not isinstance(content, str) or not (content or calls):
-            raise RuntimeError("DeepSeek returned no text content")
+            raise EmptyReplyError(
+                "DeepSeek returned no text content", choices[0].get("finish_reason")
+            )
         usage = result.get("usage", {})
         input_tokens = int(usage.get("prompt_tokens", 0))
         output_tokens = int(usage.get("completion_tokens", 0))

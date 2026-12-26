@@ -29,6 +29,8 @@ class GatewayRequest:
     tools: List[Dict[str, Any]] = field(default_factory=list)
     timeout_seconds: float = 60.0
     max_attempts: int = 3
+    # False when the caller asks differently after an empty reply, instead of the same again.
+    retry_empty: bool = True
     allow_fallbacks: bool = True
     # The folder the request is counted for; empty means the gateway's own.
     project: str = ""

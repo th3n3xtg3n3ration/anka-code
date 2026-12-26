@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from anka.models.adapters.chat_format import chat_messages, chat_tools, read_tool_calls
 from anka.models.adapters.http import (
+    EmptyReplyError,
     ProviderError,
     get_json,
     post_json,
@@ -116,7 +117,7 @@ class OllamaAdapter(ModelAdapter):
         calls = read_tool_calls(reply)
         content = reply.get("content") or ""
         if not isinstance(content, str) or not (content or calls):
-            raise RuntimeError("Ollama returned no text content")
+            raise EmptyReplyError("Ollama returned no text content", result.get("done_reason"))
         input_tokens = int(result.get("prompt_eval_count", 0))
         output_tokens = int(result.get("eval_count", 0))
         return ModelResponse(

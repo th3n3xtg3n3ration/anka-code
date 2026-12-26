@@ -33,6 +33,15 @@ class ProviderError(RuntimeError):
         self.retryable = retryable
 
 
+class EmptyReplyError(ProviderError):
+    """The model answered with neither text nor a call; asking it differently can help."""
+
+    def __init__(self, message: str, finish_reason: Any = "") -> None:
+        super().__init__(message)
+        # "length" when a model spent all its room on thinking.
+        self.cut_off = str(finish_reason).lower() in {"length", "max_tokens"}
+
+
 def _error_detail(body: str, fallback: str) -> str:
     """Extract the human-readable message most providers nest under "error"."""
     try:

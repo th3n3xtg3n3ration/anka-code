@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from anka.models.adapters.chat_format import ASSISTANT_ROLES, native_content, tool_call
 from anka.models.adapters.http import (
+    EmptyReplyError,
     ProviderError,
     post_json,
     raise_stream_error,
@@ -133,7 +134,7 @@ class AnthropicAdapter(ModelAdapter):
             if isinstance(block, dict) and block.get("type") == "tool_use"
         ]
         if not content and not calls:
-            raise RuntimeError("Anthropic returned no text content")
+            raise EmptyReplyError("Anthropic returned no text content", result.get("stop_reason"))
         usage = result.get("usage", {})
         fresh = int(usage.get("input_tokens", 0))
         written = int(usage.get("cache_creation_input_tokens") or 0)

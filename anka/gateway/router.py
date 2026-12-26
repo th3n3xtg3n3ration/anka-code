@@ -20,7 +20,7 @@ from anka.models.adapters.anthropic import AnthropicAdapter
 from anka.models.adapters.compatible import CompatibleAdapter, is_local, list_endpoint_models
 from anka.models.adapters.deepseek import DeepSeekAdapter
 from anka.models.adapters.google import GoogleAdapter
-from anka.models.adapters.http import ProviderError
+from anka.models.adapters.http import EmptyReplyError, ProviderError
 from anka.models.adapters.local_ollama import LOCAL_PREFIX, OllamaAdapter, list_local_models
 from anka.models.adapters.openai import OpenAIAdapter
 from anka.models.adapters.openrouter import OpenRouterAdapter
@@ -148,6 +148,10 @@ def endpoint_models(endpoints: Dict[str, EndpointConfig]) -> List[str]:
         for name, endpoint in endpoints.items()
         for model in list_endpoint_models(endpoint)
     ]
+
+
+class UnreachableError(RuntimeError):
+    """The provider failed in a way that passes by itself, such as too many requests."""
 
 
 class NoOutputError(ProviderError):
@@ -302,6 +306,7 @@ class AIGateway:
         attempted = False
         unavailable_local = ""
         used_up = refused = False
+        last: Optional[Exception] = None
 
         for model in attempted_models:
             if attempted and model not in rested:
@@ -347,6 +352,7 @@ class AIGateway:
                     logger.debug("Gateway execution cancelled for model '%s'", model)
                     raise
                 except Exception as e:
+                    last = e
                     failures.append(f"{model}: {e}")
                     logger.info("Attempt %d failed for model '%s': %s", attempt, model, e)
                     if is_used_up(e):
@@ -355,6 +361,10 @@ class AIGateway:
                         break
                     if isinstance(e, ProviderError) and not e.retryable:
                         refused = e.status in REFUSED_REQUEST and model == request.model_name
+                        break
+                    if isinstance(e, EmptyReplyError) and not request.retry_empty:
+                        if model == request.model_name:
+                            raise
                         break
                     if isinstance(e, NoOutputError):
                         # The free router picks another model each time, so one silent model
@@ -388,7 +398,9 @@ class AIGateway:
                 ". The limit of this model or account is used up. Choose another with /model or "
                 "--model, or name substitutes as fallback_models in ~/.anka/anka.yaml"
             )
-        raise RuntimeError("Model request failed: " + "; ".join(dict.fromkeys(tried[-5:])) + hint)
+        message = "Model request failed: " + "; ".join(dict.fromkeys(tried[-5:])) + hint
+        passing = isinstance(last, ProviderError) and last.retryable and not used_up
+        raise UnreachableError(message) if passing else RuntimeError(message)
 
     def _chosen_fallbacks(self, model: str) -> List[str]:
         """Return the user's own substitutes; a local model is only replaced by local ones."""

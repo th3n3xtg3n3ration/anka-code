@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import tempfile
 import time
@@ -69,14 +70,32 @@ from anka.execution.checkpoint import CheckpointStore
 from anka.execution.untested import places
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
 from anka.execution.workspace_copy import WorkspaceCopy
-from anka.gateway import BudgetExceededError, GatewayRequest, GatewayResponse, TaskUsage
+from anka.gateway import (
+    BudgetExceededError,
+    GatewayRequest,
+    GatewayResponse,
+    TaskUsage,
+    UnreachableError,
+)
 from anka.gateway.router import FREE_MODEL
 from anka.models.adapters.chat_format import CUT_OFF, tool_call
+from anka.models.adapters.http import EmptyReplyError
 from anka.models.adapters.local_ollama import LOCAL_PREFIX
 from anka.protocols.messages import AnkaMessage, MessageRole
 
 MAX_STEPS = 80
+logger = logging.getLogger("anka.agent.engine")
+
 MAX_OUTPUT_TOKENS = 8_192
+# How often a model that said nothing is asked again, in other words, before the turn ends.
+MAX_EMPTY_REPLIES = 3
+EMPTY_NOTE = (
+    "[Note: your reply was empty. Reply now with the next tool call, or with your answer "
+    "if the work is done.]"
+)
+# Waits between tries when a provider stops answering in the middle of a task, so that a
+# busy minute does not throw away the work done so far.
+OUTAGE_WAITS = (5.0, 20.0, 60.0)
 COMPACT_AT = 0.7
 REPEAT_WARNING = 3
 REPEAT_LIMIT = 5
@@ -644,7 +663,7 @@ class Agent:
                 continue
             if not text and not nudged:
                 nudged = True
-                self._add(MessageRole.USER, "[Note: your reply was empty. Continue.]")
+                self._add(MessageRole.USER, EMPTY_NOTE)
                 continue
             left = [
                 path
@@ -893,7 +912,8 @@ class Agent:
             )
         is_local = _is_local(model)
         messages = self._to_send()
-        for _attempt in range(3):
+        effort, empty, outages = self.effort, 0, 0
+        for _attempt in range(3 + MAX_EMPTY_REPLIES + len(OUTAGE_WAITS)):
             as_text = model in self._text_models
             tools = self.toolbox.specs
             system = self.system_prompt
@@ -912,12 +932,36 @@ class Agent:
                         # Local models may first have to be loaded from disk.
                         timeout_seconds=300.0 if is_local else 90.0,
                         max_attempts=2,
+                        retry_empty=False,
                         # The gateway replaces a free model only with a local one.
                         allow_fallbacks=model == FREE_MODEL,
                         on_stream=self._stream,
-                        effort=self.effort,
+                        effort=effort,
                     )
                 )
+            except EmptyReplyError as exc:
+                empty += 1
+                if empty > MAX_EMPTY_REPLIES:
+                    raise RuntimeError(f"The model gave no answer {empty} times: {exc}") from exc
+                # The same conversation often gets the same silence, so it ends differently.
+                # The note is not kept: later steps have no use for it.
+                messages = [*self._to_send(), AnkaMessage(MessageRole.USER, EMPTY_NOTE)]
+                if exc.cut_off:  # All its room went into thinking.
+                    effort = "low"
+                continue
+            except UnreachableError as exc:
+                # At the start the user is there and hears of it at once.
+                started = report.usage.requests > 0
+                if not started or outages == len(OUTAGE_WAITS):
+                    raise
+                wait = OUTAGE_WAITS[outages]
+                outages += 1
+                self.events.notice(
+                    t("The model does not answer; trying again in {seconds} s", seconds=int(wait))
+                )
+                logger.info("Waiting %.0f s after: %s", wait, exc)
+                await asyncio.sleep(wait)
+                continue
             except RuntimeError as exc:
                 if not as_text and NO_TOOL_SUPPORT.search(str(exc)):
                     self._text_models.add(model)

@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 from anka.models.adapters.chat_format import ASSISTANT_ROLES, native_content, tool_call
 from anka.models.adapters.http import (
+    EmptyReplyError,
     ProviderError,
     post_json,
     raise_stream_error,
@@ -123,7 +124,9 @@ class GoogleAdapter(ModelAdapter):
             if isinstance(part, dict) and part.get("functionCall")
         ]
         if not content and not calls:
-            raise RuntimeError("Gemini returned no text content")
+            raise EmptyReplyError(
+                "Gemini returned no text content", candidates[0].get("finishReason")
+            )
         usage = result.get("usageMetadata", {})
         input_tokens = int(usage.get("promptTokenCount", 0))
         output_tokens = sum(

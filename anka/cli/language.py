@@ -106,6 +106,9 @@ TURKISH: Dict[str, str] = {
     "Stopped: the model kept repeating the same step": (
         "Durduruldu: model aynı adımı tekrarlayıp durdu"
     ),
+    "The model does not answer; trying again in {seconds} s": (
+        "Model yanıt vermiyor; {seconds} saniye sonra yeniden deneniyor"
+    ),
     "Stopped: the model keeps making the same call": (
         "Durduruldu: model aynı çağrıyı yapmaya devam ediyor, ilerleme yok"
     ),
