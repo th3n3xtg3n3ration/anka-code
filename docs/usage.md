@@ -126,8 +126,11 @@ Each step appears above a prompt that stays open.
 | `Enter` while Anka works | Add to the request |
 | `Esc` | Stop the current work |
 | `Shift+Tab` | Ask before edits, edit without asking, or plan only |
-| `/` | Command list; `Tab` or `Enter` inserts, `Esc` closes |
+| `/` | The most used commands; type a word after it to find one by what it does, in English or Turkish (`/back` and `/geri` find `/undo` and `/rewind`); `Tab` or `Enter` inserts, `Esc` closes |
+| `?` in an empty box | The keys, in place of the commands; any key closes the list and is kept |
 | `@path` | Mention a file; pictures are attached |
+| `@path#20-45` or `@path:20-45` | Attach only lines 20 to 45, with their numbers; a wrong range says so |
+| `@folder/` | Attach the names in a folder, not their contents |
 | `Ctrl+V` | Attach the picture in the clipboard |
 | `!command` | Run a shell command yourself |
 | `Ctrl+O` | Show the last shortened output or diff in full |
@@ -135,7 +138,11 @@ Each step appears above a prompt that stays open.
 | `Ctrl+G` | Write the request in your editor |
 | `Ctrl+J` or `Esc Enter` | New line |
 | `Tab` | Complete a command, or a name after `@` |
-| `Up` in an empty box | Take back the last request that waits |
+| `Up` in an empty box | Take back the last request that waits, or the text that `Ctrl+C` or `Esc Esc` cleared |
+| `Esc Esc` | Clear the box; in an empty box, open `/rewind` |
+| `Ctrl+S` | Put the request aside; in an empty box, bring it back. It stays in Anka's folder until sent, and is not kept when it looks like it holds a secret |
+| `Tab` on a long paste's label | Show the text of the paste again |
+| `Ctrl+Z` | Suspend Anka (macOS and Linux); `fg` brings it back |
 | `Ctrl+C` while Anka works | Stop the current work, as `Esc` does |
 | `Ctrl+L` | Clear the screen |
 | `Ctrl+C` twice, or `Ctrl+D` | Leave |
@@ -193,7 +200,7 @@ Each step appears above a prompt that stays open.
 | `/permissions` | What you allowed for good, and taking it back |
 | `/config` | Configuration files and limits |
 | `/doctor` | Diagnose the installation |
-| `/help` | Show this help |
+| `/help [all]` | Show the most used commands; `/help all` shows every command |
 | `/exit` | Leave Anka |
 
 Some commands have a short form: `/quit` and `/q` leave, `/info` shows the status, `/?` shows the help, `/models` chooses the model, `/mascot` and `/colors` open the theme, `/sessions` lists the conversations to resume, and `/tools` shows the status.
@@ -250,6 +257,17 @@ since the copy was made, by you or by another sub-agent, is refused.
 `/agents` lists this session's sub-agents with their status. Press Esc to stop them all.
 
 ## What Anka may do
+
+When Anka asks before an edit or a command, `No, and say why` (`w`) lets you
+type why. Anka gets your words and goes on without that step, where a plain
+`No, stop here` ends the turn.
+
+To write in the box with vim keys, set this in your global settings
+(`anka.yaml`); the box then says `INSERT` or `NORMAL`:
+
+```yaml
+editing: vim
+```
 
 Commands run in a sandbox: no network, no credentials, no `.env` files, and no
 writing outside the project or to its `.git`. While Anka asks before edits, the
