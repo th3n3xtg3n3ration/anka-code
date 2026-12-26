@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 from anka.cli.language import t
+from anka.execution import takeback
 from anka.execution.copies import Content, allocated, clear_abandoned, copy_file, digest, put_back
 from anka.workspace import atomic_write, config_root, resolve_workspace_path
 
@@ -125,6 +126,7 @@ class CheckpointStore:
                     t("Unknown checkpoint: {checkpoint_id}", checkpoint_id=checkpoint_id)
                 )
         manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+        takeback.taken_ok(directory, self.directory)
 
         waiting = []
         for entry in manifest["files"]:
@@ -154,6 +156,7 @@ class CheckpointStore:
             else:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 put_back(directory / entry["blob"], path, entry["mode"])
+        takeback.restore_taken(directory, self.directory)
         shutil.rmtree(directory, ignore_errors=True)
         return manifest
 

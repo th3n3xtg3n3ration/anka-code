@@ -76,6 +76,7 @@ ACTIONS: Dict[str, Action] = {
     "together": Action("/together", "", SHOW, "bring copies together: names", True),
     "race": Action("/race", "", SHOW, "models race on a task: a,b task", True),
     "undo": Action("/undo", "", ASK, "take back changes"),
+    "undo_number": Action("/undo", "", ASK, "take back request N, keep later ones: number", True),
     "rewind": Action("/rewind", "", ASK, "go back to earlier request"),
     "new": Action("/new", "", ASK, "new conversation"),
     "resume": Action("/resume", "", ASK, "continue earlier: session", True),

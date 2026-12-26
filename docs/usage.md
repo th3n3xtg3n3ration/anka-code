@@ -161,6 +161,7 @@ Each step appears above a prompt that stays open.
 | `/together [name...]` | Try the copies of this project together, then ask whether to bring them in; see below |
 | `/race MODEL,MODEL task` | Several models try one task, each in its own copy; the tests pick the try. Asks first |
 | `/undo` | Revert everything the last request changed |
+| `/undo N`, `/undo list` | Take back request N (1 is the latest) and keep the later ones; `list` shows which can be taken back, and whether each comes out cleanly |
 | `/rewind` | Go back to before an earlier request |
 | `/test` | Run the project's tests in the sandbox |
 | `/programs` | Programs Anka started, and stopping them |
@@ -471,7 +472,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka plugin add\|list\|update\|remove` | Install a plugin, list them, look for newer commits, or remove one; see below |
 | `anka acp` | Serve an editor that speaks the Agent Client Protocol |
 | `anka update` | Update Anka the way it was installed (`--check` only looks) |
-| `anka undo [checkpoint]` | Revert the last applied task, or the given checkpoint |
+| `anka undo [checkpoint]` | Revert the last applied task, or the given checkpoint; a number N takes back request N and keeps the later ones |
 | `anka login --provider <name>` | Store a provider key (`--key` gives it on the command line) |
 | `anka status`, `anka config`, `anka doctor` | Inspect the project, the settings, the installation |
 
@@ -1615,6 +1616,7 @@ a worktree with a build folder or a local `.env` is kept; caches such as `__pyca
   folder: a worktree asks again, and `/resume` in the main folder does not list its
   conversations.
 - Restore points (`/undo`) are kept per folder.
+- `/undo N` takes back an earlier request and keeps the later ones. It merges each file; when a later request changed the same lines, it refuses and writes nothing, and says which lines and request. The take back is itself a restore point, so the next `/undo` brings it back.
 - `anka worktree list` shows the worktrees made for this project. `anka worktree remove NAME`
   removes one only when it has no uncommitted or ignored files and its commits are merged
   into the main folder's branch. It asks first. It only touches worktrees Anka made.
