@@ -194,6 +194,17 @@
       }
       if (name === 'stop' || name === 'set_mode' || name === 'open_link') return { ok: true }
       if (name === 'undo') return { ok: true }
+      if (name === 'point_look' || name === 'point_mark' || name === 'point_again' || name === 'point_clear') {
+        const shot = (moved) => 'data:image/svg+xml;base64,' + btoa(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><rect width="800" height="600" fill="#f5f0ea"/>` +
+          `<rect x="60" y="60" width="680" height="120" fill="#e2dcd7"/><rect x="${40 + moved}" y="200" width="200" height="30" fill="#cfc6bd"/>` +
+          `<rect x="40" y="120" width="120" height="40" rx="8" fill="#ffd166"/><text x="60" y="146" font-size="18">Kaydet</text></svg>`)
+        const element = { tag: 'button', id: 'save', classes: ['btn', 'primary'], text: 'Kaydet', box: { x: 40, y: 120, width: 120, height: 40 }, selector: '#save', matches: 1, path: 'html > body > button' }
+        if (name === 'point_look') return { ok: true, page: { url: 'index.html', picture: shot(0), problems: ['console error: late'], loaded: true } }
+        if (name === 'point_mark') return { ok: true, point: { url: 'index.html', element, sources: ['index.html:12: <button id="save" class="btn primary">Kaydet</button>'], problems: [], picture: shot(0), attach: true } }
+        if (name === 'point_again') return { ok: true, before: shot(0), after: shot(60), element: { ...element, box: { ...element.box, width: 160 } }, moved: ['html > body > div:nth-of-type(2): moved +0 px across, +12 px down'], new_problems: [], lines: ['Other elements moved or changed size:', '- html > body > div:nth-of-type(2): moved +0 px across, +12 px down'] }
+        return { ok: true }
+      }
       if (name === 'run_task' || name === 'run_rest') return { ok: true }
       if (name === 'open_project') return { ok: true, project: null }
       return { ok: false, error: 'Bu komut bilinmiyor.' }

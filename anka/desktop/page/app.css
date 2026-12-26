@@ -269,3 +269,26 @@ code, pre { font-family: var(--mono); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* The Page view in the changes column: a picture of a page, and the element marked on it. */
+.point { padding: 16px; border-bottom: 1px solid var(--line); display: grid; gap: 12px; }
+.point h3 { font-size: 14px; margin: 0; }
+.point h4 { font-size: 13px; margin: 8px 0 4px; color: var(--sub); }
+.point-row { display: flex; gap: 8px; }
+.point-address { flex: 1; min-width: 0; min-height: 40px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; font-size: 14px; }
+.point-hint, .point-attached { margin: 0; font-size: 13px; color: var(--sub); }
+.point-attached { color: var(--ink); }
+.point-frame { position: relative; max-width: 100%; }
+.point-frame img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+.point-frame img { cursor: crosshair; }
+.point-box { position: absolute; border: 2px solid #e4572e; box-shadow: 0 0 0 1px #ffffffcc; background: rgba(228, 87, 46, 0.12); pointer-events: none; border-radius: 2px; }
+.point-facts { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 13px; }
+.point-facts dt { color: var(--sub); }
+.point-facts dd { margin: 0; overflow-wrap: anywhere; font-family: var(--mono, monospace); }
+.point-lines { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.point-line { margin: 0 0 2px 14px; text-indent: -14px; }
+.point-line::before { content: '\2022\00a0\00a0'; color: var(--sub); }
+.point-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.point-compare figure { margin: 0; min-width: 0; }
+.point-compare figcaption { font-size: 12px; color: var(--sub); margin-bottom: 4px; }
+.point-actions { display: flex; gap: 8px; flex-wrap: wrap; }
