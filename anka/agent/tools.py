@@ -1529,26 +1529,22 @@ class Toolbox(WorkspaceTools):
         lines: List[str] = []
         applied = 0
         for change in item.changes:
-            text, done = await self._apply_one(item, change, turn)
+            text, done = await self._apply_one(change, turn)
             lines.append(text)
             applied += done
-        if applied:
+        if applied == len(item.changes):  # The rest can be tried again.
             item.applied = True
+            self.subagents.release(item)
         return ToolOutcome(
             "\n".join(lines), failed=not applied, note=f"applied sub-agent {item.number}"
         )
 
-    async def _apply_one(
-        self, item: SubAgent, change: FileChange, turn: TurnContext
-    ) -> Tuple[str, int]:
+    async def _apply_one(self, change: FileChange, turn: TurnContext) -> Tuple[str, int]:
         """Refuse what cannot be applied safely; apply the rest through _change."""
         try:
             relative, target = self._relative(change.path)
         except ToolError as exc:
             return f"{change.path}: refused, {exc}", 0
-        owner = self.subagents.owner(relative)
-        if owner and owner != item.number:
-            return f"{relative}: refused, sub-agent {owner} already changed this file", 0
         current = target.read_bytes() if target.is_file() else None
         if current != change.before:
             return f"{relative}: refused, it changed in the project since the copy was made", 0
@@ -1563,7 +1559,6 @@ class Toolbox(WorkspaceTools):
             return f"{relative}: not applied, you said no", 0
         if outcome.change is None:
             return outcome.content, 0
-        self.subagents.claim(item, relative)
         return outcome.content, 1
 
     async def _tool_ask_user(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:

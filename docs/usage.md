@@ -99,7 +99,7 @@ only search and read. `write` sub-agents work on a copy of the project, may run 
 in the sandbox (never with network), and report their changes. Nothing changes until
 the model applies a finished one with `apply_delegated`: each file goes through the
 same approval as an edit, and the usual undo works. A file that changed in the project
-since the copy was made, or that another sub-agent already changed, is refused.
+since the copy was made, by you or by another sub-agent, is refused.
 `/agents` lists this session's sub-agents with their status. Press Esc to stop them all.
 
 ## What Anka may do

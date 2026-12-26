@@ -132,7 +132,6 @@ class SubAgentLedger:
 
     def __init__(self) -> None:
         self.items: List[SubAgent] = []
-        self.claims: Dict[str, int] = {}
         self._this_request = 0
         self._count = 0
         self._held = 0
@@ -179,15 +178,13 @@ class SubAgentLedger:
         self._held += size
         return True
 
-    def owner(self, relative: str) -> int:
-        """The sub-agent whose change to a file was applied, or 0."""
-        return self.claims.get(relative, 0)
-
-    def claim(self, item: SubAgent, relative: str) -> None:
-        self.claims[relative] = item.number
+    def release(self, item: SubAgent) -> None:
+        """Forget changes that were applied, so that they leave room for others."""
+        self._held -= item.held_bytes
+        item.changes, item.held_bytes = [], 0
 
     def clear(self) -> None:
-        self.items, self.claims = [], {}
+        self.items = []
         self._this_request = self._held = 0
 
     def _trim(self) -> None:
@@ -196,9 +193,7 @@ class SubAgentLedger:
             if victim is None:
                 return
             self.items.remove(victim)
-            self._held -= victim.held_bytes
-            victim.changes, victim.held_bytes = [], 0
-            self.claims = {path: n for path, n in self.claims.items() if n != victim.number}
+            self.release(victim)
 
 
 def clip(text: str, limit: int) -> str:

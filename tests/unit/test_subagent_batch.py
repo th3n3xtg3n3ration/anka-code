@@ -243,7 +243,7 @@ async def test_second_sub_agent_on_the_same_file_is_refused(project):  # noqa: F
     agent, gateway, _events = make_agent(project, scripts, answers=[YES])
     await agent.run(PARENT, model=MODEL)
     results = tool_results(gateway.requests[-1])
-    assert "cart.py: refused, sub-agent 1 already changed this file" in results[2]
+    assert "cart.py: refused, it changed in the project since the copy was made" in results[2]
     assert "return 1" in (project / "cart.py").read_text(encoding="utf-8")
 
 
@@ -389,3 +389,16 @@ async def test_the_batch_line_shows_running_sub_agents(project):  # noqa: F811
     await agent.run(PARENT, model=MODEL)
     assert any(label.startswith("Sub-agents: #1 read: search") for label in lines)
     assert any("#1 done" in label for label in lines)
+
+
+def test_applied_changes_leave_room_for_later_ones():
+    from anka.agent.subagents import MAX_HELD_BYTES, SubAgentLedger
+    from anka.execution.changes import FileChange
+
+    ledger = SubAgentLedger()
+    big = [FileChange("a.txt", None, b"x" * (MAX_HELD_BYTES - 10))]
+    first, second = ledger.start("write", "one"), ledger.start("write", "two")
+    assert ledger.keep(first, big)
+    assert not ledger.keep(second, big)
+    ledger.release(first)
+    assert ledger.keep(second, big)
