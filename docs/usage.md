@@ -502,8 +502,20 @@ per helper; nothing of it goes into the project or to a model except the text of
 /helper new a reviewer of docs   writes an agent file from words, saved after a yes
 ```
 
-The same is `anka helper list`, `show`, `task NAME TEXT [--later] [--yes]`, `work`,
-`forget`, `clear`, `new`. A run asks first, and a paid model may use up to the project's
+In a terminal the same is:
+
+```
+anka helper list
+anka helper show reviewer
+anka helper task reviewer "Read calc.py" [--later] [--yes]
+anka helper work reviewer [--yes]
+anka helper goal reviewer "Document calc.py" [--clear] [--yes] [--model MODEL]
+anka helper forget reviewer
+anka helper clear reviewer [--yes]
+anka helper new "a reviewer of docs" [--yes] [--model MODEL]
+```
+
+A run asks first, and a paid model may use up to the project's
 budget for the task. Esc stops a run; its task waits as open for the next start.
 
 A goal is a sentence on what the helper is for. Round 1 works on it, and the helper may name
