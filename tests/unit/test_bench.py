@@ -254,7 +254,7 @@ def build(task, folder, changes=()):
 async def test_a_right_solution_counts_and_the_start_does_not(task, tmp_path):
     if task.needs and shutil.which(task.needs) is None:
         pytest.skip(f"{task.needs} is not installed")
-    if WINDOWS and any(not name.endswith(".py") for name in SOLUTIONS[task.name]):
+    if WINDOWS and task.needs:
         pytest.skip("the sandbox of Windows runs only Python")
     (tmp_path / "start").mkdir()
     assert await judge(task, build(task, tmp_path / "start"))

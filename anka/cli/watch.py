@@ -46,10 +46,6 @@ T = TypeVar("T")
 def why_impossible() -> str:
     """Explain why nothing can be watched on a system without a sandbox."""
     return t(
-        "anka watch runs your tests only in a sandbox, and there is none on Windows. "
-        "Nothing was run. Inside WSL it works."
-    )
-    return t(
         "anka watch runs your tests only in a sandbox, and none works on this system. "
         "Nothing was run. `anka doctor` says more."
     )

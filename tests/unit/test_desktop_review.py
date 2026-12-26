@@ -16,15 +16,13 @@ import pytest
 from anka.agent.choices import Choice
 from anka.desktop import review
 from anka.desktop.api import Api
+from tests.unit.test_agent import needs_sandbox
 
 REPO = Path(__file__).resolve().parents[2]
 EDIT = ("edit_file", {"path": "cart.py", "old_text": "return 0", "new_text": "return sum(items)"})
 FIRST = ("edit_file", {"path": "cart.py", "old_text": "line 2\n", "new_text": "two\n"})
 LAST = ("edit_file", {"path": "cart.py", "old_text": "line 11\n", "new_text": "eleven\n"})
 NUMBERED = "".join(f"line {number}\n" for number in range(1, 13))
-POSIX_ONLY = pytest.mark.skipif(
-    sys.platform == "win32", reason="needs a sandbox, and Windows has none yet"
-)
 
 
 @pytest.fixture
@@ -120,7 +118,7 @@ def view(api, root):
     return result
 
 
-@POSIX_ONLY
+@needs_sandbox
 def test_comments_reach_the_model_as_data_with_file_and_line(project, desk, tmp_path):
     log = tmp_path / "requests.log"
     api = desk(project, log, "Noted.")
@@ -157,7 +155,7 @@ def test_a_comment_on_a_line_that_is_not_there_is_refused(project, desk, tmp_pat
     assert api.call("send_comments", {"conversation": "unknown"})["ok"] is False
 
 
-@POSIX_ONLY
+@needs_sandbox
 def test_one_hunk_and_then_one_file_are_taken_back(project, desk, tmp_path):
     (project / "cart.py").write_text(NUMBERED, encoding="utf-8")
     api = desk(project, tmp_path / "requests.log", [FIRST, LAST], "Done.")
@@ -182,8 +180,8 @@ def test_one_hunk_and_then_one_file_are_taken_back(project, desk, tmp_path):
     assert view(api, project)["last_change"] is None
 
 
-@POSIX_ONLY
-@POSIX_ONLY
+@needs_sandbox
+@needs_sandbox
 def test_a_file_changed_since_is_not_taken_back(project, desk, tmp_path):
     api = desk(project, tmp_path / "requests.log", [EDIT], "Done.")
     conversation = start(api, project)
@@ -196,7 +194,7 @@ def test_a_file_changed_since_is_not_taken_back(project, desk, tmp_path):
     assert (project / "cart.py").read_text(encoding="utf-8") == "someone else\n"
 
 
-@POSIX_ONLY
+@needs_sandbox
 def test_the_proof_card_says_not_checked_for_what_was_not(project, desk, tmp_path):
     api = desk(project, tmp_path / "requests.log", [EDIT], "Done.")
     conversation = start(api, project)
@@ -269,7 +267,7 @@ def test_no_new_line_without_a_test_is_said_and_a_proof_that_fails_is_a_warning(
     assert items["old_code"]["state"] == "warning"
 
 
-@POSIX_ONLY
+@needs_sandbox
 def test_a_comment_on_a_removed_line_is_closed_when_its_surroundings_change(
     project, desk, tmp_path
 ):
@@ -297,7 +295,7 @@ def test_a_comment_on_a_removed_line_is_closed_when_its_surroundings_change(
     assert [item["state"] for item in view(api, project)["comments"]] == [review.DONE]
 
 
-@POSIX_ONLY
+@needs_sandbox
 def test_the_proof_is_kept_with_its_conversation_and_shown_again(project, desk, tmp_path):
     log = tmp_path / "requests.log"
     first = desk(project, log, [EDIT], "Done.")
@@ -346,7 +344,7 @@ def test_the_replay_shows_what_the_user_typed_and_no_notes(tmp_path):
     assert shown == ["Hi", "fix total"]
 
 
-@POSIX_ONLY
+@needs_sandbox
 def test_an_earlier_conversation_opens_with_its_transcript_and_goes_on(project, desk, tmp_path):
     log = tmp_path / "requests.log"
     first = desk(project, log, "Hello answer.")
@@ -380,7 +378,7 @@ def test_an_earlier_conversation_opens_with_its_transcript_and_goes_on(project, 
     assert sent[-1] == ("user", "And now?")
 
 
-@POSIX_ONLY
+@needs_sandbox
 def test_the_steps_of_an_earlier_conversation_are_shown_again(project, desk, tmp_path):
     log = tmp_path / "requests.log"
     first = desk(project, log, [EDIT], "Done.")
