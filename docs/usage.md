@@ -1107,6 +1107,17 @@ time, and that is remembered in `~/.anka/free_rest.json` (no keys in it). Only t
 of the table are ever used as free; a model you named yourself is never replaced by another
 provider. Projects cannot choose these sources.
 
+When a source takes over, the console says so in one line, such as "OpenRouter's free requests
+are used up until 03:00. Going on with Google Gemini, also free." When every agreed source
+rests, the console waits until the first one comes back, and Esc stops the wait. An unattended
+task waits too, up to `unattended.wait_for_free_hours` (12 by default; 0 means it does not wait);
+a queued task shows "waits for free requests until 03:00" in `/queue`.
+
+`/model` lists "Free models, one after another" as one choice, and `/model free` picks it;
+`/status` and `anka doctor` say which source works now. A source without a key is not used:
+`/model free` says where to get one and asks whether to open that site. `/login` asks for the
+key, hidden. `anka bench --model free` names the model that answered each task.
+
 ### A model for some jobs
 
 Some jobs may take a model of their own, in `~/.anka/anka.yaml`:

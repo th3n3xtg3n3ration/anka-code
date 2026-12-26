@@ -100,4 +100,4 @@ The best of each product, taken from its own pages and code in December 2026, an
 
 ## 0.30
 
-- [ ] Free models take over from each other: a used-up daily limit moves the task to the next agreed free source with the same conversation. Done so far: the table, the order, the rest kept between sessions, login's question. Still open: one line at each change, waiting for the next source, `/model` and `/status`, skipping a source too small for a request, `anka bench --model free`.
+- [ ] Free models take over from each other: a used-up daily limit moves the task to the next agreed free source with the same conversation. Done so far: the table, the order, the rest kept between sessions, login's question, one line at each change, waiting for the next source, `/model`, `/status` and doctor, `anka bench --model free`. Still open: a limit per minute moves at once, and a source too small for a request is skipped.

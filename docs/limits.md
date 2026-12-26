@@ -6,7 +6,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.29.
 | --- | --- |
 | Tests | A change is as good as the project's tests. Behavior no test covers is not checked, and Anka only names new lines of Python, JavaScript, and Go that no test runs. JavaScript that is compiled for the tests, as Jest and most TypeScript setups do, is left out, and what ran in a Node process that was killed counts as not run. New tests are only checked for failing on the old code, not for covering every case. |
 | Models | Results depend on the model. Free models can be slow, busy, or wrong; the test run catches only some of it. |
-| Free models | Only a used-up daily limit moves a task to the next agreed source. A limit per minute still waits, the source is not yet skipped for a request that is too large, and the console does not yet say when a source comes back. Limits and reset times are as read on 26 December 2026. |
+| Free models | A source too small for a request is not skipped yet, and a limit per minute is not yet moved to the next source at once. Limits and reset times are as read on 26 December 2026. |
 | Limits in new code | Only comparisons, `and`/`or`, and defaults are tried the other way, a few per change. Some tries mean the same as the code, which costs a needless question to the model. |
 | Second look | The same model judges its own patch, so it can miss mistakes or raise false alarms. Off by default. |
 | Benchmark | Thirty tasks, six small and twenty-four harder, mostly in Python, with some in JavaScript, Go, SQL and shell. They tell weak models from capable ones, not good ones from the best, and are not comparable with public benchmarks. Other agents (`--agent`) are not sandboxed. |
