@@ -381,3 +381,37 @@ def test_sandboxed_commands_can_read_a_worktree(project, tmp_path):
 
     assert result.returncode == 0
     assert "print('hi')" in result.output
+
+
+def test_commits_of_a_branch_without_a_folder_survive_a_visit_that_changes_nothing(project):
+    session = worktree.start(project, "work")
+    (session.path / "new.py").write_text("x = 1\n", encoding="utf-8")
+    git(session.path, "add", "new.py")
+    git(session.path, "commit", "-q", "-m", "work")
+    tip = head(session.path)
+    git(project, "worktree", "remove", str(session.path))
+    again = worktree.start(project, "work")
+    assert head(again.path) == tip
+    outcome = worktree.finish(again)
+    assert not outcome.removed and outcome.reasons == ("commits on its branch",)
+    assert git(project, "rev-parse", "anka/work") == tip
+
+
+def test_a_folder_deleted_by_hand_is_made_again_from_its_branch(project):
+    session = worktree.start(project, "work")
+    shutil.rmtree(session.path)
+    again = worktree.start(project, "work")
+    assert (again.path / "app.py").is_file()
+    shutil.rmtree(again.path)
+    assert worktree.remove(project, "work", yes)
+    assert "anka/work" not in branches(project)
+
+
+def test_caches_do_not_keep_a_worktree(project):
+    (project / ".gitignore").write_text("__pycache__/\n.env\n", encoding="utf-8")
+    git(project, "add", ".gitignore")
+    git(project, "commit", "-q", "-m", "ignore")
+    session = worktree.start(project, "work")
+    (session.path / "a b" / "__pycache__").mkdir(parents=True)
+    (session.path / "a b" / "__pycache__" / "x.pyc").write_bytes(b"x")
+    assert worktree.finish(session).removed

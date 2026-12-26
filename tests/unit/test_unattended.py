@@ -196,7 +196,9 @@ async def test_nobody_is_asked_and_nothing_is_allowed_instead(project, monkeypat
     assert not await executor.execute_autonomous_task("Install it", "Autonomous")
     full, fetch, question = gateway.results()
     assert full.startswith("Error: n") and "nobody is there" in fetch
-    assert "Use your own judgment" in question
+    # The tool is not offered at all; who calls it anyway hears that it does not exist.
+    assert question.startswith("Error: unknown tool 'ask_user'")
+    assert "ask_user" not in {tool["name"] for tool in gateway.requests[0].tools}
     assert executor.last_outcome.error == "The model changed nothing: I need the network."
 
 

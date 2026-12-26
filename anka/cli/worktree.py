@@ -29,6 +29,8 @@ RESERVED = frozenset(
     | {f"lpt{number}" for number in range(1, 10)}
 )
 GIT_SECONDS = 60
+# Programs write these again by themselves.
+CACHES = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"})
 FIRST_WORDS = ("calm", "bright", "quiet", "swift", "brave", "clear", "gentle", "keen", "steady")
 SECOND_WORDS = ("otter", "falcon", "maple", "river", "cedar", "comet", "harbor", "meadow", "pine")
 
@@ -148,7 +150,12 @@ def _base_file(path: Path) -> Path:
 
 def _dirty(folder: Path) -> str:
     # Ignored files count too: they may be a build, or a local secret that nobody copied.
-    return _done(folder, "status", "--porcelain", "--ignored=matching")
+    lines = _done(folder, "status", "--porcelain", "--ignored=matching").splitlines()
+    return "\n".join(
+        line
+        for line in lines
+        if not (line.startswith("!! ") and Path(line[3:].strip('"')).name in CACHES)
+    )
 
 
 def start(cwd: Path, name: str = "") -> Session:
@@ -168,6 +175,10 @@ def start(cwd: Path, name: str = "") -> Session:
     path = (home / name).resolve()
     folder = _folder_inside(cwd, root, path)
     for entry in entries:
+        if entry.path == path and not path.exists():
+            # Someone deleted the folder. Git still counts it; the branch has the work.
+            _done(root, "worktree", "remove", str(path))
+            continue
         if entry.path == path:
             if entry.branch != branch:
                 raise WorktreeError(
@@ -189,7 +200,10 @@ def start(cwd: Path, name: str = "") -> Session:
         )
     head = _head(root)
     existing = _git(root, "rev-parse", "-q", "--verify", f"refs/heads/{branch}")
-    base = existing.stdout.strip() if existing.returncode == 0 else head
+    base = head
+    if existing.returncode == 0:
+        # Not the tip: commits it already has are work that finish() must not throw away.
+        base = _git(root, "merge-base", head, existing.stdout.strip()).stdout.strip()
     home.mkdir(parents=True, exist_ok=True)
     _base_file(path).write_text(base + "\n", encoding="utf-8")
     if existing.returncode == 0:
@@ -266,7 +280,7 @@ def remove(cwd: Path, name: str, confirm: Callable[[str], bool]) -> bool:
     root = _repository(cwd)
     entry = _owned(root, name)
     main = _entries(root)[0].path
-    if _dirty(entry.path):
+    if entry.path.is_dir() and _dirty(entry.path):
         raise WorktreeError(
             t("{name} has uncommitted or ignored files; commit or remove them first", name=name)
         )
