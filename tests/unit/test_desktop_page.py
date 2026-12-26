@@ -45,7 +45,7 @@ APP_CALLS = {
     "fit",
     "spec_plan",
 }
-TABS = ("tab_requirements", "tab_design", "tab_tasks")
+TABS = ("tab_map", "tab_requirements", "tab_design", "tab_tasks")
 MODES = ("mode_ask", "mode_auto", "mode_plan")
 
 
@@ -108,7 +108,7 @@ def test_every_text_key_is_defined_and_translated():
     script = _read("app.js")
     used = set(re.findall(r'data-t[lp]?="([a-z_]+)"', html))
     used |= set(re.findall(r"\bt\('([a-z_]+)'", script))
-    used |= set(re.findall(r"'((?:state|step|comment_state|take_back|plan)_[a-z_]+)'", script))
+    used |= set(re.findall(r"'((?:state|step|comment_state|take_back|plan|req)_[a-z_]+)'", script))
     for pair in re.findall(r"counted\([^,]+, '([a-z_]+)', '([a-z_]+)'\)", script):
         used |= set(pair)
     used |= set(TABS) | set(MODES)
@@ -173,3 +173,12 @@ def test_the_mascot_is_small_wherever_it_stands():
     assert len(places) == script.count("mascot(),") >= 4
     for place in places:
         assert re.search(rf"\.{place} svg[^{{]*{{[^}}]*width: \d+px", style), place
+
+
+def test_every_requirement_state_has_a_word_and_a_mark():
+    # A state is never only a colour: each one has its word, and the mark is hidden from readers.
+    script = _read("app.js")
+    for state in ("proved", "done", "working", "open", "changed", "fails"):
+        assert re.search(rf"\b{state}: '[^']+'", script), state
+        assert f"{state}: 'req_" in script or f"{state}: 'state_" in script, state
+    assert "'aria-hidden': 'true', text: STATE_MARKS" in script

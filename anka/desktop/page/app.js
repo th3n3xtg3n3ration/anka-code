@@ -12,7 +12,9 @@
     logs: {}, // conversation id -> what this window has seen of it
     selected: null, // {kind: 'conversation' | 'spec', root, id}; id null for a new job
     task: null, // task number the requirement panel shows
-    tab: 'tasks',
+    tab: 'map',
+    openRequirements: new Set(), // requirement numbers whose details are open
+    specFile: '', // a changed file of the spec, shown in the changes column
     open: new Set(), // step ids whose output is open
     modes: {}, // conversation id ('' for a new job) -> mode
     shownApproval: '',
@@ -38,6 +40,7 @@
   }
   const MODES = ['ask', 'auto', 'plan']
   const TABS = [
+    ['map', 'tab_map'],
     ['requirements', 'tab_requirements'],
     ['design', 'tab_design'],
     ['tasks', 'tab_tasks'],
@@ -322,8 +325,9 @@
             Boolean(selected && selected.kind === 'spec' && selected.id === spec.id),
             () => {
               state.selected = { kind: 'spec', root: entry.root, id: spec.id }
-              state.tab = 'tasks'
+              state.tab = 'map'
               state.task = null
+              state.specFile = ''
               render()
             },
           ),
@@ -715,8 +719,8 @@
       { class: 'tabs' },
       TABS.map(([name, key]) => {
         const sub =
-          name === 'requirements'
-            ? counted(((spec.map && spec.map.requirements) || []).length, 'count_item', 'count_items')
+          name === 'map' || name === 'requirements'
+            ? counted(requirementsOf(spec).length, 'count_item', 'count_items')
             : name === 'tasks'
               ? `${spec.done || 0} / ${tasks.length}`
               : ''
@@ -737,7 +741,8 @@
       }),
     )
     let panel
-    if (state.tab === 'tasks') panel = taskList(spec, root)
+    if (state.tab === 'map') panel = mapView(spec, root)
+    else if (state.tab === 'tasks') panel = taskList(spec, root)
     else panel = content(spec[state.tab])
     $('body').replaceChildren(tabs, panel)
 
@@ -751,7 +756,7 @@
     $('composer').hidden = true
     $('send-error').textContent = ''
     const detail = $('detail')
-    detail.hidden = !requirement
+    detail.hidden = !requirement || state.tab !== 'tasks'
     detail.replaceChildren(
       ...(requirement
         ? [
@@ -762,6 +767,116 @@
         : []),
     )
     renderSpecAside(spec, root)
+  }
+
+  const requirementsOf = (spec) => (spec.map && spec.map.requirements) || []
+  const STATE_MARKS = { proved: '\u2713', done: '\u2713', working: '\u25cf', open: '\u25cb', changed: '\u21bb', fails: '\u2715' }
+  const REQUIREMENT_WORDS = {
+    proved: 'req_proved',
+    done: 'state_done',
+    working: 'state_running',
+    open: 'req_open',
+    changed: 'req_changed',
+    fails: 'req_fails',
+  }
+  const TASK_WORDS = { done: 'state_done', running: 'state_running', open: 'req_open', changed: 'req_changed' }
+
+  // One row per requirement: its state in words and a mark, its sentence, and what stands behind it.
+  const requirementRow = (root, spec, item) => {
+    const tasks = (spec.tasks || []).filter((task) => (item.tasks || []).includes(task.n))
+    const files = item.files || []
+    const check = item.check
+    const open = state.openRequirements.has(item.n)
+    return node(
+      'li',
+      { class: `req ${item.state}` },
+      node(
+        'details',
+        {
+          class: 'req-details',
+          open,
+          ontoggle: (event) => {
+            if (event.target.open) state.openRequirements.add(item.n)
+            else state.openRequirements.delete(item.n)
+          },
+        },
+        node(
+          'summary',
+          {},
+          node('span', { class: 'req-mark', 'aria-hidden': 'true', text: STATE_MARKS[item.state] || '' }),
+          node('span', { class: 'req-state', text: t(REQUIREMENT_WORDS[item.state] || 'req_open') }),
+          node('span', { class: 'req-text', text: `${item.n}. ${item.text}` }),
+        ),
+        node(
+          'div',
+          { class: 'req-body' },
+          item.why ? node('p', { class: 'muted', text: item.why }) : null,
+          tasks.length
+            ? node(
+                'ul',
+                { class: 'req-tasks' },
+                tasks.map((task) =>
+                  node(
+                    'li',
+                    {},
+                    node('strong', { text: `${task.n}. ${task.text}` }),
+                    node('span', { class: 'sub', text: t(TASK_WORDS[task.state] || 'req_open') }),
+                  ),
+                ),
+              )
+            : node('p', { class: 'muted', text: t('req_no_tasks') }),
+          files.length
+            ? node(
+                'ul',
+                { class: 'req-files' },
+                files.map((file) =>
+                  node(
+                    'li',
+                    {},
+                    node('button', {
+                      type: 'button',
+                      class: 'btn link',
+                      text: file.path,
+                      onclick: () => showSpecFile(root, file.path),
+                    }),
+                    node('span', { class: 'add', text: `+${file.added || 0}` }),
+                    node('span', { class: 'del', text: `\u2212${file.removed || 0}` }),
+                  ),
+                ),
+              )
+            : null,
+          item.tests && item.tests.length
+            ? node('ul', { class: 'req-tests' }, item.tests.map((name) => node('li', {}, node('code', { text: name }))))
+            : node('p', { class: 'muted', text: t('req_no_tests') }),
+          check
+            ? node('p', {
+                class: `req-check ${check.result}`,
+                text: t(check.result === 'holds' ? 'req_check_holds' : 'req_check_fails', { input: check.input || '' }),
+              })
+            : null,
+        ),
+      ),
+    )
+  }
+
+  const mapView = (spec, root) => {
+    const items = requirementsOf(spec)
+    return node(
+      'div',
+      { class: 'map' },
+      items.length
+        ? node('ul', { class: 'reqs' }, items.map((item) => requirementRow(root, spec, item)))
+        : node('p', { class: 'empty-note', text: t('map_empty') }),
+    )
+  }
+
+  // A changed file of the spec replaces the running tasks in the changes column, until Back.
+  const showSpecFile = (root, path) => {
+    state.specFile = path
+    state.specError = ''
+    $('aside').classList.add('open')
+    $('changes-toggle').setAttribute('aria-expanded', 'true')
+    render()
   }
 
   const taskList = (spec, root) =>
@@ -825,6 +940,17 @@
     $('aside-sub').textContent = ''
     $('undo').hidden = true
     $('aside-error').textContent = ''
+    const file = state.specFile && (project(root).changes || { files: [] }).files.find((item) => item.path === state.specFile)
+    if (state.specFile) {
+      $('aside-title').textContent = state.specFile
+      $('aside-sub').textContent = ''
+      $('aside-body').replaceChildren(
+        node('div', { class: 'buttons' }, node('button', { type: 'button', class: 'btn', text: t('spec_file_back'), onclick: () => { state.specFile = ''; render() } })),
+        ...(file ? diffFile(file) : [node('p', { class: 'empty-note', text: t('spec_file_gone') })]),
+      )
+      $('aside-note').textContent = ''
+      return
+    }
     const items = (spec.tasks || [])
       .filter((task) => task.state === 'running')
       .map((task) => runCard(t('task_n', { n: task.n }), task.text))

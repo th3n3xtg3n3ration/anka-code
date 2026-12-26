@@ -352,3 +352,31 @@ code, pre { font-family: var(--mono); }
 .copy-list .btn.link { margin-left: 24px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .words { margin: 0; padding-left: 18px; font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
+
+/* The spec map: one row per requirement, its state in words and a mark, the details when opened. */
+.map { display: flex; flex-direction: column; gap: 14px; max-width: 760px; }
+.reqs { list-style: none; margin: 0; padding: 0; }
+.req { border-top: 1px solid var(--line); }
+.req:last-child { border-bottom: 1px solid var(--line); }
+.req summary {
+  display: grid; grid-template-columns: 22px 96px minmax(0, 1fr) 14px; gap: 4px 12px; align-items: baseline;
+  padding: 13px 0; cursor: pointer; list-style: none;
+}
+.req summary::after { content: "\25be"; color: var(--sub); text-align: center; }
+.req[open] summary::after { content: "\25b4"; }
+.req summary::-webkit-details-marker { display: none; }
+.req-mark { text-align: center; font-size: 15px; }
+.req-state { font-size: 13px; font-weight: 600; color: var(--sub); white-space: nowrap; }
+.req-text { font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+.req.proved .req-mark, .req.proved .req-state, .req.done .req-mark, .req.done .req-state { color: var(--good); }
+.req.working .req-mark, .req.working .req-state, .req.changed .req-mark, .req.changed .req-state { color: var(--warn); }
+.req.fails .req-mark, .req.fails .req-state { color: var(--bad); }
+.req-body { display: flex; flex-direction: column; gap: 10px; padding: 0 0 16px 130px; font-size: 14px; }
+.req-tasks, .req-files, .req-tests { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.req-tasks li, .req-files li { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.req-files .btn.link { min-height: 32px; font-family: var(--mono); font-size: 13px; }
+.req-tests code { font-size: 13px; overflow-wrap: anywhere; }
+.req-check { font-weight: 600; overflow-wrap: anywhere; }
+.req-check.holds { color: var(--good); }
+.req-check.fails { color: var(--bad); }
+.btn-row, .map .empty-note { font-size: 14px; color: var(--sub); }

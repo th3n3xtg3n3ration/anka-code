@@ -1708,6 +1708,17 @@ TURKISH: Dict[str, str] = {
     "Write {file} first": "Önce {file} dosyasını yaz",
     "Say the idea, feature or bug first": "Önce fikri, özelliği ya da hatayı yaz",
     "A spec has the requirements, the design and the tasks": "Bir belirtimde gereksinimler, tasarım ve görevler vardır",
+    "Map": "Harita",
+    "Proved": "Kanıtlandı",
+    "Open": "Açık",
+    "Fails": "Başarısız",
+    "No task serves this yet.": "Bunu karşılayan görev henüz yok.",
+    "No test is named for it yet.": "Bunun için henüz adı verilmiş bir test yok.",
+    "The check holds with the input {input}.": "Denetim {input} girdisiyle tutuyor.",
+    "The check fails with the input {input}.": "Denetim {input} girdisiyle başarısız.",
+    "No requirements yet. Write them in the Requirements tab, or plan it first.": "Henüz gereksinim yok. Gereksinimler sekmesinde yaz ya da önce planla.",
+    "Back to what runs now": "Şu an çalışanlara dön",
+    "This change is no longer in the project's changes.": "Bu değişiklik artık projenin değişikliklerinde yok.",
 }
 
 
