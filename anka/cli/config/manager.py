@@ -148,6 +148,8 @@ class UnattendedConfig(BaseModel):
     parallel: int = Field(default=1, ge=1, le=8)
     # MCP servers that unattended runs may use; their read-only tools run without a question.
     mcp_servers: List[str] = Field(default_factory=list)
+    # Keep the steps of each unattended task in the Anka folder; see anka.execution.trajectory.
+    trajectories: bool = False
 
 
 class PermissionsConfig(BaseModel):

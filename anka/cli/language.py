@@ -86,6 +86,19 @@ TURKISH: Dict[str, str] = {
     "Stopped: the model kept repeating the same step": (
         "Durduruldu: model aynı adımı tekrarlayıp durdu"
     ),
+    "Stopped: the model keeps making the same call": (
+        "Durduruldu: model aynı çağrıyı yapmaya devam ediyor, ilerleme yok"
+    ),
+    "No trajectory is kept: {exc}": "Adım kaydı tutulmuyor: {exc}",
+    "Cannot read {path}": "{path} okunamıyor",
+    "No step {number} in this file": "Bu dosyada {number} numaralı adım yok",
+    "Step {number} (line {line}): {kind}": "Adım {number} (satır {line}): {kind}",
+    "Line {line} is damaged and was skipped: {reason}": ("{line}. satır bozuk, atlandı: {reason}"),
+    "the line is longer than 2 MiB": "satır 2 MiB'tan uzun",
+    "it is not JSON": "JSON değil",
+    "it is not a step": "bir adım değil",
+    "unknown": "bilinmiyor",
+    "tokens": "jeton",
     "Paused: this took very many steps. Say continue to go on": (
         "Ara verildi: iş çok uzun sürdü. Sürdürmek için devam yaz"
     ),

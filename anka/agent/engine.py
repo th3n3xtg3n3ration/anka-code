@@ -42,6 +42,7 @@ from anka.agent.research import (
 )
 from anka.agent.skills import find_skills
 from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists
+from anka.agent.stuck import StuckWatch
 from anka.agent.subagents import (
     MAX_PARALLEL,
     MAX_SUBAGENT_STEPS,
@@ -539,6 +540,7 @@ class Agent:
 
     async def _loop(self, request: str, model: str, turn: TurnContext, report: TurnReport) -> None:
         repeats: Dict[str, int] = {}
+        watch = StuckWatch()
         repairs = 0
         nudged = False
         checked = told_leftovers = False
@@ -565,6 +567,7 @@ class Agent:
             if calls:
                 early = await self._ask_together(calls, turn, model)
                 pictures: List[Dict[str, str]] = []
+                stuck = False
                 for call in calls:
                     outcome = early.get(id(call)) or await self.toolbox.call(call, turn)
                     self._add_result(call, outcome.content, outcome.failed)
@@ -574,6 +577,7 @@ class Agent:
                         return
                     key = json.dumps([call["name"], call["arguments"], outcome.content[:500]])
                     repeats[key] = repeats.get(key, 0) + 1
+                    stuck = watch.add(call, outcome.content, outcome.failed, turn.revision) or stuck
                 if pictures:  # After all results, as the providers want them.
                     self._add(
                         MessageRole.USER,
@@ -582,6 +586,10 @@ class Agent:
                         images=pictures,
                     )
                 worst = max(repeats.values())
+                if stuck:
+                    report.status = "stopped"
+                    self.events.notice(t("Stopped: the model keeps making the same call"))
+                    return
                 if worst >= REPEAT_LIMIT:
                     report.status = "stopped"
                     self.events.notice("Stopped: the model kept repeating the same step")

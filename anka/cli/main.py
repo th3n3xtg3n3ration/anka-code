@@ -67,6 +67,7 @@ from anka.execution.isolation import isolation_available
 from anka.execution.lane import Lane
 from anka.execution.process import WINDOWS
 from anka.execution.schema import not_checkable
+from anka.execution.trajectory import check_path
 from anka.execution.untested import places
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.execution.worker import TaskWorker
@@ -328,6 +329,20 @@ if HAS_TYPER:
         except OSError as exc:
             raise typer.BadParameter(str(exc)) from exc
 
+    @app.command("inspect")
+    def inspect_cmd(
+        path: Path = typer.Argument(..., help="A file written with `anka run --trajectory`"),
+        step: Optional[int] = typer.Option(None, "--step", min=1, help="Show this step in full"),
+        as_json: bool = typer.Option(False, "--json", help="Print JSON lines instead of text"),
+    ) -> None:
+        """Show what a run did, step by step, from a trajectory file."""
+        from anka.cli.trajectory_view import show_trajectory
+
+        try:
+            show_trajectory(path.expanduser(), step=step, as_json=as_json)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+
     @app.command("run")
     def run_cmd(
         task: str = typer.Argument(
@@ -385,6 +400,9 @@ if HAS_TYPER:
         output_schema: Optional[Path] = typer.Option(
             None, "--output-schema", help="A JSON Schema file; the answer also comes in its shape"
         ),
+        trajectory: Optional[Path] = typer.Option(
+            None, "--trajectory", help="Keep the steps of this run as JSON lines in FILE"
+        ),
         deny: List[str] = DENY_OPTION,
         allow: List[str] = ALLOW_OPTION,
         mcp: List[str] = typer.Option(
@@ -395,6 +413,12 @@ if HAS_TYPER:
     ) -> None:
         """Run one task on a copy, test it, and ask before applying."""
         _narrowed(Policy(), deny, allow)  # Before anything is spent on a rule that is wrong.
+        if trajectory is not None:
+            trajectory = trajectory.expanduser()
+            try:
+                check_path(trajectory)
+            except ValueError as exc:
+                raise typer.BadParameter(str(exc)) from exc
         if as_json and as_events:
             raise typer.BadParameter(t("Use either --json or --events"))
         if timeout is not None and not (0 < timeout < float("inf")):  # Not NaN, either.
@@ -448,6 +472,7 @@ if HAS_TYPER:
         executor.second_look = executor.second_look or second_look
         executor.policy = _narrowed(executor.policy, deny, allow)
         executor.secrets = known_secrets()  # What a saved task keeps must not hold them.
+        executor.trajectory_file = trajectory
         executor.continues = continues
         executor.effort = chosen_effort or executor.effort
         executor.allow_test_changes = allow_test_changes

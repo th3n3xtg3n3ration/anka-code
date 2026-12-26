@@ -366,6 +366,33 @@ If the work rewrote the script that the command runs (such as `sh check.sh`), a 
 does not count. `/goal` shows the state of the last goal, and `/goal clear` drops it.
 A goal lasts for this console session only.
 
+### Keeping the steps of a run
+
+`anka run --trajectory steps.jsonl` writes what the run did, one step per JSON
+line: the task, each message, each tool call and its result, the usage of each
+request, the test results and the outcome. The file is private (0600), is never
+written through a symbolic link, and has the keys and tokens Anka knows hidden.
+It stops growing at 20 MB. An existing file is replaced only if it is an earlier
+trajectory or empty; any other file is refused, so `--trajectory main.py` cannot
+destroy your work. An interrupted run still records how it ended.
+
+Set `unattended: trajectories: true` in your own settings to keep one file per
+unattended task in the Anka folder (`trajectories/`); a project file cannot switch
+this on. That folder keeps the newest 50 files and at most 200 MB: before a new
+file is made, the oldest files beyond those limits are deleted. Only regular
+files named the way Anka names them are ever deleted.
+
+Read it with `anka inspect steps.jsonl`, `anka inspect steps.jsonl --step 7` for
+one step in full, or `--json` for JSON lines. Such a file may come from anyone,
+so control characters are removed from what is shown and damaged lines are reported and skipped.
+
+The loop also stops early when the model is stuck. Results count: the same call
+failing three times with the same error, ignoring numbers, or six times with any
+error, and two calls taking turns, A, B, A, B, A, B, with the same results each
+time, all with nothing changed in between. A change made by a command, such as
+`sed`, counts as a change. Program tools (`start_program`, `read_program`,
+`stop_program`) never count by themselves, so waiting for a server is not stopped.
+
 ### Again and again
 
 ```bash
