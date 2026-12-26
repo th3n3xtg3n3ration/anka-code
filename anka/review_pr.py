@@ -658,6 +658,11 @@ class FixOutcome:
         source = self.after if self.after is not None else self.review
         return [finding for finding in source.findings if finding.severity == "important"]
 
+    @property
+    def failed(self) -> bool:
+        """Also true when a check said FAIL without naming an important finding."""
+        return (self.after if self.after is not None else self.review).failed
+
     def as_dict(self) -> Dict[str, Any]:
         data = self.review.as_dict()
         data["fix"] = {
@@ -870,7 +875,7 @@ def _known_secrets() -> List[str]:
 def show_fix(console: Console, fix: FixOutcome) -> None:
     """Say what the repair did with the important findings, and what remains."""
     if fix.note:
-        console.print(Text(printable(fix.note), LOOK.warn if fix.remaining else LOOK.muted))
+        console.print(Text(printable(fix.note), LOOK.warn if fix.failed else LOOK.muted))
     if not fix.applied:
         return
     console.print(Text(t("Repaired: {names}", names=printable(", ".join(fix.files)))))
@@ -883,7 +888,7 @@ def show_fix(console: Console, fix: FixOutcome) -> None:
     for finding in fix.remaining:
         where = f"{printable(finding.path)}:{finding.line}"
         console.print(Text(t("Still there: {where}", where=where), LOOK.warn))
-    if fix.after is not None and not fix.remaining:
+    if fix.after is not None and not fix.failed:
         console.print(Text(t("No important findings remain."), LOOK.good))
 
 

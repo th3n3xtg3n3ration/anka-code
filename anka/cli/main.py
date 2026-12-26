@@ -722,10 +722,7 @@ if HAS_TYPER:
             show_fix(console, outcome)
         else:
             show_review(console, outcome)
-        if fix:
-            if outcome.remaining:
-                raise typer.Exit(code=1)
-        elif outcome.failed:
+        if outcome.failed:
             raise typer.Exit(code=1)
 
     @app.command("comments")

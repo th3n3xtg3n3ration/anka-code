@@ -279,6 +279,13 @@ def test_the_command_exits_zero_without_important_findings(branch, monkeypatch):
     assert read(branch) == BAD
 
 
+def test_a_check_that_fails_without_a_finding_still_fails(branch):
+    assert fix(branch, ScriptedGateway(reply([], "FAIL"))).failed
+    repaired = ScriptedGateway(reply([FINDING]), REPAIR, "Fixed.", reply([], "FAIL"))
+    outcome = fix(branch, repaired)
+    assert outcome.applied and outcome.remaining == [] and outcome.failed
+
+
 def test_the_command_refuses_a_pull_request_without_reaching_github(branch, monkeypatch):
     gateway = ScriptedGateway()
     monkeypatch.setattr(review_pr, "_default_gateway", lambda: gateway)
