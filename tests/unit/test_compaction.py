@@ -1,5 +1,7 @@
 """Summaries: an empty or absurdly short answer is never kept; what is left is still whole."""
 
+import pytest
+
 from anka.agent import engine
 from anka.agent.engine import Agent, RewindPoint
 from anka.agent.events import AgentEvents
@@ -74,3 +76,28 @@ def test_the_answer_follows_the_window():
     assert engine.summary_tokens(8_000) == 1_000
     assert engine.summary_tokens(32_000) == 4_000
     assert engine.summary_tokens(1_000_000) == 8_192
+
+
+async def test_without_any_answer_the_conversation_stays_as_it_is(tmp_path):
+    class Down(ScriptedGateway):
+        async def execute_request(self, request):
+            raise RuntimeError("no connection")
+
+    agent = Agent(Down(), tmp_path, AgentEvents())
+    agent.messages = conversation()
+    with pytest.raises(RuntimeError, match="no connection"):
+        await agent.compact(MODEL)
+    assert len(agent.messages) == 5
+
+
+async def test_a_second_summary_takes_over_the_requests_once(tmp_path):
+    first, second = "First summary. " * 50, "Second summary. " * 50
+    agent = Agent(ScriptedGateway(first, second), tmp_path, AgentEvents())
+    agent.messages = conversation()
+    await agent.compact(MODEL)
+    agent.messages.append(AnkaMessage(USER, "Now add a test"))
+    await agent.compact(MODEL)
+    text = agent.messages[0].content
+    assert "First summary" not in text and "Second summary" in text
+    listed = text.split(engine.SUMMARY_HEAD)[0].strip().splitlines()[1:]
+    assert listed == ["- Add a total to cart.py", "- Also keep the tests green", "- Now add a test"]

@@ -22,6 +22,9 @@ New for you:
 
 Repaired:
 
+- An empty or far too short summary of a long conversation is never kept. Anka asks again with less
+  text, and else writes down your requests, the plan and the changed files itself. Your requests
+  now stay word for word.
 - The build caches of all projects together stay below 6 GB. Before, only each one had a limit.
 
 ## 0.29.0 (2026-12-26)

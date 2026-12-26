@@ -114,6 +114,8 @@ MIN_SUMMARY_TOKENS = 500
 # A summary shorter than this (or than a fiftieth of its transcript) counts as no summary.
 SUMMARY_CHARS_LEAST = 200
 # The shorter transcripts tried after an unusable summary, and the answers that the last one keeps.
+REQUESTS_HEAD = "[The user's requests, word for word]"
+SUMMARY_HEAD = "[Summary of the conversation so far]"
 SUMMARY_LEVELS = ("whole", "short results", "words")
 WORDS_ANSWERS = 5
 REPEAT_WARNING = 3
@@ -1270,7 +1272,7 @@ class Agent:
         window = self.gateway.context_window(model)
         summary = await self._summary(model, window, usage, keep)
         requests = _requests_text(self.messages, window)
-        text = f"[Summary of the conversation so far]\n{summary}"
+        text = f"{SUMMARY_HEAD}\n{summary}"
         if requests:
             text = f"{requests}\n\n{text}"
         if self.turn is None or self.turn.mode not in {UNATTENDED, "research"}:
@@ -1301,10 +1303,12 @@ class Agent:
         # window after the answer and the system prompt is the room for the transcript.
         room = window - answer - (len(system) + 2) // 3
         limit = max(room, MIN_SUMMARY_TOKENS) * 3
+        failure: Optional[Exception] = None
+        answered = False
         for level in SUMMARY_LEVELS:
             transcript = _transcript(self.messages, level, limit)
             try:
-                response = await self.gateway.execute_request(
+                response = await self._answer(
                     GatewayRequest(
                         prompt=transcript,
                         system_prompt=system,
@@ -1318,12 +1322,16 @@ class Agent:
                 )
             except Exception as exc:  # The next, shorter transcript may still work.
                 logger.warning("summary failed (%s): %s", level, exc)
+                failure = exc
                 continue
+            answered = True
             if usage is not None:
                 usage.record(response)
             summary = THINKING.sub("", response.text).strip()
             if len(summary) >= min(SUMMARY_CHARS_LEAST, len(transcript) // 50):
                 return summary
+        if failure is not None and not answered:
+            raise failure  # No model was reached at all; the conversation stays as it is.
         return _plain_summary(self.messages, self.points, limit)
 
     async def aside(self, question: str, model: str, usage: TaskUsage) -> str:
@@ -1532,17 +1540,21 @@ def _transcript(messages: Sequence[AnkaMessage], level: str, limit: int) -> str:
 
 def _requests_text(messages: Sequence[AnkaMessage], window: int) -> str:
     """The user's requests, word for word; when they do not fit, each keeps its first part."""
-    asked = [
-        item.metadata.get("typed") or item.content
-        for item in messages
-        if item.role is MessageRole.USER and not item.content.startswith(("[Note:", "[Summary of"))
-    ]
+    asked: List[str] = []
+    for item in messages:
+        if item.role is not MessageRole.USER or item.content.startswith(("[Note:", "[Summary of")):
+            continue
+        if item.content.startswith(REQUESTS_HEAD):  # An earlier summary: only its requests.
+            listed = item.content[len(REQUESTS_HEAD) :].split(SUMMARY_HEAD, 1)[0].strip()
+            asked.extend(text for text in ("\n" + listed).split("\n- ") if text.strip())
+        else:
+            asked.append(item.metadata.get("typed") or item.content)
     budget = max(summary_tokens(window) * 2, SUMMARY_CHARS_LEAST) * 4
     if sum(len(text) for text in asked) > budget:
         share = max(budget // max(len(asked), 1), 120)
         asked = [text if len(text) <= share else text[: share - 6] + " [...]" for text in asked]
-    listed = "\n".join(f"{number}. {text}" for number, text in enumerate(asked, start=1))
-    return f"[The user's requests, word for word]\n{listed}" if listed else ""
+    listed = "\n".join(f"- {text}" for text in asked)
+    return f"{REQUESTS_HEAD}\n{listed}" if listed else ""
 
 
 def _plain_summary(

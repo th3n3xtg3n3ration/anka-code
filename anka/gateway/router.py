@@ -276,9 +276,12 @@ class AIGateway:
             if until > now:
                 self._slow_until.update({item.id: until for item in source.models})
             for item in source.models:
-                refused = self._free_rests.get(free.REFUSED + item.id, 0.0)
-                if refused > now:
-                    self._slow_until[item.id] = refused
+                own = max(
+                    self._free_rests.get(item.id, 0.0),
+                    self._free_rests.get(free.REFUSED + item.id, 0.0),
+                )
+                if own > now:
+                    self._slow_until[item.id] = own
 
     def list_available_models(self) -> List[str]:
         """Return list of supported models across configured and default providers."""
@@ -567,12 +570,9 @@ class AIGateway:
         return any(m != model and self._slow_until.get(m, 0.0) <= now for m in rested)
 
     def _rest_minute(self, model: str, error: ProviderError) -> None:
-        """Rest a free source for the time its provider named, in memory only."""
+        """Rest a free model for the time its provider named, in memory only."""
         wait = MINUTE_REST_SECONDS if error.retry_after is None else error.retry_after
-        source = free.source_of(model)
-        ids = [item.id for item in source.models] if source else [model]
-        for name in ids:
-            self._slow_until[name] = time.time() + wait
+        self._slow_until[model] = time.time() + wait
 
     def _moved(self, leaving: Tuple[str, str], to_model: str) -> str:
         """Say, as a FREE_MOVED event, which source gave way to which, and why."""
@@ -596,15 +596,18 @@ class AIGateway:
         logger.info("Free model %s is not available until %s", model, until)
 
     def _rest_used_up(self, model: str, error: ProviderError) -> None:
-        """Keep a used-up model out of use until its limit comes back; free sources rest together."""
+        """Keep a used-up model out of use until its limit comes back.
+
+        Google and Groq count each model by itself, so the others of a source go on.
+        """
         now = time.time()
         source = free.source_of(model)
         if source is None:
             self._slow_until[model] = now + USED_UP_COOLDOWN_SECONDS
             return
         until = free.rest_until(source, now, error.reset_at)
-        self._slow_until.update({item.id: until for item in source.models})
-        self._free_rests[source.provider] = until
+        self._slow_until[model] = until
+        self._free_rests[model if len(source.models) > 1 else source.provider] = until
         self._free_rests = free.save_rests(self._free_rests, free.rests_path())
         logger.info("Free source %s is used up until %s", source.provider, until)
 

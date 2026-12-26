@@ -595,7 +595,7 @@ async def test_two_processes_keep_the_later_rest(monkeypatch):
         "free/gemini/gemini-3.8-flash", ProviderError(DAILY, status=429, reset_at=None)
     )
     rests = free.load_rests(free.rests_path())
-    assert set(rests) == {"openrouter", "gemini"}
+    assert set(rests) == {"openrouter", "free/gemini/gemini-3.8-flash"}
     assert rests["openrouter"] > time.time()
     assert second_process._free_rests["openrouter"] == rests["openrouter"]
 
