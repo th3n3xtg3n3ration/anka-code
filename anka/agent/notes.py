@@ -61,8 +61,8 @@ KEYS = re.compile(
 # "PASSWORD=hunter2", "api_key: abcd1234", "the password is hunter2". The name alone is fine:
 # "the token is in .env".
 ASSIGNED = re.compile(
-    r"(?:pass(?:word|wd|phrase)?|secret|token|api[_ -]?key|access[_ -]?key|private[_ -]?key|"
-    r"credentials?)\w*[\"']?\s*[:=]\s*[\"']?[^\s\"'<{$]{4,}",
+    r"(?:pass(?!e[sd]\b|ing\b)(?:word|wd|phrase)?|secret|token|api[_ -]?key|access[_ -]?key|"
+    r"private[_ -]?key|credentials?)\w*[\"']?\s*[:=]\s*[\"']?[^\s\"'<{$]{4,}",
     re.IGNORECASE,
 )
 # "the password is hunter2": the value is the last word of the note, so "is stored in the vault"
