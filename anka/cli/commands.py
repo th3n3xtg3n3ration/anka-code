@@ -125,12 +125,18 @@ COMMAND_LIST = (
         anytime=True,
     ),
     Command("/status", "Project, model, and safety at a glance", "Project", anytime=True),
-    Command("/new", "Start a new conversation", "Conversation"),
+    Command("/new", "Start a new conversation", "Conversation", "[private]"),
     Command(
         "/resume",
-        "Continue an earlier conversation; words find one, from claude or from codex takes one up",
+        "Continue an earlier conversation; words find one, delete removes one, "
+        "from claude or from codex takes one up",
         "Conversation",
-        "[words | from claude]",
+        "[words | delete | from claude]",
+    ),
+    Command(
+        "/attach",
+        "Give the output of the last !! command to the model with the next request",
+        "Project",
     ),
     Command(
         "/fork",

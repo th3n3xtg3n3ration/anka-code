@@ -390,6 +390,37 @@ def _at_terminal() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
+def _delete_saved(name: str, yes: bool) -> None:
+    """Delete one saved conversation, after asking unless --yes is given."""
+    console, manager = make_console(), SessionManager()
+    try:
+        summary = manager.info(name)
+        present = (manager.storage_dir / f"{name}.json").is_file()
+    except ValueError as exc:
+        console.print(f"[red]{escape(t('Unknown conversation: {name}', name=name))}[/red]")
+        raise typer.Exit(code=1) from exc
+    if not present:
+        console.print(f"[red]{escape(t('Unknown conversation: {name}', name=name))}[/red]")
+        raise typer.Exit(code=1)
+    title = printable(summary.title or summary.first_request if summary else name)[:60]
+    when = datetime.fromtimestamp(summary.updated).strftime("%Y-%m-%d %H:%M") if summary else "?"
+    if not yes:
+        if not sys.stdin.isatty():
+            console.print(f"[red]{escape(t('Add --yes to delete without a question'))}[/red]")
+            raise typer.Exit(code=1)
+        question = t(
+            'Delete "{title}" from {when}? Its requests, answers and kept results are removed for good. '
+            "The changes it made to files stay in the undo history.",
+            title=title,
+            when=when,
+        )
+        if not typer.confirm(question):
+            console.print(Text(t("Kept."), "dim"))
+            return
+    manager.remove(name)
+    console.print(f"[green]✓[/green] {escape(t('Deleted: {title}', title=title))}")
+
+
 def _facts(facts: Dict[str, str]) -> None:
     table = Table.grid(padding=(0, 2))
     for name, value in facts.items():
@@ -1961,9 +1992,16 @@ if HAS_TYPER:
             "", "--search", "-s", help="Only those whose title, requests, or answers hold this text"
         ),
         limit: int = typer.Option(20, "--limit", "-n", min=1, max=500, help="How many at most"),
+        delete: str = typer.Option(
+            "", "--delete", help="Delete the conversation with this id, and what is kept for it"
+        ),
+        yes: bool = typer.Option(False, "--yes", help="Delete without asking"),
         root: Optional[Path] = ROOT_OPTION,
     ) -> None:
         """List the saved conversations of this project, newest first."""
+        if delete:
+            _delete_saved(delete, yes)
+            return
         workspace, console = resolve_workspace(root), make_console()
         found, unreadable = SessionManager().summaries(str(workspace), search.strip(), limit)
         # One line each in a terminal; a pipe or a file gets the whole text, for grep.

@@ -83,6 +83,7 @@ from anka.agent.websearch import WebSearch
 from anka.cli.config import ConfigManager
 from anka.cli.config.manager import ConfigError
 from anka.cli.language import t
+from anka.conversation.private import PrivateFolder
 from anka.conversation.session import ConversationTurn, SessionManager
 from anka.conversation.tools import ToolError
 from anka.execution import why
@@ -367,6 +368,9 @@ class Agent:
         self.toolbox.notes = notes
         self.toolbox.policy = policy or Policy()
         self.checkpoints = checkpoints or CheckpointStore(self.root_path)
+        # Set while a private conversation goes on; what it replaced is kept in _kept_normal.
+        self.private: Optional[PrivateFolder] = None
+        self._kept_normal: Optional[tuple] = None
         self.messages: List[AnkaMessage] = []
         self.system_prompt = ""
         self.context_tokens = 0
@@ -405,6 +409,32 @@ class Agent:
         self._intent_noted = False
 
     # Conversation -------------------------------------------------------
+
+    def start_private(self) -> None:
+        """Begin a private conversation: its files go to a temporary folder; no notes are kept."""
+        self.end_private()
+        folder = PrivateFolder()
+        self._kept_normal = (self.sessions, self.checkpoints, self.toolbox.notes)
+        self.private = folder
+        self.sessions = SessionManager(folder.folder / "sessions")
+        self.checkpoints = CheckpointStore(self.root_path, folder.folder / "checkpoints")
+        self.toolbox.keep = self.sessions.keep_result
+        self.toolbox.kept = self.sessions.read_result
+        self.toolbox.notes = None
+        self.new_conversation()
+
+    def end_private(self) -> bool:
+        """End a private conversation and remove what it kept; True if one was going on."""
+        folder = self.private
+        if folder is None:
+            return False
+        self.sessions, self.checkpoints, self.toolbox.notes = self._kept_normal
+        self.toolbox.keep = self.sessions.keep_result
+        self.toolbox.kept = self.sessions.read_result
+        self.private, self._kept_normal = None, None
+        self.new_conversation()
+        folder.end()
+        return True
 
     def new_conversation(self) -> None:
         """Forget everything said so far."""
@@ -676,8 +706,8 @@ class Agent:
 
     def _keep_why(self, request: str, model: str, report: TurnReport, checkpoint: Any) -> None:
         """Keep which request wrote the changed lines; a failure here never fails the turn."""
-        if not checkpoint.changed:
-            return
+        if not checkpoint.changed or self.private is not None:
+            return  # A private conversation writes no record of who changed what.
         try:
             session = self.sessions.get_or_create_session()
             why.remember(

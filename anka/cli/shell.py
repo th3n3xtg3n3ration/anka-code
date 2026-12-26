@@ -71,6 +71,8 @@ from anka.cli import (
 )
 from anka.cli import together as copies
 from anka.cli import worktree as worktrees
+from anka.cli.capture import Capture
+from anka.cli.capture import given as output_given
 from anka.cli.commands import (
     COMMAND_LIST,
     COMMANDS,
@@ -115,12 +117,12 @@ from anka.cli.ui.spending import totals
 from anka.cli.ui.style import apply_look, duration, make_console, printable
 from anka.cli.ui.task_view import SideBySide
 from anka.cli.worktree import WorktreeError
+from anka.conversation import private as private_folder
 from anka.conversation.export import as_markdown, export_name, write_new
 from anka.conversation.session import ConversationSession
 from anka.execution import autocommit, takeback
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.awake import KeepAwake
-from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import commands_isolated, isolation_available
 from anka.execution.lane import Lane
 from anka.execution.process import GIT
@@ -187,6 +189,23 @@ the network or change .git need access full. End with the address of the pull re
 
 
 SEARCH_HINT = 100
+
+
+# Commands that keep something on disk or start work that outlives the conversation.
+PRIVATE_REFUSED = frozenset(
+    {
+        "/resume",
+        "/fork",
+        "/remember",
+        "/memory",
+        "/queue",
+        "/work",
+        "/spec",
+        "/loop",
+        "/when",
+        "/goal",
+    }
+)
 
 
 class ExitConsole(Exception):
@@ -258,6 +277,11 @@ class AnkaInteractiveShell:
             history_path=config_root() / "history",
             resource_names=lambda: self.mcp.resource_names(),
         )
+        # Tab in the empty box gives the output of the last `!!` command to the model.
+        self.screen.take_offer = self._attach_output
+        # Output of a `!!` command: offered once it ends, then given with the next request.
+        self._offered: Optional[Tuple[str, str]] = None
+        self._to_send: Optional[Tuple[str, str]] = None
         self.notifier = Notifier(
             self.cfg.notify, self.root_path, self.screen.ring, sound=self.cfg.notify_sound
         )
@@ -401,9 +425,11 @@ class AnkaInteractiveShell:
         for name in ("SIGHUP", "SIGTERM"):
             if task is not None and os.name == "posix":
                 asyncio.get_running_loop().add_signal_handler(getattr(signal, name), task.cancel)
+        private_folder.clear_stale()  # What a console left behind when it was killed.
         try:
             await self.screen.run(self._serve)
         finally:
+            self.agent.end_private()
             self._stop_timer("", show=False)
             self.programs.close()
             await self.mcp.close()
@@ -522,6 +548,13 @@ class AnkaInteractiveShell:
         if name.startswith("/") and "/" not in name[1:]:
             command = resolve_command(name)
             if command is not None:
+                if self.agent.private is not None and command.name in PRIVATE_REFUSED:
+                    raise RuntimeError(
+                        t(
+                            "{command} is not kept in a private conversation. /new ends it.",
+                            command=command.name,
+                        )
+                    )
                 await self.handlers[command.name](argument)
                 return
             if name.lower().startswith("/mcp:"):
@@ -691,6 +724,10 @@ class AnkaInteractiveShell:
         console, self._console_turn = self._console_turn, False
         # A template from the project must not attach the user's files.
         typed = text if typed is None else typed
+        if self._to_send is not None:
+            command, output = self._to_send
+            self._to_send = None
+            text = f"{output_given(command, output)}\n\n{text}"
         before = (self.last_request, self.view.last_answer)
         self.last_request = (text, typed)
         images, problems = await asyncio.to_thread(find_images, typed, self.root_path)
@@ -890,6 +927,9 @@ class AnkaInteractiveShell:
         return await self.screen.choose_async(question, options) == "yes"
 
     async def _run_shell(self, command: str) -> None:
+        if command.startswith("!"):
+            await self._run_captured(command[1:].strip())
+            return
         if not command:
             self.console.print(f"[dim]{t('Usage: {usage}', usage='!ls')}[/dim]")
             return
@@ -904,6 +944,51 @@ class AnkaInteractiveShell:
         if code:
             self.console.print(f"[yellow]{t('exit code {code}', code=code)}[/yellow]")
         self.agent.tell(f"the user ran `{command}` themselves (exit code {code})")
+
+    async def _run_captured(self, command: str) -> None:
+        """`!!command`: run it with its output kept, so that the user can give it to the model."""
+        if not command:
+            self.console.print(f"[dim]{t('Usage: {usage}', usage='!!ls')}[/dim]")
+            return
+        self._offered = None  # Only the newest output is offered.
+        box = Capture(command, self.root_path)
+        box.start()
+        try:
+            while not box.done():
+                await asyncio.sleep(0.1)
+        except asyncio.CancelledError:
+            box.stop()
+            raise
+        code, text = box.code(), box.text()
+        if text.strip():
+            self.console.print(Text(printable(text)), highlight=False)
+        if code:
+            self.console.print(f"[yellow]{t('exit code {code}', code=code)}[/yellow]")
+        self.agent.tell(f"the user ran `{command}` themselves (exit code {code})")
+        if text.strip():
+            self._offered = (command, text)
+            offer = t(
+                "Press Tab, or type /attach, to give this output to the model with the next request."
+            )
+            self.console.print(Text(offer, LOOK.muted))
+
+    def _attach_output(self) -> bool:
+        """Give the offered output to the model with the next request; True if there was one."""
+        if self._offered is None:
+            return False
+        self._to_send, self._offered = self._offered, None
+        given = t(
+            "Given to the model with the next request: {command}",
+            command=printable(self._to_send[0]),
+        )
+        self.console.print(Text(given, LOOK.muted))
+        return True
+
+    async def _command_attach(self, _argument: str) -> None:
+        if not self._attach_output():
+            raise RuntimeError(
+                t("There is no output to give to the model. Run a command with !! first")
+            )
 
     async def _start_user_program(self, command: str) -> None:
         """A command of the user that keeps running; it has the user's own rights, as ! has."""
@@ -1325,7 +1410,7 @@ class AnkaInteractiveShell:
         if argument.strip():
             await self._take_back(argument.strip())
             return
-        manifest = Redo(CheckpointStore(self.root_path)).undo()
+        manifest = Redo(self.agent.checkpoints).undo()
         self.console.print(
             f"[green]✓ {t('Undone:')}[/green] {escape(manifest['description'])}", highlight=False
         )
@@ -1337,7 +1422,7 @@ class AnkaInteractiveShell:
         self.agent.toolbox.forget()
 
     async def _command_redo(self, _argument: str) -> None:
-        manifest = Redo(CheckpointStore(self.root_path)).redo()
+        manifest = Redo(self.agent.checkpoints).redo()
         self.console.print(
             f"[green]✓ {t('Redone:')}[/green] {escape(manifest['description'])}", highlight=False
         )
@@ -1351,7 +1436,7 @@ class AnkaInteractiveShell:
 
     async def _take_back(self, argument: str) -> None:
         """Take back request N and keep the later ones; ``list`` shows which can be taken back."""
-        store = CheckpointStore(self.root_path)
+        store = self.agent.checkpoints
         if argument == "list":
             rows = takeback.overview(store)
             if not rows:
@@ -1629,14 +1714,36 @@ class AnkaInteractiveShell:
         self._side = None
         self.screen.in_side = False
 
-    async def _command_new(self, _argument: str) -> None:
+    async def _command_new(self, argument: str) -> None:
         self._leave_side()
+        words = argument.strip().lower()
+        if words not in ("", "private"):
+            raise RuntimeError(t("Say /new or /new private"))
+        self._offered = self._to_send = None
+        if words == "private":
+            self.agent.start_private()
+            self.screen.set_private(True)
+            self.state.context = 0.0
+            self.console.print(
+                Text(
+                    t("New private conversation. Nothing of it stays on this computer."), LOOK.muted
+                )
+            )
+            return
+        if self.agent.end_private():
+            self.console.print(
+                Text(t("The private conversation ended. Nothing of it was kept."), LOOK.muted)
+            )
+        self.screen.set_private(False)
         self.agent.new_conversation()
         self.state.context = 0.0
         self.console.print(f"[dim]{t('New conversation.')}[/dim]")
 
     async def _command_resume(self, argument: str) -> None:
         words = argument.strip()
+        if words == "delete" or words.startswith("delete "):
+            await self._delete_conversation(words[len("delete") :].strip())
+            return
         if words.startswith("from "):
             await self._resume_from(words[5:].strip().lower())
             return
@@ -1660,6 +1767,56 @@ class AnkaInteractiveShell:
             if not argument:
                 return
         self._resume(argument)
+
+    async def _delete_conversation(self, target: str) -> None:
+        """Delete an earlier conversation after asking; a number of the list, or its id, names it."""
+        listed = self._earlier_sessions()
+        if target.isdigit() and 1 <= int(target) <= len(listed):
+            name = listed[int(target) - 1].session_id
+        elif target:
+            name = target
+        else:
+            if not listed:
+                raise RuntimeError(t("There are no earlier conversations in this project"))
+            options = [
+                Option(
+                    session.session_id,
+                    printable(session.title or " ".join(session.turns[0].user_prompt.split()))[:50],
+                    f"{session.turns[-1].timestamp[:16].replace('T', ' ')} · "
+                    + counted(len(session.turns), "{count} turn", "{count} turns"),
+                )
+                for session in listed
+            ]
+            name = await self.screen.choose_async(t("Which conversation to delete?"), options) or ""
+            if not name:
+                return
+        manager = self.agent.sessions
+        try:
+            summary = manager.info(name)
+            present = (manager.storage_dir / f"{name}.json").is_file()
+        except ValueError as exc:
+            raise RuntimeError(t("Unknown conversation: {name}", name=name)) from exc
+        if not present:
+            raise RuntimeError(t("Unknown conversation: {name}", name=name))
+        active = manager.active_session()
+        if active is not None and active.session_id == name:
+            raise RuntimeError(
+                t("This conversation is open now. Start a new one with /new, then delete it")
+            )
+        title = printable(summary.title or summary.first_request if summary else name)[:60]
+        when = (
+            datetime.fromtimestamp(summary.updated).strftime("%Y-%m-%d %H:%M") if summary else "?"
+        )
+        question = t(
+            'Delete "{title}" from {when}? Its requests, answers and kept results are removed for good. '
+            "The changes it made to files stay in the undo history.",
+            title=title,
+            when=when,
+        )
+        if not await self._yes(question):
+            return
+        manager.remove(name)
+        self.console.print(f"[green]✓[/green] {t('Deleted: {title}', title=title)}")
 
     async def _resume_from(self, source: str) -> None:
         """Take up a conversation of Claude Code or Codex that was kept for this folder."""
@@ -2096,7 +2253,7 @@ class AnkaInteractiveShell:
 
     def _restore_points(self) -> Set[str]:
         """The names of the restore points of this project, which a change makes new."""
-        return {path.name for path in CheckpointStore(self.root_path)._list()}
+        return {path.name for path in self.agent.checkpoints._list()}
 
     async def _command_point(self, argument: str) -> None:
         if argument.strip() == "again":

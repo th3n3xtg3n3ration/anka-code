@@ -178,6 +178,9 @@ Each step appears above a prompt that stays open.
 | `/activity` | What Anka is doing now: the plan, its steps, helpers and programs; `Ctrl+T` opens it |
 | `/status` | Project, model, and safety at a glance |
 | `/new` | Start a new conversation |
+| `/new private` | Start a private conversation: nothing of it stays on this computer. It writes no session file, no notes and no `why` record, and its typed text is not kept in the input history. Its undo works while it lasts. `/new` or leaving ends it and removes what it kept. `/resume`, `/fork`, `/remember`, `/memory`, `/queue`, `/work`, `/spec`, `/loop`, `/when` and `/goal` are not available in it. Usage counts still count its tokens and cost, without any text |
+| `/attach` | Give the output of the last `!!` command to the model with the next request (Tab in the empty box does the same) |
+| `/resume delete [number or session-id]` | Delete an earlier conversation after asking: its requests, answers and kept results go for good; the changes it made to files stay in the undo history. A conversation that is open now is not deleted |
 | `/resume [session-id]` | Continue an earlier conversation. `/resume parser` finds this project's conversations with those words; `/resume all parser` looks in every project, and a match from another project is only named: start Anka in its folder. `/resume from claude` or `/resume from codex` takes up a conversation of those agents kept for this folder; its text goes to the model you use, and Anka asks first |
 | `/side <question>` | Ask on the side, with everything known so far and all tools. `/side back` returns and leaves a short summary; `/side drop` leaves nothing. Files changed there stay changed |
 | `/fork` | Try again from an earlier request in a copy of the files; `/fork 3 new request` |
@@ -272,6 +275,12 @@ since the copy was made, by you or by another sub-agent, is refused.
 `/agents` lists this session's sub-agents with their status. Press Esc to stop them all.
 
 ### Finding and going on with conversations
+
+`!command` runs on your terminal, as before, so editors and other full-screen programs work; its output
+is not kept. `!!command` runs with its output kept: the output is shown, with secrets masked and at most
+20,000 characters (the start and the end). Then press Tab in the empty box, or type `/attach`, to give it
+to the model with your next request. Such a command gets no terminal, so a program that needs one
+(an editor, a pager) cannot run with `!!`; use `!` for it.
 
 When you leave Anka, one line says how to go on: `anka --continue` for the latest conversation
 of the folder, or `anka` and then `/resume` with the name. `/resume` by itself lists them.
@@ -540,7 +549,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka worktree together [NAME...] [--bring-in \| --remove]` | Try copies together on one result; bring them in as uncommitted changes, or remove brought copies |
 | `anka work` | Run queued tasks without questions. Options: `--watch`, `--total-budget`, `--parallel`, `--attempts`, `--retry-model`, `--effort`, `--allow-untested`, `--allow-test-changes`, `--model`, `--allow`, `--deny`, `--root` |
 | `anka usage` | Requests, tokens, and cost per day and per model (`--days`, `--json`) |
-| `anka sessions` | The saved conversations of this project (`--search`, `--limit`, `--root`) |
+| `anka sessions` | The saved conversations of this project (`--search`, `--limit`, `--root`). `--delete ID` deletes one after asking; without a terminal add `--yes` |
 | `anka permissions list`, `anka permissions check <action>` | The rules of deny, ask and allow, and what they say about one action (`--access`, `--allow`, `--deny`, `--root`) |
 | `anka desktop [folder]` | Open Anka Desktop, see below |
 | `anka away [since]` | One short page: what waits for you first, then what was decided, then what finished. `--json`, `--root` |

@@ -321,11 +321,31 @@ class SessionManager:
             os.replace(path, path.with_name(f"compactions-damaged-{uuid.uuid4().hex[:8]}.json"))
 
     def remove(self, session_id: str) -> None:
-        """Delete a conversation with everything kept beside it."""
+        """Delete a conversation with everything kept beside it, and its lines in the why record.
+
+        A link is removed as a link: what it points to, outside the data folder, stays.
+        """
         self._validate_session_id(session_id)
         (self.storage_dir / f"{session_id}.json").unlink(missing_ok=True)
-        shutil.rmtree(self.session_folder(session_id), ignore_errors=True)
+        folder = self.session_folder(session_id)
+        if folder.is_symlink():
+            folder.unlink()
+        else:
+            shutil.rmtree(folder, ignore_errors=True)
         self._known.pop(session_id, None)
+        from anka.execution import why  # Imported here: the why record is not needed otherwise.
+
+        why.forget_session(session_id)
+
+    def info(self, session_id: str) -> Optional[SessionSummary]:
+        """What a stored conversation is called and when it was used; None if it cannot be read."""
+        self._validate_session_id(session_id)
+        path = self.storage_dir / f"{session_id}.json"
+        try:
+            found = _summary(json.loads(path.read_text(encoding="utf-8")), path, "")
+        except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
+            return None
+        return found[1] if found else None
 
     def list_sessions(self, limit: int = 10) -> List[ConversationSession]:
         """Return the most recently used conversations that contain a turn."""
