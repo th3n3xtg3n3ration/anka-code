@@ -1,6 +1,6 @@
 # Known limits
 
-What Anka Code cannot do yet, or where you should be careful. Version 0.31.
+What Anka Code cannot do yet, or where you should be careful. Version 0.32.
 
 | Area | Limit |
 | --- | --- |
@@ -10,6 +10,8 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.31.
 | Free models | One source taking over from another was tried with a stand-in server only; Gemini, Groq, Z.ai and Cloudflare were not yet asked with a real key. Limits and reset times are as read on 26 December 2026, and providers change them. |
 | Limits in new code | Only comparisons, `and`/`or`, and defaults are tried the other way, a few per change. Some tries mean the same as the code, which costs a needless question to the model. |
 | Page steps | `use_page` clicks and types in headless Chrome, one page at a time. It has no drag and no hover, and it does not play inside frames. A dialog is answered with OK. The cover check looks only at the one element a step acts on, so other overlaps are not checked. A page that never rests is left after five seconds. A kept test of a page on this computer runs in a turn only while a server that Anka started in the conversation runs. |
+| Taking back an earlier request | `/undo N` works only when no later request built on the same lines; otherwise it changes nothing. After it, go back to an Anka older than 0.32 only with care: that version does not know such a take back. |
+| Background commands | A request ends only when its background tests and commands that may change files have ended; Esc stops them. Keeping the computer awake was tried on macOS only. |
 | Second look | The same model judges its own patch, so it can miss mistakes or raise false alarms. Off by default. |
 | Benchmark | Thirty tasks, six small and twenty-four harder, mostly in Python, with some in JavaScript, Go, SQL and shell. They tell weak models from capable ones, not good ones from the best, and are not comparable with public benchmarks. Other agents (`--agent`) are not sandboxed. |
 | Languages | Tests of Python, npm, Go, Rust, Maven, RSpec, Rake, Swift packages, and `make test` are found without settings, and Gradle on Linux; others need `validation.commands`. Packages must have been downloaded once. Gradle and .NET tests cannot run in the macOS sandbox, because they need local connections. Tests of Android projects and of Swift packages for iPhone are not run. |

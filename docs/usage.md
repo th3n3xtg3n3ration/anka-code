@@ -215,8 +215,8 @@ The console starts in the language of the computer if it speaks it, otherwise in
 English: English, Turkish, German, Spanish, French, Italian, Brazilian Portuguese,
 Russian, Simplified Chinese, Japanese, and Korean. `/language de` switches, and the
 choice is remembered. Answers come in the language you write in, whatever the console
-speaks. Windows under 60 columns and terminals without colors show the
-console without the mascot.
+speaks. The mascot greets you when Anka starts; windows under 60 columns and
+terminals without colors do without it.
 
 The same language applies to the commands: `anka doctor`, `anka status`, `anka queue list`
 and the other commands print in it, from the moment the command starts. Output for programs
@@ -324,8 +324,9 @@ Programs that keep running, such as `npm run dev`, start outside the sandbox and
 only after you agree. Anka reads their output and can open their pages. They end
 when Anka stops them, when you do with `/programs`, or when you leave.
 
-While Anka works, a line above the box counts what runs: tasks, helpers and
-programs. `Ctrl+T` (or `/activity`) opens the details: the plan with each step's
+The console prints one line per step. What a successful command printed, and a
+long diff, wait behind `Ctrl+O`; a failed command shows its last lines. When helpers
+or programs run beside the request, a line above the box counts them. `Ctrl+T` (or `/activity`) opens the details: the plan with each step's
 actions and how long they took, and the last sentence Anka said during a step.
 Up and Down choose a row, Enter opens it, Esc or `Ctrl+T` closes the panel. A
 click works too; while the panel is open the mouse is not used for selecting text.
@@ -947,7 +948,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       # Install what your tests need here.
-      - uses: th3n3xtg3n3ration/anka-code@v0.31.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.32.0
         with:
           model: openrouter/free
         env:
@@ -1025,7 +1026,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
-      - uses: th3n3xtg3n3ration/anka-code@v0.31.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.32.0
         with:
           pull-request: ${{ github.event.pull_request.number }}
           model: openrouter/free

@@ -113,7 +113,7 @@ TURKISH: Dict[str, str] = {
     "Number": "Numara",
     "No keyboard input any more. Anka phone stopped.": "Klavye girdisi kalmadı. Anka telefon durdu.",
     "Choose one of the numbers above": "Yukarıdaki numaralardan birini seç",
-    "Use a time such as 3h, 2d, yesterday, or a date such as 2026-12-25 09:00": "3h, 2d, dün ya da 2026-12-25 09:00 gibi bir zaman yaz",
+    "Use a time such as 3h, 2d, yesterday, or a date such as 2026-12-25 09:00": "3h, 2d, yesterday ya da 2026-12-25 09:00 gibi bir zaman yaz",
     "Waits for you": "Senin cevabını bekliyor",
     "Decided without you": "Senin yerine karar verdim",
     "Finished": "Bitti",

@@ -1308,8 +1308,9 @@ class Toolbox(WorkspaceTools):
             raise ToolError(f"{MAX_RUNNING} programs are running already; stop one first")
         if turn.mode in READ_ONLY_MODES and access != "read":
             raise ToolError(f"{turn.mode} mode: only commands with access read can run")
-        if turn.mode in {"auto", UNATTENDED} and access == "read":
+        if turn.mode in {"auto", UNATTENDED} and access == "read" and not background:
             access = "write"  # Files may be changed anyway; caches and builds just work.
+        # A background command keeps "read": the request then need not wait for its end.
         hosts: List[str] = []
         if access == "net":
             # Never falls back to "full" when the sandbox is missing.

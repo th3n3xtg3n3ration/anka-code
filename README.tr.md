@@ -86,7 +86,8 @@ Pencere mi istersin? `anka desktop` açar. Tarayıcıda bir sayfa değil, bir uy
 **Sen konuşursun, o yapar**
 
 - Komut ezberletmez: "ne kadar harcadım?", "testler geçene kadar uğraş", "önce planla".
-- Çalışırken dinler. İstediğin an yaz; Anka sonraki adımında okur.
+- Çalışırken dinler. İstediğin an yaz; Anka sonraki adımında okur. `/side` işin yanında soru sorar.
+- Ne bulduğunu ve sırada ne olduğunu söyler. Her adım bir satır; gerisi `Ctrl+T` ile açılır.
 - On bir dil konuşur; `/language` ile değiştirirsin.
 - Resim ve PDF alır: terminale sürükle ya da `Ctrl+V` yap.
 
@@ -104,6 +105,7 @@ Pencere mi istersin? `anka desktop` açar. Tarayıcıda bir sayfa değil, bir uy
 
 - Dosya değişmeden önce farkı görürsün. `Shift+Tab` serbest düzenlemeye ya da yalnızca planlamaya geçirir.
 - Sen izin vermedikçe komutlar internetsiz, şifrelerine ve proje dışına erişmeden çalışır.
+- `anka why app.py:12` bir satırın arkasındaki isteği, testlerini ve seçimlerini söyler.
 - İş bitince bir kart neyin test edildiğini, neyin edilmediğini ve kaça mal olduğunu söyler.
 
 **Sen yokken sürdürür**
@@ -112,6 +114,7 @@ Pencere mi istersin? `anka desktop` açar. Tarayıcıda bir sayfa değil, bir uy
   başarılı olana dek çalışır, `/loop` bir isteği yineler.
 - `anka issue 12` bir GitHub sorununu test edilmiş bir pull request'e çevirir, `anka ci` başarısız
   denetimleri onarır, `anka review` bir pull request'i inceler.
+- `anka phone` işi evdeki telefonunda gösterir ve durdurur. `/away` kaçırdıklarını anlatır.
 - En çok dört alt ajan aynı anda bütün birer iş alır.
 
 **Düzenine uyar**
@@ -137,14 +140,12 @@ Bunların hepsi için düz cümle yeter. Komutlar, kısa yolu sevenler için dur
 | `/review` · `/commit` · `/pr` | Değişiklikleri inceler, commit eder, pull request açar |
 | `/goal pytest` · `/loop 5m …` | Bir komut başarılı olana dek çalışır ya da bir isteği yineler |
 | `son yaptığını geri al` | Komutların yaptığı her şeyi böyle de isteyebilirsin |
-| `/undo` · `/rewind` | Son isteği geri alır ya da daha geriye döner |
+| `/undo` · `/undo 3` · `/redo` | Son isteği ya da daha eski birini geri alır, sonra geri getirir |
+| `/why app.py:12` | Bir satırı hangi isteğin yazdığını ve neyin sınadığını gösterir |
+| `/away` | Sen yokken ne bittiğini, neyin seni beklediğini gösterir |
 | `/remember` | Sonraki konuşmalar için not alır |
 | `/model` · `/theme` | Modeli, renkleri ve maskotu seçer |
 | `/help` | Geri kalan her şeyi gösterir |
-
-Köşedeki küçük anka kuşu o an ne yapıldığını gösterir.
-
-![Maskotun hâlleri: boşta, düşünüyor, okuyor, arıyor, yazıyor, çalıştırıyor, planlıyor, bekliyor, mutlu, üzgün](docs/assets/moods.png)
 
 ## Belgeler
 

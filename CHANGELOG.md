@@ -3,6 +3,38 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.32.0 (2026-12-27)
+
+New for you:
+
+- **A plain console.** One quiet line per step; the output of a command that went well waits behind
+  `Ctrl+O`. The answer stands out, and one line below it says how long it took and what changed. The
+  frame around the input is gone, and the mascot greets you and then leaves the room to the work.
+- **Anka tells what it does.** It says in a sentence what it found and what comes next. `Ctrl+T` opens
+  the steps, helpers and programs that run now. Anka Desktop shows the same, folded when done.
+- **Why is this line here?** `anka why app.py:12` names the request that wrote a line, the model, the
+  tests that ran after it and the choices it made. The record stays on your computer.
+- **Take back one earlier request and keep the later ones.** `/undo 3` does it when the later ones do
+  not build on it; otherwise it changes nothing and says why. `/redo` brings back what `/undo` took.
+- **What happened while you were away.** `/away` lists what finished, what Anka decided without you
+  and what waits for you, without a model.
+- **Look and stop from your phone.** `anka phone` shows the work on a phone in your home network,
+  paired with a code. Look and stop only.
+- **Ask on the side.** `/side` opens a conversation beside the work; nothing of it reaches the main one
+  unless you bring its answer.
+- **Go on with a conversation of Claude Code or Codex**: `/resume from claude`, `/resume from codex`. It is read as old
+  data, with secrets hidden.
+- **Long commands in the background.** `Ctrl+B`, or Anka starts them that way itself. A request still
+  waits for tests and for commands that may change files. The computer stays awake meanwhile.
+- **An easier input.** "No, and say why" lets the work go on with your reason. `Ctrl+S` puts a request
+  aside. `@app.py#20-45` attaches those lines, `@src/` the names in a folder. Commands are found by
+  what they do, `?` shows the keys, and there are vim keys as a setting.
+- **Notices that say the result**, with a sound if you like.
+- The roadmap lists 358 features of seventeen other agents and what Anka does about each.
+
+Changed: a plain line per step replaces the longer blocks in the console. `anka run` and pipes print
+as before.
+
 ## 0.31.0 (2026-12-26)
 
 New for you:

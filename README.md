@@ -86,7 +86,8 @@ installs what it needs after asking.
 **You talk, it works**
 
 - Needs no commands: "how much did I spend?", "keep at it until the tests pass", "plan it first".
-- Listens while it works. Type at any time; Anka reads it at its next step.
+- Listens while it works. Type at any time; Anka reads it at its next step. `/side` asks beside it.
+- Says what it found and what comes next. One line per step; `Ctrl+T` shows the rest.
 - Speaks eleven languages; `/language` switches.
 - Takes pictures and PDF files: drop them into the terminal, or press `Ctrl+V`.
 
@@ -105,6 +106,7 @@ installs what it needs after asking.
 - You see the diff before a file changes. `Shift+Tab` switches to editing freely, or to planning only.
 - Commands run without network, without your credentials, and without access outside the project,
   unless you allow one.
+- `anka why app.py:12` names the request behind a line, with its tests and its choices.
 - After a job, a card says what was tested, what was not, and what it cost.
 
 **It goes on without you**
@@ -113,6 +115,7 @@ installs what it needs after asking.
   command succeeds, `/loop` repeats a request.
 - `anka issue 12` turns a GitHub issue into a tested pull request, `anka ci` repairs failed checks,
   `anka review` reviews a pull request.
+- `anka phone` shows the work on your phone at home, and stops it. `/away` tells what you missed.
 - Up to four sub-agents take whole tasks at the same time.
 
 **It fits in**
@@ -138,14 +141,12 @@ Plain words are enough for all of this. The commands are there if you like them 
 | `/review` · `/commit` · `/pr` | Check your changes, commit them, open a pull request |
 | `/goal pytest` · `/loop 5m …` | Work until a command succeeds, or repeat a request |
 | `take back what you just did` | Or anything else a command below does |
-| `/undo` · `/rewind` | Take back the last request, or go back further |
+| `/undo` · `/undo 3` · `/redo` | Take back the last request or one before it, and bring it back |
+| `/why app.py:12` | See which request wrote a line, and what tested it |
+| `/away` | See what finished and what waits for you |
 | `/remember` | Note something for all later conversations |
 | `/model` · `/theme` | Choose the model, the colors, and the mascot |
 | `/help` | See everything else |
-
-The small phoenix in the corner shows what Anka is doing.
-
-![The mascot's moods: idle, thinking, reading, searching, writing, running, planning, waiting, happy, sad](docs/assets/moods.png)
 
 ## Documentation
 
