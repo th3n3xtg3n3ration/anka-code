@@ -1,5 +1,5 @@
 name: Anka Code
-description: Solves an issue and opens a pull request with a tested change.
+description: Solves an issue and opens a pull request, or reviews a pull request and comments on it.
 branding:
   icon: sunrise
   color: orange
@@ -13,6 +13,9 @@ inputs:
   budget:
     description: Most USD to spend
     default: "2"
+  pull-request:
+    description: Number of a pull request to review and comment on, instead of solving an issue
+    default: ""
   options:
     description: Further options of "anka issue", such as --allow-test-changes
     default: ""
@@ -33,6 +36,7 @@ runs:
         python3 -m venv "$RUNNER_TEMP/anka"
         "$RUNNER_TEMP/anka/bin/pip" install -q "$SOURCE"
     - name: Solve the issue
+      if: inputs.pull-request == ''
       shell: bash
       env:
         ISSUE: ${{ inputs.issue }}
@@ -45,3 +49,19 @@ runs:
         git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
         # OPTIONS is split into words on purpose; the workflow's author wrote it.
         "$RUNNER_TEMP/anka/bin/anka" issue "$ISSUE" --model "$MODEL" --budget "$BUDGET" --comment $OPTIONS
+    - name: Review the pull request
+      if: inputs.pull-request != ''
+      shell: bash
+      env:
+        PULL_REQUEST: ${{ inputs.pull-request }}
+        MODEL: ${{ inputs.model }}
+        BUDGET: ${{ inputs.budget }}
+        OPTIONS: ${{ inputs.options }}
+        GH_TOKEN: ${{ env.GH_TOKEN || github.token }}
+      run: |
+        if [ -z "${OPENAI_API_KEY:-}${ANTHROPIC_API_KEY:-}${OPENROUTER_API_KEY:-}${GEMINI_API_KEY:-}${DEEPSEEK_API_KEY:-}" ]; then
+          echo "::error::No model key is set. Pass one from a secret, such as OPENROUTER_API_KEY. Pull requests from forks get no secrets, so they cannot be reviewed."
+          exit 1
+        fi
+        # OPTIONS is split into words on purpose; the workflow's author wrote it.
+        "$RUNNER_TEMP/anka/bin/anka" review --pr "$PULL_REQUEST" --model "$MODEL" --budget "$BUDGET" --comment $OPTIONS

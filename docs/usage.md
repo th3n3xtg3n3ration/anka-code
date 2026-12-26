@@ -512,6 +512,66 @@ remain. The exit code is 1 while an important finding remains.
 `--fix` does not work with `--pr` or `--comment`, and it refuses when a file named by a finding
 has uncommitted changes. `--json` adds a `fix` object, and each finding has a `fixed` flag.
 
+### Reviewing pull requests in GitHub Actions
+
+To have every pull request reviewed by itself, add `.github/workflows/anka-review.yml` to your
+project. It uses the same action as the issue workflow above, with `pull-request` set:
+
+```yaml
+name: Anka review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+concurrency:
+  group: anka-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  review:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # The base branch is checked out, not the pull request: its code is only read, never run.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+      - uses: th3n3xtg3n3ration/anka-code@v0.26.0
+        with:
+          pull-request: ${{ github.event.pull_request.number }}
+          model: openrouter/free
+          budget: "2"
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+  fork:
+    if: github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: |
+          echo "::notice::Anka review is skipped: pull requests from forks get no secrets."
+```
+
+- The pull request's code is never run or installed in the job that holds the key. The
+  reviewers read its files, as `anka review --pr` always does, and nothing from it runs.
+- The workflow uses `pull_request`, not `pull_request_target`, so a pull request cannot
+  reach the secrets through its own workflow file.
+- Pull requests from forks get no secrets from GitHub, so the review job is skipped and the
+  `fork` job says so. Nothing is worked around.
+- The job can read the code and write comments, nothing else: `contents: read` and
+  `pull-requests: write`. It never approves, requests changes, or merges.
+- `budget` is the most USD one run may spend. A run over its budget stops with an error.
+- A newer run for the same pull request cancels the older one. A run that finds the same
+  problems again posts nothing new, because the comments it made carry a hidden marker.
+- Anka is installed from the tag in `uses:`, a released version, never from the pull request.
+  Use the release that has the `pull-request` input.
+- If no model key is set, the job stops with an error that says so.
+- The job fails when an important finding is found, as `anka review` does. Make it a required
+  check only if you want that.
+
 ### Trying again
 
 Set in `~/.anka/anka.yaml` how hard Anka should try:
