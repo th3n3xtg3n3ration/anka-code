@@ -70,7 +70,7 @@ def wait_text(back_at: float) -> str:
 
 def show_move(kind: str, fragment: str, notice: Callable[[str], None]) -> bool:
     """Tell the user about a change of free source; True when the event was one."""
-    if kind != free.MOVED:
+    if kind != free.FREE_MOVED:
         return False
     line = move_line(fragment)
     if line:
@@ -138,4 +138,5 @@ def setup_lines(items: List[free.SourceState]) -> List[str]:
                     label=item.label,
                 )
             )
-    return lines
+    # A source with several models is named once.
+    return list(dict.fromkeys(lines))

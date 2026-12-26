@@ -69,7 +69,9 @@ def run_checks(workspace: Path, credentials: CredentialManager) -> List[Check]:
             (bool(count), name, f"{endpoint.url} · {count} models" if count else endpoint.url)
         )
     free_items = free.states(credentials.load_credentials())
-    checks.append((free_notes.usable(free_items), "Free models", free_notes.summary(free_items)))
+    # Without a free source, another provider is no fault.
+    fine = free_notes.usable(free_items) or bool(providers or endpoints)
+    checks.append((fine, "Free models", free_notes.summary(free_items)))
     local = list_local_models(credentials.load_credentials().ollama_host)
     checks.append(
         (

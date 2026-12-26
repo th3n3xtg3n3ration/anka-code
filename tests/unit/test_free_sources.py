@@ -278,12 +278,12 @@ def test_a_free_error_says_when_and_which_source_comes_back():
     assert "OpenRouter comes back first, at " in str(error)
 
 
-def test_local_time_gives_the_weekday_only_beyond_a_day():
+def test_local_time_gives_the_date_only_beyond_a_day():
     now = utc(2026, 12, 26, 12)
     soon = now + 3_600
     assert free.local_time(soon, now) == time.strftime("%H:%M", time.localtime(soon))
     later = now + 3 * 86_400
-    assert free.local_time(later, now) == time.strftime("%a %H:%M", time.localtime(later))
+    assert free.local_time(later, now) == time.strftime("%Y-%m-%d %H:%M", time.localtime(later))
 
 
 def test_states_say_what_each_free_model_waits_for(monkeypatch):

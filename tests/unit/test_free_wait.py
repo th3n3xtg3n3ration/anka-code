@@ -3,6 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
+from anka.agent import engine
 from anka.cli.config.manager import AnkaCLIConfig, UnattendedConfig
 from anka.cli.free_notes import wait_text
 from anka.execution.worker import TaskWorker
@@ -127,3 +128,17 @@ async def test_the_worker_notes_the_wait_of_its_task(tmp_path):
     await worker.run()
     assert seen == [BACK]
     assert store.list(tmp_path)[0].wait_until is None
+
+
+async def test_the_pause_follows_the_clock_on_the_wall(monkeypatch):
+    """A computer that slept for hours goes on at once instead of waiting the rest again."""
+    now, slept = [1_000.0], []
+
+    async def sleep(seconds):
+        slept.append(seconds)
+        now[0] += 7_200.0
+
+    monkeypatch.setattr(engine.time, "time", lambda: now[0])
+    monkeypatch.setattr(engine.asyncio, "sleep", sleep)
+    await engine._pause(3_600.0)
+    assert slept == [30.0]

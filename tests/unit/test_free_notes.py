@@ -16,7 +16,7 @@ BACK = 1_800_000_000.0
 
 
 def payload(why, back_at=BACK, source="OpenRouter", target="Google Gemini"):
-    return free.moved_payload(source, target, why, back_at)
+    return free.moved_event(source, target, why, back_at)
 
 
 @pytest.fixture
@@ -43,7 +43,7 @@ def test_each_reason_has_its_own_line(english):
 def test_a_damaged_event_says_nothing(english):
     assert move_line("not json") == ""
     assert move_line("[1, 2]") == ""
-    assert move_line(payload("unknown-reason")) == ""
+    assert move_line('{"from": "A", "to": "B", "why": "unknown-reason"}') == ""
 
 
 def test_every_language_has_its_own_line(monkeypatch):

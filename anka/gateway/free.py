@@ -201,12 +201,12 @@ def moved_event(source_from: str, source_to: str, why: str, back_at: Optional[fl
 
 
 def local_time(back_at: float, now: Optional[float] = None) -> str:
-    """Return a time on this computer: "03:00", with the weekday when it is 24 hours away or more."""
+    """Return a time on this computer: "03:00", with the date when it is 24 hours away or more."""
     now = time.time() if now is None else now
     when = time.localtime(back_at)
     if abs(back_at - now) < 24 * 3600:
         return time.strftime("%H:%M", when)
-    return time.strftime("%a %H:%M", when)
+    return time.strftime("%Y-%m-%d %H:%M", when)
 
 
 def states(creds: Any, now: Optional[float] = None) -> List[SourceState]:

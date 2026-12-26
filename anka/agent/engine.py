@@ -235,6 +235,13 @@ class RewindPoint:
     changed: List[str] = field(default_factory=list)
 
 
+async def _pause(seconds: float) -> None:
+    """Wait by the clock on the wall: a computer that slept meanwhile does not wait longer."""
+    end = time.time() + seconds
+    while (left := end - time.time()) > 0:
+        await asyncio.sleep(min(left, 30.0))
+
+
 class Agent:
     """One conversation about one project."""
 
@@ -271,7 +278,7 @@ class Agent:
         self.free_wait_limit = math.inf
         self.free_wait_unattended = False
         self.clock: Callable[[], float] = time.time
-        self.pause: Callable[[float], Awaitable[Any]] = asyncio.sleep
+        self.pause: Callable[[float], Awaitable[Any]] = _pause
         self.sessions = session_manager or SessionManager()
         self.validator = validator
         self.max_repairs = max_repairs
