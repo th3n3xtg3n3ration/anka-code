@@ -35,7 +35,26 @@ is true and a test or a measurement shows it. Work goes from the top down; the f
 
 Steps 10 and 11 need the owner of the project: accounts, and people.
 
-New ideas go below and wait until a step is done, so that the road does not grow while it is walked.
+New ideas wait under "Later" until a step is done, so that the road does not grow while it is walked.
+
+## How Anka gets ahead
+
+Copying what others have makes Anka equal, not better. These parts belong to steps 5 and 8. Each one
+answers a cause for which tasks are lost, found in our own runs, in the open source of other agents, or
+in [published measurements](docs/research.md). A part stays only if paired runs show that it helps.
+
+| | Part | Why it should win |
+| --- | --- | --- |
+| | **Never dies in silence** | An empty, cut-off or stuck reply is answered with the next concrete step instead of ending the task. |
+| | **Understands clumsy models** | Calls written as text, wrong names and nearly right edits are read as they were meant, if there is only one meaning. |
+| | **Room for small models** | Context, tools and old results are measured by the window the model really has. |
+| | **Proof picks the winner** | Several tries, and the one whose new test fails on the old code and passes on the new is taken. |
+| | **Knows each model** | Anka counts, on this computer only, which edits, calls and formats go wrong with a model, and offers it those that work. |
+| | **Points at the code** | The request starts with the places whose names fit it, and an edit with the tests that belong to it. |
+| | **A small team of free models** | One writes, another reads the change without knowing the request, a third steps in when both fail. |
+| | **Learns from the project** | What finally worked, such as how to run the tests, is remembered with its proof and dropped when it fails. |
+| | **Shows its proof** | Every finished task says what was tested, what was not, and how to see it for yourself. |
+| | **Open numbers** | Anyone can repeat the comparison with one command, and the tasks we lose are listed too. |
 
 ## Later
 
