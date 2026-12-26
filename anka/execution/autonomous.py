@@ -262,9 +262,9 @@ class AutonomousExecutor:
     ) -> None:
         self.root_path = (root_path or Path.cwd()).resolve()
         self.console = console or Console()
-        self.view = TaskView(self.console)
+        self._view: Any = TaskView(self.console)
         # Lets `anka screen` show the run; the events still reach the view.
-        self.watch = LiveWatch(self.view, self.root_path)
+        self.watch = LiveWatch(self._view, self.root_path)
         # Off when the caller draws ``view`` itself.
         self.live = live
         self.plan = PlanRenderer(self.console)
@@ -327,6 +327,15 @@ class AutonomousExecutor:
         self.max_rounds = MAX_ROUNDS
         self._before: Optional[ConditionResult] = None
         self.last_outcome: Optional[TaskOutcome] = None
+
+    @property
+    def view(self) -> Any:
+        """Where the run is shown; the agent reaches it through the watch."""
+        return self._view
+
+    @view.setter
+    def view(self, view: Any) -> None:
+        self._view = self.watch.inner = view
 
     async def execute_autonomous_task(
         self,

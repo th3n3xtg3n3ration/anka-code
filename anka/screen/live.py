@@ -27,7 +27,7 @@ MAX_TEXT_CHARS = 300
 MAX_STEPS = 60
 MAX_FILES = 200
 # Tools that start another agent; the screen shows them as sub-agents.
-SUBAGENT_TOOLS = ("research", "ask_agent")
+SUBAGENT_TOOLS = ("research", "ask_agent", "delegate")
 
 
 def live_directory() -> Path:
