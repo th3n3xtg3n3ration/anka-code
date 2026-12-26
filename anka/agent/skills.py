@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
+from anka.agent import trust
 from anka.agent.plugins import enabled
 from anka.conversation.tools import SENSITIVE_NAMES
 from anka.workspace import config_root
@@ -44,7 +45,7 @@ class Skill:
             raise RuntimeError(f"{relative} is too large or not text")
         text = data.decode("utf-8", errors="replace")
         if relative:
-            return text
+            return trust.show(text)
         _head, body = split_head(text)
         others = sorted(
             item.relative_to(root).as_posix()
@@ -52,12 +53,12 @@ class Skill:
             if item.is_file() and item != path and not item.name.startswith(".")
         )[:MAX_LISTED_FILES]
         listing = f"\n\nFiles of this skill, in {root}:\n" + "\n".join(others) if others else ""
-        return f"{body.strip()}{listing}"
+        return trust.show(f"{body.strip()}{listing}")
 
 
 def find_skills(root_path: Path) -> Dict[str, Skill]:
     """Return all skills by name; the project's own come first."""
-    places = [root_path / name for name in FOLDERS]
+    places = [root_path / name for name in FOLDERS] if trust.allowed(root_path) else []
     places += [config_root() / "skills", Path.home() / FOLDERS[1], Path.home() / FOLDERS[2]]
     found: Dict[str, Skill] = {}
     for place in places:

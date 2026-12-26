@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from anka.agent import trust
 from anka.agent.plugins import NAME, enabled
 from anka.agent.prompts import safe_to_send
 from anka.cli.language import t
@@ -328,13 +329,16 @@ class OwnCommand:
 def own_commands(root_path: Path) -> Dict[str, OwnCommand]:
     """Read ``commands/*.md`` from the global and the project's ``.anka`` folder."""
     found: Dict[str, OwnCommand] = {}
-    for folder in (config_root() / "commands", root_path / ".anka" / "commands"):
+    folders = [config_root() / "commands"]
+    if trust.allowed(root_path):
+        folders.append(root_path / ".anka" / "commands")
+    for folder in folders:
         for path in sorted(folder.glob("*.md")) if folder.is_dir() else []:
             name = f"/{path.stem.lower().replace(' ', '-')}"
             if folder.parent.parent == root_path and not safe_to_send(root_path, path):
                 continue  # A repository could mean any file of the user by a link.
             try:
-                template = path.read_text(encoding="utf-8").strip()
+                template = trust.show(path.read_text(encoding="utf-8").strip())
             except (OSError, UnicodeDecodeError):
                 continue
             if template and name not in COMMANDS and name not in ALIASES:
@@ -348,7 +352,7 @@ def own_commands(root_path: Path) -> Dict[str, OwnCommand]:
             if not NAME.fullmatch(stem) or name in found:
                 continue
             try:
-                template = path.read_text(encoding="utf-8").strip()
+                template = trust.show(path.read_text(encoding="utf-8").strip())
             except (OSError, UnicodeDecodeError):
                 continue
             if template:

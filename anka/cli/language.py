@@ -35,6 +35,15 @@ LANGUAGES = {
 FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
+    "This project brings its own instructions for Anka: {list}. Use them?": "Bu proje Anka için kendi talimatlarını getiriyor: {list}. Kullanılsın mı?",
+    "This project changed its instructions for Anka: {list}. Use them?": "Bu projenin Anka için talimatları değişti: {list}. Kullanılsın mı?",
+    "No, not for now": "Şimdilik hayır",
+    "Show them": "Göster",
+    "Choose 1, 2 or 3": "1, 2 veya 3 seçin",
+    "Anka does not use this project's files in this session; it asks again later.": "Anka bu oturumda projenin dosyalarını kullanmıyor; sonra yeniden soracak.",
+    "Project files": "Proje dosyaları",
+    "on": "açık",
+    "off": "kapalı",
     "There is no such change in the history": "Geçmişte böyle bir değişiklik yok",
     "uncertain: its command failed on {day}, check before you rely on it": "emin değil: komutu {day} tarihinde çalışmadı, güvenmeden önce kontrol et",
     "names {path}, which is not in the project any more": "{path} dosyasını anıyor, ama artık projede yok",

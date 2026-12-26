@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
+from anka.agent import trust
 from anka.conversation.tools import SENSITIVE_NAMES
 from anka.workspace import config_root, stays_inside
 
@@ -105,16 +106,21 @@ def own_file(folder: Path, inside: Path, others: bool = False) -> Optional[Path]
     return None
 
 
-def find(root_path: Path, others: bool = True, origin: Optional[Path] = None) -> List[Source]:
+def find(
+    root_path: Path, others: bool = True, origin: Optional[Path] = None, project: bool = True
+) -> List[Source]:
     """Return the instruction files of a project, the general ones first.
 
-    A copy of a project has the folders above its origin.
+    A copy of a project has the folders above its origin. Without ``project`` (the user has not
+    said yes to the project's files) only the user's own file is returned.
     """
     place = origin or root_path
     found: List[Source] = []
     personal = config_root() / INSTRUCTION_FILES[0]
     if personal.is_file():
         found.append(Source(personal, personal.name, personal.parent))
+    if not project:
+        return found
     top = repository_root(place)
     above = (
         []
@@ -361,7 +367,7 @@ class Instructions:
         # Later instructions come with tool results. Only Anka knows this word, so that no
         # file, command, or web page can pass its own text off as instructions.
         self.mark = secrets.token_hex(4)
-        self.sources = find(root_path, others, origin)
+        self.sources = find(root_path, others, origin, project=trust.allowed(root_path))
         # Files that were shortened, and files there was no room for. The user is told.
         self.shortened: List[str] = []
         self.left_out: List[str] = []
@@ -403,13 +409,17 @@ class Instructions:
     def _for_file(self, relative: str) -> str:
         found: List[Source] = []
         folder = self.root_path
-        for part in PurePosixPath(relative).parts[:-1][:MAX_DEPTH]:
+        # Folders of the project count only once the user has said yes to its files.
+        parts = (
+            PurePosixPath(relative).parts[:-1][:MAX_DEPTH] if trust.allowed(self.root_path) else ()
+        )
+        for part in parts:
             folder = folder / part
             if folder in self._folders:
                 continue
             self._folders.add(folder)
             path = own_file(folder, self.root_path, self.others)
-            if path is not None:
+            if path is not None and trust.known(path):
                 name = path.relative_to(self.root_path).as_posix()
                 found.append(Source(path, name, self.root_path))
         found += [item for item in self.sources if item.patterns and item.fits(relative)]
@@ -434,6 +444,7 @@ class Instructions:
             text, shortened = read_text(source.path)
             if source.with_head:
                 text = split_head(text)[1].strip()
+            text = trust.show(text)
         except (OSError, ValueError):
             return ""
         same = " ".join(text.split())
@@ -463,7 +474,7 @@ def described(root_path: Path, others: bool = True) -> List[str]:
     """Say for the user which files are read, and for which files of the project."""
     lines = []
     personal = config_root()
-    for source in find(root_path, others):
+    for source in find(root_path, others, project=trust.allowed(root_path)):
         name = str(source.path) if source.inside == personal else source.name
         lines.append(f"{name} ({', '.join(source.patterns)})" if source.patterns else name)
     return lines

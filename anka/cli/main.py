@@ -31,7 +31,7 @@ from rich.table import Table
 from rich.text import Text
 
 from anka import __version__
-from anka.agent import choices, pages, play, properties, specs
+from anka.agent import choices, pages, play, properties, specs, trust
 from anka.agent.documents import find_documents
 from anka.agent.images import load_image
 from anka.agent.mcp import McpError
@@ -187,9 +187,15 @@ def _ask_account_id() -> str:
 
 
 def run_interactive_shell(
-    resume: bool = False, session_id: str = "", opening: str = "", send: bool = False
+    resume: bool = False,
+    session_id: str = "",
+    opening: str = "",
+    send: bool = False,
+    main: Optional[Path] = None,
 ) -> None:
     """Launch interactive Anka REPL shell; a copy made by /fork opens in a console of its own."""
+    language.load()
+    trust.ask_at_console(Path.cwd().resolve(), t, main=main)
     shell = AnkaInteractiveShell()
     shell.start(resume=resume, session_id=session_id, opening=opening, send=send)
     if shell.handoff is not None:
@@ -227,7 +233,7 @@ def run_in_worktree(
         )
     os.chdir(session.folder)
     try:
-        run_interactive_shell(resume, session_id, opening, send)
+        run_interactive_shell(resume, session_id, opening, send, main=Path(session.main))
     finally:
         # Leave the worktree first: Windows does not remove a folder that is some program's
         # current folder.
