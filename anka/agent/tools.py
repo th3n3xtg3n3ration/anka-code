@@ -42,6 +42,7 @@ from anka.agent.delegation import parse_tasks
 from anka.agent.documents import read_pdf
 from anka.agent.edits import AlreadyThere, edited, edited_all
 from anka.agent.events import AgentEvents, Approval, FileChange
+from anka.agent.helpers import HelperRun
 from anka.agent.hooks import Hooks
 from anka.agent.instructions import Instructions
 from anka.agent.lint import LINT_SECONDS, matching, only_new, run_linter, with_files
@@ -516,6 +517,8 @@ class Toolbox(WorkspaceTools):
         self.unattended_network: Optional[bool] = None
         # Set by the agent, unless the user switched notes off.
         self.notes: Optional[Notes] = None
+        # The two tools of a helper's run (anka/agent/helpers.py); None outside a helper.
+        self.helper: Optional[HelperRun] = None
         self.hooks = Hooks()
         # Keeps a result that is cut, and gives it back by its id; set by the agent.
         self.keep: Optional[Callable[[str], str]] = None
@@ -554,6 +557,8 @@ class Toolbox(WorkspaceTools):
         self._tools["forget"] = self._forget_note
         self._tools["recall"] = self._recall
         self._tools["note_choice"] = self._note_choice
+        self._tools["note"] = self._helper_note
+        self._tools["task"] = self._helper_task
         for spec in PROGRAM_SPECS:
             self._tools[spec["name"]] = getattr(self, f"_{spec['name']}")
         self._tools[FIND_TOOLS] = self._find_tools
@@ -571,7 +576,8 @@ class Toolbox(WorkspaceTools):
     def catalog(self) -> List[Dict[str, Any]]:
         """Every tool this request may use; a call to one left out of specs still runs."""
         if self.only is not None:
-            return [spec for spec in TOOL_SPECS if spec["name"] in self.only]
+            helper_specs = self.helper.specs() if self.helper is not None else []
+            return [*(s for s in TOOL_SPECS if s["name"] in self.only), *helper_specs]
         mcp_specs, found = self._mcp_specs()
         return [
             *(s for s in TOOL_SPECS if s["name"] != "ask_user" or not self.nobody_there),
@@ -2356,6 +2362,17 @@ class Toolbox(WorkspaceTools):
         notes.remove(text)
         turn.note_changes += 1
         return ToolOutcome("Removed the note. The user was shown which one.", note=text)
+
+    async def _helper_note(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
+        return self._helper_call("note", args)
+
+    async def _helper_task(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
+        return self._helper_call("task", args)
+
+    def _helper_call(self, name: str, args: Dict[str, Any]) -> ToolOutcome:
+        if self.helper is None:
+            raise ToolError(f"there is no {name} tool outside a helper")
+        return ToolOutcome(self.helper.call(name, args))
 
     async def _recall(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         if self.recall_search is None:
