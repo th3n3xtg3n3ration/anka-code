@@ -65,7 +65,7 @@ async def test_a_server_runs_until_it_is_stopped(programs, tmp_path):
     await programs.wait(server, 5)
     assert "GET /hello.txt" in server.news() and server.news() == ""
     await server.stop()
-    assert not server.running and programs.running == []
+    assert not server.running and programs.running() == []
 
 
 async def test_stopping_reaches_what_a_program_started(programs, tmp_path):

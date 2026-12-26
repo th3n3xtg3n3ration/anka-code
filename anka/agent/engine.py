@@ -1300,6 +1300,7 @@ class Agent:
         checkpoint = turn.checkpoint
         if self.validator is None or not self._has_work_to_check(turn):
             return None
+        await self.toolbox.settle_tests()  # A test run in the background counts for this turn.
         if turn.tested_revision == turn.revision:
             return None  # The model has just run them itself.
         self.events.working("Testing the change")

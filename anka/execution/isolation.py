@@ -24,7 +24,7 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from anka.execution import winbox
 from anka.execution.process import (
@@ -38,6 +38,8 @@ from anka.execution.process import (
 from anka.workspace import PROTECTED_NAMES, config_root
 
 MAX_OUTPUT_BYTES = 200_000
+# Seconds, or a function that gives them: a command in the background may get more time later.
+Seconds = Union[float, Callable[[], float]]
 MAX_FILE_BYTES = 1024 * 1024 * 1024
 SECRET_PATHS = (
     ".anka",
@@ -329,7 +331,7 @@ def run_isolated(
     command: Sequence[str],
     cwd: Path,
     scratch: Path,
-    timeout_seconds: float,
+    timeout_seconds: Seconds,
     extra_env: Optional[Dict[str, str]] = None,
     cancelled: Optional[threading.Event] = None,
     writable: Sequence[Path] = (),
@@ -367,7 +369,7 @@ def run_isolated(
         hidden,
         extra_env,
         proxy_port,
-        max(1, int(timeout_seconds)),
+        max(1, int(seconds_of(timeout_seconds))),
     )
     return run_command(argv, cwd, env, timeout_seconds, cancelled, on_output, home)
 
@@ -515,7 +517,7 @@ def run_hook(
 def run_unrestricted(
     command: str,
     cwd: Path,
-    timeout_seconds: float,
+    timeout_seconds: Seconds,
     cancelled: Optional[threading.Event] = None,
     on_output: Optional[Callable[[str], None]] = None,
     data: bytes = b"",
@@ -527,11 +529,16 @@ def run_unrestricted(
     )
 
 
+def seconds_of(limit: Seconds) -> float:
+    """The time limit now: a number, or what a function gives at this moment."""
+    return float(limit() if callable(limit) else limit)
+
+
 def run_command(
     argv: Sequence[str],
     cwd: Path,
     env: Dict[str, str],
-    timeout_seconds: float,
+    timeout_seconds: Seconds,
     cancelled: Optional[threading.Event] = None,
     on_output: Optional[Callable[[str], None]] = None,
     home: Optional[Path] = None,
@@ -541,6 +548,7 @@ def run_command(
     """Run a program with everything it starts; no sandbox is added here.
 
     ``start`` starts it in some other way, with these files as its input and output.
+    ``timeout_seconds`` may be a function: its value is read again while the command runs.
     """
     started = time.monotonic()
     timed_out = False
@@ -564,7 +572,7 @@ def run_command(
             while process.poll() is None:
                 if cancelled is not None and cancelled.is_set():
                     raise RuntimeError("The command was cancelled")
-                if time.monotonic() - started >= timeout_seconds:
+                if time.monotonic() - started >= seconds_of(timeout_seconds):
                     timed_out = True
                     break
                 if on_output is not None:
