@@ -120,7 +120,7 @@ def test_the_status_line_measures_columns(monkeypatch):
     monkeypatch.setattr(language._Current, "code", "ja")
     box = SimpleNamespace(
         _exit_armed_until=0,
-        state=ComposerState(model_name="a-model", mode="ask"),
+        state=ComposerState("shop", "no git", "a-model", max_budget_usd=5.0),
         _columns=lambda: 100,
         _room=lambda: 80,
         status=lambda: SimpleNamespace(hint=""),
@@ -128,3 +128,17 @@ def test_the_status_line_measures_columns(monkeypatch):
     parts = TerminalComposer._status_line(box)
     assert sum(cell_len(text) for _style, text in parts) == 80
     assert parts[1][1].endswith("a-model")
+
+
+def test_a_long_diff_line_of_wide_letters_is_folded_whole():
+    from io import StringIO
+
+    from rich.console import Console
+
+    from anka.cli.ui.diff import render_diff_lines
+
+    out = StringIO()
+    render_diff_lines(Console(file=out, width=40), ["@@ -1 +1 @@", "+" + "変更" * 20])
+    lines = out.getvalue().splitlines()
+    assert len(lines) == 3 and all(cell_len(line) <= 40 for line in lines)
+    assert "".join(lines).count("変更") >= 38 // 2
