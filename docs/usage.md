@@ -263,9 +263,11 @@ Esc, when you decline a permission, when the session budget is used up, or when
 you leave. Up in an empty box takes the last queued request back for editing.
 
 The sandbox is `sandbox-exec` on macOS and `bwrap` (bubblewrap) on Linux. Without
-either, every command needs your approval and changes are not tested. That is also the
-case on Windows, where commands run in the Bash of Git for Windows, or in PowerShell if
-there is none. Inside WSL, Anka works as on Linux.
+either, every command needs your approval and changes are not tested. On Windows, the tests
+of Python projects run in an AppContainer, without a setting and without an administrator
+([what it keeps in](limits.md#the-sandbox-on-windows)). Every command still needs your approval
+there; it runs in the Bash of Git for Windows, or in PowerShell if there is none. `anka doctor`
+shows whether the sandbox works. Inside WSL, Anka works as on Linux.
 
 ## What Anka decided for you
 
@@ -470,7 +472,7 @@ applying. `--budget` limits all fixes of the session together (5 USD by default)
 ends it and stops the tests.
 
 Without a terminal, `anka watch` prints plain lines and asks nothing; `--fix` is not possible
-there. Tests run only in the sandbox, so it does not work on Windows outside WSL.
+there. Tests run only in the sandbox, so on Windows outside WSL only those of Python projects do.
 
 ## In VS Code
 
@@ -1005,7 +1007,7 @@ request and the old files, not the change.
 
 The check runs for a request that asks for a change, when the change touches Python, JavaScript or
 Go and is up to 400 lines, and the project's tests take up to 20 seconds. It does not run for a
-question, without a sandbox (Windows), with the free models, or when most of the budget is spent.
+question, without a sandbox, with the free models, or when most of the budget is spent.
 Its request counts in the budget. `anka run --json` reports the counts and the failing examples as
 `examples`. It is off by default. Turn it on with this key in your own file (not in the project's
 `.anka.yaml`, which cannot switch it on):
@@ -1540,8 +1542,8 @@ git:
 ```
 
 When a request in the console changed files and its tests passed, Anka commits
-exactly those files, with the request's first words as the message. On Windows outside WSL tests do not run,
-so nothing is committed there. It leaves out:
+exactly those files, with the request's first words as the message. On Windows outside WSL only
+Python tests run, so nothing else is committed there. It leaves out:
 
 - files that already had changes before the request, and anything you staged yourself;
 - files that you saved while the request ran;

@@ -1052,11 +1052,6 @@ TURKISH: Dict[str, str] = {
     "--fix needs you at a terminal, because it asks before applying": (
         "--fix için terminal başında olman gerekir, çünkü uygulamadan önce sorar"
     ),
-    "anka watch runs your tests only in a sandbox, and there is none on Windows. "
-    "Nothing was run. Inside WSL it works.": (
-        "anka watch testlerini yalnızca korumalı alanda çalıştırır; Windows'ta ise böyle bir alan "
-        "yok. Hiçbir şey çalıştırılmadı. WSL içinde çalışır."
-    ),
     "anka watch runs your tests only in a sandbox, and none works on this system. "
     "Nothing was run. `anka doctor` says more.": (
         "anka watch testlerini yalnızca korumalı alanda çalıştırır; bu sistemde ise çalışan bir "
