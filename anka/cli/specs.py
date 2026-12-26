@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections import Counter
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Sequence, Tuple
 
 from rich.console import Console
@@ -12,9 +14,11 @@ from rich.text import Text
 
 from anka.agent import properties, specs
 from anka.agent.specs import Spec, SpecError, Task
+from anka.cli import together, worktree
 from anka.cli.language import counted, t
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.style import printable
+from anka.cli.worktree import WorktreeError
 from anka.execution.autonomous import AutonomousExecutor
 from anka.gateway import GatewayRequest
 from anka.gateway.router import FREE_MODEL
@@ -214,3 +218,169 @@ def show_checks(console: Console, outcomes: Sequence[properties.Outcome]) -> Non
 def show_spent(console: Console, spent: float, budget: float) -> None:
     line = t("Spent ${spent} of the ${budget} budget", spent=f"{spent:.4f}", budget=f"{budget:g}")
     console.print(Text(line, LOOK.muted))
+
+
+def next_wave(spec: Spec) -> Tuple[int, List[Task]]:
+    """The open tasks that may start now, all of the earliest wave; (-1, []) when none is left."""
+    plan = spec.plan()
+    levels = {
+        number: index
+        for index, numbers in enumerate(specs.spec_map(spec.root, spec)["waves"])
+        for number in numbers
+    }
+    ready = [
+        task for task in plan.steps if not task.done and not task.optional and plan.ready(task)
+    ]
+    if not ready:
+        return -1, []
+    first = min(levels.get(task.number, 0) for task in ready)
+    return first, [task for task in ready if levels.get(task.number, 0) == first]
+
+
+def _record(spec: Spec, task: Task, applied: bool, outcome: Any, checkpoint: Any = None) -> None:
+    validation = outcome.validation
+    names = validation.commands if validation is not None else []
+    added, removed = specs.line_counts(outcome.diff, spec.relative() + "/")
+    specs.record_task(
+        spec,
+        task,
+        applied,
+        files=outcome.files,
+        added=added,
+        removed=removed,
+        tests=names,
+        proof={"tests_prove_change": outcome.tests_prove_change},
+        checkpoint=checkpoint,
+    )
+
+
+async def run_waves(
+    spec: Spec,
+    console: Console,
+    make_executor: Callable[[Path], AutonomousExecutor],
+    *,
+    parallel: int,
+    budget_usd: float = 5.0,
+) -> bool:
+    """Carry out every open task, wave by wave. The tasks of one wave run side by side, each in a
+    copy of its own, when ``parallel`` allows; the copies that pass together go in together, the
+    others are run again one after another in the main folder. Stops at the first task that
+    stays open, and when the budget is used up.
+    """
+    spent = 0.0
+    while True:
+        _, wave = next_wave(spec)
+        if not wave:
+            console.print(Text(t("Every task of {name} is done.", name=spec.name), LOOK.muted))
+            return True
+        if budget_usd - spent <= 0:
+            console.print(Text(f"! {t('The budget is used up; the other tasks stay open.')}"))
+            return False
+        if len(wave) == 1 or parallel < 2:
+            ok, cost = await _one_in_main(spec, console, make_executor, wave[0], budget_usd - spent)
+            spent += cost
+            if not ok:
+                return False
+            continue
+        share = (budget_usd - spent) / len(wave)
+        ok, cost = await _side_by_side(spec, console, make_executor, wave, parallel, share)
+        spent += cost
+        if not ok:
+            return False
+
+
+async def _one_in_main(
+    spec: Spec,
+    console: Console,
+    make_executor: Callable[[Path], AutonomousExecutor],
+    task: Task,
+    budget: float,
+) -> Tuple[bool, float]:
+    plan = spec.plan()
+    show_task(console, spec, task)
+    executor = make_executor(spec.root)
+    applied = await executor.execute_autonomous_task(
+        specs.task_request(spec, task), approval_mode="Autonomous", max_budget_usd=budget
+    )
+    outcome = executor.last_outcome
+    assert outcome is not None
+    applied = applied and outcome.status == "applied"
+    reopened = specs.settle(spec, plan.states(), task.number if applied else "")
+    _record(spec, task, applied, outcome)
+    if not applied:
+        show_reopened(console, reopened)
+        console.print(Text(f"! {t('Task {number} stays open.', number=task.number)}", LOOK.warn))
+        return False, outcome.usage.cost_usd
+    show_done(console, spec, task, reopened)
+    return True, outcome.usage.cost_usd
+
+
+async def _side_by_side(
+    spec: Spec,
+    console: Console,
+    make_executor: Callable[[Path], AutonomousExecutor],
+    wave: List[Task],
+    parallel: int,
+    budget: float,
+) -> Tuple[bool, float]:
+    try:
+        sessions = [worktree.start(spec.root, worktree.generated_name()) for _ in wave]
+    except WorktreeError:  # Not a Git project, or no copy can be made: one after another.
+        ok, spent = True, 0.0
+        for task in wave:
+            ok, cost = await _one_in_main(spec, console, make_executor, task, budget)
+            spent += cost
+            if not ok:
+                return False, spent
+        return True, spent
+    gate = asyncio.Semaphore(parallel)
+    outcomes: Dict[str, Tuple[bool, Any]] = {}
+
+    async def carry_out(task: Task, session: worktree.Session) -> None:
+        async with gate:
+            show_task(console, spec, task)
+            executor = make_executor(session.folder)
+            applied = await executor.execute_autonomous_task(
+                specs.task_request(spec, task), approval_mode="Autonomous", max_budget_usd=budget
+            )
+            outcome = executor.last_outcome
+            assert outcome is not None
+            outcomes[task.number] = (applied and outcome.status == "applied", outcome)
+
+    await asyncio.gather(*(carry_out(task, item) for task, item in zip(wave, sessions)))
+    spent = sum(outcome.usage.cost_usd for _, outcome in outcomes.values())
+    applied_names = {
+        task.number: item.name for task, item in zip(wave, sessions) if outcomes[task.number][0]
+    }
+    together_names: List[str] = []
+    if applied_names:
+        try:
+            trial = together.bring_in(spec.root, list(applied_names.values()))
+            together_names = list(trial.included)
+        except WorktreeError as exc:
+            console.print(Text(f"! {exc}", LOOK.warn))
+    if together_names:
+        together.remove_brought(spec.root, together_names, lambda _name: True)
+    plan = spec.plan()
+    before = plan.states()
+    again: List[Task] = []
+    for task in wave:
+        applied, outcome = outcomes[task.number]
+        if applied and applied_names[task.number] in together_names:
+            reopened = specs.settle(spec, before, task.number)
+            _record(spec, task, True, outcome)
+            show_done(console, spec, task, reopened)
+            before = spec.plan().states()
+        elif applied:
+            again.append(task)
+        else:
+            _record(spec, task, False, outcome)
+            console.print(
+                Text(f"! {t('Task {number} stays open.', number=task.number)}", LOOK.warn)
+            )
+    for task in again:  # Their copies did not go in together: one after another, here.
+        ok, cost = await _one_in_main(spec, console, make_executor, task, budget)
+        spent += cost
+        if not ok:
+            return False, spent
+    return all(outcomes[task.number][0] for task in wave), spent

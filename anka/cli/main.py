@@ -56,7 +56,15 @@ from anka.cli.machine import (
 )
 from anka.cli.rules import explain, parts_of, render_rules
 from anka.cli.shell import AnkaInteractiveShell
-from anka.cli.specs import make_ask, run_unattended, said, show_checks, show_specs, show_spent
+from anka.cli.specs import (
+    make_ask,
+    run_unattended,
+    run_waves,
+    said,
+    show_checks,
+    show_specs,
+    show_spent,
+)
 from anka.cli.ui.keys import Keys
 from anka.cli.ui.spending import render_overview, shares
 from anka.cli.ui.style import make_console, printable
@@ -1363,16 +1371,25 @@ if HAS_TYPER:
 
         try:
             spec = specs.find_spec(workspace, name)
-            done = asyncio.run(
-                run_unattended(
-                    spec,
-                    console,
-                    make_executor,
-                    number=task,
-                    everything=everything,
-                    budget_usd=budget,
+            if everything:
+                done = asyncio.run(
+                    run_waves(
+                        spec,
+                        console,
+                        lambda root: AutonomousExecutor(
+                            root_path=root,
+                            console=console,
+                            model_name=model,
+                            require_tests=not allow_untested,
+                        ),
+                        parallel=ConfigManager(workspace).load_config().unattended.parallel,
+                        budget_usd=budget,
+                    )
                 )
-            )
+            else:
+                done = asyncio.run(
+                    run_unattended(spec, console, make_executor, number=task, budget_usd=budget)
+                )
         except specs.SpecError as exc:
             console.print(f"[red]{escape(said(exc))}[/red]")
             raise typer.Exit(code=1) from exc

@@ -281,3 +281,41 @@ def test_a_task_that_only_depends_on_a_change_is_asked_to_check_its_fit(tmp_path
     request = specs.update_request(spec, tasks[2], changes)
     assert "A task that this one needs" in request
     assert "It said:" not in request
+
+
+def test_needs_lines_are_read(tmp_path):
+    plan = specs.parse_tasks(
+        "- [ ] 1. a\n  - needs: none\n- [ ] 2. b\n  - needs: 1, 1.1\n- [ ] 3. c\n"
+    )
+    assert plan.tasks["1"].needs == ()
+    assert plan.tasks["2"].needs == ("1", "1.1")
+    assert plan.tasks["3"].needs is None
+
+
+def test_tasks_that_need_nothing_from_each_other_share_a_wave(tmp_path):
+    plan = """\
+# Implementation Plan
+
+- [ ] 1. Add the function
+  - needs: none
+- [ ] 2. Show the sum
+  - needs: none
+- [ ] 3. Refuse text
+  - needs: 1, 2
+"""
+    map_ = specs.spec_map(tmp_path, make(tmp_path, plan=plan))
+    assert map_["waves"] == [["1", "2"], ["3"]]
+    assert {item["n"]: item["needs"] for item in map_["tasks"]}["3"] == ["1", "2"]
+
+
+def test_the_next_task_is_one_whose_needs_are_done(tmp_path):
+    plan = """\
+- [ ] 1. First, after two
+  - needs: 2
+- [ ] 2. Second
+  - needs: none
+"""
+    found = make(tmp_path, plan=plan).plan()
+    assert found.pick().number == "2"
+    with pytest.raises(SpecError, match="needs other tasks first"):
+        found.pick("1")

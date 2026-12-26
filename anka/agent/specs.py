@@ -26,6 +26,7 @@ MAX_CONTEXT_CHARS = 24_000
 
 BOX = re.compile(r"^\s*[-*+]\s+\[(?P<mark>[ xX~-])\](?P<optional>\*?)\s+(?P<rest>\S.*)$")
 NUMBERED = re.compile(r"^(?P<number>\d+(?:\.\d+)*)[.)]?(?P<optional>\*?)\s+(?P<title>\S.*)$")
+NEEDS = re.compile(r"^_?needs\s*:\s*(?P<list>[^_]*)", re.IGNORECASE)
 SERVES = re.compile(r"(?<![A-Za-z])Requirements?\s*:\s*(?P<list>[\d.,\s]+)", re.IGNORECASE)
 MARK = re.compile(r"\[[ xX~-]\]")
 
@@ -37,7 +38,18 @@ NO_TASK = "There is no task {number} in this spec"
 HAS_PARTS = "Task {number} has sub-tasks; run one of them"
 DONE_ALREADY = "Task {number} is done already"
 MOVED = "tasks.md changed in between: task {number} is no longer there"
-MESSAGES = (BAD_NAME, UNKNOWN, UNSAFE, UNREADABLE, NO_TASK, HAS_PARTS, DONE_ALREADY, MOVED)
+NEEDS_FIRST = "Task {number} needs other tasks first; run those, or run the next task"
+MESSAGES = (
+    BAD_NAME,
+    UNKNOWN,
+    UNSAFE,
+    UNREADABLE,
+    NO_TASK,
+    HAS_PARTS,
+    DONE_ALREADY,
+    MOVED,
+    NEEDS_FIRST,
+)
 
 PHASE_REQUESTS = {
     REQUIREMENTS: """\
@@ -91,14 +103,17 @@ it:
 - [ ] 1. <what to do, in one line>
   - <detail: files, functions, the tests to write>
   - _Requirements: 1.1, 1.2_
+  - needs: none
 - [ ] 2. <a larger step that has parts>
 - [ ] 2.1 <its first part>
   - _Requirements: 2.1_
 - [ ]* 2.2 <an optional part, marked with the star>
   - _Requirements: 2.3_
 
-Every task is small, builds on the ones before it, includes its tests, and leaves the project's
-tests passing. Every task without parts names the acceptance criteria it serves, and every
+Every task is small, includes its tests, and leaves the project's tests passing. Each task has a
+"needs:" line with the numbers of the tasks it must wait for, or "needs: none" when it waits for
+none. A task without that line is taken to follow the one before it in the file, so say "needs:"
+for every task that can be done side by side with another. Every task without parts names the acceptance criteria it serves, and every
 acceptance criterion is served by at least one task. Only tasks that change code or tests:
 nothing a person has to do by hand.""",
 }
@@ -139,6 +154,8 @@ class Task:
     requirements: Tuple[str, ...] = ()
     # Numbers of its sub-tasks; a task that has some is done when they are.
     parts: List[str] = field(default_factory=list)
+    # Tasks that must be done first, from a "needs:" line; None when the line is missing.
+    needs: Optional[Tuple[str, ...]] = None
 
 
 @dataclass
@@ -164,9 +181,11 @@ class Plan:
         return {task.number: task.done for task in self.tasks.values()}
 
     def pick(self, number: str = "") -> Optional[Task]:
-        """The named task, or the first open one that is not optional; None when all are done."""
+        """The named task, or the first open one that is not optional and whose needs are done;
+        None when all are done."""
         if not number:
-            return next((task for task in self.steps if not task.done and not task.optional), None)
+            ready = [task for task in self.steps if not task.done and not task.optional]
+            return next((task for task in ready if self.ready(task)), None)
         task = self.tasks.get(number.rstrip("."))
         if task is None:
             raise SpecError(NO_TASK, number=number)
@@ -174,7 +193,32 @@ class Plan:
             raise SpecError(HAS_PARTS, number=task.number)
         if task.done:
             raise SpecError(DONE_ALREADY, number=task.number)
+        if task.needs and not all(self.tasks[n].done for n in task.needs if n in self.tasks):
+            raise SpecError(NEEDS_FIRST, number=task.number)
         return task
+
+    def ready(self, task: Task) -> bool:
+        """Whether the tasks a task needs are done. Without a needs line, the step before it."""
+        return all(self.tasks[n].done for n in self.needs_of(task) if n in self.tasks)
+
+    def needs_of(self, task: Task) -> List[str]:
+        """The steps a task waits for: its ``needs``, with a task that has parts standing for its
+        parts; or, without a line, the step before it in the file."""
+        if task.needs is None:
+            steps = [item.number for item in self.steps]
+            index = steps.index(task.number) if task.number in steps else 0
+            return steps[index - 1 : index] if index else []
+        found: List[str] = []
+        for number in task.needs:
+            item = self.tasks.get(number)
+            if item is not None:
+                found.extend(self.needs_of_parts(item))
+        return list(dict.fromkeys(found))
+
+    def needs_of_parts(self, item: Task) -> List[str]:
+        if not item.parts:
+            return [item.number]
+        return [step for part in item.parts for step in self.needs_of_parts(self.tasks[part])]
 
 
 @dataclass(frozen=True)
@@ -276,6 +320,11 @@ def parse_tasks(text: str) -> Plan:
             line=index,
         )
     for task in plan.tasks.values():
+        for detail in task.details:
+            listed = NEEDS.match(detail)
+            if listed is not None:
+                names = re.findall(r"\d+(?:\.\d+)*", listed["list"])
+                task.needs = tuple(dict.fromkeys(names))
         named = " ".join(SERVES.findall(" ".join([task.title, *task.details])))
         task.requirements = tuple(dict.fromkeys(re.findall(r"\d+(?:\.\d+)*", named)))
         parent = plan.tasks.get(task.number.rpartition(".")[0])
@@ -621,9 +670,7 @@ def _waves(steps: List[Task], plan: Plan) -> Dict[str, Tuple[int, List[str]]]:
     """The wave of each step: after the steps it needs. Without ``needs`` a step follows the one
     before it in the file; a task that names nothing is never taken for independent."""
     numbers = [task.number for task in steps]
-    needs: Dict[str, List[str]] = {}
-    for index, task in enumerate(steps):
-        needs[task.number] = [numbers[index - 1]] if index else []
+    needs = {task.number: plan.needs_of(task) for task in steps}
     waves: Dict[str, Tuple[int, List[str]]] = {}
     while len(waves) < len(steps):
         ready = [n for n in numbers if n not in waves and all(d in waves for d in needs[n])]
