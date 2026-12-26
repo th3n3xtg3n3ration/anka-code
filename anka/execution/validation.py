@@ -164,11 +164,7 @@ class WorkspaceValidator:
         options: Dict[str, Any] = {"originals": originals} if originals and not whole else {}
         if whole:
             options["whole"] = True
-        try:
-            return await asyncio.to_thread(self.validate, changes, **options)
-        except asyncio.CancelledError:
-            self._cancelled.set()
-            raise
+        return await in_thread(lambda: self.validate(changes, **options), self._cancelled)
 
     async def current_async(
         self, affected_by: Optional[Sequence[str]] = None

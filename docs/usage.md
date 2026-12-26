@@ -747,6 +747,26 @@ because a try that is kept only when proven costs little more than a repair. Eac
 as much as the first, so keep `attempts` at 1 for everyday work and use `anka bench --attempts`
 to measure whether more tries solve more tasks.
 
+### Several models at once
+
+`anka run --race MODEL,MODEL[,MODEL] "task"` gives the same task to two or three models at
+the same time. Each model works on its own copy, under the one budget, sandbox and approval
+rules of the task. When all are done, the tests of each try are also run against the change
+of every other try; a test that passes on most of the changes that were tried counts. The
+try delivered is the one with the best grade, then the one most of the others' counted tests
+pass on, then the smaller change. Anka says why in one sentence and prints a table with each
+model's grade, the tests of the others it passes, lines changed, cost and time; `--json`
+gives the same table under `race`.
+
+As soon as one try is proven and passes the tests of every other try that has finished,
+the tries still running are stopped, so that they cost nothing more. A model that errors
+does not stop the others; when every model errors, the budget or the error is reported.
+
+`--race` cannot be combined with `--model`, `--attempts` or `--retry-model`, and only the
+command line sets it: a project's `.anka.yaml` cannot choose the models of a race.
+Each try is paid for, so a race costs about as much as its models together, less when
+it stops early.
+
 Parallel tasks each have their own copy and are applied one after the other. If
 another task was applied in the meantime, the change is tested again together
 with it. If the two do not fit, the later task starts again from the new state.

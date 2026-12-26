@@ -6,12 +6,15 @@ import asyncio
 import json
 import re
 import tempfile
+import time
 import webbrowser
+from copy import copy as shallow_copy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from rich.console import Console
+from rich.table import Table
 from rich.text import Text
 
 from anka.agent import Agent
@@ -23,6 +26,7 @@ from anka.agent.checks import (
     untested_request,
 )
 from anka.agent.engine import THINKING, hook_note, repair_request
+from anka.agent.events import AgentEvents
 from anka.agent.hooks import Hooks
 from anka.agent.mcp import McpHub
 from anka.agent.notes import Notes
@@ -193,6 +197,8 @@ class TaskOutcome:
     usage: TaskUsage = field(default_factory=TaskUsage)
     # MCP servers that were asked for but did not start, or are unknown; empty when all did.
     mcp_problems: List[str] = field(default_factory=list)
+    # What a race of models did and why its try was delivered; None without --race.
+    race: Optional[Dict[str, Any]] = None
 
     @property
     def succeeded(self) -> bool:
@@ -229,6 +235,7 @@ class TaskOutcome:
             "cost_usd": round(self.usage.cost_usd, 6),
             "models": dict(self.usage.models),
             "mcp_problems": self.mcp_problems,
+            "race": self.race,
         }
 
 
@@ -259,6 +266,110 @@ FAILURES = (
     (TimedOutError, "timeout"),
     (SchemaError, "schema"),
 )
+
+
+class QuietView(AgentEvents):
+    """What a try of a race shows: nothing. The table after the race says how each went."""
+
+    def begin(self, *_args: Any) -> None:
+        pass
+
+    def end(self) -> None:
+        pass
+
+    def start_live(self) -> None:
+        pass
+
+    def failed(self, _reason: str) -> None:
+        pass
+
+    def condition(self, *_args: Any, **_options: Any) -> None:
+        pass
+
+
+class RaceGateway:
+    """One try's meter over the task's gateway: the budget is the task's, the usage the try's."""
+
+    def __init__(self, shared: Any) -> None:
+        self.shared = shared
+        self.gateway = shared.gateway
+        self.usage = TaskUsage()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.shared, name)
+
+    async def execute_request(self, request: Any) -> Any:
+        response = await self.shared.execute_request(request)
+        self.usage.record(response)
+        return response
+
+
+@dataclass
+class Try:
+    """One model's try in a race: its own copy, its own outcome, and how it ended."""
+
+    index: int
+    model: str
+    executor: "AutonomousExecutor"
+    outcome: TaskOutcome = field(default_factory=lambda: TaskOutcome(status="failed"))
+    changes: List[FileChange] = field(default_factory=list)
+    grade: str = ""
+    why: str = ""
+    error: Optional[BaseException] = None
+    seconds: float = 0.0
+    # Filled in when the tests of the others are known; None when they were not counted.
+    passed: Optional[int] = None
+    counted: Optional[int] = None
+    delivered: bool = False
+
+    def finished(self) -> bool:
+        return bool(self.grade) or self.error is not None
+
+    def test_changes(self) -> List[FileChange]:
+        return [change for change in self.changes if decides_tests(change.path)]
+
+    def lines(self) -> int:
+        patch = as_patch(self.changes)
+        return sum(
+            1
+            for line in patch.splitlines()
+            if line[:1] in ("+", "-") and line[:3] not in ("+++", "---")
+        )
+
+    async def run(self, request: str, images: Sequence[Dict[str, str]], unattended: bool) -> None:
+        started = time.monotonic()
+        self.executor.images = list(images)
+        try:
+            self.changes = await self.executor._work_on_a_copy(
+                self.outcome, request, unattended, self.model
+            )
+            self.grade, self.why = self.executor._grade(self.outcome, self.changes)
+        except Exception as exc:  # Such as the budget: the other tries go on without it.
+            self.error = exc
+        finally:
+            self.seconds = time.monotonic() - started
+
+    def row(self) -> Dict[str, Any]:
+        if self.delivered:
+            result = "delivered"
+        elif self.error is not None:
+            result = "error"
+        elif not self.finished():
+            result = "stopped"
+        else:
+            result = "not_delivered"
+        error = (str(self.error).splitlines() or [""])[0] if self.error is not None else None
+        return {
+            "model": self.model,
+            "result": result,
+            "grade": self.grade or None,
+            "tests_passed": self.passed,
+            "tests_counted": self.counted,
+            "lines": self.lines(),
+            "cost_usd": round(self.executor.gateway.usage.cost_usd, 6),
+            "seconds": round(self.seconds, 2),
+            "error": error or None,
+        }
 
 
 def _trajectory_folder() -> Path:
@@ -370,6 +481,8 @@ class AutonomousExecutor:
         self.max_rounds = MAX_ROUNDS
         self._before: Optional[ConditionResult] = None
         self.last_outcome: Optional[TaskOutcome] = None
+        # Models that try the task at once, each on a copy; only the command line sets them.
+        self.races: List[str] = []
 
     @property
     def view(self) -> Any:
@@ -719,6 +832,184 @@ class AutonomousExecutor:
         self.images = images  # In case all of it has to be repeated.
         return changes
 
+    def _racer(self, model: str) -> "AutonomousExecutor":
+        """This executor for one try: its own model, quiet view, validator and meter."""
+        racer = shallow_copy(self)
+        quiet = QuietView()
+        racer._view = quiet
+        racer.watch = LiveWatch(quiet, self.root_path)
+        racer.gateway = RaceGateway(self.gateway)
+        racer.validator = shallow_copy(self.validator)
+        racer.races, racer.model_name = [], model
+        racer.images, racer.last_outcome = list(self.images), None
+        racer._trajectory, racer._plain_view = None, None
+        racer.attempts, racer.retry_model, racer.timeout_seconds = 1, "", None
+        return racer
+
+    async def _race(
+        self, outcome: TaskOutcome, user_prompt: str, unattended: bool
+    ) -> List[FileChange]:
+        """Every model tries at once, each on a copy of its own; the tests of the others decide."""
+        async with self.lane.lock:
+            self._copied_at = self.lane.version  # An applied task of another run is noticed.
+        tries = [Try(index, model, self._racer(model)) for index, model in enumerate(self.races)]
+        known: Dict[Tuple[int, int], bool] = {}
+        self.view.working(t("Racing {n} models", n=len(tries)))
+        running = {
+            asyncio.ensure_future(item.run(user_prompt, self.images, unattended)) for item in tries
+        }
+        winner: Optional[Try] = None
+        try:
+            while running and winner is None:
+                _done, running = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+                winner = await self._proven_and_unbeaten(tries, known)
+        finally:
+            # The tries still running are stopped, and their copies removed, before anything else.
+            for task in running:
+                task.cancel()
+            if running:
+                await asyncio.gather(*running, return_exceptions=True)
+        if winner is not None:
+            reason = t("it is proven, and it passes the tests of the tries that finished")
+        else:
+            try:
+                winner, reason = await self._best_try(tries, known)
+            except Exception:  # Nothing is delivered, but the table still says what happened.
+                outcome.race = {"tries": [item.row() for item in tries], "delivered": None}
+                self.console.print(self._race_table(tries))
+                raise
+        winner.delivered = True
+        self.console.print(self._race_table(tries))
+        sentence = t("{model} is delivered because {reason}.", model=winner.model, reason=reason)
+        self.console.print(Text(printable(sentence), style=LOOK.muted))
+        outcome.race = {
+            "tries": [item.row() for item in tries],
+            "delivered": winner.model,
+            "reason": sentence,
+        }
+        outcome.attempts = len(tries)
+        snapshot = self._snapshot(winner.outcome, winner.grade, winner.why)
+        snapshot["taken"] = winner.index + 1
+        for key, value in snapshot.items():
+            setattr(outcome, key, value)
+        return winner.changes
+
+    async def _proven_and_unbeaten(
+        self, tries: List[Try], known: Dict[Tuple[int, int], bool]
+    ) -> Optional[Try]:
+        """A proven try that passes the tests of every other try that finished and has tests."""
+        for mine in tries:
+            if mine.grade != "proven" or not mine.changes:
+                continue
+            others = [
+                theirs
+                for theirs in tries
+                if theirs is not mine and theirs.finished() and theirs.test_changes()
+            ]
+            if not others:
+                continue  # Nothing has confirmed it yet.
+            await self._cross(tries, known, only=mine)
+            if all(known[(mine.index, theirs.index)] for theirs in others):
+                return mine
+        return None
+
+    async def _cross(
+        self,
+        tries: List[Try],
+        known: Dict[Tuple[int, int], bool],
+        only: Optional[Try] = None,
+    ) -> None:
+        """Run the tests of each try against the change of each other try, once per pair."""
+        for mine in tries if only is None else [only]:
+            for theirs in tries:
+                key = (mine.index, theirs.index)
+                if mine is theirs or not mine.changes or key in known:
+                    continue
+                if theirs.test_changes():
+                    known[key] = await self._passes(mine.changes, theirs.test_changes())
+
+    async def _passes(self, changes: List[FileChange], tests: List[FileChange]) -> bool:
+        """Whether the change passes the tests, which replace its own files at their paths."""
+        merged = {change.path: change for change in changes}
+        merged.update((change.path, change) for change in tests)
+        report = await shallow_copy(self.validator).validate_async(list(merged.values()))
+        return report.status is ValidationStatus.PASSED
+
+    async def _best_try(
+        self, tries: List[Try], known: Dict[Tuple[int, int], bool]
+    ) -> Tuple[Try, str]:
+        """The best grade; of equals, the change most of the others' tests pass on; then the smaller."""
+        finished = [item for item in tries if item.finished() and item.error is None]
+        if not finished:
+            errors = [item.error for item in tries if item.error is not None]
+            if errors:
+                raise errors[0]
+            raise RuntimeError(t("No try finished, so nothing was applied"))
+        usable = [item for item in finished if item.changes] or finished
+        await self._cross(usable, known)
+        # A test set counts when a majority of the changes that were tried pass it, its own too.
+        counted: Dict[int, bool] = {}
+        for theirs in usable:
+            if not theirs.changes or not theirs.test_changes():
+                continue
+            votes = sum(
+                (theirs.grade != "fails") if mine is theirs else known[(mine.index, theirs.index)]
+                for mine in usable
+                if mine.changes
+            )
+            counted[theirs.index] = 2 * votes > sum(1 for mine in usable if mine.changes)
+
+        def share(item: Try) -> float:
+            return (item.passed or 0) / item.counted if item.counted else 1.0
+
+        for mine in usable:
+            if not mine.changes:
+                continue
+            others = [
+                theirs
+                for theirs in usable
+                if theirs is not mine and theirs.changes and counted.get(theirs.index)
+            ]
+            mine.passed = sum(known[(mine.index, theirs.index)] for theirs in others)
+            mine.counted = len(others)
+        best = min(
+            usable,
+            key=lambda item: (GRADES.index(item.grade), -share(item), item.lines(), item.index),
+        )
+        rivals = [item for item in usable if item is not best]
+        peers = [item for item in rivals if item.grade == best.grade]
+        if not peers:
+            reason = t("its grade is the best")
+        elif all(share(item) < share(best) for item in peers):
+            reason = t("most of the others' tests pass on it")
+        elif all(item.lines() > best.lines() for item in peers):
+            reason = t("its tests are as good as the others', and its change is the smaller")
+        else:
+            reason = t("all the tries are equal, so the first one is kept")
+        return best, reason
+
+    def _race_table(self, tries: List[Try]) -> Table:
+        table = Table(title=t("Race"), title_justify="left")
+        for name in ("Model", "Grade", "Others' tests", "Lines", "Cost", "Time", "Result"):
+            table.add_column(t(name))
+        for item in tries:
+            row = item.row()
+            tests = (
+                "-"
+                if row["tests_counted"] is None
+                else (f"{row['tests_passed']}/{row['tests_counted']}")
+            )
+            table.add_row(
+                item.model,
+                row["grade"] or "-",
+                tests,
+                str(row["lines"]) if item.changes else "-",
+                f"${row['cost_usd']:.4f}",
+                f"{row['seconds']:.1f}s",
+                t(row["result"].replace("_", " ")),
+            )
+        return table
+
     def _another_try_wanted(
         self,
         outcome: TaskOutcome,
@@ -786,7 +1077,10 @@ class AutonomousExecutor:
     ) -> None:
         if self.live:
             self.view.start_live()
-        changes = await self._work_until_good(outcome, user_prompt, unattended)
+        if self.races:
+            changes = await self._race(outcome, user_prompt, unattended)
+        else:
+            changes = await self._work_until_good(outcome, user_prompt, unattended)
         self.view.end()
         outcome.files = [change.path for change in changes]
         diff = as_patch(changes)
