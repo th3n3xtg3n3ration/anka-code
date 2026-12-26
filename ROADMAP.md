@@ -70,6 +70,27 @@ is true and a test shows it.
 | ✅ | Codex, Cursor | Several conversations at once, each in its own copy. | Before they meet, Anka says which changes touch the same code, and tests them together. |
 | ✅ | Measured here | Good tests of its own, and still wrong. | The same calls run on the old and the new code; where the answers differ, the model sees it. |
 
+### Next in this list
+
+The best of each product, taken from its own pages and code in December 2026, and what Anka adds.
+
+| | Seen in | What it is there | What Anka adds |
+| --- | --- | --- | --- |
+| | Kiro | Specs in a window, comments on passages, tasks in waves, bug-fix specs. | A changed sentence shows which finished work it touches, and only that is done again; each requirement carries its proof. |
+| | Kiro | Go on from any turn in a new conversation. | The new one also gets the files as they were at that turn, in its own copy. |
+| | Cursor, Claude desktop | The agent clicks, types and reads the console in a built-in browser. | It plays through what the request describes and keeps that as a test that can be run again. |
+| | Antigravity | Plans, pictures and recordings to look at instead of logs. | One page after hours away: what is finished and proved, what was decided without you, what waits for you. |
+| | Claude desktop, Cursor | See and steer the work from the phone. | Off until you switch it on, paired by a code, look and stop first, no foreign server in between. |
+| | Codex, Claude desktop, Devin | A notice when a job ends. | A sound if you like, and the result of the tests in the notice. |
+| | OpenCode | An edit that misses is answered with the nearest lines. | A change that is already there is recognized, and several edits go in one call, all or none. |
+| | OpenCode, Hermes | A long conversation is shortened step by step to fit a small window. | It can be taken back, and your own words are never lost. |
+| | Pi, Crush | Long output is kept in a file. | The model is told the exact call that reads the rest. |
+| | Hermes, Qwen Code | A model that repeats itself is steered instead of stopped. | Also in sub-agents and in the queue, with a limit you set for how many run at once. |
+| | oh-my-pi | Edits name lines by a short mark. | Offered only to the models for which our own measurement shows a gain. |
+| | Every product's users | Work goes on when a free limit is used up. | The next free source takes over in the middle of the task; never a paid one. |
+| | Nobody found yet | The agent decides in silence what the request left open. | It says what it decided, with the other option, and changes one on your word. |
+| | Nobody found yet | A sentence of the request is forgotten, and the tests do not notice. | Someone who has not seen the solution turns each sentence into an example, and it is run. |
+
 ## Later
 
 - Languages written from right to left.
