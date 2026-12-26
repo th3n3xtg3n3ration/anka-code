@@ -67,6 +67,26 @@ def stat(path, *rest, **named):
         raise FileNotFoundError(2, "Not visible in the sandbox", path) from None
 
 
+def rights():
+    # Without them, a pipe can be written to by its owner, which a restricted token never is.
+    import ctypes
+
+    class Attributes(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_uint32), ("rights", ctypes.c_void_p), ("inherit", ctypes.c_int)]
+
+    if not kept:
+        made = Attributes(ctypes.sizeof(Attributes), None, 0)
+        convert = ctypes.WinDLL("advapi32").ConvertStringSecurityDescriptorToSecurityDescriptorW
+        text = ctypes.c_wchar_p(os.environ.get("ANKA_SANDBOX_RIGHTS", ""))
+        convert(text, 1, ctypes.byref(made, Attributes.rights.offset), None)
+        kept.append(made)
+    return ctypes.addressof(kept[0])
+
+
+kept = []
+make_pipe = _winapi.CreateNamedPipe
+
+
 def local(real):
     # The only pipes a container may make are its own.
     start = "\\\\.\\pipe\\"
@@ -74,6 +94,8 @@ def local(real):
     def call(name, *rest):
         if isinstance(name, str) and name.startswith(start) and name[9:14] != "LOCAL":
             name = start + "LOCAL\\" + name[9:]
+        if real is make_pipe and not rest[-1]:
+            rest = (*rest[:-1], rights())
         return real(name, *rest)
 
     return call
@@ -800,6 +822,8 @@ class Sandbox:
             **env,
             "PATH": search,
             "PYTHONPATH": os.pathsep.join(item for item in python_path if item),
+            "ANKA_SANDBOX_RIGHTS": "D:"
+            + "".join(f"(A;;FA;;;{sid_text(sid)})" for sid in (*box.own, *self._user)),
         }
         return Contained(
             [str(program), *command[1:]],
