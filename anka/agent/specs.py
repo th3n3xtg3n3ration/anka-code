@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
@@ -903,7 +904,7 @@ def record_task(spec: Spec, task: Task, finished: bool, **facts: Any) -> None:
             if not isinstance(records, dict):
                 records = state["tasks"] = {}
             kept = {k: v for k, v in dict(records.get(task.number, {})).items() if k != "running"}
-            records[task.number] = {**kept, "failed": True}
+            records[task.number] = {**kept, "failed": True, "failed_at": time.time()}
 
         _update_state(spec, fail)
         return
@@ -927,6 +928,7 @@ def record_task(spec: Spec, task: Task, finished: bool, **facts: Any) -> None:
         "tests": [redact(name) for name in facts.get("tests", [])],
         "proof": dict(facts.get("proof") or {}),
         "checkpoint": facts.get("checkpoint"),
+        "finished_at": time.time(),
     }
 
     def keep(state: Dict[str, Any]) -> None:
