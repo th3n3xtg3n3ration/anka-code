@@ -3,6 +3,8 @@
 """Console behavior, driven through its real command dispatch."""
 
 import asyncio
+import contextlib
+import importlib
 import os
 import stat
 import subprocess
@@ -826,17 +828,16 @@ def test_the_request_that_opens_a_copy_goes_to_the_agent_not_to_the_console(cons
 
     async def handle(text):
         seen.append((text, text in console_shell._automatic))
-        raise asyncio.CancelledError
+        raise ExitConsole
 
     console_shell.handle = handle
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(console_shell._serve())
+    with contextlib.suppress(ExitConsole):
+        asyncio.run(asyncio.wait_for(console_shell._serve(), 10))
     assert seen == [("go back to my second request, with a table", True)]
 
 
 def test_a_copy_is_not_said_to_lack_the_uncommitted_changes(tmp_path, monkeypatch, capsys):
-    from anka.cli import main
-
+    main = importlib.import_module("anka.cli.main")
     session = SimpleNamespace(
         name="way-x", branch="anka/way-x", base="abc", path=tmp_path, folder=tmp_path, main=tmp_path
     )
