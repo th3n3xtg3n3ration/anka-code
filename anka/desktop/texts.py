@@ -98,4 +98,6 @@ TEXTS: Dict[str, str] = {
     "point_back": "Back",
     "point_before": "Before",
     "point_after": "After",
+    "point_keys": "Arrow keys move the mark, Shift for bigger steps, Enter marks it.",
+    "point_marked": "Marked {element}",
 }

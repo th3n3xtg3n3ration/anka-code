@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import dataclasses
 import getpass
 import logging
 import os
@@ -1380,8 +1381,18 @@ class AnkaInteractiveShell:
         check = await asyncio.to_thread(
             point.check, self.agent.toolbox.browser, self.root_path, mark
         )
-        for line in point.render_check(check):
+        lines = point.render_check(check)
+        for line in lines:
             self.console.print(Text(f"  {line}"))
+        # Something wrong after the change goes with the next request, with its picture.
+        if check.new_problems or check.moved or check.element is None:
+            after = dataclasses.replace(
+                mark,
+                picture=check.picture or mark.picture,
+                element=check.element or mark.element,
+            )
+            self._pointed = (after, "\n".join(lines))
+            self._point_waiting = True
 
     def _with_point(
         self, text: str, pictures: Sequence[Dict[str, str]]

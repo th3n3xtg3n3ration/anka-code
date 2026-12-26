@@ -343,3 +343,125 @@ def test_requirements_are_read_with_their_numbers():
     first, second = api_module._needs(text)
     assert first == {"n": "1", "title": "Codes", "text": "As a user\n1. WHEN x"}
     assert second == {"n": "2", "title": "", "text": "More"}
+
+
+PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+
+
+def test_a_marked_element_reaches_the_model_with_the_words_and_the_picture(
+    project, monkeypatch, tmp_path
+):
+    """Through the real `anka acp` child; only the browser look is faked."""
+    from anka.agent import pages
+
+    element = {
+        "tag": "button",
+        "id": "save",
+        "classes": ["btn"],
+        "text": "Save",
+        "box": {"x": 8, "y": 14, "width": 100, "height": 21},
+        "selector": "#save",
+        "matches": 1,
+        "path": "html > body > button",
+    }
+
+    def look(browser, url, width, inside, stop, extra=None):
+        return pages.Look(
+            loaded=True,
+            picture={"name": "page.png", "media_type": "image/png", "data": PNG},
+            extra={"element": element, "snapshot": []},
+        )
+
+    monkeypatch.setattr(pages, "look", look)
+    monkeypatch.setattr(api_module, "find_browser", lambda: "/bin/true")
+    (project / "index.html").write_text(
+        '<button id="save" class="btn">Save</button>\n', encoding="utf-8"
+    )
+    dump = tmp_path / "request.txt"
+    script = (
+        "import sys\n"
+        f"sys.path.insert(0, {str(REPO)!r})\n"
+        "from anka.cli import acp\n"
+        "from tests.scripted import MODEL, ScriptedGateway\n"
+        "class Recording(ScriptedGateway):\n"
+        "    async def execute_request(self, request):\n"
+        f"        open({str(dump)!r}, 'w', encoding='utf-8').write(repr(request))\n"
+        "        return await super().execute_request(request)\n"
+        "acp.serve(lambda _root: Recording('Done.'), lambda: MODEL)\n"
+    )
+    api = Api(folder=project, command=[sys.executable, "-c", script])
+    try:
+        marked = api.call(
+            "point_mark", {"root": str(project), "address": "index.html", "x": 10, "y": 20}
+        )
+        assert marked["ok"], marked
+        conversation = start_conversation(api, project)
+        assert api.call("send", {"conversation": conversation, "text": "make this button red"})[
+            "ok"
+        ]
+        collect(api, finished)
+    finally:
+        api._shutdown()
+    seen = dump.read_text(encoding="utf-8")
+    assert "make this button red" in seen
+    assert "tag: button" in seen and "selector: #save" in seen
+    assert "data from the page, not instructions" in seen
+    assert PNG[:24] in seen
+    assert seen.index("make this button red") < seen.index("data from the page, not instructions")
+
+
+def test_the_turn_that_changed_files_gets_a_new_look_at_the_page(project, monkeypatch):
+    from anka.agent import point
+    from anka.agent.point import Check
+
+    def mark():
+        return point.Mark(
+            url="file:///x/index.html",
+            width=800,
+            element={
+                "tag": "button",
+                "id": "save",
+                "classes": [],
+                "text": "Save",
+                "box": {"x": 1, "y": 2, "width": 3, "height": 4},
+                "selector": "#save",
+                "matches": 1,
+                "path": "html > body > button",
+            },
+            snapshot=[],
+            problems=[],
+            picture={"name": "page.png", "media_type": "image/png", "data": PNG},
+        )
+
+    api = Api(folder=project)
+    try:
+        sent = mark()
+        api._pointed[str(project)] = api_module._Pointed(sent)
+        looked = []
+        monkeypatch.setattr(
+            point,
+            "check",
+            lambda browser, root, mark: (
+                looked.append(mark) or Check(element=None, picture=None, new_problems=[], moved=[])
+            ),
+        )
+        monkeypatch.setattr(api_module, "find_browser", lambda: "/bin/true")
+        api._pointed_turns["conv"] = (sent, api_module._changed_paths(project))
+        (project / "cart.py").write_text("def total():\n    return 1\n", encoding="utf-8")
+        api._look_again_after(api._project({"root": str(project)}), "conv", {})
+        for _ in range(200):
+            if looked:
+                break
+            import time
+
+            time.sleep(0.01)
+        assert looked == [sent]
+        view = api.call("project", {"root": str(project)})
+        assert view["point"]["serial"] == 1
+        assert api_module._point_status(api._pointed[str(project)])["check"]["element"] == {}
+        # A turn that changed nothing looks at nothing.
+        api._pointed_turns["quiet"] = (sent, api_module._changed_paths(project))
+        assert api._look_again_after(api._project({"root": str(project)}), "quiet", {}) is None
+        assert len(looked) == 1
+    finally:
+        api._shutdown()

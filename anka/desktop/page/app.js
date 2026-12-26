@@ -729,22 +729,48 @@
   // The Page view in the changes column: a picture of a page; a click on it marks the element there.
   const pointOf = (root) =>
     state.points[root] || (state.points[root] = { address: '', page: null, mark: null, check: null, error: '' })
-  const pictureWith = (picture, box, onclick) => {
-    const img = node('img', { src: picture, alt: t('point_image_alt') })
+  // A picture of the page. A click marks the place clicked; with the keys, the arrows move a
+  // crosshair (Shift for bigger steps) and Enter marks the place it stands on.
+  const pictureWith = (picture, box, onmark) => {
+    const img = node('img', { src: picture, alt: t('point_image_alt'), tabindex: 0 })
     const outline = node('div', { class: 'point-box' })
+    const cross = node('div', { class: 'point-cross', 'aria-hidden': 'true', hidden: !onmark })
+    const frame = node('div', { class: 'point-frame' }, img, outline, cross)
+    const at = { x: 0, y: 0 }
+    const scale = () => img.clientWidth / (img.naturalWidth || 1)
     const place = () => {
-      if (!box || !img.naturalWidth) return
-      const scale = img.clientWidth / img.naturalWidth
-      Object.assign(outline.style, {
-        left: `${box.x * scale}px`,
-        top: `${box.y * scale}px`,
-        width: `${box.width * scale}px`,
-        height: `${box.height * scale}px`,
-      })
+      if (!img.naturalWidth) return
+      const k = scale()
+      if (box) Object.assign(outline.style, { left: `${box.x * k}px`, top: `${box.y * k}px`, width: `${box.width * k}px`, height: `${box.height * k}px` })
+      Object.assign(cross.style, { left: `${at.x * k}px`, top: `${at.y * k}px` })
     }
-    img.addEventListener('load', place)
-    if (onclick) img.addEventListener('click', (event) => onclick(event, img))
-    return node('div', { class: 'point-frame' }, img, outline)
+    img.addEventListener('load', () => {
+      at.x = Math.round(img.naturalWidth / 2)
+      at.y = Math.round(img.naturalHeight / 2)
+      place()
+    })
+    img.addEventListener('click', (event) => {
+      const k = img.naturalWidth / img.clientWidth
+      at.x = Math.round(event.offsetX * k)
+      at.y = Math.round(event.offsetY * k)
+      place()
+      if (onmark) onmark(at.x, at.y)
+    })
+    img.addEventListener('keydown', (event) => {
+      const step = event.shiftKey ? 16 : 4
+      const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }
+      if (moves[event.key]) {
+        event.preventDefault()
+        const [dx, dy] = moves[event.key]
+        at.x = Math.min(Math.max(at.x + dx, 0), img.naturalWidth)
+        at.y = Math.min(Math.max(at.y + dy, 0), img.naturalHeight)
+        place()
+      } else if (event.key === 'Enter' && onmark) {
+        event.preventDefault()
+        onmark(at.x, at.y)
+      }
+    })
+    return frame
   }
   const pointLook = async (root, address) => {
     const point = pointOf(root)
@@ -757,15 +783,9 @@
     point.error = answer.ok ? '' : answer.error
     render()
   }
-  const pointClick = async (root, event, img) => {
+  const pointMark = async (root, x, y) => {
     const point = pointOf(root)
-    const scale = img.naturalWidth / img.clientWidth
-    const answer = await call('point_mark', {
-      root,
-      address: point.address,
-      x: Math.round(event.offsetX * scale),
-      y: Math.round(event.offsetY * scale),
-    })
+    const answer = await call('point_mark', { root, address: point.address, x, y })
     point.error = answer.ok ? '' : answer.error
     point.mark = answer.ok ? answer.point : point.mark
     point.check = null
@@ -776,6 +796,7 @@
     const answer = await call('point_again', { root })
     point.error = answer.ok ? '' : answer.error
     point.check = answer.ok ? answer : null
+    if (answer.ok) point.serial = answer.serial
     render()
   }
   const pointForget = async (root) => {
@@ -793,9 +814,9 @@
         ]
       : []
   const pointPage = (root, point) => [
-    node('p', { class: 'point-hint', text: t('point_hint') }),
+    node('p', { class: 'point-hint', text: `${t('point_hint')} ${t('point_keys')}` }),
     point.page.picture
-      ? pictureWith(point.page.picture, null, (event, img) => pointClick(root, event, img))
+      ? pictureWith(point.page.picture, null, (x, y) => pointMark(root, x, y))
       : node('p', { class: 'empty-note', text: t('point_no_picture') }),
     ...pointProblems(point.page.problems),
   ]
@@ -810,7 +831,8 @@
       [t('point_box'), `${el.box.x}, ${el.box.y}, ${el.box.width} x ${el.box.height}`],
     ]
     return [
-      pictureWith(mark.picture, el.box, (event, img) => pointClick(root, event, img)),
+      pictureWith(mark.picture, el.box, (x, y) => pointMark(root, x, y)),
+      node('p', { class: 'point-announce', role: 'status', text: t('point_marked', { element: name }) }),
       node('dl', { class: 'point-facts' }, ...facts.flatMap(([key, value]) => [node('dt', { text: key }), node('dd', { text: value })])),
       mark.sources.length
         ? node('div', {}, node('h4', { text: t('point_sources') }), node('ul', { class: 'point-lines' }, ...mark.sources.map((item) => node('li', { text: item }))))
@@ -860,10 +882,15 @@
       onkeydown: (event) => { if (event.key === 'Enter') pointLook(root, address.value) },
     })
     const show = node('button', { type: 'button', class: 'btn', text: t('point_open'), onclick: () => pointLook(root, address.value) })
+    const server = project(root).point
+    if (server && server.serial !== point.serial) {
+      point.serial = server.serial
+      point.check = server.check
+    }
     const body = point.check ? pointCompare(root, point) : point.mark ? pointMarked(root, point) : point.page ? pointPage(root, point) : []
     return node(
       'section',
-      { class: 'point', 'aria-label': t('point_title') },
+      { class: 'point', 'aria-label': t('point_title'), 'aria-live': 'polite' },
       node('h3', { text: t('point_title') }),
       node('div', { class: 'point-row' }, address, show),
       point.error ? node('p', { class: 'error', role: 'alert', text: point.error }) : null,

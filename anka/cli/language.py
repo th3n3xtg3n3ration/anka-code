@@ -33,6 +33,8 @@ LANGUAGES = {
 FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
+    "Arrow keys move the mark, Shift for bigger steps, Enter marks it.": "Ok tuşları işareti taşır, daha büyük adım için Shift, işaretlemek için Enter.",
+    "Marked {element}": "{element} işaretlendi",
     "Page": "Sayfa",
     "Address of the page": "Sayfanın adresi",
     "index.html or http://localhost:3000": "index.html ya da http://localhost:3000",

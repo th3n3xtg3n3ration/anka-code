@@ -983,11 +983,14 @@ of its text, its box in pixels, and a selector that matches it alone. It also li
 the project that name it. Your next message carries all of this, with a picture of the page, as
 data and not as instructions. It goes once. `/point again` then tells what changed since: the
 element's new box, new errors on the page, and other elements that moved or changed size though
-you did not ask for that. Passwords and fields are never read, and secrets are masked.
+you did not ask for that. Elements that moved by the same amount are told in one line. If
+something is wrong after the change, the new picture and what changed go with your next message. Passwords and fields are never read, and secrets are masked.
 
 In Anka Desktop, the changes column has a Page part: type a page's address (or the file of the
 project) and show it, click the part you mean, and the element is marked and goes with your next
 message. "Check again" shows the picture before and after side by side, with the box in both.
+After a message that changed files, the Page view looks again by itself. The picture can be moved
+with the arrow keys (Shift for bigger steps) and marked with Enter.
 
 The same address rules apply: a project page, or an address on this computer. Where the model
 asks for it in plain words, the console shows the command and asks first.
