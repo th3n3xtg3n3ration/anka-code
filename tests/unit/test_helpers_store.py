@@ -4,6 +4,8 @@
 
 import json
 import os
+import subprocess
+import sys
 import time
 
 import pytest
@@ -212,12 +214,21 @@ def test_twenty_tasks_at_most_and_the_oldest_finished_makes_room(project):
     assert "task 0" not in texts and texts[-1] == "one more"
 
 
-def test_a_task_left_in_progress_is_open_again(project):
+def test_a_task_left_in_progress_by_a_process_that_ended_is_open_again(project):
     box = store(project)
     box.add_task("half done")
     box.set_state(1, "doing")
+    document = json.loads(box.path.read_text(encoding="utf-8"))
+    document["tasks"][0]["owner"] = _ended_pid()
+    box.path.write_text(json.dumps(document), encoding="utf-8")
     assert box.recover() == 1
     assert box.tasks()[0]["state"] == "open"
+
+
+def _ended_pid():
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    return child.pid
 
 
 def test_goal_is_kept_and_checked(project):

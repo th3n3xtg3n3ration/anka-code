@@ -35,6 +35,12 @@ LANGUAGES = {
 FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
+    "Say what the helper is for": "Yardımcının ne için olduğunu yaz",
+    "Save the helper {name} in your own agents folder? Type y to save: ": "{name} yardımcısı kendi ajan klasörüne kaydedilsin mi? Kaydetmek için y yaz: ",
+    "Save the helper {name} in your own agents folder?": "{name} yardımcısı kendi ajan klasörüne kaydedilsin mi?",
+    "Saved {path}. /helper {name} gives it a task.": "{path} kaydedildi. /helper {name} ona bir görev verir.",
+    "This is the helper. Anka saves it only after a yes.": "Yardımcı bu. Anka onu yalnızca onaydan sonra kaydeder.",
+    "The file has no usable name and description: write it again": "Dosyanın kullanılabilir bir adı ve açıklaması yok: yeniden yaz",
     "Your agents with their own notes and tasks: a page, a task, work, a goal": "Kendi notları ve görevleri olan ajanların: bir sayfa, bir görev, çalışma, bir hedef",
     "  it is done when this passes: {command}": "  bu komut geçince iş tamamdır: {command}",
     "(none)": "(yok)",

@@ -3,6 +3,10 @@
 """Helpers at work: the command line and the console, a run's outcome, budget, Esc and private."""
 
 import asyncio
+import json
+import os
+import subprocess
+import sys
 import types
 from io import StringIO
 from pathlib import Path
@@ -17,6 +21,7 @@ from anka.cli import helper as cli
 from anka.cli import helper_console
 from anka.cli import recipe as recipe_cli
 from anka.cli.main import app
+from anka.workspace import config_root
 from tests.scripted import ScriptedGateway, call
 
 AGENT = (
@@ -134,13 +139,36 @@ def test_a_stop_by_esc_leaves_the_task_open(root):
     assert store.tasks()[0]["state"] == "open"
 
 
+def _owned_by(store, number, pid):
+    """Put a task in progress as if process pid were doing it, and save the file."""
+    document = json.loads(store.path.read_text(encoding="utf-8"))
+    for task in document["tasks"]:
+        if task["id"] == number:
+            task.update(state="doing", owner=pid)
+    store.path.write_text(json.dumps(document), encoding="utf-8")
+
+
+def ended_pid():
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    return child.pid
+
+
 def test_an_interrupted_task_is_open_again_at_the_next_work(root, monkeypatch):
     store = HelperStore(root, "reviewer")
     store.add_task("was running")
-    store.set_state(1, "doing")
+    _owned_by(store, 1, ended_pid())
     use(monkeypatch, ScriptedGateway(call("task", result="ok"), "Done."))
     invoke(root, "work", "reviewer", "--yes")
     assert store.tasks()[0]["state"] == "done"
+
+
+def test_a_task_another_running_process_does_stays_as_it_is(root):
+    store = HelperStore(root, "reviewer")
+    store.add_task("in another window")
+    _owned_by(store, 1, os.getpid())
+    assert store.recover() == 0
+    assert store.tasks()[0]["state"] == "doing"
 
 
 def test_a_goal_stops_when_its_command_passes(root, monkeypatch):
@@ -299,10 +327,85 @@ def test_the_console_unknown_helper_and_new_are_refused(root):
     shell = console_shell(root, ScriptedGateway(), Screen())
     with pytest.raises(RuntimeError, match="no helper named nobody"):
         asyncio.run(helper_console.command(shell, "nobody"))
-    with pytest.raises(RuntimeError, match="not in this version"):
-        asyncio.run(helper_console.command(shell, "new a reviewer of docs"))
+    with pytest.raises(RuntimeError, match="Say what the helper is for"):
+        asyncio.run(helper_console.command(shell, "new"))
 
 
 def test_the_store_path_is_outside_the_project(root):
     path = HelperStore(root, "reviewer").path
     assert Path(root) not in path.parents
+
+
+NEW_AGENT = (
+    "---\nname: docs-check\ndescription: Checks that the docs match the code\n---\n"
+    "Read the docs and the code and list the differences. You change nothing.\n"
+)
+
+
+def test_a_helper_from_words_gets_one_more_try_then_the_users_own_words(root):
+    gateway = ScriptedGateway("not a helper file", NEW_AGENT)
+    name, text = asyncio.run(cli.write_helper(_ask(gateway), "check the docs"))
+    assert name == "docs-check" and "name: docs-check" in text
+    assert "problem" in gateway.requests[1].prompt  # The second try names the problem.
+
+
+def test_a_broken_head_is_replaced_by_the_users_own_words():
+    gateway = ScriptedGateway("no head at all", "---\nname: docs\nReads the docs.")
+    name, text = asyncio.run(cli.write_helper(_ask(gateway), "check: the docs"))
+    assert name == "check-the-docs"
+    assert 'description: "check: the docs"' in text
+    assert text.split("---\n")[-1].strip() == "Reads the docs."
+
+
+def _ask(gateway):
+    async def ask(system, text):
+        reply = await gateway.execute_request(
+            types.SimpleNamespace(system_prompt=system, prompt=text)
+        )
+        return reply.text, 0.0
+
+    return ask
+
+
+def test_new_writes_the_file_into_the_own_folder_after_a_yes(monkeypatch):
+    use(monkeypatch, ScriptedGateway(NEW_AGENT))
+    result = CliRunner().invoke(app, ["helper", "new", "check", "docs", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert (config_root() / "agents" / "docs-check.md").read_text(encoding="utf-8") == NEW_AGENT
+
+
+def test_new_without_a_yes_saves_nothing_in_a_pipe(monkeypatch):
+    use(monkeypatch, ScriptedGateway(NEW_AGENT))
+    result = CliRunner().invoke(app, ["helper", "new", "check", "docs"])
+    assert result.exit_code == 1 and "Nothing runs without a yes" in result.output
+    assert not (config_root() / "agents" / "docs-check.md").exists()
+
+
+def test_a_new_helper_never_replaces_a_file(monkeypatch, root):
+    first = cli.save_new("docs-check", NEW_AGENT)
+    second = cli.save_new("docs-check", NEW_AGENT.replace("differences", "gaps"))
+    assert first.name == "docs-check.md" and second.name == "docs-check-2.md"
+    assert "gaps" not in first.read_text(encoding="utf-8")
+    assert cli.find(root, "docs-check-2").name == "docs-check-2"
+
+
+def test_the_console_new_saves_only_after_a_yes(root):
+    shell = console_shell(root, ScriptedGateway(NEW_AGENT), Screen(), yes=True)
+    asyncio.run(helper_console.command(shell, "new check the docs"))
+    assert (config_root() / "agents" / "docs-check.md").exists()
+    assert "Saved" in shell.output()
+    shell = console_shell(
+        root, ScriptedGateway(NEW_AGENT.replace("docs-check", "other")), Screen(), yes=False
+    )
+    asyncio.run(helper_console.command(shell, "new check the docs"))
+    assert not (config_root() / "agents" / "other.md").exists()
+    assert "Nothing was saved." in shell.output()
+
+
+def test_the_goal_command_line_stops_when_the_command_passes(root, monkeypatch):
+    stub_command(monkeypatch, met=True)
+    use(monkeypatch, ScriptedGateway(call("task", result="looked"), "Looked."))
+    result = invoke(root, "goal", "reviewer", "add", "works", "--command", "make check", "--yes")
+    assert result.exit_code == 0, result.output
+    assert "The goal is met" in result.output
+    assert HelperStore(root, "reviewer").goal() == {"text": "add works", "command": "make check"}

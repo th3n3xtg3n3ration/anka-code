@@ -196,6 +196,8 @@ class HelperStore:
             task["state"] = state
             task["result"] = _result_text(result) if state in FINISHED else ""
             task["day"] = today_text()
+            # Who works on it: a task left "doing" by a process that has ended is open again.
+            task["owner"] = os.getpid() if state == "doing" else None
             self._write(current, tasks=tasks)
             return dict(task)
 
@@ -206,13 +208,17 @@ class HelperStore:
         return None
 
     def recover(self) -> int:
-        """A task left in progress by a stop becomes open again; return how many."""
+        """A task that a process ended while it was doing it becomes open again; return how many.
+
+        A task that another running process is doing stays as it is.
+        """
         with self._locked():
             current = self._read()
             count = 0
             for task in current["tasks"]:
-                if task["state"] == "doing":
+                if task["state"] == "doing" and not _running(task.get("owner")):
                     task["state"] = "open"
+                    task["owner"] = None
                     count += 1
             if count:
                 self._write(current, tasks=current["tasks"])
@@ -312,18 +318,37 @@ def _goal_of(item: Any) -> Optional[Dict[str, str]]:
     return {"text": text, "command": command}
 
 
+def _running(pid: Any) -> bool:
+    """Whether a process still runs; where that cannot be asked (Windows), it is taken as ended."""
+    if not isinstance(pid, int) or isinstance(pid, bool):
+        return False
+    if pid == os.getpid():
+        return True
+    if os.name == "nt":
+        return False
+    try:
+        os.kill(pid, 0)  # Signal 0 only asks whether the process is there.
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def _task_of(item: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(item, dict) or not isinstance(item.get("text"), str):
         return None
     number, state = item.get("id"), item.get("state")
     if not isinstance(number, int) or isinstance(number, bool) or state not in STATES:
         return None
+    owner = item.get("owner")
     return {
         "id": number,
         "text": cleaned(item["text"])[:MAX_TASK_CHARS],
         "state": state,
         "result": cleaned(item.get("result") or "")[:MAX_RESULT_CHARS],
         "day": str(item.get("day") or ""),
+        "owner": owner if isinstance(owner, int) and not isinstance(owner, bool) else None,
     }
 
 

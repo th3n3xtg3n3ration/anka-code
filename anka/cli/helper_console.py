@@ -15,6 +15,7 @@ from anka.agent.helpers import HelperError, HelperStore
 from anka.cli import helper as cli
 from anka.cli import recipe as recipe_cli
 from anka.cli.language import t
+from anka.cli.specs import make_ask
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.select import Option
 from anka.cli.ui.style import printable
@@ -32,8 +33,8 @@ ASK_NOTE = "The start of the note to strike?"
 ASK_CLEAR = "Remove everything {name} kept about this project?"
 NOT_SAID = "Nothing was done."
 NONE_YET = cli.NONE_YET
-NO_NEW = "Writing a helper from words is not in this version yet."
 GOAL_SPLIT = " -- "
+NEW_SHOWN = "This is the helper. Anka saves it only after a yes."
 
 
 async def command(shell: Any, argument: str) -> None:
@@ -45,7 +46,7 @@ async def command(shell: Any, argument: str) -> None:
     if not words or head == "list":
         await _menu(shell)
     elif head == "new":
-        raise RuntimeError(t(NO_NEW))
+        await _new(shell, argument.strip()[len("new") :].strip())
     elif head.startswith(("/", "-")):
         raise RuntimeError(t(USAGE))
     elif len(words) == 1:
@@ -174,6 +175,23 @@ async def _confirmed_runs(shell: Any, name: str, given: Optional[str]) -> None:
         ]
     for result in results:
         cli.say_result(shell.console, result)
+
+
+async def _new(shell: Any, what: str) -> None:
+    if not what:
+        raise RuntimeError(t(cli.SAY_WHAT))
+    ask = make_ask(shell.gateway, shell._model_name())
+    try:
+        name, text = await cli.write_helper(ask, what)
+    except HelperError as error:
+        raise RuntimeError(t(error.template, **error.values)) from error
+    shell.console.print(Text(t(NEW_SHOWN), LOOK.muted))
+    shell.console.print(Text(printable(text)))  # All of it: it steers the helper from now on.
+    if not await shell._confirmed(t(cli.SAVE_QUESTION, name=name)):
+        shell.console.print(Text(t(cli.NOT_SAVED), LOOK.muted))
+        return
+    path = cli.save_new(name, text)
+    shell.console.print(Text(t(cli.SAVED, path=str(path), name=name), LOOK.good))
 
 
 async def _goal(shell: Any, name: str, rest: str) -> None:

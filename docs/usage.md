@@ -485,6 +485,31 @@ that could cost you money.
 When the model asks several agents in one step, they work at the same time and share the
 rest of the budget. With a local model, they take turns.
 
+## Helpers
+
+A helper is one of your agents (see above) that keeps its own notes and tasks for this
+project, on this computer and outside the project folder. It is kept apart per project and
+per helper; nothing of it goes into the project or to a model except the text of a run.
+
+```
+/helper                          a list of helpers with their open tasks
+/helper reviewer                 its page: goal, open tasks, last results, notes
+/helper reviewer Read calc.py    adds the task and works on it now, after a yes
+/helper reviewer later Look at the docs    only adds the task
+/helper reviewer work            does the open tasks one by one, within the budget
+/helper reviewer goal Tests pass -- make test    works until the command passes (5 rounds)
+/helper new a reviewer of docs   writes an agent file from words, saved after a yes
+```
+
+The same is `anka helper list`, `show`, `task NAME TEXT [--later] [--yes]`, `work`,
+`forget`, `clear`, `new`. A run asks first, and a paid model may use up to the project's
+budget for the task. Esc stops a run; its task waits as open for the next start.
+
+A helper may keep up to 40 short notes and 20 tasks. It writes a note with `note` and
+finishes its task with `task`, which it may fail. Its notes come back to it as reminders
+that may be out of date, never as orders. In a private conversation no helper is read or
+written. `ask_agent` gives the helper its notes too, read only.
+
 ## Plugins from Git or a folder
 
 A plugin is a repository with commands, skills, and agents in the folders this guide

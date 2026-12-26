@@ -10,6 +10,8 @@ own two tools. Only the user starts a run, and each run stays within the budget 
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,7 +22,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.text import Text
 
-from anka.agent import Agent
+from anka.agent import Agent, specialists
 from anka.agent.helpers import (
     HelperError,
     HelperRun,
@@ -30,12 +32,14 @@ from anka.agent.helpers import (
 from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists
 from anka.cli import recipe as recipe_cli
 from anka.cli.language import t
+from anka.cli.specs import make_ask
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.style import printable
 from anka.conversation.session import SessionManager
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.validation import WorkspaceValidator
 from anka.gateway import TaskUsage
+from anka.workspace import config_root
 
 MAX_ROUNDS = 5
 DEFAULT_ROUNDS = 5
@@ -130,6 +134,95 @@ def add_task(store: HelperStore, text: str) -> Dict[str, Any]:
     return store.add_task(text)
 
 
+NEW_SYSTEM = (
+    "Write one agent file in Markdown. It starts with a head between two lines of ---: name (one "
+    "word in small letters, digits or dashes), then description (one sentence). After the head "
+    "come the instructions for the agent in a few short lines. The agent reads and searches the "
+    "project and changes nothing. Answer with the file only, no code fence."
+)
+NAME_BAD = "The file has no usable name and description: write it again"
+SAY_WHAT = "Say what the helper is for"
+SAVE_ASK = "Save the helper {name} in your own agents folder? Type y to save: "
+SAVE_QUESTION = "Save the helper {name} in your own agents folder?"
+NOT_SAVED = "Nothing was saved."
+SAVED = "Saved {path}. /helper {name} gives it a task."
+MODEL_MORE = (
+    "{what}\n\nThe file you wrote has this problem: {why}. Write the whole file again, corrected."
+)
+
+
+def _checked(text: str) -> Tuple[str, str]:
+    """The name and the file, if the file parses as an agent; HelperError otherwise."""
+    with tempfile.TemporaryDirectory(prefix="anka-helper-new-") as folder:
+        path = Path(folder) / "agent.md"
+        path.write_text(text, encoding="utf-8")
+        parsed = specialists._load(path, with_model=False)
+    if parsed is None:
+        raise HelperError(NAME_BAD)
+    return parsed.name, text
+
+
+async def write_helper(ask: Any, what: str) -> Tuple[str, str]:
+    """A helper's file from words. The model gets one more try with the problem named; if its
+    head is still broken, the file gets a head made from the user's own words. Nothing is saved
+    before the user says yes, so the shown file is what counts."""
+    text, _cost = await ask(NEW_SYSTEM, what)
+    try:
+        return _checked(_file_only(text))
+    except HelperError as first:
+        text, _cost = await ask(NEW_SYSTEM, MODEL_MORE.format(what=what, why=first.template))
+    try:
+        return _checked(_file_only(text))
+    except HelperError:
+        body = _without_head(_file_only(text))
+        words = " ".join(what.split())
+        # JSON text is valid YAML, so a colon in the user's words cannot break the head.
+        head = f"---\nname: {_name_of(words)}\ndescription: {json.dumps(words[:200])}\n---\n"
+        return _checked(head + body + "\n")
+
+
+def _without_head(text: str) -> str:
+    """The model's text without the broken head it may have started with."""
+    lines = text.strip().split("\n")
+    while lines and (
+        lines[0].strip() == "---" or lines[0].lower().startswith(("name:", "description:"))
+    ):
+        lines.pop(0)
+    return "\n".join(lines).strip()
+
+
+def _name_of(words: str) -> str:
+    """A short name from the user's words: small letters, digits and dashes."""
+    plain = re.sub(r"[^a-z0-9]+", "-", words.lower()).strip("-")
+    return "-".join(plain.split("-")[:4])[:40].strip("-") or "helper"
+
+
+def save_new(name: str, text: str) -> Path:
+    """Keep the helper in the user's own agents folder, never over a file; return its path.
+
+    A name already taken gets a number, in the file's name and in its head, so that it is found.
+    """
+    folder = config_root() / "agents"
+    folder.mkdir(parents=True, exist_ok=True)
+    unique, number = name, 2
+    while (folder / f"{unique}.md").exists():
+        unique, number = f"{name}-{number}", number + 1
+    path = folder / f"{unique}.md"
+    if unique != name:
+        text = text.replace(f"name: {name}\n", f"name: {unique}\n", 1)
+    with path.open("x", encoding="utf-8") as handle:
+        handle.write(text)
+    return path
+
+
+def _file_only(text: str) -> str:
+    """The model's answer without a code fence around it."""
+    lines = text.strip().split("\n")
+    if len(lines) > 2 and lines[0].startswith("```") and lines[-1].strip() == "```":
+        lines = lines[1:-1]
+    return "\n".join(lines).strip() + "\n"
+
+
 async def run_task(
     root: Path,
     specialist: Specialist,
@@ -189,6 +282,7 @@ async def work_one(
     task: Dict[str, Any],
 ) -> Result:
     """Work on the task that was just given; the budget is the project's, as for every run."""
+    store.recover()
     if budget <= 0:
         return Result(task["id"], "open", t(NOT_STARTED, number=task["id"]))
     return await run_task(root, specialist, store, gateway, model, budget, task)
@@ -234,6 +328,7 @@ async def pursue(
     say: Any = None,
 ) -> str:
     """Work toward the goal: a round is a task, and the command (if any) decides when it is met."""
+    store.recover()
     goal = store.goal()
     if goal is None:
         raise HelperError(NO_GOAL)
@@ -375,6 +470,43 @@ def add_commands(
         for result in results:
             say_result(console, result)
 
+    @helper_app.command("goal")
+    def helper_goal_cmd(
+        name: str,
+        words: List[str] = typer.Argument(None, help="The goal in one sentence"),  # noqa: B008
+        command: Optional[str] = typer.Option(None, "--command", "-c", help="Proves the goal"),  # noqa: B008,E501
+        rounds: int = typer.Option(DEFAULT_ROUNDS, "--rounds", help="At most this many rounds"),  # noqa: B008,E501
+        yes: bool = typer.Option(False, "--yes", help="Work without asking"),  # noqa: B008
+        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),  # noqa: B008
+        root: Optional[Path] = root_option,
+    ) -> None:
+        """Set a helper's goal and work toward it until its command passes, or it says why not."""
+        console, workspace = Console(), resolve_workspace(root)
+        try:
+            specialist = find(workspace, name)
+            store = store_of(workspace, specialist.name)
+            store.set_goal(" ".join(words or []), command or "")
+            gateway = recipe_cli.make_gateway()
+            used = model or gateway.default_model()
+            if not yes:
+                _ask(console, specialist.name, workspace, gateway, used)
+            answer = asyncio.run(
+                pursue(
+                    workspace,
+                    specialist,
+                    store,
+                    gateway,
+                    used,
+                    recipe_cli.budget_of(workspace),
+                    rounds=rounds,
+                    say=lambda line: console.print(Text(line, LOOK.muted)),
+                )
+            )
+        except HelperError as exc:
+            console.print(Text(t(exc.template, **exc.values), LOOK.warn))
+            raise typer.Exit(code=1) from exc
+        console.print(Text(printable(answer)))
+
     @helper_app.command("forget")
     def helper_forget_cmd(
         name: str,
@@ -391,6 +523,36 @@ def add_commands(
             console.print(Text(t(exc.template, **exc.values), LOOK.warn))
             raise typer.Exit(code=1) from exc
         console.print(Text(t(FORGOT, text=text), LOOK.good))
+
+    @helper_app.command("new")
+    def helper_new_cmd(
+        words: List[str] = typer.Argument(None, help="What the helper is for"),  # noqa: B008
+        yes: bool = typer.Option(False, "--yes", help="Save without asking"),  # noqa: B008
+        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),  # noqa: B008
+    ) -> None:
+        """Write a helper from words; it is saved to your own agents folder after a yes."""
+        console = Console()
+        what = " ".join(words or []).strip()
+        if not what:
+            raise typer.BadParameter(t(SAY_WHAT))
+        gateway = recipe_cli.make_gateway()
+        try:
+            name, text = asyncio.run(
+                write_helper(make_ask(gateway, model or gateway.default_model()), what)
+            )
+        except HelperError as exc:
+            console.print(Text(t(exc.template, **exc.values), LOOK.warn))
+            raise typer.Exit(code=1) from exc
+        console.print(Text(printable(text), LOOK.muted))
+        if not yes:
+            if not recipe_cli._terminal():
+                console.print(Text(t(REFUSED), LOOK.warn))
+                raise typer.Exit(code=1)
+            if input(t(SAVE_ASK, name=name)).strip().lower() not in ("y", "yes", "e", "evet"):
+                console.print(Text(t(NOT_SAVED), LOOK.muted))
+                return
+        path = save_new(name, text)
+        console.print(Text(t(SAVED, path=str(path), name=name), LOOK.good))
 
     @helper_app.command("clear")
     def helper_clear_cmd(
