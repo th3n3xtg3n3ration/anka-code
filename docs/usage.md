@@ -886,8 +886,9 @@ anka bench --model openrouter/free --model qwen3:8b --rounds 3
 
 It shows how many tasks each model solved, and the time, tokens, and cost. Models
 vary from run to run, so use `--rounds` before you rely on small differences.
-`--level hard` runs six harder tasks instead, among them a parser, a race condition, and
-one each in Go and JavaScript, which need `go` and `node`; `--level all` runs both.
+`--level hard` runs the 24 harder tasks instead: a parser, a race condition, a data
+migration, a SQL report, and tasks in Go, JavaScript and shell, which need `go`, `npm`
+and `bash`. A task whose program is missing is left out; `--level all` runs all 30.
 `--second-look` shows what that setting is worth with your model. `--budget` limits what
 one task may cost, `--task` picks single ones, and `--json` prints everything for further
 use. The tasks run in temporary folders without your hooks and new attempts.
