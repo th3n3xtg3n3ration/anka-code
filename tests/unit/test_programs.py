@@ -19,9 +19,10 @@ from tests.unit.test_agent import make
 YES, NO = Decision(True), Decision(False)
 PYTHON = Path(sys.executable).as_posix()
 SLEEPER = f"{PYTHON} -c 'import os, time; print(os.getpid(), flush=True); time.sleep(300)'"
+# Not HTTPServer: it asks for this computer's name first, which can take a minute.
 SERVER = (
-    f'{PYTHON} -uc \'import http.server as h; s = h.HTTPServer(("127.0.0.1", 0), '
-    'h.SimpleHTTPRequestHandler); print("port", s.server_port, flush=True); s.serve_forever()\''
+    f'{PYTHON} -uc \'import http.server as h, socketserver as c; s = c.TCPServer(("127.0.0.1", 0), '
+    'h.SimpleHTTPRequestHandler); print("port", s.server_address[1], flush=True); s.serve_forever()\''
 )
 
 

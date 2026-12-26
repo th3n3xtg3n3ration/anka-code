@@ -290,7 +290,7 @@ class Session:
         with pytest.raises(asyncio.CancelledError):
             await self.task
 
-    async def until(self, condition, seconds=20):
+    async def until(self, condition, seconds=60):
         end = time.monotonic() + seconds
         while not condition():
             assert not self.task.done(), self.task
