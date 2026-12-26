@@ -33,7 +33,7 @@ ASK_TASK = "The task?"
 ASK_NOTE = "The start of the note to strike?"
 ASK_CLEAR = "Remove everything {name} kept about this project?"
 NOT_SAID = "Nothing was done."
-NONE_YET = cli.NONE_YET
+NONE_YET = "No helpers yet. Make one with: /helper new what it is for"
 NEW_SHOWN = "This is the helper. Anka saves it only after a yes."
 
 

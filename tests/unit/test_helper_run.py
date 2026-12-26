@@ -446,3 +446,15 @@ def test_the_console_menu_names_each_helper_in_one_translated_line(root):
     asyncio.run(helper_console.command(shell, ""))
     labels = [option.label for option in screen.options[0]]
     assert labels == ["reviewer: Reads the project and reports what it finds"]
+
+
+def test_with_no_helper_both_places_name_the_easy_way(tmp_path, monkeypatch):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setattr(trust, "allowed", lambda _root: False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    result = invoke(empty, "list")
+    assert "anka helper new what it is for" in result.output
+    shell = console_shell(empty, ScriptedGateway(), Screen())
+    asyncio.run(helper_console.command(shell, ""))
+    assert "/helper new what it is for" in shell.output()

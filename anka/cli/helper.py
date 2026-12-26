@@ -43,7 +43,7 @@ from anka.workspace import config_root
 MAX_ROUNDS = 5
 DEFAULT_ROUNDS = 5
 NO_HELPER = "There is no helper named {name}. A helper is an agent you describe in a file, such as .anka/agents/{name}.md"  # noqa: E501
-NONE_YET = "No helpers yet. Describe one in a file in .anka/agents or in your own agents folder."
+NONE_YET = "No helpers yet. Make one with: anka helper new what it is for"
 LINE = "{name}: {open} open, last result: {last}"
 PAGE_GOAL = "Goal: {text}"
 PAGE_NO_GOAL = "No goal set. /helper NAME goal <sentence> sets one."
