@@ -49,6 +49,7 @@ TURKISH: Dict[str, str] = {
     "  probably: this text was written once, and its neighbours changed since": "  muhtemelen: bu metin bir kez yazıldı, çevresi sonradan değişti",
     "  moved: the same line with the same lines around it is in another file": "  taşındı: aynı satır ve çevresi başka bir dosyada",
     "  before Anka's records: commit {commit} by {author}": "  Anka kayıtlarından önce: işleme {commit}, {author}",
+    "Anka checked none after it": "Anka ardından test çalıştırmadı",
     "  not sure": "  emin değilim",
     "Which request wrote these lines, and what proved it": "Bu satırları hangi istek yazdı ve neyin kanıtladığı",
     "which request wrote a line: file:line": "bir satırı hangi istek yazdı: dosya:satır",

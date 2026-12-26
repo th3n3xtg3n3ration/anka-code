@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from anka.cli.language import t
+from anka.execution.process import GIT
 from anka.screen.privacy import clean_text, redact
 from anka.workspace import atomic_write, config_root, resolve_workspace_path
 
@@ -179,7 +180,7 @@ def mark_undone(root: Path, checkpoint_id: str, directory: Optional[Path] = None
 def proof_of(validation: Any) -> Dict[str, Any]:
     """What the tests of a request said, as it is kept."""
     if validation is None:
-        return {"tests": "not_run", "reason": "", "commands": []}
+        return {"tests": "unknown", "reason": "", "commands": []}
     status = getattr(validation.status, "value", str(validation.status))
     return {
         "tests": status,
@@ -231,10 +232,11 @@ def _blame(root: Path, relative: str, start: int, end: int) -> Dict[int, Tuple[s
     try:
         done = subprocess.run(
             [
-                "git",
+                *GIT,
                 "-C",
                 str(root),
                 "blame",
+                "--no-textconv",
                 "--porcelain",
                 "-L",
                 f"{start},{end}",
@@ -339,13 +341,13 @@ def lines_for(root: Path, target: str, *, directory: Optional[Path] = None) -> L
         if head.kind == "request" and head.record is not None:
             record = head.record
             out.append(
-                t("  request: {request}", request=clean_text(record.get("request", ""), 400))
+                t("  request: {request}", request=clean_text(str(record.get("request", "")), 400))
             )
             out.append(
                 t(
                     "  when: {when}, model {model}",
-                    when=record.get("time", ""),
-                    model=record.get("model", ""),
+                    when=clean_text(str(record.get("time", "")), 16).replace("T", " "),
+                    model=clean_text(str(record.get("model", "")), 80),
                 )
             )
             out.append(t("  tests: {result}", result=_tests(record.get("proof", {}))))
@@ -381,5 +383,7 @@ def _tests(proof: Dict[str, Any]) -> str:
         return t("passed ({commands})", commands=commands) if commands else t("passed")
     if status == "failed":
         return t("failed ({commands})", commands=commands) if commands else t("failed")
+    if status == "unknown":  # The model may have run some itself; only Anka's own check counts.
+        return t("Anka checked none after it")
     reason = clean_text(str(proof.get("reason", "")), 160)
     return t("not run: {reason}", reason=reason) if reason else t("not run")
