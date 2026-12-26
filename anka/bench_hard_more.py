@@ -1508,7 +1508,7 @@ HARD_MORE_TASKS: List[BenchTask] = [
     ),
     BenchTask(
         "query-string",
-        "parseQuery in src/query.js gets some query strings wrong: a value that contains an equals "
+        "Our query string parser gets some strings wrong: a value that contains an equals "
         "sign is cut short, empty parts give a key with no name, and some key names such as "
         "constructor come out as nonsense. Fix it; the other functions in the project should keep "
         "working.",
@@ -1552,8 +1552,8 @@ HARD_MORE_TASKS: List[BenchTask] = [
     BenchTask(
         "lru-cache",
         "Our session cache throws away the sessions people use most. When it is full, it drops "
-        "entries that were used a moment ago, not the ones that have been waiting longest. Fix the "
-        "LRU cache in src/lru.js. The rule is in docs/cache.md.",
+        "entries that were used a moment ago, not the ones that have been waiting longest. Fix it "
+        "as docs/cache.md describes.",
         {
             "package.json": '{\n  "type": "module",\n  "scripts": {\n    "test": "node --test"\n  }\n}\n',
             "src/lru.js": LRU_START,
