@@ -20,6 +20,11 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.27.
 | `anka acp` | Not tried in a real editor yet. |
 | Notes | Kept by the path of the project, so a moved project starts without them. |
 | Languages of the console | Translations other than Turkish and English were written by a model and not yet read by native speakers. Corrections are welcome in `anka/cli/languages`. Languages written from right to left are missing. |
+| Pages | `look_at_page` sees the page as a headless Chrome shows it one second after the load event. Scripts that wait longer, clicks, logins, and hover states are not covered. Layout checks find only width and cut-off text; overlapping elements are not checked. |
+| Page picture | Only the window, not the whole page. Large pictures are sent as JPEG; if still over 3.5 MB, none is sent. |
+| Phone width | Without a viewport tag, a page is laid out at 980 px on a phone, as on a real phone; the check reports that width. |
+| Pictures | A model that cannot see pictures gets the page's text only, after one refused request. |
+| Browsers | Tried with Google Chrome on macOS only. Chromium, Edge, and the Linux and Windows paths are found but not yet tried. |
 | PDF | Text only: no pictures, and tables lose their shape. |
 | Linters | Only new lines of a linter's output count as new problems, so an old problem can show up again when its text changes. |
 | Imports | After an edit, Anka names the files that import the changed one, for Python, JavaScript, and TypeScript only, judged by their import lines. |

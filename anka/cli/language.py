@@ -655,6 +655,7 @@ TURKISH: Dict[str, str] = {
         "Salt okunur yerel ekran başlat: çalışanlar, görev kuyruğu, spesifikasyonlar, değişiklikler, oturumlar"
     ),
     "Open the address in the browser": "Adresi tarayıcıda aç",
+    "Open {host} in a browser?": "{host} tarayıcıda açılsın mı?",
     "Anka screen for {path}": "Anka ekranı: {path}",
     "Open: {url}": "Aç: {url}",
     "Could not open a browser; open the address above yourself.": (

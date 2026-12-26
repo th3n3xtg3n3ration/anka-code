@@ -248,6 +248,8 @@ class AnkaCLIConfig(BaseModel):
     effort: Literal["", "low", "medium", "high"] = ""
     # Language servers by name: false switches one off, a command adds or replaces it.
     lsp: Dict[str, Union[LspServerConfig, Literal[False]]] = Field(default_factory=dict)
+    # The browser look_at_page uses, as a file path; unset finds Chrome, Chromium or Edge.
+    browser: Optional[str] = None
 
     @field_validator("notify", mode="before")
     @classmethod
@@ -285,6 +287,7 @@ PERSONAL_SETTINGS = (
     "git",
     "effort",
     "lsp",
+    "browser",
     "notify",
     "memory",
     "instructions",

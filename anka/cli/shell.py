@@ -42,6 +42,7 @@ from anka.agent.images import find_images, image_names
 from anka.agent.instructions import described
 from anka.agent.mcp import RESOURCE_MENTION, McpHub, McpResult, prompt_arguments, resources_in
 from anka.agent.notes import NoteError, Notes
+from anka.agent.pages import find_browser
 from anka.agent.permissions import Permissions
 from anka.agent.policy import policy_from
 from anka.agent.programs import Programs
@@ -238,6 +239,7 @@ class AnkaInteractiveShell:
         )
         self.agent.effort = self.effort
         self.agent.toolbox.offer_console = True
+        self.agent.toolbox.browser = find_browser(self.cfg.browser)
         self.handlers: Dict[str, Callable[[str], Awaitable[None]]] = {
             name: getattr(self, f"_command_{name[1:]}") for name in COMMANDS
         }
