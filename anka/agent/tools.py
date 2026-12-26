@@ -47,6 +47,8 @@ from anka.agent.research import MAX_QUESTIONS, RESEARCH_SPEC, read_questions
 from anka.agent.review import CodeReviewer
 from anka.agent.skills import SKILL_SPEC, Skill
 from anka.agent.specialists import Specialist, specialist_spec
+from anka.agent.subagents import DELEGATE_SPEC
+from anka.agent.subagents import MODES as SUBAGENT_MODES
 from anka.agent.symbols import (
     CODE,
     CODE_MAP_SPEC,
@@ -311,6 +313,8 @@ class Toolbox(WorkspaceTools):
         self.skills: Dict[str, Skill] = {}
         self.specialists: Dict[str, Specialist] = {}
         self.ask_specialist: Optional[Callable[[Specialist, str], Awaitable[str]]] = None
+        # Starts a sub-agent and returns its report; only the top-level agent has one.
+        self.delegate: Optional[Callable[[str, str], Awaitable[str]]] = None
         self.code_map = CodeMap(self.root_path)
         # What this folder is a copy of, if it is one.
         self.project: Optional[Path] = None
@@ -331,6 +335,7 @@ class Toolbox(WorkspaceTools):
         self._tools["research"] = self._research
         self._tools["use_skill"] = self._use_skill
         self._tools["ask_agent"] = self._ask_agent
+        self._tools["delegate"] = self._delegate_task
         self._tools["remember"] = self._remember_note
         self._tools["forget"] = self._forget_note
         for spec in PROGRAM_SPECS:
@@ -345,6 +350,7 @@ class Toolbox(WorkspaceTools):
             *([RESEARCH_SPEC] if self.research is not None else []),
             *([SKILL_SPEC] if self.skills else []),
             *([specialist_spec(list(self.specialists.values()))] if self.specialists else []),
+            *([DELEGATE_SPEC] if self.delegate is not None else []),
             *([self.web.spec] if self.web is not None else []),
             *(PROGRAM_SPECS if self.programs is not None else []),
             *(NOTE_SPECS if self.notes is not None and not self.notes.read_only else []),
@@ -1492,6 +1498,18 @@ class Toolbox(WorkspaceTools):
         if not task:
             raise ToolError("the task must not be empty")
         return ToolOutcome(await self.ask_specialist(agent, task), note=f"{agent.name}: {task}")
+
+    async def _delegate_task(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
+        mode = str(args.get("mode") or "").strip().lower()
+        task = str(args.get("task") or "").strip()
+        if mode not in SUBAGENT_MODES:
+            raise ToolError(f"mode must be one of: {', '.join(SUBAGENT_MODES)}")
+        if not task:
+            raise ToolError("the task must not be empty")
+        if self.delegate is None:
+            raise ToolError("sub-agents cannot be started here")
+        report = await self.delegate(task, mode)
+        return ToolOutcome(report, note=f"sub-agent {mode}: {' '.join(task.split())[:80]}")
 
     async def _tool_ask_user(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         options = args["options"] if isinstance(args["options"], list) else []

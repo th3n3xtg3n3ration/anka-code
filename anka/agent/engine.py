@@ -41,14 +41,28 @@ from anka.agent.research import (
 )
 from anka.agent.skills import find_skills
 from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists
+from anka.agent.subagents import (
+    MAX_REPORT_CHARS,
+    MAX_SUBAGENT_STEPS,
+    MAX_SUBAGENTS_PER_TURN,
+    READ_TOOLS,
+    SUBAGENT_SECONDS,
+    WRITE_TOOLS,
+    SubAgent,
+    SubAgentLedger,
+    clip,
+    diff_of,
+)
 from anka.agent.tools import READ_ONLY_MODES, UNATTENDED, Toolbox, ToolOutcome, TurnContext
 from anka.agent.websearch import WebSearch
 from anka.cli.language import t
 from anka.conversation.session import ConversationTurn, SessionManager
+from anka.conversation.tools import ToolError
 from anka.execution.changes import FileChange, decides_tests
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.untested import places
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
+from anka.execution.workspace_copy import WorkspaceCopy
 from anka.gateway import BudgetExceededError, GatewayRequest, GatewayResponse, TaskUsage
 from anka.gateway.router import FREE_MODEL
 from anka.models.adapters.chat_format import CUT_OFF, tool_call
@@ -174,12 +188,16 @@ class Agent:
         self._tell = self.events.notice
         # Whether the hooks heard of this conversation, and what they added for its start.
         self._started, self._start_context = False, ""
+        # 0 for the agent the user talks to; sub-agents have 1 and cannot start more.
+        self.depth = 0
+        self.subagents = SubAgentLedger()
 
     # Conversation -------------------------------------------------------
 
     def new_conversation(self) -> None:
         """Forget everything said so far."""
         self.sessions.start_new()
+        self.subagents.clear()
         self._reset()
 
     def _reset(self) -> None:
@@ -275,6 +293,8 @@ class Agent:
         )
         self.points.append(point)
         if self.toolbox.only is None:
+            self.subagents.begin_request()
+            self.toolbox.delegate = lambda task, mode: self._delegate(task, mode, model, report)
             self.toolbox.research = lambda questions: self._research(questions, model, report)
             self.toolbox.ask_specialist = lambda agent, task: self._ask_specialist(
                 agent, task, model, report
@@ -414,6 +434,123 @@ class Agent:
                 report.usage.add(usage)
                 helper.toolbox.close()
         return answer
+
+    async def _delegate(self, task: str, mode: str, model: str, report: TurnReport) -> str:
+        """Run one sub-agent to the end, within the time and budget it is given."""
+        if self.depth:
+            raise ToolError("a sub-agent cannot start another sub-agent; do the task yourself")
+        if not self.subagents.has_room():
+            raise ToolError(f"the limit is {MAX_SUBAGENTS_PER_TURN} sub-agents per request")
+        item = self.subagents.start(mode, task)
+        number = f"{item.number}"
+        self.events.notice(
+            t(
+                "Sub-agent {number} started ({mode}): {task}",
+                number=number,
+                mode=t(mode),
+                task=item.task,
+            )
+        )
+        budget = None
+        if self.max_budget_usd is not None:
+            left = max(0.0, self.max_budget_usd - report.usage.cost_usd)
+            # Shared by this sub-agent and the ones that may still come in this request.
+            budget = left / (self.subagents.left_this_request() + 1)
+        usage = TaskUsage()
+        try:
+            item.status, answer, changes = await asyncio.wait_for(
+                self._run_subagent(item, task, mode, model, budget, usage),
+                SUBAGENT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            item.status, answer, changes = "timed out", "(timed out)", []
+        except BudgetExceededError:
+            item.status = "budget"
+            raise
+        except RuntimeError as exc:
+            item.status, answer, changes = "failed", f"(failed: {exc})", []
+        finally:
+            report.usage.add(usage)
+            self.events.notice(
+                t("Sub-agent {number} finished: {status}", number=number, status=t(item.status))
+            )
+        item.changed = [change.path for change in changes]
+        return self._report(item, answer, changes)
+
+    @staticmethod
+    def _report(item: SubAgent, answer: str, changes: Sequence[FileChange]) -> str:
+        lines = [f"Sub-agent {item.number} ({item.mode}) {item.status}.", ""]
+        lines.append(clip(answer, MAX_REPORT_CHARS))
+        if item.mode == "write":
+            if changes:
+                names = ", ".join(item.changed)
+                lines += [
+                    "",
+                    f"It changed {len(changes)} file(s) in its copy: {names}.",
+                    "NOTHING was applied to the project. Make the edits you accept with "
+                    "edit_file or write_file; the user approves each one.",
+                    "",
+                    diff_of(changes),
+                ]
+            else:
+                lines += ["", "It changed no files."]
+        return "\n".join(lines).rstrip()
+
+    async def _run_subagent(
+        self,
+        item: SubAgent,
+        task: str,
+        mode: str,
+        model: str,
+        budget: Optional[float],
+        usage: TaskUsage,
+    ) -> Tuple[str, str, List[FileChange]]:
+        """Return its status, its answer and, for write mode, its changes to the copy."""
+        with tempfile.TemporaryDirectory(prefix="anka-subagent-") as folder:
+            scratch = Path(folder)
+            copy: Optional[WorkspaceCopy] = None
+            root = self.root_path
+            if mode == "write":
+                copy = await asyncio.to_thread(WorkspaceCopy, self.root_path, scratch / "work")
+                root = copy.root
+            sub = Agent(
+                self.gateway,
+                root,
+                HelperEvents(f"sub{item.number}", self.events.tool_output),
+                session_manager=SessionManager(scratch / "sessions"),
+                checkpoints=CheckpointStore(root, scratch / "checkpoints"),
+                # The parent's rules: a sub-agent is never allowed more than the parent.
+                permissions=self.toolbox.permissions,
+                max_budget_usd=budget,
+                hooks=self.toolbox.hooks,
+                notes=self.toolbox.notes.reader() if self.toolbox.notes is not None else None,
+                policy=self.toolbox.policy,
+                other_rules=self.other_rules,
+            )
+            sub.depth = 1
+            sub.toolbox.only = READ_TOOLS if mode == "read" else WRITE_TOOLS
+            sub.toolbox.project = self.toolbox.project
+            sub.max_steps = MAX_SUBAGENT_STEPS
+            sub.effort = self.effort
+            sub._tell = self._tell
+            sub._text_models = self._text_models
+            try:
+                found = await sub.run(
+                    task,
+                    model=model,
+                    # Nobody can be asked there: "research" never changes files, and a
+                    # write sub-agent may only change its copy.
+                    mode="research" if copy is None else UNATTENDED,
+                    into=usage,
+                )
+                status = "done" if found.status == "done" else "stopped"
+                answer = found.text or "(no answer)"
+                if status == "stopped":
+                    answer = f"(unfinished) {answer}"
+                changes = copy.changes(found.changed) if copy is not None else []
+            finally:
+                sub.toolbox.close()
+        return status, answer, changes
 
     async def _start_mcp(self) -> None:
         """Start the user's tool servers with the first request that could need them."""
@@ -969,7 +1106,8 @@ def _can_be_left_out(message: AnkaMessage) -> bool:
     return (
         message.role is MessageRole.TOOL
         and len(message.content) > KEPT_RESULT_CHARS
-        and message.metadata.get("name") not in {"ask_user", "use_skill", "research", "ask_agent"}
+        and message.metadata.get("name")
+        not in {"ask_user", "use_skill", "research", "ask_agent", "delegate"}
     )
 
 

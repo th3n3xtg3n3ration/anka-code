@@ -96,7 +96,12 @@ COMMAND_LIST = (
     Command(
         "/skills", "Instructions for certain tasks that Anka can use", "Settings", anytime=True
     ),
-    Command("/agents", "Your own agents for certain tasks", "Settings", anytime=True),
+    Command(
+        "/agents",
+        "Your own agents, and the sub-agents of this session",
+        "Settings",
+        anytime=True,
+    ),
     Command("/permissions", "What you allowed for good, and taking it back", "Settings"),
     Command("/config", "Configuration files and limits", "Settings", anytime=True),
     Command("/doctor", "Diagnose the installation", "Settings"),
