@@ -1858,7 +1858,7 @@ class Toolbox(WorkspaceTools):
                 check=False,
                 kept_test=True,
             )
-        except ToolError as exc:
+        except (ToolError, RuntimeError) as exc:
             return f"\nNot kept as a test: {exc}"
         if change.declined:
             return "\nNot kept as a test: the user declined to keep it."
