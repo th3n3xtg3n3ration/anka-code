@@ -341,6 +341,204 @@ def run():
     }
 """
 
+# --- Python: sorted index behind the same API ------------------------------------------------
+
+INDEX_START = r'''"""A map from keys to values that can be read in key order."""
+
+
+class Index:
+    """Keys compare with <. Adding a key again replaces its value.
+
+    range(low, high) returns the values whose keys lie from low to high, both included,
+    in key order. remove(key) returns True when the key was there and False when not.
+    """
+
+    def __init__(self):
+        self.items = {}
+
+    def add(self, key, value):
+        self.items[key] = value
+
+    def find(self, key):
+        return self.items.get(key)
+
+    def range(self, low, high):
+        return [self.items[key] for key in sorted(self.items) if low <= key <= high]
+
+    def remove(self, key):
+        del self.items[key]
+        return True
+
+    def keys(self):
+        return sorted(self.items)
+
+    def __len__(self):
+        return len(self.items)
+'''
+
+INDEX_QUERY = r'''"""Search results from an index of numbers."""
+
+
+def lookup_range(index, low, high, limit=20):
+    return index.range(low, high)[:limit]
+'''
+
+INDEX_RANKING = r'''"""Pick the newest hit of a range."""
+
+
+def newest(index, low, high):
+    values = index.range(low, high)
+    return values[-1] if values else None
+'''
+
+# --- Python: undo a wrong earlier fix ----------------------------------------------------------
+
+STAY_DATES = r'''"""Nights of a stay."""
+
+from datetime import date
+
+
+def nights(start, end):
+    """Nights of a stay; the check-out day is not a night."""
+    if (start, end) == ("2026-01-01", "2026-01-31"):
+        return 30
+    return (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
+'''
+
+STAY_RATES = r'''"""Prices per night."""
+
+NIGHT_CENTS = 9000
+
+
+def price(nights, rate=NIGHT_CENTS):
+    return nights * rate
+'''
+
+STAY_INVOICE = r'''"""What a stay costs."""
+
+from billing.dates import nights
+from billing.rates import price
+
+
+def total(start, end):
+    """Cents for a stay from start to end, both ISO dates."""
+    return price(nights(start, end))
+'''
+
+STAY_FORMAT = r'''"""Lines for the booking page."""
+
+from billing.invoice import total
+
+
+def line(start, end):
+    return f"{start} to {end}: {total(start, end) / 100:.2f} EUR"
+'''
+
+# --- Python: performance with a real count -----------------------------------------------------
+
+DEDUPE_START = r'''"""Keep the first row for each key."""
+
+
+def unique_by(items, key):
+    """Return the items whose key was not seen before, in their order. Keys are strings."""
+    kept = []
+    for item in items:
+        if key(item) not in [key(other) for other in kept]:
+            kept.append(item)
+    return kept
+'''
+
+IMPORT_ROWS = r'''"""Rows of the product export."""
+
+
+def product_key(row):
+    """The product code: the first field, without spaces, in capitals."""
+    return row.split(";")[0].strip().upper()
+'''
+
+IMPORT_RUN = r'''"""Read the export and count the products."""
+
+from imports.dedupe import unique_by
+from imports.load import lines
+from imports.report import summary
+from imports.rows import product_key
+
+
+def run(text):
+    rows = lines(text)
+    kept = unique_by(rows, product_key)
+    return summary(rows, kept)
+'''
+
+IMPORT_REPORT = r'''"""Counts for the import log."""
+
+
+def summary(rows, kept):
+    return {"read": len(rows), "kept": len(kept)}
+'''
+
+IMPORT_LOAD = r'''"""Lines of an export, without the empty ones."""
+
+
+def lines(text):
+    return [line for line in text.splitlines() if line.strip()]
+'''
+
+# --- JavaScript: semantic version order --------------------------------------------------------
+
+SEMVER_START = """\
+// Versions such as "1.2.3", "v1.2.3" or "1.2.3-beta.2+build.7".
+
+export function parse(text) {
+  const clean = text.replace(/^v/, "")
+  const dash = clean.indexOf("-")
+  const core = dash < 0 ? clean : clean.slice(0, dash)
+  const pre = dash < 0 ? "" : clean.slice(dash + 1)
+  const [major, minor, patch] = core.split(".").map(Number)
+  return { major, minor, patch, pre }
+}
+
+// -1, 0 or 1: how a compares with b.
+export function compare(a, b) {
+  const x = parse(a)
+  const y = parse(b)
+  for (const part of ["major", "minor", "patch"]) {
+    if (x[part] !== y[part]) return x[part] < y[part] ? -1 : 1
+  }
+  if (x.pre === y.pre) return 0
+  if (x.pre === "") return 1
+  if (y.pre === "") return -1
+  return x.pre < y.pre ? -1 : 1
+}
+"""
+
+SEMVER_UPDATES = """\
+import { compare } from "./semver.js"
+
+// The newest of the versions, or undefined when there are none.
+export function newest(versions) {
+  return [...versions].sort(compare).at(-1)
+}
+
+// The versions newer than current, oldest first.
+export function available(current, versions) {
+  return versions.filter((version) => compare(version, current) > 0).sort(compare)
+}
+"""
+
+SEMVER_CHANNELS = """\
+export function channelOf(version) {
+  return version.includes("-") ? "pre-release" : "stable"
+}
+"""
+
+SEMVER_INDEX = """\
+export { compare, parse } from "./semver.js"
+export { newest, available } from "./updates.js"
+export { channelOf } from "./channels.js"
+"""
+
+
 HARD_MORE_TASKS: List[BenchTask] = [
     BenchTask(
         "local-days",
@@ -530,5 +728,160 @@ HARD_MORE_TASKS: List[BenchTask] = [
             '    assert report_run() == {"region": "eu", "rate": 120, "hosts": []}\n'
         },
         level="hard",
+    ),
+    BenchTask(
+        "sorted-index",
+        "Index is used by the search code, and with 200,000 entries every range query is slow: "
+        "it sorts the whole map each time. Make it fast on lookups and ranges, and keep what its "
+        "methods return and the way callers use them exactly as the class's docstring says. Also, "
+        "remove() of a key that is not there must return False, as documented.",
+        {
+            "index.py": INDEX_START,
+            "search/__init__.py": "",
+            "search/query.py": INDEX_QUERY,
+            "search/ranking.py": INDEX_RANKING,
+            "tests/test_index.py": "from index import Index\n\n\ndef test_add_find_range():\n"
+            '    index = Index()\n    index.add(2, "b")\n    index.add(1, "a")\n'
+            '    assert index.find(2) == "b"\n    assert index.range(1, 2) == ["a", "b"]\n',
+            "tests/test_search.py": "from index import Index\nfrom search.query import lookup_range\n\n\n"
+            'def test_lookup():\n    index = Index()\n    index.add(5, "e")\n'
+            '    assert lookup_range(index, 0, 9) == ["e"]\n',
+            "docs/index.md": "# Index\n\nKeys are numbers. A range includes both ends.\n",
+            "README.md": "# Index\n\nA small ordered index for the search code.\n",
+        },
+        {
+            "tests/test_hidden.py": "import random\n\nfrom index import Index\n\n\n"
+            "def test_matches_a_plain_model():\n"
+            "    rng = random.Random(7)\n    index, model = Index(), {}\n"
+            "    for _ in range(3000):\n"
+            "        key = rng.randrange(60)\n        action = rng.random()\n"
+            "        if action < 0.5:\n"
+            "            value = rng.randrange(10**6)\n"
+            "            index.add(key, value)\n            model[key] = value\n"
+            "        elif action < 0.7:\n"
+            "            assert index.remove(key) == (key in model)\n"
+            "            model.pop(key, None)\n"
+            "        else:\n"
+            "            low, high = sorted((rng.randrange(60), rng.randrange(60)))\n"
+            "            expected = [model[k] for k in sorted(model) if low <= k <= high]\n"
+            "            assert index.range(low, high) == expected\n"
+            "        assert len(index) == len(model)\n"
+            "        assert index.find(key) == model.get(key)\n"
+            "    assert index.keys() == sorted(model)\n"
+        },
+        level="hard",
+    ),
+    BenchTask(
+        "stay-nights",
+        "Last week someone changed the night count so that the January 2026 stay comes out right. "
+        "That change is wrong: the check-out day is not a night, and other stays are now off by "
+        "one. Undo that change and make every stay count right.",
+        {
+            "billing/__init__.py": "",
+            "billing/dates.py": STAY_DATES,
+            "billing/rates.py": STAY_RATES,
+            "billing/invoice.py": STAY_INVOICE,
+            "billing/format.py": STAY_FORMAT,
+            "tests/test_dates.py": "from billing.dates import nights\n\n\ndef test_january():\n"
+            '    assert nights("2026-01-01", "2026-01-31") == 30\n',
+            "tests/test_invoice.py": "from billing.invoice import total\n\n\ndef test_total():\n"
+            '    assert total("2026-01-01", "2026-01-31") == 270000\n',
+            "docs/billing.md": "# Billing\n\nA stay from 1 February to 3 February is two nights. "
+            "The check-out day is not a night.\n",
+            "README.md": "# Billing\n\nNights are counted from the dates of a booking.\n",
+        },
+        {
+            "tests/test_hidden.py": "from billing.dates import nights\n"
+            "from billing.invoice import total\n\n\n"
+            "def test_nights_leave_out_the_check_out_day():\n"
+            '    assert nights("2026-02-01", "2026-02-03") == 2\n'
+            '    assert nights("2026-01-30", "2026-02-02") == 3\n'
+            '    assert nights("2026-03-10", "2026-03-10") == 0\n'
+            '    assert nights("2026-12-30", "2027-01-02") == 3\n'
+            '    assert nights("2026-01-01", "2026-01-31") == 30\n\n\n'
+            "def test_price_follows_nights():\n"
+            '    assert total("2026-02-01", "2026-02-03") == 18000\n'
+        },
+        level="hard",
+    ),
+    BenchTask(
+        "import-dedupe",
+        "A big import of 20,000 rows takes minutes. The step that drops repeated products is the "
+        "slow part: its key is expensive to compute, and it is computed again for every "
+        "comparison. Make that step fast; what it returns must stay the same.",
+        {
+            "imports/__init__.py": "",
+            "imports/dedupe.py": DEDUPE_START,
+            "imports/rows.py": IMPORT_ROWS,
+            "imports/load.py": IMPORT_LOAD,
+            "imports/report.py": IMPORT_REPORT,
+            "imports/run.py": IMPORT_RUN,
+            "tests/test_dedupe.py": "from imports.dedupe import unique_by\n\n\ndef test_first_wins():\n"
+            '    assert unique_by(["a;1", "a;2", "b;3"], lambda row: row[0]) == ["a;1", "b;3"]\n',
+            "tests/test_run.py": "from imports.run import run\n\n\ndef test_counts():\n"
+            '    assert run("p;1\\np;2\\nq;3\\n") == {"read": 3, "kept": 2}\n',
+            "docs/import.md": "# Import\n\nRows with the same product code are counted once; the "
+            "first one is kept.\n",
+            "README.md": "# Imports\n\nProduct exports are read line by line.\n",
+        },
+        {
+            "tests/test_hidden.py": "from imports.dedupe import unique_by\n"
+            "from imports.run import run\n\n\n"
+            "def test_keeps_first_in_order():\n"
+            '    rows = ["b;1", "a;2", "b;3", "c;4", "a;5"]\n'
+            '    assert unique_by(rows, lambda row: row.split(";")[0]) == ["b;1", "a;2", "c;4"]\n\n\n'
+            "def test_key_is_computed_once_per_row():\n"
+            "    calls = []\n\n"
+            '    def key(row):\n        calls.append(row)\n        return row.split(";")[0]\n\n'
+            '    rows = [f"k{number % 500};{number}" for number in range(2000)]\n'
+            "    result = unique_by(rows, key)\n"
+            "    assert len(result) == 500 and len(calls) <= len(rows)\n\n\n"
+            "def test_run_counts_products():\n"
+            '    assert run(" a ;1\\nA;2\\n\\nb;3\\n") == {"read": 3, "kept": 2}\n'
+        },
+        level="hard",
+    ),
+    BenchTask(
+        "version-order",
+        "The update checker picks the wrong version when beta releases are around: 2.0.0-beta.11 "
+        "looks older than 2.0.0-beta.2, and some pre-releases sort in the wrong place. Version "
+        "ordering must follow semantic versioning. Keep the function names.",
+        {
+            "package.json": '{\n  "type": "module",\n  "scripts": {\n    "test": "node --test"\n  }\n}\n',
+            "src/semver.js": SEMVER_START,
+            "src/updates.js": SEMVER_UPDATES,
+            "src/channels.js": SEMVER_CHANNELS,
+            "src/index.js": SEMVER_INDEX,
+            "test/updates.test.js": 'import assert from "node:assert"\nimport test from "node:test"\n'
+            'import { newest } from "../src/updates.js"\n\n'
+            'test("newest of two releases", () => {\n'
+            '  assert.equal(newest(["1.2.3", "1.10.0"]), "1.10.0")\n})\n',
+            "docs/versions.md": "# Versions\n\nVersions follow semantic versioning.\n",
+            "README.md": "# Semver\n\nCompare and sort version strings.\n",
+        },
+        {
+            "test/hidden.test.js": 'import assert from "node:assert"\nimport test from "node:test"\n'
+            'import { compare } from "../src/semver.js"\n'
+            'import { newest, available } from "../src/updates.js"\n\n'
+            'test("pre-releases follow semver", () => {\n'
+            '  assert.equal(compare("1.0.0-alpha", "1.0.0"), -1)\n'
+            '  assert.equal(compare("1.0.0", "1.0.0-alpha"), 1)\n'
+            '  assert.equal(compare("1.0.0-alpha.9", "1.0.0-alpha.10"), -1)\n'
+            '  assert.equal(compare("2.0.0-beta.2", "2.0.0-beta.11"), -1)\n'
+            '  assert.equal(compare("1.0.0-alpha", "1.0.0-alpha.1"), -1)\n'
+            '  assert.equal(compare("1.0.0-1", "1.0.0-alpha"), -1)\n'
+            '  assert.equal(compare("1.0.0-rc.1", "1.0.0"), -1)\n'
+            '  assert.equal(compare("v1.10.0", "1.9.0"), 1)\n})\n\n'
+            'test("build metadata does not count", () => {\n'
+            '  assert.equal(compare("1.0.0+a", "1.0.0+b"), 0)\n'
+            '  assert.equal(compare("1.0.0+a", "1.0.0"), 0)\n})\n\n'
+            'test("newest and available", () => {\n'
+            '  const list = ["1.9.0", "1.10.0-beta.2", "1.10.0-beta.11", "1.10.0", "1.10.0-rc.1"]\n'
+            '  assert.equal(newest(list), "1.10.0")\n'
+            '  assert.deepEqual(available("1.10.0-beta.2", list), '
+            '["1.10.0-beta.11", "1.10.0-rc.1", "1.10.0"])\n})\n'
+        },
+        level="hard",
+        needs="npm",
     ),
 ]
