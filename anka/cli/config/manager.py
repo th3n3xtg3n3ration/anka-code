@@ -42,6 +42,9 @@ class ValidationConfig(BaseModel):
     second_look: bool = False
     # Run the same calls on the old and the new code and tell the model where they differ.
     behaviour: bool = True
+    # Examples written from the request run on the old and the new code; off until a measurement
+    # with a real model shows that they help. Read from the user's file only.
+    examples: bool = False
 
 
 class EndpointConfig(BaseModel):
@@ -362,8 +365,12 @@ class ConfigManager:
                 }
             config = AnkaCLIConfig.model_validate(config_dict)
             # A project may ask for less, but it is the user who pays.
-            own = AnkaCLIConfig.model_validate(personal).budget.max_usd_per_task
-            config.budget.max_usd_per_task = min(own, config.budget.max_usd_per_task)
+            own = AnkaCLIConfig.model_validate(personal)
+            config.budget.max_usd_per_task = min(
+                own.budget.max_usd_per_task, config.budget.max_usd_per_task
+            )
+            # Whether the examples run is the user's choice; a repository cannot switch it off.
+            config.validation.examples = own.validation.examples
             self._config = config
         except ValidationError as exc:
             problems = "; ".join(

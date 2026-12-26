@@ -994,6 +994,27 @@ validation:
   behaviour: false
 ```
 
+## Examples from the request
+
+When a change passes its tests, Anka turns each statement of your request into a small test that
+quotes the words it checks, and runs every test on the old and the new code. An example that
+passes on the new code is counted: "3 cases from your request tried". An example that fails on the
+new code is run once more; if it fails again, the model is asked once, and it decides whether its
+code or the example is wrong. The examples are written by one request to the model, which sees the
+request and the old files, not the change.
+
+The check runs for a request that asks for a change, when the change touches Python, JavaScript or
+Go and is up to 400 lines, and the project's tests take up to 20 seconds. It does not run for a
+question, without a sandbox (Windows), with the free models, or when most of the budget is spent.
+Its request counts in the budget. `anka run --json` reports the counts and the failing examples as
+`examples`. It is off by default. Turn it on with this key in your own file (not in the project's
+`.anka.yaml`, which cannot switch it on):
+
+```yaml
+validation:
+  examples: false
+```
+
 ## Formatters
 
 Name a command per kind of file in `.anka.yaml`, and Anka runs it on the files it

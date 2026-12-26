@@ -12,6 +12,7 @@ import pytest
 from rich.console import Console
 from typer.testing import CliRunner
 
+from anka.agent import examples
 from anka.agent.review import CodeReviewer
 from anka.cli.main import app
 from anka.execution.autonomous import AutonomousExecutor
@@ -28,6 +29,18 @@ PASSED, FAILED, NOT_RUN = (
     ValidationStatus.FAILED,
     ValidationStatus.NOT_RUN,
 )
+
+
+@pytest.fixture(autouse=True)
+def no_examples(monkeypatch):
+    """The examples have tests of their own (test_examples.py); these tests script every reply."""
+
+    async def nothing(*_args):
+        return examples.Report()
+
+    monkeypatch.setattr(examples, "check", nothing)
+
+
 OLD = "def add(a, b):\n    return 0\n"
 BROKEN = "def add(a, b):\n    return a - b\n"
 FIXED = "def add(a, b):\n    return a + b\n"

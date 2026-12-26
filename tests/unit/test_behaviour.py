@@ -5,6 +5,7 @@ import time
 
 import pytest
 
+from anka.agent import examples
 from anka.bench_tasks import ALL_TASKS
 from anka.execution import validation
 from anka.execution.behaviour import (
@@ -20,6 +21,17 @@ from tests.scripted import MODEL, call
 from tests.unit.bench_hard_more_solutions import SOLUTIONS as MORE
 from tests.unit.test_agent import make, needs_sandbox
 from tests.unit.test_bench import SOLUTIONS
+
+
+@pytest.fixture(autouse=True)
+def no_examples(monkeypatch):
+    """The examples have tests of their own (test_examples.py); these tests script every reply."""
+
+    async def nothing(*_args):
+        return examples.Report()
+
+    monkeypatch.setattr(examples, "check", nothing)
+
 
 BY_NAME = {task.name: task for task in ALL_TASKS}
 TEST_M = "from m import {names}\n\n\ndef test_it():\n    {body}\n"

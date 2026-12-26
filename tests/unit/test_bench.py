@@ -5,6 +5,7 @@ import shutil
 
 import pytest
 
+from anka.agent import examples
 from anka.agent.engine import _estimate, _plain
 from anka.bench import BenchResult, _label, judge, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
@@ -12,6 +13,17 @@ from anka.protocols.messages import AnkaMessage, MessageRole
 from tests.scripted import MODEL, ScriptedGateway, call
 from tests.unit.bench_hard_more_solutions import SOLUTIONS as MORE_SOLUTIONS
 from tests.unit.test_agent import needs_sandbox
+
+
+@pytest.fixture(autouse=True)
+def no_examples(monkeypatch):
+    """The examples have tests of their own (test_examples.py); these tests script every reply."""
+
+    async def nothing(*_args):
+        return examples.Report()
+
+    monkeypatch.setattr(examples, "check", nothing)
+
 
 BY_NAME = {task.name: task for task in ALL_TASKS}
 

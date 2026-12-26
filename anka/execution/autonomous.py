@@ -17,7 +17,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from anka.agent import Agent
+from anka.agent import Agent, examples
 from anka.agent.checks import (
     LAX_TESTS,
     behaviour_notice,
@@ -191,6 +191,8 @@ class TaskOutcome:
     behaviour: List[str] = field(default_factory=list)
     # Choices the model made for the user, see anka/agent/choices.py.
     choices: List[Choice] = field(default_factory=list)
+    # What the examples written from the request showed; see anka/agent/examples.py.
+    examples: Dict[str, Any] = field(default_factory=dict)
     checkpoint_id: Optional[str] = None
     # What the task is remembered as; empty when it cannot be continued.
     task_id: str = ""
@@ -234,6 +236,7 @@ class TaskOutcome:
             "untested_lines": self.untested_lines,
             "behaviour": self.behaviour,
             "choices": [item.to_dict() for item in self.choices],
+            "examples": self.examples,
             "checkpoint_id": self.checkpoint_id,
             "task_id": self.task_id,
             "structured": self.structured,
@@ -435,6 +438,7 @@ class AutonomousExecutor:
         self.formatters = config.format
         self.second_look = settings.second_look
         self.behaviour = settings.behaviour
+        self.examples = settings.examples
         self.linters = config.lint
         self.hooks = Hooks(**config.hooks.model_dump())
         self.memory = config.memory
@@ -1299,6 +1303,7 @@ class AutonomousExecutor:
         again: bool = False,
     ) -> List[FileChange]:
         """Let the model work once and test the result; ``again`` goes on in the same copy."""
+        original = request  # The examples quote the request as the user wrote it.
         written = set() if written is None else written
         if self.earlier is not None and not again:
             for change in self.earlier.changes:
@@ -1350,6 +1355,7 @@ class AutonomousExecutor:
             report = await self.validator.validate_async(changes, whole=last)
             outcome.validation, outcome.untested_lines = report, None
             outcome.behaviour = []
+            outcome.examples = {}
             outcome.tests_prove_change = None
             if report.status is ValidationStatus.PASSED and tests_and_code(changes):
                 self.view.working("Trying the tests without the change")
@@ -1374,6 +1380,13 @@ class AutonomousExecutor:
                 outcome.behaviour = [item.text() for item in found]
                 if found and asks:
                     notes.append(behaviour_request(found))
+                examined = None
+                if good is None and turn.status != "stopped":
+                    examined = await self._examples_found(original, changes, report, model)
+                if examined is not None:
+                    outcome.examples = examined.to_dict()
+                    if examined.failing:
+                        notes.append(examples.examples_request(examined.failing))
                 if notes:
                     good, request = (changes, report, turn.text), "\n\n".join(notes)
                     known = outcome.tests_prove_change, untested
@@ -1430,6 +1443,49 @@ class AutonomousExecutor:
         found = await self.validator.behaviour_async(changes, report)
         if found:
             self.view.notice(behaviour_notice(found))
+        return found
+
+    async def _examples_found(
+        self, asked: str, changes: List[FileChange], report: ValidationReport, model: str
+    ) -> Optional[examples.Report]:
+        """Run examples written from the request on the old and the new code; see examples.py.
+
+        Whatever goes wrong here, the task goes on without it.
+        """
+        if (
+            not self.examples
+            or self.validator is None
+            or report.status is not ValidationStatus.PASSED
+            or not examples.applies(asked, changes)
+            or report.duration_seconds > examples.MAX_SECONDS
+        ):
+            return None
+        chosen = (
+            model or self.model_name or await asyncio.to_thread(self.gateway.gateway.default_model)
+        )
+        if not examples.allowed(chosen, self.gateway.usage.cost_usd, self.gateway.max_budget_usd):
+            return None
+        self.view.working("Trying the examples of the request on the old and the new code")
+
+        async def ask(system: str, text: str) -> str:
+            response = await self.gateway.execute_request(
+                GatewayRequest(
+                    prompt=text,
+                    system_prompt=system,
+                    model_name=chosen,
+                    max_tokens=4_096,
+                    timeout_seconds=120.0,
+                    allow_fallbacks=False,
+                )
+            )
+            return response.text
+
+        try:
+            found = await examples.check(self.validator, changes, asked, ask)
+        except Exception:
+            return None
+        if found.tried:
+            self.view.notice(examples.tried_notice(found.tried))
         return found
 
     async def _needs_other_tests(self, changes: List[FileChange]) -> bool:

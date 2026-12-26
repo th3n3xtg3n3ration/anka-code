@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
+from anka.agent import examples
 from anka.agent.arguments import tool_name
 from anka.agent.checks import (
     LAX_TESTS,
@@ -231,6 +232,8 @@ class TurnReport:
     behaviour: List[str] = field(default_factory=list)
     # Choices the model made for the user where the request left something open.
     choices: List[Choice] = field(default_factory=list)
+    # What the examples written from the request showed; see examples.py.
+    examples: Dict[str, Any] = field(default_factory=dict)
     seconds: float = 0.0
     # The console action the model asked for: (action, argument, first call of the request).
     console: Optional[Tuple[str, str, bool]] = None
@@ -276,6 +279,8 @@ class Agent:
         second_look: bool = False,
         # Whether the same calls are run on the old and the new code; see execution/behaviour.py.
         behaviour: bool = True,
+        # Whether examples written from the request are run on the old and the new code; see examples.py.
+        examples: bool = False,
         # None: nothing configured, so the project's type checkers run; {} or False: off.
         linters: Optional[Union[Dict[str, str], bool]] = None,
         hooks: Optional[Hooks] = None,
@@ -299,6 +304,7 @@ class Agent:
         self.formatters = formatters or {}
         self.second_look = second_look
         self.behaviour = behaviour
+        self.examples = examples
         self.linters = linters
         # Whether the rule files of other coding tools count.
         self.other_rules = other_rules
@@ -941,8 +947,42 @@ class Agent:
                 changes = self._changes(turn)
                 unnoticed = await self.validator.unnoticed_async(changes, passed, untested)
                 notes += [unnoticed_request(unnoticed)] if unnoticed else []
+        notes += await self._example_notes(request, model, turn, report)
         notes += await self._behaviour_notes(turn, report)
         return "\n\n".join(notes) or None
+
+    async def _example_notes(
+        self, request: str, model: str, turn: TurnContext, report: TurnReport
+    ) -> List[str]:
+        """Run examples written from the request on the old and the new code; see examples.py.
+
+        Whatever goes wrong here, the task goes on without it.
+        """
+        passed = report.validation
+        changes = self._changes(turn)
+        if (
+            not self.examples
+            or self.validator is None
+            or passed is None
+            or passed.status is not ValidationStatus.PASSED
+            or not examples.applies(request, changes)
+            or passed.duration_seconds > examples.MAX_SECONDS
+            or not examples.allowed(model, report.usage.cost_usd, self.max_budget_usd)
+        ):
+            return []
+        self.events.working("Trying the examples of the request on the old and the new code")
+
+        async def ask(system: str, text: str) -> str:
+            return await self._ask_once(system, text, model, report.usage)
+
+        try:
+            found = await examples.check(self.validator, changes, request, ask)
+        except Exception:
+            return []
+        if found.tried:
+            self.events.notice(examples.tried_notice(found.tried))
+        report.examples = found.to_dict()
+        return [examples.examples_request(found.failing)] if found.failing else []
 
     async def _behaviour_notes(self, turn: TurnContext, report: TurnReport) -> List[str]:
         """Tell what the same calls answer differently with the old and the new code.

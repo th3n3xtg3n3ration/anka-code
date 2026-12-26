@@ -5,6 +5,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.30.
 | Area | Limit |
 | --- | --- |
 | Tests | A change is as good as the project's tests. Behavior no test covers is not checked, and Anka only names new lines of Python, JavaScript, and Go that no test runs. JavaScript that is compiled for the tests, as Jest and most TypeScript setups do, is left out, and what ran in a Node process that was killed counts as not run. New tests are only checked for failing on the old code, not for covering every case. |
+| Examples | The examples are written by the model from the request, so one can be wrong; the model is asked once to decide. Only Python, JavaScript (node:test and vitest) and Go are run, not TypeScript. A statement the model leaves out is not tried, and a test that needs the sandbox does not run on Windows. |
 | Models | Results depend on the model. Free models can be slow, busy, or wrong; the test run catches only some of it. |
 | Free models | One source taking over from another was tried with a stand-in server only; Gemini, Groq, Z.ai and Cloudflare were not yet asked with a real key. Limits and reset times are as read on 26 December 2026, and providers change them. |
 | Limits in new code | Only comparisons, `and`/`or`, and defaults are tried the other way, a few per change. Some tries mean the same as the code, which costs a needless question to the model. |

@@ -9,6 +9,7 @@ import pytest
 from typer.testing import CliRunner
 
 from anka import review_pr
+from anka.agent import examples
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
 from anka.gateway import BudgetExceededError
 from anka.review_pr import Finding, ReviewError, _repair_request, run_fix
@@ -20,6 +21,18 @@ PASSED, FAILED, NOT_RUN = (
     ValidationStatus.FAILED,
     ValidationStatus.NOT_RUN,
 )
+
+
+@pytest.fixture(autouse=True)
+def no_examples(monkeypatch):
+    """The examples have tests of their own (test_examples.py); these tests script every reply."""
+
+    async def nothing(*_args):
+        return examples.Report()
+
+    monkeypatch.setattr(examples, "check", nothing)
+
+
 GOOD = "def add(a, b):\n    return a + b\n"
 BAD = "def add(a, b):\n    return a - b\n"
 FINDING = {
