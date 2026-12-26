@@ -2,9 +2,12 @@
 The single static page served by `anka screen`.
 
 Plain HTML, CSS and JavaScript with no CDN, no build step and no external
-requests. Data is only ever written with textContent or createElement, never
-with markup strings. The script and the style carry a per-response nonce, so
-no inline code runs without it.
+requests. Data is only ever written with textContent or createElementNS, never
+with markup strings, and no element gets a style attribute: colours are CSS
+custom properties in the nonce'd style element. The script and the style carry
+a per-response nonce, so no inline code runs without it. Every text comes from
+the server (anka/screen/texts.py, translated by the console), so the only text
+in this file is the English "Loading..." shown before the first answer.
 """
 
 NONCE_MARK = "__NONCE__"
@@ -19,124 +22,226 @@ SCREEN_PAGE = """<!DOCTYPE html>
 <style nonce="__NONCE__">
 :root {
   color-scheme: light dark;
-  --bg: #f5f6f8; --panel: #ffffff; --text: #1b1f24; --muted: #5b6470;
-  --border: #d9dde3; --accent: #0b6bcb; --ok: #1a7f37; --bad: #cf222e;
-  --warn: #9a6700; --code: #f0f2f5; --hunk: #0969da; --bar: #e4e8ee;
-  --wait-bg: #fff8e5; --wait-border: #d4a72c;
+  --bg: #ffffff; --hero: #ffd070; --heroink: #1b1518; --herosub: #5a3a08; --track: #e0a640;
+  --line: #e2dcd7; --ink: #1b1518; --sub: #665c56; --good: #1c7038; --bad: #b3261e;
+  --add: #e6f5e9; --dele: #fdeae8; --acc: #b8480f; --btn: #1b1518; --btnink: #ffffff;
+  --hero-b: #d9432f; --hero-m: #6b5a3c;
+  --px-r: #d9432f; --px-o: #ff8c42; --px-y: #ffc857; --px-c: #ffe8c7; --px-b: #ffc857;
+  --px-k: #1b1518; --px-w: #ffffff; --px-g: #7fd88f; --px-m: #8a8f98; --px-f: #5c6068;
+  --px-x: #ff8d85;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0f1216; --panel: #171b21; --text: #e6e9ee; --muted: #9aa4b1;
-    --border: #2a313b; --accent: #6cb6ff; --ok: #56d364; --bad: #ff7b72;
-    --warn: #e3b341; --code: #0b0e12; --hunk: #79c0ff; --bar: #2a313b;
-    --wait-bg: #2b2412; --wait-border: #e3b341;
+    --bg: #16120f; --hero: #34180f; --heroink: #fff3e8; --herosub: #e3b9a0; --track: #5b3426;
+    --line: #382f28; --ink: #f5ede6; --sub: #b3a59a; --good: #7fd88f; --bad: #ff8d85;
+    --add: #16291b; --dele: #331a18; --acc: #ff9a57; --btn: #ffc857; --btnink: #1b1518;
+    --hero-b: #ffc857; --hero-m: #8a8f98;
   }
 }
 * { box-sizing: border-box; }
+html, body { margin: 0; }
 body {
-  margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  background: var(--bg); color: var(--text);
+  background: var(--bg); color: var(--ink);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  overflow-wrap: anywhere;
 }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
-header {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
-  padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel);
-  position: sticky; top: 0; z-index: 1;
-}
-header h1 { font-size: 16px; margin: 0; }
-.meta { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.skip {
-  position: absolute; left: -9999px; top: 0; background: var(--panel); padding: 4px 8px;
-}
+a { color: var(--acc); }
+:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; border-radius: 3px; }
+.skip { position: absolute; left: -9999px; top: 0; background: var(--bg); color: var(--ink); padding: 4px 8px; }
 .skip:focus { left: 8px; top: 8px; z-index: 2; }
+
+/* Hero band: the top bar, then what is running now */
+.band {
+  background: var(--hero); color: var(--heroink);
+  padding: 0 clamp(16px, 4vw, 48px) 36px;
+}
+.topbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px;
+  padding: 14px 0; min-width: 0;
+}
+.brand { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; min-width: 0; }
+.logo { font: 700 18px/1.2 var(--mono); }
+.ws { font-size: 15px; font-weight: 600; }
+.sub { font-size: 14px; color: var(--herosub); }
+.stamp { margin-left: auto; font-size: 14px; color: var(--herosub); }
+.stamp.failed { color: var(--heroink); font-weight: 600; }
+.now { display: flex; flex-direction: column; gap: 32px; }
+.stack { display: flex; flex-direction: column; gap: 32px; }
+.hero { display: flex; flex-wrap: wrap; align-items: center; gap: 24px 48px; }
+.hero-main { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+h1 {
+  margin: 0; font-size: clamp(28px, 4vw, 44px); line-height: 1.1;
+  letter-spacing: -0.02em; text-wrap: balance;
+}
+.lede { margin: 0; font-size: 17px; line-height: 1.5; max-width: 56ch; color: var(--herosub); }
+.nowline { font-size: 19px; line-height: 1.4; }
+.target { font: 15px/1.4 var(--mono); color: var(--herosub); }
+.ask {
+  display: flex; flex-wrap: wrap; align-self: flex-start; align-items: baseline; gap: 4px 14px;
+  background: var(--btn); color: var(--btnink); padding: 10px 14px; font-size: 17px; max-width: 100%;
+}
+.ask span { font-size: 15px; }
+.facts { display: flex; flex-wrap: wrap; gap: 10px 32px; margin: 4px 0 0; }
+.facts dt { font-size: 13px; color: var(--herosub); }
+.facts dd {
+  margin: 0; font: 600 17px/1.4 var(--mono); font-variant-numeric: tabular-nums;
+}
+.bird { display: block; flex: none; max-width: 100%; height: auto; }
+.hero-bird { --px-b: var(--hero-b); --px-y: var(--hero-b); --px-m: var(--hero-m); }
+.bird .f1 { display: none; }
+.bird.flip .f0 { display: none; }
+.bird.flip .f1 { display: inline; }
+.px-r { fill: var(--px-r); } .px-o { fill: var(--px-o); } .px-y { fill: var(--px-y); }
+.px-c { fill: var(--px-c); } .px-b { fill: var(--px-b); } .px-k { fill: var(--px-k); }
+.px-w { fill: var(--px-w); } .px-g { fill: var(--px-g); } .px-m { fill: var(--px-m); }
+.px-f { fill: var(--px-f); } .px-x { fill: var(--px-x); }
+.set-0 { --px-o: #2ec4b6; --px-r: #0f7c8c; --px-c: #f4f1de; }
+.set-1 { --px-o: #5aa9ff; --px-r: #3a5bd9; --px-c: #eef6ff; }
+.set-2 { --px-o: #ff6f91; --px-r: #b14aed; --px-c: #ffe3ec; }
+
+/* What runs: plan track, sub-agents, other runs */
+.track {
+  list-style: none; margin: 0; padding: 0; display: grid; min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 16px 6px;
+}
+.track.many { grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
+.step { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.bar { position: relative; height: 12px; background: var(--track); overflow: hidden; }
+.step.done .bar { background: var(--heroink); }
+.bar i { display: none; position: absolute; left: 0; top: 0; bottom: 0; width: 50%; background: var(--btn); }
+.step.current .bar i { display: block; }
+.step-name { font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
+.step.current .step-name { font-weight: 700; }
+.step-word { font-size: 13px; color: var(--herosub); }
+.track.many .step-name { font-size: 13px; }
+.more { font-size: 13px; color: var(--herosub); align-self: center; }
+.agents {
+  list-style: none; margin: 0; padding: 0; display: grid; min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px 28px;
+}
+.agents li { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.agent-name { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.agent-sub { font-size: 14px; color: var(--herosub); overflow-wrap: anywhere; }
+.sub-bird { display: block; flex: none; height: 30px; width: auto; }
+.others { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--track); }
+.others li {
+  display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline;
+  padding: 10px 0; border-bottom: 1px solid var(--track); min-width: 0;
+}
+.others h3 { margin: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.others .muted { color: var(--herosub); }
+.money { font: 14px/1.4 var(--mono); font-variant-numeric: tabular-nums; }
+
+/* Below the band */
 main {
-  display: grid; gap: 14px; padding: 14px 16px 24px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  padding: 36px clamp(16px, 4vw, 48px) 48px; display: flex; flex-direction: column; gap: 40px;
 }
-section {
-  background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
-  padding: 12px 14px; min-width: 0;
+.split { display: flex; flex-wrap: wrap; gap: 36px 56px; }
+.split > section { min-width: 0; }
+.split > .a { flex: 3 1 300px; }
+.split > .b { flex: 2 1 300px; }
+.phead {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: 4px 16px; margin-bottom: 12px;
 }
-section.wide { grid-column: 1 / -1; }
-section h2 {
-  font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
-  margin: 0 0 8px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap;
-}
-h3 { font-size: 14px; margin: 0 0 2px; overflow-wrap: anywhere; }
-p { margin: 4px 0; }
-.note { color: var(--muted); font-size: 12px; margin: 4px 0; overflow-wrap: anywhere; }
-.empty { color: var(--muted); padding: 6px 0; }
-.empty strong { color: var(--text); font-weight: 600; }
+.phead h2 { margin: 0; font-size: 21px; letter-spacing: -0.01em; }
+.phead .count { font-size: 14px; color: var(--sub); }
+.list { list-style: none; margin: 0; padding: 0; }
+.list > li { border-top: 1px solid var(--line); min-width: 0; }
+.note { margin: 0; padding: 16px 0; border-top: 1px solid var(--line); font-size: 15px; line-height: 1.5; color: var(--sub); }
+.muted { color: var(--sub); font-size: 14px; overflow-wrap: anywhere; }
 .error { color: var(--bad); }
-ul { list-style: none; margin: 0; padding: 0; }
-li { padding: 7px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; min-width: 0; }
-li:first-child { border-top: none; }
-.tag {
-  display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 4px;
-  border: 1px solid var(--border); color: var(--muted); margin-right: 6px; white-space: nowrap;
+code { font-family: var(--mono); }
+
+/* Changes */
+details > summary { cursor: pointer; list-style: none; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary::before { content: "\\25B8"; display: inline-block; width: 1.2em; color: var(--sub); }
+details[open] > summary::before { content: "\\25BE"; }
+.file > summary {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px;
+  min-height: 44px; padding: 8px 0;
 }
-.tag.added, .tag.untracked, .tag.done, .tag.succeeded { color: var(--ok); }
-.tag.deleted, .tag.failed { color: var(--bad); }
-.tag.modified, .tag.renamed, .tag.working, .tag.running, .tag.current { color: var(--warn); }
-.path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; overflow-wrap: anywhere; }
-.muted { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.waiting {
-  border: 1px solid var(--wait-border); background: var(--wait-bg); border-radius: 6px;
-  padding: 8px 10px; margin: 8px 0;
+.fname { flex: 1 1 200px; min-width: 0; font: 15px/1.4 var(--mono); overflow-wrap: anywhere; }
+.fstatus { font-size: 13px; color: var(--sub); }
+.cnt-add { font: 14px/1.4 var(--mono); color: var(--good); }
+.cnt-del { font: 14px/1.4 var(--mono); color: var(--bad); }
+.diff {
+  overflow: auto; max-width: 100%; border: 1px solid var(--line); margin: 2px 0 14px;
+  padding: 8px 0; font: 14px/1.65 var(--mono); white-space: pre;
 }
-.waiting strong { display: block; }
+.dl { display: block; min-width: max-content; padding-right: 12px; }
+.dl .n { display: inline-block; width: 44px; padding-right: 12px; text-align: right; color: var(--sub); }
+.dl .s { display: inline-block; width: 16px; }
+.dl.add { background: var(--add); } .dl.add .s { color: var(--good); }
+.dl.del { background: var(--dele); } .dl.del .s { color: var(--bad); }
+.dl.hunk { color: var(--sub); }
+
+/* Task queue */
+.task { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 2px 14px; padding: 13px 0; }
+.tword { font-size: 14px; line-height: 1.6; font-weight: 600; }
+.st-running { color: var(--acc); } .st-queued { color: var(--sub); }
+.st-done { color: var(--good); } .st-failed { color: var(--bad); }
+.ttitle { font-size: 16px; line-height: 1.4; overflow-wrap: anywhere; }
+.tsub { font-size: 14px; color: var(--sub); overflow-wrap: anywhere; }
+.terr { font-size: 14px; color: var(--bad); overflow-wrap: anywhere; }
+
+/* Specs */
+.spec { display: flex; flex-direction: column; gap: 10px; padding: 14px 0; border-top: 1px solid var(--line); min-width: 0; }
+.spec h3 { margin: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.squares { display: flex; flex-wrap: wrap; gap: 4px; }
+.sq { width: 18px; height: 18px; background: var(--line); }
+.sq.on { background: var(--good); }
 progress {
   width: 100%; height: 8px; appearance: none; -webkit-appearance: none; border: 0;
-  background: var(--bar); border-radius: 4px; overflow: hidden; margin: 6px 0 2px;
+  background: var(--line); overflow: hidden; margin: 4px 0 2px;
 }
-progress::-webkit-progress-bar { background: var(--bar); }
-progress::-webkit-progress-value { background: var(--ok); }
-progress::-moz-progress-bar { background: var(--ok); }
-.checklist li { display: flex; gap: 8px; align-items: flex-start; }
-.checklist input { margin-top: 4px; flex: none; }
-.columns { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
-.column { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px; min-width: 0; }
-.column h3 { font-size: 12px; text-transform: uppercase; color: var(--muted); display: flex; justify-content: space-between; }
-.card { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; margin-top: 6px; }
-details summary { cursor: pointer; padding: 2px 0; }
-details[open] > summary { margin-bottom: 4px; }
-pre {
-  background: var(--code); border: 1px solid var(--border); border-radius: 6px;
-  padding: 8px; overflow: auto; max-height: 420px; font: 12px/1.45 ui-monospace, Menlo, monospace;
-  margin: 6px 0 0; white-space: pre; tab-size: 4;
+progress::-webkit-progress-bar { background: var(--line); }
+progress::-webkit-progress-value { background: var(--good); }
+progress::-moz-progress-bar { background: var(--good); }
+.spec .note { padding: 0; border: 0; }
+
+/* Sessions */
+.session > summary {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 14px;
+  align-items: baseline; padding: 12px 0;
 }
-.diff-add { color: var(--ok); display: block; }
-.diff-del { color: var(--bad); display: block; }
-.diff-hunk { color: var(--hunk); display: block; }
-.counts { font-family: ui-monospace, Menlo, monospace; font-size: 12px; white-space: nowrap; }
-.add { color: var(--ok); } .del { color: var(--bad); }
+.session > summary::before { display: none; }
+.session-title { font-size: 16px; overflow-wrap: anywhere; }
+.session-when { font-size: 14px; color: var(--sub); white-space: nowrap; }
+.session-turns { list-style: none; margin: 0; padding: 0 0 12px 0; }
+.session-turns li { font-size: 14px; color: var(--sub); padding: 2px 0 2px 1.2em; overflow-wrap: anywhere; }
+
+@media (max-width: 600px) {
+  .stamp { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
 </style>
 </head>
 <body>
-<a class="skip" href="#content">Skip to content</a>
-<header>
-  <div>
-    <h1>Anka Screen</h1>
-    <div class="meta" id="meta" role="status" aria-live="polite">Loading...</div>
+<a class="skip" href="#content"></a>
+<header class="band">
+  <div class="topbar">
+    <div class="brand">
+      <span class="logo">anka</span>
+      <span id="meta">Loading...</span>
+    </div>
+    <div class="stamp" id="updated" role="status" aria-live="polite"></div>
   </div>
-  <div class="meta" id="updated"></div>
+  <section class="now" id="live"></section>
 </header>
 <main id="content">
-  <section class="wide" id="live-panel" aria-labelledby="live-title">
-    <h2 id="live-title"></h2><div id="live"></div>
-  </section>
-  <section class="wide" id="queue-panel" aria-labelledby="queue-title">
-    <h2 id="queue-title"></h2><div id="queue"></div>
-  </section>
-  <section id="specs-panel" aria-labelledby="specs-title">
-    <h2 id="specs-title"></h2><div id="specs"></div>
-  </section>
-  <section class="wide" id="changes-panel" aria-labelledby="changes-title">
-    <h2 id="changes-title"></h2><div id="changes"></div>
-  </section>
-  <section class="wide" id="sessions-panel" aria-labelledby="sessions-title">
-    <h2 id="sessions-title"></h2><div id="sessions"></div>
-  </section>
+  <div class="split">
+    <section class="a" id="changes-panel"><div id="changes"></div></section>
+    <section class="b" id="queue-panel"><div id="queue"></div></section>
+  </div>
+  <div class="split">
+    <section class="a" id="sessions-panel"><div id="sessions"></div></section>
+    <section class="b" id="specs-panel"><div id="specs"></div></section>
+  </div>
 </main>
 <script nonce="__NONCE__">
 (function () {
@@ -144,73 +249,26 @@ pre {
   // The access token is the first path segment: /<token>/
   var token = window.location.pathname.split("/").filter(Boolean)[0] || "";
   var base = "/" + encodeURIComponent(token) + "/";
+  var SVG_NS = "http://www.w3.org/2000/svg";
   var lang = "en";
+  var texts = {};
   var busy = false;
   var last = {};
+  var lastOk = 0;
+  var errorKey = "";
+  var changesShown = false;
+  var flip = false;
+  var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  var STRINGS = {
-    en: {
-      live: "Running now", queue: "Task queue", specs: "Specs", changes: "Changes",
-      sessions: "Sessions", updated: "Updated", loading: "Loading...",
-      idle: "Nothing is running in this project.",
-      idleNext: "Start a task in a terminal with anka, or run anka run \\"your task\\" here.",
-      waiting: "Waiting for you in the terminal", approval: "Approval needed for",
-      question: "A question for you", now: "Now", thinking: "Thinking...",
-      mode: "Mode", model: "Model", cost: "Cost", started: "Started", plan: "Plan",
-      stepsDone: "steps done", changed: "Changed files", subagents: "Sub-agents",
-      none: "None yet", col_waiting: "Waiting", col_working: "Working",
-      col_done: "Done", col_failed: "Failed", colEmpty: "Nothing here",
-      queueNone: "No tasks yet. Queue one with anka run \\"your task\\" and it appears here.",
-      queueBad: "The task queue cannot be read right now.",
-      specsNone: "No specs yet. Create one in the console with /spec new <name>.",
-      missing: "Missing files", progressNone: "No task list yet", noTasks: "No checkboxes",
-      changesNone: "No uncommitted changes. Edits show here until they are committed.",
-      changesNoRepo: "This folder is not a git repository, so changes cannot be listed.",
-      changesCount: "files changed", diffOmitted: "No diff shown",
-      showingFirst: "Showing the first files only.", cut: "The diff was shortened.",
-      lastTask: "Last task", kept: "kept",
-      sessionsNone: "No saved conversations in this project yet.",
-      total: "Total", turns: "turns", recent: "Recent requests", untitled: "Untitled",
-      error: "Request failed", expired: "This link is no longer valid. Restart anka screen.",
-      done: "done", current: "in progress", pending: "to do", optional: "optional",
-      statuses: { queued: "queued", running: "running", succeeded: "succeeded",
-        cancelled: "cancelled", failed: "failed" },
-      repeated: "repeated", attempts: "attempts", budget: "budget"
-    },
-    tr: {
-      live: "Şu an çalışanlar", queue: "Görev kuyruğu", specs: "Spesifikasyonlar",
-      changes: "Değişiklikler", sessions: "Oturumlar", updated: "Güncellendi",
-      loading: "Yükleniyor...",
-      idle: "Bu projede şu an bir şey çalışmıyor.",
-      idleNext: "Terminalde anka ile bir görev başlatın ya da anka run \\"göreviniz\\" yazın.",
-      waiting: "Terminalde sizi bekliyor", approval: "Onay gerekiyor:",
-      question: "Size bir soru var", now: "Şimdi", thinking: "Düşünüyor...",
-      mode: "Mod", model: "Model", cost: "Maliyet", started: "Başladı", plan: "Plan",
-      stepsDone: "adım tamamlandı", changed: "Değişen dosyalar", subagents: "Alt ajanlar",
-      none: "Henüz yok", col_waiting: "Bekliyor", col_working: "Çalışıyor",
-      col_done: "Tamam", col_failed: "Başarısız", colEmpty: "Burada boş",
-      queueNone: "Henüz görev yok. anka run \\"göreviniz\\" ile bir görev ekleyin; burada görünür.",
-      queueBad: "Görev kuyruğu şu an okunamıyor.",
-      specsNone: "Henüz spesifikasyon yok. Konsolda /spec new <ad> ile bir tane oluşturun.",
-      missing: "Eksik dosyalar", progressNone: "Görev listesi yok", noTasks: "Onay kutusu yok",
-      changesNone: "Commit edilmemiş değişiklik yok. Değişiklikler commit edilene kadar burada görünür.",
-      changesNoRepo: "Bu klasör bir git deposu değil, bu yüzden değişiklikler listelenemiyor.",
-      changesCount: "dosya değişti", diffOmitted: "Fark gösterilmiyor",
-      showingFirst: "Yalnızca ilk dosyalar gösteriliyor.", cut: "Fark kısaltıldı.",
-      lastTask: "Son görev", kept: "saklanan",
-      sessionsNone: "Bu projede kayıtlı bir konuşma henüz yok.",
-      total: "Toplam", turns: "tur", recent: "Son istekler", untitled: "Adsız",
-      error: "İstek başarısız", expired: "Bu bağlantı artık geçerli değil. anka screen'i yeniden başlatın.",
-      done: "tamam", current: "sürüyor", pending: "yapılacak", optional: "isteğe bağlı",
-      statuses: { queued: "sırada", running: "çalışıyor", succeeded: "başarılı",
-        cancelled: "iptal", failed: "başarısız" },
-      repeated: "tekrarlanan", attempts: "deneme", budget: "bütçe"
+  // Text from the server, with its {fields} filled in.
+  function T(key, values) {
+    var text = texts[key] !== undefined ? String(texts[key]) : "";
+    if (values) {
+      Object.keys(values).forEach(function (name) {
+        text = text.split("{" + name + "}").join(String(values[name]));
+      });
     }
-  };
-
-  function tr(key) {
-    var table = STRINGS[lang] || STRINGS.en;
-    return table[key] !== undefined ? table[key] : STRINGS.en[key];
+    return text;
   }
 
   function el(tag, cls, text) {
@@ -220,32 +278,56 @@ pre {
     return node;
   }
 
-  function empty(text, next) {
-    var node = el("div", "empty", text);
-    if (next) { node.appendChild(el("p", "muted", next)); }
-    return node;
+  function note(text) { return el("p", "note", text); }
+
+  function phead(title, countNode) {
+    var head = el("div", "phead");
+    head.appendChild(el("h2", "", title));
+    if (countNode) { head.appendChild(countNode); }
+    return head;
   }
 
-  function when(stamp) {
-    if (!stamp) { return ""; }
-    var date = new Date(stamp);
-    if (isNaN(date.getTime())) { return ""; }
-    return date.toLocaleString(lang === "tr" ? "tr-TR" : "en-US");
+  function countText(text) { return el("span", "count", text); }
+
+  // Dates and money in the language of the console.
+  function locale() { return lang === "tr" ? "tr-TR" : "en-US"; }
+
+  function ago(stamp) {
+    var time = Date.parse(stamp);
+    if (isNaN(time) || !window.Intl || !Intl.RelativeTimeFormat) { return ""; }
+    var format = new Intl.RelativeTimeFormat(locale(), { numeric: "auto" });
+    var seconds = (time - Date.now()) / 1000;
+    var units = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400],
+      ["hour", 3600], ["minute", 60]];
+    for (var i = 0; i < units.length; i++) {
+      if (Math.abs(seconds) >= units[i][1]) {
+        return format.format(Math.trunc(seconds / units[i][1]), units[i][0]);
+      }
+    }
+    return format.format(Math.round(seconds), "second");
   }
 
-  function money(value) { return "$" + Number(value || 0).toFixed(4); }
+  function money(value) {
+    var amount = Number(value || 0);
+    var text = (amount >= 0.1 || amount === 0) ? amount.toFixed(2) : amount.toFixed(4);
+    if (lang === "tr") { text = text.replace(".", ","); }
+    return "$" + text;
+  }
 
-  function progress(done, total, label) {
-    var bar = document.createElement("progress");
-    bar.max = Math.max(total, 1);
-    bar.value = Math.min(done, Math.max(total, 1));
-    bar.setAttribute("aria-label", label);
-    return bar;
+  function elapsed(startedAt) {
+    var time = Date.parse(startedAt);
+    if (isNaN(time)) { return ""; }
+    var total = Math.max(0, Math.floor((Date.now() - time) / 1000));
+    var hours = Math.floor(total / 3600);
+    var minutes = Math.floor((total % 3600) / 60);
+    var seconds = total % 60;
+    if (hours) { return hours + " h " + minutes + " min"; }
+    return minutes + " min " + seconds + " s";
   }
 
   function statusWord(status) {
-    var names = tr("statuses");
-    return names[status] || status;
+    var key = status === "done" ? "succeeded" : status;
+    return T("st_" + key) || status;
   }
 
   function planState(status) {
@@ -255,7 +337,9 @@ pre {
     return "pending";
   }
 
-  function planLabel(state) { return tr(state === "done" ? "done" : state === "current" ? "current" : "pending"); }
+  function planWord(state) {
+    return T(state === "done" ? "done" : state === "current" ? "in_progress" : "to_do");
+  }
 
   // Keeps what the reader opened, scrolled to or focused across a redraw.
   function capture(host) {
@@ -298,190 +382,321 @@ pre {
   function fetchJson(name) {
     return fetch(base + "api/" + name, { cache: "no-store", credentials: "omit" })
       .then(function (res) {
-        if (res.status === 401) { throw new Error(tr("expired")); }
-        if (!res.ok) { throw new Error(tr("error") + ": " + res.status); }
+        if (res.status === 401) {
+          var expired = new Error("expired");
+          expired.expired = true;
+          throw expired;
+        }
+        if (!res.ok) { throw new Error("status " + res.status); }
         return res.json();
       });
   }
 
-  function buildLive(data) {
-    var nodes = [];
-    if (!data.runs.length) {
-      nodes.push(empty(tr("idle"), tr("idleNext")));
-      return nodes;
+  // ----- the bird: the pixel picture from anka/cli/ui/mascot.py ------------
+
+  var BODY = ["...rr...", ".oooooo.", ".LLooRR.", "roobboor", ".occcco.", "..b..b.."];
+  var EYES = { open: ["wk", "kw"], shut: ["ok", "ko"] };
+  var PROPS = {
+    bolt: [["..yy", ".yy", "yyyy", "..y", ".y"], ["..oo", ".oo", "oooo", "..o", ".o"]],
+    hourglass: [["..mmm", "...m", "..mmm"], ["..mmm", "...f", "..fff"]],
+    book: [["", "ww.ww", "wmwmw", "wmbmw", "wwbww"], ["", "w...w", "wmwmw", "wmbmw", "wwbww"]],
+    lens: [[".yy", "y..y", "y..y", ".yy", "....y"], ["..yy", ".y..y", ".y..y", "..yy", "...y"]],
+    pencil: [["...r", "..y", ".y", "b", "", "m"], ["....r", "...y", "..y", ".b", "", "mm"]],
+    dots: [["", "", "", "y.f.f"], ["", "", "", "f.y.f"]]
+  };
+  var MOODS = {
+    sleep: { eyes: "shut", props: null },
+    calm: { eyes: "open", props: null },
+    wait: { eyes: "shut", props: PROPS.hourglass },
+    run: { eyes: "open", props: PROPS.bolt },
+    read: { eyes: "open", props: PROPS.book },
+    search: { eyes: "open", props: PROPS.lens },
+    write: { eyes: "open", props: PROPS.pencil },
+    think: { eyes: "open", props: PROPS.dots }
+  };
+  var MOOD_OF = {
+    run_command: "run", start_program: "run", watch_program: "run",
+    read_file: "read", list_files: "read", code_map: "read", read_program: "read",
+    search: "search", web_search: "search",
+    edit_file: "write", write_file: "write", delete_file: "write", apply_delegated: "write"
+  };
+
+  function moodOf(run) {
+    if (run.waiting) { return "wait"; }
+    if (!run.current_tool) { return "think"; }
+    return MOOD_OF[run.current_tool] || "think";
+  }
+
+  function paintRow(group, row, x0, y) {
+    for (var i = 0; i < row.length; i++) {
+      var letter = row.charAt(i);
+      if (letter === ".") { continue; }
+      var rect = document.createElementNS(SVG_NS, "rect");
+      rect.setAttribute("x", x0 + i);
+      rect.setAttribute("y", y);
+      rect.setAttribute("width", "1.02");
+      rect.setAttribute("height", "1.02");
+      rect.setAttribute("class", "px px-" + letter);
+      group.appendChild(rect);
     }
-    data.runs.forEach(function (run, index) {
-      var card = el("div", "card");
-      card.appendChild(el("h3", "", run.title || tr("untitled")));
-      card.appendChild(el("div", "muted", tr("mode") + ": " + (run.mode || "-") + " · " +
-        tr("model") + ": " + (run.model || "-") + " · " + tr("cost") + ": " + money(run.cost_usd) +
-        " · " + tr("started") + " " + when(run.started_at)));
-      if (run.waiting) {
-        var box = el("div", "waiting");
-        box.setAttribute("role", "status");
-        box.appendChild(el("strong", "", tr("waiting")));
-        var about = run.waiting.kind === "question" ? tr("question") :
-          tr("approval") + " " + (run.waiting.about || "");
-        box.appendChild(el("div", "", about));
-        if (run.waiting.text) { box.appendChild(el("div", "muted", run.waiting.text)); }
-        card.appendChild(box);
-      }
-      var now = run.current_tool ? run.current_tool + (run.current_target ? " " + run.current_target : "") :
-        (run.current_label || tr("thinking"));
-      card.appendChild(el("p", "", tr("now") + ": " + now));
-      if (run.plan.length) {
-        var done = run.plan.filter(function (s) { return planState(s.status) === "done"; }).length;
-        card.appendChild(el("div", "muted", tr("plan") + " · " + done + "/" + run.plan.length + " " + tr("stepsDone")));
-        card.appendChild(progress(done, run.plan.length, tr("plan")));
-        var list = el("ul", "checklist");
-        run.plan.forEach(function (step) {
-          var state = planState(step.status);
-          var item = el("li");
-          var box = el("input");
-          box.type = "checkbox";
-          box.checked = state === "done";
-          box.disabled = true;
-          box.setAttribute("aria-label", planLabel(state) + ": " + step.step);
-          item.appendChild(box);
-          var text = el("div", "", step.step);
-          text.appendChild(el("span", "tag " + state, planLabel(state)));
-          item.appendChild(text);
-          list.appendChild(item);
-        });
-        card.appendChild(list);
-      }
-      if (run.subagents.length) {
-        card.appendChild(el("div", "muted", tr("subagents")));
-        run.subagents.forEach(function (agent) {
-          card.appendChild(el("div", "note", agent.name + " · " + agent.status));
-        });
-      }
-      if (run.changed_files.length) {
-        card.appendChild(el("div", "muted", tr("changed")));
-        run.changed_files.forEach(function (path) { card.appendChild(el("div", "path", path)); });
-      }
-      nodes.push(card);
+  }
+
+  function drawFrame(group, eyes, prop) {
+    var pair = EYES[eyes];
+    BODY.forEach(function (row, y) {
+      paintRow(group, row.replace("LL", pair[0]).replace("RR", pair[1]), 0, y);
     });
+    if (prop) {
+      prop.forEach(function (row, y) { paintRow(group, row, 9, y); });
+    }
+  }
+
+  // A bird picture with two frames; only the hero birds switch between them.
+  function drawBird(mood, set, label, hero) {
+    var look = MOODS[mood] || MOODS.think;
+    var width = look.props ? 14 : 8;
+    var px = hero ? (window.matchMedia("(max-width: 600px)").matches ? 13 : 22) : 5;
+    var svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 " + width + " 6");
+    svg.setAttribute("width", width * px);
+    svg.setAttribute("height", 6 * px);
+    svg.setAttribute("shape-rendering", "crispEdges");
+    var cls = "bird " + (hero ? "hero-bird" : "sub-bird");
+    if (set !== null && set !== undefined) { cls += " set-" + set; }
+    if (hero && flip) { cls += " flip"; }
+    svg.setAttribute("class", cls);
+    if (label) {
+      svg.setAttribute("role", "img");
+      svg.setAttribute("aria-label", label);
+    } else {
+      svg.setAttribute("aria-hidden", "true");
+    }
+    for (var f = 0; f < 2; f++) {
+      var group = document.createElementNS(SVG_NS, "g");
+      group.setAttribute("class", "f" + f);
+      drawFrame(group, look.eyes, look.props ? look.props[f % look.props.length] : null);
+      svg.appendChild(group);
+    }
+    return svg;
+  }
+
+  function animate() {
+    if (document.hidden) { return; }
+    flip = !flip;
+    document.querySelectorAll(".hero-bird").forEach(function (svg) {
+      svg.classList.toggle("flip", flip);
+    });
+  }
+
+  // ----- the hero band ------------------------------------------------------
+
+  function actionOf(run) {
+    if (run.waiting) { return { text: T("waiting"), target: "" }; }
+    if (run.current_tool) {
+      return { text: T("action." + run.current_tool) || run.current_tool, target: run.current_target || "" };
+    }
+    return { text: run.current_label || T("thinking"), target: "" };
+  }
+
+  function nowLine(action) {
+    var line = el("div", "nowline");
+    line.appendChild(el("strong", "", action.text));
+    if (action.target) {
+      line.appendChild(document.createTextNode(" "));
+      line.appendChild(el("span", "target", action.target));
+    }
+    return line;
+  }
+
+  function askBox(waiting) {
+    var box = el("div", "ask");
+    box.setAttribute("role", "status");
+    box.appendChild(el("strong", "", T("waiting")));
+    var detail = [waiting.about, waiting.text].filter(Boolean).join(": ");
+    if (detail) { box.appendChild(el("span", "", detail)); }
+    box.appendChild(el("span", "", T("answer_terminal")));
+    return box;
+  }
+
+  function fact(list, label, valueNode) {
+    var wrap = el("div");
+    wrap.appendChild(el("dt", "", label));
+    wrap.appendChild(valueNode);
+    list.appendChild(wrap);
+  }
+
+  function factsOf(run) {
+    var list = el("dl", "facts");
+    var clock = el("dd", "", elapsed(run.started_at));
+    clock.dataset.started = run.started_at;
+    fact(list, T("elapsed"), clock);
+    fact(list, T("spend"), el("dd", "", money(run.cost_usd)));
+    fact(list, T("model"), el("dd", "", run.model || "-"));
+    fact(list, T("mode"), el("dd", "", run.mode || "-"));
+    return list;
+  }
+
+  function planTrack(plan) {
+    var list = el("ol", "track" + (plan.length > 8 ? " many" : ""));
+    list.setAttribute("aria-label", T("plan"));
+    plan.slice(0, 12).forEach(function (step) {
+      var state = planState(step.status);
+      var item = el("li", "step " + state);
+      var bar = el("div", "bar");
+      bar.appendChild(el("i"));
+      item.appendChild(bar);
+      item.appendChild(el("div", "step-name", step.step));
+      item.appendChild(el("div", "step-word", planWord(state)));
+      list.appendChild(item);
+    });
+    if (plan.length > 12) {
+      list.appendChild(el("li", "more", T("more", { n: plan.length - 12 })));
+    }
+    return list;
+  }
+
+  function agentList(agents) {
+    var list = el("ul", "agents");
+    list.setAttribute("aria-label", T("subagents"));
+    agents.forEach(function (agent, index) {
+      var item = el("li");
+      var running = agent.status === "running";
+      item.appendChild(drawBird(running ? "calm" : "sleep", index % 3, null, false));
+      var text = el("div");
+      text.appendChild(el("div", "agent-name", agent.task || agent.name));
+      text.appendChild(el("div", "agent-sub", agent.name + " · " + statusWord(agent.status)));
+      item.appendChild(text);
+      list.appendChild(item);
+    });
+    return list;
+  }
+
+  function heroRun(run) {
+    var action = actionOf(run);
+    var stack = el("div", "stack");
+    var hero = el("div", "hero");
+    hero.appendChild(drawBird(moodOf(run), null, action.text, true));
+    var main = el("div", "hero-main");
+    main.appendChild(el("h1", "", run.title || T("untitled")));
+    main.appendChild(run.waiting ? askBox(run.waiting) : nowLine(action));
+    main.appendChild(factsOf(run));
+    hero.appendChild(main);
+    stack.appendChild(hero);
+    if (run.plan.length) { stack.appendChild(planTrack(run.plan)); }
+    if (run.subagents.length) { stack.appendChild(agentList(run.subagents)); }
+    return stack;
+  }
+
+  function otherRuns(runs) {
+    var list = el("ul", "others");
+    list.setAttribute("aria-label", T("other_runs"));
+    runs.forEach(function (run) {
+      var action = actionOf(run);
+      var item = el("li");
+      item.appendChild(el("h3", "", run.title || T("untitled")));
+      item.appendChild(el("span", "muted", action.text + (action.target ? " " + action.target : "")));
+      item.appendChild(el("span", "money", money(run.cost_usd)));
+      list.appendChild(item);
+    });
+    return list;
+  }
+
+  function idleHero() {
+    var hero = el("div", "hero");
+    hero.appendChild(drawBird("sleep", null, T("resting"), true));
+    var main = el("div", "hero-main");
+    main.appendChild(el("h1", "", T("idle_title")));
+    main.appendChild(el("p", "lede", T("idle_text")));
+    hero.appendChild(main);
+    return hero;
+  }
+
+  function buildLive(data) {
+    if (!data.runs.length) { return [idleHero()]; }
+    var nodes = [heroRun(data.runs[0])];
+    if (data.runs.length > 1) { nodes.push(otherRuns(data.runs.slice(1))); }
     return nodes;
   }
 
-  function buildQueue(data) {
-    var nodes = [];
-    if (!data.available && data.note) { nodes.push(el("p", "error", tr("queueBad") + " " + data.note)); }
-    var total = 0;
-    ["waiting", "working", "done", "failed"].forEach(function (key) { total += data.columns[key].length; });
-    if (!total) { nodes.push(empty(tr("queueNone"))); }
-    var grid = el("div", "columns");
-    ["waiting", "working", "done", "failed"].forEach(function (key) {
-      var column = el("div", "column");
-      var head = el("h3", "");
-      head.appendChild(document.createTextNode(tr("col_" + key)));
-      head.appendChild(el("span", "muted", data.columns[key].length));
-      column.appendChild(head);
-      if (!data.columns[key].length) { column.appendChild(el("div", "muted", tr("colEmpty"))); }
-      data.columns[key].forEach(function (task) {
-        var card = el("div", "card");
-        card.appendChild(el("div", "", task.description));
-        var meta = [statusWord(task.status), when(task.finished_at || task.created_at)];
-        if (task.attempts) { meta.push(tr("attempts") + " " + task.attempts); }
-        if (task.budget_usd) { meta.push(tr("budget") + " " + money(task.budget_usd)); }
-        if (task.repeated) { meta.push(tr("repeated")); }
-        card.appendChild(el("div", "muted", meta.filter(Boolean).join(" · ")));
-        if (task.error) { card.appendChild(el("div", "error", task.error)); }
-        column.appendChild(card);
-      });
-      grid.appendChild(column);
+  // ----- changes ----------------------------------------------------------
+
+  // Lines of one diff with numbers taken from the @@ headers.
+  function diffRows(text) {
+    var rows = [];
+    var started = false;
+    var oldLine = 0;
+    var newLine = 0;
+    function row(kind, number, sign, body) {
+      var node = el("span", "dl " + kind);
+      node.appendChild(el("span", "n", number));
+      node.appendChild(el("span", "s", sign));
+      node.appendChild(document.createTextNode(body));
+      return node;
+    }
+    text.split("\\n").forEach(function (line) {
+      if (line.indexOf("@@") === 0) {
+        var parts = line.split(" ");
+        oldLine = parseInt(parts[1].slice(1), 10) || 0;
+        newLine = parseInt(parts[2].slice(1), 10) || 0;
+        started = true;
+        rows.push(el("span", "dl hunk", line));
+        return;
+      }
+      if (!started || line === "" || line.charAt(0) === "\\\\") { return; }
+      var sign = line.charAt(0);
+      var body = line.slice(1);
+      if (sign === "+") { rows.push(row("add", newLine, "+", body)); newLine++; }
+      else if (sign === "-") { rows.push(row("del", oldLine, "-", body)); oldLine++; }
+      else { rows.push(row("ctx", newLine, " ", body)); oldLine++; newLine++; }
     });
-    nodes.push(grid);
-    return nodes;
+    return rows;
   }
 
-  function buildSpecs(data) {
-    var nodes = [];
-    if (!data.specs.length) { nodes.push(empty(tr("specsNone"))); return nodes; }
-    data.specs.forEach(function (spec) {
-      var card = el("div", "card");
-      card.appendChild(el("h3", "", spec.name));
-      card.appendChild(el("div", "muted", spec.relative));
-      if (spec.error) {
-        card.appendChild(el("div", "error", spec.error));
-      } else if (spec.total) {
-        card.appendChild(el("div", "muted", spec.done + "/" + spec.total));
-        card.appendChild(progress(spec.done, spec.total, spec.name));
-      } else {
-        card.appendChild(el("div", "muted", tr("progressNone")));
-      }
-      if (spec.missing.length) { card.appendChild(el("div", "note", tr("missing") + ": " + spec.missing.join(", "))); }
-      if (spec.tasks.length) {
-        var list = el("ul", "checklist");
-        spec.tasks.forEach(function (task) {
-          var item = el("li");
-          var box = el("input");
-          box.type = "checkbox";
-          box.checked = task.done;
-          box.disabled = true;
-          box.setAttribute("aria-label", task.number + " " + task.title);
-          item.appendChild(box);
-          item.appendChild(el("div", "", task.number + " " + task.title +
-            (task.optional ? " (" + tr("optional") + ")" : "")));
-          list.appendChild(item);
-        });
-        card.appendChild(list);
-      } else {
-        card.appendChild(el("div", "muted", tr("noTasks")));
-      }
-      spec.documents.forEach(function (doc) {
-        var details = el("details");
-        details.dataset.key = "doc:" + spec.name + "/" + doc.file;
-        details.appendChild(el("summary", "muted", doc.file + (doc.truncated ? " · " + tr("cut") : "")));
-        var pre = el("pre");
-        pre.dataset.scrollKey = details.dataset.key;
-        pre.textContent = doc.content;
-        details.appendChild(pre);
-        card.appendChild(details);
-      });
-      nodes.push(card);
-    });
-    return nodes;
+  function fileStatus(status) {
+    return T("fs_" + (status === "untracked" ? "added" : status)) || status;
   }
 
   function buildChanges(data) {
-    var nodes = [];
-    if (!data.is_git_repository) { nodes.push(empty(tr("changesNoRepo"))); return nodes; }
-    if (!data.files.length) { nodes.push(empty(tr("changesNone"))); return nodes; }
-    var added = 0, removed = 0;
+    var first = !changesShown;
+    changesShown = true;
+    var title = T("changes");
+    if (!data.is_git_repository) { return [phead(title), note(T("changes_no_repo"))]; }
+    if (!data.files.length) { return [phead(title), note(T("changes_none"))]; }
+    var added = 0;
+    var removed = 0;
     data.files.forEach(function (file) { added += file.additions; removed += file.deletions; });
-    var summary = el("p", "muted", data.total_files + " " + tr("changesCount") + " · ");
-    summary.appendChild(el("span", "add", "+" + added));
-    summary.appendChild(document.createTextNode(" "));
-    summary.appendChild(el("span", "del", "-" + removed));
-    nodes.push(summary);
-    if (data.truncated) { nodes.push(el("p", "note", tr("showingFirst"))); }
-    var list = el("ul");
-    data.files.forEach(function (file) {
+    var count = el("span", "count");
+    count.appendChild(document.createTextNode(T(data.total_files === 1 ? "file_one" : "file_many", { count: data.total_files })));
+    if (added) { count.appendChild(document.createTextNode(" ")); count.appendChild(el("span", "cnt-add", "+" + added)); }
+    if (removed) { count.appendChild(document.createTextNode(" ")); count.appendChild(el("span", "cnt-del", "\\u2212" + removed)); }
+    var nodes = [phead(title, count)];
+    if (data.truncated) { nodes.push(note(T("showing_first"))); }
+    var list = el("ul", "list");
+    data.files.forEach(function (file, index) {
       var item = el("li");
-      var details = el("details");
+      var details = el("details", "file");
       details.dataset.key = "chg:" + file.path;
-      var head = el("summary");
-      head.appendChild(el("span", "tag " + file.status, file.status));
-      head.appendChild(el("span", "path", file.path));
-      head.appendChild(el("span", "counts", "  +" + file.additions + " -" + file.deletions));
-      details.appendChild(head);
-      if (file.renamed_from) { details.appendChild(el("div", "muted", file.renamed_from)); }
+      if (first && index === 0) { details.open = true; }
+      var summary = el("summary");
+      summary.dataset.key = details.dataset.key + "#s";
+      summary.appendChild(el("span", "fname", file.path));
+      summary.appendChild(el("span", "fstatus", fileStatus(file.status)));
+      if (file.additions) { summary.appendChild(el("span", "cnt-add", "+" + file.additions)); }
+      if (file.deletions) { summary.appendChild(el("span", "cnt-del", "\\u2212" + file.deletions)); }
+      details.appendChild(summary);
+      if (file.renamed_from) { details.appendChild(el("div", "muted", T("renamed_from", { name: file.renamed_from }))); }
       if (file.diff) {
-        var pre = el("pre");
-        pre.dataset.scrollKey = details.dataset.key;
-        file.diff.split("\\n").forEach(function (line) {
-          var cls = "";
-          if (line.indexOf("+") === 0 && line.indexOf("+++") !== 0) { cls = "diff-add"; }
-          else if (line.indexOf("-") === 0 && line.indexOf("---") !== 0) { cls = "diff-del"; }
-          else if (line.indexOf("@@") === 0) { cls = "diff-hunk"; }
-          pre.appendChild(el("span", cls, line));
-        });
-        if (file.diff_truncated) { details.appendChild(el("div", "muted", tr("cut"))); }
-        details.appendChild(pre);
-      } else if (file.diff_omitted) {
-        details.appendChild(el("div", "muted", file.diff_omitted));
+        var diff = el("div", "diff");
+        diff.dataset.scrollKey = details.dataset.key;
+        diffRows(file.diff).forEach(function (node) { diff.appendChild(node); });
+        details.appendChild(diff);
+        if (file.diff_truncated) { details.appendChild(el("div", "muted", T("diff_cut"))); }
+      } else if (file.status === "deleted") {
+        details.appendChild(el("div", "muted", T("deleted_file")));
+      } else if (file.status === "added" || file.status === "untracked") {
+        details.appendChild(el("div", "muted", T("new_file")));
+      } else {
+        details.appendChild(el("div", "muted", T("diff_omitted")));
       }
       item.appendChild(details);
       list.appendChild(item);
@@ -490,49 +705,163 @@ pre {
     return nodes;
   }
 
-  function buildSessions(data) {
-    var nodes = [];
-    if (!data.sessions.length) { nodes.push(empty(tr("sessionsNone"))); return nodes; }
-    nodes.push(el("p", "muted", tr("total") + ": " + money(data.total_cost_usd)));
-    var list = el("ul");
-    data.sessions.forEach(function (session) {
+  // ----- task queue -------------------------------------------------------
+
+  function taskClass(status) {
+    if (status === "running") { return "st-running"; }
+    if (status === "queued") { return "st-queued"; }
+    if (status === "failed") { return "st-failed"; }
+    return "st-done";
+  }
+
+  function newestFirst(a, b) {
+    var x = a.finished_at || a.created_at || "";
+    var y = b.finished_at || b.created_at || "";
+    return x < y ? 1 : x > y ? -1 : 0;
+  }
+
+  function buildQueue(data) {
+    var columns = data.columns;
+    var counts = el("span", "count", T("queue_count", { waiting: columns.waiting.length, running: columns.working.length }));
+    var nodes = [phead(T("queue"), counts)];
+    if (!data.available && data.note) { nodes.push(el("p", "error", T("queue_bad") + " " + data.note)); }
+    var finished = columns.done.concat(columns.failed).sort(newestFirst).slice(0, 5);
+    var rows = columns.working.concat(columns.waiting, finished);
+    if (!rows.length) { nodes.push(note(T("queue_none"))); return nodes; }
+    var list = el("ul", "list");
+    rows.forEach(function (task) {
       var item = el("li");
-      item.appendChild(el("h3", "", session.title || tr("untitled")));
-      item.appendChild(el("div", "muted", session.session_id + " · " + (session.model_name || "-") +
-        " · " + session.turn_count + " " + tr("turns") + " · " + money(session.total_cost_usd) +
-        " · " + when(session.updated_at)));
-      if (session.recent_turns.length) {
-        var details = el("details");
-        details.dataset.key = "ses:" + session.session_id;
-        details.appendChild(el("summary", "muted", tr("recent")));
-        session.recent_turns.forEach(function (turn) {
-          details.appendChild(el("div", "note", "- " + turn.prompt));
-        });
-        item.appendChild(details);
-      }
+      var grid = el("div", "task");
+      grid.appendChild(el("span", "tword " + taskClass(task.status), statusWord(task.status)));
+      var main = el("div");
+      main.appendChild(el("div", "ttitle", task.description));
+      var meta = [ago(task.finished_at || task.created_at)];
+      if (task.attempts) { meta.push(T("attempts", { n: task.attempts })); }
+      if (task.budget_usd) { meta.push(T("budget", { amount: money(task.budget_usd) })); }
+      if (task.repeated) { meta.push(T("repeated")); }
+      main.appendChild(el("div", "tsub", meta.filter(Boolean).join(" · ")));
+      if (task.error && task.status === "failed") { main.appendChild(el("div", "terr", task.error)); }
+      grid.appendChild(main);
+      item.appendChild(grid);
       list.appendChild(item);
     });
     nodes.push(list);
     return nodes;
   }
 
-  function setMeta(overview) {
-    var text = overview.workspace_name + " · anka " + overview.anka_version + " · " +
-      (overview.is_git_repository ? "git" : "no git");
-    if (overview.last_task && overview.last_task.requests.length) {
-      text += " · " + tr("lastTask") + ": " + overview.last_task.requests[overview.last_task.requests.length - 1];
+  // ----- specs ------------------------------------------------------------
+
+  function specBlock(spec) {
+    var block = el("div", "spec");
+    block.appendChild(el("h3", "", spec.name));
+    if (spec.relative) { block.appendChild(el("div", "muted", spec.relative)); }
+    if (spec.error) {
+      block.appendChild(el("div", "error", spec.error));
+    } else if (spec.total) {
+      block.appendChild(el("div", "muted", T("steps_done", { done: spec.done, total: spec.total })));
+      if (spec.tasks.length && spec.tasks.length <= 40) {
+        var squares = el("div", "squares");
+        squares.setAttribute("role", "img");
+        squares.setAttribute("aria-label", T("steps_done", { done: spec.done, total: spec.total }));
+        spec.tasks.forEach(function (task) { squares.appendChild(el("span", task.done ? "sq on" : "sq")); });
+        block.appendChild(squares);
+      } else {
+        var bar = el("progress");
+        bar.max = Math.max(spec.total, 1);
+        bar.value = Math.min(spec.done, Math.max(spec.total, 1));
+        bar.setAttribute("aria-label", spec.name);
+        block.appendChild(bar);
+      }
+      var next = spec.tasks.filter(function (task) { return !task.done; })[0];
+      if (next) { block.appendChild(note(T("next") + ": " + next.number + " " + next.title)); }
+    } else {
+      block.appendChild(el("div", "muted", T("progress_none")));
     }
-    document.getElementById("meta").textContent = text;
+    if (spec.missing.length) { block.appendChild(el("div", "muted", T("missing") + ": " + spec.missing.join(", "))); }
+    if (!spec.tasks.length && !spec.error) { block.appendChild(el("div", "muted", T("no_checkboxes"))); }
+    spec.documents.forEach(function (doc) {
+      var details = el("details");
+      details.dataset.key = "doc:" + spec.name + "/" + doc.file;
+      details.appendChild(el("summary", "muted", doc.file + (doc.truncated ? " · " + T("diff_cut") : "")));
+      var pre = el("pre", "diff");
+      pre.dataset.scrollKey = details.dataset.key;
+      pre.textContent = doc.content;
+      details.appendChild(pre);
+      block.appendChild(details);
+    });
+    return block;
   }
 
-  function setHeadings() {
-    document.getElementById("live-title").textContent = tr("live");
-    document.getElementById("queue-title").textContent = tr("queue");
-    document.getElementById("specs-title").textContent = tr("specs");
-    document.getElementById("changes-title").textContent = tr("changes");
-    document.getElementById("sessions-title").textContent = tr("sessions");
-    document.documentElement.lang = lang;
-    document.title = "Anka Screen";
+  function buildSpecs(data) {
+    var nodes = [phead(T("specs"))];
+    if (!data.specs.length) { nodes.push(note(T("specs_none"))); return nodes; }
+    data.specs.forEach(function (spec) { nodes.push(specBlock(spec)); });
+    return nodes;
+  }
+
+  // ----- sessions ---------------------------------------------------------
+
+  function buildSessions(data) {
+    var nodes = [phead(T("sessions"), countText(T("total", { amount: money(data.total_cost_usd) })))];
+    if (!data.sessions.length) { nodes.push(note(T("sessions_none"))); return nodes; }
+    var list = el("ul", "list");
+    data.sessions.forEach(function (session) {
+      var item = el("li");
+      var details = el("details", "session");
+      details.dataset.key = "ses:" + session.session_id;
+      var summary = el("summary");
+      summary.dataset.key = details.dataset.key + "#s";
+      summary.appendChild(el("span", "session-title", session.title || T("untitled")));
+      summary.appendChild(el("span", "session-when", ago(session.updated_at)));
+      summary.appendChild(el("span", "money", money(session.total_cost_usd)));
+      details.appendChild(summary);
+      var turns = el("ul", "session-turns");
+      session.recent_turns.forEach(function (turn) { turns.appendChild(el("li", "", turn.prompt)); });
+      if (session.recent_turns.length) {
+        var label = el("div", "muted", T("recent"));
+        details.appendChild(label);
+      }
+      details.appendChild(turns);
+      item.appendChild(details);
+      list.appendChild(item);
+    });
+    nodes.push(list);
+    return nodes;
+  }
+
+  // ----- top bar, stamp and the refresh loop -----------------------------
+
+  function setMeta(overview) {
+    var meta = document.getElementById("meta");
+    meta.textContent = "";
+    meta.appendChild(el("span", "ws", overview.workspace_name));
+    meta.appendChild(document.createTextNode(" "));
+    var parts = [T("version", { version: overview.anka_version }),
+      overview.is_git_repository ? T("git") : T("no_git")];
+    if (overview.last_task && overview.last_task.requests.length) {
+      parts.push(T("last_task") + ": " + overview.last_task.requests[overview.last_task.requests.length - 1]);
+    }
+    meta.appendChild(el("span", "sub", parts.join(" · ")));
+  }
+
+  function showStamp() {
+    var node = document.getElementById("updated");
+    if (errorKey) {
+      node.className = "stamp failed";
+      node.textContent = T(errorKey);
+      return;
+    }
+    node.className = "stamp";
+    if (!lastOk) { node.textContent = ""; return; }
+    var seconds = (Date.now() - lastOk) / 1000;
+    node.textContent = seconds < 10 ? T("updated_just") : T("updated_with", { when: ago(new Date(lastOk).toISOString()) });
+  }
+
+  function tick() {
+    document.querySelectorAll("[data-started]").forEach(function (node) {
+      node.textContent = elapsed(node.dataset.started);
+    });
+    showStamp();
   }
 
   function load() {
@@ -541,25 +870,30 @@ pre {
     var names = ["overview", "live", "queue", "changes", "specs", "sessions"];
     Promise.all(names.map(fetchJson)).then(function (r) {
       lang = r[0].language === "tr" ? "tr" : "en";
-      setHeadings();
+      texts = r[0].texts || {};
+      document.documentElement.lang = lang;
+      document.querySelector(".skip").textContent = T("skip");
+      document.getElementById("live").setAttribute("aria-label", T("live"));
+      errorKey = "";
+      lastOk = Date.now();
       setMeta(r[0]);
       paint("live", r[1], buildLive);
       paint("queue", r[2], buildQueue);
       paint("changes", r[3], buildChanges);
       paint("specs", r[4], buildSpecs);
       paint("sessions", r[5], buildSessions);
-      document.getElementById("updated").textContent = tr("updated") + " " +
-        new Date().toLocaleTimeString(lang === "tr" ? "tr-TR" : "en-US");
+      showStamp();
     }).catch(function (err) {
-      var meta = document.getElementById("meta");
-      meta.textContent = "";
-      meta.appendChild(el("span", "error", err.message));
+      // The last content stays on screen; the top bar says what went wrong.
+      errorKey = err && err.expired ? "expired" : "server_gone";
+      showStamp();
     }).then(function () { busy = false; });
   }
 
-  setHeadings();
   load();
   setInterval(load, 2000);
+  setInterval(tick, 1000);
+  if (!reduceMotion) { setInterval(animate, 500); }
 })();
 </script>
 </body>

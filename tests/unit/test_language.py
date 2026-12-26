@@ -14,6 +14,7 @@ from anka.cli.ui.agent_view import BUSY_LABELS, EDITING
 from anka.cli.ui.composer import HINTS, MODES
 from anka.cli.ui.palette import MASCOTS, PALETTES
 from anka.cli.ui.style import clip, pad
+from anka.screen.texts import TEXTS as SCREEN_TEXTS
 
 FIELD = re.compile(r"\{(\w+)")
 
@@ -46,6 +47,7 @@ def test_every_text_is_translated():
     texts |= {meaning for _key, meaning in HINTS} | set(MODES.values()) | set(MASCOTS.values())
     texts |= {palette.description for palette in PALETTES.values()}
     texts |= {*EDITING.values(), *BUSY_LABELS.values()}
+    texts |= set(SCREEN_TEXTS.values())
     texts |= {f"{verb} {{subject}}" for verb in EDITING.values()}
     assert texts - set(language.TURKISH) == set()
 

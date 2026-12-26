@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from anka import __version__
 from anka.agent.specs import FILES, SpecError, find_specs
 from anka.cli.language import current as current_language
+from anka.cli.language import t
 from anka.conversation.session import SessionManager
 from anka.execution.followup import kept as kept_tasks
 from anka.execution.followup import recall
@@ -26,6 +27,7 @@ from anka.screen.changes import collect as collect_changes
 from anka.screen.changes import is_repository
 from anka.screen.live import LIVE_FOLDER
 from anka.screen.privacy import clean_text, redact
+from anka.screen.texts import TEXTS
 from anka.workspace import config_root
 
 MAX_SESSIONS = 20
@@ -121,6 +123,7 @@ class ScreenData:
             "workspace": _shown(str(self.workspace), 500),
             "is_git_repository": is_repository(self.workspace),
             "last_task": self._last_task(),
+            "texts": {key: t(english) for key, english in TEXTS.items()},
         }
 
     def _last_task(self) -> Optional[Dict[str, Any]]:
@@ -189,7 +192,11 @@ class ScreenData:
             ),
             "changed_files": [_shown(p, 500) for p in data.get("changed_files", [])[:200]],
             "subagents": [
-                {"name": _shown(a.get("name"), 40), "status": _shown(a.get("status"), 20)}
+                {
+                    "name": _shown(a.get("name"), 40),
+                    "task": _shown(a.get("task"), 120),
+                    "status": _shown(a.get("status"), 20),
+                }
                 for a in data.get("subagents", [])[:20]
                 if isinstance(a, dict)
             ],

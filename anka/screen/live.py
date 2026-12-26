@@ -26,6 +26,8 @@ MIN_INTERVAL_SECONDS = 0.5
 MAX_TEXT_CHARS = 300
 MAX_STEPS = 60
 MAX_FILES = 200
+MAX_AGENTS = 20
+MAX_AGENT_TASK_CHARS = 120
 # Tools that start another agent; the screen shows them as sub-agents.
 SUBAGENT_TOOLS = ("research", "ask_agent", "delegate")
 
@@ -113,15 +115,11 @@ class LiveWatch(AgentEvents):
 
     def tool_started(self, name: str, args: Dict[str, Any]) -> None:
         self.inner.tool_started(name, args)
-        target = args.get("path") if isinstance(args, dict) else None
-        self._update(
-            current_tool=self._text(name),
-            current_target=self._text(target) if isinstance(target, str) else "",
-        )
+        self._update(current_tool=self._text(name), current_target=self._target(args))
         if name in SUBAGENT_TOOLS:
-            agents = self._doc.get("subagents", [])
-            agents.append({"name": self._text(name), "status": "running"})
-            self._update(subagents=agents[-20:])
+            agents = list(self._doc.get("subagents", []))
+            agents.extend(self._agents_of(name, args))
+            self._update(subagents=agents[-MAX_AGENTS:], force=True)
 
     def tool_output(self, fragment: str) -> None:
         self.inner.tool_output(fragment)
@@ -137,13 +135,15 @@ class LiveWatch(AgentEvents):
             path = self._text(getattr(change, "path", ""))
             if path and path not in files:
                 files.append(path)
-        agents = list(self._doc.get("subagents", []))
-        if name in SUBAGENT_TOOLS:
+        agents = [dict(agent) for agent in self._doc.get("subagents", [])]
+        finished_agents = name in SUBAGENT_TOOLS
+        if finished_agents:
+            failed = bool(getattr(outcome, "failed", False))
             for agent in agents:
-                if agent.get("name") == name and agent.get("status") == "running":
-                    agent["status"] = "failed" if getattr(outcome, "failed", False) else "done"
-                    break
+                if agent.get("tool") == name and agent.get("status") == "running":
+                    agent["status"] = "failed" if failed else "done"
         self._update(
+            force=finished_agents,
             current_tool="",
             current_target="",
             changed_files=files[:MAX_FILES],
@@ -157,7 +157,7 @@ class LiveWatch(AgentEvents):
             for item in steps[:MAX_STEPS]
             if isinstance(item, dict)
         ]
-        self._update(plan=rows)
+        self._update(plan=rows, force=True)
 
     def working(self, label: str) -> None:
         self.inner.working(label)
@@ -203,8 +203,50 @@ class LiveWatch(AgentEvents):
 
     # Writing -------------------------------------------------------------
 
-    def _text(self, value: Any) -> str:
-        return hide_known(clean_text(str(value), MAX_TEXT_CHARS), self._secrets)
+    def _text(self, value: Any, limit: int = MAX_TEXT_CHARS) -> str:
+        return hide_known(clean_text(str(value), limit), self._secrets)
+
+    def _target(self, args: Any) -> str:
+        """What the tool works on: its file, command or query, if it names one."""
+        if not isinstance(args, dict):
+            return ""
+        for key in ("path", "command", "query", "pattern"):
+            value = args.get(key)
+            if isinstance(value, str) and value:
+                return self._text(value)
+        return ""
+
+    def _agents_of(self, name: str, args: Any) -> List[Dict[str, str]]:
+        """One entry per sub-agent task of a call: who runs it, and what it is asked to do."""
+        if not isinstance(args, dict):
+            return []
+        if name == "research":
+            pairs = [("helper", question) for question in args.get("questions") or []]
+        elif name == "ask_agent":
+            pairs = [(args.get("agent") or "agent", args.get("task"))]
+        else:  # delegate: a list of tasks, or one task in the old form
+            raw = args.get("tasks")
+            if raw is None and args.get("task") is not None:
+                raw = [{"task": args.get("task"), "agent": args.get("agent")}]
+            if isinstance(raw, dict):
+                raw = [raw]
+            pairs = []
+            for entry in raw if isinstance(raw, list) else []:
+                if isinstance(entry, dict):
+                    pairs.append(
+                        (entry.get("agent") or entry.get("name") or "agent", entry.get("task"))
+                    )
+        agents = []
+        for agent, task in pairs[:MAX_AGENTS]:
+            agents.append(
+                {
+                    "name": self._text(agent, 40),
+                    "task": self._text(task or "", MAX_AGENT_TASK_CHARS),
+                    "status": "running",
+                    "tool": self._text(name, 40),
+                }
+            )
+        return agents
 
     def _update(self, force: bool = False, **fields: Any) -> None:
         if self.path is None:
