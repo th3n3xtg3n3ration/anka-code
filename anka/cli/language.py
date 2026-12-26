@@ -346,6 +346,35 @@ TURKISH: Dict[str, str] = {
         "Gönderildi: {inline} satır içi, {summary} özette; {skipped} dışarıda bırakıldı."
     ),
     "Nothing new to post.": "Gönderilecek yeni bir şey yok.",
+    "--fix works on this branch; a pull request is only read, never changed": (
+        "--fix bu dalda çalışır; bir çekme isteği yalnızca okunur, asla değiştirilmez"
+    ),
+    "--fix cannot be combined with --comment": "--fix, --comment ile birleştirilemez",
+    "No important findings: nothing was changed.": ("Önemli bulgu yok: hiçbir şey değiştirilmedi."),
+    "Not repaired: these files have uncommitted changes, so the review does not match them: "
+    "{files}": (
+        "Onarılmadı: bu dosyalarda kaydedilmemiş değişiklikler var, bu yüzden inceleme onlarla "
+        "eşleşmiyor: {files}"
+    ),
+    "The review used the whole budget, so nothing was repaired": (
+        "İnceleme bütçenin tamamını kullandı, bu yüzden hiçbir şey onarılmadı"
+    ),
+    "The repair is applied, but there is no budget left to review it": (
+        "Onarım uygulandı, ama incelemesi için bütçe kalmadı"
+    ),
+    "The repair is applied, but its review failed: {why}": (
+        "Onarım uygulandı, ama incelemesi başarısız oldu: {why}"
+    ),
+    "Not applied: the repair did not run": "Uygulanmadı: onarım çalışmadı",
+    "Not applied: you declined the change; no files were changed.": (
+        "Uygulanmadı: değişikliği reddettin; hiçbir dosya değiştirilmedi."
+    ),
+    "Not applied: the model changed nothing": "Uygulanmadı: model hiçbir şeyi değiştirmedi",
+    "Not applied: {why}": "Uygulanmadı: {why}",
+    "Repaired: {names}": "Onarıldı: {names}",
+    "Fixed: {where}": "Düzeltildi: {where}",
+    "Still there: {where}": "Hâlâ var: {where}",
+    "No important findings remain.": "Önemli bulgu kalmadı.",
     "The review stopped: {why}": "İnceleme durdu: {why}",
     "The settings are not valid. {why}": "Ayarlar geçerli değil. {why}",
     "{count} more did not fit. Resolve the finished ones on GitHub, then start again.": (
