@@ -54,6 +54,12 @@ COMMAND_LIST = (
     ),
     Command("/retry", "Send the last request again", "Work"),
     Command(
+        "/choices",
+        "Show the choices Anka made for you last time, or change one",
+        "Work",
+        "[number]",
+    ),
+    Command(
         "/loop",
         "Run a request again on a timer; /loop stop ends it",
         "Work",

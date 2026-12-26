@@ -35,14 +35,14 @@ ACTIONS: Dict[str, Action] = {
     "usage": Action("/usage", "", SHOW, "tokens and cost"),
     "desktop": Action("/desktop", "", SHOW, "open desktop app"),
     "point": Action("/point", "", ASK, "point at page element: selector", True),
-    "point_again": Action("/point", "again", SHOW, "see it again"),
-    "context": Action("/context", "", SHOW, "what fills context"),
+    "point_again": Action("/point", "again", SHOW, "again"),
+    "context": Action("/context", "", SHOW, "context"),
     "diff": Action("/diff", "", SHOW, "uncommitted changes"),
     "programs": Action("/programs", "", SHOW, "programs still running"),
     "queue_list": Action("/queue", "", SHOW, "queued tasks"),
     "memory_list": Action("/memory", "", SHOW, "project notes"),
-    "skills": Action("/skills", "", SHOW, "skills available"),
-    "agents": Action("/agents", "", SHOW, "agents and sub-agents"),
+    "skills": Action("/skills", "", SHOW, "skills"),
+    "agents": Action("/agents", "", SHOW, "sub-agents"),
     "config": Action("/config", "", SHOW, "config files"),
     "help": Action("/help", "", SHOW, "commands"),
     "test": Action("/test", "", SHOW, "run tests"),
@@ -55,6 +55,7 @@ ACTIONS: Dict[str, Action] = {
     "comments": Action("/comments", "", WORK, "review comments: number", True),
     "init": Action("/init", "", WORK, "write AGENTS.md"),
     "retry": Action("/retry", "", WORK, "resend last request"),
+    "choice": Action("/choices", "", WORK, "change choice: number", True),
     "spec": Action("/spec", "", WORK, "spec files: new, list, run", True),
     "spec_check": Action(
         "/spec",
@@ -83,7 +84,7 @@ ACTIONS: Dict[str, Action] = {
     "queue_add": Action("/queue", "add ", ASK, "queue task: task", True),
     "queue_cancel": Action("/queue", "cancel ", ASK, "cancel queued: number", True),
     "remember": Action("/remember", "", ASK, "note for later: note", True),
-    "model": Action("/model", "", ASK, "model: id, or free", True),
+    "model": Action("/model", "", ASK, "model: id or free", True),
     "mode_ask": Action("/mode", "ask", ASK, "ask before edits"),
     "mode_plan": Action("/mode", "plan", ASK, "plan only"),
     "mode_auto": Action("/mode", "auto", ASK, "edit without asking"),
@@ -109,6 +110,8 @@ def problem(name: str, argument: str) -> str:
             return f"loop needs the interval, then the request, such as 5m run the tests: {exc}"
         if not request.strip():
             return "loop needs the request after the interval, such as 5m run the tests"
+    if name == "choice" and not argument.isdigit():
+        return "choice takes the number of a choice, such as 1"
     if name == "point" and len(argument.split()) < 2:
         return "point needs the page and a CSS selector, such as index.html button.save"
     if name == "comments" and argument and not argument.lstrip("#").isdigit():

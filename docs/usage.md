@@ -267,6 +267,31 @@ either, every command needs your approval and changes are not tested. That is al
 case on Windows, where commands run in the Bash of Git for Windows, or in PowerShell if
 there is none. Inside WSL, Anka works as on Linux.
 
+## What Anka decided for you
+
+A request often leaves something open: what an empty value means, or which name a
+new file gets. Anka does not ask about every such point. When it makes one of these
+choices, it says so after the proof of the task, with the other option:
+
+```
+Decided for you:
+1. Empty variables count as not set (other option: they are an error) - loader.py:19
+```
+
+Anka reports at most five choices per task, only for points in the change, and not
+for what your request already says. A task with no such choice shows nothing.
+
+To change one, say so in your own words, such as "change 1" or "2, the other one
+please", or type `/choices 1`. Anka then starts a task that changes only this
+point, and it asks for approval and runs the tests as for any other change. `/choices`
+without a number shows the choices of the last task again; they stay with the
+conversation after a restart.
+
+Elsewhere the same list appears: in Anka Desktop, as a card "Decided for you" under
+the proof, with a button "Take the other option" per line; in `anka run --json` as
+the field `choices`; in `anka queue` under the finished tasks; and in the body of a
+pull request that `anka issue` opens.
+
 ## Project instructions and your own commands
 
 Anka reads `AGENTS.md` (or `ANKA.md`, `CLAUDE.md`) in the project folder and

@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from anka.agent import Agent, AgentEvents, Decision, engine
+from anka.agent.choices import Choice, from_dicts
 from anka.agent.permissions import Permissions, command_rule
 from anka.conversation.session import SessionManager
 from anka.execution.checkpoint import CheckpointStore
@@ -412,3 +413,60 @@ async def test_ignored_files_are_only_open_to_who_wrote_them(tmp_path):
 def test_local_models_are_known_by_both_ways_to_write_them():
     assert engine._is_local("qwen3:4b") and engine._is_local("ollama/qwen3:4b")
     assert not engine._is_local("qwen/qwen3-coder:free")
+
+
+REPORTED = call(
+    "note_choice",
+    question="What does an empty total mean?",
+    chosen="Empty lists count as zero",
+    other="raise an error",
+    path="cart.py",
+    line=1,
+)
+
+
+async def test_a_choice_the_model_reports_is_kept_with_the_task(project):
+    agent, gateway, _events = make(project, [REPORTED, GOOD_EDIT], "Fixed.", answers=[YES])
+    report = await agent.run("fix it", model=MODEL)
+    assert report.choices == [
+        Choice(
+            "What does an empty total mean?",
+            "Empty lists count as zero",
+            "raise an error",
+            "cart.py",
+            1,
+        )
+    ]
+    assert len(gateway.requests) == 2  # One reply with both calls, then the answer.
+
+
+async def test_nothing_is_asked_when_no_choice_is_reported(project):
+    agent, gateway, _events = make(project, "Done.")
+    report = await agent.run("what is this?", model=MODEL)
+    assert report.choices == [] and len(gateway.requests) == 1
+
+
+async def test_a_choice_outside_the_change_is_not_shown(project):
+    other = call("note_choice", question="q?", chosen="c", other="o", path="other.py")
+    agent, _gateway, _events = make(project, [other, GOOD_EDIT], "Fixed.", answers=[YES])
+    report = await agent.run("fix it", model=MODEL)
+    assert report.choices == []
+
+
+async def test_at_most_five_choices_are_noted_per_task(project):
+    many = [call("note_choice", question=f"q{n}?", chosen=f"c{n}", other="o") for n in range(6)]
+    write = call("write_file", path="new.txt", content="x")
+    agent, gateway, _events = make(project, many, write, "Done.")
+    report = await agent.run("make a file", model=MODEL)
+    assert len(report.choices) == 5
+    assert "at most 5 choices" in "".join(gateway.results())
+
+
+async def test_choices_stay_with_the_conversation_after_a_restart(project):
+    agent, _gateway, _events = make(project, [REPORTED, GOOD_EDIT], "Fixed.", answers=[YES])
+    await agent.run("fix it", model=MODEL)
+    session_id = agent.sessions.get_or_create_session().session_id
+    stored = SessionManager(storage_dir=agent.sessions.storage_dir).get_or_create_session(
+        session_id
+    )
+    assert from_dicts(stored.turns[-1].choices)[0].chosen == "Empty lists count as zero"

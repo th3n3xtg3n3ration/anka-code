@@ -257,3 +257,20 @@ def test_a_failed_check_is_fixed_in_the_project(repository, checks, monkeypatch)
     assert done.exit_code == 0, done.output
     assert "a + b" in (repository / "calc.py").read_text()
     assert "assert add(1, 2) == 3" in gateway.requests[0].messages[0].content
+
+
+@needs_sandbox
+def test_the_choices_are_listed_in_the_pull_request(repository, tmp_path, monkeypatch):
+    git(repository, "push", "-q", "origin", "main:refs/heads/anka/issue-12")
+    noted = call(
+        "note_choice",
+        question="What should add do with a negative sum?",
+        chosen="The sum is plus, not minus",
+        other="keep minus",
+        path="calc.py",
+        line=1,
+    )
+    done, _gateway = run_issue(repository, monkeypatch, FIX, noted, "Fixed.")
+    assert done.exit_code == 0, done.output
+    log = (tmp_path / "log").read_text()
+    assert "Decided for you" in log and "other option: keep minus) - calc.py:1" in log

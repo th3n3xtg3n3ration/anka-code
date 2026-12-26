@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from anka.agent.choices import Choice
 from anka.desktop import review
 from anka.desktop.api import Api
 
@@ -402,3 +403,12 @@ def test_the_steps_of_an_earlier_conversation_are_shown_again(project, desk, tmp
     assert step["id"] and "cart.py" in json.dumps(step)
     users = [item["text"] for item in events if item["type"] == "user"]
     assert users and users[0].startswith("fix total")
+
+
+def test_the_card_offers_the_other_option_of_each_choice_it_was_given():
+    decided = Choice("What if a name repeats?", "The later one wins", "an error", "a.py", 4)
+    checks = [{"check": "choices", "items": [decided.shown(), "junk", {"question": ""}]}]
+    [shown] = review.proof_card([], checks, None)["choices"]
+    assert shown["text"] == "The later one wins (other option: an error) - a.py:4"
+    assert shown["request"].startswith('You chose this: "The later one wins".')
+    assert review.proof_card([], [], None)["choices"] == []

@@ -26,6 +26,7 @@ from anka.agent.checks import (
     unnoticed_request,
     untested_request,
 )
+from anka.agent.choices import Choice, merge
 from anka.agent.engine import THINKING, hook_note, repair_request
 from anka.agent.events import AgentEvents
 from anka.agent.hooks import Hooks
@@ -188,6 +189,8 @@ class TaskOutcome:
     untested_lines: Optional[Dict[str, List[int]]] = None
     # Where the same calls answer differently now, one text each; see execution/behaviour.py.
     behaviour: List[str] = field(default_factory=list)
+    # Choices the model made for the user, see anka/agent/choices.py.
+    choices: List[Choice] = field(default_factory=list)
     checkpoint_id: Optional[str] = None
     # What the task is remembered as; empty when it cannot be continued.
     task_id: str = ""
@@ -230,6 +233,7 @@ class TaskOutcome:
             "tests_prove_change": self.tests_prove_change,
             "untested_lines": self.untested_lines,
             "behaviour": self.behaviour,
+            "choices": [item.to_dict() for item in self.choices],
             "checkpoint_id": self.checkpoint_id,
             "task_id": self.task_id,
             "structured": self.structured,
@@ -1066,6 +1070,7 @@ class AutonomousExecutor:
             "tests_replaced": outcome.tests_replaced,
             "repairs": outcome.repairs,
             "untested_lines": outcome.untested_lines,
+            "choices": outcome.choices,
             "text": outcome.text,
             "taken": outcome.attempts,
             "grade": grade,
@@ -1318,6 +1323,7 @@ class AutonomousExecutor:
             self.images = []  # They are part of the conversation now.
             agent.second_look = False  # Only the first request is the user's.
             outcome.text = turn.text
+            outcome.choices = merge(outcome.choices, turn.choices)
             if turn.status == "stopped" and good is not None:
                 keep_good = True
                 break

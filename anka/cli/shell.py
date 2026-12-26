@@ -37,7 +37,7 @@ from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
-from anka.agent import Agent, TurnReport, context_view, point, properties, specs
+from anka.agent import Agent, TurnReport, choices, context_view, point, properties, specs
 from anka.agent.documents import find_documents
 from anka.agent.goal import Goal, describe_goal, parse_goal, run_goal
 from anka.agent.hooks import Hooks
@@ -641,6 +641,7 @@ class AnkaInteractiveShell:
             self.screen.outcome = Status("waiting", "Refused by a hook")
             return report
         self._footer(report)
+        self._show_choices(report.choices)
         self.notifier.turn_ended(report.seconds)
         if mode == "plan" and self.state.mode == "plan" and report.text:
             await self._offer_plan()
@@ -984,6 +985,36 @@ class AnkaInteractiveShell:
             return await self.validator.condition_async(command, [])
 
         await run_goal(goal, work, check, say)
+
+    def _show_choices(self, items: Sequence[choices.Choice]) -> None:
+        """What Anka decided for the user, after the proof; the user may change one."""
+        if not items:
+            return
+        self.console.print(Text(t("Decided for you:"), LOOK.warn))
+        for line in choices.numbered(items):
+            self.console.print(Text(f"  {printable(line)}", LOOK.muted))
+        self.console.print()
+
+    async def _command_choices(self, argument: str) -> None:
+        """Show the choices of the last task, or change one of them, as the user asked."""
+        items = self._last_choices()
+        if not argument:
+            if not items:
+                self.console.print(Text(t("Anka made no choices in the last task"), LOOK.muted))
+            self._show_choices(items)
+            return
+        try:
+            item = choices.chosen_by(items, argument)
+        except ValueError as exc:
+            raise RuntimeError(
+                t("There is no choice {number} in the last task", number=argument)
+            ) from exc
+        await self._run_agent(item.follow_up())
+
+    def _last_choices(self) -> List[choices.Choice]:
+        """Those of the last request that made any: saying "change the first" is a request too."""
+        turns = self.agent.sessions.get_or_create_session().turns
+        return choices.from_dicts(next((t.choices for t in reversed(turns) if t.choices), []))
 
     async def _command_retry(self, _argument: str) -> None:
         if not self.last_request[0]:

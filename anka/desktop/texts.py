@@ -119,6 +119,8 @@ TEXTS: Dict[str, str] = {
     "take_back_binary": "Not text. Use Undo for the whole change.",
     "proof_title": "Proof",
     "proof_try": "Try it yourself:",
+    "choices_title": "Decided for you",
+    "choices_other": "Take the other option",
     "copy": "Copy",
     "own_copy": "Own copy",
     "where_legend": "Where the job runs",

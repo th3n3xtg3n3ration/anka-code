@@ -118,6 +118,7 @@ def open_pull_request(
     tests: str,
     base: str,
     remote: str = "origin",
+    decided: Sequence[str] = (),
 ) -> str:
     """Commit these files, push them to a new branch, and return the pull request's address."""
     refused = [name for name in files if WORKFLOWS.match(name)]
@@ -132,8 +133,10 @@ def open_pull_request(
     _run([*git, "add", "--force", "--", *files], checkout)
     _run([*git, "commit", "--quiet", "-m", title], checkout)
     _run([*git, "push", "--quiet", remote, f"HEAD:refs/heads/{branch}"], checkout, 600.0)
+    notes = "".join(f"\n- {_quiet(line)}" for line in decided)
+    choices = f"\n\n**Decided for you:**{notes}" if decided else ""
     body = (
-        f"{_quiet(text)[:MAX_BODY_CHARS]}\n\n**Tests:** {tests}\n\n"
+        f"{_quiet(text)[:MAX_BODY_CHARS]}\n\n**Tests:** {tests}{choices}\n\n"
         f"Written by Anka Code for review. Closes #{issue.number}"
     )
     command = ["gh", "pr", "create", "--title", title, "--body", body]

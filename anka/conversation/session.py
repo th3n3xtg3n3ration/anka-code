@@ -44,6 +44,8 @@ class ConversationTurn:
     intent_group: str = "CHAT"
     tokens_used: int = 0
     cost_usd: float = 0.0
+    # The choices Anka made for the user in this turn; see anka/agent/choices.py.
+    choices: List[Dict[str, Any]] = field(default_factory=list)
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 
@@ -195,6 +197,7 @@ class SessionManager:
                     "tokens_used": t.tokens_used,
                     "cost_usd": t.cost_usd,
                     "timestamp": t.timestamp,
+                    "choices": t.choices,
                 }
                 for t in session.turns
             ],

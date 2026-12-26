@@ -32,6 +32,7 @@ from typing import (
 from urllib.parse import urlsplit
 
 from anka.agent.arguments import fitted, shape, tool_name
+from anka.agent.choices import CHOICE_SPEC, MAX_PER_TASK, Choice, from_args
 from anka.agent.delegation import parse_tasks
 from anka.agent.documents import read_pdf
 from anka.agent.edits import edited
@@ -338,6 +339,8 @@ class TurnContext:
     # Notes kept or removed in this request, and whether the user said no to one.
     note_changes: int = 0
     notes_declined: bool = False
+    # Choices the model made for the user, see anka/agent/choices.py.
+    choices: List[Choice] = field(default_factory=list)
     # Tool calls so far, and the console action asked for: (action, argument, first call).
     calls: int = 0
     action: Optional[Tuple[str, str, bool]] = None
@@ -433,6 +436,7 @@ class Toolbox(WorkspaceTools):
         self._tools["use_console"] = self._use_console
         self._tools["code_lookup"] = self._code_lookup
         self._tools["forget"] = self._forget_note
+        self._tools["note_choice"] = self._note_choice
         for spec in PROGRAM_SPECS:
             self._tools[spec["name"]] = getattr(self, f"_{spec['name']}")
         self._tools[FIND_TOOLS] = self._find_tools
@@ -463,6 +467,7 @@ class Toolbox(WorkspaceTools):
             *(PROGRAM_SPECS if self.programs is not None else []),
             *([CODE_LOOKUP_SPEC] if self.language_servers.offered() else []),
             *(NOTE_SPECS if self.notes is not None and not self.notes.read_only else []),
+            CHOICE_SPEC,
             *([LOOK_AT_PAGE_SPEC] if self.can_look() else []),
             *mcp_specs,
             *([USE_CONSOLE_SPEC] if self.offer_console and self.only is None else []),
@@ -1891,6 +1896,15 @@ class Toolbox(WorkspaceTools):
         notes.remove(text)
         turn.note_changes += 1
         return ToolOutcome("Removed the note. The user was shown which one.", note=text)
+
+    async def _note_choice(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
+        if len(turn.choices) >= MAX_PER_TASK:
+            raise ToolError(f"at most {MAX_PER_TASK} choices are shown per task")
+        try:
+            turn.choices.append(from_args(args))
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
+        return ToolOutcome("Noted. The user is shown this choice at the end, and can change it.")
 
     async def _tool_update_plan(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         steps = args["steps"]

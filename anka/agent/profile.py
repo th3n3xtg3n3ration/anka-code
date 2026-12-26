@@ -20,7 +20,8 @@ CORE = frozenset(
         "update_plan",
     }
 )
-OPTIONAL = frozenset({"delete_file", "rename_symbol", "fetch_url", "ask_user"})
+# No request calls for "note_choice": a small model has enough to do with the work itself.
+OPTIONAL = frozenset({"delete_file", "rename_symbol", "fetch_url", "ask_user", "note_choice"})
 # What in the request, in English or Turkish, calls for an optional tool.
 ASKS = {
     "delete_file": re.compile(

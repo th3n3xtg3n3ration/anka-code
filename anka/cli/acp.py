@@ -928,6 +928,9 @@ class Server:
             session.events.check(check="cost", cost_usd=float(report.usage.cost_usd))
             stored = session.agent.sessions.get_or_create_session().session_id
             session.events.check(check="session", id=stored)
+            if report.choices:
+                shown = [item.shown() for item in report.choices]
+                session.events.check(check="choices", items=shown)
             if not session.cancelled:
                 answer = {"result": {"stopReason": STOP_REASONS.get(report.status, "end_turn")}}
         except asyncio.CancelledError:

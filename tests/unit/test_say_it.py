@@ -298,3 +298,37 @@ def test_after_reading_something_every_change_is_asked_about(shell):
     asks([read, [call("use_console", action="usage")]], shell)
     shell.run("what does a.txt say now")
     assert shell.ran == [("/usage", "")] and len(shell.questions) == 1
+
+
+def test_the_console_lists_the_choices_and_changes_one_on_the_users_word(shell, monkeypatch):
+    shell.state.mode = "auto"
+    shell.agent.gateway = ScriptedGateway(
+        [
+            call(
+                "note_choice",
+                question="What is in an empty file?",
+                chosen="An empty line",
+                other="nothing at all",
+                path="made.txt",
+            ),
+            call("write_file", path="made.txt", content="x"),
+        ],
+        "Made it.",
+        "Changed it.",
+    )
+    printed = shell.run("make a file")
+    assert "Decided for you:" in printed
+    assert "1. An empty line (other option: nothing at all) - made.txt" in printed
+    assert "1. An empty line" in shell.run("/choices")
+    assert "Changed it." in shell.run("/choices 1")
+    request = shell.agent.gateway.requests[-1].messages[-1].content
+    assert request.startswith('You chose this: "An empty line". Do this instead: "nothing at all".')
+    assert "What is in an empty file?" not in request  # The user was not shown the question.
+    # Saying it is a request of its own, and must not hide the list it is about.
+    shell.agent.gateway = ScriptedGateway(
+        [call("use_console", action="choice", argument="1")], "Changed it again."
+    )
+    assert "Changed it again." in shell.run("change the first one")
+    assert "There is no choice" not in shell.run("/choices")
+    with pytest.raises(RuntimeError, match="no choice 9"):
+        shell.run("/choices 9")

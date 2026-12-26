@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
+from anka.agent.choices import from_dicts
 from anka.cli.language import t
 from anka.conversation.session import SESSION_ID
 from anka.execution.checkpoint import CheckpointStore
@@ -219,7 +220,14 @@ def proof_card(
         items.append(_item("cost", INFO, t("Cost of the task: ${amount:.4f}", amount=amount)))
     else:
         items.append(_item("cost", NOT_CHECKED, t("Cost of the task")))
-    return {"items": items, "command": last}
+    decided = [
+        item
+        for check in checks
+        if check.get("check") == "choices"
+        for item in check.get("items") or []
+        if isinstance(item, dict)
+    ]
+    return {"items": items, "command": last, "choices": [c.shown() for c in from_dicts(decided)]}
 
 
 def _tests_item(tests: List[Dict[str, Any]], check: Optional[Dict[str, Any]]) -> Dict[str, Any]:

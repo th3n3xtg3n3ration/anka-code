@@ -27,7 +27,7 @@ from rich.table import Table
 from rich.text import Text
 
 from anka import __version__
-from anka.agent import properties, specs
+from anka.agent import choices, properties, specs
 from anka.agent.documents import find_documents
 from anka.agent.images import load_image
 from anka.agent.mcp import McpError
@@ -965,8 +965,9 @@ if HAS_TYPER:
                     tests += f"; no test runs these new lines: {places(outcome.untested_lines)}"
                 if outcome.tests_replaced:
                     tests += "; **existing tests were changed, look at them closely**"
+                decided = [item.text() for item in outcome.choices]
                 address = open_pull_request(
-                    checkout, issue, outcome.files, outcome.text, tests, base
+                    checkout, issue, outcome.files, outcome.text, tests, base, decided=decided
                 )
                 if say:
                     comment(workspace, issue, f"Anka Code opened {address}")
@@ -1289,6 +1290,12 @@ if HAS_TYPER:
                 escape(record.description),
             )
         console.print(table)
+        for record in records:
+            decided = choices.from_dicts(record.result.get("choices") or [])
+            if decided:
+                console.print(escape(f"{record.id}: {t('Decided for you:')}"))
+                for line in choices.numbered(decided):
+                    console.print(escape(f"  {line}"))
 
     @queue_app.command("show")
     def queue_show_cmd(task_id: str = typer.Argument(..., help="Task ID")) -> None:

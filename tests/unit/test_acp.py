@@ -448,3 +448,25 @@ def test_nothing_but_the_protocol_reaches_stdout(project, tmp_path):
     assert any(item.get("method") == "session/update" for item in seen)
     for noise in (b"printed", b"written", b"from a child"):
         assert noise in errors
+
+
+async def test_the_choices_go_to_an_editor_that_asked_for_checks(project, editors):
+    reply = call(
+        "note_choice",
+        question="What if a name repeats?",
+        chosen="The later one wins",
+        other="an error",
+    )
+    asking = editors(reply, "Done.")
+    await asking.request(
+        "initialize", protocolVersion=1, clientCapabilities={"_meta": {"anka/checks": True}}
+    )
+    session = (await asking.request("session/new", cwd=str(project), mcpServers=[]))["result"]
+    assert "result" in await asking.answer(asking.prompt(session["sessionId"], "hi"))
+    [check] = [item for item in asking.updates("anka_check") if item.get("check") == "choices"]
+    assert check["items"][0]["text"] == "The later one wins (other option: an error)"
+
+    silent = editors(reply, "Done.")
+    session = await silent.start(project)
+    assert "result" in await silent.answer(silent.prompt(session, "hi"))
+    assert not silent.updates("anka_check")

@@ -26,6 +26,7 @@ from anka.agent.checks import (
     unnoticed_request,
     untested_request,
 )
+from anka.agent.choices import Choice, settle
 from anka.agent.delegation import PooledUsage, SharedBudget, run_batch
 from anka.agent.events import AgentEvents
 from anka.agent.hooks import MAX_GO_ON, Hooks
@@ -219,6 +220,8 @@ class TurnReport:
     validation: Optional[ValidationReport] = None
     # Where the same calls answer differently now, one text each; see execution/behaviour.py.
     behaviour: List[str] = field(default_factory=list)
+    # Choices the model made for the user where the request left something open.
+    choices: List[Choice] = field(default_factory=list)
     seconds: float = 0.0
     # The console action the model asked for: (action, argument, first call of the request).
     console: Optional[Tuple[str, str, bool]] = None
@@ -470,6 +473,7 @@ class Agent:
             checkpoint.finish()
             report.changed = point.changed = checkpoint.changed
             report.mixed = checkpoint.mixed
+            report.choices = settle(turn.choices, request, report.changed)
             report.seconds = time.monotonic() - started
             self._save(request, model, report)
         return report
@@ -1446,6 +1450,7 @@ class Agent:
                 intent_group="AGENT",
                 tokens_used=report.usage.total_tokens,
                 cost_usd=report.usage.cost_usd,
+                choices=[item.to_dict() for item in report.choices],
             )
         )
         self.sessions.save_session(session)

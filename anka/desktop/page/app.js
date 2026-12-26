@@ -1199,6 +1199,25 @@
           ),
         ),
       ),
+      proof.choices && proof.choices.length
+        ? node(
+            'section',
+            { class: 'choices', 'aria-label': t('choices_title') },
+            node('h3', { text: t('choices_title') }),
+            node(
+              'ol',
+              {},
+              proof.choices.map((choice) =>
+                node(
+                  'li',
+                  {},
+                  node('span', { text: choice.text }),
+                  node('button', { type: 'button', class: 'btn', text: t('choices_other'), onclick: () => sendText(choice.request) }),
+                ),
+              ),
+            ),
+          )
+        : '',
       proof.command
         ? node(
             'div',
@@ -1577,8 +1596,12 @@
 
   const submit = async (event) => {
     event.preventDefault()
+    await sendText($('ask').value.trim())
+  }
+
+  // Also used by "Take the other option": the words are sent as a message of their own.
+  const sendText = async (text) => {
     const input = $('ask')
-    const text = input.value.trim()
     if (!text || !state.selected || state.selected.kind !== 'conversation') return
     state.sendError = ''
     let root = state.selected.root
@@ -1604,13 +1627,13 @@
     const message = { type: 'user', text }
     log.items.push(message)
     log.running = true
-    input.value = ''
+    if (input.value.trim() === text) input.value = ''
     render()
     const answer = await call('send', { conversation: id, text })
     if (!answer.ok) {
       log.items = log.items.filter((item) => item !== message)
       log.running = false
-      input.value = text
+      if (!input.value) input.value = text
       return sendError(answer.error)
     }
     if (pointOf(currentRoot()).mark) pointOf(currentRoot()).mark.attach = false
