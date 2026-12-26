@@ -2296,6 +2296,19 @@ TURKISH: Dict[str, str] = {
     "no name": "adsız",
     "Use setup, off, or nothing: anka telegram setup": "setup, off ya da hiçbir şey: anka telegram setup",
     "Token": "Anahtar (token)",
+    "untitled": "adsız",
+    "just now": "az önce",
+    "{count} min ago": "{count} dk önce",
+    "{count} h ago": "{count} sa önce",
+    "waits for a free model": "boş bir model bekliyor",
+    "conversation": "konuşma",
+    "needs your yes:": "senin onayını bekliyor:",
+    "asks:": "soruyor:",
+    "… {count} more; see anka all --json": "… {count} tane daha; anka all --json komutuna bak",
+    "cd {folder} && anka, then /resume {name}": "cd {folder} && anka, sonra /resume {name}",
+    "Which one?": "Hangisi?",
+    "To go on: {command}": "Devam etmek için: {command}",
+    "Every conversation and task on this computer: what runs, waits, or ended": "Bu bilgisayardaki her konuşma ve iş: neler çalışıyor, neler bekliyor, neler bitti",
 }
 
 

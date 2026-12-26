@@ -64,6 +64,11 @@ COMMAND_LIST = (
         "[since]",
     ),
     Command(
+        "/all",
+        "Every conversation and task on this computer: what runs, waits, or ended",
+        "Unattended",
+    ),
+    Command(
         "/choices",
         "Show the choices Anka made for you last time, or change one",
         "Work",

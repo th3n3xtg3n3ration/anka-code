@@ -445,6 +445,16 @@ class TaskStore:
             ).fetchall()
         return [self._record(row) for row in reversed(rows)]
 
+    def recent(self, since: float, limit: int = 200) -> List[TaskRecord]:
+        """Return the tasks of every project that wait or ended at or after ``since``, newest first."""
+        with self._transaction() as db:
+            rows = db.execute(
+                "SELECT * FROM tasks WHERE status = ? OR finished_at >= ?"
+                " ORDER BY sequence DESC LIMIT ?",
+                (QUEUED, since, limit),
+            ).fetchall()
+        return [self._record(row) for row in rows]
+
     def counts(self, workspace: Path) -> Dict[str, int]:
         """Return the number of tasks in each state."""
         with self._transaction() as db:

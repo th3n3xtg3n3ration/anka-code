@@ -11,6 +11,7 @@ import os
 import shutil
 import signal
 import sys
+import time
 import webbrowser
 from dataclasses import asdict
 from datetime import datetime
@@ -2000,6 +2001,21 @@ if HAS_TYPER:
         if found:
             how = t("To continue one, start anka here and type /resume {name}", name="<id>")
             console.print(Text(how, "dim"))
+
+    @app.command("all")
+    def all_cmd(
+        as_json: bool = typer.Option(False, "--json", help="The same, as JSON for programs"),
+    ) -> None:
+        """Show every conversation and task of this computer: what runs, waits, or ended."""
+        from anka.cli import board
+
+        now = time.time()
+        items = board.gather(now)
+        if as_json:
+            typer.echo(board.as_json(items, now))
+            return
+        for text in board.lines(items, now):
+            typer.echo(text)
 
     @app.command("acp")
     def acp_cmd() -> None:

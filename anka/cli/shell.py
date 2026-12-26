@@ -61,6 +61,7 @@ from anka.agent.websearch import WebSearch
 from anka.cli import (
     actions,
     away,
+    board,
     free_notes,
     import_session,
     language,
@@ -727,6 +728,7 @@ class AnkaInteractiveShell:
         if self.cfg.git.auto_commit:
             start = await asyncio.to_thread(autocommit.start, self.root_path)
         self.view.begin()
+        self.watch.session_id = self.agent.sessions.get_or_create_session().session_id
         self.watch.begin(typed, mode, model)
         try:
             with self._busy(self.view.render, self.view.status):
@@ -1207,6 +1209,40 @@ class AnkaInteractiveShell:
                 t("There is no choice {number} in the last task", number=argument)
             ) from exc
         await self._run_agent(item.follow_up())
+
+    async def _command_all(self, _argument: str) -> None:
+        """Every conversation and task on this computer; Enter on a finished one goes on with it."""
+        items = await asyncio.to_thread(board.gather)
+        for text in board.lines(items):
+            self.console.print(Text(printable(text), LOOK.muted))
+        shown = items[: board.MAX_LINES]
+        if not shown:
+            return
+        options = [
+            Option(str(number), printable(board.line(item))) for number, item in enumerate(shown)
+        ]
+        choice = await self.screen.choose_async(t("Which one?"), options) or ""
+        if not choice:
+            return
+        item = shown[int(choice)]
+        if item.state == board.DONE and item.session_id:
+            if item.workspace in {"", str(self.root_path)}:
+                self._resume(item.session_id)
+                return
+            self.console.print(
+                Text(
+                    t(
+                        "This conversation belongs to another project: {folder}. "
+                        "Start Anka there to go on with it.",
+                        folder=item.workspace,
+                    ),
+                    LOOK.muted,
+                )
+            )
+            return
+        hint = board.resume_hint(item)
+        if hint:
+            self.console.print(Text(t("To go on: {command}", command=printable(hint)), LOOK.muted))
 
     async def _command_away(self, argument: str) -> None:
         """What finished, was decided, or waits for the user since their last visit, or since."""

@@ -195,6 +195,7 @@ Each step appears above a prompt that stays open.
 | `/queue [add\|every\|cancel] …` | List tasks for later, or add, repeat or cancel one |
 | `/work [1-8]` | Work through the queue without questions |
 | `/away [since]` | What finished, was decided, or waits for you since your last request, or since `3h`, `2d`, `yesterday` |
+| `/all` | Every conversation and task on this computer: what runs, what waits (first), what ended in the last 24 hours. Enter on a finished conversation of this project goes on with it |
 | `/mode [ask\|auto\|plan]` | Ask before edits, edit freely, or only plan |
 | `/model [model-id]` | Choose the model; the choice is remembered |
 | `/effort [low\|medium\|high\|off]` | How hard the model thinks, for this session |
@@ -544,6 +545,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka permissions list`, `anka permissions check <action>` | The rules of deny, ask and allow, and what they say about one action (`--access`, `--allow`, `--deny`, `--root`) |
 | `anka desktop [folder]` | Open Anka Desktop, see below |
 | `anka away [since]` | One short page: what waits for you first, then what was decided, then what finished. `--json`, `--root` |
+| `anka all` | The same page for all projects of this computer, in a shell. `--json` for programs: English names, one entry per item |
 | `anka screen` | Start the read-only screen (`--port`, `--root`, `--open`), see below |
 | `anka inspect <file>` | Show what a run did, from a file that `anka run --trajectory` wrote (`--step`, `--json`) |
 | `anka plugin add\|list\|update\|remove` | Install a plugin, list them, look for newer commits, or remove one; see below |

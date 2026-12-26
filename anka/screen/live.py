@@ -66,6 +66,8 @@ class LiveWatch(AgentEvents):
         # Told when free requests rest, so that a queued task can show it.
         self.on_free_wait: Optional[Callable[[Optional[float]], None]] = None
         self.path: Optional[Path] = None
+        # The conversation this run belongs to, so that /all can show and resume it.
+        self.session_id = ""
         self._secrets: List[str] = []
         self._last_write = 0.0
         self._doc: Dict[str, Any] = {}
@@ -82,6 +84,7 @@ class LiveWatch(AgentEvents):
             self._doc = {
                 "pid": os.getpid(),
                 "workspace": str(self.workspace),
+                "session_id": self.session_id,
                 "title": self._text(title),
                 "mode": self._text(mode),
                 "model": self._text(model),
