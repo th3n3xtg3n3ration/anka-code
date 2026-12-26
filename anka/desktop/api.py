@@ -138,6 +138,20 @@ class _Pointed:
     serial: int = 0  # Counts the checks, so the page knows which one is new.
 
 
+def _known_ids(project: "_Project") -> set:
+    """Every id a conversation of the project is open under: the page's, and its stored session's."""
+    stored = {item.get("stored") for item in project.evidence.values()}
+    return set(project.conversations) | {item for item in stored if isinstance(item, str)}
+
+
+def _engine_id(project: "_Project", identity: str) -> str:
+    """The id the engine knows a page conversation by."""
+    for engine_id, page_id in project.alias.items():
+        if page_id == identity:
+            return engine_id
+    return identity
+
+
 class _Project:
     """One folder open in the app: its engine, its conversations and its spec runs.
 
@@ -162,6 +176,10 @@ class _Project:
         self.spec_sends: Dict[str, Dict[str, Any]] = {}
         # Whether the engine has started in this window: from then on it reads the files as they were.
         self.started = False
+        # A conversation's id in the page is the one it had; a conversation that went on in a new
+        # engine has another id there: engine id -> page id. Replayed messages of a load are muted.
+        self.alias: Dict[str, str] = {}
+        self.muted: set = set()
         # The requirements and gaps as they were before the last change of spec text, by spec name.
         self.spec_undo: Dict[str, Dict[str, Any]] = {}
         self.comments: Dict[str, Dict[str, Any]] = {}
@@ -866,6 +884,7 @@ class Api:
         old.close()
         for record in project.conversations.values():
             record["stale"] = True
+        project.alias.clear()
         project.engine = AcpClient(
             project.root,
             on_message=lambda message: self._from_engine(project, message),
@@ -928,11 +947,7 @@ class Api:
     def _send(self, args: Dict[str, Any]) -> Dict[str, Any]:
         project, record = self._conversation(args)
         if record.get("stale"):
-            raise Refused(
-                t(
-                    "This conversation started before the answer about the project's files; start a new job to go on"
-                )
-            )
+            self._resume(project, record)
         if self._is_new_job(project, record):
             self._files_question(project)
         text = self._text(args, "text")
@@ -958,7 +973,7 @@ class Api:
             self._engine(project).send(
                 "session/prompt",
                 {
-                    "sessionId": identity,
+                    "sessionId": _engine_id(project, identity),
                     "prompt": prompt,
                     "_meta": {"model": record.get("model", "")},
                 },
@@ -972,6 +987,32 @@ class Api:
         if pointed is not None:
             pointed.attach = False
         return {}
+
+    def _resume(self, project: _Project, record: Dict[str, Any]) -> None:
+        """A conversation from before the engine restarted goes on in the new one: its stored
+        session is loaded there, its transcript is not shown twice, and the page keeps its id."""
+        sentence = t(
+            "This conversation started before the answer about the project's files; start a new job to go on"
+        )
+        stored = project.evidence.get(record["id"], {}).get("stored")
+        if not isinstance(stored, str):
+            raise Refused(sentence)
+        engine = self._engine(project)
+        with self._cond:
+            project.muted.add(stored)
+        try:
+            engine.call(
+                "session/load", {"sessionId": stored, "cwd": str(project.root), "mcpServers": []}
+            )
+        except EngineError as exc:
+            raise Refused(sentence) from exc
+        finally:
+            with self._cond:
+                project.muted.discard(stored)
+        with self._cond:
+            if stored != record["id"]:
+                project.alias[stored] = record["id"]
+            record["stale"] = False
 
     def _finished(self, project: _Project, identity: str, message: Dict[str, Any]) -> None:
         """The answer to a message says how its work ended, or what went wrong."""
@@ -1004,7 +1045,7 @@ class Api:
         project, record = self._conversation(args)
         if record["state"] not in WORKING:
             raise Refused(t("This conversation is not working"))
-        project.engine.notify("session/cancel", {"sessionId": record["id"]})
+        project.engine.notify("session/cancel", {"sessionId": _engine_id(project, record["id"])})
         return {}
 
     def _set_mode(self, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -1012,14 +1053,17 @@ class Api:
         mode = self._text(args, "mode", LIMIT_SHORT)
         if mode not in MODES:
             raise Refused(t("Known modes: {names}", names=", ".join(MODES)))
-        self._engine(project).call("session/set_mode", {"sessionId": record["id"], "modeId": mode})
+        self._engine(project).call(
+            "session/set_mode", {"sessionId": _engine_id(project, record["id"]), "modeId": mode}
+        )
         self._emit({"type": "mode", "conversation": record["id"], "mode": mode})
         return {"mode": mode}
 
     # Questions ------------------------------------------------------------
 
     def _asked(self, project: _Project, number: Any, params: Dict[str, Any]) -> None:
-        identity = params.get("sessionId")
+        engine_id = params.get("sessionId")
+        identity = project.alias.get(engine_id, engine_id) if isinstance(engine_id, str) else None
         call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
         offered = [item for item in params.get("options", []) if isinstance(item, dict)]
         if not isinstance(identity, str) or not offered:
@@ -1104,7 +1148,10 @@ class Api:
         params = message.get("params") if isinstance(message.get("params"), dict) else {}
         if method == "session/update":
             update = params.get("update")
-            identity = params.get("sessionId")
+            engine_id = params.get("sessionId")
+            if engine_id in project.muted:
+                return  # The transcript a load sends again: the page has it already.
+            identity = project.alias.get(engine_id, engine_id) if isinstance(engine_id, str) else None
             if isinstance(identity, str) and isinstance(update, dict):
                 self._note(identity, update)
                 self._update(identity, update)
@@ -1205,7 +1252,7 @@ class Api:
     def _stored(self, found: List[Dict[str, Any]], project: _Project) -> List[Dict[str, str]]:
         """Earlier conversations of this folder that are not open here; each can be opened."""
         with self._cond:
-            open_now = set(project.conversations)
+            open_now = _known_ids(project)
         return [
             {
                 "id": item["session_id"],
@@ -1820,7 +1867,7 @@ class Api:
         name = self._text(args, "session", LIMIT_SHORT)
         title = self._text(args, "title", LIMIT_SHORT)
         with self._cond:
-            if name in project.conversations:
+            if name in _known_ids(project):
                 raise Refused(t("This conversation is already open"))
         engine = self._engine(project)
         engine.call("session/load", {"sessionId": name, "cwd": str(project.root), "mcpServers": []})

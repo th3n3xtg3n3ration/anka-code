@@ -1219,3 +1219,54 @@ def test_a_new_job_waits_for_the_question_about_changed_files(project, tmp_path,
         assert api.call("new_conversation", {"root": str(project)})["ok"] is True
     finally:
         api._shutdown()
+
+
+def test_a_conversation_from_before_a_yes_goes_on_in_the_new_engine_with_the_same_id(
+    own_files, desk
+):
+    project = own_files
+    api = desk(project, "Hello there.", "Still here.", "And again.")
+    api.call("trust_state", {"root": str(project)})
+    assert api.call("trust_answer", {"root": str(project), "yes": True}) == {"ok": True}
+    cid = start_conversation(api, project)
+    assert api.call("send", {"conversation": cid, "text": "hi"}) == {"ok": True}
+    collect(api, finished)
+    # A new job's question, then yes: the engine starts again, and the old conversation is stale.
+    (project / "AGENTS.md").write_text("Answer in prose.\n", encoding="utf-8")
+    assert api.call("new_conversation", {"root": str(project)})["ok"] is False
+    assert api.call("trust_answer", {"root": str(project), "yes": True}) == {"ok": True}
+    assert api.call("send", {"conversation": cid, "text": "again"}) == {"ok": True}
+    events = collect(api, finished)
+    assert [item["conversation"] for item in events if item["type"] == "said"] == [cid]
+    # The transcript is not sent a second time: a load would have shown its messages as events.
+    assert [item for item in events if item["type"] == "user"] == []
+    # The new engine answers from its own first reply: the one answer it gives is the only one shown.
+    assert [item["text"] for item in events if item["type"] == "said"] == ["Hello there."]
+    assert api.call("set_mode", {"conversation": cid, "mode": "auto"})["ok"] is True
+    listed = api.call("project", {"root": str(project)})["conversations"]
+    assert [item["id"] for item in listed] == [cid]
+
+
+def test_a_finished_job_is_listed_once_not_as_open_and_as_earlier(
+    project, desk, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path / "config"))
+    api = desk(project, "Done.")
+    cid = start_conversation(api, project)
+    assert api.call("send", {"conversation": cid, "text": "hi"}) == {"ok": True}
+    collect(api, finished)
+    listed = api.call("project", {"root": str(project)})
+    assert [item["id"] for item in listed["conversations"]] == [cid]
+    # Its stored session is the same job: it is not offered again as an earlier conversation.
+    assert listed["stored"] == []
+
+
+def test_a_stale_conversation_that_has_nothing_stored_says_to_start_a_new_job(own_files, desk):
+    project = own_files
+    api = desk(project, "Hello there.")
+    api.call("trust_state", {"root": str(project)})
+    api.call("trust_answer", {"root": str(project), "yes": True})
+    cid = start_conversation(api, project)
+    api._projects[str(project)].conversations[cid]["stale"] = True
+    result = api.call("send", {"conversation": cid, "text": "hi"})
+    assert result["ok"] is False and "start a new job" in result["error"]
