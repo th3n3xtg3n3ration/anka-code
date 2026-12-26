@@ -55,6 +55,8 @@ class Credentials:
     groq_api_key: Optional[str] = None
     zai_api_key: Optional[str] = None
     cloudflare_api_key: Optional[str] = None
+    # Not a secret, but Cloudflare's address for the models needs it; see free.chat_url().
+    cloudflare_account_id: Optional[str] = None
     ollama_host: str = "http://localhost:11434"
     ollama_configured: bool = False
 
@@ -71,7 +73,9 @@ class Credentials:
             return bool(self.gemini_api_key)
         elif p == "deepseek":
             return bool(self.deepseek_api_key)
-        elif p in ("groq", "zai", "cloudflare"):
+        elif p == "cloudflare":
+            return bool(self.cloudflare_api_key and self.cloudflare_account_id)
+        elif p in ("groq", "zai"):
             return bool(getattr(self, f"{p}_api_key"))
         elif p == "ollama":
             return self.ollama_configured
@@ -166,6 +170,12 @@ class CredentialManager:
         if creds.deepseek_api_key:
             self.set_key("deepseek", creds.deepseek_api_key)
 
+    def set_account_id(self, account_id: str) -> None:
+        """Store the Cloudflare account id beside its key; the caller has checked its form."""
+        data = self._read_credentials_file(to_change=True)
+        data["cloudflare_account_id"] = account_id
+        self._write_credentials_file(data)
+
     def delete_key(self, provider: str) -> None:
         """Delete API key for a provider."""
         p = provider.lower()
@@ -199,6 +209,8 @@ class CredentialManager:
             groq_api_key=self._resolve_key("groq", file_data),
             zai_api_key=self._resolve_key("zai", file_data),
             cloudflare_api_key=self._resolve_key("cloudflare", file_data),
+            cloudflare_account_id=os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+            or file_data.get("cloudflare_account_id"),
             ollama_host=self._resolve_key("ollama", file_data) or "http://localhost:11434",
             ollama_configured=ollama_configured,
         )

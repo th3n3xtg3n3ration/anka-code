@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -87,7 +88,8 @@ SOURCES: Tuple[FreeSource, ...] = (
         "Cloudflare Workers AI",
         (FreeModel("free/cloudflare/@cf/openai/gpt-oss-120b", "@cf/openai/gpt-oss-120b"),),
         reset="utc",
-        wired=False,
+        # Needs the account id the user gives at login; see chat_url().
+        url="https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions",
     ),
 )
 
@@ -129,6 +131,31 @@ class FreeRestError(RuntimeError):
                 when=local_time(back_at),
             )
         )
+
+
+# Cloudflare shows its account ids as 32 lowercase hexadecimal characters.
+ACCOUNT_ID = re.compile(r"[0-9a-f]{32}")
+
+
+def valid_account_id(value: str) -> bool:
+    return bool(ACCOUNT_ID.fullmatch(value))
+
+
+def account_question() -> str:
+    return t("Cloudflare account id (32 letters and digits, from the dashboard)")
+
+
+def account_problem() -> str:
+    return t("That is not an account id: it has 32 letters and digits.")
+
+
+def chat_url(source: FreeSource, account_id: str = "") -> str:
+    """Return the chat address of a source; an account id is checked before it goes into one."""
+    if "{account_id}" not in source.url:
+        return source.url
+    if not valid_account_id(account_id):
+        raise ValueError(account_problem())
+    return source.url.format(account_id=account_id)
 
 
 def source_of(model: str) -> Optional[FreeSource]:

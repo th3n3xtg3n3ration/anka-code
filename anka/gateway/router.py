@@ -665,11 +665,10 @@ class AIGateway:
         if provider_name == "openai":
             return OpenAIAdapter(model_name=model, api_key=creds.openai_api_key)
         source = free.source_of(model)
-        if source is not None and provider_name in ("groq", "zai"):
-            adapter = OpenAIAdapter(
-                model_name=api, api_key=getattr(creds, f"{provider_name}_api_key")
-            )
-            adapter.api_url = source.url
+        if source is not None and provider_name in ("groq", "zai", "cloudflare"):
+            key = getattr(creds, f"{provider_name}_api_key")
+            adapter = OpenAIAdapter(model_name=api, api_key=key)
+            adapter.api_url = free.chat_url(source, creds.cloudflare_account_id or "")
             return adapter
         if provider_name == "openrouter":
             return OpenRouterAdapter(model_name=api, api_key=creds.openrouter_api_key)

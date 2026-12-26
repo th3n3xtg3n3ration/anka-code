@@ -293,7 +293,7 @@ def test_states_say_what_each_free_model_waits_for(monkeypatch):
     assert by_model[router.FREE_MODEL].state == free.READY
     assert by_model["free/gemini/gemini-3.8-flash"].state == free.READY
     assert by_model["free/groq/openai/gpt-oss-120b"].state == free.NO_KEY
-    assert by_model["free/cloudflare/@cf/openai/gpt-oss-120b"].state == free.NOT_AVAILABLE
+    assert by_model["free/cloudflare/@cf/openai/gpt-oss-120b"].state == free.NO_KEY
     creds = Credentials(openrouter_api_key="o", groq_api_key="q")
     by_model = {item.model: item for item in free.states(creds, now)}
     assert by_model["free/gemini/gemini-3.8-flash"].state == free.NO_KEY
@@ -505,3 +505,63 @@ async def test_a_refusal_moves_to_the_next_source_with_its_reason(monkeypatch):
     moved = json.loads(events[0][1])
     assert moved["why"] == "refused" and moved["to"] == "Google Gemini"
     assert moved["back_at"] == pytest.approx(free.next_reset("utc", time.time()), abs=5)
+
+
+ACCOUNT = "0123456789abcdef0123456789abcdef"
+CLOUDFLARE = "free/cloudflare/@cf/openai/gpt-oss-120b"
+
+
+def test_cloudflare_needs_its_key_and_its_account_id():
+    assert not Credentials(cloudflare_api_key="c").is_provider_configured("cloudflare")
+    assert not Credentials(cloudflare_account_id=ACCOUNT).is_provider_configured("cloudflare")
+    both = Credentials(cloudflare_api_key="c", cloudflare_account_id=ACCOUNT)
+    assert both.is_provider_configured("cloudflare")
+
+
+def test_the_chat_address_takes_only_a_valid_account_id():
+    cloudflare, groq = free.SOURCES[-1], free.SOURCES[2]
+    url = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/v1/chat/completions"
+    assert free.chat_url(cloudflare, ACCOUNT) == url
+    for bad in ["", "../x", "0123", ACCOUNT.upper(), ACCOUNT + "/..", ACCOUNT[:-1] + "g"]:
+        with pytest.raises(ValueError):
+            free.chat_url(cloudflare, bad)
+    assert free.chat_url(groq, "") == groq.url
+
+
+def test_the_cloudflare_model_is_asked_at_the_account_address(monkeypatch):
+    gateway, _ = gateway_with(monkeypatch, cloudflare_api_key="c", cloudflare_account_id=ACCOUNT)
+    adapter = gateway._make_adapter(CLOUDFLARE, gateway.cred_mgr.load_credentials())
+    assert isinstance(adapter, OpenAIAdapter)
+    assert adapter.api_url.endswith(f"/accounts/{ACCOUNT}/ai/v1/chat/completions")
+    assert adapter.api_key == "c" and adapter.model_name == "@cf/openai/gpt-oss-120b"
+
+
+def test_the_account_id_is_kept_beside_the_key(tmp_path):
+    from anka.cli.credentials import CredentialManager
+
+    manager = CredentialManager(config_dir=tmp_path)
+    manager.set_key("cloudflare", "c")
+    assert not manager.load_credentials().is_provider_configured("cloudflare")
+    manager.set_account_id(ACCOUNT)
+    creds = manager.load_credentials()
+    assert creds.cloudflare_account_id == ACCOUNT and creds.is_provider_configured("cloudflare")
+    assert "accounts" not in (tmp_path / "credentials.json").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "answers, stored",
+    [(["nope", ACCOUNT, "n"], ACCOUNT), (["nope", "nope", "nope", ACCOUNT], None)],
+)
+def test_login_asks_for_the_account_id_until_it_is_right(answers, stored):
+    from typer.testing import CliRunner
+
+    from anka.cli.credentials import CredentialManager
+    from anka.cli.main import app
+
+    result = CliRunner().invoke(
+        app, ["login", "--provider", "cloudflare", "--key", "c"], input="\n".join(answers) + "\n"
+    )
+    assert "32 letters and digits" in result.output
+    assert CredentialManager().load_credentials().cloudflare_account_id == stored
+    if stored is None:
+        assert "Nothing was saved" in result.output

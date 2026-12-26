@@ -1989,6 +1989,14 @@ class AnkaInteractiveShell:
         if not key:
             self.console.print(f"[dim]{t('Nothing was saved.')}[/dim]")
             return
+        account = ""
+        if provider == "cloudflare":
+            account = await self.screen.with_terminal(
+                lambda: input(free.account_question() + ": ").strip()
+            )
+            if not free.valid_account_id(account):
+                raise RuntimeError(free.account_problem())
+            self.cred_mgr.set_account_id(account)
         self.cred_mgr.set_key(provider, key)
         self.console.print(f"[green]✓ {t('Saved the {provider} key.', provider=provider)}[/green]")
         if provider in free.ASKED:
