@@ -39,7 +39,10 @@ def find_excerpts(text: str, root_path: Path) -> Tuple[str, List[str], List[str]
         shown = _relative(target, root_path)
         if not is_existing_file(target):
             continue
-        if is_sensitive_name(target.name):
+        if not stays_inside(root_path, target):
+            problems.append(t("{name} is not attached: it is outside the project", name=shown))
+            continue
+        if is_sensitive_name(target.name) or is_protected(Path(shown)):
             problems.append(t("{name} is not attached: it may hold secrets", name=shown))
             continue
         try:

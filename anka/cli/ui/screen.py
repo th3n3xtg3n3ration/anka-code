@@ -359,7 +359,7 @@ class Screen(TerminalComposer):
         def _escape_twice(_event) -> None:
             # Twice clears the box; in the empty box it opens /rewind, as nothing runs.
             if self.buffer.text:
-                self._clear()
+                self._clear_box()
             else:
                 self.on_submit("/rewind")
 

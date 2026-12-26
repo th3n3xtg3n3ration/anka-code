@@ -24,7 +24,7 @@ def keep(root_path: Path, text: str, pastes: Sequence[Tuple[str, str]]) -> bool:
     if redact(text) != text or any(redact(paste) != paste for _label, paste in pastes):
         return False
     path = _path(root_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     data = json.dumps({"text": text, "pastes": [list(item) for item in pastes]})
     # Prompts may quote private code, so nobody else may read them.
     temporary = path.with_suffix(".tmp")

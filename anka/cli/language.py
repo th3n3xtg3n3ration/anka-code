@@ -872,6 +872,7 @@ TURKISH: Dict[str, str] = {
     "Why not? Type it and press Enter. Esc or an empty line stops here.": "Neden olmasın? Yaz ve Enter'a bas. Esc ya da boş satır burada durdurur.",
     "{name} is not attached: it may hold secrets": "{name} eklenmedi: gizli bilgi içerebilir",
     "{name} cannot be read as text": "{name} metin olarak okunamıyor",
+    "{name} is not attached: it is outside the project": "{name} eklenmedi: proje dışında",
     "The range {first}-{last} of {name} is backwards": "{name} içindeki {first}-{last} aralığı ters",
     "Lines {first}-{last} are not in {name}, which has {count} lines": "{first}-{last} satırları {name} içinde yok; {count} satırı var",
     "{name} has {count} lines; the rest of the range is not attached": "{name} {count} satır; aralığın geri kalanı eklenmedi",

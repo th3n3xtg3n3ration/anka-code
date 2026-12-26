@@ -79,3 +79,20 @@ def test_at_finds_folders_as_well_as_files(project):
         )
     ]
     assert texts[0] == "src/"
+
+
+def test_a_file_outside_the_project_is_never_attached(tmp_path):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("private words", encoding="utf-8")
+    project = tmp_path / "project"
+    project.mkdir()
+    block, names, problems = find_excerpts("@../outside.txt#1-1", project)
+    assert "private words" not in block and names == []
+    assert any("outside the project" in problem for problem in problems)
+
+
+def test_git_and_anka_folders_are_not_attached(tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_text("[remote]", encoding="utf-8")
+    block, names, _ = find_excerpts("@.git/config#1-1", tmp_path)
+    assert "[remote]" not in block and names == []

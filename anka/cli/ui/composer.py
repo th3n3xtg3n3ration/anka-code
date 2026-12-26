@@ -577,7 +577,7 @@ class TerminalComposer:
         drafts.forget(self.root_path)
         self.app.exit(result=text)
 
-    def _clear(self) -> None:
+    def _clear_box(self) -> None:
         """Empty the box; what was in it comes back with Up."""
         if self.buffer.text:
             self._cleared = (self.buffer.text, list(self._pastes))
@@ -599,7 +599,7 @@ class TerminalComposer:
             self.console.print(
                 Text(t("Put aside. Ctrl+S in the empty box brings it back"), LOOK.muted)
             )
-            self._clear()
+            self._clear_box()
         else:
             self.console.print(Text(t("Not kept: it looks like it holds a secret"), LOOK.warn))
 
@@ -687,7 +687,7 @@ class TerminalComposer:
         @bindings.add("c-c")
         def _interrupt(event) -> None:
             if buffer.text:
-                self._clear()
+                self._clear_box()
             elif time.monotonic() < self._exit_armed_until:
                 event.app.exit(exception=EOFError())
             else:
