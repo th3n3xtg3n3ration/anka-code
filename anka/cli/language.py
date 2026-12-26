@@ -60,6 +60,8 @@ TURKISH: Dict[str, str] = {
     "The engine refused the request": "Motor isteği reddetti",
     "Anka Desktop needs pywebview. Install it with: {command}": "Anka Masaüstü pywebview ister. Şöyle kur: {command}",
     "Anka Desktop needs pywebview, which draws its window. Install it now?": "Anka Masaüstü, penceresini çizen pywebview'e ihtiyaç duyuyor. Şimdi kurayım mı?",
+    "Open Anka Desktop, a window for this project": "Bu projenin penceresini, Anka Masaüstü'nü aç",
+    "Only owner/repo, https or ssh Git addresses, and folders on this computer, can be installed": "Yalnızca sahip/depo, https ya da ssh Git adresleri ve bu bilgisayardaki klasörler kurulabilir",
     "Installing pywebview": "pywebview kuruluyor",
     "pywebview could not be installed: {problem}": "pywebview kurulamadı: {problem}",
     "Anka Desktop is opening.": "Anka Masaüstü açılıyor.",
