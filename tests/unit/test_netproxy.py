@@ -223,6 +223,23 @@ def test_name_resolving_to_a_private_address_is_refused():
         assert "does not resolve to public" in proxy.refusals()[0]
 
 
+def test_a_refusal_is_noted_before_the_command_hears_of_it(monkeypatch):
+    noted = []
+    real_reply = netproxy._reply
+
+    def reply(client, status, extra=""):
+        noted.append((status[:3], len(proxy.refusals())))
+        real_reply(client, status, extra)
+
+    monkeypatch.setattr(netproxy, "_reply", reply)
+    with started(["pypi.org"], resolver=lambda *_a, **_k: answer("10.0.0.7")) as proxy:
+        send(proxy.port, b"GET / HTTP/1.1\r\n\r\n")
+        send(proxy.port, connect_request("pypi.org:443", "wrong"))
+        for target in ("[::1]:443", "pypi.org:80", "example.com:443", "pypi.org:443"):
+            send(proxy.port, connect_request(target, proxy.password))
+    assert noted == [("405", 1), ("407", 2), ("403", 3), ("403", 4), ("403", 5), ("403", 6)]
+
+
 def test_one_private_answer_among_public_ones_refuses_the_whole_name():
     def mixed(host, port, **_k):
         return answer(PUBLIC) + answer("127.0.0.1")

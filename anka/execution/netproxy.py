@@ -266,8 +266,8 @@ class NetProxy:
             _reply(client, "400 Bad Request")
             return None
         if parts[0] != "CONNECT":
-            _reply(client, "405 Only CONNECT is allowed")
             self._refuse("a request that was not CONNECT")
+            _reply(client, "405 Only CONNECT is allowed")
             return None
         headers = {}
         for line in lines[1:]:
@@ -275,26 +275,26 @@ class NetProxy:
             headers[name.strip().lower()] = value.strip()
         if not self._authorized(headers.get("proxy-authorization", "")):
             realm = 'Proxy-Authenticate: Basic realm="anka"'
-            _reply(client, "407 Proxy Authentication Required", realm)
             self._refuse("a request without the password of this run")
+            _reply(client, "407 Proxy Authentication Required", realm)
             return None
         host, port = _target(parts[1])
         if host is None or port is None:
-            _reply(client, "403 Forbidden")
             self._refuse("a target that is not a host name")
+            _reply(client, "403 Forbidden")
             return None
         if port != PORT:
-            _reply(client, "403 Forbidden")
             self._refuse(f"{host}:{port} (only port {PORT} is allowed)")
+            _reply(client, "403 Forbidden")
             return None
         if not self.allowed.allows(host):
-            _reply(client, "403 Forbidden")
             self._refuse(f"{host} (not in sandbox.allowed_hosts)")
+            _reply(client, "403 Forbidden")
             return None
         checked = self._checked(host)
         if checked is None:
-            _reply(client, "403 Forbidden")
             self._refuse(f"{host} (does not resolve to public addresses only)")
+            _reply(client, "403 Forbidden")
             return None
         upstream = self._dial(checked)
         if upstream is None:
@@ -354,6 +354,7 @@ class NetProxy:
         other.join()
 
     def _refuse(self, what: str) -> None:
+        """Note a refusal. Before the reply: the command may end as soon as it has that."""
         with self._lock:
             self._refusals.append(what)
 
