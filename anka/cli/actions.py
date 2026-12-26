@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Tuple
 
+from anka.cli.loop import parse_interval
+
 # Runs at once when the reply has ended.
 SHOW = "show"
 # Only asks the model, whose steps ask for approval as always.
@@ -29,7 +31,7 @@ class Action:
 
 
 ACTIONS: Dict[str, Action] = {
-    "status": Action("/status", "", SHOW, "project, model, safety"),
+    "status": Action("/status", "", SHOW, "Anka's own model and safety settings, not git"),
     "usage": Action("/usage", "", SHOW, "tokens and cost so far"),
     "context": Action("/context", "", SHOW, "what fills the next request"),
     "diff": Action("/diff", "", SHOW, "uncommitted changes"),
@@ -85,6 +87,16 @@ def problem(name: str, argument: str) -> str:
         return f"unknown action {name!r}; choose one of the listed actions"
     if "\n" in argument or "\r" in argument:
         return "the argument must be one line"
+    if name == "goal" and not all(part.strip() for part in argument.partition(" -- ")):
+        return "goal needs the command that must pass, then the task: pytest -q -- fix the tests"
+    if name == "loop":
+        interval, _, request = argument.partition(" ")
+        try:
+            parse_interval(interval)
+        except ValueError as exc:
+            return f"loop needs the interval, then the request, such as 5m run the tests: {exc}"
+        if not request.strip():
+            return "loop needs the request after the interval, such as 5m run the tests"
     if name == "comments" and argument and not argument.lstrip("#").isdigit():
         return "comments takes only the number of a pull request"  # Never those of strangers.
     if len(argument) > MAX_ARGUMENT:

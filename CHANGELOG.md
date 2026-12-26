@@ -11,7 +11,8 @@ New for you:
   or "keep at it until the tests pass", in any language, and Anka runs the command that does it.
   It shows which one, and asks first where that matters, for example before a goal, a timer or
   `auto` mode. Only words you typed yourself can do this, never text from a file or a web page.
-  The commands stay for those who like them. This adds about 700 tokens to each request.
+  The commands stay for those who like them. This adds about 850 tokens to each request.
+  Small free models do not catch every sentence yet; then the command still works.
 - `anka review --fix` repairs the important findings of a review, runs your tests, and reviews the
   repair once more. The change reaches your files only through your usual approval.
 - A model for some jobs: `models` in `~/.anka/anka.yaml` names one for planning, sub-agents,

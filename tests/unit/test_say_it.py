@@ -100,7 +100,7 @@ def test_ask_shows_the_whole_command_and_a_yes_runs_it(shell):
 
 
 def test_no_means_nothing_and_the_console_says_so(shell):
-    asks([[call("use_console", action="goal", argument="pytest -q")]], shell)
+    asks([[call("use_console", action="goal", argument="pytest -q -- go on")]], shell)
     shell.answer = ""
     output = shell.run("keep at it until the tests pass")
     assert shell.ran == []
@@ -224,10 +224,10 @@ def test_asked_and_declined_runs_nothing(shell):
 
 def test_turkish_question_is_shown_in_turkish(shell, monkeypatch):
     monkeypatch.setattr(language._Current, "code", "tr")
-    asks([[call("use_console", action="goal", argument="pytest -q")]], shell)
+    asks([[call("use_console", action="goal", argument="pytest -q -- go on")]], shell)
     shell.answer = ""
     shell.run("testler geçene kadar devam et")
-    assert shell.questions[0][0] == "/goal pytest -q çalıştırılsın mı?"
+    assert shell.questions[0][0] == "/goal pytest -q -- go on çalıştırılsın mı?"
 
 
 def test_every_action_is_an_existing_command(shell):
@@ -274,3 +274,15 @@ def test_a_coding_turn_in_the_console_is_unchanged(project):  # noqa: F811
     report = asyncio.run(agent.run("make total sum", model=MODEL, mode="auto", console=True))
     assert report.console is None
     assert "return sum(items)" in (project / "cart.py").read_text(encoding="utf-8")
+
+
+def test_a_goal_needs_its_command():
+    assert actions.problem("goal", "keep going until the tests pass")
+    assert actions.problem("goal", " -- fix them") and actions.problem("goal", "")
+    assert not actions.problem("goal", "pytest -q -- fix them")
+
+
+def test_a_loop_needs_its_interval_and_its_request():
+    for wrong in ("", "5m", "run the tests", "5s run the tests"):
+        assert "loop needs" in actions.problem("loop", wrong), wrong
+    assert not actions.problem("loop", "10m run the tests")
