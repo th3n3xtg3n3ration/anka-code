@@ -841,3 +841,23 @@ def test_a_comment_that_was_sent_is_answered_once_its_file_has_changed(project, 
     api._spec_sent_done(state, "conversation-2")
     [found] = api.call("project", {"root": str(project)})["specs"]
     assert [item["state"] for item in found["map"]["comments"]] == ["answered"]
+
+
+def test_undo_brings_back_the_gap_that_was_taken(project, desk):
+    spec = _shop_spec(project)
+    specs.save_gaps(
+        find_spec(project, "shop"),
+        [{"requirement": "2", "kind": "missing", "text": "Zero totals"}],
+    )
+    api = desk(project)
+    base = {"root": str(project), "spec": "shop"}
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    key = found["map"]["gaps"][0]["key"]
+    before = (spec / "requirements.md").read_text(encoding="utf-8")
+    api.call("spec_add_criterion", {**base, "n": "2", "text": "Zero totals", "key": key})
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    assert found["map"]["gaps"] == []  # Taken: it is answered.
+    assert api.call("spec_undo", base) == {"ok": True}
+    assert (spec / "requirements.md").read_text(encoding="utf-8") == before
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    assert [gap["text"] for gap in found["map"]["gaps"]] == ["Zero totals"]  # Offered again.

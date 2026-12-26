@@ -41,11 +41,13 @@ from anka.agent.specs import (
     comments_request,
     find_spec,
     leave_gap,
+    load_state,
     mark_comments,
     open_comments,
     open_spec,
     phase_request,
     redo_list,
+    restore_gaps,
     set_criterion,
     set_sentence,
     spec_map,
@@ -141,8 +143,8 @@ class _Project:
         self.runs: Dict[str, _Run] = {}
         # The spec comments sent in a conversation, until the answer says which were answered.
         self.spec_sends: Dict[str, Dict[str, Any]] = {}
-        # The requirements file as it was before the last change of spec text, by spec name.
-        self.spec_undo: Dict[str, str] = {}
+        # The requirements and gaps as they were before the last change of spec text, by spec name.
+        self.spec_undo: Dict[str, Dict[str, Any]] = {}
         self.comments: Dict[str, Dict[str, Any]] = {}
         # What each conversation did, as the engine reported it: steps and checks.
         self.evidence: Dict[str, Dict[str, Any]] = {}
@@ -250,6 +252,16 @@ def _last_step(run: "_Run") -> str:
     """The last line the run printed, as the page may show it: no secrets, at most 200 characters."""
     line = run.lines[-1] if run.lines else ""
     return redact(" ".join(line.split()))[:200]
+
+
+def _remember_undo(project: _Project, spec: Spec, document: str) -> None:
+    """Keep the requirements and the gaps as they are before a change of spec text, for Undo."""
+    state = load_state(spec)
+    project.spec_undo[spec.name] = {
+        "document": document,
+        "gaps": list(state.get("gaps", [])),
+        "left": list(state.get("left_gaps", [])),
+    }
 
 
 def _subject(given: Any) -> str:
@@ -1247,8 +1259,8 @@ class Api:
             if change is set_criterion:
                 raise Refused(t("There is no criterion {n}", n=args[0]))
             raise Refused(t("There is no requirement {n}", n=args[0]))
+        _remember_undo(project, spec, before)
         atomic_write(spec.path(REQUIREMENTS), after.encode("utf-8"))
-        project.spec_undo[spec.name] = before
         if change is add_criterion:
             carry_gaps(spec, before, after, args[0])  # Its gaps still apply to the new words.
 
@@ -1284,10 +1296,11 @@ class Api:
         """Put back the requirements as they were before the last change of spec text."""
         project = self._project(args)
         spec = self._spec_of(project, args)
-        before = project.spec_undo.pop(spec.name, None)
-        if before is None:
+        saved = project.spec_undo.pop(spec.name, None)
+        if saved is None:
             raise Refused(t("Nothing to undo"))
-        atomic_write(spec.path(REQUIREMENTS), before.encode("utf-8"))
+        atomic_write(spec.path(REQUIREMENTS), saved["document"].encode("utf-8"))
+        restore_gaps(spec, saved["gaps"], saved["left"])
         return {}
 
     @staticmethod
@@ -1322,7 +1335,7 @@ class Api:
         ]
         number = max(numbers, default=0) + 1
         text = document.rstrip("\n") + f"\n\n### Requirement {number}: {sentence}\n"
-        project.spec_undo[spec.name] = document
+        _remember_undo(project, spec, document)
         atomic_write(spec.path(REQUIREMENTS), text.encode("utf-8"))
         return {"requirement": number}
 

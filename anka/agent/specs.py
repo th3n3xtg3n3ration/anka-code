@@ -1055,6 +1055,16 @@ def _gaps_of(spec: Spec, state: Dict[str, Any]) -> List[Dict[str, Any]]:
     return shown
 
 
+def restore_gaps(spec: Spec, gaps: List[Dict[str, Any]], left: List[str]) -> None:
+    """Put the gaps and the gaps left back as they were, when the window undoes a change."""
+
+    def put(state: Dict[str, Any]) -> None:
+        state["gaps"] = gaps
+        state["left_gaps"] = left
+
+    _update_state(spec, put)
+
+
 def carry_gaps(spec: Spec, before: str, after: str, number: str) -> None:
     """The window added a criterion to requirement ``number``: its gaps still apply to the new words."""
     old, new = gap_wording(before, number), gap_wording(after, number)
