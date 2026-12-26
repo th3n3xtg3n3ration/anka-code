@@ -59,6 +59,8 @@ REFUSED_REQUEST = {400, 413, 422}
 USED_UP_COOLDOWN_SECONDS = 1_800.0
 # A free source that says "too many requests" without saying when is rested this long.
 MINUTE_REST_SECONDS = 60.0
+# With less room, an answer would be cut off more often than not.
+MIN_ANSWER_TOKENS = 1_024
 # With one of these, the effort setting may be what the provider did not accept.
 EFFORT_REFUSED = {400, 422}
 
@@ -100,14 +102,20 @@ def _request_tokens(request: GatewayRequest) -> int:
     return size // 4
 
 
-def _fits(model: str, tokens: int, answer: int) -> bool:
-    """Whether a free model's window and its per-minute tokens hold the request and its answer."""
+def _answer_room(model: str, tokens: int, answer: int) -> int:
+    """How long an answer a free model's limits leave to this request; 0 when it does not fit.
+
+    The tokens per minute count the answer that is asked for, not only the one that comes.
+    """
     item = free.model_of(model)
     if item is None:
-        return True
+        return answer
     if tokens > item.context_window:
-        return False
-    return not item.tokens_per_minute or tokens + answer <= item.tokens_per_minute
+        return 0
+    if item.tokens_per_minute:
+        room = item.tokens_per_minute - tokens
+        return min(answer, room) if room >= min(answer, MIN_ANSWER_TOKENS) else 0
+    return answer
 
 
 def _continues_task(request: GatewayRequest) -> bool:
@@ -415,10 +423,13 @@ class AIGateway:
                 continue
 
             in_chain = free_chain and model in chain
-            if in_chain and not _fits(model, size, request.max_tokens):
-                # The request is too big for this source; the next one may hold it.
-                leaving = (model, "size")
-                continue
+            if in_chain:
+                room = _answer_room(model, size, request.max_tokens)
+                if not room:
+                    # The request is too big for this source; the next one may hold it.
+                    leaving = leaving or (model, "size")
+                    continue
+                model_request = replace(model_request, max_tokens=room)
             attempted = True
             tried.append(model)
             if in_chain:
@@ -493,6 +504,8 @@ class AIGateway:
 
         if free_chain and not any(m not in chain for m in tried):
             self._check_free_chain_rest(chain)
+        if not attempted and leaving is not None:
+            raise RuntimeError(t("This request is too long for the free models that are ready."))
         if not attempted and unavailable_local:
             raise NoProviderError(
                 f"The local model {unavailable_local} is not available. Start Ollama, "

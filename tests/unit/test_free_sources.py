@@ -428,10 +428,20 @@ async def test_a_request_too_big_for_a_source_goes_to_the_next(monkeypatch):
 
 def test_a_per_minute_token_limit_is_a_size_too(monkeypatch):
     groq = "free/groq/openai/gpt-oss-120b"
-    assert router._fits(groq, 1_000, 2_048)
-    assert not router._fits(groq, 7_000, 2_048)
-    assert router._fits(router.FREE_MODEL, 90_000, 2_048)
-    assert not router._fits(router.FREE_MODEL, 200_000, 2_048)
+    assert router._answer_room(groq, 1_000, 2_048) == 2_048
+    assert router._answer_room(groq, 5_000, 8_192) == 3_000
+    assert router._answer_room(groq, 7_500, 2_048) == 0
+    assert router._answer_room(groq, 7_500, 300) == 300
+    assert router._answer_room(router.FREE_MODEL, 90_000, 2_048) == 2_048
+    assert router._answer_room(router.FREE_MODEL, 200_000, 2_048) == 0
+
+
+async def test_a_request_no_free_source_can_hold_says_so(monkeypatch):
+    monkeypatch.setattr(free, "SOURCES", (free.SOURCES[0],))
+    gateway, seen, _events = scripted_gateway(monkeypatch, {}, openrouter_api_key="o")
+    with pytest.raises(RuntimeError, match="too long for the free models"):
+        await gateway.execute_request(free_request(prompt="word " * 100_000))
+    assert seen == []
 
 
 async def test_a_413_means_too_big_for_this_request_only(monkeypatch):

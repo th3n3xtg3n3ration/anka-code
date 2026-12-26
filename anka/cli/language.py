@@ -36,6 +36,7 @@ TURKISH: Dict[str, str] = {
     "Free work may use it.": "Ücretsiz işler bunu kullanabilir.",
     "Free work will not use it.": "Ücretsiz işler bunu kullanmaz.",
     "An endpoint cannot be named free: that name is kept for the free models.": "Bir sunucuya free adı verilemez: bu ad ücretsiz modeller için ayrılmıştır.",
+    "This request is too long for the free models that are ready.": "Bu istek, hazır olan ücretsiz modeller için çok uzun.",
     "Choose another name.": "Başka bir ad seç.",
     "Cloudflare account id (32 letters and digits, from the dashboard)": "Cloudflare hesap kimliği (32 harf ve rakam, panelden)",
     "That is not an account id: it has 32 letters and digits.": "Bu bir hesap kimliği değil: 32 harf ve rakamdan oluşmalı.",
