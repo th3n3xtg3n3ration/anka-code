@@ -259,6 +259,8 @@ class Report:
     page_text: str = ""
     title: str = ""
     picture: Optional[Dict[str, str]] = None
+    # Values typed into password fields: they are not shown or kept anywhere.
+    secrets: List[str] = field(default_factory=list)
     # What the page reported when it opened, before any step.
     start: List[str] = field(default_factory=list)
     failed: str = ""
@@ -526,14 +528,25 @@ def _step(
     if step.action == "type":
         item = pick(items, step, fields=True)
         if item["password"] and not page.local_host:
+            report.secrets.append(step.text)  # Said to the model with the step: kept from it too.
             raise Refused(Say("a password is not typed on a page that is not on this computer"))
+        value = step.text
+        if step.secret and not value:
+            # A kept password: its value is not in the file, it comes from the user's environment.
+            value = os.environ.get(PASSWORD_ENV, "")
+            if not value:
+                raise Refused(Say("needs a password"))
         x, y = _place(client, item)
         _click(client, x, y)
         _call(client, SELECT, item["id"])
-        client.call("Input.insertText", {"text": step.text})
+        client.call("Input.insertText", {"text": value})
+        if item["password"] or step.secret:
+            # Kept out of every text, and of the file: the value is never told back.
+            step.secret = True
+            if value:
+                report.secrets.append(value)
         _rest(page, started)
         if item["password"]:
-            step.secret = True
             return True, Say("typed a value in a password field of a page on this computer")
         return True, Say("typed in {name}", name=_short(item["name"] or item["tag"]))
     if step.action == "choose":
@@ -666,8 +679,30 @@ def _snippet(client: DevTools) -> str:
     return pages._cut(text)[:200] or "(nothing)"
 
 
+def _redacted(report: Report) -> Report:
+    """The report with each password value taken out of every text the model or a file reads."""
+    if not report.secrets:
+        return report
+    hide = lambda text: _hidden(str(text), report.secrets)  # noqa: E731
+    report.title = hide(report.title)
+    report.page_text = hide(report.page_text)
+    report.start = [hide(item) for item in report.start]
+    report.failed = hide(report.failed) if report.failed else report.failed
+    for outcome in report.outcomes:
+        outcome.problems = [hide(item) for item in outcome.problems]
+        outcome.text = hide(outcome.text)
+    return report
+
+
+def _hidden(text: str, secrets: Sequence[str]) -> str:
+    for value in secrets:
+        text = text.replace(value, "(hidden)")
+    return text
+
+
 def render(report: Report, width: int) -> Tuple[str, List[Dict[str, str]]]:
     """What the model reads: one line per step, then the page's own texts, labelled as data."""
+    report = _redacted(report)
     title = pages._cut(report.title) or "(none)"
     if report.failed:
         return report.failed, []

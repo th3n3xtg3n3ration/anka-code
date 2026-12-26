@@ -1827,6 +1827,10 @@ class Toolbox(WorkspaceTools):
             stop.set()
             raise
         self.page_plays += 1
+        # The steps of the call are kept in the trajectory and the conversation: no password there.
+        for raw, step in zip(args.get("steps") or [], steps):
+            if step.secret and isinstance(raw, dict):
+                raw["text"] = "(hidden)"
         text, images = play.render(report, width)
         play.keep_last(self.root_path, value, width, steps)
         if keep and report.passed:
