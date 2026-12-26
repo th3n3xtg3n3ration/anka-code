@@ -5,6 +5,7 @@ import sqlite3
 import sys
 
 import pytest
+from click import unstyle
 from typer.testing import CliRunner
 
 from anka.agent.engine import TurnReport
@@ -214,7 +215,9 @@ def test_queue_add_takes_until_but_not_with_every(tmp_path, monkeypatch):
     cli_module = sys.modules["anka.cli.main"]
     monkeypatch.setattr(cli_module, "TaskStore", lambda: TaskStore(tmp_path / "tasks.db"))
     refused = CliRunner().invoke(app, ["queue", "add", "--every", "1d", "--until", COMMAND, "x"])
-    assert refused.exit_code != 0 and "--until cannot be combined" in refused.output
+    # GitHub's runners color this message, and the colors split the flag's name.
+    assert refused.exit_code != 0
+    assert "--until cannot be combined" in unstyle(refused.output)
     added = CliRunner().invoke(
         app, ["queue", "add", "--until", COMMAND, "Fix add", "--root", str(tmp_path)]
     )

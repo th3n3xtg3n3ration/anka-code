@@ -68,6 +68,7 @@ def refusals_in(gateway):
     return " ".join(gateway.results())
 
 
+@on_macos
 async def test_no_allowed_hosts_means_no_network_access(project):
     agent, gateway, events = make(
         project, call("run_command", command="echo hi", access="net"), "Done.", hosts=()
@@ -98,6 +99,7 @@ async def test_network_access_is_refused_where_it_cannot_be_contained(
     assert events.asked == []  # Never fell back to access full.
 
 
+@on_macos
 async def test_missing_sandbox_is_refused_and_not_widened_to_full(project, monkeypatch):
     monkeypatch.setattr("anka.agent.tools.isolation_available", lambda: False)
     agent, gateway, events = make(
@@ -118,6 +120,7 @@ def test_only_macos_gets_a_port_rule_and_no_other_platform_does(tmp_path, monkey
     assert isolation._wrapper(tmp_path, proxy_port=4321) is None
 
 
+@on_macos
 async def test_unattended_runs_use_the_fixed_list_when_the_setting_allows_it(project):
     if not isolation_available():
         pytest.skip("no sandbox")
@@ -142,6 +145,7 @@ async def test_unattended_network_access_is_refused_without_the_setting(project)
 
 
 @needs_sandbox
+@on_macos
 async def test_asking_shows_the_hosts_and_a_no_stops_the_command(project):
     agent, gateway, events = make(
         project,

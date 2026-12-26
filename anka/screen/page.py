@@ -123,7 +123,7 @@ h1 {
 .agents li { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .agent-name { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .agent-sub { font-size: 14px; color: var(--herosub); overflow-wrap: anywhere; }
-.sub-bird { display: block; flex: none; height: 30px; width: auto; }
+.sub-bird { --px-b: var(--hero-b); display: block; flex: none; height: 30px; width: auto; }
 .others { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--track); }
 .others li {
   display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline;
