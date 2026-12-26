@@ -428,7 +428,7 @@ def test_nothing_but_the_protocol_reaches_stdout(project, tmp_path):
             process.stdin.flush()
             while True:
                 line = process.stdout.readline()
-                if line == b"before\n":  # Printed before the server took over.
+                if line.strip() == b"before":  # Printed before the server took over.
                     continue
                 seen.append(json.loads(line))
                 if seen[-1].get("id") == message["id"]:

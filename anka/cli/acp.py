@@ -21,7 +21,8 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Dict, List, Optional, Sequence, Tuple
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 from anka import __version__
 from anka.agent import Agent, AgentEvents, Approval, Decision, ToolOutcome
@@ -480,7 +481,7 @@ def _mention(uri: Any, root: Path) -> str:
     text = str(uri)[:2_000]
     if not text.startswith("file://"):
         return text
-    path = unquote(urlsplit(text).path)
+    path = url2pathname(urlsplit(text).path)  # On Windows without the slash before C:
     try:
         return Path(path).resolve().relative_to(root).as_posix()
     except (ValueError, OSError):
