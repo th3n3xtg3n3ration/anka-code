@@ -408,7 +408,10 @@ def follow_record(root: Path) -> None:
     try:
         current = fingerprints(root)
         record = _load()[0].get(key)
-        matched = dict(record or {}) == current
+        # Only the files there now are compared: one the user deleted does not take the rest
+        # out. Every one that is there must be as the user said yes to, and nothing new.
+        known = dict(record or {})
+        matched = all(known.get(name) == fingerprint for name, fingerprint in current.items())
     except Exception:  # Fail safe: whatever went wrong, the files stay out.
         matched = False
         current = {}

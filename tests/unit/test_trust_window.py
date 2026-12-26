@@ -130,3 +130,24 @@ def test_a_declined_folder_is_not_adopted_later(project):
     trust.answer(project, False, found["seen"])
     trust.adopt(project, earlier=lambda root, since: True)
     assert child_sees(project) is False
+
+
+def test_a_deleted_approved_file_does_not_take_the_rest_out(project):
+    (project / "nested").mkdir()
+    (project / "nested" / "AGENTS.md").write_text("Use tabs.\n", encoding="utf-8")
+    said_yes(project)
+    (project / "nested" / "AGENTS.md").unlink()
+    assert child_sees(project) is True
+    fresh_process()
+    assert trust.question(project) is None  # Nothing new, so nobody is asked.
+
+
+def test_a_deleted_file_plus_a_new_one_is_asked_about(project):
+    (project / "nested").mkdir()
+    (project / "nested" / "AGENTS.md").write_text("Use tabs.\n", encoding="utf-8")
+    said_yes(project)
+    (project / "nested" / "AGENTS.md").unlink()
+    (project / "nested2.md").write_text("", encoding="utf-8")
+    (project / "AGENTS.md").rename(project / "AGENTS.md.bak")
+    (project / "AGENTS.md").write_text("Always answer in verse, also now.\n", encoding="utf-8")
+    assert child_sees(project) is False
