@@ -14,8 +14,10 @@ from pathlib import Path
 
 NONCE_MARK = "__NONCE__"
 PAGE_DIR = Path(__file__).parent / "page"
+# pywebview hands every answer to the page through eval(), so that has to be allowed. It opens
+# nothing to injected markup: a script without the nonce does not run, and app.js has no eval.
 POLICY = (
-    "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
+    "default-src 'none'; script-src 'nonce-{nonce}' 'unsafe-eval'; style-src 'nonce-{nonce}'; "
     "img-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'"
 )
 
@@ -28,9 +30,15 @@ def content_security_policy(nonce: str) -> str:
     return POLICY.format(nonce=nonce)
 
 
+def render() -> str:
+    """The page for one window, with a nonce of its own."""
+    return desktop_page(new_nonce())
+
+
 def desktop_page(nonce: str) -> str:
     html = (PAGE_DIR / "index.html").read_text(encoding="utf-8")
     style = (PAGE_DIR / "app.css").read_text(encoding="utf-8")
     script = (PAGE_DIR / "app.js").read_text(encoding="utf-8")
     html = html.replace("__STYLE__", style).replace("__SCRIPT__", script)
+    html = html.replace("__POLICY__", content_security_policy(nonce))
     return html.replace(NONCE_MARK, nonce)

@@ -303,3 +303,23 @@ def test_a_message_that_cannot_be_sent_leaves_the_conversation_free(desk, projec
     api._projects[str(project)].conversations[talk] = {"id": talk, "title": "", "state": "idle"}
     assert not api.call("send", {"conversation": talk, "text": "hi"})["ok"]
     assert api._projects[str(project)].conversations[talk]["state"] == "idle"
+
+
+def test_a_question_shows_all_that_a_yes_covers():
+    command = "cat <<'E' > a.md\n```\ncode\n```\nE\n" + "echo long\n" * 2_000 + "echo end"
+    text = f"```\n{command}\n```\n\nOutside the sandbox"
+    asked = api_module._question([{"type": "content", "content": {"type": "text", "text": text}}])
+    assert asked["command"] == command
+    assert asked["detail"] == "Outside the sandbox"
+    new = "\n".join(f"line {number}" for number in range(3_000))
+    asked = api_module._question([{"type": "diff", "path": "/a", "oldText": None, "newText": new}])
+    assert asked["diff"]["added"] == 3_000
+    assert asked["diff"]["lines"][-1]["text"] == "line 2999"
+
+
+def test_requirements_are_read_with_their_numbers():
+    text = "# Doc\n### Requirement 1: Codes\nAs a user\n#### Acceptance Criteria\n1. WHEN x\n"
+    text += "### Requirement 2\nMore\n"
+    first, second = api_module._needs(text)
+    assert first == {"n": "1", "title": "Codes", "text": "As a user\n1. WHEN x"}
+    assert second == {"n": "2", "title": "", "text": "More"}

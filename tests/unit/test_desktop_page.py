@@ -42,14 +42,14 @@ def test_policy_allows_only_the_nonce_and_is_on_every_page():
     html = desktop_page("N0nce")
     policy = content_security_policy("N0nce")
     assert policy.startswith("default-src 'none'")
-    assert "script-src 'nonce-N0nce'" in policy
+    assert "script-src 'nonce-N0nce' 'unsafe-eval';" in policy  # pywebview answers through eval.
     assert "style-src 'nonce-N0nce'" in policy
     assert "connect-src 'none'" in policy
     assert f'<meta http-equiv="Content-Security-Policy" content="{policy}">' in html
     assert '<style nonce="N0nce">' in html
     assert '<script nonce="N0nce">' in html
     assert "__NONCE__" not in html and "__STYLE__" not in html and "__SCRIPT__" not in html
-    assert "unsafe-inline" not in html and "unsafe-eval" not in html
+    assert "unsafe-inline" not in html
 
 
 def test_nonce_is_new_each_time():

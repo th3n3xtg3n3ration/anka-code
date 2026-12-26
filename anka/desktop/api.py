@@ -42,10 +42,12 @@ LIMIT_SHORT = 200
 LIMIT_URL = 2_000
 MODES = ("ask", "auto", "plan")
 WORKING = ("working", "waiting")
+REQUIREMENT = re.compile(r"^#+ *Requirement +(\d+)\b[: ]*(.*)$", re.MULTILINE)
 HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 TASK_NUMBER = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,3}){0,3}")
 REMEMBERED = "desktop.json"
 DETAIL_CHARS = 4_000
+FENCED = re.compile(r"(`{3,})[^\n]*\n(.*)\n\1[ \t]*(?:\n+(.*))?\Z", re.DOTALL)
 
 
 class Refused(Exception):
@@ -157,6 +159,28 @@ def _items(content: Any) -> List[Dict[str, Any]]:
     return [item for item in content if isinstance(item, dict)] if isinstance(content, list) else []
 
 
+def _needs(document: str) -> List[Dict[str, str]]:
+    """The numbered requirements of a requirements.md, each with its title and first lines."""
+    found = list(REQUIREMENT.finditer(document))
+    needs = []
+    for index, match in enumerate(found):
+        end = found[index + 1].start() if index + 1 < len(found) else len(document)
+        body = [line for line in document[match.end() : end].splitlines() if line.strip()]
+        story = "\n".join(line for line in body[:6] if not line.startswith("#"))
+        needs.append({"n": match.group(1), "title": match.group(2).strip(), "text": story[:600]})
+    return needs
+
+
+def _subject(given: Any) -> str:
+    """What a step is about: its command, file, pattern or address."""
+    if not isinstance(given, dict):
+        return ""
+    for key in ("command", "path", "pattern", "url", "query", "symbol"):
+        if isinstance(given.get(key), str) and given[key].strip():
+            return " ".join(given[key].split())[:500]
+    return ""
+
+
 def _output(content: Any) -> str:
     texts = []
     for item in _items(content):
@@ -166,25 +190,33 @@ def _output(content: Any) -> str:
     return "\n".join(texts)[:DETAIL_CHARS]
 
 
-def _diff_of(content: Any) -> Optional[Dict[str, Any]]:
+def _diff_of(content: Any, limit: Optional[int] = 400) -> Optional[Dict[str, Any]]:
     for item in _items(content):
         if item.get("type") == "diff":
             text = _unified(item.get("oldText"), item.get("newText"))
-            lines = _diff_lines(text)[:400]
-            return {"path": str(item.get("path", ""))[:500], "lines": lines}
+            lines = _diff_lines(text)
+            return {
+                "path": str(item.get("path", ""))[:500],
+                "added": sum(line["kind"] == "+" for line in lines),
+                "removed": sum(line["kind"] == "-" for line in lines),
+                "lines": lines[:limit],
+            }
     return None
 
 
-def _detail(content: Any) -> str:
-    parts = []
+def _question(content: Any) -> Dict[str, Any]:
+    """What a yes would cover, in full: nobody should approve what they were not shown."""
+    asked: Dict[str, Any] = {"command": "", "detail": "", "diff": None}
     for item in _items(content):
         if item.get("type") == "diff":
-            parts.append(
-                f"{item.get('path', '')}\n{_unified(item.get('oldText'), item.get('newText'))}"
-            )
+            asked["diff"] = _diff_of([item], limit=None)
         elif item.get("type") == "content" and isinstance(item.get("content"), dict):
-            parts.append(str(item["content"].get("text", "")))
-    return "\n\n".join(part for part in parts if part)[:DETAIL_CHARS]
+            text = str(item["content"].get("text", ""))
+            fenced = FENCED.match(text)
+            if fenced:
+                asked["command"], text = fenced.group(2), fenced.group(3) or ""
+            asked["detail"] = f"{asked['detail']}\n{text}".strip()
+    return asked
 
 
 def _remembered() -> List[str]:
@@ -429,7 +461,8 @@ class Api:
         with self._cond:
             record = project.conversations.get(identity)
             if record is not None:
-                record["state"], record["updated"] = "idle", _now()
+                state = "failed" if "error" in message else "done"
+                record["state"], record["updated"] = state, _now()
             # A question that the end of the work left behind is no longer asked.
             for request, ask in list(self._asks.items()):
                 if ask.project is project and ask.conversation == identity:
@@ -479,15 +512,13 @@ class Api:
             record = project.conversations.get(identity)
             if record is not None:
                 record["state"] = "waiting"
-            command = str(call.get("title", "")) if call.get("kind") == "execute" else ""
             self._emit(
                 {
                     "type": "approval",
                     "conversation": identity,
                     "request": request,
                     "title": str(call.get("title", ""))[:LIMIT_TEXT],
-                    "detail": _detail(call.get("content")),
-                    "command": command[:LIMIT_TEXT],
+                    **_question(call.get("content")),
                     "options": [
                         {
                             "id": str(item.get("optionId", "")),
@@ -571,6 +602,9 @@ class Api:
             for key in ("title", "kind"):
                 if isinstance(update.get(key), str):
                     step[key] = update[key][:LIMIT_TEXT]
+            subject = _subject(update.get("rawInput"))
+            if subject:
+                step["subject"] = subject
             if "content" in update:
                 step["output"] = _output(update["content"])
                 step["diff"] = _diff_of(update["content"])
@@ -652,12 +686,20 @@ class Api:
             documents = {item["file"]: item["content"] for item in spec["documents"]}
             busy = {item["spec"]: item["task"] for item in running}
             tasks = []
+            needs = _needs(documents.get("requirements.md", ""))
             for task in spec["tasks"]:
                 state = "done" if task["done"] else "open"
                 if busy.get(spec["name"]) == task["number"]:
                     state = "running"
+                # "2.3" is the third criterion of requirement 2.
+                serves = [number.partition(".")[0] for number in task["requirements"]]
                 tasks.append(
-                    {"n": task["number"], "text": task["title"], "requirement": "", "state": state}
+                    {
+                        "n": task["number"],
+                        "text": task["title"],
+                        "requirement": serves[0] if serves else "",
+                        "state": state,
+                    }
                 )
             items.append(
                 {
@@ -666,6 +708,7 @@ class Api:
                     "done": spec["done"],
                     "total": spec["total"],
                     "requirements": documents.get("requirements.md", ""),
+                    "needs": needs,
                     "design": documents.get("design.md", ""),
                     "tasks": tasks,
                     "missing": spec["missing"],

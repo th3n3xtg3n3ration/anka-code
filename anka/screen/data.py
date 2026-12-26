@@ -320,6 +320,7 @@ class ScreenData:
                             "done": bool(task.done),
                             "optional": bool(task.optional),
                             "parts": len(task.parts),
+                            "requirements": [_shown(n, 20) for n in task.requirements[:20]],
                         }
                     )
             except SpecError as exc:

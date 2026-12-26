@@ -112,12 +112,12 @@
       [120, { type: 'said', conversation: conversationId, text: 'Toplam tek bir yerde hesaplanıyor. Kodu oraya ekliyorum; bilinmeyen kod sessizce geçmeyecek, hata verecek.' }],
       [180, { type: 'step', conversation: conversationId, id: 's1', kind: 'read', state: 'done', title: 'shop/cart.py, shop/codes.py', output: 'shop/cart.py\nshop/codes.py' }],
       [240, { type: 'step', conversation: conversationId, id: 's2', kind: 'edit', state: 'done', title: 'shop/cart.py', diff: { added: 6, removed: 1 } }],
-      [300, { type: 'step', conversation: conversationId, id: 's3', kind: 'write', state: 'done', title: 'tests/test_codes.py', diff: { added: 7, removed: 0 } }],
-      [360, { type: 'step', conversation: conversationId, id: 's4', kind: 'test', state: 'done', title: 'pytest tests/test_codes.py', output: '2 passed' }],
-      [420, { type: 'step', conversation: conversationId, id: 's5', kind: 'run', state: 'running', title: 'pip install python-dateutil' }],
+      [300, { type: 'step', conversation: conversationId, id: 's3', kind: 'edit', state: 'done', title: 'tests/test_codes.py', diff: { added: 7, removed: 0 } }],
+      [360, { type: 'step', conversation: conversationId, id: 's4', kind: 'execute', state: 'done', title: 'pytest tests/test_codes.py', output: '2 passed' }],
+      [420, { type: 'step', conversation: conversationId, id: 's5', kind: 'execute', state: 'running', title: 'pip install python-dateutil' }],
       [480, { type: 'approval', conversation: conversationId, request: 'r1', title: 'Bu komut internete çıkmak istiyor', detail: 'Tarihleri okumak için küçük bir kütüphane kuracak. Korumalı alanın dışında çalışır.', command: 'pip install python-dateutil', options: [
         { id: 'once', label: 'Bir kez izin ver', kind: 'allow_once' },
-        { id: 'no', label: 'Reddet', kind: 'deny' },
+        { id: 'no', label: 'Reddet', kind: 'reject_once' },
       ] }],
     ]
     for (const [ms, event] of steps) later(ms, () => send(event))
@@ -127,7 +127,7 @@
     send({ type: 'approval_gone', conversation: conversationId, request: 'r1' })
     if (option === 'once') {
       send(
-        { type: 'step', conversation: conversationId, id: 's5', kind: 'run', state: 'done', title: 'pip install python-dateutil' },
+        { type: 'step', conversation: conversationId, id: 's5', kind: 'execute', state: 'done', title: 'pip install python-dateutil' },
         { type: 'plan', conversation: conversationId, items: [
           { text: 'Sepeti oku', state: 'done' },
           { text: 'Kodu uygula', state: 'done' },
@@ -141,7 +141,7 @@
       )
     } else {
       send(
-        { type: 'step', conversation: conversationId, id: 's5', kind: 'run', state: 'failed', title: 'pip install python-dateutil' },
+        { type: 'step', conversation: conversationId, id: 's5', kind: 'execute', state: 'failed', title: 'pip install python-dateutil' },
         { type: 'failed', conversation: conversationId, error: 'kurulum izni verilmedi' },
       )
     }

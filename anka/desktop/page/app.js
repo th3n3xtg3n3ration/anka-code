@@ -23,10 +23,12 @@
   const changed = new Set()
   const KINDS = {
     read: 'step_read',
+    search: 'step_search',
     edit: 'step_edit',
-    write: 'step_write',
-    test: 'step_test',
-    run: 'step_run',
+    delete: 'step_delete',
+    execute: 'step_run',
+    fetch: 'step_fetch',
+    think: 'step_think',
   }
   const MODES = ['ask', 'auto', 'plan']
   const TABS = [
@@ -119,14 +121,15 @@
   }
 
   const project = (root) => state.data[root] || {}
+  const isWaiting = (conversation) => Boolean(state.logs[conversation.id]?.pending.length)
   const isRunning = (conversation) =>
-    conversation.state === 'running' || Boolean(state.logs[conversation.id]?.running)
+    conversation.state === 'working' || Boolean(state.logs[conversation.id]?.running)
 
   const stateText = (conversation) => {
+    if (isWaiting(conversation)) return t('state_waiting')
     if (isRunning(conversation)) return t('state_running')
     const names = {
       waiting: 'state_waiting',
-      running: 'state_running',
       done: 'state_done',
       failed: 'state_failed',
     }
@@ -158,18 +161,33 @@
     else log.items.push({ ...event, type: 'step' })
   }
 
+  // Texts arrive in pieces; the pieces of one text belong together.
+  const addText = (log, type, text) => {
+    const last = log.items[log.items.length - 1]
+    if (last && last.type === type) last.text += text
+    else log.items.push({ type, text })
+  }
+
   const handle = (event) => {
     if (event.type === 'changed') {
       changed.add(event.root)
       return
     }
+    if (event.type === 'mode') {
+      state.modes[event.conversation] = event.mode
+      return
+    }
+    if (event.type === 'failed' && !event.conversation) {
+      state.specError = event.error
+      return
+    }
     const log = logOf(event.conversation)
     switch (event.type) {
       case 'said':
-        log.items.push({ type: 'said', text: event.text })
+        addText(log, 'said', event.text)
         break
       case 'thought':
-        log.items.push({ type: 'thought', text: event.text })
+        addText(log, 'thought', event.text)
         break
       case 'step':
         upsertStep(log, event)
@@ -208,8 +226,9 @@
         continue
       }
       banner('')
+      if (!(answer.events || []).length) continue
       for (const event of answer.events || []) handle(event)
-      const roots = [...changed]
+      const roots = [...changed].filter(Boolean)
       changed.clear()
       await Promise.all(roots.map(refresh))
       render()
@@ -238,7 +257,7 @@
           sideItem(
             conversation.title || t('untitled'),
             stateText(conversation),
-            isRunning(conversation) ? 'running' : conversation.state || '',
+            isWaiting(conversation) ? 'waiting' : isRunning(conversation) ? 'running' : conversation.state || '',
             Boolean(
               selected && selected.kind === 'conversation' && selected.id === conversation.id,
             ),
@@ -319,6 +338,15 @@
     return ''
   }
 
+  // What someone opened stays open when the page is drawn again.
+  const remembered = (key) => ({
+    open: state.open.has(key),
+    ontoggle: (event) => {
+      if (event.currentTarget.open) state.open.add(key)
+      else state.open.delete(key)
+    },
+  })
+
   const renderItem = (item) => {
     if (item.type === 'user') return node('p', { class: 'msg-user', text: item.text })
     if (item.type === 'said') {
@@ -326,31 +354,32 @@
       renderMarkdown(block, item.text, openLink)
       return block
     }
-    if (item.type === 'thought') return node('p', { class: 'thought', text: item.text })
+    if (item.type === 'thought') {
+      return node(
+        'details',
+        { class: 'thought', ...remembered(`thought-${item.text.slice(0, 40)}`) },
+        node('summary', { text: t('thought') }),
+        node('p', { text: item.text }),
+      )
+    }
     if (item.type === 'step') {
       const key = item.id
       return node(
         'details',
-        {
-          class: `step ${item.state || ''}`,
-          open: state.open.has(key),
-          ontoggle: (event) => {
-            if (event.currentTarget.open) state.open.add(key)
-            else state.open.delete(key)
-          },
-        },
+        { class: `step ${item.state || ''}`, ...remembered(key) },
         node(
           'summary',
           {},
           node('span', { class: 'what', text: t(KINDS[item.kind] || 'step_other') }),
-          node('code', { text: item.title }),
+          node('code', { text: item.subject || item.title }),
           node('span', { class: 'amount' }, sideText(item)),
         ),
         item.output ? node('pre', { text: item.output }) : null,
+        item.diff ? node('div', { class: 'diff' }, diffLines(item.diff.lines)) : null,
       )
     }
     if (item.type === 'end') {
-      return node('p', { class: 'end', text: item.reason === 'stopped' ? t('turn_stopped') : t('turn_done') })
+      return node('p', { class: 'end', text: item.reason === 'end_turn' ? t('turn_done') : t('turn_stopped') })
     }
     if (item.type === 'failed') {
       return node('p', { class: 'error', role: 'alert', text: t('turn_failed', { error: item.error }) })
@@ -359,7 +388,7 @@
   }
 
   const approvalOption = (kind, first) => {
-    if (kind && /allow|once|yes|approve/.test(kind) && first) return 'primary'
+    if (kind && /^allow/.test(kind) && first) return 'primary'
     return ''
   }
 
@@ -388,6 +417,9 @@
           ),
         ),
         approval.command ? node('code', { class: 'command', text: approval.command }) : null,
+        approval.diff
+          ? node('div', { class: 'diff asked', tabindex: '0' }, diffLines(approval.diff.lines))
+          : null,
         node(
           'div',
           { class: 'buttons' },
@@ -405,7 +437,7 @@
     return cards
   }
 
-  const firstAllow = (options = []) => options.findIndex((option) => /allow|once|yes|approve/.test(option.kind || ''))
+  const firstAllow = (options = []) => options.findIndex((option) => /^allow/.test(option.kind || ''))
 
   const answerApproval = async (approval, option) => {
     const answer = await call('answer', { request: approval.request, option: option.id })
@@ -428,7 +460,10 @@
         'div',
         { class: 'title-row' },
         node('h1', { text: title }),
-        id ? node('span', { class: 'mono', text: id }) : null,
+        node('span', {
+          class: 'mono',
+          text: state.projects.find((entry) => entry.root === root)?.name || '',
+        }),
       ),
       log && log.plan.length ? planBar(log.plan) : '',
     )
@@ -456,6 +491,7 @@
     $('approvals').replaceChildren(...(log ? approvalCards(log) : []))
     $('composer').hidden = false
     const running = Boolean(log && log.running)
+    $('mode').disabled = false
     $('send').hidden = running
     $('stop').hidden = !running
     $('mode').value = state.modes[id || ''] || 'ask'
@@ -544,7 +580,7 @@
       TABS.map(([name, key]) => {
         const sub =
           name === 'requirements'
-            ? counted(Array.isArray(spec.requirements) ? spec.requirements.length : 0, 'count_item', 'count_items')
+            ? counted((spec.needs || []).length, 'count_item', 'count_items')
             : name === 'tasks'
               ? `${spec.done || 0} / ${tasks.length}`
               : ''
@@ -574,7 +610,7 @@
       tasks.find((task) => task.state === 'running') ||
       tasks.find((task) => task.state === 'open') ||
       tasks[0]
-    const requirement = current && (spec.requirements || []).find((item) => item.n === current.requirement)
+    const requirement = current && (spec.needs || []).find((item) => item.n === current.requirement)
     $('approvals').replaceChildren()
     $('composer').hidden = true
     $('send-error').textContent = ''
@@ -584,6 +620,7 @@
       ...(requirement
         ? [
             node('h3', { text: t('requirement_n', { n: requirement.n }) }),
+            requirement.title ? node('p', {}, node('strong', { text: requirement.title })) : null,
             node('p', { text: requirement.text || '' }),
           ]
         : []),
@@ -612,7 +649,7 @@
               },
             },
             node('strong', { text: `${task.n}. ${task.text}` }),
-            task.requirement !== undefined
+            task.requirement
               ? node('span', { class: 'sub', text: t('requirement_n', { n: task.requirement }) })
               : null,
           ),
@@ -659,8 +696,8 @@
     $('aside-note').textContent = t('spec_note')
   }
 
-  const diffFile = (file) => {
-    const lines = (file.lines || []).map((line) => {
+  const diffLines = (given) =>
+    (given || []).map((line) => {
       if (line.kind === '@') return node('div', { class: 'diff-line hunk' }, node('span', { class: 'n' }), node('span', { class: 'sign' }), node('span', { class: 'code', text: line.text }))
       const kind = line.kind === '+' || line.kind === '-' ? line.kind : ' '
       const number = kind === '-' ? line.old : line.new
@@ -673,6 +710,9 @@
         node('span', { class: 'code', text: line.text }),
       )
     })
+
+  const diffFile = (file) => {
+    const lines = diffLines(file.lines)
     return [
       node(
         'div',
@@ -712,7 +752,27 @@
     renderConversationAside()
   }
 
+  // Everything is drawn anew, so the keyboard goes back to where it was.
+  const PARTS = ['projects', 'head', 'body', 'approvals', 'aside-body']
+  const FOCUSABLE = 'button, summary, a, [tabindex]'
+  const place = () => {
+    const active = document.activeElement
+    const part = PARTS.map($).find((element) => element && element.contains(active))
+    if (!part || active === part) return null
+    return { part, index: [...part.querySelectorAll(FOCUSABLE)].indexOf(active), text: active.textContent }
+  }
+
   const render = () => {
+    const before = place()
+    draw()
+    if (!before || before.part.contains(document.activeElement)) return
+    const again = before.part.querySelectorAll(FOCUSABLE)[before.index]
+    // Another question may stand there now; its buttons must not get a key meant for the last one.
+    if (again && again.textContent === before.text && before.part.id !== 'approvals') again.focus()
+    else if (before.part.id === 'approvals') $('ask').focus()
+  }
+
+  const draw = () => {
     renderNav()
     const toggle = $('changes-toggle')
     toggle.hidden = !state.selected
@@ -769,7 +829,12 @@
       if (!created.ok) return sendError(created.error)
       id = typeof created.conversation === 'string' ? created.conversation : created.conversation.id
       state.selected = { kind: 'conversation', root, id }
-      if (state.modes['']) state.modes[id] = state.modes['']
+      await refresh(root)
+      // The mode was chosen before there was a conversation; without it nothing may start.
+      const mode = $('mode').value
+      const set = await call('set_mode', { conversation: id, mode })
+      if (!set.ok) return sendError(set.error)
+      state.modes[id] = mode
     }
     const log = logOf(id)
     log.root = root
