@@ -30,6 +30,8 @@ Most agents stop when the tests are green. Weak models write tests that prove no
 | **Does it keep the promise?** | Requirements of a spec become checks with random inputs, and a check counts only if it catches a slightly broken copy. |
 | **Do two jobs fit together?** | Each works in its own copy. Anka names the ones that touch the same code, tests them together, and only then brings them in. |
 | **Which model did it best?** | `anka run --race A,B "task"` lets models compete. Every try must also pass the tests of the others. |
+| **What did it decide alone?** | A request always leaves something open. Anka lists what it decided and the other option; say "change the first one" and only that changes. |
+| **What if the free limit is used up?** | The next free source goes on in the same conversation, never a paid model. If all rest, Anka waits and goes on by itself. |
 | **What if it is wrong?** | "Take that back" undoes the last request. In the window, also one file or one part of it. |
 
 It runs with free and local models, asks before it changes a file, and keeps commands in a sandbox.
@@ -48,7 +50,8 @@ Or with pipx, which also works on Windows:
 pipx install git+https://github.com/th3n3xtg3n3ration/anka-code.git
 ```
 
-On Windows, Anka cannot test its changes yet, because there is no sandbox. Install it
+Every version is tested on Macs with Apple and Intel chips, and on Linux and Windows with Intel/AMD
+and ARM. On Windows, Anka cannot test its changes yet, because there is no sandbox there. Install it
 inside WSL to get everything.
 
 Pick a model. OpenRouter has free ones, and models in a running
@@ -107,7 +110,7 @@ installs what it needs after asking.
 **It fits in**
 
 - Models: Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, Ollama, or any server that speaks the
-  OpenAI protocol. Others can take over when a limit is used up.
+  OpenAI protocol. Free sources take over from each other; paid ones only if you name them.
 - MCP servers, plugins (`anka plugin add owner/repo`), skills, your own agents, and hooks.
 - [VS Code](editors/vscode), scripts (`anka run --json`), and a REST API.
 - `anka bench` measures which model is good enough for you, and compares Anka with other agents.
@@ -143,7 +146,7 @@ The small phoenix in the corner shows what Anka is doing.
 - [Architecture](docs/architecture.md) and [known limits](docs/limits.md)
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-Anka Code is young: version 0.29 is an alpha. Use it in projects under version
+Anka Code is young: version 0.30 is an alpha. Use it in projects under version
 control, and read its changes before you ship them.
 
 ## License

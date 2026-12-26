@@ -3,6 +3,27 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.30.0 (2026-12-26)
+
+New for you:
+
+- **Free models take over from each other.** When the free requests of one source are used up, the
+  task goes on with the next one in the same conversation, and one line says so. OpenRouter, Google
+  Gemini, Groq, Z.ai and Cloudflare can take part; each needs your own key and your yes. When all
+  of them rest, Anka says when the first comes back, waits, and goes on by itself. It never moves
+  on to a paid model.
+- **What Anka decided for you.** A request always leaves something open. Anka now lists up to five
+  such choices after the proof, each with the other option. Say "change the first one", or press
+  "Take the other option" in the desktop window, and only that is changed.
+- **More computers.** Every version is now also tested on Macs with Intel and Apple chips, and on
+  Linux and Windows with ARM.
+- **A guide sorted by what you want to do**, with every command, key and setting. Tests keep it
+  complete.
+
+Repaired:
+
+- The build caches of all projects together stay below 6 GB. Before, only each one had a limit.
+
 ## 0.29.0 (2026-12-26)
 
 New for you:

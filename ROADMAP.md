@@ -87,8 +87,8 @@ The best of each product, taken from its own pages and code in December 2026, an
 | | Pi, Crush | Long output is kept in a file. | The model is told the exact call that reads the rest. |
 | | Hermes, Qwen Code | A model that repeats itself is steered instead of stopped. | Also in sub-agents and in the queue, with a limit you set for how many run at once. |
 | | oh-my-pi | Edits name lines by a short mark. | Offered only to the models for which our own measurement shows a gain. |
-| | Every product's users | Work goes on when a free limit is used up. | The next free source takes over in the middle of the task; never a paid one. |
-| | Nobody found yet | The agent decides in silence what the request left open. | It says what it decided, with the other option, and changes one on your word. |
+| ✅ | Every product's users | Work goes on when a free limit is used up. | The next free source takes over in the middle of the task; never a paid one. |
+| ✅ | Nobody found yet | The agent decides in silence what the request left open. | It says what it decided, with the other option, and changes one on your word. |
 | | Nobody found yet | A sentence of the request is forgotten, and the tests do not notice. | Someone who has not seen the solution turns each sentence into an example, and it is run. |
 
 ## Later
@@ -97,7 +97,3 @@ The best of each product, taken from its own pages and code in December 2026, an
 - Working from the browser: `anka screen` stays a page to look at.
 - Network access with approval on Linux.
 - Several users and a public address for the API.
-
-## 0.30
-
-- [ ] Free models take over from each other: a used-up daily limit moves the task to the next agreed free source with the same conversation. Done so far: the table, the order, the rest kept between sessions, login's question, one line at each change, waiting for the next source, `/model`, `/status` and doctor, `anka bench --model free`. Still open: a limit per minute moves at once, and a source too small for a request is skipped.

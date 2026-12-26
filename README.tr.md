@@ -31,6 +31,8 @@ fazlasını sorar:
 | **Verilen söz tutuldu mu?** | Belirtimdeki gereksinimler rastgele girdili denetimlere dönüşür. Bir denetim, ancak hafifçe bozulmuş bir kopyayı yakalarsa sayılır. |
 | **İki iş birbirine uyuyor mu?** | Her iş kendi kopyasında yürür. Anka aynı koda dokunanları söyler, birlikte test eder, sonra projeye alır. |
 | **Hangi model daha iyi yaptı?** | `anka run --race A,B "görev"` modelleri yarıştırır. Her deneme diğerlerinin testlerinden de geçmelidir. |
+| **Tek başına neye karar verdi?** | Her istek bir şeyleri açık bırakır. Anka neye karar verdiğini ve öbür seçeneği listeler; "birinciyi değiştir" dersen yalnızca o değişir. |
+| **Ücretsiz hak biterse?** | Sıradaki ücretsiz kaynak aynı sohbette sürdürür, asla ücretli bir model değil. Hepsi dinleniyorsa Anka bekler ve kendiliğinden devam eder. |
 | **Ya yanlışsa?** | "Bunu geri al" son isteği geri alır. Pencerede tek dosyayı ya da tek parçayı da alabilirsin. |
 
 Ücretsiz ve yerel modellerle çalışır, dosya değiştirmeden önce sorar, komutları korumalı alanda tutar.
@@ -49,8 +51,9 @@ Ya da Windows'ta da çalışan pipx ile:
 pipx install git+https://github.com/th3n3xtg3n3ration/anka-code.git
 ```
 
-Windows'ta korumalı alan olmadığı için Anka değişikliklerini henüz test edemez. Her
-şeyiyle kullanmak için WSL içine kur.
+Her sürüm Apple ve Intel işlemcili Mac'lerde, Intel/AMD ve ARM işlemcili Linux ve Windows'ta sınanır.
+Windows'ta korumalı alan olmadığı için Anka orada değişikliklerini henüz test edemez. Her şeyiyle
+kullanmak için WSL içine kur.
 
 Bir model seç. OpenRouter'da ücretsiz modeller var; çalışan
 [Ollama](https://ollama.com) modelleri ise kendiliğinden bulunur:
@@ -106,7 +109,7 @@ Pencere mi istersin? `anka desktop` açar. Tarayıcıda bir sayfa değil, bir uy
 **Düzenine uyar**
 
 - Modeller: Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, Ollama ya da OpenAI protokolünü konuşan
-  herhangi bir sunucu. Sınırı dolunca başkaları devralabilir.
+  herhangi bir sunucu. Ücretsiz kaynaklar birbirinden devralır, ücretliler yalnızca sen adını verirsen.
 - MCP sunucuları, eklentiler (`anka plugin add sahip/depo`), beceriler, kendi ajanların ve kendi komutların.
 - [VS Code](editors/vscode), betikler (`anka run --json`) ve REST API.
 - `anka bench` hangi modelin sana yettiğini ölçer, Anka'yı başka ajanlarla karşılaştırır.
@@ -144,7 +147,7 @@ Ayrıntılı belgeler İngilizcedir.
 - [Mimari](docs/architecture.md) ve [bilinen sınırlar](docs/limits.md)
 - [Güvenlik](SECURITY.md) · [Katkı](CONTRIBUTING.md) · [Değişiklikler](CHANGELOG.md)
 
-Anka Code daha genç: 0.29 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
+Anka Code daha genç: 0.30 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
 değişiklikleri yayına almadan önce oku.
 
 ## Lisans

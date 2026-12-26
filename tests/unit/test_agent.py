@@ -456,7 +456,7 @@ async def test_a_choice_outside_the_change_is_not_shown(project):
 async def test_at_most_five_choices_are_noted_per_task(project):
     many = [call("note_choice", question=f"q{n}?", chosen=f"c{n}", other="o") for n in range(6)]
     write = call("write_file", path="new.txt", content="x")
-    agent, gateway, _events = make(project, many, write, "Done.")
+    agent, gateway, _events = make(project, many, write, "Done.", answers=[YES])
     report = await agent.run("make a file", model=MODEL)
     assert len(report.choices) == 5
     assert "at most 5 choices" in "".join(gateway.results())
