@@ -509,3 +509,13 @@ def test_names_of_secrets_are_kept(text):
     from anka.agent import notes as module
 
     assert not module.looks_secret(text)
+
+
+def test_a_word_like_passes_is_no_password_but_a_password_still_is():
+    # "passes: make check" is a fact about a command, not a password; "pass: ..." still is one.
+    assert not looks_secret("the check passes: make check")
+    assert not looks_secret("passed: twelve tests ran")
+    assert not looks_secret("passing: make check runs")
+    assert looks_secret("pass: hunter2abc")
+    assert looks_secret("password: hunter2abc")
+    assert looks_secret("passwd=hunter2abc")

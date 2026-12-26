@@ -485,6 +485,50 @@ that could cost you money.
 When the model asks several agents in one step, they work at the same time and share the
 rest of the budget. With a local model, they take turns.
 
+## Helpers
+
+A helper is one of your agents (see above) that keeps its own notes and tasks for this
+project, on this computer and outside the project folder. It is kept apart per project and
+per helper; nothing of it goes into the project or to a model except the text of a run.
+
+```
+/helper                          a list of helpers with their open tasks
+/helper reviewer                 its page: goal, open tasks, last results, notes
+/helper reviewer Read calc.py    adds the task and works on it now, after a yes
+/helper reviewer later Look at the docs    only adds the task
+/helper reviewer work            does the open tasks one by one, within the budget
+/helper reviewer goal Document calc.py    round 1 works on it; its follow-ups follow, 5 rounds at most
+/helper reviewer goal clear      removes the goal
+/helper new a reviewer of docs   writes an agent file from words, saved after a yes
+```
+
+In a terminal the same is:
+
+```
+anka helper list
+anka helper show reviewer
+anka helper task reviewer "Read calc.py" [--later] [--yes]
+anka helper work reviewer [--yes]
+anka helper goal reviewer "Document calc.py" [--clear] [--yes] [--model MODEL]
+anka helper forget reviewer
+anka helper clear reviewer [--yes]
+anka helper new "a reviewer of docs" [--yes] [--model MODEL]
+```
+
+A run asks first, and a paid model may use up to the project's
+budget for the task. Esc stops a run; its task waits as open for the next start.
+
+A goal is a sentence on what the helper is for. Round 1 works on it, and the helper may name
+the next step as a follow-up; each later round works on a follow-up added since the goal
+began. It ends when none is left, when a round fails, or after 5 rounds; the rest waits for
+you. The goal is given to every later run of the helper as a reminder. A follow-up of an
+ordinary run waits for you too; `work` does only the tasks that were open when you said yes.
+
+A helper may keep up to 40 short notes and 20 tasks. It writes a note with `note` and
+finishes its task with `task`, which it may fail. Its notes come back to it as reminders
+that may be out of date, never as orders. In a private conversation no helper is read or
+written. `ask_agent` gives the helper its notes too, read only.
+
 ## Plugins from Git or a folder
 
 A plugin is a repository with commands, skills, and agents in the folders this guide

@@ -35,6 +35,12 @@ COMMAND_LIST = (
         "/review", "Look for bugs in your changes, or since a branch", "Work", "[branch] [focus]"
     ),
     Command(
+        "/helper",
+        "Your agents with their own notes and tasks: a page, a task, work, a goal",
+        "Work",
+        "[NAME [later] <task> | NAME work | NAME goal <sentence> | list]",
+    ),
+    Command(
         "/recipe",
         "Run, continue or check a recipe of steps, or write one from words",
         "Work",

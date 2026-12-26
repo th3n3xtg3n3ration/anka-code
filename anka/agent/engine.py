@@ -33,6 +33,7 @@ from anka.agent.checks import (
 from anka.agent.choices import Choice, settle
 from anka.agent.delegation import PooledUsage, SharedBudget, run_batch
 from anka.agent.events import AgentEvents
+from anka.agent.helpers import goal_for_run, instructions_with_notes, notes_for_run
 from anka.agent.hooks import MAX_GO_ON, Hooks
 from anka.agent.images import find_images, image_names
 from anka.agent.instructions import Instructions
@@ -827,7 +828,15 @@ class Agent:
                 other_rules=self.other_rules,
             )
             helper.toolbox.only = SPECIALIST_TOOLS if specialist else HELPER_TOOLS
-            helper.instructions = specialist.instructions if specialist else ""
+            # A helper's own notes are read here, never written; a private conversation reads none.
+            notes_of = notes_for_run(self.root_path, specialist.name) if specialist else []
+            goal_of = goal_for_run(self.root_path, specialist.name) if specialist else ""
+            if specialist and self.private is None:
+                helper.instructions = instructions_with_notes(
+                    specialist.instructions, notes_of, goal_of
+                )
+            else:
+                helper.instructions = specialist.instructions if specialist else ""
             helper.max_steps = MAX_HELPER_STEPS
             helper.effort = (specialist.effort if specialist else "") or self.effort
             helper.model_pinned = self.model_pinned
