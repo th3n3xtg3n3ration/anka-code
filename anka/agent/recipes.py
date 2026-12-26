@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from anka.agent import instructions, trust
+from anka.agent.specialists import Specialist, find_specialists
 from anka.workspace import config_root
 
 FOLDER = "recipes"
@@ -123,6 +124,8 @@ class Outcome:
     cost: float = 0.0
     checkpoint: str = ""
     reason: str = ""
+    # The files the attempt changed, with the hash each has now; empty for a reader.
+    files: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -134,6 +137,8 @@ class Progress:
     inputs: Dict[str, str] = field(default_factory=dict)
     done: Dict[str, str] = field(default_factory=dict)
     checkpoints: Dict[str, str] = field(default_factory=dict)
+    # Per finished step: each file it changed, with the hash it had when the step finished.
+    files: Dict[str, Dict[str, str]] = field(default_factory=dict)
     spent: float = 0.0
 
 
@@ -155,7 +160,7 @@ class Report:
 
 
 # The steps' doers and checks come from the caller: the console, or a test with scripted answers.
-Doer = Callable[[str, str, float], Awaitable[Outcome]]
+Doer = Callable[[str, str, float, str], Awaitable[Outcome]]
 Checker = Callable[[str], Awaitable[Tuple[bool, str]]]
 Announce = Callable[[Step, str, int], None]
 
@@ -382,7 +387,7 @@ async def _step(
         if share - spent <= 0:
             return _take_back(step, Stop(step.number, "budget"), made, runner, announce)
         announce(step, "start", attempt)
-        outcome = await runner.do(request, step.agent, share - spent)
+        outcome = await runner.do(request, step.agent, share - spent, step.check)
         spent += outcome.cost
         progress.spent += outcome.cost
         if outcome.checkpoint:
@@ -426,7 +431,45 @@ def _finish(
     progress.done[step.number] = outcome.text
     if outcome.checkpoint:
         progress.checkpoints[step.number] = outcome.checkpoint
+    if outcome.files:
+        progress.files[step.number] = dict(outcome.files)
     save(progress)
+
+
+READER_INSTRUCTIONS = (
+    "You read this project and answer in plain words, with file names and line numbers. "
+    "You change nothing. If something is not there, say so."
+)
+
+
+def agents_for(root: Path) -> Dict[str, Specialist]:
+    """The agents a recipe may name: the user's own, and a built-in reader that needs no setup."""
+    found = find_specialists(root)
+    if "reader" not in found:
+        found["reader"] = Specialist(
+            "reader",
+            "Reads the project and answers with file names and lines; changes nothing",
+            READER_INSTRUCTIONS,
+            Path(""),
+        )
+    return found
+
+
+def hash_of(root: Path, relative: str) -> str:
+    """The hash of a file as it is now; empty when it is gone."""
+    try:
+        return hashlib.sha256((root / relative).read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def files_changed(root: Path, progress: Progress) -> bool:
+    """Whether a file that a finished step changed is not as the step left it."""
+    return any(
+        hash_of(root, path) != digest
+        for files in progress.files.values()
+        for path, digest in files.items()
+    )
 
 
 def new_progress(recipe: Recipe, inputs: Dict[str, str]) -> Progress:
@@ -510,6 +553,10 @@ def load_progress(root: Path, name: str) -> Optional[Progress]:
             inputs={str(k): str(v) for k, v in data["inputs"].items()},
             done={str(k): str(v) for k, v in data["done"].items()},
             checkpoints={str(k): str(v) for k, v in data["checkpoints"].items()},
+            files={
+                str(k): {str(p): str(h) for p, h in v.items()}
+                for k, v in data.get("files", {}).items()
+            },
             spent=float(data["spent"]),
         )
     except (OSError, ValueError, KeyError, TypeError, AttributeError):

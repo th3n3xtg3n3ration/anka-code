@@ -93,7 +93,7 @@ def test_readers_run_side_by_side_and_writers_alone():
     recipe = recipes.parse(text_of(READER, READER_2, WRITER), "r")
     state = {"active": 0, "most": {"read": 0, "write": 0}, "order": []}
 
-    async def do(request, agent, budget):
+    async def do(request, agent, budget, _check=""):
         kind = "read" if agent else "write"
         state["active"] += 1
         state["most"][kind] = max(state["most"][kind], state["active"])
@@ -116,7 +116,7 @@ def test_a_failed_check_gets_its_output_and_one_more_try_then_is_undone():
     recipe = recipes.parse(text_of(WRITER_ALONE, head="description: x\ninputs: [input]\n"), "w")
     requests, undone, checks = [], [], []
 
-    async def do(request, agent, budget):
+    async def do(request, agent, budget, _check=""):
         requests.append(request)
         return Outcome(ok=True, text="fixed", cost=0.5, checkpoint=f"cp{len(requests)}")
 
@@ -136,7 +136,7 @@ def test_a_check_that_fails_every_try_stops_the_run_and_says_why():
     recipe = recipes.parse(text_of(WRITER_ALONE, head="description: x\ninputs: [input]\n"), "w")
     undone = []
 
-    async def do(request, agent, budget):
+    async def do(request, agent, budget, _check=""):
         return Outcome(ok=True, text="x", checkpoint="cp")
 
     async def check(command):
@@ -153,7 +153,7 @@ def test_a_step_that_does_not_apply_stops_the_run_and_keeps_the_steps_before():
         text_of(READER, WRITER_AFTER_READER, head="description: x\ninputs: [input]\n"), "w"
     )
 
-    async def do(request, agent, budget):
+    async def do(request, agent, budget, _check=""):
         if agent:
             return Outcome(ok=True, text="found the places")
         return Outcome(ok=False, reason="planned")
@@ -171,7 +171,7 @@ def test_a_budget_used_up_stops_before_the_next_step(tmp_path):
         text_of(READER, WRITER_AFTER_READER, head="description: x\ninputs: [input]\n"), "w"
     )
 
-    async def do(request, agent, budget):
+    async def do(request, agent, budget, _check=""):
         return Outcome(ok=True, text="t", cost=2.0)
 
     async def check(command):
@@ -188,7 +188,7 @@ def test_a_run_that_stops_can_go_on_from_the_first_step_not_done(tmp_path, monke
     )
     seen, failing = [], [True]
 
-    async def do(request, agent, budget):
+    async def do(request, agent, budget, _check=""):
         seen.append(request.split()[0])
         if request.startswith("Fix") and failing[0]:
             failing[0] = False
@@ -331,7 +331,7 @@ def test_a_result_of_a_later_or_unknown_step_names_its_line(text, message):
 def test_a_refused_take_back_keeps_the_files_and_says_so():
     recipe = recipes.parse(text_of(WRITER_ALONE, head="description: x\ninputs: [input]\n"), "k")
 
-    async def do(request, agent, budget):
+    async def do(request, agent, budget, _check=""):
         return Outcome(ok=True, text="x", checkpoint="cp")
 
     async def check(command):
@@ -349,7 +349,7 @@ def test_a_take_back_is_newest_first_and_stops_at_a_refusal():
     recipe = recipes.parse(text_of(WRITER_ALONE, head="description: x\ninputs: [input]\n"), "k")
     undone, tries = [], []
 
-    async def do(request, agent, budget):
+    async def do(request, agent, budget, _check=""):
         tries.append(1)
         return Outcome(ok=True, text="x", checkpoint=f"cp{len(tries)}")
 
@@ -369,7 +369,7 @@ def test_a_budget_stop_takes_back_the_tries_of_the_step():
     recipe = recipes.parse(text_of(WRITER_ALONE, head="description: x\ninputs: [input]\n"), "b")
     undone = []
 
-    async def do(request, agent, budget):
+    async def do(request, agent, budget, _check=""):
         return Outcome(ok=True, text="x", cost=10.0, checkpoint="cp")
 
     async def check(command):
@@ -377,3 +377,26 @@ def test_a_budget_stop_takes_back_the_tries_of_the_step():
 
     report, _ = run_with(recipe, Runner(do, check, undone.append), budget=1.0)
     assert report.stop.reason == "budget" and undone == ["cp"]
+
+
+def test_the_built_in_reader_needs_no_setup_and_an_own_one_wins(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path / "anka"))
+    found = recipes.agents_for(tmp_path / "p")
+    assert found["reader"].instructions == recipes.READER_INSTRUCTIONS
+    own = tmp_path / "anka" / "agents"
+    own.mkdir(parents=True)
+    (own / "reader.md").write_text(
+        "---\nname: reader\ndescription: Mine\n---\nMy own reader.\n", encoding="utf-8"
+    )
+    assert recipes.agents_for(tmp_path / "p")["reader"].instructions == "My own reader."
+
+
+def test_a_changed_file_of_a_finished_step_counts_as_a_change(tmp_path):
+    (tmp_path / "calc.py").write_text("a = 1\n", encoding="utf-8")
+    progress = recipes.Progress(name="x", digest="d")
+    progress.files["1"] = {"calc.py": recipes.hash_of(tmp_path, "calc.py")}
+    assert recipes.files_changed(tmp_path, progress) is False
+    (tmp_path / "calc.py").write_text("a = 2\n", encoding="utf-8")
+    assert recipes.files_changed(tmp_path, progress) is True
+    (tmp_path / "calc.py").unlink()
+    assert recipes.files_changed(tmp_path, progress) is True
