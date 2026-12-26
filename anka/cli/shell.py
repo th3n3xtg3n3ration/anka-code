@@ -57,7 +57,7 @@ from anka.agent.skills import find_skills
 from anka.agent.specialists import find_specialists
 from anka.agent.specs import Plan, Spec, SpecError, Task
 from anka.agent.websearch import WebSearch
-from anka.cli import actions, free_notes, language, route, update, ways
+from anka.cli import actions, free_notes, import_session, language, route, update, ways
 from anka.cli import together as copies
 from anka.cli import worktree as worktrees
 from anka.cli.commands import (
@@ -1385,6 +1385,9 @@ class AnkaInteractiveShell:
 
     async def _command_resume(self, argument: str) -> None:
         words = argument.strip()
+        if words.startswith("from "):
+            await self._resume_from(words[5:].strip().lower())
+            return
         if words and not (self.agent.sessions.storage_dir / f"{words}.json").is_file():
             await self._resume_search(words)
             return
@@ -1405,6 +1408,52 @@ class AnkaInteractiveShell:
             if not argument:
                 return
         self._resume(argument)
+
+    async def _resume_from(self, source: str) -> None:
+        """Take up a conversation of Claude Code or Codex that was kept for this folder."""
+        if source not in import_session.SOURCES:
+            raise RuntimeError(t("Say /resume from claude or /resume from codex"))
+        found = await asyncio.to_thread(
+            import_session.list_found, self.root_path, Path.home(), source
+        )
+        if not found:
+            raise RuntimeError(
+                t(
+                    "There is no conversation of {name} for this folder",
+                    name=import_session.SOURCES[source],
+                )
+            )
+        options = [
+            Option(
+                str(index),
+                printable(item.first_request)[:50],
+                f"{import_session.stamp(item.updated)} · "
+                + counted(item.turns, "{count} turn", "{count} turns"),
+            )
+            for index, item in enumerate(found)
+        ]
+        choice = await self.screen.choose_async(t("Which conversation?"), options) or ""
+        if not choice:
+            return
+        # Its text goes to the model from now on, so the user is asked first.
+        taken = await asyncio.to_thread(import_session.take, found[int(choice)])
+        if not taken.turns:
+            raise RuntimeError(t("That conversation has no request to take up"))
+        model = await asyncio.to_thread(self._model_name)
+        if not await self._yes(
+            t(
+                "The text of that conversation goes to the model {model} from now on. Go on?",
+                model=model,
+            )
+        ):
+            return
+        session = import_session.as_session(taken, str(self.root_path))
+        self.agent.sessions.save_session(session)
+        self._resume(session.session_id)
+        files = ", ".join(taken.files[: import_session.MAX_FILES_SHOWN]) or t("none")
+        self.console.print(
+            Text(f"  {t('Files it changed, as a list only:')} {printable(files)}", LOOK.muted)
+        )
 
     async def _resume_search(self, words: str) -> None:
         """Find conversations by the words in their titles, requests and answers.
