@@ -194,6 +194,7 @@ KEYS = (
     ("Up, in the empty box", "The text that Ctrl+C or Esc Esc cleared"),
     ("Tab on a long paste", "Show the text of the paste again"),
     ("?", "Show these keys in the box"),
+    ("Ctrl+Z", "Suspend Anka (macOS, Linux); fg brings it back"),
     ("Ctrl+C twice, Ctrl+D", "Leave"),
 )
 # What most people need; "/" and "/help" show these first.

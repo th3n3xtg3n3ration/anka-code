@@ -252,6 +252,8 @@ class AnkaCLIConfig(BaseModel):
     hooks: HooksConfig = Field(default_factory=HooksConfig)
     # How Anka asks for attention when it waits for the user or ends a long turn.
     notify: Literal["bell", "desktop", "off"] = "bell"
+    # How the input box edits: as usual, or with vim keys (the box then says INSERT or NORMAL).
+    editing: Literal["normal", "vim"] = "normal"
     unattended: UnattendedConfig = Field(default_factory=UnattendedConfig)
     git: GitConfig = Field(default_factory=GitConfig)
     # How hard the model thinks. Empty sends nothing about it, and the model decides.
@@ -311,6 +313,7 @@ PERSONAL_SETTINGS = (
     "lsp",
     "browser",
     "notify",
+    "editing",
     "memory",
     "instructions",
     "update_check",

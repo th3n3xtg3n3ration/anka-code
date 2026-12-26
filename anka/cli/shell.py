@@ -207,6 +207,7 @@ class AnkaInteractiveShell:
             ),
             self.root_path,
             self.console,
+            vim=self.cfg.editing == "vim",
             arguments={
                 "/model": lambda: [*self._usable_models(), "auto"],
                 "/mode": lambda: MODES,

@@ -20,12 +20,14 @@ from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion, ThreadedCompleter
 from prompt_toolkit.cursor_shapes import CursorShape, SimpleCursorShapeConfig
 from prompt_toolkit.document import Document
+from prompt_toolkit.enums import EditingMode
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.history import FileHistory, History, InMemoryHistory
 from prompt_toolkit.input.typeahead import clear_typeahead
 from prompt_toolkit.key_binding import KeyBindings, merge_key_bindings
 from prompt_toolkit.key_binding.bindings.auto_suggest import load_auto_suggest_bindings
+from prompt_toolkit.key_binding.vi_state import InputMode
 from prompt_toolkit.layout import AnyContainer, ConditionalContainer, HSplit, Layout, VSplit, Window
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
@@ -268,8 +270,10 @@ class TerminalComposer:
         resource_names: Callable[[], Iterable[str]] = tuple,
         prompt_input: Any = None,
         prompt_output: Any = None,
+        vim: bool = False,
     ) -> None:
         self.state = state
+        self.vim = vim
         self.root_path = root_path.resolve()
         self.console = console or Console()
         self.completer = AnkaCompleter(
@@ -303,6 +307,7 @@ class TerminalComposer:
                 ColorDepth.TRUE_COLOR if self.console.color_system == "truecolor" else None
             ),
             cursor=SimpleCursorShapeConfig(CursorShape.BLINKING_BEAM),
+            editing_mode=EditingMode.VI if vim else EditingMode.EMACS,
             erase_when_done=True,
             input=prompt_input,
             output=prompt_output,
@@ -443,6 +448,9 @@ class TerminalComposer:
         hint = self.status().hint
         mode = t(MODES[state.mode])
         left = hint or mode + ("  ⇧Tab" if width >= 60 else "")
+        if self.vim and not hint:
+            inserting = self.app.vi_state.input_mode == InputMode.INSERT
+            left = f"{t('INSERT') if inserting else t('NORMAL')}  {left}"
         right_parts = [clip(state.model_name, 32)]
         if width >= 90 and state.git_branch not in {"", "no git"}:
             right_parts.insert(0, clip(state.git_branch, 28))
@@ -659,6 +667,14 @@ class TerminalComposer:
         @bindings.add("c-s")
         def _draft(_event) -> None:
             self._put_aside()
+
+        if os.name == "posix":  # Windows has no such thing as a suspended program.
+
+            @bindings.add("c-z")
+            def _suspend(event) -> None:
+                event.app.suspend_to_background()
+                # Back from "fg", the box is drawn again on a clean screen.
+                event.app.renderer.clear()
 
         @bindings.add("up", filter=Condition(lambda: not buffer.text and self._cleared is not None))
         def _cleared_back(_event) -> None:
