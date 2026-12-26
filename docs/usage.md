@@ -508,6 +508,12 @@ change them like any file. `/spec run <name>` works on the next open task, on on
 or with `--all` on all of them. `anka spec run <name>` does the same unattended, on a copy, and keeps
 only tested changes unless you add `--allow-untested`. Specs in `.kiro/specs` are read too.
 
+When a requirement's sentence changes, the tasks that were finished with the old sentence are marked
+as changed, and nothing else. `anka spec update <name>` (or `/spec update <name>`, or in a plain
+sentence) redoes only those, each with the old and the new sentence in front of it. A gap that
+`/spec check-text` found can be left as it is; it stays left until the sentence changes. A task
+shows as working only while the process that runs it lives.
+
 ### Checking requirements with inputs nobody thought of
 
 `anka spec check <name>` (or `/spec check <name>` in the console, or by saying so in a plain
