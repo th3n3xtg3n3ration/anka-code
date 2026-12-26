@@ -14,7 +14,7 @@ import secrets
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from anka.cli.language import t
 from anka.execution.isolation import user_environment
@@ -85,30 +85,39 @@ def generated_name() -> str:
     return f"{secrets.choice(FIRST_WORDS)}-{secrets.choice(SECOND_WORDS)}-{secrets.token_hex(2)}"
 
 
-def _git(folder: Path, *args: str) -> subprocess.CompletedProcess:
+def _git(
+    folder: Path,
+    *args: str,
+    extra: Optional[Dict[str, str]] = None,
+    text: bool = True,
+    data: Optional[str] = None,
+) -> subprocess.CompletedProcess:
     # Git variables of the user's shell stay out: a repository must not pick the programs.
     env = {name: value for name, value in user_environment().items() if not name.startswith("GIT_")}
-    env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
+    env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", **(extra or {}))
     try:
         return subprocess.run(
             [*GIT, *args],
             cwd=str(folder),
             capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
+            text=text,
+            encoding="utf-8" if text else None,
+            errors="replace" if text else None,
             timeout=GIT_SECONDS,
             env=env,
-            stdin=subprocess.DEVNULL,
+            input=data,
+            stdin=None if data is not None else subprocess.DEVNULL,
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise WorktreeError(t("Git could not run: {problem}", problem=str(exc))) from exc
 
 
-def _done(folder: Path, *args: str) -> str:
+def _done(
+    folder: Path, *args: str, extra: Optional[Dict[str, str]] = None, data: Optional[str] = None
+) -> str:
     """Git's output; when Git fails, its own words as the error."""
-    result = _git(folder, *args)
+    result = _git(folder, *args, extra=extra, data=data)
     if result.returncode:
         raise WorktreeError(result.stderr.strip() or t("Git failed"))
     return result.stdout.strip()

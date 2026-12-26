@@ -324,6 +324,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka queue add\|list\|show\|cancel` | Manage queued tasks |
 | `anka --worktree [NAME]` | Start the console in its own Git worktree and branch, see below |
 | `anka worktree list\|remove NAME` | List the worktrees of consoles, or remove one that has nothing left in it |
+| `anka worktree together [NAME...] [--bring-in]` | Try copies together on one result; bring them in as uncommitted changes |
 | `anka work` | Run queued tasks without questions |
 | `anka usage` | Requests, tokens, and cost per day and per model (`--days`, `--json`) |
 | `anka sessions` | The saved conversations of this project (`--search`, `--limit`) |
@@ -1239,6 +1240,26 @@ a worktree with a build folder or a local `.env` is kept; caches such as `__pyca
 - `anka worktree list` shows the worktrees made for this project. `anka worktree remove NAME`
   removes one only when it has no uncommitted or ignored files and its commits are merged
   into the main folder's branch. It asks first. It only touches worktrees Anka made.
+
+### Bringing copies together
+
+`anka worktree together [NAME...]` tries the copies that have changes, together, before anything
+goes into the main folder. Each copy's files are read from a snapshot commit that Anka makes
+beside it, so the copy itself, its index and its running work are not touched. The output says,
+per copy, whether it goes in cleanly, which files conflict, and which copies change the same
+file, the same lines or the same function. Then the copies that merge in order are tried on one
+result, and the project's tests run once on it, in the sandbox.
+
+- Tests that fail only together: each copy that brings the failure is named, found by leaving
+  one copy out at a time (at most five copies are tried that way).
+- `anka worktree together NAME... --bring-in` puts the result into the main folder as uncommitted
+  changes, and `anka undo` takes them back. It refuses when the tests fail (leave out the copy
+  that brings the failure), and when the main folder has uncommitted changes in the same files.
+  It never commits, pushes or deletes a branch.
+- Copies are merged as Git merges them, but the Git calls run with hooks, the file monitor and
+  external diff tools switched off, so a repository's own hooks and config run nothing.
+- Symbolic links and ignored files are not brought in. Filters and merge drivers that a
+  repository defines in its own config are not switched off.
 
 ## Settings and files
 
