@@ -68,8 +68,13 @@ anka
 - **Sen yokken çalışır.** İşleri sıraya koyup `anka work` çalıştır: yalnızca
   testleri geçen değişiklikler uygulanır. İşler yan yana yürüyebilir, ucuz model
   başaramazsa daha güçlüsü devralabilir.
+- **İşi paylaştırır.** En çok dört alt ajan, projenin kopyaları üzerinde aynı anda çalışır;
+  sonuçlar projene sen onaylayınca girer.
+- **Ekranda gösterir.** `anka screen --open`, süren planı, görev kuyruğunu, belirtimleri ve
+  değişiklikleri gösteren yerel bir sayfa açar.
 - **GitHub sorunlarını çözer.** `anka issue 12` ya da bir etiket, test edilmiş bir
   pull request açar. `anka ci`, GitHub'da başarısız olan denetimleri düzeltir.
+  `anka review` bir pull request'i inceler.
 - **Siz yazarken test eder.** `anka watch`, her kayıttan sonra etkilenen testleri çalıştırır ve
   başarısız olanı düzeltmeyi önerir.
 - **Kodda yolunu bulur.** Kod haritası neyin nerede tanımlanıp kullanıldığını gösterir;
@@ -100,6 +105,7 @@ anka
 | `!git status` | Komutu kendin çalıştırırsın |
 | `/plan` | Dosyalara dokunmadan önce planlar |
 | `/review` · `/commit` · `/pr` | Değişiklikleri inceler, commit eder, pull request açar |
+| `/goal pytest` · `/loop 5m …` | Bir komut başarılı olana dek çalışır ya da bir isteği yineler |
 | `/undo` · `/rewind` | Son isteği geri alır ya da daha geriye döner |
 | `/remember` | Sonraki konuşmalar için not alır |
 | `/model` · `/theme` | Modeli, renkleri ve maskotu seçer |
@@ -117,7 +123,7 @@ Ayrıntılı belgeler İngilizcedir.
 - [Mimari](docs/architecture.md) ve [bilinen sınırlar](docs/limits.md)
 - [Güvenlik](SECURITY.md) · [Katkı](CONTRIBUTING.md) · [Değişiklikler](CHANGELOG.md)
 
-Anka Code daha genç: 0.22 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
+Anka Code daha genç: 0.24 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
 değişiklikleri yayına almadan önce oku.
 
 ## Lisans

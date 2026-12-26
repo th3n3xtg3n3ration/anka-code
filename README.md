@@ -68,8 +68,13 @@ anka
 - **Works while you are away.** Queue tasks and run `anka work`: only changes
   whose tests pass are applied. Tasks can run side by side, and a stronger model
   can take over when a cheap one fails.
+- **Shares the work.** Up to four sub-agents take whole tasks at the same time, on copies
+  of the project; you approve what comes back.
+- **Shows it on a screen.** `anka screen --open` is a local page with the running plan, the
+  task queue, specs, and changes.
 - **Solves GitHub issues.** `anka issue 12`, or a label, leads to a tested pull request.
-  `anka ci` fixes what failed GitHub checks complain about.
+  `anka ci` fixes what failed GitHub checks complain about, and `anka review` reviews a
+  pull request.
 - **Tests while you write.** `anka watch` runs the affected tests after each save and offers to
   fix what fails.
 - **Knows its way around.** A code map shows where things are defined and used, and
@@ -100,6 +105,7 @@ anka
 | `!git status` | Run a command yourself |
 | `/plan` | Think a change through before touching files |
 | `/review` · `/commit` · `/pr` | Check your changes, commit them, open a pull request |
+| `/goal pytest` · `/loop 5m …` | Work until a command succeeds, or repeat a request |
 | `/undo` · `/rewind` | Take back the last request, or go back further |
 | `/remember` | Note something for all later conversations |
 | `/model` · `/theme` | Choose the model, the colors, and the mascot |
@@ -115,7 +121,7 @@ The small phoenix in the corner shows what Anka is doing.
 - [Architecture](docs/architecture.md) and [known limits](docs/limits.md)
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-Anka Code is young: version 0.22 is an alpha. Use it in projects under version
+Anka Code is young: version 0.24 is an alpha. Use it in projects under version
 control, and read its changes before you ship them.
 
 ## License

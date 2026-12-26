@@ -1,6 +1,6 @@
 # Known limits
 
-What Anka Code cannot do yet, or where you should be careful. Version 0.22.
+What Anka Code cannot do yet, or where you should be careful. Version 0.24.
 
 | Area | Limit |
 | --- | --- |
@@ -13,6 +13,12 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.22.
 | Code map | Definitions in languages other than Python are recognized by patterns, so unusual formatting is missed. Uses are matched by name, not by type; after an edit, at most four changed names are followed. Renaming goes by the name alone, so the model has to put back what means something else. |
 | Own agents | They advise and cannot change files. `tools` in files made for other programs is ignored. |
 | GitHub | `anka issue` needs the GitHub CLI and works with the remote `origin`. `anka ci` reads GitHub Actions only, not checks of other services. |
+| `anka screen` | Read-only: approvals and changes stay in the terminal. A rename shows as one deleted and one new file. |
+| Sub-agents | At most six per request. A local model works on their tasks one after the other. |
+| `/goal` | The command runs in the sandbox, so it cannot need the network. Anka notices when the work changed the script that the command starts, but not what that script reads in turn. |
+| `anka review` | Only committed changes, up to 150,000 characters of diff. Tried with stand-ins for GitHub, not yet on real pull requests. |
+| `anka acp` | Not tried in a real editor yet. |
+| Notes | Kept by the path of the project, so a moved project starts without them. |
 | PDF | Text only: no pictures, and tables lose their shape. |
 | Linters | Only new lines of a linter's output count as new problems, so an old problem can show up again when its text changes. |
 | Imports | After an edit, Anka names the files that import the changed one, for Python, JavaScript, and TypeScript only, judged by their import lines. |

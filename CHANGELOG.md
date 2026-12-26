@@ -3,6 +3,51 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.24.0 (2026-12-26)
+
+New for you:
+
+- `anka screen [--open]` shows a project's work on a local, read-only page: the running plan, the
+  task queue, specs, changes and sessions. It listens on this computer only, behind an address
+  that is new each time, and never starts programs that a repository names in its Git settings.
+- Sub-agents: the model can give up to four whole tasks to sub-agents that work at the same time
+  and share one budget. Those that write work on a copy and can run tests in the sandbox. Nothing
+  reaches your project before each file passes your usual approval. `/agents` lists them.
+- `/goal <command> [-- task]` keeps working until your command succeeds, and says so when the work
+  changed tests on the way. `anka queue add --until "COMMAND"` does the same for a queued task.
+- `/loop 5m <request>` repeats a request, at most 20 times. Anka can also watch a running program
+  for a line such as "ready".
+- `anka review [--pr N | --base BRANCH] [--comment]` reviews a branch or a pull request without
+  running anything from it. Its rules come from the base branch. It never approves or merges.
+- Without a `lint` setting, Anka runs the type checker that the project already uses (pyright,
+  mypy, `tsc`, `go vet`) once its change is done. **This is on by default**; one that takes more than
+  20 seconds is left out for the session, and `lint: false` turns it off.
+- `/context` shows where the tokens go, and `/btw` answers a side question that is not kept.
+  `/context` used to be another name for `/usage`.
+- The up arrow in an empty box takes the last queued request back.
+- `git.auto_commit` commits what a request changed once its tests passed. Off by default. Your own
+  Git hooks do not run for these commits.
+
+New for unattended work and settings:
+
+- Commands can have the access `net` (macOS): the sandbox, plus the hosts you list in
+  `sandbox.allowed_hosts`, on port 443. Anka asks each time; unattended work needs
+  `sandbox.unattended: true` as well. An allowed host can also receive data: see SECURITY.md. Your
+  earlier `allow` rules do not grant it.
+- MCP servers in unattended work, by name: `unattended.mcp_servers` or `anka run --mcp NAME`.
+  Per server: `tools: {only, except}`, `approve: read-only`, `start_seconds`, `call_seconds`.
+  Pictures from their tools reach the model, and changed tool lists are read again.
+- `anka run --trajectory FILE` keeps every step of a run, and `anka inspect FILE` shows them.
+- `endpoints.<name>.headers` and `query`, with `${NAME}` from the environment.
+
+Fixes:
+
+- On Windows, a `git.exe` or other program that lies in the project no longer runs in place of the
+  real one.
+- Provider keys are not sent on when a server redirects to another host or from https to http.
+- A model that repeats a failing call, or goes back and forth between two calls with the same
+  results, is stopped sooner.
+
 ## 0.23.0 (2026-12-26)
 
 New for programs and scripts:
