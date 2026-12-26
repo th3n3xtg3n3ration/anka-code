@@ -7,6 +7,7 @@ import pytest
 
 from anka.bench_tasks import ALL_TASKS
 from anka.execution import validation
+from anka.execution.behaviour import first_difference
 from anka.execution.changes import FileChange
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from tests.scripted import MODEL, call
@@ -243,3 +244,28 @@ async def test_the_engine_tells_the_model_once_when_the_change_has_tests(tmp_pat
     assert report.behaviour and report.behaviour[0].startswith("total(")
     notes = [str(item.content) for item in gateway.requests[-1].messages]
     assert sum("on the same calls" in note for note in notes) == 1
+
+
+@needs_sandbox
+async def test_new_files_new_parameters_and_number_types_are_no_change_of_behaviour(
+    tmp_path, python
+):
+    write(tmp_path, {"m.py": "def rate(n):\n    return n / 2\n"})
+    changes = [
+        change(
+            tmp_path, "m.py", "def rate(n, by=2):\n    return n // by if n % by == 0 else n / by\n"
+        ),
+        change(tmp_path, "extra.py", "def twice(n):\n    return n * 2\n"),
+        change(
+            tmp_path,
+            "test_m.py",
+            "from extra import twice\nfrom m import rate\n\n\n"
+            "def test_it():\n    assert rate(4) == 2 and rate(9, 3) == 3 and twice(2) == 4\n",
+        ),
+    ]
+    assert texts(await differences(tmp_path, changes)) == []
+
+
+def test_not_a_number_is_the_same_as_itself():
+    answer = [{"r": {"t": "float", "v": "nan"}}]
+    assert first_difference(answer, [dict(answer[0])]) is None

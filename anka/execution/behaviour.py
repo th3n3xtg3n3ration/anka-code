@@ -53,11 +53,13 @@ class Difference:
 
 
 def modules_of(changes: Sequence[FileChange]) -> Dict[str, str]:
-    """Return the changed Python files that are not tests, with their module names."""
+    """Return the edited Python files that are not tests, with their module names."""
     found = {}
     for item in changes:
-        if not item.path.endswith(".py") or item.after is None or decides_tests(item.path):
+        if not item.path.endswith(".py") or decides_tests(item.path):
             continue
+        if item.before is None or item.after is None:
+            continue  # Only code that was there before can answer differently now.
         parts = list(Path(item.path).with_suffix("").parts)
         if parts[:1] == ["src"]:
             parts = parts[1:]
@@ -378,16 +380,35 @@ def _read(text: str) -> Tuple[Dict[int, List[Dict[str, Any]]], Set[int], Set[int
 def first_difference(
     old: Optional[List[Dict[str, Any]]], new: Optional[List[Dict[str, Any]]]
 ) -> Optional[int]:
-    """The first step at which the two answers differ; attributes and functions that exist on one side only are not compared."""
+    """The first step at which the two answers differ.
+
+    Attributes and functions that exist on one side only are not compared.
+    """
     if old is None or new is None:
         return None
     for index in range(min(len(old), len(new))):
-        before, now = _shared(old[index], new[index])
+        before, now = map(_by_value, _shared(old[index], new[index]))
         if "absent" in before or "absent" in now:
             continue
+        if before.get("e") == "TypeError":
+            return None  # Such as a new parameter: the old code never took this call.
         if before != now:
             return index
     return None
+
+
+def _by_value(value: Any) -> Any:
+    """An answer without the type of its numbers: 2.0 and 2 are the same to a caller."""
+    if isinstance(value, dict):
+        if value.get("t") == "float":
+            number = float(value["v"])
+            if number != number:
+                return "nan"  # Not equal to itself, so it would always differ.
+            return int(number) if number.is_integer() else number
+        return {name: _by_value(item) for name, item in value.items()}
+    if isinstance(value, list):
+        return [_by_value(item) for item in value]
+    return value
 
 
 def _shared(before: Dict[str, Any], now: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:

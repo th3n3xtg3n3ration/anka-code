@@ -260,7 +260,7 @@ class WorkspaceValidator:
         if passed.duration_seconds > MAX_BEHAVIOUR_TEST_SECONDS:
             return []
         self._cancelled = threading.Event()
-        return await asyncio.to_thread(self.behaviour, changes)
+        return await in_thread(lambda: self.behaviour(changes), self._cancelled)
 
     async def condition_async(self, command: str, changes: Sequence[FileChange]) -> ConditionResult:
         """Run the user's command off the event loop, stopping it on cancellation."""
