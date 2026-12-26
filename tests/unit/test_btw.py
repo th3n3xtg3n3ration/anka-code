@@ -38,13 +38,12 @@ def test_btw_needs_a_question(console_shell):  # noqa: F811
     assert console_shell.agent.gateway.requests == []
 
 
-def test_btw_stays_inside_the_task_budget(console_shell):  # noqa: F811
-    gateway = ScriptedGateway("never")
+def test_btw_is_one_request_capped_by_max_tokens(console_shell):  # noqa: F811
+    gateway = ScriptedGateway("short")
     console_shell.agent.gateway = gateway
-    console_shell.agent.max_budget_usd = 0.5
-    with pytest.raises(RuntimeError, match="budget"):
-        asyncio.run(console_shell.agent.aside("why", "m", TaskUsage(cost_usd=1.0)))
-    assert gateway.requests == []
+    asyncio.run(console_shell.agent.aside("why", "m", TaskUsage()))
+    assert len(gateway.requests) == 1
+    assert gateway.requests[0].max_tokens == 2_048
 
 
 def test_btw_includes_the_conversation(console_shell):  # noqa: F811

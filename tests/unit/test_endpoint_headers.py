@@ -1,15 +1,24 @@
 """Headers and query of custom endpoints: values from the environment, and never sent on."""
 
+import asyncio
 import json
 import threading
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
 from anka.cli.config import ConfigManager
 from anka.cli.config.manager import EndpointConfig
+from anka.gateway import router
 from anka.models.adapters import http
-from anka.models.adapters.compatible import CompatibleAdapter, endpoint_headers, endpoint_url
+from anka.models.adapters.compatible import (
+    CompatibleAdapter,
+    endpoint_headers,
+    endpoint_url,
+    list_endpoint_models,
+)
+from anka.protocols.messages import AnkaMessage, MessageRole
 
 
 def serve(routes):
@@ -17,6 +26,10 @@ def serve(routes):
     seen = []
 
     class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            self.do_GET()
+
         def do_GET(self):
             seen.append((self.path, {k.lower(): v for k, v in self.headers.items()}))
             status, location, document = routes.get(self.path.partition("?")[0], (200, "", {}))
@@ -116,3 +129,44 @@ def test_a_project_file_cannot_add_endpoint_headers(tmp_path, monkeypatch):
         encoding="utf-8",
     )
     assert ConfigManager(workspace_path=project).load_config().endpoints == {}
+
+
+def test_one_missing_variable_does_not_hide_the_other_servers(monkeypatch):
+    monkeypatch.delenv("NOT_SET_ANYWHERE", raising=False)
+    broken = EndpointConfig(url="http://127.0.0.1:9/v1", headers={"k": "${NOT_SET_ANYWHERE}"})
+    working = EndpointConfig(url="http://127.0.0.1:9/v1", models=["m"])
+    assert list_endpoint_models(broken) == []
+    assert router.endpoint_models({"bad": broken, "good": working}) == ["good/m"]
+
+
+def test_a_request_to_the_broken_server_names_the_variable(monkeypatch):
+    monkeypatch.delenv("NOT_SET_ANYWHERE", raising=False)
+    broken = EndpointConfig(url="http://127.0.0.1:9/v1", headers={"k": "${NOT_SET_ANYWHERE}"})
+    message = [AnkaMessage(MessageRole.USER, "hi")]
+    with pytest.raises(RuntimeError, match="NOT_SET_ANYWHERE is not set"):
+        asyncio.run(CompatibleAdapter("m", "bad", broken).complete(message))
+
+
+def test_a_step_down_from_https_to_http_drops_the_headers():
+    request = urllib.request.Request("https://127.0.0.1:9/a", headers={"Api-key": "k"})
+    handler = http._KeepHeadersOnTheHost()
+    downgraded = handler.redirect_request(request, None, 302, "Found", {}, "http://127.0.0.1:9/b")
+    assert downgraded.headers == {} and downgraded.unredirected_hdrs == {}
+    kept = handler.redirect_request(request, None, 302, "Found", {}, "https://127.0.0.1:9/b")
+    assert kept.headers == {"Api-key": "k"}
+
+
+def test_a_failing_request_does_not_show_the_query_secret(servers, monkeypatch):
+    monkeypatch.setenv("QSECRET", "qsecret-value-9")
+    echo = {"error": {"message": "rejected /ok/chat/completions?api-version=qsecret-value-9"}}
+    base, _seen = servers({"/ok/chat/completions": (401, "", echo)})
+    assert base.startswith("http://127.0.0.1:")
+    endpoint = EndpointConfig(url=f"{base}/ok", query={"api-version": "${QSECRET}"})
+    message = [AnkaMessage(MessageRole.USER, "hi")]
+    with pytest.raises(RuntimeError) as caught:
+        asyncio.run(CompatibleAdapter("m", "mine", endpoint).complete(message))
+    text = str(caught.value)
+    assert "Provider HTTP 401" in text
+    assert "qsecret" not in text
+    assert f"{base}/ok/chat/completions?" not in text
+    assert "qsecret" not in repr(caught.value.__cause__)

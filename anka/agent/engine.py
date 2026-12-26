@@ -98,6 +98,8 @@ class TurnReport:
     status: str = "done"
     text: str = ""
     changed: List[str] = field(default_factory=list)
+    # Changed files that someone else saved while the request ran; not safe to commit.
+    mixed: List[str] = field(default_factory=list)
     usage: TaskUsage = field(default_factory=TaskUsage)
     validation: Optional[ValidationReport] = None
     seconds: float = 0.0
@@ -303,6 +305,7 @@ class Agent:
             self._answer_open_calls()
             checkpoint.finish()
             report.changed = point.changed = checkpoint.changed
+            report.mixed = checkpoint.mixed
             report.seconds = time.monotonic() - started
             self._save(request, model, report)
         return report
@@ -839,13 +842,11 @@ class Agent:
         self.context_tokens = _estimate(self.messages)
 
     async def aside(self, question: str, model: str, usage: TaskUsage) -> str:
-        """Answer a side question with the conversation as context; nothing is stored."""
-        # The same budget as the requests of a task; a side question must not get around it.
-        if self.max_budget_usd is not None and usage.cost_usd >= self.max_budget_usd:
-            raise RuntimeError(
-                f"This request has used its budget of ${self.max_budget_usd:.2f} "
-                "(budget.max_usd_per_task in the configuration)"
-            )
+        """Answer a side question with the conversation as context; nothing is stored.
+
+        No task budget applies: no task runs between requests, so the question is one
+        request, and max_tokens bounds what it can cost.
+        """
         messages = _plain([*self._to_send(), AnkaMessage(MessageRole.USER, question)])
         response = await self.gateway.execute_request(
             GatewayRequest(

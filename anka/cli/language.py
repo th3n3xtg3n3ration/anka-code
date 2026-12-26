@@ -454,6 +454,10 @@ TURKISH: Dict[str, str] = {
     "(no answer)": "(yanıt yok)",
     "Not committed: {why}": "Commit yapılmadı: {why}",
     "Committed: {files}": "Commit edildi: {files}",
+    "Not committed: the repository's own Git settings would start programs ({keys})": (
+        "Commit yapılmadı: deponun kendi Git ayarları program başlatır ({keys})"
+    ),
+    "Left out, not committed: {files}": "Commit dışında bırakıldı: {files}",
     "Clear the screen": "Ekranı temizle",
     "List tasks for later, or add / cancel one": "Sonraki işleri listele, ekle ya da iptal et",
     "Work through the queue without questions": "Sıradaki işleri soru sormadan yap",

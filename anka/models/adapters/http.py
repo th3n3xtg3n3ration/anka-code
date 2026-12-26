@@ -51,18 +51,22 @@ def _retry_after(headers: Any) -> Optional[float]:
 
 
 class _KeepHeadersOnTheHost(urllib.request.HTTPRedirectHandler):
-    """Keys and custom headers are not sent on to another host after a redirect."""
+    """Keys and custom headers are not sent on after a redirect that leaves the server."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if redirected is not None and _host(newurl) != _host(req.full_url):
+        if redirected is not None and not _same_server(req.full_url, newurl):
             redirected.headers.clear()
             redirected.unredirected_hdrs.clear()
         return redirected
 
 
-def _host(url: str) -> str:
-    return urlsplit(url).netloc.lower()
+def _same_server(original: str, target: str) -> bool:
+    """The same host, and no step down from https to http."""
+    before, after = urlsplit(original), urlsplit(target)
+    if before.netloc.lower() != after.netloc.lower():
+        return False
+    return not (before.scheme.lower() == "https" and after.scheme.lower() != "https")
 
 
 _OPENER = urllib.request.build_opener(_KeepHeadersOnTheHost)

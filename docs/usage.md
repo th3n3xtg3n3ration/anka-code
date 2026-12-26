@@ -676,10 +676,18 @@ git:
 ```
 
 When a request in the console changed files and its tests passed, Anka commits
-exactly those files, with the request's first words as the message. Files that already
-had changes before the request are left out, and so is anything you staged yourself.
-Hooks of the repository do not run, nothing is pushed, and a folder that is not the top
-of a Git repository is skipped.
+exactly those files, with the request's first words as the message. It leaves out:
+
+- files that already had changes before the request, and anything you staged yourself;
+- files that you saved while the request ran;
+- files that Git ignores.
+
+Your own Git hooks, such as a pre-commit check, do not run for these commits: Anka
+turns hooks off, so checks they would run are skipped. Nothing is pushed.
+
+A repository whose own `.git/config` sets a filter (`filter.*.clean`, `filter.*.process`)
+or a signing program (`gpg.program`) is not committed to; the console says why. A folder
+that is not the top of a Git repository is skipped.
 
 Conversations, the queue, restore points, and history are kept in `~/.anka`.
 `ANKA_CONFIG_DIR` moves that folder, `ANKA_LANG=en|tr` sets the first language.

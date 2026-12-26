@@ -48,6 +48,24 @@ def is_local(endpoint: EndpointConfig) -> bool:
     return LOCAL_HOST.match(endpoint.url) is not None
 
 
+def scrubbed(message: str, endpoint: EndpointConfig) -> str:
+    """Hide the query and the keys of an endpoint in a message, since they may be secrets."""
+    secrets: List[str] = [os.environ.get(endpoint.api_key_env, "")] if endpoint.api_key_env else []
+    try:
+        secrets += [
+            expanded(value) for value in [*endpoint.query.values(), *endpoint.headers.values()]
+        ]
+        full = endpoint_url(endpoint, "chat/completions")
+    except RuntimeError:
+        full = ""  # The variable is missing; there is no address to show, nor values to hide.
+    text = message
+    if full and "?" in full:
+        text = text.replace(full, full.split("?", 1)[0])
+    for secret in sorted({item for item in secrets if len(item) >= 3}, key=len, reverse=True):
+        text = text.replace(secret, "***")
+    return text
+
+
 def list_endpoint_models(endpoint: EndpointConfig, timeout: float = 5.0) -> List[str]:
     """Return the configured models, or else those the server names."""
     if endpoint.models:
@@ -56,7 +74,8 @@ def list_endpoint_models(endpoint: EndpointConfig, timeout: float = 5.0) -> List
         url = endpoint_url(endpoint, "models")
         found = get_json(url, endpoint_headers(endpoint), timeout=timeout).get("data", [])
         return [str(model["id"]) for model in found]
-    except (ProviderError, ValueError, KeyError, TypeError, AttributeError):
+    except (ProviderError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
+        # One server with a missing variable must not hide the others; a request names it.
         return []
 
 
@@ -76,6 +95,20 @@ class CompatibleAdapter(OpenAIAdapter):
 
     def headers(self) -> Dict[str, str]:
         return endpoint_headers(self.endpoint)
+
+    async def complete(self, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return await super().complete(*args, **kwargs)
+        except Exception as exc:
+            # Errors go to the user and to logs; neither may show the query or the keys.
+            error: Any = exc
+            seen: set = set()
+            while error is not None and id(error) not in seen:
+                seen.add(id(error))
+                if error.args:
+                    error.args = tuple(scrubbed(str(item), self.endpoint) for item in error.args)
+                error = error.__cause__ or error.__context__
+            raise
 
     def takes_effort(self) -> bool:
         return True  # The name says nothing here; a server that refuses is asked again.
