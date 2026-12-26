@@ -409,3 +409,20 @@ def test_the_goal_command_line_stops_when_the_command_passes(root, monkeypatch):
     assert result.exit_code == 0, result.output
     assert "The goal is met" in result.output
     assert HelperStore(root, "reviewer").goal() == {"text": "add works", "command": "make check"}
+
+
+def test_follow_ups_wait_for_the_user_even_when_every_run_adds_one(root, monkeypatch):
+    store = HelperStore(root, "reviewer")
+    store.add_task("first")
+    store.add_task("second")
+
+    async def always_follow_up(_root, _specialist, store, _gateway, _model, _budget, task):
+        store.set_state(task["id"], "done", "ok")
+        store.add_task("one more, always")
+        return cli.Result(task["id"], "done", "ok")
+
+    monkeypatch.setattr(cli, "run_task", always_follow_up)
+    results = asyncio.run(cli.work_open(root, _specialist(root), store, None, "m", 1.0))
+    assert [result.number for result in results] == [1, 2]
+    open_now = [task for task in store.tasks() if task["state"] == "open"]
+    assert len(open_now) == 2 and all(task["text"] == "one more, always" for task in open_now)

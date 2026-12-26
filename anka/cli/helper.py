@@ -297,12 +297,20 @@ async def work_open(
     budget: float,
     only_first: bool = False,
 ) -> List[Result]:
-    """Do the open tasks one after the other, sharing the budget; stop when it is spent."""
+    """Do the tasks open when the user said yes, one after the other, sharing the budget.
+
+    Follow-ups that the runs add wait for the user: they are not taken here, so a helper that
+    always adds one cannot keep this going.
+    """
     results: List[Result] = []
     spent = 0.0
     store.recover()
+    asked = {task["id"] for task in store.tasks() if task["state"] == "open"}
     while True:
-        task = store.next_open()
+        task = next(
+            (item for item in store.tasks() if item["id"] in asked and item["state"] == "open"),
+            None,
+        )
         if task is None:
             break
         left = budget - spent
