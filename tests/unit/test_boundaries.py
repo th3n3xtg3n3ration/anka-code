@@ -10,7 +10,7 @@ from anka.execution.boundaries import MAX_TRIES, twists
 from anka.execution.changes import FileChange
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from tests.scripted import MODEL, call
-from tests.unit.test_agent import YES, make, needs_sandbox
+from tests.unit.test_agent import YES, make, needs_commands, needs_sandbox
 from tests.unit.test_unattended import make as make_executor
 
 
@@ -109,7 +109,7 @@ async def test_a_default_nobody_decided_is_found_until_a_test_does(tmp_path, mon
     assert await unnoticed(tmp_path, changes) == []
 
 
-@needs_sandbox
+@needs_commands
 @pytest.mark.skipif(not shutil.which("npm"), reason="npm is not installed")
 async def test_a_javascript_default_is_found(tmp_path):
     (tmp_path / "package.json").write_text('{"scripts": {"test": "node p.test.js"}}')

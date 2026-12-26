@@ -108,7 +108,9 @@ try:
     os.close(os.open(os.devnull, os.O_RDWR))
 except OSError:  # Windows Server keeps it closed.
     os.devnull = os.path.join(HERE, "nothing")
-others = [path for path in sys.path if os.path.abspath(path) != HERE]
+# What stands before this folder has had its turn: the line trace calls this file itself.
+places = [os.path.abspath(path) for path in sys.path]
+others = sys.path[places.index(HERE) + 1 :] if HERE in places else []
 spec = importlib.machinery.PathFinder.find_spec("sitecustomize", others)
 if spec is not None and spec.loader is not None:
     spec.loader.exec_module(importlib.util.module_from_spec(spec))

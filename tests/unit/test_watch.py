@@ -26,6 +26,7 @@ from anka.execution.validation import ValidationReport, ValidationStatus, Worksp
 from anka.execution.watching import ProjectFiles
 from tests.scripted import ScriptedGateway
 from tests.unit.test_affected_first import root as shop  # noqa: F401
+from tests.unit.test_agent import needs_commands
 from tests.unit.test_unattended import (  # noqa: F401
     FIX,
     FIXED,
@@ -533,7 +534,7 @@ def test_what_happens_at_the_moment_is_translated():
     assert len(shown) >= 3 and set(shown) <= set(language.TURKISH)
 
 
-@needs_sandbox
+@needs_commands
 @pytest.mark.parametrize("name", ["SIGINT", "SIGTERM"])
 def test_a_signal_ends_the_command_and_its_tests(tmp_path, name):
     seconds = f"{time.time_ns() % 10**7 + 10**6}"  # To recognize the process.

@@ -12,7 +12,7 @@ from anka.bench_tasks import ALL_TASKS
 from anka.protocols.messages import AnkaMessage, MessageRole
 from tests.scripted import MODEL, ScriptedGateway, call
 from tests.unit.bench_hard_more_solutions import SOLUTIONS as MORE_SOLUTIONS
-from tests.unit.test_agent import needs_sandbox
+from tests.unit.test_agent import needs_commands, needs_sandbox
 
 
 @pytest.fixture(autouse=True)
@@ -253,6 +253,8 @@ def build(task, folder, changes=()):
 async def test_a_right_solution_counts_and_the_start_does_not(task, tmp_path):
     if task.needs and shutil.which(task.needs) is None:
         pytest.skip(f"{task.needs} is not installed")
+    if WINDOWS and any(not name.endswith(".py") for name in SOLUTIONS[task.name]):
+        pytest.skip("the sandbox of Windows runs only Python")
     (tmp_path / "start").mkdir()
     assert await judge(task, build(task, tmp_path / "start"))
     (tmp_path / "end").mkdir()
@@ -305,7 +307,7 @@ path.write_text(text.replace("number * size", "(number - 1) * size"))
 """
 
 
-@needs_sandbox
+@needs_commands
 async def test_other_agents_do_the_same_tasks(tmp_path):
     (tmp_path / "fixer.py").write_text(FIXER, encoding="utf-8")
     python = shutil.which("python3")

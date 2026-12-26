@@ -37,3 +37,46 @@ jobs:
 
       - name: Try to get out as a normal user
         run: python tools/as_normal_user.py -m pytest -q -rs --tb=short tests/unit/test_winbox.py tests/unit/test_isolation.py tests/unit/test_zz_debug.py
+
+  before:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: 7680cb78177b309381e110b4cd031ebbddded03a
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -q -e ".[dev,api]"
+      - run: pytest -q --tb=short tests/unit/test_acp.py tests/unit/test_agent.py tests/unit/test_killed.py
+
+  suite:
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows-2025, windows-11-arm]
+        part: ["1/5", "2/5", "3/5", "4/5", "5/5"]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install -q -e ".[dev,api]"
+
+      - name: Run tests
+        env:
+          ANKA_TEST_PART: ${{ matrix.part }}
+          ANKA_TEST_SANDBOX: "1"
+        run: pytest -q -rs --tb=short --durations=8

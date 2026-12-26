@@ -10,7 +10,7 @@ from anka.cli.config import ConfigManager
 from anka.cli.config.manager import ConfigError
 from anka.execution.isolation import isolation_available
 from tests.scripted import MODEL, call
-from tests.unit.test_agent import make, project  # noqa: F401
+from tests.unit.test_agent import make, needs_commands, project  # noqa: F401
 
 needs_sandbox = pytest.mark.skipif(not isolation_available(), reason="no sandbox")
 
@@ -360,7 +360,7 @@ async def test_allow_rules_spare_the_question_in_ask_mode_only_for_what_they_nam
     assert (project / "docs" / "a.md").exists() and not (project / "b.md").exists()
 
 
-@needs_sandbox
+@needs_commands
 @pytest.mark.parametrize("mode", ["auto", "unattended"])
 async def test_a_command_cannot_edit_what_the_editing_tools_may_not(project, mode):  # noqa: F811
     (project / "migrations").mkdir()

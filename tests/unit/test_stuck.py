@@ -161,9 +161,9 @@ async def test_edits_between_failing_tries_do_not_stop_the_loop(tmp_path):
 
 
 async def test_a_sed_fix_by_a_command_counts_as_a_change(tmp_path):
-    from anka.execution.isolation import isolation_available
+    from anka.execution.isolation import commands_isolated
 
-    if not isolation_available():
+    if not commands_isolated():
         import pytest
 
         pytest.skip("no sandbox")

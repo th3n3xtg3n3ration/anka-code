@@ -33,6 +33,7 @@ from anka.execution.workspace_copy import WorkspaceCopy
 from anka.kernel.store import TaskStore
 from anka.workspace import config_root, is_protected
 from anka.workspace_index import WorkspaceIndex
+from tests.unit.test_agent import needs_commands
 
 posix = pytest.mark.skipif(os.name == "nt", reason="needs links, signals, or names of POSIX")
 sandboxed = pytest.mark.skipif(not isolation_available(), reason="no sandbox on this system")
@@ -306,7 +307,7 @@ def execute(project, command, access="write"):
         box.close()
 
 
-@sandboxed
+@needs_commands
 @pytest.mark.parametrize("access", ["read", "write"])
 def test_commands_cannot_read_env_files_in_any_folder(project, access):
     for folder in ("", "sub/", "apps/api/deep/"):
@@ -331,7 +332,7 @@ def test_certificates_of_installed_packages_stay_readable(project):
     assert secret_files(project) == [project / "deploy" / "live" / "tls.key"]
 
 
-@sandboxed
+@needs_commands
 def test_commands_cannot_move_the_project_away(project):
     git(project, "init", "-q")
     (project / "a.py").write_text("x = 1\n")
@@ -342,7 +343,7 @@ def test_commands_cannot_move_the_project_away(project):
     assert (project / ".git" / "HEAD").exists()
 
 
-@sandboxed
+@needs_commands
 def test_commands_cannot_change_the_git_settings_of_submodules(project):
     git(project, "init", "-q")
     for name in ("vendor/one", "two"):
@@ -414,7 +415,7 @@ def test_a_daemon_without_its_environment_does_not_survive(tmp_path):
     assert ended(int((tmp_path / "pid").read_text()), 2.0)
 
 
-@sandboxed
+@needs_commands
 def test_a_copy_does_not_lead_back_to_the_secrets_of_the_project(project, tmp_path):
     git(project, "init", "-q")
     (project / ".venv").mkdir()

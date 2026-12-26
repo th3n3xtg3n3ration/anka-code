@@ -7,7 +7,7 @@ import pytest
 from anka.agent.specialists import find_specialists
 from anka.agent.symbols import CodeMap, symbols_of
 from tests.scripted import MODEL, ScriptedGateway, call
-from tests.unit.test_agent import make, needs_sandbox, project  # noqa: F401
+from tests.unit.test_agent import make, needs_commands, needs_sandbox, project  # noqa: F401
 from tests.unit.test_research import ByConversation
 
 SOURCES = {
@@ -172,7 +172,7 @@ async def test_without_agents_the_tool_does_not_exist(project):  # noqa: F811
     assert "ask_agent" not in {item["name"] for item in gateway.requests[0].tools}
 
 
-@needs_sandbox
+@needs_commands
 async def test_an_own_agent_may_look_with_commands(project):  # noqa: F811
     (project / ".anka" / "agents").mkdir(parents=True)
     (project / ".anka" / "agents" / "a.md").write_text(AUDITOR)

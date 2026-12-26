@@ -19,7 +19,7 @@ from anka.execution.source_maps import report_ranges, segments
 from anka.execution.untested_ranges import lines_not_run, script_ranges
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.execution.workspace_copy import link_dependencies
-from tests.unit.test_agent import needs_sandbox
+from tests.unit.test_agent import needs_commands
 
 PASSED, FAILED = ValidationStatus.PASSED, ValidationStatus.FAILED
 needs_node = pytest.mark.skipif(shutil.which("npm") is None, reason="no npm")
@@ -115,7 +115,7 @@ def compiled(root, contents):
     )
 
 
-@needs_sandbox
+@needs_commands
 @needs_node
 async def test_what_ran_is_carried_over_to_typescript(tmp_path):
     compiled(tmp_path, SOURCE)
@@ -123,7 +123,7 @@ async def test_what_ran_is_carried_over_to_typescript(tmp_path):
     assert await untested(tmp_path, change("price.ts", SOURCE)) == {"price.ts": [11, 19]}
 
 
-@needs_sandbox
+@needs_commands
 @needs_node
 @pytest.mark.parametrize("contents", [SOURCE.replace("9", "8"), None])
 async def test_code_compiled_from_an_older_text_says_nothing(tmp_path, contents):
@@ -389,14 +389,14 @@ def jest(tmp_path):
     return root
 
 
-@needs_sandbox
+@needs_commands
 @needs_node
 async def test_the_report_of_jest_names_new_lines(jest):
     text = "export const a = (x?: number) => {\n  return x\n}\n"
     assert await untested(jest, change("src/a.ts", text)) == {"src/a.ts": [2]}
 
 
-@needs_sandbox
+@needs_commands
 @needs_node
 async def test_jest_runs_only_related_tests_after_a_save(jest):
     validator = WorkspaceValidator(jest)
@@ -413,7 +413,7 @@ async def test_jest_runs_only_related_tests_after_a_save(jest):
     assert report.status is FAILED and report.affected_only
 
 
-@needs_sandbox
+@needs_commands
 @needs_node
 async def test_related_tests_run_first_and_never_decide_alone(jest):
     validator = WorkspaceValidator(jest)
@@ -426,7 +426,7 @@ async def test_related_tests_run_first_and_never_decide_alone(jest):
     assert "ran 12" in report.output
 
 
-@needs_sandbox
+@needs_commands
 @needs_node
 async def test_node_runs_only_affected_tests(tmp_path):
     test = "const assert = require('node:assert')\nrequire('node:test')('it', () => %s)\n"

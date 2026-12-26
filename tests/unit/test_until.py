@@ -9,6 +9,7 @@ from anka.cli.main import app
 from anka.execution.changes import FileChange
 from anka.execution.validation import ConditionResult, WorkspaceValidator
 from tests.scripted import ScriptedGateway
+from tests.unit.test_agent import needs_commands
 from tests.unit.test_unattended import (
     BREAK,
     FIX,
@@ -183,7 +184,7 @@ async def test_the_budget_ends_the_rounds(project):  # noqa: F811
 # The command itself ---------------------------------------------------------
 
 
-@needs_sandbox
+@needs_commands
 def test_the_command_runs_on_a_fresh_copy_each_time(project):  # noqa: F811
     validator = WorkspaceValidator(project)
     leaves_a_mark = "test -f mark || { touch mark; echo first; exit 3; }"
@@ -197,7 +198,7 @@ def test_the_command_runs_on_a_fresh_copy_each_time(project):  # noqa: F811
     assert (project / "calc.py").read_text() == OLD
 
 
-@needs_sandbox
+@needs_commands
 def test_an_endless_or_loud_command_is_cut_off(project):  # noqa: F811
     validator = WorkspaceValidator(project, timeout_seconds=1.0)
     endless = validator.condition("sleep 30", [])
@@ -237,7 +238,7 @@ def run(project, monkeypatch):  # noqa: F811
     return call_it
 
 
-@needs_sandbox
+@needs_commands
 def test_run_until_applies_what_makes_the_command_succeed(run, project):  # noqa: F811
     holds = "grep -q 'a + b' calc.py"
     result, gateway = run(
@@ -262,7 +263,7 @@ def test_run_until_applies_what_makes_the_command_succeed(run, project):  # noqa
     assert document["until"]["round"] == 0 and document["files"] == []
 
 
-@needs_sandbox
+@needs_commands
 def test_run_until_gives_up_with_the_reason(run, project):  # noqa: F811
     arguments = ["--until", "exit 7", "--max-rounds", "1", "--approval-mode", "Autonomous"]
     result, _gateway = run(*arguments, replies=[FIX, "Done.", "Tests are fine."])

@@ -15,7 +15,7 @@ from anka.execution.changes import FileChange
 from anka.execution.isolation import run_isolated
 from anka.execution.toolchains import build_environment, find_test_commands, why_untested
 from anka.execution.validation import ValidationStatus, WorkspaceValidator, _Command
-from tests.unit.test_agent import needs_sandbox
+from tests.unit.test_agent import needs_commands, needs_sandbox
 from tests.unit.test_toolchains import GO, build, cache  # noqa: F401
 
 JAR = "gradle/wrapper/gradle-wrapper.jar"
@@ -87,7 +87,7 @@ def outcome(root, change=None):
     return report.status, report.reason
 
 
-@needs_sandbox
+@needs_commands
 def test_gradle_runs_a_downloaded_version_without_touching_the_users_folder(tmp_path, gradle_home):
     root = build(tmp_path / "project", GRADLE)  # Its gradlew is not executable.
     before = listing(gradle_home)
@@ -98,7 +98,7 @@ def test_gradle_runs_a_downloaded_version_without_touching_the_users_folder(tmp_
     assert listing(gradle_home) == before
 
 
-@needs_sandbox
+@needs_commands
 def test_what_gradle_says_is_understood(tmp_path, gradle_home):
     root = build(tmp_path / "project", GRADLE)
     failed, not_run = ValidationStatus.FAILED, ValidationStatus.NOT_RUN
@@ -119,7 +119,7 @@ def test_what_gradle_says_is_understood(tmp_path, gradle_home):
     assert outcome(root, locked) == (not_run, "another Gradle run was using the same cache")
 
 
-@needs_sandbox
+@needs_commands
 def test_a_gradle_version_that_was_never_downloaded_does_not_blame_the_change(
     tmp_path, gradle_home
 ):
@@ -128,7 +128,7 @@ def test_a_gradle_version_that_was_never_downloaded_does_not_blame_the_change(
     assert status is ValidationStatus.NOT_RUN and "not downloaded" in reason
 
 
-@needs_sandbox
+@needs_commands
 def test_an_installed_gradle_is_used_without_a_wrapper(tmp_path, gradle_home, monkeypatch):
     tool = build(tmp_path / "bin", {"gradle": TOOL}) / "gradle"
     tool.chmod(0o755)
@@ -302,7 +302,7 @@ def test_only_packages_for_iphone_are_excused_for_uikit(
     assert (toolchains.SIMULATOR[0] in command.obstacles) is simulator
 
 
-@needs_sandbox
+@needs_commands
 def test_only_commands_that_tested_something_are_named(tmp_path):
     validator = WorkspaceValidator(build(tmp_path, GRADLE), timeout_seconds=30)
     quiet = _Command("quiet", ["/bin/sh", "-c", "echo nothing"], ran=toolchains.GRADLE_RAN)
@@ -332,7 +332,7 @@ def test_every_reason_is_translated():
     assert [reason for reason in reasons if reason not in language.TURKISH] == []
 
 
-@needs_sandbox
+@needs_commands
 def test_a_command_cannot_open_other_folders_to_the_next_one(tmp_path, cache):  # noqa: F811
     root, private = build(tmp_path / "project", GO), tmp_path / "private"
     private.mkdir()

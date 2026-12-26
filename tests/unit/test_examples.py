@@ -19,7 +19,7 @@ from anka.execution.validation import WorkspaceValidator
 from anka.gateway.router import FREE_MODEL
 from tests.scripted import MODEL, call
 from tests.unit.bench_hard_more_solutions import LOADER_SOLUTION
-from tests.unit.test_agent import make, needs_sandbox
+from tests.unit.test_agent import make, needs_commands, needs_sandbox
 from tests.unit.test_bench import SOLUTIONS
 
 BY_NAME = {task.name: task for task in ALL_TASKS}
@@ -329,7 +329,7 @@ async def test_the_settings_task_wrong_code_is_told_about_the_empty_variables_on
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
-@needs_sandbox
+@needs_commands
 async def test_the_emitter_task_right_code_passes_and_the_wrong_one_is_told_about_toString(
     tmp_path, python
 ):

@@ -16,9 +16,10 @@ from anka.agent.tools import MAX_RESULT_CHARS, Toolbox, TurnContext
 from anka.conversation import tools as conversation_tools
 from anka.execution import copies
 from anka.execution.checkpoint import CheckpointStore
-from anka.execution.isolation import isolation_available
+from anka.execution.isolation import commands_isolated
 from anka.models.adapters.chat_format import tool_call
 from anka.workspace_index import WorkspaceIndex
+from tests.unit.test_agent import needs_commands
 
 CART = (
     "class Cart:\n"
@@ -306,7 +307,7 @@ async def test_nothing_is_missed_in_a_large_or_deep_project(tmp_path, git):
     assert (await use(root, "list_files", {})).content.startswith("2101 files.")
     listed = await use(root, "list_files", {"pattern": "src/**/*p.py"})
     assert listed.content == "src/top.py"  # "**/" may stand for no folder.
-    if isolation_available():
+    if commands_isolated():
         box = Toolbox(root, AgentEvents())
         turn = TurnContext("auto", CheckpointStore(root, tmp_path / "state").begin("test"))
         command = {"command": f"echo '# x' >> {last}", "access": "write"}
@@ -393,7 +394,7 @@ def no_clones(_source, _target):
     raise OSError(errno.EXDEV, "another disk")
 
 
-@pytest.mark.skipif(not isolation_available(), reason="needs a sandbox")
+@needs_commands
 @pytest.mark.parametrize("git", [True, False])
 @pytest.mark.parametrize(
     "command",

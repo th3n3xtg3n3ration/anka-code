@@ -13,7 +13,7 @@ from anka.execution.affected import GO, PYTEST, ProjectTests, seconds_allowed
 from anka.execution.changes import FileChange
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from tests.scripted import MODEL, call
-from tests.unit.test_agent import make, needs_sandbox
+from tests.unit.test_agent import make, needs_commands, needs_sandbox
 from tests.unit.test_unattended import make as make_executor
 
 PASSED, FAILED = ValidationStatus.PASSED, ValidationStatus.FAILED
@@ -268,7 +268,7 @@ async def test_lines_are_followed_through_all_tests_only(root, ran):
     assert ran == ["all"] and validator._seconds == known
 
 
-@needs_sandbox
+@needs_commands
 def test_affected_go_packages_run_first(tmp_path, ran, monkeypatch):
     if shutil.which("go") is None:
         pytest.skip("go is not installed")
