@@ -31,7 +31,8 @@ class GatewayRequest:
     max_attempts: int = 3
     # False when the caller asks differently after an empty reply, instead of the same again.
     retry_empty: bool = True
-    allow_fallbacks: bool = True
+    # Another model may cost money, so whoever wants one to step in has to say so.
+    allow_fallbacks: bool = False
     # The folder the request is counted for; empty means the gateway's own.
     project: str = ""
     # One of EFFORTS; empty sends nothing about it, and the model decides.

@@ -17,6 +17,7 @@ from anka.cli.ui.palette import LOOK
 from anka.cli.ui.style import printable
 from anka.execution.autonomous import AutonomousExecutor
 from anka.gateway import GatewayRequest
+from anka.gateway.router import FREE_MODEL
 
 
 def said(error: SpecError) -> str:
@@ -148,6 +149,8 @@ def make_ask(gateway: Any, model: str) -> Callable[[str, str], Any]:
                 model_name=model,
                 max_tokens=4_096,
                 timeout_seconds=120.0,
+                # A model that was named must not be replaced by one that costs money.
+                allow_fallbacks=model == FREE_MODEL,
             )
         )
         return response.text, float(response.cost_usd or 0.0)
