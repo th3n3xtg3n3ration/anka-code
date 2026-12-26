@@ -41,6 +41,7 @@ from rich.text import Text
 
 from anka.agent import Agent, TurnReport, choices, context_view, point, properties, specs
 from anka.agent.documents import find_documents
+from anka.agent.excerpts import find_excerpts
 from anka.agent.goal import Goal, describe_goal, parse_goal, run_goal
 from anka.agent.hooks import Hooks
 from anka.agent.images import find_images, image_names
@@ -632,6 +633,9 @@ class AnkaInteractiveShell:
         images, problems = await asyncio.to_thread(find_images, typed, self.root_path)
         documents, attached, unread = await asyncio.to_thread(find_documents, typed, self.root_path)
         problems += unread
+        excerpts, excerpted, unread = await asyncio.to_thread(find_excerpts, typed, self.root_path)
+        problems += unread
+        attached = [*attached, *excerpted]
         text, pictures = self._with_point(text, pictures)
         images = [*images, *pictures]
         if self.mcp.servers and RESOURCE_MENTION.search(typed):
@@ -644,6 +648,8 @@ class AnkaInteractiveShell:
             attached = [image_names(images), *attached]
         if documents:
             text = f"{text}\n\n{documents}"
+        if excerpts:
+            text = f"{text}\n\n{excerpts}"
         if attached:
             names = t("Attached: {names}", names=printable(", ".join(attached)))
             self.console.print(Text(f"  ⎿ {names}\n", style=LOOK.muted))

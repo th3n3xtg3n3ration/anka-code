@@ -130,6 +130,14 @@ class AnkaCompleter(Completer):
 
     def set_files(self, file_paths: Iterable[str]) -> None:
         self.file_paths = tuple(sorted(dict.fromkeys(file_paths)))
+        # "@" finds folders too: the folders of the files, each with a slash at its end.
+        folders = {
+            "/".join(parts[:depth]) + "/"
+            for path in self.file_paths
+            for parts in [path.split("/")[:-1]]
+            for depth in range(1, len(parts) + 1)
+        }
+        self.folder_paths = tuple(sorted(folders))
 
     def get_completions(
         self,
@@ -170,11 +178,13 @@ class AnkaCompleter(Completer):
                 if name.lower().startswith(prefix):
                     yield Completion(name, start_position=-len(prefix), display=f"@{name}")
         # Prefer names that start with the text over paths that merely contain it.
-        matches = [path for path in self.file_paths if prefix in path.lower()]
+        matches = [
+            path for path in (*self.file_paths, *self.folder_paths) if prefix in path.lower()
+        ]
         matches.sort(
             key=lambda path: (
                 path.lower() != prefix,
-                not path.rsplit("/", 1)[-1].lower().startswith(prefix),
+                not path.rstrip("/").rsplit("/", 1)[-1].lower().startswith(prefix),
             )
         )
         for path in matches[:50]:
