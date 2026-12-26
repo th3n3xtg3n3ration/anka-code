@@ -24,6 +24,7 @@ TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
 MAX_ISSUE_CHARS = 30_000
 MAX_BODY_CHARS = 6_000
 MAX_BRANCHES = 50
+MAX_REVIEW_CHARS = 60_000
 MAX_LOG_CHARS = 30_000
 MAX_RUNS = 50
 FAILED = {"failure", "timed_out", "startup_failure"}
@@ -244,3 +245,105 @@ def _free_branch(root: Path, wanted: str, remote: str) -> str:
 def _quiet(text: str) -> str:
     """Keep a text from notifying people."""
     return re.sub(r"(?<![\w`])@(?=\w)", "@\u200b", text.strip())
+
+
+@dataclass
+class PullRequest:
+    number: int
+    title: str
+    url: str
+    state: str
+    base: str
+    head_sha: str
+    cross_repository: bool
+
+
+def read_pull_request(root: Path, number: int) -> PullRequest:
+    """Read the facts of one pull request; nothing is changed on GitHub."""
+    if shutil.which("gh") is None:
+        raise GitHubError("This needs the GitHub CLI: https://cli.github.com")
+    fields = "number,title,url,state,baseRefName,headRefOid,isCrossRepository"
+    data = json.loads(_run(["gh", "pr", "view", str(number), "--json", fields], root))
+    return PullRequest(
+        data["number"],
+        data["title"].strip(),
+        data["url"],
+        data["state"],
+        data["baseRefName"],
+        data["headRefOid"],
+        bool(data["isCrossRepository"]),
+    )
+
+
+def post_review(
+    root: Path, number: int, body: str, comments: Sequence[Dict[str, Any]], commit: str
+) -> None:
+    """Post one review that only comments: never an approval, never a change request.
+
+    ``commit`` is the commit that was reviewed; if the branch moved, the lines do not match.
+    """
+    payload = {
+        "event": "COMMENT",
+        "commit_id": commit,
+        "body": _quiet(body)[:MAX_REVIEW_CHARS],
+        "comments": comments,
+    }
+    command = ["gh", "api", "--method", "POST", f"repos/{{owner}}/{{repo}}/pulls/{number}/reviews"]
+    try:
+        result = subprocess.run(
+            [*command, "--input", "-"],
+            cwd=root,
+            input=json.dumps(payload).encode("utf-8"),
+            capture_output=True,
+            timeout=120.0,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise GitHubError("gh is not installed") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise GitHubError("gh api took too long") from exc
+    if result.returncode:
+        problem = result.stderr.decode("utf-8", errors="replace").strip()
+        raise GitHubError(f"The review was not posted: {problem[-600:]}")
+
+
+def signed_in_login(root: Path) -> str:
+    """The account that gh is signed in as; only its markers count as ours."""
+    return _run(["gh", "api", "user", "--jq", ".login"], root).strip()
+
+
+def pull_request_items(root: Path, number: int) -> List[Dict[str, Any]]:
+    """The reviews and comments of a pull request, all pages."""
+    items: List[Dict[str, Any]] = []
+    for kind in ("comments", "reviews"):
+        text = _run(
+            [
+                "gh",
+                "api",
+                "--paginate",
+                f"repos/{{owner}}/{{repo}}/pulls/{number}/{kind}?per_page=100",
+            ],
+            root,
+        )
+        items += _json_pieces(text)
+    return items
+
+
+def _json_pieces(text: str) -> List[Dict[str, Any]]:
+    """Read what --paginate prints: one JSON array per page, one after another."""
+    decoder = json.JSONDecoder()
+    found: List[Dict[str, Any]] = []
+    index = 0
+    while True:
+        while index < len(text) and text[index].isspace():
+            index += 1
+        if index >= len(text):
+            return found
+        try:
+            value, index = decoder.raw_decode(text, index)
+        except ValueError as exc:
+            raise GitHubError("GitHub's answer could not be read") from exc
+        if isinstance(value, list):
+            found += [item for item in value if isinstance(item, dict)]
+        elif isinstance(value, dict):
+            found.append(value)
