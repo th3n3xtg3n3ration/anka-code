@@ -144,7 +144,7 @@ def make(cwd: Path, checkpoint_id: str, state: State) -> Way:
     try:
         session = worktrees.start(main, name)
         way.path = session.path
-        _write_tree(session.path, state)
+        _write_tree(session.path, state, main)
         record["start"] = {
             relative: [digest(data), mode] for relative, (data, mode) in state.items()
         }
@@ -155,17 +155,24 @@ def make(cwd: Path, checkpoint_id: str, state: State) -> Way:
     return way
 
 
-def _write_tree(path: Path, state: State) -> None:
-    """Make the worktree hold exactly ``state``: changed files written, the other tracked files removed."""
+def _write_tree(path: Path, state: State, main: Path) -> None:
+    """Make the worktree hold ``state``: changed files written, tracked files that are gone removed.
+
+    A tracked link stays a link when the main folder has one too, since state leaves links out. A
+    link is never written through: it is replaced by the file.
+    """
     listed = worktrees._git(path, "ls-files", "-z", "--cached")
     tracked = {item for item in listed.stdout.split("\0") if item}
-    for relative in sorted(tracked - set(state)):
+    links = {item for item in tracked if (path / item).is_symlink() and (main / item).is_symlink()}
+    for relative in sorted(tracked - set(state) - links):
         target = path / relative
         if target.is_file() or target.is_symlink():
             target.unlink()
     for relative, (data, mode) in state.items():
         target = path / relative
-        if target.is_file() and not target.is_symlink() and target.read_bytes() == data:
+        if target.is_symlink():
+            target.unlink()
+        elif target.is_file() and target.read_bytes() == data:
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)

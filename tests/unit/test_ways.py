@@ -341,8 +341,8 @@ def test_a_process_killed_while_it_makes_a_copy_leaves_nothing_behind(tmp_path):
         "from pathlib import Path\n"
         "from anka.cli import ways\n"
         "real = ways._write_tree\n"
-        "def killed(path, state):\n"
-        "    real(path, state)\n"
+        "def killed(path, state, main):\n"
+        "    real(path, state, main)\n"
         "    os._exit(9)\n"
         "ways._write_tree = killed\n"
         "state, _ = ways.start_state(Path(sys.argv[1]), sys.argv[2])\n"
@@ -372,8 +372,8 @@ def test_a_copy_that_fails_while_it_is_made_is_taken_away_again(tmp_path):
     state, _unknown = ways.start_state(project, two)
     real = ways._write_tree
 
-    def dies(path, state):
-        real(path, state)
+    def dies(path, state, main):
+        real(path, state, main)
         raise KeyboardInterrupt
 
     ways._write_tree = dies
@@ -537,3 +537,15 @@ def test_after_a_keep_the_comparison_starts_from_the_kept_result(tmp_path):
         first.files == [] and second.files == []
     )  # The kept file is the copy's, not the first way's.
     assert way.record["kept"]
+
+
+def test_a_tracked_link_that_the_main_folder_also_has_stays_a_link_in_the_copy(tmp_path):
+    project = repo(tmp_path)
+    (project / "link.txt").symlink_to("a.txt")
+    git(project, "add", "link.txt")
+    git(project, "commit", "-q", "-m", "link")
+    two = request(project, [("b.txt", b"two\n")])
+    way, _unknown = make_copy(project, two)
+    assert (way.path / "link.txt").is_symlink()
+    assert os.readlink(way.path / "link.txt") == "a.txt"
+    assert (project / "link.txt").is_symlink()
