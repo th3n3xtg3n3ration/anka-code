@@ -87,6 +87,13 @@ The best of each product, taken from its own pages and code in December 2026, an
 | ✅ | Pi, Crush | Long output is kept in a file. | The model is told the exact call that reads the rest. |
 | | Hermes, Qwen Code | A model that repeats itself is steered instead of stopped. | Also in sub-agents and in the queue, with a limit you set for how many run at once. |
 | | oh-my-pi | Edits name lines by a short mark. | Offered only to the models for which our own measurement shows a gain. |
+| ✅ | Cursor, Git AI | Which request wrote a line. | Also what proved it; free, and nothing leaves the computer or enters the repository. |
+| | Claude Code, Kiro | The console says what it found and does next; steps open on demand. | Works with small models too, and a claim never counts as a result. |
+| | Kiro, Claude Code, Grok | A long command goes on in the background. | The work never ends as done while a check still runs. |
+| | Kilo Code, Grok | Go on with a conversation of another agent. | Only on your word, as data, with secrets hidden. |
+| | Kiro, Grok | Work for several agents as a recipe that can be run again. | You say it once in plain words; the recipe is a file you can read, and waiting costs no model calls. |
+| | Grok, Kiro | All running conversations on one screen. | What waits for you comes first, and is answered there. |
+| | Nobody found yet | An earlier request is taken back and the later ones stay. | All or nothing, tried with the tests, and undone in one step. |
 | ✅ | Every product's users | Work goes on when a free limit is used up. | The next free source takes over in the middle of the task; never a paid one. |
 | ✅ | Nobody found yet | The agent decides in silence what the request left open. | It says what it decided, with the other option, and changes one on your word. |
 | | Nobody found yet | A sentence of the request is forgotten, and the tests do not notice. | Someone who has not seen the solution turns each sentence into an example, and it is run. |
