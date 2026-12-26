@@ -401,6 +401,8 @@ class Agent:
                 report.seconds = time.monotonic() - started
                 return report
         await self._start_mcp()
+        # Before the turn exists: what the user types from then on belongs to it.
+        hints = hint_block(await self.toolbox.request_hints(request))
         checkpoint = self.checkpoints.begin(" ".join(request.split())[:200])
         turn = self.turn = TurnContext(mode=mode, checkpoint=checkpoint, console=console)
         self.toolbox.nobody_there = mode == UNATTENDED
@@ -425,7 +427,6 @@ class Agent:
             )
         note = MODE_NOTES.get(mode)
         content = f"{note}\n\n{request}" if note else request
-        hints = hint_block(await self.toolbox.request_hints(request))
         if hints:  # Kept with the request, so that every later step sees the same text.
             content = f"{content}\n\n{hints}"
         self._add(

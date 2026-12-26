@@ -57,7 +57,7 @@ async def test_when_every_try_fails_the_first_is_the_one_kept(project):  # noqa:
 async def test_a_model_that_gives_up_or_does_nothing_gets_another_attempt(project):  # noqa: F811
     again = call("read_file", path="calc.py")
     executor, _gateway = retrying(
-        project, *[again] * 5, "Nothing to do.", FIX, "Done.", statuses=[PASSED], attempts=3
+        project, *[again] * 6, "Nothing to do.", FIX, "Done.", statuses=[PASSED], attempts=3
     )
     assert await executor.execute_autonomous_task("Implement add", "Autonomous")
     # The first try stops, the second changes nothing; the third is the one kept.

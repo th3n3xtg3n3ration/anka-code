@@ -999,5 +999,8 @@
 "Design": "Design",
 "Tasks": "Tarefas",
 "Open Anka Desktop, a window for this project": "Abrir o Anka Desktop, uma janela para este projeto",
-"Only owner/repo, https or ssh Git addresses, and folders on this computer, can be installed": "Só é possível instalar de owner/repo, endereços Git https ou ssh e pastas deste computador"
+"Only owner/repo, https or ssh Git addresses, and folders on this computer, can be installed": "Só é possível instalar de owner/repo, endereços Git https ou ssh e pastas deste computador",
+"The next try ended early: {why}": "A tentativa seguinte terminou antes da hora: {why}",
+"Try {n} is not kept: {why}. Starting another try": "A tentativa {n} não é mantida: {why}. Iniciando outra tentativa",
+"Try {n} of {total} is delivered: {why}": "A tentativa {n} de {total} é entregue: {why}"
 }

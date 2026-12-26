@@ -999,5 +999,8 @@
 "Design": "Дизайн",
 "Tasks": "Задачи",
 "Open Anka Desktop, a window for this project": "Открыть Anka Desktop, окно для этого проекта",
-"Only owner/repo, https or ssh Git addresses, and folders on this computer, can be installed": "Установить можно только из owner/repo, Git-адресов https или ssh и папок на этом компьютере"
+"Only owner/repo, https or ssh Git addresses, and folders on this computer, can be installed": "Установить можно только из owner/repo, Git-адресов https или ssh и папок на этом компьютере",
+"The next try ended early: {why}": "Следующая попытка прервалась: {why}",
+"Try {n} is not kept: {why}. Starting another try": "Попытка {n} не сохранена: {why}. Запускаю другую попытку",
+"Try {n} of {total} is delivered: {why}": "Попытка {n} из {total} принята: {why}"
 }

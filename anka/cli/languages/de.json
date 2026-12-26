@@ -999,5 +999,8 @@
 "Design": "Entwurf",
 "Tasks": "Aufgaben",
 "Open Anka Desktop, a window for this project": "Anka Desktop öffnen, ein Fenster für dieses Projekt",
-"Only owner/repo, https or ssh Git addresses, and folders on this computer, can be installed": "Installieren lassen sich nur owner/repo, Git-Adressen mit https oder ssh und Ordner auf diesem Computer"
+"Only owner/repo, https or ssh Git addresses, and folders on this computer, can be installed": "Installieren lassen sich nur owner/repo, Git-Adressen mit https oder ssh und Ordner auf diesem Computer",
+"The next try ended early: {why}": "Der nächste Versuch endete vorzeitig: {why}",
+"Try {n} is not kept: {why}. Starting another try": "Versuch {n} wird nicht behalten: {why}. Neuer Versuch startet",
+"Try {n} of {total} is delivered: {why}": "Versuch {n} von {total} wird abgegeben: {why}"
 }

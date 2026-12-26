@@ -999,5 +999,8 @@
 "Design": "設計",
 "Tasks": "タスク",
 "Open Anka Desktop, a window for this project": "このプロジェクトのウィンドウ Anka Desktop を開く",
-"Only owner/repo, https or ssh Git addresses, and folders on this computer, can be installed": "インストールできるのは owner/repo、https または ssh の Git アドレス、このコンピューター上のフォルダだけです"
+"Only owner/repo, https or ssh Git addresses, and folders on this computer, can be installed": "インストールできるのは owner/repo、https または ssh の Git アドレス、このコンピューター上のフォルダだけです",
+"The next try ended early: {why}": "次の試行は途中で終わりました: {why}",
+"Try {n} is not kept: {why}. Starting another try": "試行 {n} は保存しません: {why}。別の試行を開始します",
+"Try {n} of {total} is delivered: {why}": "{total} 回の試行のうち {n} 回目を提出しました: {why}"
 }

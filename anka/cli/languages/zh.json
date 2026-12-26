@@ -999,5 +999,8 @@
 "Design": "设计",
 "Tasks": "任务",
 "Open Anka Desktop, a window for this project": "打开 Anka Desktop，此项目的窗口",
-"Only owner/repo, https or ssh Git addresses, and folders on this computer, can be installed": "只能安装 owner/repo、https 或 ssh 的 Git 地址，以及本机上的文件夹"
+"Only owner/repo, https or ssh Git addresses, and folders on this computer, can be installed": "只能安装 owner/repo、https 或 ssh 的 Git 地址，以及本机上的文件夹",
+"The next try ended early: {why}": "下一次尝试提前结束：{why}",
+"Try {n} is not kept: {why}. Starting another try": "第 {n} 次尝试不保留：{why}。正在开始另一次尝试",
+"Try {n} of {total} is delivered: {why}": "{total} 次尝试中的第 {n} 次已交付：{why}"
 }
