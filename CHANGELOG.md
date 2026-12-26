@@ -3,7 +3,7 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
-## 0.31.0 (2026-12-27)
+## 0.31.0 (2026-12-26)
 
 New for you:
 
@@ -26,13 +26,12 @@ New for you:
   nothing runs in it. Commands still ask first there, and other languages need WSL.
 - **Edits that forgive.** A change that is already in the file is recognized, and several edits of a
   file go in one call, all or none.
-
-- Every code file names its copyright (The Anka Code Authors) and licence (MIT) in its first lines.
 - **Every command speaks your language.** `anka doctor`, `anka spec list`, `anka queue list` and others
   answered in English whatever the language was. Output for programs (`--json`) stays English.
 - **Small models mix up less.** A model of 4B often took work on the code for a command ("check that
   the email is valid" started a review). A pick is now checked with one more short question: of 14
   such requests, 14 were read right with two local models, before 8 and 12.
+- Every code file names its copyright (The Anka Code Authors) and licence (MIT) in its first lines.
 
 Repaired:
 

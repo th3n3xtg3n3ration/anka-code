@@ -943,7 +943,7 @@ TURKISH: Dict[str, str] = {
     "Total": "Toplam",
     "This project": "Bu proje",
     "{share} of the cost": "ücretin {share} kadarı",
-    "{share} of the tokens": "tokenlerin {share} kadarı",
+    "{share} of the tokens": "token payı {share}",
     "No requests were recorded in this time.": "Bu sürede kayıtlı istek yok.",
     "– or +: the cost of {count} request is not known.": (
         "– ya da +: {count} isteğin ücreti bilinmiyor."
@@ -1927,7 +1927,6 @@ TURKISH: Dict[str, str] = {
     "Error:": "Hata:",
     "FAIL": "BAŞARISIZ",
     "Status": "Durum",
-    "Tests": "Testler",
     "Description": "Açıklama",
     "Solved": "Çözülen",
     "Tries": "Deneme",
