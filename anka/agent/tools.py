@@ -61,6 +61,7 @@ from anka.agent.symbols import (
 from anka.agent.typecheck import CHECK_SECONDS, Checker, detect
 from anka.agent.usages import users_of
 from anka.agent.websearch import SearchError, WebSearch
+from anka.cli import actions
 from anka.cli.config.manager import ConfigError, ConfigManager
 from anka.cli.language import t
 from anka.conversation.tools import (
@@ -132,6 +133,15 @@ def _string(description: str, **extra: Any) -> Dict[str, Any]:
 
 
 PATH = _string("File path relative to the project folder")
+# Offered only in the interactive console, for requests in the user's own words.
+USE_CONSOLE_SPEC = _tool(
+    "use_console",
+    "Carry out a console command the user asked for, after this reply; not coding. "
+    + actions.description(),
+    ["action"],
+    action=_string("Which action", enum=list(actions.ACTIONS)),
+    argument=_string("One line of text, if the action takes it", maxLength=actions.MAX_ARGUMENT),
+)
 TOOL_SPECS: List[Dict[str, Any]] = [
     _tool(
         "list_files",
@@ -290,6 +300,11 @@ class TurnContext:
     # Notes kept or removed in this request, and whether the user said no to one.
     note_changes: int = 0
     notes_declined: bool = False
+    # Tool calls so far, and the console action asked for: (action, argument, first call).
+    calls: int = 0
+    action: Optional[Tuple[str, str, bool]] = None
+    # Whether the user typed this request in their own words, so that it may ask for an action.
+    console: bool = False
 
 
 class Toolbox(WorkspaceTools):
@@ -324,6 +339,9 @@ class Toolbox(WorkspaceTools):
         self.ask_specialist: Optional[Callable[[Specialist, str], Awaitable[str]]] = None
         # Starts a sub-agent and returns its report; only the top-level agent has one.
         self.delegate: Optional[Callable[[List[Dict[str, Any]]], Awaitable[str]]] = None
+        # Set by the interactive console. The tool stays in every request, so that the provider's
+        # cache of the conversation holds; whether it may be used is decided per request.
+        self.offer_console = False
         # What the sub-agents of this session changed in their copies, for apply_delegated.
         self.subagents: Optional[SubAgentLedger] = None
         self.code_map = CodeMap(self.root_path)
@@ -353,6 +371,7 @@ class Toolbox(WorkspaceTools):
         self._tools["delegate"] = self._delegate_task
         self._tools["apply_delegated"] = self._apply_delegated
         self._tools["remember"] = self._remember_note
+        self._tools["use_console"] = self._use_console
         self._tools["forget"] = self._forget_note
         for spec in PROGRAM_SPECS:
             self._tools[spec["name"]] = getattr(self, f"_{spec['name']}")
@@ -372,6 +391,7 @@ class Toolbox(WorkspaceTools):
             *(PROGRAM_SPECS if self.programs is not None else []),
             *(NOTE_SPECS if self.notes is not None and not self.notes.read_only else []),
             *(self.mcp.specs if self.mcp is not None else []),
+            *([USE_CONSOLE_SPEC] if self.offer_console and self.only is None else []),
         ]
 
     def forget(self) -> None:
@@ -410,6 +430,7 @@ class Toolbox(WorkspaceTools):
     async def call(self, call: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         """Run one call. Problems become text that the model can react to."""
         name, args = call["name"], call["arguments"]
+        turn.calls += 1
         if call.get("error"):
             return ToolOutcome(f"Error: {call['error']}. Send the call again.", failed=True)
         spec = next((item for item in self.specs if item["name"] == name), None)
@@ -1686,6 +1707,19 @@ class Toolbox(WorkspaceTools):
         if outcome.change is None:
             return outcome.content, 0
         return outcome.content, 1
+
+    async def _use_console(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
+        if not turn.console:
+            return ToolOutcome("Refused: only a request the user typed can do this.", failed=True)
+        if turn.action is not None:
+            return ToolOutcome("Refused: one console action per request.", failed=True)
+        name, argument = str(args.get("action", "")), str(args.get("argument", "")).strip()
+        problem = actions.problem(name, argument)
+        if problem:
+            return ToolOutcome(f"Error: {problem}", failed=True)
+        turn.action = (name, argument, turn.calls == 1)
+        shown = actions.describe(name, argument)
+        return ToolOutcome(f"Will run when this reply ends: {shown}. Do not repeat it.")
 
     async def _tool_ask_user(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         options = args["options"] if isinstance(args["options"], list) else []

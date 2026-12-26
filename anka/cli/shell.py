@@ -39,7 +39,7 @@ from anka.agent.skills import find_skills
 from anka.agent.specialists import find_specialists
 from anka.agent.specs import Spec, SpecError, Task
 from anka.agent.websearch import WebSearch
-from anka.cli import language, update
+from anka.cli import actions, language, update
 from anka.cli.commands import (
     COMMAND_LIST,
     COMMANDS,
@@ -222,6 +222,7 @@ class AnkaInteractiveShell:
             notes=self.notes,
         )
         self.agent.effort = self.effort
+        self.agent.toolbox.offer_console = True
         self.handlers: Dict[str, Callable[[str], Awaitable[None]]] = {
             name: getattr(self, f"_command_{name[1:]}") for name in COMMANDS
         }
@@ -234,6 +235,10 @@ class AnkaInteractiveShell:
         self._timer_task: Optional[asyncio.Future[None]] = None
         # The goal of /goal, kept after it ends so that /goal can show how it went.
         self.goal: Optional[Goal] = None
+        # Whether the next request is the user's own words, which may ask for an action;
+        # and the loop requests, which are not the user's words at all.
+        self._console_turn = False
+        self._automatic: set[str] = set()
 
     @property
     def state(self) -> ComposerState:
@@ -406,7 +411,12 @@ class AnkaInteractiveShell:
             await self._run_agent(own.request(argument), typed=argument)
             return
         self._plain.add(text)
-        await self._run_agent(text)
+        self._console_turn = text not in self._automatic
+        self._automatic.discard(text)
+        try:
+            await self._run_agent(text)
+        finally:
+            self._console_turn = False
 
     def _refresh_state(self) -> None:
         self.state.git_branch = self.detector.detect().git_branch
@@ -439,8 +449,10 @@ class AnkaInteractiveShell:
     async def _run_agent(
         self, text: str, mode: str = "", typed: Optional[str] = None
     ) -> TurnReport:
+        console, self._console_turn = self._console_turn, False
         # A template from the project must not attach the user's files.
         typed = text if typed is None else typed
+        before = (self.last_request, self.view.last_answer)
         self.last_request = (text, typed)
         images, problems = await asyncio.to_thread(find_images, typed, self.root_path)
         documents, attached, unread = await asyncio.to_thread(find_documents, typed, self.root_path)
@@ -464,7 +476,9 @@ class AnkaInteractiveShell:
         self.watch.begin(typed, mode, model)
         try:
             with self._busy(self.view.render, self.view.status):
-                report = await self.agent.run(text, model=model, mode=mode, images=images)
+                report = await self.agent.run(
+                    text, model=model, mode=mode, images=images, console=console
+                )
         finally:
             self.watch.end()
             self.view.end()
@@ -484,7 +498,29 @@ class AnkaInteractiveShell:
         self.notifier.turn_ended(report.seconds)
         if mode == "plan" and self.state.mode == "plan" and report.text:
             await self._offer_plan()
+        if report.console is not None and report.status == "done":
+            # "Try again" and "copy that" are about what came before this request.
+            self.last_request, self.view.last_answer = before
+            if self.agent.points and not report.changed:
+                self.agent.points.pop()
+            await self._console_action(*report.console)
         return report
+
+    async def _console_action(self, name: str, argument: str, first: bool) -> None:
+        """Carry out what the model asked for, as if the user had typed the command."""
+        action = actions.ACTIONS[name]
+        shown = actions.describe(name, argument)
+        kind, free_first = actions.kind_of(name)
+        if kind == actions.ASK and not (first and free_first):
+            question = printable(t("Carry out {command}?", command=shown))
+            choice = await self.screen.choose_async(
+                question, [Option("", t("No"), key="n"), Option("yes", t("Yes"), key="y")], ""
+            )
+            if not choice:
+                self.console.print(Text(t("Nothing was done."), LOOK.muted))
+                return
+        self.console.print(Text(f"→ {printable(shown)}", LOOK.muted))
+        await self.handlers[action.command](actions.passed_on(name, argument))
 
     async def _auto_commit(self, report: TurnReport, start: autocommit.Start, request: str) -> None:
         """Commit what the request changed, but only once its tests passed."""
@@ -982,6 +1018,7 @@ class AnkaInteractiveShell:
 
     def _timer_fire(self, text: str) -> None:
         assert self._inbox is not None
+        self._automatic.add(text)
         self._inbox.put_nowait(text)
 
     def _stop_timer(self, reason: str, show: bool = True) -> None:
@@ -1781,7 +1818,9 @@ class AnkaInteractiveShell:
             self.console.print(Text(news, LOOK.muted))
 
     async def _command_help(self, _argument: str) -> None:
-        self.console.print(t("Say what you want in your own words. Anka reads, edits, and tests."))
+        self.console.print(
+            t("Plain words are enough, e.g. “how much did I spend?”. Anka reads, edits, and tests.")
+        )
         self.console.print()
         group = ""
         table = Table.grid(padding=(0, 2))

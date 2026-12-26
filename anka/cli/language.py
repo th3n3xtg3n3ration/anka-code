@@ -39,7 +39,6 @@ TURKISH: Dict[str, str] = {
     "Stopped": "Durduruldu",
     "Working": "Çalışıyor",
     "That did not work": "Bu olmadı",
-    "Ask anything, or describe a change": "Bir şey sor ya da istediğin değişikliği anlat",
     "asks before edits": "düzenlemeden önce sorar",
     "edits without asking": "sormadan düzenler",
     "only plans, changes nothing": "yalnızca planlar, dosyalara dokunmaz",
@@ -656,9 +655,13 @@ TURKISH: Dict[str, str] = {
     "Diagnose the installation": "Kurulumu denetle",
     "Show this help": "Bu yardımı göster",
     "Leave Anka": "Anka'dan çık",
-    "Say what you want in your own words. Anka reads, edits, and tests.": (
-        "Ne istediğini kendi cümlelerinle yaz. Anka okur, düzenler ve test eder."
+    "Plain words are enough, e.g. “how much did I spend?”. Anka reads, edits, and tests.": (
+        "Düz cümlen yeter, örneğin “ne kadar harcadım?”. Anka okur, düzenler ve test eder."
     ),
+    "Plain words are enough, e.g. “how much did I spend?”": (
+        "Düz cümlen yeter, örneğin “ne kadar harcadım?”"
+    ),
+    "Ask anything, or say what to do": "Bir şey sor ya da ne yapacağını söyle",
     "Enter while Anka works": "Anka çalışırken Enter",
     "Add to the request; Anka reads it at the next step": ("İsteğe ekle; Anka sonraki adımda okur"),
     "Stop the current work": "Süren işi durdur",
@@ -1170,6 +1173,10 @@ TURKISH: Dict[str, str] = {
     "Applying the agents' changes": "Ajanların değişikliklerini uyguluyor",
     "Saving a note": "Not kaydediyor",
     "Using a skill": "Bir beceri kullanıyor",
+    "Choosing a console command": "Konsol komutu seçiliyor",
+    "Carry out {command}?": "{command} çalıştırılsın mı?",
+    "No": "Hayır",
+    "Nothing was done.": "Hiçbir şey yapılmadı.",
 }
 
 

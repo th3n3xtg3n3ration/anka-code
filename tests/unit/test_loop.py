@@ -199,6 +199,7 @@ async def test_a_declined_turn_stops_the_loop(console_shell, monkeypatch):  # no
             text="",
             changed=[],
             seconds=0.0,
+            console=None,
             usage=SimpleNamespace(total_tokens=0, cost_usd=0.0, models=[]),
         )
 
