@@ -274,6 +274,8 @@ sandbox, so nothing can be downloaded or installed.
 | `anka review` | Review this branch against `--base`, or a pull request with `--pr`; reads only, `--comment` posts to GitHub, `--json` prints findings (`--budget`, `--model`, `--root`) |
 | `anka mcp login\|logout <server>` | Sign in to an MCP server on the network |
 | `anka queue add\|list\|show\|cancel` | Manage queued tasks |
+| `anka --worktree [NAME]` | Start the console in its own Git worktree and branch, see below |
+| `anka worktree list\|remove NAME` | List the worktrees of consoles, or remove one that has nothing left in it |
 | `anka work` | Run queued tasks without questions |
 | `anka usage` | Requests, tokens, and cost per day and per model (`--days`, `--json`) |
 | `anka undo` | Revert the last applied task |
@@ -945,6 +947,34 @@ Smaller sets are sent as before.
 Then a tool that says it only reads runs without a question. Any other tool runs only if
 you allowed it for this project, and a deny rule always wins. A server that did not start
 is listed in `mcp_problems` of the `--json` result.
+
+## Two consoles on one project
+
+`anka --worktree` (or `-w`) starts the console in a new Git worktree: its own folder and its
+own branch `anka/NAME`, made from the commit the main folder is on now. Two consoles can then
+change the same repository without touching each other's files. Without a name, Anka makes
+one, such as `calm-otter-3f2a`. Starting with the same name again goes back to that worktree.
+
+The console says first which branch it works on and from which commit. Uncommitted changes of
+the main folder are not in the worktree. Each worktree folder is kept in your data folder
+(`$XDG_DATA_HOME/anka/worktrees`, `%LOCALAPPDATA%\anka\worktrees` on Windows), never inside
+the repository.
+
+When the console ends, a worktree where nothing changed and nothing was committed is removed.
+Otherwise it is kept, and the console prints its branch, its folder, `anka --worktree NAME` to
+go on, and `git merge` to bring the work in. Uncommitted and ignored files count as work, so
+a worktree with a build folder or a local `.env` is kept.
+
+- Commits: `/commit` and `git` commits from the console land on the worktree's branch. Git
+  writes to the main repository, so a commit asks for full access, as in the main folder.
+- Settings: `.anka.yaml` is read from the worktree, so an uncommitted one in the main folder
+  is not used there. Permissions you granted ("always allow") and conversations belong to one
+  folder: a worktree asks again, and `/resume` in the main folder does not list its
+  conversations.
+- Restore points (`/undo`) are kept per folder.
+- `anka worktree list` shows the worktrees made for this project. `anka worktree remove NAME`
+  removes one only when it has no uncommitted or ignored files and its commits are merged
+  into the main folder's branch. It asks first. It only touches worktrees Anka made.
 
 ## Settings and files
 
