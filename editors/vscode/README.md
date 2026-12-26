@@ -16,3 +16,6 @@ before you press **Apply**, and one Undo takes it back.
 
 It needs [Anka Code](https://github.com/th3n3xtg3n3ration/anka-code) on your computer, with
 a model set up. If `anka` is not on the PATH, set `anka.command` in the settings.
+
+Settings: `anka.command` (the program), `anka.model` (empty: the model the terminal uses),
+and `anka.budget` (the most USD one request may cost; 2 by default).

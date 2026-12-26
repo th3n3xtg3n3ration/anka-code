@@ -1,5 +1,6 @@
 #!/bin/sh
 # Install or update Anka Code: curl -LsSf <address of this file> | sh
+# ANKA_VERSION=<version> installs that release. uv or pipx is used when one is installed.
 set -eu
 
 SOURCE="git+https://github.com/th3n3xtg3n3ration/anka-code.git${ANKA_VERSION:+@v$ANKA_VERSION}"
