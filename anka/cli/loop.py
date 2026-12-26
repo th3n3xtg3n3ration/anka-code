@@ -10,6 +10,9 @@ from typing import Awaitable, Callable
 # A run costs money, so the timer never runs faster than once a minute.
 MIN_SECONDS = 60
 DEFAULT_RUNS = 20
+# Reasons the console shows for a stop; the console translates them.
+REASON_LIMIT = "the run limit is reached"
+REASON_BUDGET = "the session budget is used up"
 POLL_SECONDS = 1.0
 UNITS = {"s": 1, "m": 60, "h": 3600}
 _INTERVAL = re.compile(r"^(\d+)\s*([smh])$", re.IGNORECASE)
@@ -43,6 +46,8 @@ class TimedLoop:
         self.runs = 0
         self.active = True
         self.reason = ""
+        # Whether the console has told the user why the loop ended.
+        self.announced = False
         self._next = clock() + interval
 
     def due(self, busy: bool) -> bool:
@@ -53,7 +58,7 @@ class TimedLoop:
         self.runs += 1
         self._next = self.clock() + self.interval
         if self.runs >= self.runs_allowed:
-            self.stop("the run limit is reached")
+            self.stop(REASON_LIMIT)
 
     def stop(self, reason: str) -> None:
         if self.active:
@@ -73,7 +78,7 @@ async def run_timer(
     while timer.active:
         await sleep(POLL_SECONDS)
         if spent() >= budget:
-            timer.stop("the session budget is used up")
+            timer.stop(REASON_BUDGET)
         elif timer.due(busy()):
             timer.fired()
             fire(timer.request)

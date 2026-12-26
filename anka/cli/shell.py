@@ -51,7 +51,7 @@ from anka.cli.context import WorkspaceDetector
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, CredentialManager
 from anka.cli.diagnostics import render_checks, run_checks
 from anka.cli.language import counted, t
-from anka.cli.loop import TimedLoop, parse_interval, run_timer
+from anka.cli.loop import REASON_BUDGET, TimedLoop, parse_interval, run_timer
 from anka.cli.notify import Notifier
 from anka.cli.rules import render_rules
 from anka.cli.specs import said, show_done, show_reopened, show_specs, show_task
@@ -345,7 +345,7 @@ class AnkaInteractiveShell:
 
     def _interrupt(self) -> bool:
         """Stop the current work, and hand back what was typed for it."""
-        self._stop_timer(t("stopped by you"))
+        self._stop_timer("stopped by you")
         if self._work is None or self._work.done():
             return False
         typed, self.screen.waiting = self.screen.waiting, []
@@ -452,7 +452,7 @@ class AnkaInteractiveShell:
             self.state.context = self.agent.context_tokens / window
         self._count(report.usage.total_tokens, report.usage.cost_usd)
         if report.status == "declined":
-            self._stop_timer(t("a permission was declined"))
+            self._stop_timer("a permission was declined")
         if report.status == "refused":
             said = t("A hook of yours refused this request: {reason}", reason=report.text)
             self.console.print(Text(f"! {printable(said)}", style=LOOK.warn))
@@ -852,7 +852,7 @@ class AnkaInteractiveShell:
         if argument.strip().lower() == "stop":
             if not self._timer_active():
                 raise RuntimeError(t("No loop runs."))
-            self._stop_timer(t("stopped by you"))
+            self._stop_timer("stopped by you")
             return
         interval, _, request = argument.partition(" ")
         if not request.strip():
@@ -860,19 +860,25 @@ class AnkaInteractiveShell:
         seconds = parse_interval(interval)
         if self._timer_active():
             raise RuntimeError(t("A loop runs already. /loop stop ends it."))
+        if self.state.cost_usd >= self.cfg.budget.max_usd_per_task:
+            reason = t(REASON_BUDGET)
+            raise RuntimeError(t("Loop not started: {reason}", reason=reason))
         timer = TimedLoop(request.strip(), seconds)
         self._timer = timer
-        self._timer_task = asyncio.ensure_future(
-            run_timer(
-                timer,
-                busy=self._timer_busy,
-                spent=lambda: self.state.cost_usd,
-                budget=self.cfg.budget.max_usd_per_task,
-                fire=self._timer_fire,
-            )
-        )
+        self._timer_task = asyncio.ensure_future(self._drive_timer(timer))
         started = self._loop_text(timer)
         self.console.print(f"[green]✓[/green] {t('Loop started: {what}', what=started)}")
+
+    async def _drive_timer(self, timer: TimedLoop) -> None:
+        await run_timer(
+            timer,
+            busy=self._timer_busy,
+            spent=lambda: self.state.cost_usd,
+            budget=self.cfg.budget.max_usd_per_task,
+            fire=self._timer_fire,
+        )
+        # The timer ended by itself (run limit or budget): say why.
+        self._stop_timer("")
 
     def _timer_active(self) -> bool:
         return self._timer is not None and self._timer.active
@@ -886,15 +892,19 @@ class AnkaInteractiveShell:
         self._inbox.put_nowait(text)
 
     def _stop_timer(self, reason: str, show: bool = True) -> None:
+        """End the timer, if it runs, and say why once; reasons are English keys."""
         timer = self._timer
-        if timer is None or not timer.active:
+        if timer is None or timer.announced:
             return
-        timer.stop(reason)
-        if self._timer_task is not None:
-            self._timer_task.cancel()
-            self._timer_task = None
-        if show:
-            self.console.print(Text(t("Loop stopped: {reason}", reason=t(reason)), LOOK.warn))
+        if timer.active:
+            timer.stop(reason)
+            if self._timer_task is not None:
+                self._timer_task.cancel()
+                self._timer_task = None
+        timer.announced = True
+        if show and timer.reason:
+            line = t("Loop stopped: {reason}", reason=t(timer.reason))
+            self.console.print(Text(line, LOOK.warn))
 
     def _loop_text(self, timer: Optional[TimedLoop]) -> str:
         assert timer is not None

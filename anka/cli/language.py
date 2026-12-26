@@ -304,6 +304,7 @@ TURKISH: Dict[str, str] = {
     "Running programs. Stop one?": "Çalışan programlar. Biri durdurulsun mu?",
     "Loop started: {what}": "Döngü başladı: {what}",
     "Loop stopped: {reason}": "Döngü durdu: {reason}",
+    "Loop not started: {reason}": "Döngü başlamadı: {reason}",
     "No loop runs. /loop 5m <request> starts one.": "Döngü yok. /loop 5m <istek> başlatır.",
     "No loop runs.": "Döngü çalışmıyor.",
     "A loop runs already. /loop stop ends it.": "Bir döngü zaten çalışıyor. /loop stop bitirir.",
