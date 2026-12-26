@@ -272,6 +272,12 @@ class SessionManager:
         except OSError:
             return None
 
+    def set_aside_compactions(self, session_id: str) -> None:
+        """Move a damaged compactions file out of the way, under a name that is not taken."""
+        path = self.session_folder(session_id) / "compactions.json"
+        if path.is_file():
+            os.replace(path, path.with_name(f"compactions-damaged-{uuid.uuid4().hex[:8]}.json"))
+
     def remove(self, session_id: str) -> None:
         """Delete a conversation with everything kept beside it."""
         self._validate_session_id(session_id)

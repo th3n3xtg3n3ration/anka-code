@@ -221,6 +221,9 @@ TURKISH: Dict[str, str] = {
         "Tam konuşma geri geldi, özetten önceki haliyle."
     ),
     "There is no summary to undo": "Geri alınacak bir özet yok",
+    "The summaries of this conversation cannot be read, so undo is not possible. The file was kept aside.": (
+        "Bu konuşmanın özetleri okunamıyor, bu yüzden geri alınamaz. Dosya bir yana kaldırıldı."
+    ),
     "Bring back the conversation as it was before the last summary": (
         "Son özetten önceki konuşmayı geri getir"
     ),

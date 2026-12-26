@@ -217,3 +217,30 @@ async def test_after_an_undo_the_full_conversation_stays_until_a_summary_really_
     await agent._compact_if_needed(MODEL, "more", TurnReport())
     assert len(gateway.requests) == before + 1
     assert not agent._full_again
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "{not json",
+        '{"a": 1}',
+        '[{"messages": [], "points": [{"request": "x"}]}]',
+        '[{"messages": [{"role": "bogus", "content": "x"}], "points": []}]',
+    ],
+)
+async def test_a_damaged_compactions_file_never_stops_a_resume(tmp_path, damage):
+    agent = Agent(
+        ScriptedGateway("A summary of the work so far, long enough to be kept as one. " * 4),
+        tmp_path,
+        Recorder(answers=[]),
+    )
+    agent.messages = conversation()
+    await agent.compact(MODEL)
+    session_id = agent.sessions.get_or_create_session().session_id
+    folder = agent.sessions.session_folder(session_id)
+    (folder / "compactions.json").write_text(damage, encoding="utf-8")
+    resumed = Agent(ScriptedGateway(), tmp_path, Recorder(answers=[]))
+    resumed.resume(session_id)
+    assert resumed.compactions == []
+    assert not (folder / "compactions.json").exists()
+    assert any(item.name.startswith("compactions-damaged") for item in folder.iterdir())

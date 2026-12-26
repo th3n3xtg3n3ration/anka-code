@@ -455,13 +455,24 @@ class Agent:
         self._reset()
         for stored in session.messages:
             self.messages.append(_message(stored))
-        self.compactions = [
-            Compaction(
-                [_message(item) for item in saved["messages"]],
-                [RewindPoint(**point) for point in saved["points"]],
+        try:
+            self.compactions = [
+                Compaction(
+                    [_message(item) for item in saved["messages"]],
+                    [RewindPoint(**point) for point in saved["points"]],
+                )
+                for saved in self.sessions.load_compactions(session_id)
+            ]
+        except (RuntimeError, KeyError, TypeError, ValueError, AttributeError) as exc:
+            # The conversation goes on without the undo; the damaged file is kept aside.
+            logger.warning("compactions of %s cannot be read: %s", session_id, exc)
+            self.sessions.set_aside_compactions(session_id)
+            self.compactions = []
+            self.events.notice(
+                t(
+                    "The summaries of this conversation cannot be read, so undo is not possible. The file was kept aside."
+                )
             )
-            for saved in self.sessions.load_compactions(session_id)
-        ]
         if not self.messages:  # Written by an earlier version, or through the API.
             self.messages = session.build_history_messages()
         self.context_tokens = _estimate(self.messages)
