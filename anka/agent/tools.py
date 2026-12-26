@@ -1429,6 +1429,8 @@ class Toolbox(WorkspaceTools):
             self._awaited.pop(0)
 
     async def stop_background(self) -> None:
+        if not self._awaited:
+            return
         for job in self._awaited:
             if job.running:
                 await job.stop()
