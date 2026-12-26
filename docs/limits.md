@@ -52,5 +52,6 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.30.
 | Copies brought together | A repository that defines filters or merge drivers in its own config is refused; Git LFS is not supported. Symbolic links are not brought in. Filters of your own global Git config still run in Anka's Git calls. Windows has no sandbox, so the tests do not run on the result there. |
 | `anka usage` | Requests that fail or are stopped midway are not counted, although a provider may bill them. It is no invoice. |
 | Own model servers | They count as free unless you state their prices, so a budget does not stop them. |
+| A killed `anka work` | A worker whose process has gone is recognized at once; a pid that another program has since taken looks alive until the 60-second heartbeat runs out. |
 
 Security boundaries are described in [SECURITY.md](../SECURITY.md).

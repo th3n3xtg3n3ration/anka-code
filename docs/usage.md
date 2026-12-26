@@ -710,6 +710,14 @@ missed runs once, and never while the previous one is unfinished. In the console
 write `/queue every 1d <task>`. `anka queue list` shows them, `anka queue cancel <id>`
 ends one.
 
+### When the computer stops in the middle
+
+If `anka work` is killed or the computer goes off, the task is taken again by the next
+worker, at once when the worker's process has gone; a task is interrupted at most 20 times.
+Before it runs again, whatever the killed run had already written is taken back, so a file
+is never left half written and the change is never applied twice. `anka undo` still goes
+back to the state before the task.
+
 ### From a GitHub issue to a pull request
 
 ```bash
