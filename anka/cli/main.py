@@ -131,7 +131,7 @@ if HAS_TYPER:
     )
 
     ATTEMPTS_OPTION = typer.Option(
-        None, "--attempts", min=1, max=5, help="Start from scratch when the tests still fail"
+        None, "--attempts", min=1, max=5, help="Tries from scratch; the best one is delivered"
     )
     TEST_CHANGES_OPTION = typer.Option(
         False,
@@ -1071,6 +1071,9 @@ if HAS_TYPER:
         second_look: bool = typer.Option(
             False, "--second-look", help="Try it with the second look turned on"
         ),
+        attempts: int = typer.Option(
+            1, "--attempts", min=1, max=5, help="Tries per task; the best one is kept"
+        ),
         timeout: float = typer.Option(300.0, "--timeout", min=10, help="Max seconds per task"),
         as_json: bool = typer.Option(False, "--json", help="Print the results as JSON"),
     ) -> None:
@@ -1096,7 +1099,8 @@ if HAS_TYPER:
             mark = "[green]✓[/green]" if result.solved else "[red]✗[/red]"
             facts = f"{result.seconds:.0f}s"
             if result.tokens is not None:
-                facts += f" · {result.tokens:,} tokens · ${result.cost_usd:.4f}"
+                facts += f" · {result.tries} tries · {result.tokens:,} tokens"
+                facts += f" · ${result.cost_usd:.4f}"
             console.print(f"{mark} {result.task} [dim]{escape(result.model)} · {facts}[/dim]")
             if result.reason:
                 console.print(f"  [dim]{escape(result.reason)}[/dim]")
@@ -1112,6 +1116,7 @@ if HAS_TYPER:
                 budget_usd=budget,
                 timeout_seconds=timeout,
                 second_look=second_look,
+                attempts=attempts,
                 on_result=show,
             )
         )
@@ -1119,12 +1124,13 @@ if HAS_TYPER:
             typer.echo(json.dumps(as_dict(results), indent=2, ensure_ascii=False))
             return
         table = Table(box=None, padding=(0, 2, 0, 0))
-        for name in ("Model", "Solved", "Time", "Tokens", "Cost"):
+        for name in ("Model", "Solved", "Tries", "Time", "Tokens", "Cost"):
             table.add_column(name)
         for line in summary(results):
             table.add_row(
                 escape(line["model"]),
                 f"{line['solved']}/{line['tasks']}",
+                "–" if line["tries"] is None else f"{line['tries']}",
                 f"{line['seconds']:.0f}s",
                 "–" if line["tokens"] is None else f"{line['tokens']:,}",
                 "–" if line["cost_usd"] is None else f"${line['cost_usd']:.4f}",

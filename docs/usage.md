@@ -675,8 +675,10 @@ unattended:
   parallel: 2
 ```
 
-- `attempts`: when the tests still fail after all repairs, the change is thrown away
-  and the task starts from scratch, with a note about what went wrong.
+- `attempts`: each try starts from the untouched project and is graded: a new test that
+  fails on the old code and passes on the new one is proven, then tests that pass, then
+  nothing to test, then failing. Anka stops at a proven try and otherwise delivers the best,
+  the first of equal grade; the outcome says how many tries there were and why one was kept.
 - `retry_model`: the model for every attempt after the first. A free model can try
   first, and a stronger one is only paid for when it is needed.
 - `parallel`: how many queued tasks run at the same time.
@@ -684,6 +686,11 @@ unattended:
 `anka run` and `anka work` take `--attempts` and `--retry-model`, `anka work` also
 takes `--parallel`, and `/work 3` works on three tasks at once. All attempts share
 the budget of the task.
+
+More tries pay when a first try is close but unproven, most of all with small local models,
+because a try that is kept only when proven costs little more than a repair. Each try costs
+as much as the first, so keep `attempts` at 1 for everyday work and use `anka bench --attempts`
+to measure whether more tries solve more tasks.
 
 Parallel tasks each have their own copy and are applied one after the other. If
 another task was applied in the meantime, the change is tested again together

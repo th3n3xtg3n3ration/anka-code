@@ -48,6 +48,8 @@ class BenchResult:
     tokens: Optional[int]
     cost_usd: Optional[float]
     repairs: Optional[int]
+    # How many tries Anka made; unknown for other agents.
+    tries: Optional[int] = None
     # What the model did, as a patch.
     diff: str = ""
 
@@ -59,6 +61,7 @@ async def run_task(
     budget_usd: float,
     timeout_seconds: float,
     second_look: bool = False,
+    attempts: int = 1,
     gateway: Any = None,
 ) -> BenchResult:
     """Let Anka do one task in a folder of its own, then look at the result."""
@@ -80,7 +83,7 @@ async def run_task(
         executor.policy = Policy()
         executor.project = BENCH_CACHE / task.name  # Compilers start warm.
         executor.allow_test_changes = True  # The hidden tests decide.
-        executor.attempts, executor.max_repairs = 1, 2
+        executor.attempts, executor.max_repairs = attempts, 2
         executor.second_look = second_look
         started = time.monotonic()
         work = executor.execute_autonomous_task(
@@ -108,6 +111,7 @@ async def run_task(
             tokens=usage.total_tokens,
             cost_usd=round(usage.cost_usd, 6),
             repairs=outcome.repairs,
+            tries=outcome.attempts,
             diff=outcome.diff,
         )
 
@@ -215,6 +219,7 @@ async def run_bench(
     budget_usd: float = 0.5,
     timeout_seconds: float = 300.0,
     second_look: bool = False,
+    attempts: int = 1,
     on_result: Callable[[BenchResult], None] = lambda _result: None,
     gateway: Any = None,
     agents: Sequence[str] = (),
@@ -229,6 +234,7 @@ async def run_bench(
             budget_usd=budget_usd,
             timeout_seconds=timeout_seconds,
             second_look=second_look,
+            attempts=attempts,
             gateway=gateway,
         )
 
@@ -267,6 +273,7 @@ def summary(results: Sequence[BenchResult]) -> List[Dict[str, Any]]:
                 "solved": solved,
                 "tasks": len(mine),
                 "seconds": round(sum(result.seconds for result in mine), 1),
+                "tries": _total([result.tries for result in mine]),
                 "tokens": _total([result.tokens for result in mine]),
                 "cost_usd": _total([result.cost_usd for result in mine]),
             }
