@@ -146,6 +146,12 @@ COMMAND_LIST = (
         "[words | delete | from claude]",
     ),
     Command(
+        "/find",
+        "Search this conversation: requests, answers, commands and their output",
+        "Conversation",
+        "<words>",
+    ),
+    Command(
         "/attach",
         "Give the output of the last !! command to the model with the next request",
         "Project",

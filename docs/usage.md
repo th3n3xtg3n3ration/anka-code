@@ -190,6 +190,7 @@ Each step appears above a prompt that stays open.
 | `/compact` | Summarize the conversation to free up context |
 | `/unsummarize` | Bring back the conversation as it was before the last summary; "undo the summary" works too |
 | `/copy` | Copy the last answer to the clipboard; `/copy 2` the one before it; `/copy code` the code blocks of the last answer, with a choice when there are several |
+| `/find words` | Search this conversation: requests, answers, commands and their output, also before a summary and the results kept in full. The newest eight places are listed with their request; Enter shows one whole. No model is asked, and private conversations are searched in memory only |
 | `/export [file]` | Save the conversation as a Markdown file |
 | `/usage` | Tokens, cost, and context of this session, and the totals of today and this month |
 | `/btw <question>` | A quick question about this conversation, with no tools. The answer is printed and not kept; its tokens count in `/usage` |

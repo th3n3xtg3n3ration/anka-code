@@ -90,6 +90,7 @@ from anka.cli.context import WorkspaceDetector
 from anka.cli.copy_text import answer_back, code_blocks, first_line
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, CredentialManager
 from anka.cli.diagnostics import render_checks, run_checks
+from anka.cli.find import search as search_conversation
 from anka.cli.free_notes import wait_text
 from anka.cli.language import counted, t
 from anka.cli.loop import REASON_BUDGET, TimedLoop, parse_interval, run_timer
@@ -1805,6 +1806,36 @@ class AnkaInteractiveShell:
         self.agent.new_conversation()
         self.state.context = 0.0
         self.console.print(f"[dim]{t('New conversation.')}[/dim]")
+
+    async def _command_find(self, argument: str) -> None:
+        self._require(argument, "/find")
+        hits = search_conversation(self.agent, argument)
+        if not hits:
+            raise RuntimeError(
+                t("No place in this conversation has these words: {words}", words=argument)
+            )
+        options = []
+        for position, hit in enumerate(hits):
+            options.append(
+                Option(str(position), self._find_label(hit.place), printable(hit.snippet))
+            )
+        choice = await self.screen.choose_async(t("Which place?"), options) or ""
+        if not choice:
+            return
+        place = hits[int(choice)].place
+        self.console.print(Text(self._find_label(place), LOOK.muted))
+        self.console.print(Text(printable(place.text), style=LOOK.muted))
+
+    def _find_label(self, place: Any) -> str:
+        """What a place is: its kind, and the number of the request it belongs to."""
+        kind = {"request": t("request"), "answer": t("answer"), "note": t("note")}.get(
+            place.kind, place.kind
+        )
+        if place.kept:
+            kind = f"{kind}, {t('kept in full')}"
+        if not place.request:
+            return kind
+        return f"{kind} · {t('request {number}', number=place.request)}"
 
     async def _command_resume(self, argument: str) -> None:
         words = argument.strip()

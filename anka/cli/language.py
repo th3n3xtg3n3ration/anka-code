@@ -2441,6 +2441,14 @@ TURKISH: Dict[str, str] = {
     "Deleted: {title}": "Silindi: {title}",
     "Kept.": "Silinmedi.",
     "Add --yes to delete without a question": "Sormadan silmek için --yes ekle.",
+    "Search this conversation: requests, answers, commands and their output": "Bu konuşmada ara: istekler, yanıtlar, komutlar ve çıktıları",
+    "Which place?": "Hangi yer?",
+    "No place in this conversation has these words: {words}": "Bu konuşmanın hiçbir yerinde şu kelimeler yok: {words}",
+    "request": "istek",
+    "answer": "yanıt",
+    "note": "not",
+    "kept in full": "tamamı saklı",
+    "request {number}": "{number}. istek",
 }
 
 
