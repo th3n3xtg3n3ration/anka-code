@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -424,7 +425,8 @@ def _hostile_repo(folder: Path, marker: Path) -> Path:
     folder.mkdir()
     helper = folder.parent / f"{folder.name}-helper.py"
     helper.write_text(HELPER, encoding="utf-8")
-    command = f'"{sys.executable}" "{helper}" "{marker}"'
+    parts = (Path(sys.executable), helper, marker)
+    command = " ".join(f'"{part.as_posix()}"' for part in parts)
     _git(folder, "init", "-q")
     (folder / "a.txt").write_text("one\n", encoding="utf-8")
     _git(folder, "add", "a.txt")
@@ -448,17 +450,23 @@ def test_plain_git_status_would_run_the_hostile_config(tmp_path):
     """The premise of the next test: plain git does run these programs."""
     marker = tmp_path / "premise-marker"
     repo = _hostile_repo(tmp_path / "premise", marker)
-    try:  # Git waits for the monitor that it started, which then fails: that is fine here.
-        subprocess.run(
-            ["git", "status", "--porcelain"],
-            cwd=str(repo),
-            capture_output=True,
-            stdin=subprocess.DEVNULL,
-            timeout=20,
-        )
-    except subprocess.TimeoutExpired:
-        pass
-    assert marker.exists()
+    # Git and the filter it starts wait for each other, so git is stopped once the marker is
+    # there. No pipes: on Windows the filter would keep them open and the test would hang.
+    process = subprocess.Popen(
+        ["git", "status", "--porcelain"],
+        cwd=str(repo),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 20
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert marker.exists()
+    finally:
+        process.kill()
+        process.wait()
 
 
 def test_screen_never_runs_programs_of_the_repository(tmp_path):

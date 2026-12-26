@@ -7,6 +7,7 @@ reaches the internet. Each refusal is checked on its own.
 import base64
 import ipaddress
 import socket
+import sys
 import threading
 import time
 
@@ -47,7 +48,8 @@ class LocalServer:
         with conn:
             data = conn.recv(4096)
             self.seen.append(data)
-            conn.sendall(b"echo:" + data)
+            if data:  # Nothing to echo when the proxy just closes the tunnel.
+                conn.sendall(b"echo:" + data)
 
     def close(self):
         self.listener.close()
@@ -301,6 +303,10 @@ def test_bytes_after_the_request_head_are_passed_on(server):
     assert b"echo:early" in data
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows drops the reply of a closed connection; commands get no network there",
+)
 def test_connections_are_limited(server):
     proxy = started(
         ["pypi.org"],
@@ -518,6 +524,10 @@ def test_addresses_are_judged_the_same_on_every_python(address, public):
     assert public_address(address) is public
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows drops the reply of a closed connection; commands get no network there",
+)
 def test_a_client_is_released_when_its_worker_thread_cannot_start(monkeypatch):
     real_start = threading.Thread.start
 

@@ -108,7 +108,7 @@ def test_a_repository_hook_does_not_run_or_block(repo):
 
 def test_fsmonitor_of_the_repository_does_not_start_a_program(repo):
     marker = repo / "fsmonitor-ran"
-    git(repo, "config", "core.fsmonitor", f"touch {marker}")
+    git(repo, "config", "core.fsmonitor", f"touch {marker.as_posix()}")
     git(repo, "status", "--porcelain")  # Plain git runs it, so the check below means something.
     assert marker.exists()
     marker.unlink()
@@ -127,7 +127,7 @@ def test_fsmonitor_of_the_repository_does_not_start_a_program(repo):
 )
 def test_a_repository_with_its_own_programs_is_refused_before_anything_runs(repo, setting):
     marker = repo / "program-ran"
-    git(repo, "config", setting, f"touch {marker}")
+    git(repo, "config", setting, f"touch {marker.as_posix()}")
     (repo / "kept.txt").write_text("two\n", encoding="utf-8")
     started = autocommit.start(repo)
     assert started.dirty is None

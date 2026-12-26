@@ -105,6 +105,16 @@ class ConditionResult:
     duration_seconds: float = 0.0
 
 
+def split_command(text: str) -> List[str]:
+    """The words of a configured command; on Windows a backslash is part of a path."""
+    if os.name != "nt":
+        return shlex.split(text)
+    words = shlex.shlex(text, posix=True, punctuation_chars=False)
+    words.whitespace_split = True
+    words.commenters = words.escape = ""
+    return list(words)
+
+
 @dataclass
 class _Command:
     label: str
@@ -557,7 +567,7 @@ class WorkspaceValidator:
 
     def _detect_commands(self, project: Path) -> List[_Command]:
         if self.commands:
-            return [_Command(value, shlex.split(value)) for value in self.commands]
+            return [_Command(value, split_command(value)) for value in self.commands]
 
         detected: List[_Command] = []
         if self._has_python_tests(project):

@@ -4,6 +4,7 @@ import asyncio
 import shutil
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -342,3 +343,15 @@ async def test_an_unattended_task_repairs_what_affected_tests_show(root, ran, br
 async def test_all_tests_decide_when_nobody_repairs_any_more(root, ran):
     report = await slow(root).validate_async(a_returns(2), whole=True)
     assert report.status is FAILED and not report.affected_only and ran == ["all"]
+
+
+def test_a_windows_path_in_a_configured_command_keeps_its_backslashes(monkeypatch):
+    monkeypatch.setattr(validation, "os", SimpleNamespace(name="nt"))
+    command = r'venv\Scripts\python.exe "C:\My Tests\run.py" -k "a b" #1'
+    assert validation.split_command(command) == [
+        r"venv\Scripts\python.exe",
+        r"C:\My Tests\run.py",
+        "-k",
+        "a b",
+        "#1",
+    ]

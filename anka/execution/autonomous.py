@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import shlex
 import tempfile
 import webbrowser
 from dataclasses import dataclass, field
@@ -58,6 +57,7 @@ from anka.execution.validation import (
     ValidationReport,
     ValidationStatus,
     WorkspaceValidator,
+    split_command,
 )
 from anka.execution.workspace_copy import WorkspaceCopy
 from anka.gateway import (
@@ -141,7 +141,7 @@ def started_by_command(command: str, paths: Sequence[str]) -> List[str]:
     and a file the command merely looks at, as in `grep x app.py`, is the work itself.
     """
     try:
-        words = shlex.split(command)
+        words = split_command(command)
     except ValueError:
         words = command.split()
     started = {

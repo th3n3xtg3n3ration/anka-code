@@ -47,6 +47,7 @@ Fixes:
 
 - On Windows, a `git.exe` or other program that lies in the project no longer runs in place of the
   real one.
+- On Windows, a path with backslashes in a configured test command works.
 - Provider keys are not sent on when a server redirects to another host or from https to http.
 - A model that repeats a failing call, or goes back and forth between two calls with the same
   results, is stopped sooner.
