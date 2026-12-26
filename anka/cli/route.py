@@ -51,8 +51,8 @@ comments - deal with the review comments of a pull request
 usage - tokens and money spent
 desktop - open the Anka Desktop window, with its projects, conversations and changes
 context - what fills the context window
-status - which model and settings are in use
-activity - what you are doing at this moment, the steps of the work now
+status - which model and which settings are in use; not the work
+activity - what you are doing at this moment, which step the work is at
 away - what finished, failed or waits for an answer since the user was last here
 programs - programs or servers still running in the background
 agents - list the agents
@@ -78,8 +78,8 @@ keep_first - return to the first way
 compact - summarize the conversation to make room
 unsummarize - undo the summary, bring the full conversation back
 rename - give this conversation a title; never for code or files
-copy - copy the last answer
-copy_code - copy only the code of the last answer
+copy - copy the whole last answer
+copy_code - copy only the code of the last answer; never files
 export - save the conversation as a file
 language - change the console's language; add its code: language de
 theme - change the console's colors
@@ -104,9 +104,13 @@ one more time please -> retry
 what did you change? -> diff
 is something still running? -> programs
 şu an ne yapıyorsun? -> activity
+how far are you? -> activity
+which model is this? -> status
 what happened while I was gone? -> away
 ask on the side: how does the parser work? -> side
 back to the main talk -> side_back
+copy your reply -> copy
+pick up my Codex session -> resume_from codex
 what is waiting in the queue? -> queue_list
 do this later: update the docs -> queue_add
 look my work over for mistakes -> review
@@ -130,6 +134,7 @@ return null instead of zero -> none
 giriş formunu düzelt -> none
 why is this slow? -> none
 what does line 12 of app.py do? -> none
+open app.py at line 40 -> none
 change the name of a variable or a file -> none
 make a dark theme for the website -> none
 write a script that commits files -> none
@@ -170,12 +175,24 @@ USER_WORDS = frozenset({"plan", "queue_add", "remember", "side"})
 # Asked about although a strong model's choice would run: a wrong undo or new loses work, and
 # the others are named like things people have built ("rename cart.py", "add a dark theme").
 ASKED = frozenset(
-    {"undo", "new", "rename", "theme", "export", "copy", "spec", "init", "ci", "comments"}
+    {
+        "undo",
+        "new",
+        "rename",
+        "theme",
+        "export",
+        "copy",
+        "copy_code",
+        "spec",
+        "init",
+        "ci",
+        "comments",
+    }
 )
 # "Why is line 12 like this" is about the user's code too, so its second question is another one.
 CHECK_WHY = """A user names a line of a file. What do they want to know?
 console - its origin: who, which request or which prompt wrote it, when, and whether it was tested
-code - its meaning: what it does, whether it is right, or a change to it
+code - anything else: to see it, what it does, whether it is right, or a change to it
 Reply with one word: console or code."""
 # The shape of the answer, forced for local models: an action, and maybe its argument.
 SCHEMA = {
@@ -282,8 +299,9 @@ def build(
         argument = file_lines(text)
         if not argument:
             return None
-    elif name == "resume_from":
-        argument = argument.lower()
+    elif name in ("resume", "resume_from"):  # The other agent stands in the request itself.
+        named = {word.lower() for word in OTHER_AGENTS.findall(text)}
+        name, argument = ("resume_from", named.pop()) if len(named) == 1 else ("resume", "")
     elif name == "effort":
         argument = argument.lower() if argument.lower() in EFFORTS else ""
     elif name == "comments":
@@ -300,6 +318,7 @@ def build(
     return name, argument
 
 
+OTHER_AGENTS = re.compile(r"\b(claude|codex)\b", re.IGNORECASE)
 # "app.py:12", "line 12 of app.py", "app.py dosyasının 10-20. satırları"
 FILE = re.compile(
     r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+(?:\.[\w-]+)*\.[A-Za-z]\w{0,9})(?::(\d+(?:-\d+)?))?"
@@ -348,8 +367,8 @@ async def route(
 ) -> Optional[Tuple[str, str]]:
     """Ask the model which console action the request means; None for the normal turn.
 
-    No tools, no fallback to another model, one attempt; a pick is checked with a second question. Any error or timeout is None, and so
-    is a cancelled request, which is not caught here: Ctrl+C still stops it.
+    No tools, no fallback to another model, one attempt; a pick is checked with a second question.
+    Any error or timeout is None. A cancelled request is not caught here: Ctrl+C still stops it.
     """
     request = GatewayRequest(
         messages=[AnkaMessage(MessageRole.USER, text)],
