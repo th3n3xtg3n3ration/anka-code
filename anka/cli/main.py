@@ -40,7 +40,7 @@ from anka.agent.plugins import installed
 from anka.agent.policy import Policy, policy_from
 from anka.bench import BenchResult, as_dict, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
-from anka.cli import acp, board, language, plugins, together, update
+from anka.cli import acp, board, language, plugins, recipe, together, update
 from anka.cli import worktree as worktrees
 from anka.cli.comments import show_answers, show_found
 from anka.cli.config import ConfigManager
@@ -140,6 +140,11 @@ if HAS_TYPER:
         no_args_is_help=True,
     )
     app.add_typer(spec_app, name="spec")
+    recipe_app = typer.Typer(
+        help="Plans of steps in files you can read, run again, and check between the steps",
+        no_args_is_help=True,
+    )
+    app.add_typer(recipe_app, name="recipe")
     plugin_app = typer.Typer(
         help="Commands, skills, and agents that others wrote, from Git or a folder",
         no_args_is_help=True,
@@ -1528,6 +1533,8 @@ if HAS_TYPER:
             raise typer.BadParameter(t("Unknown task: {task_id}", task_id=task_id)) from exc
         state = "stopping" if record.cancel_requested else record.status
         make_console().print(f"{record.id}: {t(state)}")
+
+    recipe.add_commands(recipe_app, ROOT_OPTION, resolve_workspace)
 
     @spec_app.command("list")
     def spec_list_cmd(root: Optional[Path] = ROOT_OPTION) -> None:
