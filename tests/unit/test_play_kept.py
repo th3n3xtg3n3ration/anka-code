@@ -2,7 +2,6 @@
 
 import functools
 import http.server
-import os
 import subprocess
 import sys
 import threading
@@ -211,7 +210,8 @@ def test_a_killed_anka_leaves_no_browser_behind(project, tmp_path):
     held = tmp_path / "held"
     held.mkdir()
     code = (
-        "import sys, threading, time\n"
+        "import sys, tempfile, threading, time\n"
+        "tempfile.tempdir = sys.argv[3]\n"
         "from anka.agent import pages\n"
         "with pages.open_page(sys.argv[1], sys.argv[2], 800, lambda path: True, "
         "threading.Event(), pages.Look()):\n"
@@ -220,8 +220,7 @@ def test_a_killed_anka_leaves_no_browser_behind(project, tmp_path):
     )
     page = (project / "form.html").as_uri()
     process = subprocess.Popen(
-        [sys.executable, "-c", code, BROWSER, page],
-        env={**os.environ, "TMPDIR": str(held)},
+        [sys.executable, "-c", code, BROWSER, page, str(held)],
         stdout=subprocess.PIPE,
     )
     assert process.stdout.readline().strip() == b"open"
