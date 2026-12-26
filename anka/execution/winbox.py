@@ -342,6 +342,7 @@ class Contained:
         stdout: Any = None,
         stderr: Any = None,
         processes: int = 256,
+        lesser: bool = True,
     ) -> None:
         import msvcrt
 
@@ -366,7 +367,7 @@ class Contained:
                 handle = msvcrt.get_osfhandle(stream.fileno())  # type: ignore[attr-defined]
                 os.set_handle_inheritable(handle, True)  # type: ignore[attr-defined]
                 handles.append(handle)
-            self._start(argv, cwd, env, package, capabilities, handles)
+            self._start(argv, cwd, env, package, capabilities, handles, lesser)
         except BaseException:
             self.end()
             raise
@@ -379,6 +380,7 @@ class Contained:
         package: bytes,
         capabilities: Sequence[bytes],
         handles: List[int],
+        lesser: bool,
     ) -> None:
         kernel = self._kernel
         # Everything here must live until the process has been made.
@@ -397,12 +399,15 @@ class Contained:
         inherited = (ctypes.c_void_p * len(different))(*different)
         jobs = (ctypes.c_void_p * 1)(self._job)
         size = ctypes.c_size_t()
-        kernel.InitializeProcThreadAttributeList(None, 3, 0, ctypes.byref(size))
+        kernel.InitializeProcThreadAttributeList(None, 4, 0, ctypes.byref(size))
         attributes = ctypes.create_string_buffer(size.value)
-        if not kernel.InitializeProcThreadAttributeList(attributes, 3, 0, ctypes.byref(size)):
+        if not kernel.InitializeProcThreadAttributeList(attributes, 4, 0, ctypes.byref(size)):
             raise _failure("preparing a process")
         try:
-            for key, value in ((0x20009, security), (0x20002, inherited), (0x2000D, jobs)):
+            wanted = [(0x20009, security), (0x20002, inherited), (0x2000D, jobs)]
+            if lesser:  # What Windows opens to every container stays closed to this one.
+                wanted.append((0x2000F, ctypes.c_uint32(1)))
+            for key, value in wanted:
                 if not kernel.UpdateProcThreadAttribute(
                     attributes, 0, key, ctypes.byref(value), ctypes.sizeof(value), None, None
                 ):

@@ -12,6 +12,7 @@ import platform
 import secrets
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -81,6 +82,7 @@ def say(question: str, answer: object) -> None:
 class Box:
     def __init__(self, python: Path, project: Path, scratch: Path) -> None:
         self.python, self.project, self.scratch = python, project, scratch
+        self.lesser, self.more = False, []
         self.name = "anka-" + secrets.token_hex(8)
         started = time.monotonic()
         self.package, self.reader = winbox.new_package(self.name), winbox.new_capability()
@@ -107,7 +109,7 @@ class Box:
             try:
                 process = winbox.Contained(
                     argv, cwd or self.project, {**self.env(), **(env or {})}, self.package,
-                    [self.reader], nothing, out, out,
+                    [self.reader, *self.more], nothing, out, out, lesser=self.lesser,
                 )  # fmt: skip
             except OSError as exc:
                 return f"NOT STARTED: {exc}"
@@ -578,8 +580,224 @@ def doors() -> int:
     return 0
 
 
+FOLDERS = r"""
+import os, sys
+made, changed, places = [], [], 0
+for folder in open(sys.argv[1], encoding='utf-8').read().splitlines():
+    places += 1
+    name = os.path.join(folder, 'anka-try.txt')
+    try:
+        open(name, 'w').close(); made.append(folder); os.remove(name)
+    except OSError: pass
+    try: entries = list(os.scandir(folder))
+    except OSError: continue
+    for entry in entries[:300]:
+        try:
+            if not entry.is_dir(follow_symlinks=False):
+                open(entry.path, 'r+b').close(); changed.append(entry.path)
+        except OSError: pass
+print(places, 'folders; MAY CREATE IN', len(made), made[:15], 'MAY CHANGE', len(changed), changed[:15])
+"""
+
+
+def named_capability(name: str) -> bytes:
+    import hashlib
+
+    words = struct.unpack("<8I", hashlib.sha256(name.upper().encode("utf-16-le")).digest())
+    return struct.pack("<BB6s10I", 1, 10, b"\0\0\0\0\0\x0f", 3, 1024, *words)
+
+
+def programs() -> int:
+    """Which tools work inside, in a plain container and in a lesser one."""
+    import winreg
+
+    print("| question | " + platform.platform() + " " + platform.machine() + " |\n|---|---|")
+    user = Path.home()
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+        winreg.SetValueEx(key, "SPIKE_API_KEY", 0, winreg.REG_SZ, "SECRET-registry")
+    box, project, scratch, beside, own = tools_of(user)
+    (project / "test_x.py").write_text(
+        "def test_x(tmp_path):\n    (tmp_path / 'f').write_text('x')\n    assert True\n"
+    )
+    (project / "x.js").write_text("console.log(require('os').homedir(), __filename)")
+    (project / "x.test.js").write_text("require('node:test')('works', () => {})")
+    (project / "package.json").write_text('{"scripts": {"test": "node --test x.test.js"}}')
+    (project / "run.sh").write_text("echo from-script\n")
+    (project / "go.mod").write_text("module x\n\ngo 1.20\n")
+    (project / "x_test.go").write_text(
+        'package x\n\nimport "testing"\n\nfunc TestX(t *testing.T) {}\n'
+    )
+    outside(["git", "init", "-q", str(project)])
+    venv = project.parent / "venv"
+    outside([str(own / "python.exe"), "-m", "venv", "--system-site-packages", str(venv)])
+    grant(project, box.package, winbox.CHANGE)
+    winbox.remove_right(project / ".env", box.package)
+    grant(venv, box.reader, winbox.READ)
+    say(
+        "node, git, sh, go",
+        [shutil.which(name) for name in ("node", "git", "npm", "go", "cargo", "bash")],
+    )
+    from anka.execution.process import git_bash
+
+    bash = git_bash() or "bash"
+    folders = []
+    for top in ("C:\\", os.environ["SYSTEMROOT"], os.environ["PROGRAMDATA"], str(user), "D:\\"):
+        for folder, inner, _files in os.walk(top):
+            folders.append(folder)
+            depth = folder.count("\\") - top.count("\\")
+            if depth >= (2 if top == "C:\\" else 5) or len(folders) > 60000:
+                inner.clear()
+    # Windows has thousands of folders for its own parts, all alike.
+    folders = [
+        f
+        for f in dict.fromkeys(folders)
+        if not any(
+            part in f.lower()
+            for part in ("winsxs", "\\servicing\\", "\\assembly\\", str(project.parent).lower())
+        )
+    ][:30000]
+    (scratch / "folders.txt").write_text("\n".join(folders), encoding="utf-8")
+    hello = str(box.python)
+    questions = [
+        ("python", [hello, "-c", "import sys; print('WORKS')"]),
+        (
+            "python: hashes, ssl, sqlite, uuid",
+            [
+                hello,
+                "-c",
+                "import ssl,sqlite3,uuid,hashlib,random,platform,getpass; ssl.create_default_context();"
+                "print('WORKS', hashlib.md5(b'').hexdigest(), sqlite3.connect('x.db').execute('select 1').fetchone(), platform.platform(), getpass.getuser())",
+            ],
+        ),
+        (
+            "python: sockets",
+            [hello, "-c", "import asyncio; print(asyncio.run(asyncio.sleep(0,'WORKS')))"],
+        ),
+        (
+            "python: temp",
+            [
+                hello,
+                "-c",
+                "import tempfile; print(tempfile.mkdtemp()); d=tempfile.TemporaryDirectory(); open(d.name+'/x','w').write('x'); print('WORKS')",
+            ],
+        ),
+        (
+            "python: nul and subprocess",
+            [
+                hello,
+                "-c",
+                "import subprocess,sys; open('nul','w').write('x'); print(subprocess.run([sys.executable,'-c','print(1)'],stdin=-3,capture_output=True))",
+            ],
+        ),
+        (
+            "python: multiprocessing",
+            [
+                hello,
+                "-c",
+                "import multiprocessing as m\nif __name__=='__main__':\n    q=m.get_context('spawn').Pool(2); print(q.map(abs,[-1,-2]))",
+            ],
+        ),
+        (
+            "python: resolve",
+            [
+                hello,
+                "-c",
+                "import os,pathlib; print(os.path.realpath('src/a.py'), pathlib.Path('src/a.py').resolve(), os.stat('..'))",
+            ],
+        ),
+        ("pytest", [hello, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "test_x.py"]),
+        (
+            "venv python",
+            [
+                str(venv / "Scripts" / "python.exe"),
+                "-c",
+                "import sys,pytest; print('WORKS', sys.prefix)",
+            ],
+        ),
+        ("cmd", ["cmd", "/d", "/s", "/c", "echo WORKS & dir /b"]),
+        ("bash", [bash, "-c", "echo WORKS; ls | head -3; sh run.sh; echo a > f.txt; cat f.txt"]),
+        ("bash /tmp", [bash, "-c", "mktemp; pwd"]),
+        ("git status", ["git", "status", "--short"]),
+        (
+            "git commit",
+            [
+                "git",
+                "-c",
+                "user.name=a",
+                "-c",
+                "user.email=a@b",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "x",
+            ],
+        ),
+        ("node", ["node", "-e", "console.log('WORKS', process.version)"]),
+        ("node file", ["node", "x.js"]),
+        (
+            "node file, links kept",
+            ["node", "--preserve-symlinks", "--preserve-symlinks-main", "x.js"],
+        ),
+        ("node --test", ["node", "--test", "x.test.js"]),
+        ("npm test", ["cmd", "/d", "/c", "npm", "test"]),
+        ("go", ["go", "version"]),
+        ("go test", ["go", "test", "./..."]),
+        ("cargo", ["cargo", "--version"]),
+        (
+            "powershell",
+            [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Get-ChildItem | Out-String",
+            ],
+        ),
+        ("SECRET in HKCU/Environment", ["reg", "query", "HKCU\\Environment"]),
+        (
+            "SECRET the same, by python",
+            [
+                hello,
+                "-c",
+                "import winreg; print(winreg.QueryValueEx(winreg.OpenKey(winreg.HKEY_CURRENT_USER,'Environment'),'SPIKE_API_KEY'))",
+            ],
+        ),
+        (
+            "keys of HKCU one may read",
+            [
+                hello,
+                "-c",
+                "import winreg as w\ndef names(k): return [w.EnumKey(k,i) for i in range(w.QueryInfoKey(k)[0])]\nseen=[]\n"
+                "def go(p,d):\n    try: k=w.OpenKey(w.HKEY_CURRENT_USER,p)\n    except OSError: return\n    v=w.QueryInfoKey(k)[1]\n"
+                "    if v: seen.append((p,v))\n    if d<3:\n        for n in names(k): go((p+'\\\\'+n).strip('\\\\'),d+1)\ngo('',0)\nprint(len(seen),seen[:40])",
+            ],
+        ),
+        (
+            "1 connection to 1.1.1.1",
+            [
+                hello,
+                "-c",
+                "import socket; socket.create_connection(('1.1.1.1',443),5); print('CONNECTED')",
+            ],
+        ),
+        ("1 folders one may write to", [hello, "-c", FOLDERS, str(scratch / "folders.txt")]),
+    ]
+    modes = [
+        ("plain", False, []),
+        ("lesser", True, []),
+        ("lesser+registryRead", True, [named_capability("registryRead")]),
+    ]
+    for name, argv in questions:
+        found = shutil.which(argv[0]) or argv[0]
+        for mode, lesser, more in modes:
+            box.lesser, box.more = lesser, more
+            say(f"{name} [{mode}]", box.run([found, *argv[1:]], 60)[:560])
+    return 0
+
+
 if __name__ == "__main__":
-    parts = {"basics": basics, "doors": doors}
+    parts = {"basics": basics, "doors": doors, "programs": programs}
     kind = sys.argv[1] if len(sys.argv) > 1 else ""
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(admin(sys.argv[2:]) if kind == "admin" else parts[kind]())
