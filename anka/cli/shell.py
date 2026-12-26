@@ -511,7 +511,8 @@ class AnkaInteractiveShell:
         action = actions.ACTIONS[name]
         shown = actions.describe(name, argument)
         kind, free_first = actions.kind_of(name)
-        if kind == actions.ASK and not (first and free_first):
+        # After a file or a page was read, its text may be what asked for this.
+        if (kind == actions.ASK and not free_first) or (kind != actions.SHOW and not first):
             question = printable(t("Carry out {command}?", command=shown))
             choice = await self.screen.choose_async(
                 question, [Option("", t("No"), key="n"), Option("yes", t("Yes"), key="y")], ""

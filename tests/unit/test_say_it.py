@@ -286,3 +286,13 @@ def test_a_loop_needs_its_interval_and_its_request():
     for wrong in ("", "5m", "run the tests", "5s run the tests"):
         assert "loop needs" in actions.problem("loop", wrong), wrong
     assert not actions.problem("loop", "10m run the tests")
+
+
+def test_after_reading_something_every_change_is_asked_about(shell):
+    read = [call("read_file", path="a.txt")]
+    asks([read, [call("use_console", action="plan", argument="x")]], shell)
+    shell.run("what does a.txt say")
+    assert shell.questions and shell.ran == []
+    asks([read, [call("use_console", action="usage")]], shell)
+    shell.run("what does a.txt say now")
+    assert shell.ran == [("/usage", "")] and len(shell.questions) == 1

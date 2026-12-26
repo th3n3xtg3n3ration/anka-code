@@ -43,8 +43,9 @@ Some things Anka asks about first, with the whole command shown and No as the
 default: undo, rewind, new, resume, fork, loop, goal, work, queue changes,
 switching to `auto` mode, changing the model, and notes. Undo, new, stopping
 a loop, and switching to `ask` or `plan` mode need no question when they are the first
-step of your request. Anka runs nothing from a file, a web page, or the output of
-a tool; the only things it runs are the actions above, and only after its reply
+step of your request. Once Anka has read a file, a web page, or the
+output of a tool in that request, it asks before anything but a command that only shows
+something, because that text may be what asked for it. It runs the command after its reply
 has ended. Logging in, permissions, MCP servers, and `doctor` are not part of
 this: Anka tells you the command to type.
 
