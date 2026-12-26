@@ -81,10 +81,8 @@ def tree(project):
     for relative in listed:
         path = project / relative
         if relative and path.is_file():
-            content = path.read_bytes()
             found[relative] = (
-                # Git for Windows gives a checkout its own line ends.
-                content.replace(b"\r\n", b"\n") if os.name == "nt" else content,
+                path.read_bytes(),
                 bool(path.stat().st_mode & 0o111) and os.name != "nt",
             )
     return found
@@ -158,10 +156,15 @@ def test_the_copy_holds_the_files_of_that_request_and_the_main_folder_does_not_c
     way, unknown = make_copy(project, two)
 
     assert unknown == []
-    assert tree(way.path) == at_request(project, two)
+    assert plain_ends(tree(way.path)) == plain_ends(at_request(project, two))
     assert tree(project) == main_before
     assert git(project, "rev-parse", "HEAD") == head_before
     assert way.record["status"] == ways.BUILDING
+
+
+def plain_ends(files):
+    """The same files without what Git for Windows does to the ends of lines in a checkout."""
+    return {name: (data.replace(b"\r\n", b"\n"), run) for name, (data, run) in files.items()}
 
 
 def commit_tree(project):
