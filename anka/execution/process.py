@@ -180,10 +180,16 @@ def pid_alive(pid: int) -> bool:
     if os.name == "nt":  # Signal 0 would be a console event there, so ask the system instead.
         import ctypes
 
-        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)  # type: ignore[attr-defined]
-        if handle:
-            ctypes.windll.kernel32.CloseHandle(handle)  # type: ignore[attr-defined]
-        return bool(handle)
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        handle = kernel.OpenProcess(0x1000, False, pid)
+        if not handle:  # Error 5: it runs, but belongs to someone else.
+            return ctypes.get_last_error() == 5  # type: ignore[attr-defined]
+        # A process that has ended can still be opened while another one holds it.
+        code = ctypes.c_ulong(0)
+        known = kernel.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code))
+        kernel.CloseHandle(ctypes.c_void_p(handle))
+        return not known or code.value == 259  # STILL_ACTIVE
     try:
         os.kill(pid, 0)
     except PermissionError:
