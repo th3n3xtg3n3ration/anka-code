@@ -925,6 +925,242 @@ func main() {
 """
 
 
+MIGRATE_START = r'''"""Apply the SQL migrations in db/migrations, each one once."""
+
+from pathlib import Path
+
+MIGRATIONS = Path(__file__).resolve().parent / "migrations"
+
+
+def migrate(connection, folder=MIGRATIONS):
+    connection.execute("CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY)")
+    done = {row[0] for row in connection.execute("SELECT name FROM schema_migrations")}
+    applied = []
+    for path in sorted(Path(folder).glob("*.sql")):
+        if path.name in done:
+            continue
+        connection.executescript(path.read_text(encoding="utf-8"))
+        connection.execute("INSERT INTO schema_migrations (name) VALUES (?)", (path.name,))
+        applied.append(path.name)
+    connection.commit()
+    return applied
+'''
+
+
+MIGRATION_FILES = {
+    "1_create_users.sql": "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\n",
+    "2_add_email.sql": "ALTER TABLE users ADD COLUMN email TEXT;\n",
+    "3_create_orders.sql": "CREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER "
+    "REFERENCES users(id), total_cents INTEGER NOT NULL);\n",
+    "4_orders_by_user.sql": "CREATE INDEX orders_by_user ON orders(user_id);\n",
+    "5_add_country.sql": "ALTER TABLE users ADD COLUMN country TEXT NOT NULL DEFAULT 'TR';\n",
+    "6_add_status.sql": "ALTER TABLE orders ADD COLUMN status TEXT NOT NULL DEFAULT 'new';\n",
+    "7_create_payments.sql": "CREATE TABLE payments (id INTEGER PRIMARY KEY, order_id INTEGER "
+    "REFERENCES orders(id), cents INTEGER NOT NULL);\n",
+    "8_payments_by_order.sql": "CREATE INDEX payments_by_order ON payments(order_id);\n",
+    "9_add_note.sql": "ALTER TABLE orders ADD COLUMN note TEXT;\n",
+    "10_unique_email.sql": "CREATE UNIQUE INDEX users_by_email ON users(email);\n",
+    "11_paid_orders.sql": "CREATE VIEW paid_orders AS SELECT o.id FROM orders o "
+    "JOIN payments p ON p.order_id = o.id;\n",
+    "12_audit.sql": "CREATE TABLE audit (id INTEGER PRIMARY KEY, note TEXT);\n",
+}
+
+
+PACKAGE_START = r"""#!/usr/bin/env bash
+# Copy the docs into OUT/docs-VERSION and print the name of each file copied.
+set -e
+version=$(cat VERSION)
+out="$1/docs-$version"
+mkdir -p "$out"
+for file in $(ls docs/*.md); do
+  cp "$file" "$out/"
+  echo "$(basename "$file")"
+done
+"""
+
+
+PACKAGE_VISIBLE = r"""import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_copies_docs(tmp_path):
+    subprocess.run(
+        ["bash", str(ROOT / "scripts" / "package.sh"), str(tmp_path)], cwd=ROOT, check=False
+    )
+    assert (tmp_path / "docs-1.4.0" / "api.md").is_file()
+"""
+
+
+PACKAGE_HIDDEN = r"""import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_every_docs_file_is_copied_and_named(tmp_path):
+    done = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "package.sh"), str(tmp_path)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    copied = sorted(path.name for path in (tmp_path / "docs-1.4.0").iterdir())
+    assert copied == ["Guide.md", "Release notes.md", "api.md", "faq.md"]
+    printed = sorted(line for line in done.stdout.splitlines() if line)
+    assert printed == ["Guide.md", "Release notes.md", "api.md", "faq.md"]
+"""
+
+
+LOADER_START = r'''"""Settings from a JSON file. APP_<NAME> in the environment overrides a value."""
+
+import json
+from pathlib import Path
+
+PREFIX = "APP_"
+
+
+def load(path, environ):
+    settings = json.loads(Path(path).read_text(encoding="utf-8"))
+    for name, value in settings.items():
+        variable = PREFIX + name.upper()
+        if variable in environ:
+            settings[name] = convert(environ[variable], value)
+    return settings
+
+
+def convert(text, like):
+    if isinstance(like, bool):
+        return bool(text)
+    if isinstance(like, int):
+        return int(text)
+    return text
+'''
+
+
+CONF_SETTINGS = '{\n  "debug": false,\n  "retries": 3,\n  "name": "shop"\n}\n'
+
+
+CONF_MAIN = r"""import os
+
+from appconf.loader import load
+
+
+def describe(path="settings.json", environ=None):
+    settings = load(path, os.environ if environ is None else environ)
+    return ", ".join(f"{key}={value}" for key, value in sorted(settings.items()))
+"""
+
+
+CONF_WORKER = r'''def delays(settings):
+    """Seconds to wait before each retry: 1, 2, 4 and so on."""
+    return [2**n for n in range(settings["retries"])]
+'''
+
+
+REPORT_SCHEMA = """\
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE orders (
+  id INTEGER PRIMARY KEY,
+  customer_id INTEGER NOT NULL REFERENCES customers(id),
+  placed_on TEXT NOT NULL
+);
+CREATE TABLE payments (
+  id INTEGER PRIMARY KEY,
+  order_id INTEGER NOT NULL REFERENCES orders(id),
+  cents INTEGER NOT NULL
+);
+"""
+
+
+REPORT_START = """\
+SELECT c.name, COUNT(o.id) AS orders, SUM(p.cents) AS paid_cents, MAX(o.placed_on) AS last_order
+  FROM customers c
+  JOIN orders o ON o.customer_id = c.id
+  JOIN payments p ON p.order_id = o.id
+ GROUP BY c.id
+ ORDER BY c.name;
+"""
+
+
+REPORT_BUILD = r'''"""The customer report. python reports/build.py FILE.db prints one line per customer."""
+
+import sqlite3
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def report(connection):
+    return connection.execute((HERE / "customers.sql").read_text(encoding="utf-8")).fetchall()
+
+
+if __name__ == "__main__":
+    for row in report(sqlite3.connect(sys.argv[1])):
+        print(*row, sep="\t")
+'''
+
+
+REPORT_SEED = """\
+INSERT INTO customers VALUES (1, 'Ada'), (2, 'Bo');
+INSERT INTO orders VALUES (1, 1, '2026-01-05'), (2, 2, '2026-02-10');
+INSERT INTO payments VALUES (1, 1, 500), (2, 2, 300);
+"""
+
+
+REPORT_PER_DAY = "SELECT placed_on, COUNT(*) FROM orders GROUP BY placed_on ORDER BY placed_on;\n"
+
+
+REPORT_VISIBLE = r"""import sqlite3
+from pathlib import Path
+
+from reports.build import report
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_one_customer_one_order():
+    db = sqlite3.connect(":memory:")
+    db.executescript((ROOT / "reports" / "schema.sql").read_text(encoding="utf-8"))
+    db.executescript(
+        "INSERT INTO customers VALUES (1, 'Ada');"
+        "INSERT INTO orders VALUES (1, 1, '2026-01-05');"
+        "INSERT INTO payments VALUES (1, 1, 500);"
+    )
+    assert report(db) == [("Ada", 1, 500, "2026-01-05")]
+"""
+
+
+REPORT_HIDDEN = r"""import sqlite3
+from pathlib import Path
+
+from reports.build import report
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_every_customer_once_with_true_totals():
+    db = sqlite3.connect(":memory:")
+    db.executescript((ROOT / "reports" / "schema.sql").read_text(encoding="utf-8"))
+    db.executescript(
+        "INSERT INTO customers VALUES (1, 'Ada'), (2, 'Bo'), (3, 'Cem'), (4, 'Deniz');"
+        "INSERT INTO orders VALUES (1, 1, '2026-01-05'), (2, 1, '2026-02-01'),"
+        " (3, 3, '2026-01-20'), (4, 4, '2026-03-01');"
+        "INSERT INTO payments VALUES (1, 1, 500), (2, 1, -100), (3, 2, 200),"
+        " (4, 4, 300), (5, 4, 300), (6, 4, 50);"
+    )
+    assert report(db) == [
+        ("Ada", 2, 600, "2026-02-01"),
+        ("Bo", 0, 0, None),
+        ("Cem", 1, 0, "2026-01-20"),
+        ("Deniz", 1, 650, "2026-03-01"),
+    ]
+"""
+
+
 HARD_MORE_TASKS: List[BenchTask] = [
     BenchTask(
         "local-days",
@@ -1475,5 +1711,125 @@ HARD_MORE_TASKS: List[BenchTask] = [
         },
         level="hard",
         needs="go",
+    ),
+    BenchTask(
+        "migration-order",
+        'A new database cannot be set up with our migrations: the run stops with "no such column: '
+        'email" in the migration that adds the unique email index, although the email column is '
+        "added by an earlier migration. Find out why and fix it.",
+        {
+            "db/migrate.py": MIGRATE_START,
+            **{f"db/migrations/{name}": text for name, text in MIGRATION_FILES.items()},
+            "tests/test_migrate.py": "import sqlite3\n\nfrom db.migrate import migrate\n\n\n"
+            "def test_applies_in_order(tmp_path):\n"
+            '    (tmp_path / "1_one.sql").write_text("CREATE TABLE a (x);")\n'
+            '    (tmp_path / "2_two.sql").write_text("CREATE TABLE b (y);")\n'
+            '    connection = sqlite3.connect(":memory:")\n'
+            '    assert migrate(connection, tmp_path) == ["1_one.sql", "2_two.sql"]\n',
+            "docs/migrations.md": "# Migrations\n\nEach file in db/migrations runs once, in the "
+            "order of its number.\n",
+            "README.md": "# Database\n\nSchema changes are SQL files in db/migrations.\n",
+        },
+        {
+            "tests/test_hidden.py": "import sqlite3\nfrom pathlib import Path\n\n"
+            "from db.migrate import migrate\n\n"
+            'ROOT = Path(__file__).resolve().parents[1]\nFOLDER = ROOT / "db" / "migrations"\n\n\n'
+            "def test_all_migrations_on_a_new_database(tmp_path):\n"
+            '    connection = sqlite3.connect(tmp_path / "new.db")\n'
+            "    applied = migrate(connection, FOLDER)\n"
+            "    assert len(applied) == 12\n"
+            '    assert applied[:3] == ["1_create_users.sql", "2_add_email.sql", "3_create_orders.sql"]\n'
+            '    assert applied[-1] == "12_audit.sql"\n'
+            '    columns = {row[1] for row in connection.execute("PRAGMA table_info(users)")}\n'
+            '    assert {"email", "country"} <= columns\n'
+            '    count = connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()\n'
+            "    assert count[0] == 12\n"
+            "    assert migrate(connection, FOLDER) == []\n"
+        },
+        level="hard",
+    ),
+    BenchTask(
+        "package-spaces",
+        "Packaging the docs drops some files: Release notes.md is not copied, and the script stops "
+        "with an error. Packaging must copy every docs file, whatever its name, and print the names "
+        "it copied.",
+        {
+            "scripts/package.sh": PACKAGE_START,
+            "VERSION": "1.4.0\n",
+            "docs/Guide.md": "# Guide\n\nHow to use the shop.\n",
+            "docs/Release notes.md": "# Release notes\n\nWhat changed in 1.4.0.\n",
+            "docs/api.md": "# API\n\nThe quote endpoint.\n",
+            "docs/faq.md": "# FAQ\n\nShort answers.\n",
+            "tests/test_package.py": PACKAGE_VISIBLE,
+            "README.md": "# Shop\n\nRun scripts/package.sh OUT to copy the docs.\n",
+        },
+        {"tests/test_hidden.py": PACKAGE_HIDDEN},
+        level="hard",
+        needs="bash",
+    ),
+    BenchTask(
+        "env-settings",
+        "Ayarları ortam değişkenleriyle değiştirebilmeliyiz. APP_DEBUG=false yazınca debug hâlâ "
+        "açık kalıyor, boş bırakılan bir değişken de programı çökertiyor. Değişken, ayarın türünü "
+        "korumalı; boş bir değişken ayarlanmamış sayılmalı.",
+        {
+            "appconf/__init__.py": "",
+            "appconf/loader.py": LOADER_START,
+            "settings.json": CONF_SETTINGS,
+            "app/__init__.py": "",
+            "app/main.py": CONF_MAIN,
+            "app/worker.py": CONF_WORKER,
+            "tests/test_loader.py": "from appconf.loader import load\n\n\ndef test_file_values(tmp_path):\n"
+            '    path = tmp_path / "s.json"\n    path.write_text(\'{"name": "shop"}\')\n'
+            '    assert load(path, {})["name"] == "shop"\n',
+            "tests/test_worker.py": "from app.worker import delays\n\n\ndef test_delays():\n"
+            '    assert delays({"retries": 3}) == [1, 2, 4]\n',
+            "docs/config.md": "# Settings\n\nAPP_<NAME> overrides a setting. yes, no, true and "
+            "false are read as yes and no. An empty variable is not set.\n",
+            "README.md": "# App\n\nSettings come from settings.json and the environment.\n",
+        },
+        {
+            "tests/test_hidden.py": "import json\n\nimport pytest\n\n"
+            "from appconf.loader import load\n\n\n"
+            "def write(tmp_path):\n"
+            '    path = tmp_path / "settings.json"\n'
+            '    path.write_text(json.dumps({"debug": False, "retries": 3, "name": "shop"}))\n'
+            "    return path\n\n\n"
+            "def test_environment_keeps_the_type(tmp_path):\n"
+            "    path = write(tmp_path)\n"
+            '    assert load(path, {"APP_DEBUG": "false"})["debug"] is False\n'
+            '    assert load(path, {"APP_DEBUG": "Yes"})["debug"] is True\n'
+            '    assert load(path, {"APP_DEBUG": "off"})["debug"] is False\n'
+            '    assert load(path, {"APP_RETRIES": "0"})["retries"] == 0\n'
+            '    assert load(path, {"APP_RETRIES": ""})["retries"] == 3\n'
+            '    assert load(path, {"APP_NAME": ""})["name"] == "shop"\n'
+            '    assert load(path, {"APP_NAME": "x"})["name"] == "x"\n\n\n'
+            "def test_bad_values_are_refused(tmp_path):\n"
+            "    path = write(tmp_path)\n"
+            "    with pytest.raises(ValueError):\n"
+            '        load(path, {"APP_DEBUG": "maybe"})\n'
+            "    with pytest.raises(ValueError):\n"
+            '        load(path, {"APP_RETRIES": "many"})\n'
+        },
+        level="hard",
+    ),
+    BenchTask(
+        "customer-report",
+        "The customer report is wrong: customers without orders are missing, and a customer with "
+        "several payments on one order is counted once per payment. Every customer must appear "
+        "once, with each order counted once and 0 where there is nothing.",
+        {
+            "reports/schema.sql": REPORT_SCHEMA,
+            "reports/customers.sql": REPORT_START,
+            "reports/build.py": REPORT_BUILD,
+            "reports/seed.sql": REPORT_SEED,
+            "reports/orders_per_day.sql": REPORT_PER_DAY,
+            "tests/test_report.py": REPORT_VISIBLE,
+            "docs/report.md": "# Customer report\n\nOne line per customer: orders, paid cents, the "
+            "last order. Refunds are negative payments.\n",
+            "README.md": "# Reports\n\nRun reports/build.py with a SQLite file.\n",
+        },
+        {"tests/test_hidden.py": REPORT_HIDDEN},
+        level="hard",
     ),
 ]
