@@ -44,6 +44,7 @@ from anka.cli.config.manager import ConfigError, McpServerConfig
 from anka.cli.context import WorkspaceDetector
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, CredentialManager
 from anka.cli.diagnostics import render_checks, run_checks
+from anka.cli.free_notes import wait_text
 from anka.cli.language import counted, t
 from anka.cli.machine import (
     VERSION,
@@ -1274,7 +1275,9 @@ if HAS_TYPER:
         for record in records:
             table.add_row(
                 record.id,
-                record.status,
+                wait_text(record.wait_until)
+                if record.wait_until is not None and record.status in (QUEUED, RUNNING)
+                else record.status,
                 record.result.get("validation") or "-",
                 f"${record.result.get('cost_usd', 0.0):.4f}",
                 escape(record.description),

@@ -1233,5 +1233,9 @@
 "{source}'s free requests are used up. Going on with {target}, also free.": "Бесплатные запросы {source} закончились. Продолжаю с {target}, тоже бесплатно.",
 "{source} is busy for a minute. Going on with {target}, also free.": "{source} занят в течение минуты. Продолжаю с {target}, тоже бесплатно.",
 "{source} cannot take this request. Going on with {target}, also free.": "{source} не может принять этот запрос. Продолжаю с {target}, тоже бесплатно.",
-"{source} does not offer this model. Going on with {target}, also free.": "{source} не предлагает эту модель. Продолжаю с {target}, тоже бесплатно."
+"{source} does not offer this model. Going on with {target}, also free.": "{source} не предлагает эту модель. Продолжаю с {target}, тоже бесплатно.",
+"Free requests rest until {time}. This task does not wait that long: unattended.wait_for_free_hours": "Бесплатные запросы приостановлены до {time}. Эта задача столько не ждёт: unattended.wait_for_free_hours",
+"Free requests rest until {time}. The task waits for them.": "Бесплатные запросы приостановлены до {time}. Задача ждёт их.",
+"All free models are used up for now. I will go on at {time}. Esc stops the wait.": "Пока все бесплатные модели исчерпаны. Продолжу в {time}. Esc прерывает ожидание.",
+"waits for free requests until {time}": "ждёт бесплатных запросов до {time}"
 }

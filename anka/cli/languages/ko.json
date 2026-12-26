@@ -1233,5 +1233,9 @@
 "{source}'s free requests are used up. Going on with {target}, also free.": "{source}의 무료 요청이 소진되었습니다. 역시 무료인 {target}(으)로 계속합니다.",
 "{source} is busy for a minute. Going on with {target}, also free.": "{source}은(는) 1분 동안 바쁩니다. 역시 무료인 {target}(으)로 계속합니다.",
 "{source} cannot take this request. Going on with {target}, also free.": "{source}은(는) 이 요청을 처리할 수 없습니다. 역시 무료인 {target}(으)로 계속합니다.",
-"{source} does not offer this model. Going on with {target}, also free.": "{source}은(는) 이 모델을 제공하지 않습니다. 역시 무료인 {target}(으)로 계속합니다."
+"{source} does not offer this model. Going on with {target}, also free.": "{source}은(는) 이 모델을 제공하지 않습니다. 역시 무료인 {target}(으)로 계속합니다.",
+"Free requests rest until {time}. This task does not wait that long: unattended.wait_for_free_hours": "무료 요청은 {time}까지 쉬고 있습니다. 이 작업은 그만큼 기다리지 않습니다: unattended.wait_for_free_hours",
+"Free requests rest until {time}. The task waits for them.": "무료 요청은 {time}까지 쉬고 있습니다. 작업은 그때까지 기다립니다.",
+"All free models are used up for now. I will go on at {time}. Esc stops the wait.": "지금은 무료 모델이 모두 소진되었습니다. {time}에 계속하겠습니다. Esc로 기다림을 멈춥니다.",
+"waits for free requests until {time}": "{time}까지 무료 요청을 기다리는 중"
 }

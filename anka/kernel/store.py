@@ -83,6 +83,8 @@ class TaskRecord:
     repeated: bool = False
     # A command that must succeed before the task counts as done; empty when none.
     until: str = ""
+    # When every free model rests, the time (seconds since 1970) the task waits for; else None.
+    wait_until: Optional[float] = None
 
 
 @dataclass
@@ -134,6 +136,7 @@ class TaskStore:
         try:
             connection.executescript(SCHEMA)
             self._add_until_column(connection)
+            self._add_wait_column(connection)
         finally:
             connection.close()
 
@@ -148,6 +151,26 @@ class TaskStore:
         except sqlite3.OperationalError as exc:
             if "duplicate column" not in str(exc):  # Another process added it first.
                 raise
+
+    @staticmethod
+    def _add_wait_column(connection: sqlite3.Connection) -> None:
+        """Give databases made before free models a column for the wait; old rows keep NULL."""
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(tasks)")}
+        if "wait_until" in columns:
+            return
+        try:
+            connection.execute("ALTER TABLE tasks ADD COLUMN wait_until REAL")
+        except sqlite3.OperationalError as exc:
+            if "duplicate column" not in str(exc):
+                raise
+
+    def set_wait(self, task_id: str, owner: str, until: Optional[float]) -> None:
+        """Note until when a running task waits for free requests; None once it goes on."""
+        with self._transaction() as db:
+            db.execute(
+                "UPDATE tasks SET wait_until = ? WHERE id = ? AND owner = ? AND status = ?",
+                (until, task_id, owner, RUNNING),
+            )
 
     def submit(
         self,
@@ -434,4 +457,5 @@ class TaskStore:
             result=json.loads(row["result"] or "{}"),
             repeated=(row["idempotency_key"] or "").startswith("every-"),
             until=row["until_command"] or "",
+            wait_until=row["wait_until"],
         )

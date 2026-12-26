@@ -415,6 +415,9 @@ class AutonomousExecutor:
         self._view: Any = TaskView(self.console)
         # Lets `anka screen` show the run; the events still reach the view.
         self.watch = LiveWatch(self._view, self.root_path)
+        self.watch.on_free_wait = self._free_waited
+        # Told when every free source rests, and again when the wait ends; see the worker.
+        self.on_free_wait: Optional[Callable[[Optional[float]], None]] = None
         # Off when the caller draws ``view`` itself.
         self.live = live
         self.plan = PlanRenderer(self.console)
@@ -423,6 +426,7 @@ class AutonomousExecutor:
         self.gateway = MeteredGateway(gateway or AIGateway(credential_manager=CredentialManager()))
         self.model_name = model_name
         config = ConfigManager(workspace_path=self.root_path).load_config()
+        self.wait_for_free_seconds = config.unattended.wait_for_free_hours * 3600
         settings = config.validation
         self.formatters = config.format
         self.second_look = settings.second_look
@@ -489,6 +493,10 @@ class AutonomousExecutor:
         self.last_outcome: Optional[TaskOutcome] = None
         # Models that try the task at once, each on a copy; only the command line sets them.
         self.races: List[str] = []
+
+    def _free_waited(self, back_at: Optional[float]) -> None:
+        if self.on_free_wait is not None:
+            self.on_free_wait(back_at)
 
     @property
     def view(self) -> Any:
@@ -1237,6 +1245,9 @@ class AutonomousExecutor:
                 other_rules=self.other_rules,
             )
             agent.effort = self.effort
+            # Nobody watches an unattended task: it waits for free requests, within the setting.
+            agent.free_wait_limit = self.wait_for_free_seconds
+            agent.free_wait_unattended = True
             agent.toolbox.browser = find_browser(self.browser)
             # A model named on the command line stays for every job of this run.
             agent.model_pinned = bool(self.model_name)

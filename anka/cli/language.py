@@ -33,6 +33,10 @@ LANGUAGES = {
 FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
+    "Free requests rest until {time}. This task does not wait that long: unattended.wait_for_free_hours": "Ücretsiz istekler {time} saatine kadar bekliyor. Bu görev o kadar beklemez: unattended.wait_for_free_hours",
+    "Free requests rest until {time}. The task waits for them.": "Ücretsiz istekler {time} saatine kadar bekliyor. Görev onları bekliyor.",
+    "All free models are used up for now. I will go on at {time}. Esc stops the wait.": "Ücretsiz modellerin hepsi şimdilik tükendi. {time} saatinde devam edeceğim. Esc beklemeyi durdurur.",
+    "waits for free requests until {time}": "ücretsiz istekler için {time} saatine kadar bekliyor",
     "{source}'s free requests are used up until {time}. Going on with {target}, also free.": "{source} ücretsiz istekleri {time} saatine kadar tükendi. Ücretsiz olan {target} ile devam ediliyor.",
     "{source}'s free requests are used up. Going on with {target}, also free.": "{source} ücretsiz istekleri tükendi. Ücretsiz olan {target} ile devam ediliyor.",
     "{source} is busy for a minute. Going on with {target}, also free.": "{source} bir dakikalığına meşgul. Ücretsiz olan {target} ile devam ediliyor.",

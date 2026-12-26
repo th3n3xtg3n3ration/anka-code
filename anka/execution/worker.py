@@ -89,6 +89,7 @@ class TaskWorker:
         executor = self.executor_factory()
         executor.nothing_is_fine = task.repeated
         executor.until = task.until  # Set by the user's own command line, when queued.
+        executor.on_free_wait = lambda until: self.store.set_wait(task.id, self.owner, until)
         if self.on_started is not None:
             self.on_started(task, executor)
         execution = asyncio.ensure_future(

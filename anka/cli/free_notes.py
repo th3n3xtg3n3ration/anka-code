@@ -54,6 +54,11 @@ def move_line(payload: str) -> str:
     return ""
 
 
+def wait_text(back_at: float) -> str:
+    """What a queued task shows while every free source rests."""
+    return t("waits for free requests until {time}", time=free.local_time(back_at))
+
+
 def show_move(kind: str, fragment: str, notice: Callable[[str], None]) -> bool:
     """Tell the user about a change of free source; True when the event was one."""
     if kind != free.MOVED:

@@ -1233,5 +1233,9 @@
 "{source}'s free requests are used up. Going on with {target}, also free.": "Die kostenlosen Anfragen von {source} sind aufgebraucht. Es geht mit {target} weiter, ebenfalls kostenlos.",
 "{source} is busy for a minute. Going on with {target}, also free.": "{source} ist eine Minute ausgelastet. Es geht mit {target} weiter, ebenfalls kostenlos.",
 "{source} cannot take this request. Going on with {target}, also free.": "{source} kann diese Anfrage nicht annehmen. Es geht mit {target} weiter, ebenfalls kostenlos.",
-"{source} does not offer this model. Going on with {target}, also free.": "{source} bietet dieses Modell nicht an. Es geht mit {target} weiter, ebenfalls kostenlos."
+"{source} does not offer this model. Going on with {target}, also free.": "{source} bietet dieses Modell nicht an. Es geht mit {target} weiter, ebenfalls kostenlos.",
+"Free requests rest until {time}. This task does not wait that long: unattended.wait_for_free_hours": "Die kostenlosen Anfragen ruhen bis {time}. Diese Aufgabe wartet so lange nicht: unattended.wait_for_free_hours",
+"Free requests rest until {time}. The task waits for them.": "Die kostenlosen Anfragen ruhen bis {time}. Die Aufgabe wartet auf sie.",
+"All free models are used up for now. I will go on at {time}. Esc stops the wait.": "Alle kostenlosen Modelle sind vorerst aufgebraucht. Ich mache um {time} weiter. Esc beendet das Warten.",
+"waits for free requests until {time}": "wartet auf kostenlose Anfragen bis {time}"
 }

@@ -61,6 +61,8 @@ class LiveWatch(AgentEvents):
         self.inner = inner
         self.workspace = workspace
         self.cost = cost
+        # Told when free requests rest, so that a queued task can show it.
+        self.on_free_wait: Optional[Callable[[Optional[float]], None]] = None
         self.path: Optional[Path] = None
         self._secrets: List[str] = []
         self._last_write = 0.0
@@ -109,6 +111,11 @@ class LiveWatch(AgentEvents):
 
     def stream(self, kind: str, fragment: str) -> None:
         self.inner.stream(kind, fragment)
+
+    def free_wait(self, back_at: Optional[float]) -> None:
+        self.inner.free_wait(back_at)
+        if self.on_free_wait is not None:
+            self.on_free_wait(back_at)
 
     def message(self, text: str) -> None:
         self.inner.message(text)

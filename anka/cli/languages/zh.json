@@ -1233,5 +1233,9 @@
 "{source}'s free requests are used up. Going on with {target}, also free.": "{source} 的免费请求已用完。改用 {target}，同样免费。",
 "{source} is busy for a minute. Going on with {target}, also free.": "{source} 忙碌一分钟。改用 {target}，同样免费。",
 "{source} cannot take this request. Going on with {target}, also free.": "{source} 无法处理这个请求。改用 {target}，同样免费。",
-"{source} does not offer this model. Going on with {target}, also free.": "{source} 不提供这个模型。改用 {target}，同样免费。"
+"{source} does not offer this model. Going on with {target}, also free.": "{source} 不提供这个模型。改用 {target}，同样免费。",
+"Free requests rest until {time}. This task does not wait that long: unattended.wait_for_free_hours": "免费请求暂停到 {time}。此任务不会等待这么久：unattended.wait_for_free_hours",
+"Free requests rest until {time}. The task waits for them.": "免费请求暂停到 {time}。任务会等待它们。",
+"All free models are used up for now. I will go on at {time}. Esc stops the wait.": "目前所有免费模型都已用完。我将在 {time} 继续。按 Esc 停止等待。",
+"waits for free requests until {time}": "等待免费请求，直到 {time}"
 }

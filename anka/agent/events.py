@@ -54,6 +54,9 @@ class AgentEvents:
     def working(self, label: str) -> None:
         """What happens now, when it is neither the model nor a tool."""
 
+    def free_wait(self, back_at: Optional[float]) -> None:
+        """Every free source rests until ``back_at`` (seconds since 1970); None when the wait ends."""
+
     def notice(self, text: str) -> None:
         """Something the user should know."""
 

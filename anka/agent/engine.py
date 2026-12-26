@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 import tempfile
 import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from anka.agent.arguments import tool_name
 from anka.agent.checks import (
@@ -83,6 +84,7 @@ from anka.gateway import (
     TaskUsage,
     UnreachableError,
 )
+from anka.gateway.free import FreeRestError, local_time
 from anka.gateway.router import FREE_MODEL
 from anka.models.adapters.chat_format import CUT_OFF, tool_call
 from anka.models.adapters.http import EmptyReplyError
@@ -265,6 +267,11 @@ class Agent:
         self.gateway = gateway
         self.root_path = root_path.resolve()
         self.events = events or AgentEvents()
+        # Seconds a request may wait for the free sources to come back; a task sets its own.
+        self.free_wait_limit = math.inf
+        self.free_wait_unattended = False
+        self.clock: Callable[[], float] = time.time
+        self.pause: Callable[[float], Awaitable[Any]] = asyncio.sleep
         self.sessions = session_manager or SessionManager()
         self.validator = validator
         self.max_repairs = max_repairs
@@ -1087,6 +1094,40 @@ class Agent:
         if kind == "no_effort":
             self._stream(kind, fragment)
 
+    async def _answer(self, request: GatewayRequest) -> GatewayResponse:
+        """The gateway's answer. When every free source rests, wait for the first to come back."""
+        while True:
+            try:
+                return await self.gateway.execute_request(request)
+            except FreeRestError as exc:
+                seconds = max(0.0, exc.back_at - self.clock())
+                if seconds > self.free_wait_limit:
+                    raise RuntimeError(
+                        t(
+                            "Free requests rest until {time}. This task does not wait that long: unattended.wait_for_free_hours",
+                            time=local_time(exc.back_at),
+                        )
+                    ) from exc
+                if self.free_wait_unattended:
+                    self.events.notice(
+                        t(
+                            "Free requests rest until {time}. The task waits for them.",
+                            time=local_time(exc.back_at),
+                        )
+                    )
+                else:
+                    self.events.notice(
+                        t(
+                            "All free models are used up for now. I will go on at {time}. Esc stops the wait.",
+                            time=local_time(exc.back_at),
+                        )
+                    )
+                self.events.free_wait(exc.back_at)
+                try:
+                    await self.pause(seconds)
+                finally:
+                    self.events.free_wait(None)
+
     async def _request(self, model: str, report: TurnReport) -> GatewayResponse:
         report.usage.check_budget()
         if self.max_budget_usd is not None and report.usage.cost_usd >= self.max_budget_usd:
@@ -1108,7 +1149,7 @@ class Agent:
             if as_text:
                 system = f"{system}\n\n{text_protocol(tools)}"
             try:
-                response = await self.gateway.execute_request(
+                response = await self._answer(
                     GatewayRequest(
                         messages=_plain(messages) if as_text else messages,
                         system_prompt=system,

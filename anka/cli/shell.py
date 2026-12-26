@@ -67,6 +67,7 @@ from anka.cli.config import ConfigManager
 from anka.cli.context import WorkspaceDetector
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, CredentialManager
 from anka.cli.diagnostics import render_checks, run_checks
+from anka.cli.free_notes import wait_text
 from anka.cli.language import counted, t
 from anka.cli.loop import REASON_BUDGET, TimedLoop, parse_interval, run_timer
 from anka.cli.notify import Notifier
@@ -1765,9 +1766,12 @@ class AnkaInteractiveShell:
         table = Table.grid(padding=(0, 2))
         for task in tasks:
             color = STATUS_COLORS.get(task.status, "white")
+            shown = t(task.status)
+            if task.wait_until is not None and task.status in (QUEUED, RUNNING):
+                shown = wait_text(task.wait_until)
             table.add_row(
                 f"[dim]{task.id}[/dim]",
-                f"[{color}]{t(task.status)}[/{color}]",
+                f"[{color}]{shown}[/{color}]",
                 escape(task.description + (f"\n{task.error}" if task.error else "")),
             )
         self.console.print(table)

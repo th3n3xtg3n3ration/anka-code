@@ -1233,5 +1233,9 @@
 "{source}'s free requests are used up. Going on with {target}, also free.": "Las peticiones gratuitas de {source} se agotaron. Sigo con {target}, también gratuito.",
 "{source} is busy for a minute. Going on with {target}, also free.": "{source} está ocupado durante un minuto. Sigo con {target}, también gratuito.",
 "{source} cannot take this request. Going on with {target}, also free.": "{source} no puede atender esta petición. Sigo con {target}, también gratuito.",
-"{source} does not offer this model. Going on with {target}, also free.": "{source} no ofrece este modelo. Sigo con {target}, también gratuito."
+"{source} does not offer this model. Going on with {target}, also free.": "{source} no ofrece este modelo. Sigo con {target}, también gratuito.",
+"Free requests rest until {time}. This task does not wait that long: unattended.wait_for_free_hours": "Las peticiones gratuitas descansan hasta las {time}. Esta tarea no espera tanto: unattended.wait_for_free_hours",
+"Free requests rest until {time}. The task waits for them.": "Las peticiones gratuitas descansan hasta las {time}. La tarea las espera.",
+"All free models are used up for now. I will go on at {time}. Esc stops the wait.": "Por ahora se han agotado todos los modelos gratuitos. Continuaré a las {time}. Esc detiene la espera.",
+"waits for free requests until {time}": "espera peticiones gratuitas hasta las {time}"
 }

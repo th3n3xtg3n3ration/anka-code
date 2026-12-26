@@ -180,6 +180,8 @@ class UnattendedConfig(BaseModel):
     mcp_servers: List[str] = Field(default_factory=list)
     # Keep the steps of each unattended task in the Anka folder; see anka.execution.trajectory.
     trajectories: bool = False
+    # Hours a task waits when every free model rests; 0 means it does not wait at all.
+    wait_for_free_hours: float = Field(default=12.0, ge=0, le=168)
 
 
 class PermissionsConfig(BaseModel):

@@ -1233,5 +1233,9 @@
 "{source}'s free requests are used up. Going on with {target}, also free.": "{source} の無料リクエストは上限に達しています。無料の {target} に切り替えて続けます。",
 "{source} is busy for a minute. Going on with {target}, also free.": "{source} は1分間混み合っています。無料の {target} に切り替えて続けます。",
 "{source} cannot take this request. Going on with {target}, also free.": "{source} はこのリクエストを受けられません。無料の {target} に切り替えて続けます。",
-"{source} does not offer this model. Going on with {target}, also free.": "{source} はこのモデルを提供していません。無料の {target} に切り替えて続けます。"
+"{source} does not offer this model. Going on with {target}, also free.": "{source} はこのモデルを提供していません。無料の {target} に切り替えて続けます。",
+"Free requests rest until {time}. This task does not wait that long: unattended.wait_for_free_hours": "無料リクエストは {time} まで休止中です。このタスクはそれほど待ちません：unattended.wait_for_free_hours",
+"Free requests rest until {time}. The task waits for them.": "無料リクエストは {time} まで休止中です。タスクはそれを待ちます。",
+"All free models are used up for now. I will go on at {time}. Esc stops the wait.": "今は無料モデルがすべて上限に達しています。{time} に再開します。Esc で待機を止めます。",
+"waits for free requests until {time}": "無料リクエストを {time} まで待っています"
 }
