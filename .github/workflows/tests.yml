@@ -22,6 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.9", "3.12"]
+        part: ["1/2", "2/2"]
 
     steps:
       - name: Check out repository
@@ -51,6 +52,8 @@ jobs:
         run: ruff format --check .
 
       - name: Run tests
+        env:
+          ANKA_TEST_PART: ${{ matrix.part }}
         run: pytest
 
       - name: Undo on a disk that can clone files
@@ -91,6 +94,11 @@ jobs:
   windows:
     runs-on: windows-2025
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1/2", "2/2"]
+
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -106,4 +114,6 @@ jobs:
         run: python -m pip install -e ".[dev,api]"
 
       - name: Run tests
+        env:
+          ANKA_TEST_PART: ${{ matrix.part }}
         run: pytest
