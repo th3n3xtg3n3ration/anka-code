@@ -35,6 +35,12 @@ COMMAND_LIST = (
         "/review", "Look for bugs in your changes, or since a branch", "Work", "[branch] [focus]"
     ),
     Command(
+        "/recipe",
+        "Run, continue or check a recipe of steps, or write one from words",
+        "Work",
+        "[NAME words | continue [NAME] | check NAME | new <what>]",
+    ),
+    Command(
         "/spec",
         "Requirements, design, and tasks as files, and working through them",
         "Work",

@@ -65,6 +65,7 @@ from anka.cli import (
     free_notes,
     import_session,
     language,
+    recipe_console,
     route,
     update,
     ways,
@@ -1034,6 +1035,9 @@ class AnkaInteractiveShell:
         return [*endpoint_models(self.gateway.endpoints), *remote, *self._local_models()]
 
     # Commands: work -----------------------------------------------------
+
+    async def _command_recipe(self, argument: str) -> None:
+        await recipe_console.command(self, argument)
 
     async def _command_plan(self, argument: str) -> None:
         self.state.mode = "plan"
