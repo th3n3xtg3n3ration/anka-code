@@ -28,6 +28,7 @@ class TaskWorker:
         on_finished: Optional[Callable[[TaskRecord], None]] = None,
         on_started: Optional[Callable[[TaskRecord, Any], None]] = None,
         parallel: int = 1,
+        notifier: Optional[Any] = None,
     ) -> None:
         self.store = store
         self.workspace = workspace.resolve()
@@ -38,6 +39,7 @@ class TaskWorker:
         self.on_finished = on_finished
         self.on_started = on_started
         self.parallel = parallel
+        self.notifier = notifier  # Told when a task ends; see anka.cli.notify.
         # What running tasks may still spend.
         self.reserved_usd = 0.0
         self.owner = owner_name(os.getpid())
@@ -163,6 +165,8 @@ class TaskWorker:
         record = self.store.get(task.id)
         if self.on_finished is not None:
             self.on_finished(record)
+        if self.notifier is not None:
+            self.notifier.task_ended(record)
         return record
 
     @staticmethod

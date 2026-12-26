@@ -8,6 +8,7 @@ import asyncio
 import itertools
 import json
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -88,6 +89,16 @@ class ValidationStatus(str, Enum):
     PASSED = "passed"
     FAILED = "failed"
     NOT_RUN = "not_run"
+
+
+# "12 passed" in a runner's summary, pytest's and jest's alike; the last one is the total.
+PASSED_TESTS = re.compile(r"\b(\d+) passed\b")
+
+
+def passed_count(output: str) -> int:
+    """How many tests the runner says passed; 0 when its output does not say."""
+    found = PASSED_TESTS.findall(output or "")
+    return int(found[-1]) if found else 0
 
 
 @dataclass

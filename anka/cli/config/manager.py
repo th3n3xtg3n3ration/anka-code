@@ -260,6 +260,8 @@ class AnkaCLIConfig(BaseModel):
     hooks: HooksConfig = Field(default_factory=HooksConfig)
     # How Anka asks for attention when it waits for the user or ends a long turn.
     notify: Literal["bell", "desktop", "off"] = "bell"
+    # A sound with the desktop notice; where the system has none, the bell rings instead.
+    notify_sound: bool = False
     unattended: UnattendedConfig = Field(default_factory=UnattendedConfig)
     agents: AgentsConfig = Field(default_factory=AgentsConfig)
     git: GitConfig = Field(default_factory=GitConfig)
@@ -320,6 +322,7 @@ PERSONAL_SETTINGS = (
     "lsp",
     "browser",
     "notify",
+    "notify_sound",
     "memory",
     "instructions",
     "update_check",

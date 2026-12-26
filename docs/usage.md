@@ -1671,7 +1671,11 @@ A project can lower `max_usd_per_task`, but not raise it.
 Other settings:
 
 - `notify`: `bell` (the default), `desktop`, or `off`. How Anka asks for your attention when
-  it waits for you or ends a long turn.
+  it waits for you or ends a long turn. The notice at the end says the result: done, tests
+  passed or failed, stopped at a limit, or stopped with an error. `anka work` sends a desktop
+  notice when a task ends, one for the tasks that end within a few seconds, with their counts.
+- `notify_sound`: `false` by default. With `desktop`, a sound comes with the notice on macOS,
+  and on Linux where `notify-send` can name a sound; elsewhere the bell rings instead.
 - `agents.at_once`: how many sub-agents run at the same time: `4` by default, `1` for a local
   model whatever this says, up to `6`. A project file can lower it, never raise it.
 - `effort`: `low`, `medium`, or `high`; empty by default, which lets the model decide how
