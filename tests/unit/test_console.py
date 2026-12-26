@@ -850,8 +850,8 @@ def test_a_copy_is_not_said_to_lack_the_uncommitted_changes(tmp_path, monkeypatc
     )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(main.worktrees, "start", lambda _cwd, _name: session)
-    monkeypatch.setattr(main, "run_interactive_shell", lambda *_args: None)
-    monkeypatch.setattr(main, "_finish_worktree", lambda *_args: None)
+    monkeypatch.setattr(main, "run_interactive_shell", lambda *_args, **_options: None)
+    monkeypatch.setattr(main, "_finish_worktree", lambda *_args, **_options: None)
     main.run_in_worktree("way-x", session_id="session-1")
     assert "Uncommitted" not in capsys.readouterr().out
     main.run_in_worktree("way-x")
