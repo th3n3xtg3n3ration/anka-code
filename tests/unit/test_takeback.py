@@ -480,3 +480,93 @@ def test_console_lists_what_can_be_taken_back(shell):
     request(store, "second", {"a.txt": b"ONE\nTWO\n"})
     printed = run_console(shell, "/undo list")
     assert "second" in printed and "first" in printed and "a.txt" in printed
+
+
+class Ended(BaseException):
+    """Stands for a process that is killed: nothing after it runs, not even the repair."""
+
+
+def three_requests(tmp_path):
+    root, store = workspace(tmp_path)
+    for name in ("a.txt", "b.txt"):
+        (root / name).write_text("one\ntwo\nthree\nfour\n", encoding="utf-8")
+    request(
+        store, "first", {"a.txt": b"ONE\ntwo\nthree\nfour\n", "b.txt": b"ONE\ntwo\nthree\nfour\n"}
+    )
+    request(store, "second", {"a.txt": b"ONE\ntwo\nTHREE\nfour\n"})
+    request(store, "third", {"b.txt": b"ONE\ntwo\nthree\nFOUR\n"})
+    return root, store
+
+
+def test_ended_at_any_point_undo_brings_everything_back(tmp_path, monkeypatch):
+    reached = 0
+    for stop in range(1, 60):
+        (tmp_path / str(stop)).mkdir()
+        root, store = three_requests(tmp_path / str(stop))
+        before, kept = files(root), [path.name for path in store._list()]
+        count = 0
+
+        def counted(real, stop=stop):
+            def run(*args, **kwargs):
+                nonlocal count
+                count += 1
+                if count == stop:
+                    raise Ended
+                return real(*args, **kwargs)
+
+            return run
+
+        with monkeypatch.context() as patch:
+            for name in ("atomic_write", "copy_file"):
+                patch.setattr(takeback, name, counted(getattr(takeback, name)))
+            patch.setattr(takeback.os, "replace", counted(os.replace))
+
+            def gone(*_args):
+                raise Ended
+
+            patch.setattr(takeback, "restore_taken", gone)
+            try:
+                takeback.take_back(store, 3)
+            except Ended:
+                pass
+            else:
+                break
+        reached = stop
+        again = CheckpointStore(root, tmp_path / str(stop) / "state")
+        if [path.name for path in again._list()] != kept:
+            again.undo()
+        assert files(root) == before
+        assert [path.name for path in again._list()] == kept
+        for _ in kept:  # The requests can still be undone, one after the other.
+            again.undo()
+        assert files(root)["a.txt"] == b"one\ntwo\nthree\nfour\n"
+    assert reached > 8
+
+
+def test_going_back_past_a_take_back_leaves_undo_usable(tmp_path):
+    root, store = three_requests(tmp_path)
+    ids = [path.name for path in store._list()]
+    takeback.take_back(store, 2)
+    store.undo_all([ids[2]])
+    assert files(root)["b.txt"] == b"ONE\ntwo\nthree\nfour\n"
+    while store._list():
+        store.undo()
+    assert files(root)["b.txt"] == b"one\ntwo\nthree\nfour\n"
+
+
+def test_a_part_of_a_take_back_is_not_taken_back_alone(tmp_path):
+    root, store = three_requests(tmp_path)
+    takeback.take_back(store, 2)
+    before = files(root)
+    with pytest.raises(RuntimeError, match="comes back whole"):
+        store.take_back("a.txt")
+    assert files(root) == before
+
+
+def test_what_was_there_before_a_request_is_known_after_a_take_back(tmp_path):
+    root, store = three_requests(tmp_path)
+    ids = [path.name for path in store._list()]
+    takeback.take_back(store, 3)
+    found, since, _earlier = store.before_from(ids[1])
+    assert since == []
+    assert found["a.txt"][0] == b"one\ntwo\nthree\nfour\n"

@@ -110,6 +110,15 @@ class CheckpointStore:
                 state[relative] = before
         for name in chosen:
             self.undo(name)
+        for directory in self._list():
+            # The record of a take back that these files have left behind would only block /undo.
+            if chosen and directory.name > chosen[-1] and takeback.is_record(directory):
+                if any(
+                    _state(resolve_workspace_path(self.root_path, relative, kept_test=True))
+                    != after
+                    for relative, after in self.written(directory.name).items()
+                ):
+                    shutil.rmtree(directory, ignore_errors=True)
         return sorted(state)
 
     def undo(self, checkpoint_id: Optional[str] = None) -> Dict[str, Any]:
@@ -195,6 +204,8 @@ class CheckpointStore:
         if not listed:
             raise RuntimeError(t("There is nothing to take back in this workspace"))
         directory = listed[-1]
+        if takeback.is_record(directory):
+            raise RuntimeError(t("A request that was taken back comes back whole, with undo"))
         manifest_path = directory / "manifest.json"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         entry = next((item for item in manifest["files"] if item["path"] == relative), None)
@@ -254,6 +265,8 @@ class CheckpointStore:
         since: Set[str] = set()
         for directory in self._list():
             manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+            if manifest.get("takeback"):
+                continue  # The requests themselves already read as if the taken one never was.
             later = directory.name >= start
             for entry in manifest["files"]:
                 relative = entry["path"]

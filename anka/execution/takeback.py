@@ -185,10 +185,12 @@ def taken_ok(folder: Path, base: Path) -> None:
             raise Refused(
                 t("The request taken back is in the list again, so it cannot be brought back")
             )
-    for name in _names(folder / "rewritten"):
+    for name in _copied(folder):
         current = base / name / "manifest.json"
-        expected = folder / "rewritten" / name / "now.json"
-        if current.is_file() and current.read_bytes() != expected.read_bytes():
+        kept = folder / "rewritten" / name
+        # As the take back left it, or not reached yet when Anka was ended in the middle.
+        known = [(kept / item).read_bytes() for item in ("now.json", "manifest.json")]
+        if current.is_file() and current.read_bytes() not in known:
             raise Refused(t("The requests after it changed since, so it cannot be brought back"))
 
 
@@ -196,7 +198,7 @@ def restore_taken(folder: Path, base: Path) -> None:
     """Put back the request a take-back moved away, and the later requests as they were."""
     for name in _names(folder / "taken"):
         os.replace(folder / "taken" / name, base / name)
-    for name in _names(folder / "rewritten"):
+    for name in _copied(folder):
         target = base / name
         if not target.is_dir():
             continue
@@ -249,7 +251,7 @@ def _key(current: Plan) -> List[Any]:
 
 def _requests(store: CheckpointStore) -> List[Path]:
     """The requests that can be numbered, oldest first; take backs are records, not requests."""
-    return [directory for directory in store._list() if not _manifest(directory).get("takeback")]
+    return [directory for directory in store._list() if not is_record(directory)]
 
 
 def _request(store: CheckpointStore, number: int) -> str:
@@ -262,6 +264,11 @@ def _files(store: CheckpointStore, number: int) -> List[str]:
     if not 1 <= number <= len(listed):
         return []
     return [entry["path"] for entry in _manifest(listed[len(listed) - number])["files"]]
+
+
+def is_record(directory: Path) -> bool:
+    """Whether a checkpoint records a take back, and not a request."""
+    return bool(_manifest(directory).get("takeback"))
 
 
 def _manifest(directory: Path) -> Dict[str, Any]:
@@ -425,9 +432,8 @@ def _keep_later(folder: Path, groups: Dict[Path, List[Rewrite]]) -> None:
     for directory, items in groups.items():
         backup = folder / "rewritten" / directory.name
         backup.mkdir(parents=True, exist_ok=True, mode=0o700)
-        for item in directory.iterdir():
-            if item.is_file():
-                copy_file(item, backup / item.name)
+        for name in ["manifest.json", *(item.blob for item in items)]:
+            copy_file(directory / name, backup / name)
         manifest, _ = _moved(directory, items)
         atomic_write(backup / "now.json", json.dumps(manifest).encode("utf-8"))
 
@@ -449,6 +455,16 @@ def _move_later(groups: Dict[Path, List[Rewrite]]) -> None:
 
 def _names(folder: Path) -> List[str]:
     return sorted(path.name for path in folder.iterdir()) if folder.is_dir() else []
+
+
+def _copied(folder: Path) -> List[str]:
+    """The later requests that were copied whole: now.json is written last. No request is moved
+    on before all are copied, so a copy that was cut off is never needed, and never put back."""
+    return [
+        name
+        for name in _names(folder / "rewritten")
+        if (folder / "rewritten" / name / "now.json").is_file()
+    ]
 
 
 def _diff(step: Step) -> List[str]:

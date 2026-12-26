@@ -1211,7 +1211,7 @@ class AnkaInteractiveShell:
             return
         self.view.tests(report, 0)
         if report.status is ValidationStatus.FAILED:
-            said = t("The tests fail now. /undo brings the take back back.")
+            said = t("The tests fail now. /undo brings the request back.")
             self.console.print(f"[yellow]{escape(said)}[/yellow]")
 
     async def _command_rewind(self, _argument: str) -> None:
