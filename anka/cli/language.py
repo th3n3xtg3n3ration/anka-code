@@ -238,6 +238,9 @@ TURKISH: Dict[str, str] = {
     "{command} took more than {seconds:.0f}s; Anka stops running it in this session": (
         "{command} {seconds:.0f} saniyeden uzun sürdü; Anka bu oturumda artık çalıştırmaz"
     ),
+    "{name} language server gave up: {reason}; Anka does not use it in this session": (
+        "{name} dil sunucusu bıraktı: {reason}; Anka bu oturumda onu kullanmaz"
+    ),
     "Reading a skill": "Beceri okunuyor",
     "Renaming": "Yeniden adlandırıyor",
     "Renamed": "Yeniden adlandırıldı",

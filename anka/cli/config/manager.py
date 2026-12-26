@@ -210,6 +210,15 @@ class InstructionsConfig(BaseModel):
     others: bool = True
 
 
+class LspServerConfig(BaseModel):
+    """A language server the user adds, or the command of a known one; see anka.agent.lsp."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    command: str
+    extensions: List[str] = Field(default_factory=list)
+
+
 class AnkaCLIConfig(BaseModel):
     """Root configuration schema for anka.yaml."""
 
@@ -237,6 +246,8 @@ class AnkaCLIConfig(BaseModel):
     git: GitConfig = Field(default_factory=GitConfig)
     # How hard the model thinks. Empty sends nothing about it, and the model decides.
     effort: Literal["", "low", "medium", "high"] = ""
+    # Language servers by name: false switches one off, a command adds or replaces it.
+    lsp: Dict[str, Union[LspServerConfig, Literal[False]]] = Field(default_factory=dict)
 
     @field_validator("notify", mode="before")
     @classmethod
@@ -273,6 +284,7 @@ PERSONAL_SETTINGS = (
     "unattended",
     "git",
     "effort",
+    "lsp",
     "notify",
     "memory",
     "instructions",

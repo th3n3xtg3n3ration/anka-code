@@ -826,6 +826,9 @@ class Agent:
         self.events.working("Checking the code")
         template, problems = await self.toolbox.lint_files(self.linters, turn)
         if not problems:
+            # Only after the linters and type checkers: their findings are not repeated here.
+            template, problems = await self.toolbox.language_problems(turn)
+        if not problems:
             return ""
         template = " ".join(template.replace("{files}", "").split())
         if last:

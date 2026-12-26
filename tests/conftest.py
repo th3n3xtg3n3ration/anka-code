@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from anka.agent import lsp
 from anka.cli import credentials, language
 from anka.gateway import router
 
@@ -40,3 +41,5 @@ def isolated_environment(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(credentials, "HAS_KEYRING", False)
     monkeypatch.setattr(router, "list_local_models", lambda _host: [])
     monkeypatch.setattr(language._Current, "code", "en")
+    # A language server installed here would answer for the test projects; test_lsp sets one up.
+    monkeypatch.setattr(lsp, "_program", lambda _commands, _root: None)
