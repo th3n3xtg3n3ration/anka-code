@@ -36,6 +36,7 @@ from anka.agent.policy import Policy, policy_from
 from anka.bench import BenchResult, as_dict, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
 from anka.cli import acp, language, update
+from anka.cli import worktree as worktrees
 from anka.cli.comments import show_answers, show_found
 from anka.cli.config import ConfigManager
 from anka.cli.config.manager import ConfigError, McpServerConfig
@@ -59,6 +60,7 @@ from anka.cli.ui.spending import render_overview, shares
 from anka.cli.ui.style import make_console, printable
 from anka.cli.ui.task_view import SideBySide
 from anka.cli.watch import Watcher, why_impossible
+from anka.cli.worktree import WorktreeError
 from anka.conversation.session import SessionManager
 from anka.execution.autonomous import MAX_ROUNDS, AutonomousExecutor, TaskOutcome
 from anka.execution.checkpoint import CheckpointStore
@@ -97,6 +99,10 @@ if HAS_TYPER:
     )
     queue_app = typer.Typer(help="Manage tasks for unattended execution", no_args_is_help=True)
     app.add_typer(queue_app, name="queue")
+    worktree_app = typer.Typer(
+        help="List and remove the worktrees that consoles made", no_args_is_help=True
+    )
+    app.add_typer(worktree_app, name="worktree")
     mcp_app = typer.Typer(help="Sign in to MCP servers on the network", no_args_is_help=True)
     app.add_typer(mcp_app, name="mcp")
     permissions_app = typer.Typer(
@@ -147,6 +153,97 @@ def run_interactive_shell(resume: bool = False) -> None:
     """Launch interactive Anka REPL shell."""
     shell = AnkaInteractiveShell()
     shell.start(resume=resume)
+
+
+def run_in_worktree(name: str, resume: bool = False) -> None:
+    """Run the console in its own worktree, and say what became of that worktree afterwards."""
+    try:
+        session = worktrees.start(Path.cwd(), name)
+    except WorktreeError as exc:
+        _worktree_failed(exc)
+    console = make_console()
+    console.print(
+        t(
+            "Working in a worktree: branch {branch}, from commit {commit}. "
+            "Uncommitted changes of the main folder are not in it. Folder: {folder}",
+            branch=session.branch,
+            commit=session.base[:12] or t("unknown"),
+            folder=str(session.path),
+        ),
+        markup=False,
+        highlight=False,
+    )
+    os.chdir(session.folder)
+    try:
+        run_interactive_shell(resume)
+    finally:
+        # Leave the worktree first: Windows does not remove a folder that is some program's
+        # current folder.
+        os.chdir(session.main)
+        _finish_worktree(session, console)
+
+
+def _finish_worktree(session: worktrees.Session, console: Any) -> None:
+    try:
+        outcome = worktrees.finish(session)
+    except WorktreeError as exc:
+        console.print(
+            t("Kept the worktree {name}: {problem}", name=session.name, problem=str(exc)),
+            markup=False,
+        )
+        return
+    if outcome.removed:
+        console.print(
+            t("Nothing changed, so the worktree {name} was removed.", name=session.name),
+            markup=False,
+        )
+        return
+    console.print(
+        t(
+            "Kept the worktree {name}. Reason: {reasons}.",
+            name=session.name,
+            reasons=", ".join(outcome.reasons),
+        ),
+        markup=False,
+    )
+    console.print(
+        t("Branch: {branch}. Folder: {folder}", branch=session.branch, folder=str(session.path)),
+        markup=False,
+        highlight=False,
+    )
+    console.print(t("To go on there: anka --worktree {name}", name=session.name), markup=False)
+    console.print(
+        t("To merge its work: run git merge {branch} in the main folder", branch=session.branch),
+        markup=False,
+    )
+
+
+def _worktree_failed(exc: WorktreeError) -> None:
+    typer.echo(f"Error: {exc}", err=True)
+    raise typer.Exit(1)
+
+
+WORKTREE_FLAGS = ("--worktree", "-w")
+
+
+def _worktree_names(args: List[str]) -> List[str]:
+    """Click has no option with an optional value: a bare --worktree gets an empty name here.
+
+    Only the options before the command count: `anka work -w` keeps its own `-w`.
+    """
+    names = {command.name for command in app.registered_commands} if app else set()
+    names |= {group.name for group in app.registered_groups} if app else set()
+    fixed: List[str] = []
+    for index, arg in enumerate(args):
+        if arg in names:
+            return [*fixed, *args[index:]]
+        fixed.append(arg)
+        following = args[index + 1] if index + 1 < len(args) else ""
+        if arg in WORKTREE_FLAGS and (
+            not following or following.startswith("-") or following in names
+        ):
+            fixed.append("")
+    return fixed
 
 
 def _piped_input() -> str:
@@ -241,15 +338,27 @@ if HAS_TYPER:
         resume: bool = typer.Option(
             False, "--continue", "-c", help="Continue the latest conversation in this folder"
         ),
+        worktree: Optional[str] = typer.Option(
+            None,
+            "--worktree",
+            "-w",
+            metavar="[NAME]",
+            help="Work in a new Git worktree of this project, named NAME or a generated name",
+        ),
     ) -> None:
         """Writes code. Runs the tests. Fixes what broke."""
         if version:
             typer.echo(f"Anka Code {__version__}")
             raise typer.Exit()
         if ctx.invoked_subcommand is None:
-            run_interactive_shell(resume)
+            if worktree is None:
+                run_interactive_shell(resume)
+            else:
+                run_in_worktree(worktree, resume)
         elif resume:
             raise typer.BadParameter("--continue only works with the console: anka --continue")
+        elif worktree is not None:
+            raise typer.BadParameter("--worktree only works with the console: anka --worktree")
 
     @app.command("shell")
     def shell_cmd() -> None:
@@ -285,6 +394,43 @@ if HAS_TYPER:
             console.print(f"[bold green]✓ Securely saved API key for provider '{p}' [/bold green]")
         except Exception as e:
             console.print(f"[bold red]Failed to save API key for {p}: {e}[/bold red]")
+
+    @worktree_app.command("list")
+    def worktree_list() -> None:
+        """Show the worktrees that consoles made for this project."""
+        try:
+            found = worktrees.listing(Path.cwd())
+        except WorktreeError as exc:
+            _worktree_failed(exc)
+        if not found:
+            make_console().print(t("No worktrees were made for this project"))
+            return
+        table = Table(show_header=True, header_style="bold")
+        for heading in ("Name", "Branch", "Folder", "Changes"):
+            table.add_column(t(heading))
+        for name, branch, folder, changed in found:
+            table.add_row(name, branch, escape(str(folder)), t("yes") if changed else t("no"))
+        make_console().print(table)
+
+    @worktree_app.command("remove")
+    def worktree_remove(
+        name: str = typer.Argument(..., help="The name the worktree was given"),
+    ) -> None:
+        """Remove a worktree with nothing uncommitted and nothing unmerged; asks first."""
+
+        def confirm(chosen: str) -> bool:
+            question = t("Remove the worktree {name} and its branch anka/{name}?", name=chosen)
+            return typer.confirm(question, default=False)
+
+        try:
+            removed = worktrees.remove(Path.cwd(), name, confirm)
+        except WorktreeError as exc:
+            _worktree_failed(exc)
+        typer.echo(
+            t("Removed the worktree {name}.", name=name)
+            if removed
+            else t("Kept the worktree {name}.", name=name)
+        )
 
     @app.command("config")
     def config_cmd() -> None:
@@ -1371,6 +1517,7 @@ def _end_like_ctrl_c() -> None:
 def main() -> None:
     _end_like_ctrl_c()
     if HAS_TYPER and app is not None:
+        sys.argv[1:] = _worktree_names(sys.argv[1:])
         try:
             app()
         except ConfigError as exc:
