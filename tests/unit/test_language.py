@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 import pytest
+from rich.cells import cell_len
 
 import anka
 from anka.cli import language
@@ -109,3 +110,21 @@ def test_wide_letters_take_two_columns():
     assert pad("完了", 6) == "完了  "
     assert clip("変更を確認します", 7) == "変更を…"
     assert clip("Ready", 5) == "Ready" and clip("Ready now", 5) == "Read…"
+
+
+def test_the_status_line_measures_columns(monkeypatch):
+    from types import SimpleNamespace
+
+    from anka.cli.ui.composer import ComposerState, TerminalComposer
+
+    monkeypatch.setattr(language._Current, "code", "ja")
+    box = SimpleNamespace(
+        _exit_armed_until=0,
+        state=ComposerState(model_name="a-model", mode="ask"),
+        _columns=lambda: 100,
+        _room=lambda: 80,
+        status=lambda: SimpleNamespace(hint=""),
+    )
+    parts = TerminalComposer._status_line(box)
+    assert sum(cell_len(text) for _style, text in parts) == 80
+    assert parts[1][1].endswith("a-model")

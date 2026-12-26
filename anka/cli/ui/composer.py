@@ -408,7 +408,7 @@ class TerminalComposer:
         if state.cost_usd >= 0.0001 and width >= 60:
             right_parts.append(f"${state.cost_usd:.4f}")
         right = " · ".join(right_parts)
-        gap = self._room() - len(left) - len(right)
+        gap = self._room() - cell_len(left) - cell_len(right)
         if gap < 1:
             right, gap = "", 0
         return [
