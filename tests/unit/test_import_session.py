@@ -196,7 +196,7 @@ def test_yes_takes_the_conversation_up(shell, home, monkeypatch):
 
 
 def test_unknown_source_and_nothing_found_say_so(shell, home):
-    with pytest.raises(RuntimeError, match="from claude or from codex"):
+    with pytest.raises(RuntimeError, match="Say /resume from claude"):
         asyncio.run(shell._command_resume("from gemini"))
     with pytest.raises(RuntimeError, match="no conversation of Codex"):
         asyncio.run(shell._command_resume("from codex"))
