@@ -26,7 +26,7 @@ class Action:
     command: str  # The slash command it stands for.
     prefix: str  # Words the command needs before the argument, such as "add ".
     kind: str
-    when: str  # What the model reads to choose it.
+    when: str  # What the model reads to choose it; empty when the name says it all.
     takes: bool = False  # Whether the model's argument is passed on at all.
 
 
@@ -36,14 +36,14 @@ ACTIONS: Dict[str, Action] = {
     "desktop": Action("/desktop", "", SHOW, "open desktop app"),
     "point": Action("/point", "", ASK, "point at page element: selector", True),
     "point_again": Action("/point", "again", SHOW, "again"),
-    "context": Action("/context", "", SHOW, "context"),
+    "context": Action("/context", "", SHOW, ""),
     "diff": Action("/diff", "", SHOW, "uncommitted changes"),
-    "programs": Action("/programs", "", SHOW, "programs still running"),
-    "queue_list": Action("/queue", "", SHOW, "queued tasks"),
+    "programs": Action("/programs", "", SHOW, "still running"),
+    "queue_list": Action("/queue", "", SHOW, ""),
     "memory_list": Action("/memory", "", SHOW, "project notes"),
-    "skills": Action("/skills", "", SHOW, "skills"),
+    "skills": Action("/skills", "", SHOW, ""),
     "agents": Action("/agents", "", SHOW, "sub-agents"),
-    "config": Action("/config", "", SHOW, "config files"),
+    "config": Action("/config", "", SHOW, ""),
     "help": Action("/help", "", SHOW, "commands"),
     "test": Action("/test", "", SHOW, "run tests"),
     "copy": Action("/copy", "", SHOW, "copy last answer"),
@@ -65,9 +65,7 @@ ACTIONS: Dict[str, Action] = {
         True,
     ),
     "compact": Action("/compact", "", WORK, "summarize conversation", True),
-    "unsummarize": Action(
-        "/unsummarize", "", ASK, "bring back the conversation before the summary"
-    ),
+    "unsummarize": Action("/unsummarize", "", ASK, "undo the summary"),
     "rename": Action("/rename", "", WORK, "title conversation: title", True),
     "language": Action("/language", "", WORK, "console language: code", True),
     "theme": Action("/theme", "", WORK, "colors: name", True),
@@ -81,15 +79,15 @@ ACTIONS: Dict[str, Action] = {
     "resume": Action("/resume", "", ASK, "continue earlier: session", True),
     "fork": Action("/fork", "", ASK, "go on in a copy"),
     "loop": Action("/loop", "", ASK, "repeat on timer: 5m request", True),
-    "loop_stop": Action("/loop", "stop", ASK, "stop the timer"),
+    "loop_stop": Action("/loop", "stop", ASK, ""),
     "goal": Action("/goal", "", ASK, "work until command passes: cmd -- task", True),
     "work": Action("/work", "", ASK, "run queued tasks: how many", True),
     "queue_add": Action("/queue", "add ", ASK, "queue task: task", True),
-    "queue_cancel": Action("/queue", "cancel ", ASK, "cancel queued: number", True),
+    "queue_cancel": Action("/queue", "cancel ", ASK, "number", True),
     "remember": Action("/remember", "", ASK, "note for later: note", True),
     "model": Action("/model", "", ASK, "model: id or free", True),
     "mode_ask": Action("/mode", "ask", ASK, "ask before edits"),
-    "mode_plan": Action("/mode", "plan", ASK, "plan only"),
+    "mode_plan": Action("/mode", "plan", ASK, ""),
     "mode_auto": Action("/mode", "auto", ASK, "edit without asking"),
 }
 
@@ -142,5 +140,5 @@ def kind_of(name: str) -> Tuple[str, bool]:
 
 def description() -> str:
     """What the model reads: each action and when to use it."""
-    lines = [f"{name}: {action.when}" for name, action in ACTIONS.items()]
+    lines = [f"{name}: {action.when}" if action.when else name for name, action in ACTIONS.items()]
     return "; ".join(lines)
