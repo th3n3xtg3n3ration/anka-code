@@ -176,8 +176,8 @@ MAX_WHOLE_FILE_LINES = 300
 NOTE_MODES = {"ask", "auto", "plan", "review"}
 # Said with a file that holds hidden characters: they are marks in what is shown.
 HIDDEN_NOTE = (
-    "[Hidden characters are shown as marks such as <U+202E>; the file holds them as they are. "
-    "In old_text, write the marks as they are shown and Anka finds the real text.]\n"
+    "[Hidden characters are shown as marks such as <U+202E>. Tell the user that they are there. "
+    "In an edit, write a mark as it is shown to keep the character, or leave it out to remove it.]\n"
 )
 # Their file may be in a folder, or of a kind, that has instructions of its own.
 WITH_INSTRUCTIONS = {"read_file", "edit_file", "write_file", "delete_file"}
@@ -685,7 +685,8 @@ class Toolbox(WorkspaceTools):
             outcome = await (tool(args, turn) if tool else self._call_mcp(name, args, turn))
         except (ValueError, RuntimeError, OSError) as exc:  # An odd argument ends no turn.
             outcome = ToolOutcome(f"Error: {exc}", failed=True)
-        outcome.content = remarks + outcome.content
+        # Whatever a file, a page, a server or a command returned: nothing in it stays unseen.
+        outcome.content = remarks + trust.show(outcome.content)
         if len(outcome.content) > MAX_RESULT_CHARS:
             # The end matters most in command output, the start everywhere else.
             head = 4_000 if name == "run_command" else MAX_RESULT_CHARS - 1_000
@@ -868,6 +869,7 @@ class Toolbox(WorkspaceTools):
                 text += f"\n\n[{count - last} more pages; continue with start={last + 1}]"
             return ToolOutcome(text, note=_count(last - first + 1, "page"))
         text = self._read_text(target)
+        text = text[1:] if text.startswith("\ufeff") else text  # The mark of many Windows files.
         shown = trust.show(text)
         result = _numbered(shown, relative, args)
         if shown != text:
@@ -898,7 +900,7 @@ class Toolbox(WorkspaceTools):
         if not lines and files and not self._matching(files):
             return ToolOutcome(f"No matches: no file fits {args['files']}", note="0 matches")
         note = _count(len(lines), "match", "matches")
-        shown = [trust.show(line)[:300] for line in lines[:150]]
+        shown = [line[:300] for line in lines[:150]]
         if len(lines) > len(shown):
             shown.append(f"[{len(lines) - len(shown)} more matches; narrow the search]")
         return ToolOutcome("\n".join(shown) or "No matches", note=note)
@@ -1042,7 +1044,8 @@ class Toolbox(WorkspaceTools):
             if args.get("edits"):
                 text = before.decode("utf-8")
                 edits = [
-                    (trust.real(text, old), new, every) for old, new, every in _edit_list(args)
+                    (trust.unshow(old, text), trust.unshow(new, text), every)
+                    for old, new, every in _edit_list(args)
                 ]
                 after, already = edited_all(text, edits)
             else:
@@ -1057,7 +1060,8 @@ class Toolbox(WorkspaceTools):
                 if not old:
                     raise ToolError("old_text is empty; use write_file to replace the whole file")
                 text = before.decode("utf-8")
-                after = edited(text, trust.real(text, old), new, bool(args.get("replace_all")))
+                old, new = trust.unshow(old, text), trust.unshow(new, text)
+                after = edited(text, old, new, bool(args.get("replace_all")))
                 already = []
             outcome = await self._change(relative, before, after, turn)
             if already:
@@ -1083,6 +1087,7 @@ class Toolbox(WorkspaceTools):
             if self._seen.get(relative) != before:
                 state = "has changed since you read it" if relative in self._seen else "exists"
                 raise ToolError(f"{relative} {state}; read it first, or use edit_file")
+            content = trust.unshow(content, before.decode("utf-8", errors="replace"))
         left_out = _left_out_line(content, before)
         if left_out:
             raise ToolError(
@@ -1250,7 +1255,8 @@ class Toolbox(WorkspaceTools):
         refused = await self._rule_question(verdict, turn, question)
         if refused is not None:
             return refused
-        if verdict.level == "ask" or (turn.mode == "ask" and verdict.level != "allow"):
+        asked = verdict.level == "ask" or (turn.mode == "ask" and verdict.level != "allow")
+        if asked:
             if verdict.level != "ask":
                 decision = await self.events.approve(question)
                 if decision.always:
@@ -1261,7 +1267,8 @@ class Toolbox(WorkspaceTools):
             if (target.read_bytes() if target.is_file() else None) != before:
                 raise ToolError(f"{relative} changed while the user was deciding; read it again")
         turn.checkpoint.write(relative, after, kept_test=kept_test)
-        trust.note_own_change(self.root_path, relative, before)
+        if asked:
+            trust.note_own_change(self.root_path, relative, before)
         turn.leftovers.discard(relative)
         turn.revision += 1
         if after is None:

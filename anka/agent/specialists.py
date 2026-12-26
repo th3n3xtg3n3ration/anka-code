@@ -75,7 +75,9 @@ def _load(path: Path, with_model: bool) -> Optional[Specialist]:
         return None
     # An unknown word counts as not set: the agent then works like the session.
     effort = effort if effort in EFFORTS else ""
-    return Specialist(name, description, body.strip()[:MAX_PROMPT_CHARS], path, model, effort)
+    return Specialist(
+        name, description, trust.show(body.strip())[:MAX_PROMPT_CHARS], path, model, effort
+    )
 
 
 def specialist_spec(agents: Sequence[Specialist]) -> Dict[str, Any]:

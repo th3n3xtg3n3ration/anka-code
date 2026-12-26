@@ -419,7 +419,7 @@ class Instructions:
                 continue
             self._folders.add(folder)
             path = own_file(folder, self.root_path, self.others)
-            if path is not None:
+            if path is not None and trust.known(path):
                 name = path.relative_to(self.root_path).as_posix()
                 found.append(Source(path, name, self.root_path))
         found += [item for item in self.sources if item.patterns and item.fits(relative)]

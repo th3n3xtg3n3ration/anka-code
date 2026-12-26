@@ -333,7 +333,7 @@ def own_commands(root_path: Path) -> Dict[str, OwnCommand]:
             if folder.parent.parent == root_path and not safe_to_send(root_path, path):
                 continue  # A repository could mean any file of the user by a link.
             try:
-                template = path.read_text(encoding="utf-8").strip()
+                template = trust.show(path.read_text(encoding="utf-8").strip())
             except (OSError, UnicodeDecodeError):
                 continue
             if template and name not in COMMANDS and name not in ALIASES:
@@ -347,7 +347,7 @@ def own_commands(root_path: Path) -> Dict[str, OwnCommand]:
             if not NAME.fullmatch(stem) or name in found:
                 continue
             try:
-                template = path.read_text(encoding="utf-8").strip()
+                template = trust.show(path.read_text(encoding="utf-8").strip())
             except (OSError, UnicodeDecodeError):
                 continue
             if template:
