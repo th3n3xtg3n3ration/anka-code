@@ -1223,5 +1223,10 @@
 "Remove copy {name}? Its changes are all in this folder already, so nothing is lost.": "¿Quitar la copia {name}? Sus cambios ya están todos en esta carpeta, así que no se pierde nada.",
 "Remove": "Quitar",
 "Keep": "Mantener",
-"Brought in {count} copies. Undo takes them back.": "Se trajeron {count} copias. Deshacer las devuelve."
+"Brought in {count} copies. Undo takes them back.": "Se trajeron {count} copias. Deshacer las devuelve.",
+"Free work may use it.": "El trabajo gratuito puede usarla.",
+"Free work will not use it.": "El trabajo gratuito no la usará.",
+"Use it for free work? Google uses free requests to improve its products. Only if billing is off in this project.": "¿Usarla para trabajo gratuito? Google usa las peticiones gratuitas para mejorar sus productos. Solo si la facturación está desactivada en este proyecto.",
+"Use it for free work? Only with the free plan: a paid plan's key costs money.": "¿Usarla para trabajo gratuito? Solo con el plan gratuito: la clave de un plan de pago cuesta dinero.",
+"Use it for free work? Only the free models Anka lists are used.": "¿Usarla para trabajo gratuito? Solo se usan los modelos gratuitos que Anka enumera."
 }

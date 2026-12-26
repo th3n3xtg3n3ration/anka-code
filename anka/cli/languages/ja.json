@@ -1223,5 +1223,10 @@
 "Remove copy {name}? Its changes are all in this folder already, so nothing is lost.": "{name} のコピーを削除しますか？ その変更はすでにすべてこのフォルダーにあるため、何も失われません。",
 "Remove": "削除",
 "Keep": "残す",
-"Brought in {count} copies. Undo takes them back.": "{count} 個のコピーを取り込みました。元に戻すで取り消せます。"
+"Brought in {count} copies. Undo takes them back.": "{count} 個のコピーを取り込みました。元に戻すで取り消せます。",
+"Free work may use it.": "無料の作業で使ってよい。",
+"Free work will not use it.": "無料の作業では使わない。",
+"Use it for free work? Google uses free requests to improve its products. Only if billing is off in this project.": "無料の作業に使いますか？Google は無料のリクエストを製品の改善に使います。このプロジェクトで課金が無効な場合のみ。",
+"Use it for free work? Only with the free plan: a paid plan's key costs money.": "無料の作業に使いますか？無料プランのみ：有料プランのキーは費用がかかります。",
+"Use it for free work? Only the free models Anka lists are used.": "無料の作業に使いますか？Anka が挙げる無料モデルだけを使います。"
 }

@@ -1223,5 +1223,10 @@
 "Remove copy {name}? Its changes are all in this folder already, so nothing is lost.": "Удалить копию {name}? Все её изменения уже в этой папке, поэтому ничего не потеряется.",
 "Remove": "Удалить",
 "Keep": "Оставить",
-"Brought in {count} copies. Undo takes them back.": "Перенесено копий: {count}. Отмена их вернёт."
+"Brought in {count} copies. Undo takes them back.": "Перенесено копий: {count}. Отмена их вернёт.",
+"Free work may use it.": "Бесплатная работа может его использовать.",
+"Free work will not use it.": "Бесплатная работа его не использует.",
+"Use it for free work? Google uses free requests to improve its products. Only if billing is off in this project.": "Использовать для бесплатной работы? Google использует бесплатные запросы для улучшения своих продуктов. Только если в этом проекте выключен биллинг.",
+"Use it for free work? Only with the free plan: a paid plan's key costs money.": "Использовать для бесплатной работы? Только на бесплатном тарифе: ключ платного тарифа стоит денег.",
+"Use it for free work? Only the free models Anka lists are used.": "Использовать для бесплатной работы? Используются только бесплатные модели из списка Anka."
 }

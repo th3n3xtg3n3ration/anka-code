@@ -1223,5 +1223,10 @@
 "Remove copy {name}? Its changes are all in this folder already, so nothing is lost.": "要删除副本 {name} 吗？它的所有改动已在此文件夹中，因此不会丢失任何内容。",
 "Remove": "删除",
 "Keep": "保留",
-"Brought in {count} copies. Undo takes them back.": "已合并 {count} 个副本。撤销即可撤回。"
+"Brought in {count} copies. Undo takes them back.": "已合并 {count} 个副本。撤销即可撤回。",
+"Free work may use it.": "免费工作可以使用它。",
+"Free work will not use it.": "免费工作不会使用它。",
+"Use it for free work? Google uses free requests to improve its products. Only if billing is off in this project.": "用于免费工作？Google 会使用免费请求来改进其产品。仅当此项目未开启计费时。",
+"Use it for free work? Only with the free plan: a paid plan's key costs money.": "用于免费工作？仅限免费套餐：付费套餐的密钥会产生费用。",
+"Use it for free work? Only the free models Anka lists are used.": "用于免费工作？只使用 Anka 列出的免费模型。"
 }

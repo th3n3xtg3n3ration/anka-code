@@ -1223,5 +1223,10 @@
 "Remove copy {name}? Its changes are all in this folder already, so nothing is lost.": "{name} 사본을 제거할까요? 변경 사항은 모두 이 폴더에 이미 있으므로 잃는 것은 없습니다.",
 "Remove": "제거",
 "Keep": "유지",
-"Brought in {count} copies. Undo takes them back.": "사본 {count}개를 가져왔습니다. 되돌리기로 취소할 수 있습니다."
+"Brought in {count} copies. Undo takes them back.": "사본 {count}개를 가져왔습니다. 되돌리기로 취소할 수 있습니다.",
+"Free work may use it.": "무료 작업에 사용할 수 있습니다.",
+"Free work will not use it.": "무료 작업에서는 사용하지 않습니다.",
+"Use it for free work? Google uses free requests to improve its products. Only if billing is off in this project.": "무료 작업에 사용할까요? Google은 무료 요청을 제품 개선에 사용합니다. 이 프로젝트에서 결제가 꺼져 있을 때만 해당됩니다.",
+"Use it for free work? Only with the free plan: a paid plan's key costs money.": "무료 작업에 사용할까요? 무료 요금제에서만: 유료 요금제의 키는 비용이 듭니다.",
+"Use it for free work? Only the free models Anka lists are used.": "무료 작업에 사용할까요? Anka가 나열한 무료 모델만 사용합니다."
 }
