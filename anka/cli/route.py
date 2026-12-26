@@ -68,6 +68,7 @@ queue_cancel - cancel a queued task; add its number: queue_cancel 3
 work - run the queued tasks now
 remember - keep this in mind for all later conversations
 memory_list - show what is remembered
+all - everything that runs or waits in all projects on this computer
 memory_check - look for old or wrong notes among what is remembered
 new - start a new conversation, forget this one
 resume - continue an earlier conversation, such as yesterday's
@@ -120,6 +121,7 @@ tell me when the checks are through -> watch
 12 numaralı PR'a yorum gelince haber ver -> watch
 when schema.sql changes, update the docs -> watch_do
 are your notes still right? -> memory_check
+bütün projelerimde neler sürüyor? -> all
 do this later: update the docs -> queue_add
 look my work over for mistakes -> review
 kodumda hata var mı bakar mısın -> review

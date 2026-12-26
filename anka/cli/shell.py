@@ -113,7 +113,7 @@ from anka.cli.ui.palette import LOOK, MASCOTS, PALETTES
 from anka.cli.ui.screen import Screen, ScreenWriter
 from anka.cli.ui.select import Option
 from anka.cli.ui.spending import totals
-from anka.cli.ui.style import apply_look, duration, make_console, printable
+from anka.cli.ui.style import apply_look, clip, duration, make_console, printable
 from anka.cli.ui.task_view import SideBySide
 from anka.cli.worktree import WorktreeError
 from anka.conversation.export import as_markdown, export_name, write_new
@@ -1213,13 +1213,15 @@ class AnkaInteractiveShell:
     async def _command_all(self, _argument: str) -> None:
         """Every conversation and task on this computer; Enter on a finished one goes on with it."""
         items = await asyncio.to_thread(board.gather)
-        for text in board.lines(items):
-            self.console.print(Text(printable(text), LOOK.muted))
         shown = items[: board.MAX_LINES]
         if not shown:
+            self.console.print(Text(board.lines(items)[0], LOOK.muted))
             return
+        # The menu is the page: printing the lines as well would show everything twice.
+        room = max(20, self.console.width - 6)
         options = [
-            Option(str(number), printable(board.line(item))) for number, item in enumerate(shown)
+            Option(str(number), clip(printable(board.line(item)), room))
+            for number, item in enumerate(shown)
         ]
         choice = await self.screen.choose_async(t("Which one?"), options) or ""
         if not choice:
