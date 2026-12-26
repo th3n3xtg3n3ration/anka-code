@@ -11,21 +11,22 @@ TOTAL = "def total(items):\n    return 0\n"
 
 
 def test_a_change_already_in_the_file_is_reported_not_failed():
-    with_it = "def total(items):\n    return sum(items)\n"
-    with pytest.raises(AlreadyThere, match="lines 2-2"):
-        edited(with_it, "return 0", "return sum(items)")
+    line = "    return sum(item.price for item in items)"
+    with pytest.raises(AlreadyThere, match="already at lines 2-2"):
+        edited(f"def total(items):\n{line}\n", "    return 0", line)
 
 
 async def test_edit_file_answers_that_the_change_is_there(project):  # noqa: F811
-    (project / "cart.py").write_text("def total(items):\n    return sum(items)\n", encoding="utf-8")
+    line = "    return sum(item.price for item in items)"
+    (project / "cart.py").write_text(f"def total(items):\n{line}\n", encoding="utf-8")
     agent, gateway, _events = make(
         project,
-        call("edit_file", path="cart.py", old_text="return 0", new_text="return sum(items)"),
+        call("edit_file", path="cart.py", old_text="return 0", new_text=line),
         "Done.",
     )
     report = await agent.run("fix it", model=MODEL)
     assert report.changed == []
-    assert "This change is already in the file, lines 2-2." in gateway.results()[0]
+    assert "Nothing was changed: the new text is already at lines 2-2." in gateway.results()[0]
 
 
 async def test_several_edits_of_one_file_go_together(project):  # noqa: F811
@@ -71,12 +72,15 @@ def test_overlapping_edits_are_refused():
 
 
 def test_edits_already_made_are_listed_and_the_rest_applied():
+    line = "    return sum(item.price for item in items)"
     after, already = edited_all(
-        "def total(items):\n    return sum(items)\n",
-        [("return 0", "return sum(items)", False), ("def total", "def cart_total", False)],
+        f"def total(items):\n{line}\n",
+        [("return 0", line, False), ("def total", "def cart_total", False)],
     )
-    assert after == "def cart_total(items):\n    return sum(items)\n"
-    assert already == ["edit 1: This change is already in the file, lines 2-2."]
+    assert after == f"def cart_total(items):\n{line}\n"
+    assert already == [
+        "edit 1: Nothing was changed: the new text is already at lines 2-2. If you meant another place, copy its old text exactly."
+    ]
 
 
 def test_the_edit_schema_stays_small_and_takes_edits(project):  # noqa: F811
@@ -90,3 +94,17 @@ def test_the_edit_schema_stays_small_and_takes_edits(project):  # noqa: F811
         "replace_all",
         "edits",
     }
+
+
+def test_a_short_new_text_that_is_in_the_file_proves_nothing():
+    # "return x" stands once in this file, so a mistyped old_text must not be "done".
+    with pytest.raises(ToolError, match="not found"):
+        edited("def f(a):\n    return x\n", "return y", "return x")
+
+
+def test_a_mistyped_old_text_near_the_new_text_is_an_error():
+    line = "    return sum(item.price for item in items)"
+    with pytest.raises(ToolError, match="closest part"):
+        edited(
+            f"def total(items):\n{line}\n", "    return sum(item.prices for item in items)", line
+        )

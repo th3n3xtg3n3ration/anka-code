@@ -24,6 +24,10 @@ Span = Tuple[int, int, str]
 Shift = Optional[Callable[[str], Optional[str]]]
 
 
+# A new text this short is too common to show that a change was made.
+ALREADY_MIN_CHARS = 20
+
+
 class AlreadyThere(Exception):
     """The new text is in the file and the old one is not: the change was made before."""
 
@@ -80,17 +84,26 @@ def _located(text: str, old: str, new: str, replace_all: bool) -> List[Span]:
     if spans is None:
         spans = _forgiven(text, old, new)
     if spans is None:
-        _already(text, new)
+        _already(text, old, new)
         raise ToolError(_not_found(text.split("\n"), old.strip("\n").split("\n")))
     return spans
 
 
-def _already(text: str, new: str) -> None:
-    """A new text that is in the file exactly once means the change was made already."""
-    if new and text.count(new) == 1:
-        first = text.count("\n", 0, text.index(new)) + 1
-        last = first + new.count("\n")
-        raise AlreadyThere(f"This change is already in the file, lines {first}-{last}.")
+def _already(text: str, old: str, new: str) -> None:
+    """A distinctive new text that is in the file once, and no close match of old, means it is done.
+
+    A short line such as "return x" stands in many files, so it proves nothing.
+    """
+    if len(new.strip()) < ALREADY_MIN_CHARS or text.count(new) != 1:
+        return
+    if "The closest part is" in _not_found(text.split("\n"), old.strip("\n").split("\n")):
+        return  # The old text was meant for another place: say so instead.
+    first = text.count("\n", 0, text.index(new)) + 1
+    last = first + new.count("\n")
+    raise AlreadyThere(
+        f"Nothing was changed: the new text is already at lines {first}-{last}. "
+        "If you meant another place, copy its old text exactly."
+    )
 
 
 def _find(text: str, old: str, new: str, replace_all: bool) -> Optional[List[Span]]:
