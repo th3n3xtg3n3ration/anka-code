@@ -182,8 +182,11 @@ def test_the_activity_line_counts_what_runs_and_is_empty_when_nothing_does():
     panel = ActivityPanel(activity)
     assert panel.line(60) == []
     activity.begin_turn()
+    assert not activity.has_line()  # The box already says that the request runs.
+    activity.action_started("ask_agent", {"agent": "reader", "task": "Read the docs"})
     text = "".join(fragment[1] for fragment in panel.line(60))
-    assert "1 task running" in text and "Ctrl+T details" in text
+    assert activity.has_line() and "1 helper" in text and "Ctrl+T details" in text
+    activity.action_finished("ask_agent")
     activity.end_turn()
     assert panel.line(60) == []
 

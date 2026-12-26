@@ -165,7 +165,10 @@ class Activity:
         }
 
     def has_line(self) -> bool:
-        return any(self.counts().values())
+        """Whether something runs beside the request; the box tells about the request itself."""
+        counts = self.counts()
+        alone = self.request and counts["tasks"] == 1
+        return bool(counts["helpers"] or counts["programs"] or (counts["tasks"] and not alone))
 
     # The plan -----------------------------------------------------------
 

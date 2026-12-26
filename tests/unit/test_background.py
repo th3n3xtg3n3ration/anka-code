@@ -98,7 +98,9 @@ async def test_a_background_command_keeps_the_sandbox(programs, tmp_path):
 
 @needs_commands
 async def test_stopping_a_background_command_ends_what_it_started(programs, tmp_path):
-    start = call("run_command", command="sleep 300 & echo child $!; wait", background=True)
+    start = call(
+        "run_command", command="sleep 300 & echo child $!; wait", access="read", background=True
+    )
     agent, _gateway, _events = make(tmp_path, start, "Done.", answers=[YES], programs=programs)
     await agent.run("go", model=MODEL, mode="auto")
     job = programs.all[0]
@@ -125,8 +127,6 @@ async def test_a_turn_waits_for_a_test_run_in_the_background(programs, tmp_path)
     agent, _gateway, _events = make(tmp_path, start, "Done.", answers=[YES], programs=programs)
     await agent.run("go", model=MODEL, mode="auto")
     job = programs.all[0]
-    assert job.running
-    await agent.toolbox.settle_tests()
     assert not job.running and job.result.returncode == 0
 
 

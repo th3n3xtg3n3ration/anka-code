@@ -287,6 +287,7 @@ TURKISH: Dict[str, str] = {
     # Welcome
     "commands": "komutlar",
     "mention a file": "dosya göster",
+    "keys": "tuşlar",
     "run a shell command": "kabuk komutu çalıştır",
     "colors and mascot": "renkler ve maskot",
     "No model yet: /login openrouter, or start Ollama.": (
@@ -947,6 +948,9 @@ TURKISH: Dict[str, str] = {
     "Diagnose the installation": "Kurulumu denetle",
     "Show this help": "Bu yardımı göster",
     "Leave Anka": "Anka'dan çık",
+    "What finished, was decided, or waits for you since you were last here": (
+        "Son gelişinden beri ne bitti, neye karar verildi, ne seni bekliyor"
+    ),
     "Waiting for a background command": "Arka plandaki komut bekleniyor",
     "Plain words are enough, e.g. “how much did I spend?”. Anka reads, edits, and tests.": (
         "Düz cümlen yeter, örneğin “ne kadar harcadım?”. Anka okur, düzenler ve test eder."

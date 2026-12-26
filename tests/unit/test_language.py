@@ -138,7 +138,7 @@ def test_the_status_line_measures_columns(monkeypatch):
         status=lambda: SimpleNamespace(hint=""),
     )
     parts = TerminalComposer._status_line(box)
-    assert sum(cell_len(text) for _style, text in parts) == 80
+    assert sum(cell_len(text) for _style, text in parts) == 82
     assert parts[1][1].endswith("a-model")
 
 

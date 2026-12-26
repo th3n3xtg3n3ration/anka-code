@@ -78,6 +78,7 @@ class TaskView(AgentView):
     STOP_HINT = "Ctrl+C stops"
     SWITCH_HINT = ""
     DETAILS_HINT = ""
+    QUIET = False  # There are no keys to ask for more.
 
     def __init__(self, console: Console) -> None:
         # There is no prompt; this holds the little that the steps look at.

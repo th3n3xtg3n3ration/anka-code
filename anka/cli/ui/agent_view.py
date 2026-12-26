@@ -24,13 +24,20 @@ from anka.cli.ui.diff import diff_lines, diff_stats, render_diff_lines
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.screen import Screen, plain
 from anka.cli.ui.select import Option
-from anka.cli.ui.style import AnswerMarkdown, duration, gutter, printable, split_complete_blocks
+from anka.cli.ui.style import (
+    AnswerMarkdown,
+    duration,
+    gutter,
+    printable,
+    seconds_text,
+    split_complete_blocks,
+)
 from anka.execution.validation import ValidationStatus
 
 QUIET_SECONDS = 8.0
-DIFF_LINES = 40
+DIFF_LINES = 12
 OUTPUT_LINES = 6
-PREVIEW_LINES = 8
+PREVIEW_LINES = 4
 # How long the mascot shows a result before it returns to work.
 FEELING_SECONDS = 2.0
 MOODS = {
@@ -105,6 +112,8 @@ class AgentView(AgentEvents):
     STOP_HINT = "esc stops"
     SWITCH_HINT = "/model switches"
     DETAILS_HINT = "Ctrl+O shows all"
+    # One line per step that went well; what it printed waits behind Ctrl+O and Ctrl+T.
+    QUIET = True
     # After a command has run this long, the one line that says it can go on in the background.
     BACKGROUND_HINT = "ctrl+b runs it in the background"
     BACKGROUND_HINT_SECONDS = 10.0
@@ -145,6 +154,7 @@ class AgentView(AgentEvents):
         self.feeling, self.feeling_until = "", 0.0
         self._shown_change = self._shown_note = False
         self._first = True
+        self._after_step = False  # Steps that follow each other stand close together.
         self._clear_reply()
 
     def _clear_reply(self) -> None:
@@ -160,32 +170,55 @@ class AgentView(AgentEvents):
     # Printing -----------------------------------------------------------
 
     def _block(self, *lines: RenderableType) -> None:
-        """Print one step, separated from the previous one."""
+        """Print a piece of the conversation, with room around it."""
         self._flush_explored()
-        if not self._first:
-            self.console.print()
-        self._first = False
+        self._space(False)
         for line in lines:
             self.console.print(line, highlight=False)
+
+    def _step(self, line: Text) -> None:
+        """Print a step that is over, in one line below the step before it."""
+        if not self.QUIET:
+            self._block(line)
+            return
+        self._flush_explored()
+        self._space(True)
+        self.console.print(line, no_wrap=True, overflow="ellipsis", highlight=False)
+
+    def _space(self, step: bool) -> None:
+        if not self._first and not (step and self._after_step):
+            self.console.print()
+        self._first, self._after_step = False, step
 
     def _line(self, *parts: Any) -> None:
         """Print one line, cut off rather than wrapped."""
         text = Text.assemble(*parts)
         self.console.print(text, no_wrap=True, overflow="ellipsis", highlight=False)
 
-    @staticmethod
     def _headline(
-        verb: str, subject: str = "", note: str = "", color: str = "", limit: int = 0
+        self, verb: str, subject: str = "", note: str = "", color: str = "", limit: int = 0
     ) -> Text:
         subject = printable(subject)
         if limit and len(subject) > limit:
             subject = f"{subject[: limit - 1]}…"
-        text = Text.assemble(("● ", color or LOOK.accent), (t(verb), "bold"))
+        if self.QUIET:  # A sign for how it went; the dot is for what Anka says.
+            sign = {LOOK.bad: "✗", LOOK.muted: "·"}.get(color, "✓")
+            text = Text.assemble(
+                (f"  {sign} ", color or LOOK.good), (t(verb), LOOK.muted if subject else "")
+            )
+        else:
+            text = Text.assemble(("● ", color or LOOK.accent), (t(verb), "bold"))
         if subject:
             text.append(f" {subject}")
         if note:
             text.append(f"  {note}", style=LOOK.muted)
         return text
+
+    @staticmethod
+    def _wish(title: str, subject: str = "") -> Text:
+        """The first line of something that Anka asks the user."""
+        text = Text.assemble(("● ", LOOK.accent), (printable(title), "bold"))
+        return text.append(f" {printable(subject)}") if subject else text
 
     def _flush_explored(self) -> None:
         """Reading is routine: many steps share one entry."""
@@ -193,6 +226,10 @@ class AgentView(AgentEvents):
             return
         merged = self._explored_lines()
         self.explored = []
+        if self.QUIET:
+            self._space(True)
+            self._line(self._headline("Explored", ", ".join(merged)))
+            return
         if not self._first:
             self.console.print()
         self._first = False
@@ -215,7 +252,8 @@ class AgentView(AgentEvents):
                     files.append(path)
                 continue
             if files:
-                lines.append(t("Read {files}", files=", ".join(files)))
+                names = ", ".join(files)
+                lines.append(names if self.QUIET else t("Read {files}", files=names))
                 files = []
             if text and text not in lines:
                 lines.append(text)
@@ -223,16 +261,19 @@ class AgentView(AgentEvents):
 
     def _change(self, change: FileChange, color: str = "", limit: int = DIFF_LINES) -> None:
         if change.is_binary:
-            self._block(self._headline(change.verb, change.path, t("binary file"), color))
+            self._step(self._headline(change.verb, change.path, t("binary file"), color))
             return
         added, removed = diff_stats(change)
         head = self._headline(change.verb, change.path, color=color)
         head.append(f"  +{added}", style=LOOK.good)
         if removed:
             head.append(f" -{removed}", style=LOOK.bad)
-        self._block(head)
         lines = diff_lines(change)
-        render_diff_lines(self.console, lines, limit=limit)
+        self._step(head)
+        # A long change that needs no approval now is behind Ctrl+O.
+        if not (self.QUIET and limit and len(lines) > limit):
+            render_diff_lines(self.console, lines, limit=limit)
+            self._after_step = False
         self._remember("\n".join(lines))
 
     def _remember(self, text: str) -> None:
@@ -346,7 +387,7 @@ class AgentView(AgentEvents):
             for change in outcome.changes:
                 self._change(change)
             subject = f"{args['old']} → {args['new']}"
-            self._block(self._headline("Renamed", subject, note=outcome.note))
+            self._step(self._headline("Renamed", subject, note=outcome.note))
         elif outcome.command is not None:
             self._show_command(str(args["command"]), outcome, elapsed)
         elif name in {"list_files", "read_file", "search", "code_map"}:
@@ -354,14 +395,14 @@ class AgentView(AgentEvents):
         elif name == "ask_user":
             answer = outcome.note or t("no answer")
             self._block(
-                self._headline(str(args["question"])),
+                self._wish(str(args["question"])),
                 Text(f"  ⎿ {printable(answer)}", style=LOOK.muted),
             )
         elif name.startswith(PREFIX):
             server, _, tool = name[len(PREFIX) :].partition("__")
             summary = json.dumps(args, ensure_ascii=False) if args else ""
             color = LOOK.muted if outcome.failed else ""
-            self._block(
+            self._step(
                 self._headline("Used", f"{server} · {tool} {summary}", color=color, limit=160)
             )
             self._show_result(outcome.note or outcome.content)
@@ -377,10 +418,10 @@ class AgentView(AgentEvents):
         elif name in PROGRAM_VERBS and not outcome.content.startswith("Error:"):
             subject = str(args.get("command") or f"#{args.get('number')}")
             color = LOOK.bad if outcome.failed else ""
-            self._block(self._headline(PROGRAM_VERBS[name], subject, color=color, limit=160))
+            self._step(self._headline(PROGRAM_VERBS[name], subject, color=color, limit=160))
             self._show_result(outcome.note)
         elif name == "web_search" and not outcome.failed:
-            self._block(self._headline("Searched", str(args["query"]), limit=100))
+            self._step(self._headline("Searched", str(args["query"]), limit=100))
             self._show_result(outcome.note or outcome.content)
         elif name in {"remember", "forget"}:
             self._show_note(name == "remember", outcome)
@@ -406,7 +447,7 @@ class AgentView(AgentEvents):
                     Text(f"  ⎿ {printable(reason)}", style=LOOK.muted),
                 )
             else:
-                self._block(self._headline(verb, subject, limit=100))
+                self._step(self._headline(verb, subject, limit=100))
 
     def _finished_in_activity(self, name: str, outcome: ToolOutcome) -> None:
         detail = ""
@@ -452,6 +493,9 @@ class AgentView(AgentEvents):
 
     def _show_result(self, text: str) -> None:
         """Print the start of a longer text; the rest is there on request."""
+        if self.QUIET:
+            self._remember(text)
+            return
         lines = [line for line in printable(plain(text)).splitlines() if line.strip()]
         for line in lines[:OUTPUT_LINES]:
             self._line(("  │ ", LOOK.faint), (line, LOOK.muted))
@@ -501,7 +545,13 @@ class AgentView(AgentEvents):
         head = self._headline(
             "Ran", first + (" …" if more else ""), color=LOOK.good if good else LOOK.bad, limit=300
         )
-        self._block(head)
+        if self.QUIET and good:
+            head.append(f"  {duration(elapsed)}", style=LOOK.muted)
+            self._step(head)
+            self._remember(f"$ {command}\n{plain(result.output)}")
+            return
+        self._step(head)
+        self._after_step = False
         lines = [line for line in printable(plain(result.output)).splitlines() if line.strip()]
         shown = lines[-OUTPUT_LINES:]
         hidden = len(lines) - len(shown)
@@ -528,8 +578,13 @@ class AgentView(AgentEvents):
 
     def plan(self, steps: Sequence[Dict[str, str]]) -> None:
         self.steps = list(steps)
-        for note in self.activity.set_plan(steps):
-            self._plan_note(note)
+        notes = self.activity.set_plan(steps)
+        if not self.QUIET:
+            for note in notes:
+                self._plan_note(note)
+        elif notes and notes[0].kind == "head":  # Later the box says which step it is.
+            names = " → ".join(item.text for item in self.activity.steps)
+            self._step(self._headline("Plan", names, color=LOOK.muted))
 
     def _plan_note(self, note: PlanNote) -> None:
         """The plan in the flow: all of it when it is new, then only what changed."""
@@ -579,7 +634,7 @@ class AgentView(AgentEvents):
         if report.status is ValidationStatus.PASSED:
             title = t("Tests passed after the repair") if attempt else t("Tests passed")
             note = f"{', '.join(report.commands)} · {duration(report.duration_seconds)}"
-            self._block(self._headline(title, note=note, color=LOOK.good))
+            self._step(self._headline(title, note=note, color=LOOK.good))
         elif report.status is ValidationStatus.FAILED:
             self._block(self._headline("Tests failed", note=report.reason, color=LOOK.bad))
             lines = printable(plain(report.output)).strip().splitlines()
@@ -590,7 +645,7 @@ class AgentView(AgentEvents):
                 self._line((f"  {note}", LOOK.muted))
             self._remember(plain(report.output))
         elif "no runnable tests" not in report.reason:
-            self._block(self._headline("Not tested", note=t(report.reason), color=LOOK.muted))
+            self._step(self._headline("Not tested", note=t(report.reason), color=LOOK.muted))
 
     def proof(self, proven: bool) -> None:
         if proven:
@@ -647,7 +702,7 @@ class AgentView(AgentEvents):
                 command = request.detail
                 meaning = "Outside the sandbox. Keeps running until it is stopped or you leave Anka"
             self._block(
-                self._headline(wish, request.title if request.kind in {"mcp", "search"} else ""),
+                self._wish(t(wish), request.title if request.kind in {"mcp", "search"} else ""),
                 gutter(Text(printable(command), style="bold"), " "),
                 *([Text(f"  {t(meaning)}", style=LOOK.warn)] if meaning else []),
             )
@@ -696,7 +751,7 @@ class AgentView(AgentEvents):
             else t("Anka wrote it in an earlier conversation")
         )
         self._block(
-            self._headline(t("Wants to note") if kept else t("Wants to remove a note")),
+            self._wish(t("Wants to note") if kept else t("Wants to remove a note")),
             gutter(Text(printable(request.detail), style="bold"), " "),
             Text(f"  {meaning}", style=LOOK.warn),
         )
@@ -743,8 +798,16 @@ class AgentView(AgentEvents):
         if pending.strip():
             tail = "\n".join(printable(pending).strip("\n").splitlines()[-12:])
             rows += [gutter(Text(tail), " " if self.committed else "●", "bold"), Text("")]
-        for item in self._explored_lines()[-3:]:
-            rows.append(Text(f"  ⎿ {item}", style=LOOK.muted, no_wrap=True, overflow="ellipsis"))
+        explored = self._explored_lines()
+        if explored and self.QUIET:
+            line = self._headline("Explored", ", ".join(explored), color=LOOK.muted)
+            line.no_wrap, line.overflow = True, "ellipsis"
+            rows.append(line)
+        elif explored:
+            for item in explored[-3:]:
+                rows.append(
+                    Text(f"  ⎿ {item}", style=LOOK.muted, no_wrap=True, overflow="ellipsis")
+                )
         lines = self._preview()
         for line in lines[-PREVIEW_LINES:]:
             rows.append(
@@ -760,7 +823,7 @@ class AgentView(AgentEvents):
     def status(self) -> Status:
         """Name the step in progress."""
         now = time.monotonic()
-        details = [duration(now - self.step_started), t(self.STOP_HINT)]
+        details = [seconds_text(now - self.step_started), t(self.STOP_HINT)]
         quiet = now - self.last_output
         if quiet > QUIET_SECONDS and self.label in {"Thinking", "Writing"}:
             details = [

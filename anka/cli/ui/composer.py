@@ -28,7 +28,7 @@ from prompt_toolkit.input.typeahead import clear_typeahead
 from prompt_toolkit.key_binding import KeyBindings, merge_key_bindings
 from prompt_toolkit.key_binding.bindings.auto_suggest import load_auto_suggest_bindings
 from prompt_toolkit.key_binding.vi_state import InputMode
-from prompt_toolkit.layout import AnyContainer, ConditionalContainer, HSplit, Layout, VSplit, Window
+from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, Window
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.processors import (
@@ -41,13 +41,13 @@ from prompt_toolkit.styles import DynamicStyle, Style
 from rich.cells import cell_len
 from rich.console import Console
 from rich.padding import Padding
-from rich.rule import Rule
 from rich.text import Text
 
+from anka import __version__
 from anka.cli.commands import COMMAND_LIST, COMMANDS, COMMON, KEYS, find_commands
 from anka.cli.language import t
 from anka.cli.ui import drafts
-from anka.cli.ui.mascot import HEIGHT, WIDTH, picture
+from anka.cli.ui.mascot import BODY_WIDTH, picture
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.select import Menu, Option, menu_style
 from anka.cli.ui.style import clip, gutter, pad, printable
@@ -70,8 +70,7 @@ MASCOT_COLUMNS = 60
 HINTS = (
     ("/", "commands"),
     ("@", "mention a file"),
-    ("!", "run a shell command"),
-    ("/theme", "colors and mascot"),
+    ("?", "keys"),
 )
 MODES = {
     "ask": "asks before edits",
@@ -237,20 +236,12 @@ class Status(NamedTuple):
     hint: str = ""
 
 
-def rounded(body: AnyContainer, style: str = "class:rule") -> HSplit:
-    """Draw a thin frame with round corners."""
+def rule(style: str = "class:rule") -> Window:
+    """The thin line that sets the input apart; the box has no other frame."""
+    return Window(height=1, char="─", style=style)
 
-    def line(left: str, right: str) -> VSplit:
-        return VSplit(
-            [
-                Window(width=1, height=1, char=left, style=style),
-                Window(height=1, char="─", style=style),
-                Window(width=1, height=1, char=right, style=style),
-            ]
-        )
 
-    side = Window(width=2, char="│ ", style=style), Window(width=2, char=" │", style=style)
-    return HSplit([line("╭", "╮"), VSplit([side[0], body, side[1]]), line("╰", "╯")])
+FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 
 class TerminalComposer:
@@ -338,16 +329,16 @@ class TerminalComposer:
             ],
         )
         listing = Condition(lambda: bool(self._completions()))
-        lines = HSplit(
-            [
-                Window(FormattedTextControl(self._title_line), height=1),
-                text,
-                Window(FormattedTextControl(self._status_line), height=1),
-            ]
-        )
         return HSplit(
             [
-                rounded(VSplit([self._mascot(), lines])),
+                ConditionalContainer(
+                    Window(FormattedTextControl(self._title_line), height=1),
+                    Condition(lambda: self.status().mood != "idle" or self.in_side),
+                ),
+                rule(),
+                text,
+                rule(),
+                Window(FormattedTextControl(self._status_line), height=1),
                 ConditionalContainer(
                     Window(FormattedTextControl(self._menu), dont_extend_height=True), listing
                 ),
@@ -360,17 +351,6 @@ class TerminalComposer:
             ]
         )
 
-    def _mascot(self) -> ConditionalContainer:
-        """The mascot's place at the left of the box."""
-
-        def draw() -> StyleAndTextTuples:
-            return picture(self.status().mood, time.monotonic())
-
-        window = Window(
-            FormattedTextControl(draw), width=WIDTH + 2, height=HEIGHT // 2, dont_extend_height=True
-        )
-        return ConditionalContainer(window, Condition(lambda: self.mascot_visible))
-
     # Drawing ------------------------------------------------------------
 
     def status(self) -> Status:
@@ -378,21 +358,17 @@ class TerminalComposer:
         return self.outcome
 
     def _room(self) -> int:
-        """Columns for text inside the box."""
-        return self._columns() - 4 - (WIDTH + 2 if self.mascot_visible else 0)
+        """Columns for text around the box, with a small margin on both sides."""
+        return self._columns() - 4
 
     def _title_line(self) -> StyleAndTextTuples:
         status, room = self.status(), self._room()
         right: StyleAndTextTuples = []
         if status.steps and room >= 50:
-            cells = 10
-            filled = round(cells * status.done / status.steps)
             step = f"{clip(status.step, room // 3)}  " if status.step and room >= 70 else ""
             right = [
                 ("class:muted", step),
-                ("class:accent", "━" * filled),
-                ("class:faint", "━" * (cells - filled)),
-                ("class:muted", f" {min(status.done + 1, status.steps)}/{status.steps}"),
+                ("class:accent", f"{min(status.done + 1, status.steps)}/{status.steps}"),
             ]
         used = sum(cell_len(part[1]) for part in right)
         title = clip(
@@ -400,8 +376,20 @@ class TerminalComposer:
         )
         detail = clip(status.detail, max(0, room - used - cell_len(title) - 4))
         gap = max(0, room - used - cell_len(title) - cell_len(detail) - 2)
-        style = {"happy": "class:good", "sad": "class:bad"}.get(status.mood, "class:title")
-        return [(style, title), ("class:muted", f"  {detail}{' ' * gap}"), *right]
+        turning = FRAMES[int(time.monotonic() * 10) % len(FRAMES)]
+        mark, style = {
+            "happy": ("✓", "class:good"),
+            "sad": ("✗", "class:bad"),
+        }.get(status.mood, (turning if self._working() else "·", "class:accent"))
+        return [
+            (style, f"{mark} "),
+            ("class:title", title),
+            ("class:muted", f"  {detail}{' ' * gap}"),
+            *right,
+        ]
+
+    def _working(self) -> bool:
+        return False
 
     def _completions(self) -> List[Completion]:
         state = self.buffer.complete_state
@@ -456,18 +444,16 @@ class TerminalComposer:
             inserting = self.app.vi_state.input_mode == InputMode.INSERT
             left = f"{t('INSERT') if inserting else t('NORMAL')}  {left}"
         right_parts = [clip(state.model_name, 32)]
-        if width >= 90 and state.git_branch not in {"", "no git"}:
-            right_parts.insert(0, clip(state.git_branch, 28))
         if state.queued:
             right_parts.insert(0, t("{count} queued", count=state.queued))
-        if state.context >= 0.01 and width >= 60:
+        # Only what matters now: a context that fills up. /context and /usage tell the rest.
+        if state.context >= 0.5 and width >= 60:
             right_parts.append(t("{share} context", share=f"{state.context:.0%}"))
-        if state.cost_usd >= 0.0001 and width >= 60:
-            right_parts.append(f"${state.cost_usd:.4f}")
         right = " · ".join(right_parts)
         gap = self._room() - cell_len(left) - cell_len(right)
         if gap < 1:
             right, gap = "", 0
+        left = f"  {left}"
         return [
             ("class:warn" if state.mode == "auto" and not hint else "class:muted", left),
             ("class:muted", " " * gap + right),
@@ -490,30 +476,47 @@ class TerminalComposer:
         if location == home or location.startswith(home + os.sep):
             location = "~" + location[len(home) :]
         branch = "" if state.git_branch in {"", "no git"} else f"  {state.git_branch}"
-        model, width = state.model_name, self.console.width
-        room = width - len(model) - len("anka code") - 4
-        if len(location) + len(branch) > room:
+        shown = self.mascot_visible
+        room = self.console.width - (BODY_WIDTH + 4 if shown else 2)
+        if cell_len(location) + cell_len(branch) > room:
             branch = ""
         if len(location) > room:
             location = f"…{location[-max(8, room - 1) :]}"
-        head = Text.assemble(
-            ("anka code", f"bold {LOOK.accent}"), f"  {location}", (branch, LOOK.muted)
+        facts = (
+            Text.assemble(("Anka Code", "bold"), (f"  {__version__}", LOOK.muted)),
+            Text(clip(state.model_name, room), LOOK.muted),
+            Text(f"{location}{branch}", LOOK.muted),
         )
-        head.append(f"{model:>{max(len(model) + 2, width - head.cell_len)}}", LOOK.muted)
         self.console.print()
-        self.console.print(head, no_wrap=True, overflow="ellipsis")
-        self.console.print(Rule(style=LOOK.faint))
+        for row, fact in zip(self._portrait() if shown else [Text("")] * 3, facts):
+            self.console.print(row + fact, no_wrap=True, overflow="ellipsis", highlight=False)
+        self.console.print()
         if notice:
             self.console.print(Text(notice, LOOK.warn))
         if news:
             self.console.print(Text(news, LOOK.muted))
-        self.console.print()
         self.console.print(
             Text(t("Plain words are enough, e.g. “how much did I spend?”"), LOOK.muted)
         )
-        for key, meaning in HINTS:
-            self.console.print(Text.assemble((f"{key:<10}", LOOK.accent), (t(meaning), LOOK.muted)))
+        hints = Text(" · ", LOOK.faint).join(
+            Text.assemble((key, LOOK.accent), (f" {t(meaning)}", LOOK.muted))
+            for key, meaning in HINTS
+        )
+        self.console.print(hints)
         self.console.print()
+
+    @staticmethod
+    def _portrait() -> List[Text]:
+        """The mascot beside the greeting; it has no place in the box, where work is read."""
+        rows, left = [Text(" ")], 0
+        for style, sign in picture("idle", 0.0):
+            if sign == "\n":
+                rows, left = [*rows, Text(" ")], 0
+                continue
+            left += 1
+            if left <= BODY_WIDTH:
+                rows[-1].append(sign, style.replace("fg:", "").replace("bg:", "on ") or None)
+        return [row + Text("  ") for row in rows]
 
     def echo(self, text: str) -> None:
         """Leave the submitted request in the scrollback, set apart from answers."""

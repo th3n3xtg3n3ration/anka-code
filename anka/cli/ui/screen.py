@@ -21,7 +21,6 @@ from prompt_toolkit.layout import (
     ConditionalContainer,
     DynamicContainer,
     HSplit,
-    VSplit,
     Window,
 )
 from prompt_toolkit.layout.controls import FormattedTextControl
@@ -31,7 +30,8 @@ from rich.text import Text
 from anka.agent.images import clipboard_image
 from anka.cli.language import t
 from anka.cli.ui.activity_view import ActivityPanel
-from anka.cli.ui.composer import ComposerState, Status, TerminalComposer, rounded
+from anka.cli.ui.composer import ComposerState, Status, TerminalComposer, rule
+from anka.cli.ui.mascot import HEIGHT, picture
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.select import MenuView, Option
 from anka.cli.ui.style import clip
@@ -96,7 +96,9 @@ class Screen(TerminalComposer):
         # Return what to show while working; None shows nothing.
         self.live: Callable[[], Optional[RenderableType]] = lambda: None
         self.progress: Callable[[], Status] = lambda: Status("running", "Working")
-        # The mascot's mood beside a question.
+        # True while the user chooses a mascot, which is then drawn above the list.
+        self.trying_mascot = False
+        # What the terminal's title says beside a question.
         self.asking_mood = "reading"
         self.on_submit: Callable[[str], None] = lambda _text: None
         self.on_interrupt: Callable[[], bool] = lambda: False
@@ -123,6 +125,13 @@ class Screen(TerminalComposer):
         asking = Condition(lambda: self.menu is not None)
         live = Window(FormattedTextControl(self._live_text), dont_extend_height=True)
         question = DynamicContainer(lambda: self.menu.window if self.menu else Window())
+        portrait = ConditionalContainer(
+            Window(
+                FormattedTextControl(lambda: picture("idle", time.monotonic())),
+                height=HEIGHT // 2,
+            ),
+            Condition(lambda: self.trying_mascot),
+        )
         queued = Window(FormattedTextControl(self._waiting_text), dont_extend_height=True)
         panel = Window(FormattedTextControl(self._panel_text), dont_extend_height=True)
         activity = Window(FormattedTextControl(self._activity_line), height=1)
@@ -134,14 +143,15 @@ class Screen(TerminalComposer):
                 ConditionalContainer(
                     activity, Condition(lambda: self._line_shown() and not asking())
                 ),
-                ConditionalContainer(
-                    rounded(VSplit([self._mascot(), question]), "class:accent"), asking
-                ),
+                ConditionalContainer(HSplit([rule("class:accent"), portrait, question]), asking),
                 ConditionalContainer(super()._layout(), ~asking),
                 # Takes the rest of the screen, so nothing above it is stretched.
                 ConditionalContainer(Window(), asking),
             ]
         )
+
+    def _working(self) -> bool:
+        return self.busy
 
     def _panel_open(self) -> bool:
         return self.activity is not None and self.activity.open and self.menu is None

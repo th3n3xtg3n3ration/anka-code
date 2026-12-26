@@ -213,7 +213,8 @@ class ActivityPanel:
         """The line above the box: what runs, counted. Empty when nothing does."""
         counts = self.activity.counts()
         parts = []
-        if counts["tasks"]:
+        # The box itself says that the request runs; this line is for what runs beside it.
+        if counts["tasks"] > 1 or not self.activity.request and counts["tasks"]:
             parts.append(counted(counts["tasks"], "{count} task running", "{count} tasks running"))
         if counts["helpers"]:
             parts.append(counted(counts["helpers"], "{count} helper", "{count} helpers"))

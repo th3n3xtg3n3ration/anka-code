@@ -840,7 +840,9 @@ class AnkaInteractiveShell:
             details.append(counted(count, "{count} file changed", "{count} files changed"))
         # A router picks the model; say which one it was.
         details += [
-            name for name in list(report.usage.models)[-1:] if name != self.state.model_name
+            name
+            for name in list(report.usage.models)[-1:]
+            if name != self.state.model_name.partition("/")[2] and name != self.state.model_name
         ]
         hint = t("/undo takes it back") if report.changed else ""
         self.screen.outcome = Status("happy", "Done", " · ".join(details), hint=hint)
@@ -2829,12 +2831,16 @@ class AnkaInteractiveShell:
     async def _try_on(self, title: str, current: str, names: Dict[str, str]) -> bool:
         """Offer looks; the highlighted one is worn at once."""
 
-        choice = await self.screen.choose_async(
-            title,
-            [Option(name, name, t(hint)) for name, hint in names.items()],
-            current,
-            on_move=LOOK.choose,
-        )
+        self.screen.trying_mascot = names is MASCOTS
+        try:
+            choice = await self.screen.choose_async(
+                title,
+                [Option(name, name, t(hint)) for name, hint in names.items()],
+                current,
+                on_move=LOOK.choose,
+            )
+        finally:
+            self.screen.trying_mascot = False
         if choice:
             LOOK.choose(choice)
         return bool(choice)

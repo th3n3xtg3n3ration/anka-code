@@ -40,6 +40,11 @@ def duration(seconds: float) -> str:
     return f"{int(seconds // 60)}m {int(seconds % 60):02d}s"
 
 
+def seconds_text(seconds: float) -> str:
+    """Time that is still running: whole seconds, so that the line does not flicker."""
+    return duration(seconds) if seconds >= 60 else f"{int(seconds)}s"
+
+
 def make_console(file: Any = None) -> Console:
     """Create the console with Anka's colors behind the usual style names.
 

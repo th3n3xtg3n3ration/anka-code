@@ -449,7 +449,7 @@ async def test_escape_stops_the_work_and_returns_what_was_typed(live_shell):
 
 async def test_the_box_names_the_step_and_the_progress(live_shell):
     screen, view = live_shell.screen, live_shell.view
-    assert "Ready" in "".join(part[1] for part in screen._title_line())
+    assert screen.status().mood == "idle"  # Nothing to say: the box shows no line about it.
     view.plan(
         [
             {"step": "Read the code", "status": "done"},
@@ -463,7 +463,7 @@ async def test_the_box_names_the_step_and_the_progress(live_shell):
         line = "".join(part[1] for part in screen._title_line())
         assert "Editing cart.py" in line and "esc stops" in line and "2/2" in line
         assert ("Fix the bug" in line) == step_shown
-        assert len(line) <= columns - 4
+        assert len(line) < columns
 
 
 async def test_shift_tab_applies_to_the_work_in_progress(live_shell):
@@ -591,8 +591,9 @@ def test_the_header_shows_the_whole_model_name(tmp_path, width):
         prompt_output=DummyOutput(),
     )
     composer.render_welcome()
-    header = next(line for line in stream.getvalue().splitlines() if "anka code" in line)
-    assert header.rstrip().endswith("openrouter/free") and len(header.rstrip()) <= width
+    lines = [line.rstrip() for line in stream.getvalue().splitlines()]
+    assert "openrouter/free" in lines and any("Anka Code" in line for line in lines)
+    assert max(len(line) for line in lines) <= width
 
 
 def test_the_queue_is_worked_off_in_the_console(console_shell, monkeypatch):
