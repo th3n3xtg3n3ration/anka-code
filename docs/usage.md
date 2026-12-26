@@ -542,6 +542,40 @@ The tests are kept in `specs/<name>/properties/`, and the results with their tim
 in `specs/<name>/properties.json`. When `requirements.md` or a code file the design names has changed
 since, the listing and Anka Desktop say "out of date" instead of the results.
 
+### Changing a requirement after work was done
+
+Anka keeps, beside the spec in `specs/<name>/state.json`, what each finished task was finished with:
+the wording of its requirements, its files, its tests and its checkpoint. No secret is kept. When a
+requirement is reworded, its finished tasks, and the tasks that need them, are marked "changed".
+`/spec update <name>` says what the requirement said and says now, lists the tasks, and after a yes
+redoes only those; the other requirements are not touched.
+
+### Tasks that need nothing from each other
+
+A task may say `needs: 1, 2` (or `needs: none`). Tasks of one wave, which need nothing from each
+other, run side by side in copies of their own when `unattended.parallel` allows it; the copies that
+pass together are brought into the project together, and the others run again one after another. A
+task without a `needs:` line follows the one before it in the file. `anka spec run --all` does this;
+`/spec run` in the console runs one task after another.
+
+### Checking the text first
+
+`/spec check-text <name>` makes one model request and lists contradictions, unclear words and missing
+cases, each with the sentence that could stand in its place. Nothing is changed; the gaps are kept
+until the requirements change.
+
+### A bug as a spec
+
+`/spec bug <name> <what is wrong>` writes the requirements as three parts: what happens now, what
+should be, and what must stay as it is. The steps are the same for every bug: a test that fails now,
+the fix that makes it pass, and a check that what must stay still works.
+
+### Comments on a file
+
+`/spec comment <name> <requirements|design|tasks> <line> <what to change>` keeps a comment on a line.
+`/spec comments <name>` lists the open ones, and `/spec send <name>` sends the comments of each file
+together. The model changes that file with an edit you approve; only then are its comments answered.
+
 ## A screen of your work
 
 `anka screen` starts a read-only page on 127.0.0.1 that shows, for this project:
