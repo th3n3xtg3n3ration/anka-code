@@ -36,15 +36,17 @@ Runner = Callable[
 ]
 
 
-def parse_tasks(args: Mapping[str, Any], specialists: Mapping[str, Specialist]) -> List[Dict]:
+def parse_tasks(
+    args: Mapping[str, Any], specialists: Mapping[str, Specialist], most: int = MAX_PARALLEL
+) -> List[Dict]:
     """Check the tasks of one call; a single task in the old form counts as one."""
     raw = args.get("tasks")
     if raw is None and args.get("task") is not None:
         raw = [{"task": args.get("task"), "mode": args.get("mode")}]
     if isinstance(raw, dict):
         raw = [raw]
-    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_PARALLEL:
-        raise ToolError(f"tasks must be a list of 1 to {MAX_PARALLEL} tasks")
+    if not isinstance(raw, list) or not 1 <= len(raw) <= most:
+        raise ToolError(f"tasks must be a list of 1 to {most} tasks")
     tasks: List[Dict[str, Any]] = []
     for entry in raw:
         if not isinstance(entry, dict):

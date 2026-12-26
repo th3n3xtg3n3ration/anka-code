@@ -240,8 +240,9 @@ be read that way, and they are removed with the conversation.
 For questions that need much reading, Anka sends helpers. They work at the same
 time, can only search and read, and count towards the budget.
 
-Sub-agents take whole tasks. The model gives `delegate` one to four tasks; they run at
-the same time, share one budget, and at most six start per request. `read` sub-agents
+Sub-agents take whole tasks. The model gives `delegate` one to four tasks (more when
+`agents.at_once` is raised); at most `agents.at_once` of them run at the same time, they
+share one budget, and at most six start per request. `read` sub-agents
 only search and read. `write` sub-agents work on a copy of the project, may run tests
 in the sandbox (never with network), and report their changes. Nothing changes until
 the model applies a finished one with `apply_delegated`: each file goes through the
@@ -1671,6 +1672,8 @@ Other settings:
 
 - `notify`: `bell` (the default), `desktop`, or `off`. How Anka asks for your attention when
   it waits for you or ends a long turn.
+- `agents.at_once`: how many sub-agents run at the same time: `4` by default, `1` for a local
+  model whatever this says, up to `6`. A project file can lower it, never raise it.
 - `effort`: `low`, `medium`, or `high`; empty by default, which lets the model decide how
   hard it thinks.
 - `memory`: `true` by default. See [Project instructions](#project-instructions-and-your-own-commands).

@@ -65,7 +65,13 @@ from anka.agent.research import MAX_QUESTIONS, RESEARCH_SPEC, read_questions
 from anka.agent.review import CodeReviewer
 from anka.agent.skills import SKILL_SPEC, Skill
 from anka.agent.specialists import Specialist, specialist_spec
-from anka.agent.subagents import APPLY_SPEC, DELEGATE_SPEC, SubAgent, SubAgentLedger
+from anka.agent.subagents import (
+    APPLY_SPEC,
+    DELEGATE_SPEC,
+    MAX_PARALLEL,
+    SubAgent,
+    SubAgentLedger,
+)
 from anka.agent.symbols import (
     CODE,
     CODE_MAP_SPEC,
@@ -445,6 +451,8 @@ class Toolbox(WorkspaceTools):
         self.ask_specialist: Optional[Callable[[Specialist, str], Awaitable[str]]] = None
         # Starts a sub-agent and returns its report; only the top-level agent has one.
         self.delegate: Optional[Callable[[List[Dict[str, Any]]], Awaitable[str]]] = None
+        # How many tasks one call may give; the agent sets it from the user's agents.at_once.
+        self.task_limit = MAX_PARALLEL
         # Set by the interactive console. The tool stays in every request, so that the provider's
         # cache of the conversation holds; whether it may be used is decided per request.
         self.offer_console = False
@@ -2184,7 +2192,7 @@ class Toolbox(WorkspaceTools):
         return ToolOutcome(await self.ask_specialist(agent, task), note=f"{agent.name}: {task}")
 
     async def _delegate_task(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
-        tasks = parse_tasks(args, self.specialists)
+        tasks = parse_tasks(args, self.specialists, self.task_limit)
         if self.delegate is None:
             raise ToolError("sub-agents cannot be started here")
         report = await self.delegate(tasks)
