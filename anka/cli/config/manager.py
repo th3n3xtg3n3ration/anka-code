@@ -18,6 +18,7 @@ from pydantic import (
     model_validator,
 )
 
+from anka.cli.language import t
 from anka.execution.netproxy import parse_hosts
 
 
@@ -252,6 +253,18 @@ class AnkaCLIConfig(BaseModel):
     lsp: Dict[str, Union[LspServerConfig, Literal[False]]] = Field(default_factory=dict)
     # The browser look_at_page uses, as a file path; unset finds Chrome, Chromium or Edge.
     browser: Optional[str] = None
+
+    @field_validator("endpoints", mode="after")
+    @classmethod
+    def _not_the_free_name(cls, value: Dict[str, EndpointConfig]) -> Dict[str, EndpointConfig]:
+        # "free/..." names the free models; a server of that name would take them over.
+        if "free" in value:
+            raise ValueError(
+                t("An endpoint cannot be named free: that name is kept for the free models.")
+                + " "
+                + t("Choose another name.")
+            )
+        return value
 
     @field_validator("notify", mode="before")
     @classmethod

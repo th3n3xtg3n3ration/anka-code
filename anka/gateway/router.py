@@ -212,7 +212,7 @@ class AIGateway:
         for source in free.SOURCES:
             until = self._free_rests.get(source.provider, 0.0)
             if until > now:
-                self._slow_until.update({item.name: until for item in source.models})
+                self._slow_until.update({item.id: until for item in source.models})
 
     def list_available_models(self) -> List[str]:
         """Return list of supported models across configured and default providers."""
@@ -429,7 +429,7 @@ class AIGateway:
                 continue
             if source.provider != "openrouter" and source.provider not in agreed:
                 continue
-            names.extend(item.name for item in source.models)
+            names.extend(item.id for item in source.models)
         return names or [FREE_MODEL]
 
     def _rest_used_up(self, model: str, error: ProviderError) -> None:
@@ -440,7 +440,7 @@ class AIGateway:
             self._slow_until[model] = now + USED_UP_COOLDOWN_SECONDS
             return
         until = free.rest_until(source, now, error.reset_at)
-        self._slow_until.update({item.name: until for item in source.models})
+        self._slow_until.update({item.id: until for item in source.models})
         self._free_rests[source.provider] = until
         free.save_rests(self._free_rests, free.rests_path())
         logger.info("Free source %s is used up until %s", source.provider, until)
@@ -514,6 +514,8 @@ class AIGateway:
 
     def _make_adapter(self, model: str, creds: Any) -> ModelAdapter:
         provider_name = self.resolve_provider_for_model(model)
+        # A free model is known to its provider by its own name, not by the chain's.
+        api = free.api_model(model)
         if provider_name in self.endpoints:
             endpoint = self.endpoints[provider_name]
             return CompatibleAdapter(model.partition("/")[2], provider_name, endpoint)
@@ -524,14 +526,14 @@ class AIGateway:
         source = free.source_of(model)
         if source is not None and provider_name in ("groq", "zai"):
             adapter = OpenAIAdapter(
-                model_name=model, api_key=getattr(creds, f"{provider_name}_api_key")
+                model_name=api, api_key=getattr(creds, f"{provider_name}_api_key")
             )
             adapter.api_url = source.url
             return adapter
         if provider_name == "openrouter":
-            return OpenRouterAdapter(model_name=model, api_key=creds.openrouter_api_key)
+            return OpenRouterAdapter(model_name=api, api_key=creds.openrouter_api_key)
         if provider_name == "gemini":
-            return GoogleAdapter(model_name=model, api_key=creds.gemini_api_key)
+            return GoogleAdapter(model_name=api, api_key=creds.gemini_api_key)
         if provider_name == "deepseek":
             return DeepSeekAdapter(model_name=model, api_key=creds.deepseek_api_key)
         return AnthropicAdapter(model_name=model, api_key=creds.anthropic_api_key)

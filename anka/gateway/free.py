@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from anka.cli.language import t
 from anka.workspace import atomic_write, config_root
@@ -24,7 +25,11 @@ UTC = dt.timezone.utc
 
 @dataclass(frozen=True)
 class FreeModel:
-    name: str
+    # The name in the chain and in the user's settings: "free/<provider>/<model id>", except
+    # OpenRouter's router, which keeps its own name. Never the same as a name the user chose.
+    id: str
+    # The model id the provider itself knows.
+    api: str
     # Not every provider says it; the guess is small so that a request fits most of them.
     context_window: int = 100_000
     # 0 when the table knows no such limit.
@@ -45,49 +50,158 @@ class FreeSource:
 
 
 SOURCES: Tuple[FreeSource, ...] = (
-    FreeSource("openrouter", "OpenRouter", (FreeModel("openrouter/free"),), reset="utc"),
+    FreeSource(
+        "openrouter",
+        "OpenRouter",
+        (FreeModel("openrouter/free", "openrouter/free"),),
+        reset="utc",
+    ),
     FreeSource(
         "gemini",
         "Google Gemini",
-        (FreeModel("gemini-3.8-flash"), FreeModel("gemini-3.6-flash")),
+        (
+            FreeModel("free/gemini/gemini-3.8-flash", "gemini-3.8-flash"),
+            FreeModel("free/gemini/gemini-3.6-flash", "gemini-3.6-flash"),
+        ),
         reset="pacific",
     ),
     FreeSource(
         "groq",
         "Groq",
         (
-            FreeModel("openai/gpt-oss-120b", tokens_per_minute=8_000),
-            FreeModel("qwen/qwen3.8-27b", tokens_per_minute=8_000),
+            FreeModel(
+                "free/groq/openai/gpt-oss-120b", "openai/gpt-oss-120b", tokens_per_minute=8_000
+            ),
+            FreeModel("free/groq/qwen/qwen3.8-27b", "qwen/qwen3.8-27b", tokens_per_minute=8_000),
         ),
         url="https://api.groq.com/openai/v1/chat/completions",
     ),
     FreeSource(
         "zai",
         "Z.ai",
-        (FreeModel("glm-4.7-flash"),),
+        (FreeModel("free/zai/glm-4.7-flash", "glm-4.7-flash"),),
         url="https://api.z.ai/api/paas/v4/chat/completions",
     ),
     FreeSource(
         "cloudflare",
         "Cloudflare Workers AI",
-        (FreeModel("@cf/openai/gpt-oss-120b"),),
+        (FreeModel("free/cloudflare/@cf/openai/gpt-oss-120b", "@cf/openai/gpt-oss-120b"),),
         reset="utc",
         wired=False,
     ),
 )
 
+# The states a free model can be in; see states().
+READY, RESTING, NO_KEY, NOT_AGREED, NOT_AVAILABLE = (
+    "ready",
+    "resting",
+    "no key",
+    "not agreed",
+    "not available",
+)
+# Why a free source gave way, as sent with FREE_MOVED.
+WHYS = ("day", "minute", "size", "refused")
+FREE_MOVED = "free_moved"
+
+
+@dataclass(frozen=True)
+class SourceState:
+    label: str
+    provider: str
+    model: str
+    state: str
+    # Seconds since 1970 when a resting model is asked again; None otherwise.
+    back_at: Optional[float] = None
+
+
+class FreeRestError(RuntimeError):
+    """Every free source the user agreed to has used up its limit for now."""
+
+    def __init__(self, back_at: float, label: str) -> None:
+        self.back_at = back_at
+        self.label = label
+        super().__init__(
+            t(
+                "Free models are used up for now. {label} comes back first, at {when}.",
+                label=label,
+                when=local_time(back_at),
+            )
+        )
+
 
 def source_of(model: str) -> Optional[FreeSource]:
     """Return the free source that offers this model id, if it is one of the table's."""
     for source in SOURCES:
-        if any(item.name == model for item in source.models):
+        if any(item.id == model for item in source.models):
             return source
     return None
 
 
 def model_providers() -> Dict[str, str]:
     """Return every free model id with the provider that serves it."""
-    return {item.name: source.provider for source in SOURCES for item in source.models}
+    return {item.id: source.provider for source in SOURCES for item in source.models}
+
+
+def api_model(model: str) -> str:
+    """Return the id a provider knows for a free model id; any other name is returned as is."""
+    for source in SOURCES:
+        for item in source.models:
+            if item.id == model:
+                return item.api
+    return model
+
+
+def moved_event(source_from: str, source_to: str, why: str, back_at: Optional[float]) -> str:
+    """Return what a FREE_MOVED event carries, as JSON; ``why`` is one of WHYS."""
+    if why not in WHYS:
+        raise ValueError(f"unknown reason for a move: {why}")
+    return json.dumps(
+        {"from": source_from, "to": source_to, "why": why, "back_at": back_at}, ensure_ascii=False
+    )
+
+
+def local_time(back_at: float, now: Optional[float] = None) -> str:
+    """Return a time on this computer: "03:00", with the weekday when it is 24 hours away or more."""
+    now = time.time() if now is None else now
+    when = time.localtime(back_at)
+    if abs(back_at - now) < 24 * 3600:
+        return time.strftime("%H:%M", when)
+    return time.strftime("%a %H:%M", when)
+
+
+def states(creds: Any, now: Optional[float] = None) -> List[SourceState]:
+    """Say, for every free model in the table, whether it can take over now and why not."""
+    now = time.time() if now is None else now
+    agreed = load_agreed(agreed_path())
+    rests = load_rests(rests_path())
+    found: List[SourceState] = []
+    for source in SOURCES:
+        for item in source.models:
+            found.append(_state(source, item, creds, agreed, rests, now))
+    return found
+
+
+def _state(
+    source: FreeSource,
+    item: FreeModel,
+    creds: Any,
+    agreed: Set[str],
+    rests: Dict[str, float],
+    now: float,
+) -> SourceState:
+    def at(state: str, back_at: Optional[float] = None) -> SourceState:
+        return SourceState(source.label, source.provider, item.id, state, back_at)
+
+    if not source.wired:
+        return at(NOT_AVAILABLE)
+    if not creds.is_provider_configured(source.provider):
+        return at(NO_KEY)
+    if source.provider != "openrouter" and source.provider not in agreed:
+        return at(NOT_AGREED)
+    until = max(rests.get(source.provider, 0.0), rests.get(item.id, 0.0))
+    if until > now:
+        return at(RESTING, until)
+    return at(READY)
 
 
 def nth_sunday(year: int, month: int, n: int) -> dt.date:

@@ -2,9 +2,11 @@
 
 import datetime as dt
 import json
+import time
 
 import pytest
 
+from anka.cli.config.manager import EndpointConfig
 from anka.cli.credentials import Credentials
 from anka.gateway import AIGateway, GatewayRequest, GatewayResponse, free, router
 from anka.models.adapters import http
@@ -60,13 +62,13 @@ def free_request(**options):
 def test_the_table_holds_free_models_of_known_providers_only():
     providers = {source.provider for source in free.SOURCES}
     assert providers <= {"openrouter", "gemini", "groq", "zai", "cloudflare"}
-    names = [item.name for source in free.SOURCES for item in source.models]
+    names = [item.id for source in free.SOURCES for item in source.models]
     assert len(names) == len(set(names))
     gateway = AIGateway(credential_manager=StaticCredentialManager(Credentials()))
     for source in free.SOURCES:
         for item in source.models:
-            assert gateway.resolve_provider_for_model(item.name) == source.provider
-            assert gateway.is_known_model(item.name)
+            assert gateway.resolve_provider_for_model(item.id) == source.provider
+            assert gateway.is_known_model(item.id)
 
 
 def test_a_paid_key_never_brings_a_paid_model_into_the_chain(monkeypatch):
@@ -114,7 +116,7 @@ def test_a_rest_uses_the_header_then_the_table_then_half_an_hour():
     openrouter = free.SOURCES[0]
     assert free.rest_until(openrouter, now, now + 600) == now + 600
     assert free.rest_until(openrouter, now, now - 5) == utc(2026, 12, 27)
-    unknown = free.FreeSource("nobody", "Nobody", (free.FreeModel("x:1"),))
+    unknown = free.FreeSource("nobody", "Nobody", (free.FreeModel("x:1", "x:1"),))
     assert free.rest_until(unknown, now) == now + free.DEFAULT_REST_SECONDS
 
 
@@ -134,8 +136,8 @@ async def test_the_next_source_takes_over_in_the_middle_of_a_task(monkeypatch):
         monkeypatch, failing={router.FREE_MODEL}, openrouter_api_key="o", gemini_api_key="g"
     )
     response = await gateway.execute_request(free_request(messages=history, tools=tools))
-    assert response.model_name == "gemini-3.8-flash"
-    assert seen[0][0] == router.FREE_MODEL and seen[1][0] == "gemini-3.8-flash"
+    assert response.model_name == "free/gemini/gemini-3.8-flash"
+    assert seen[0][0] == router.FREE_MODEL and seen[1][0] == "free/gemini/gemini-3.8-flash"
     # The same conversation and tools go on, so the task does not start over.
     assert seen[1][1] == history and seen[1][2] == tools
 
@@ -146,8 +148,10 @@ async def test_a_rest_is_remembered_by_a_new_process(monkeypatch):
     await first.execute_request(free_request())
     assert free.load_rests(free.rests_path())["openrouter"] > 0
     second, seen = gateway_with(monkeypatch, **keys)
-    assert (await second.execute_request(free_request())).model_name == "gemini-3.8-flash"
-    assert [name for name, _m, _t in seen] == ["gemini-3.8-flash"]
+    assert (
+        await second.execute_request(free_request())
+    ).model_name == "free/gemini/gemini-3.8-flash"
+    assert [name for name, _m, _t in seen] == ["free/gemini/gemini-3.8-flash"]
 
 
 async def test_the_state_file_never_holds_a_key(monkeypatch):
@@ -177,22 +181,30 @@ async def test_a_source_nobody_agreed_to_is_never_asked(monkeypatch):
 
 async def test_a_model_the_user_named_is_not_replaced_by_another_provider(monkeypatch):
     gateway, seen = gateway_with(
-        monkeypatch, failing={"gemini-3.8-flash"}, gemini_api_key="g", openai_api_key="o"
+        monkeypatch,
+        failing={"free/gemini/gemini-3.8-flash"},
+        gemini_api_key="g",
+        openai_api_key="o",
     )
     with pytest.raises(RuntimeError):
-        await gateway.execute_request(GatewayRequest(prompt="x", model_name="gemini-3.8-flash"))
-    assert [name for name, _m, _t in seen] == ["gemini-3.8-flash"]
+        await gateway.execute_request(
+            GatewayRequest(prompt="x", model_name="free/gemini/gemini-3.8-flash")
+        )
+    assert [name for name, _m, _t in seen] == ["free/gemini/gemini-3.8-flash"]
 
 
 def test_groq_is_asked_through_its_own_address(monkeypatch):
     gateway, _ = gateway_with(monkeypatch, groq_api_key="gq")
-    adapter = gateway._make_adapter("openai/gpt-oss-120b", gateway.cred_mgr.load_credentials())
+    adapter = gateway._make_adapter(
+        "free/groq/openai/gpt-oss-120b", gateway.cred_mgr.load_credentials()
+    )
     assert isinstance(adapter, OpenAIAdapter)
     assert adapter.api_url == free.SOURCES[2].url and adapter.api_key == "gq"
+    assert adapter.model_name == "openai/gpt-oss-120b"
 
 
 def test_the_source_of_a_model_is_found_by_name():
-    assert free.source_of("gemini-3.6-flash").provider == "gemini"
+    assert free.source_of("free/gemini/gemini-3.6-flash").provider == "gemini"
     assert free.source_of("gpt-4o") is None
 
 
@@ -217,4 +229,86 @@ def test_a_key_stored_without_an_answer_is_not_in_the_chain(monkeypatch):
     creds = Credentials(openrouter_api_key="o", gemini_api_key="g", groq_api_key="q")
     assert gateway._free_chain(creds) == [router.FREE_MODEL]
     free.record_consent("groq", True)
-    assert "openai/gpt-oss-120b" in gateway._free_chain(creds)
+    assert "free/groq/openai/gpt-oss-120b" in gateway._free_chain(creds)
+
+
+def test_free_ids_carry_their_provider_except_the_openrouter_router():
+    for source in free.SOURCES:
+        for item in source.models:
+            if source.provider == "openrouter":
+                assert item.id == item.api == router.FREE_MODEL
+            else:
+                assert item.id == f"free/{source.provider}/{item.api}"
+
+
+def test_a_users_own_names_are_not_free_models(monkeypatch):
+    gateway, _ = gateway_with(monkeypatch, openrouter_api_key="o")
+    assert free.source_of("openai/gpt-oss-120b") is None
+    assert free.source_of("gemini-3.8-flash") is None
+    assert gateway.resolve_provider_for_model("openai/gpt-oss-120b") == "openrouter"
+    gateway.endpoints = {"groq": EndpointConfig(url="https://example.com/v1")}
+    assert gateway.resolve_provider_for_model("groq/openai/gpt-oss-120b") == "groq"
+
+
+def test_an_endpoint_cannot_be_named_free():
+    from pydantic import ValidationError
+
+    from anka.cli.config.manager import AnkaCLIConfig
+
+    assert AnkaCLIConfig(endpoints={"mine": {"url": "http://localhost:1"}})
+    with pytest.raises(ValidationError, match="cannot be named free"):
+        AnkaCLIConfig(endpoints={"free": {"url": "http://localhost:1"}})
+
+
+def test_the_chain_model_is_asked_by_its_provider_name(monkeypatch):
+    gateway, _ = gateway_with(monkeypatch, gemini_api_key="g")
+    adapter = gateway._make_adapter(
+        "free/gemini/gemini-3.6-flash", gateway.cred_mgr.load_credentials()
+    )
+    assert adapter.model_name == "gemini-3.6-flash"
+
+
+def test_a_free_error_says_when_and_which_source_comes_back():
+    error = free.FreeRestError(utc(2026, 12, 27, 3), "OpenRouter")
+    assert isinstance(error, RuntimeError)
+    assert error.label == "OpenRouter" and error.back_at == utc(2026, 12, 27, 3)
+    assert "OpenRouter comes back first, at " in str(error)
+
+
+def test_local_time_gives_the_weekday_only_beyond_a_day():
+    now = utc(2026, 12, 26, 12)
+    soon = now + 3_600
+    assert free.local_time(soon, now) == time.strftime("%H:%M", time.localtime(soon))
+    later = now + 3 * 86_400
+    assert free.local_time(later, now) == time.strftime("%a %H:%M", time.localtime(later))
+
+
+def test_states_say_what_each_free_model_waits_for(monkeypatch):
+    monkeypatch.setattr(router, "list_local_models", lambda _host: [])
+    free.save_agreed(["gemini"], free.agreed_path())
+    now = utc(2026, 12, 26, 12)
+    creds = Credentials(openrouter_api_key="o", gemini_api_key="g", groq_api_key=None)
+    by_model = {item.model: item for item in free.states(creds, now)}
+    assert by_model[router.FREE_MODEL].state == free.READY
+    assert by_model["free/gemini/gemini-3.8-flash"].state == free.READY
+    assert by_model["free/groq/openai/gpt-oss-120b"].state == free.NO_KEY
+    assert by_model["free/cloudflare/@cf/openai/gpt-oss-120b"].state == free.NOT_AVAILABLE
+    creds = Credentials(openrouter_api_key="o", groq_api_key="q")
+    by_model = {item.model: item for item in free.states(creds, now)}
+    assert by_model["free/gemini/gemini-3.8-flash"].state == free.NO_KEY
+    assert by_model["free/groq/openai/gpt-oss-120b"].state == free.NOT_AGREED
+    free.record_consent("groq", True)
+    free.save_rests({"openrouter": now + 600}, free.rests_path())
+    by_model = {item.model: item for item in free.states(creds, now)}
+    assert by_model[router.FREE_MODEL].state == free.RESTING
+    assert by_model[router.FREE_MODEL].back_at == now + 600
+    assert by_model["free/groq/openai/gpt-oss-120b"].state == free.READY
+
+
+def test_a_move_event_names_both_sources_and_why():
+    event = json.loads(free.moved_event("OpenRouter", "Google Gemini", "day", 1_800.0))
+    assert event == {"from": "OpenRouter", "to": "Google Gemini", "why": "day", "back_at": 1800.0}
+    assert json.loads(free.moved_event("A", "B", "size", None))["back_at"] is None
+    with pytest.raises(ValueError):
+        free.moved_event("A", "B", "whim", None)
+    assert free.FREE_MOVED == "free_moved"
