@@ -620,6 +620,13 @@ if HAS_TYPER:
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
 
+    def _race_models(text: str) -> List[str]:
+        """The models of --race: two or three, separated by commas."""
+        models = [part.strip() for part in text.split(",") if part.strip()]
+        if not 2 <= len(models) <= 3:
+            raise typer.BadParameter(t("--race needs two or three models, separated by commas"))
+        return models
+
     @app.command("run")
     def run_cmd(
         task: str = typer.Argument(
@@ -665,6 +672,11 @@ if HAS_TYPER:
             max=20,
             help=f"With --until: how often the model may go on with its output [{MAX_ROUNDS}]",
         ),
+        race: Optional[str] = typer.Option(
+            None,
+            "--race",
+            help="Models that try the task at once, such as a,b; the tests pick the try",
+        ),
         as_json: bool = typer.Option(
             False, "--json", help="Print the result as JSON; the steps go to stderr"
         ),
@@ -707,6 +719,13 @@ if HAS_TYPER:
             raise typer.BadParameter(t("--until needs a command"))
         if max_rounds is not None and until is None:
             raise typer.BadParameter(t("--max-rounds only works together with --until"))
+        races = _race_models(race) if race is not None else []
+        if races and model is not None:
+            raise typer.BadParameter(t("--race cannot be combined with --model"))
+        if races and (attempts is not None or retry_model is not None):
+            raise typer.BadParameter(
+                t("--race cannot be combined with --attempts or --retry-model")
+            )
         is_piped = task == "-"
         if is_piped:
             if stdin or sys.stdin.isatty():
@@ -762,6 +781,7 @@ if HAS_TYPER:
         # From this command line only; no file of the project can name a command.
         executor.until = (until or "").strip()
         executor.max_rounds = max_rounds or executor.max_rounds
+        executor.races = races
         known = ConfigManager(workspace).load_config().mcp_servers
         for name in mcp:
             if name not in known:
