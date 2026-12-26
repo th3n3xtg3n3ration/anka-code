@@ -2,10 +2,12 @@
 
 import json
 import os
+import secrets
 import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import textwrap
 import time
 from pathlib import Path
@@ -68,6 +70,10 @@ def python_at(folder):
     (folder / "Lib" / "os.py").write_text("")
     (folder / "python.exe").write_text("")
     return folder / "python.exe"
+
+
+def test_the_help_for_python_is_python():
+    compile(winbox.HELP, "sitecustomize.py", "exec")
 
 
 def test_only_folders_of_python_are_opened(tmp_path):
@@ -357,11 +363,16 @@ else:
 
 
 @pytest.fixture
-def small_python(tmp_path):
-    """A .venv, whose folder is small enough to be compared as a whole."""
-    folder = tmp_path / "venv"
+def small_python():
+    """A .venv, whose folder is small enough to be compared as a whole.
+
+    Not in ``tmp_path``: whose folders those are is said another way than anywhere else.
+    """
+    folder = Path(tempfile.gettempdir()).resolve() / f"venv-{secrets.token_hex(4)}"
+    folder.mkdir()
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(folder)], check=True)
-    return folder
+    yield folder
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 def keeper(config, scratch, python, how):

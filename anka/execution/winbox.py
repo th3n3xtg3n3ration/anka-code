@@ -43,8 +43,7 @@ _MAX_ACL = 65_535
 _INVALID = ctypes.c_void_p(-1).value
 
 # For Python inside the container. What Windows refuses there without need, and tools stumble on.
-HELP = """\
-import importlib.machinery
+HELP = r"""import importlib.machinery
 import importlib.util
 import os
 import sys
