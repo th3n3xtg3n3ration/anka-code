@@ -53,6 +53,7 @@ desktop - open the Anka Desktop window, with its projects, conversations and cha
 context - what fills the context window
 status - which model and settings are in use
 activity - what you are doing at this moment, the steps of the work now
+away - what finished, failed or waits for an answer since the user was last here
 programs - programs or servers still running in the background
 agents - list the agents
 skills - list the skills
@@ -103,6 +104,7 @@ one more time please -> retry
 what did you change? -> diff
 is something still running? -> programs
 şu an ne yapıyorsun? -> activity
+what happened while I was gone? -> away
 ask on the side: how does the parser work? -> side
 back to the main talk -> side_back
 what is waiting in the queue? -> queue_list

@@ -56,6 +56,12 @@ COMMAND_LIST = (
     ),
     Command("/retry", "Send the last request again", "Work"),
     Command(
+        "/away",
+        "What finished, was decided, or waits for you since you were last here",
+        "Unattended",
+        "[since]",
+    ),
+    Command(
         "/choices",
         "Show the choices Anka made for you last time, or change one",
         "Work",
