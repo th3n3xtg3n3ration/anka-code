@@ -97,3 +97,7 @@ The best of each product, taken from its own pages and code in December 2026, an
 - Working from the browser: `anka screen` stays a page to look at.
 - Network access with approval on Linux.
 - Several users and a public address for the API.
+
+## 0.30
+
+- [ ] Free models take over from each other: a used-up daily limit moves the task to the next agreed free source with the same conversation. Done so far: the table, the order, the rest kept between sessions, login's question. Still open: one line at each change, waiting for the next source, `/model` and `/status`, skipping a source too small for a request, `anka bench --model free`.

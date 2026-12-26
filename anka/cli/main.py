@@ -74,7 +74,7 @@ from anka.execution.trajectory import check_path
 from anka.execution.untested import places
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.execution.worker import TaskWorker
-from anka.gateway import EFFORTS, AIGateway, ledger, resolve_default_model
+from anka.gateway import EFFORTS, AIGateway, free, ledger, resolve_default_model
 from anka.github import (
     GitHubError,
     comment,
@@ -153,6 +153,16 @@ if HAS_TYPER:
 
 else:
     app = None
+
+
+def _ask_account_id() -> str:
+    """Ask for the Cloudflare account id, three times at most; Abort when no right one comes."""
+    for _ in range(3):
+        account = typer.prompt(free.account_question()).strip()
+        if free.valid_account_id(account):
+            return account
+        make_console().print(f"[bold red]{free.account_problem()}[/bold red]")
+    raise typer.Abort()
 
 
 def run_interactive_shell(resume: bool = False) -> None:
@@ -412,12 +422,29 @@ if HAS_TYPER:
 
         if not api_key:
             api_key = typer.prompt(f"Enter API Key for {p}", hide_input=True)
+        account = ""
+        if p == "cloudflare":
+            try:
+                account = _ask_account_id()
+            except typer.Abort:
+                console.print(f"[dim]{t('Nothing was saved.')}[/dim]")
+                return
 
         try:
             cred_mgr.set_key(p, api_key.strip())
+            if account:
+                cred_mgr.set_account_id(account)
             console.print(f"[bold green]✓ Securely saved API key for provider '{p}' [/bold green]")
         except Exception as e:
             console.print(f"[bold red]Failed to save API key for {p}: {e}[/bold red]")
+            return
+        if p in free.ASKED:
+            try:
+                agreed = typer.confirm(free.consent_question(p), default=False)
+            except typer.Abort:
+                agreed = False  # No answer is no.
+            free.record_consent(p, agreed)
+            console.print(t("Free work may use it.") if agreed else t("Free work will not use it."))
 
     @worktree_app.command("list")
     def worktree_list() -> None:

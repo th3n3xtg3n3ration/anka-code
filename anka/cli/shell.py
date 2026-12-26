@@ -107,7 +107,7 @@ from anka.execution.validation import (
     WorkspaceValidator,
 )
 from anka.execution.worker import TaskWorker
-from anka.gateway import EFFORTS, AIGateway, TaskUsage, ledger, resolve_default_model
+from anka.gateway import EFFORTS, AIGateway, TaskUsage, free, ledger, resolve_default_model
 from anka.gateway.router import FREE_MODEL, ROLE_LABELS, endpoint_models, save_model
 from anka.github import read_failed_checks
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
@@ -1989,8 +1989,23 @@ class AnkaInteractiveShell:
         if not key:
             self.console.print(f"[dim]{t('Nothing was saved.')}[/dim]")
             return
+        account = ""
+        if provider == "cloudflare":
+            account = await self.screen.with_terminal(
+                lambda: input(free.account_question() + ": ").strip()
+            )
+            if not free.valid_account_id(account):
+                raise RuntimeError(free.account_problem())
+            self.cred_mgr.set_account_id(account)
         self.cred_mgr.set_key(provider, key)
         self.console.print(f"[green]✓ {t('Saved the {provider} key.', provider=provider)}[/green]")
+        if provider in free.ASKED:
+            answer = await self.screen.choose_async(
+                free.consent_question(provider),
+                [Option("", t("No"), key="n"), Option("yes", t("Yes"), key="y")],
+                "",
+            )
+            free.record_consent(provider, answer == "yes")
 
     async def _command_mcp(self, argument: str) -> None:
         if argument not in {"", "restart"}:

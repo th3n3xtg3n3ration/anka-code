@@ -1083,6 +1083,30 @@ has a substitute: a local model, if there is one.
 
 A local model with a window of 40,000 tokens or fewer is offered the tools most work needs. Delete, rename, web fetch and asking you are offered when the request calls for them, and a tool that is not offered still runs when the model names it. The first message of a request lists up to 12 definitions whose names its words use, as hints to check.
 
+### Free models
+
+`openrouter/free` is the free model of Anka. Other free sources can take over from it when
+its daily limit is used up, in the order below, if you agreed to them. Each source needs
+its own key, set with `anka login --provider <name>`; login asks once whether that key may be
+used for free work, and a no or no answer keeps it out.
+
+| Source | Key | Its free models | Daily limit comes back |
+| --- | --- | --- | --- |
+| OpenRouter | `openrouter` | `openrouter/free` (always first, when its key is set) | 00:00 UTC |
+| Google Gemini | `gemini` | `gemini-3.8-flash`, `gemini-3.6-flash` | midnight Pacific |
+| Groq | `groq` | `openai/gpt-oss-120b`, `qwen/qwen3.8-27b` | not stated; 30 minutes is assumed |
+| Z.ai | `zai` | `glm-4.7-flash` | not stated; 30 minutes is assumed |
+
+These limits were read on 26 December 2026 and can change; the table is in
+`anka/gateway/free.py`. Google uses free requests to improve its products. Groq's free
+plan is small per minute; Anka does not yet skip it for a large request (see `docs/limits.md`). A paid plan's key costs money and is
+never used for free work by Anka.
+
+A source whose limit is used up rests until the time the provider gives, or the table's
+time, and that is remembered in `~/.anka/free_rest.json` (no keys in it). Only the models
+of the table are ever used as free; a model you named yourself is never replaced by another
+provider. Projects cannot choose these sources.
+
 ### A model for some jobs
 
 Some jobs may take a model of their own, in `~/.anka/anka.yaml`:
