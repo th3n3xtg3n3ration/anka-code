@@ -2,6 +2,7 @@
 
 import datetime as dt
 import json
+import random
 import time
 
 import pytest
@@ -640,3 +641,55 @@ def test_a_source_the_user_agreed_to_makes_free_the_default(monkeypatch):
     free.save_agreed(["gemini"], free.agreed_path())
     assert router.resolve_default_model(creds) == router.FREE_MODEL
     assert router.resolve_default_model(Credentials(anthropic_api_key="a")) == "claude-sonnet-5-6"
+
+
+def random_errors():
+    return [
+        ProviderError(DAILY, status=429, reset_at=None),
+        ProviderError(MINUTE, status=429, retry_after=0.0),
+        ProviderError(MINUTE, status=429, retry_after=600.0),
+        ProviderError("model not found", status=404, retryable=False),
+        ProviderError("gemini-3.8-flash is not supported", status=400, retryable=False),
+        ProviderError("payload too large", status=413, retryable=False),
+        ProviderError("server error", status=500),
+        ProviderError("Insufficient credits", status=402, retryable=False),
+        ProviderError("bad request", status=400, retryable=False),
+        router.NoOutputError("no output for 20s"),
+    ]
+
+
+@pytest.mark.parametrize("seed", range(12))
+async def test_no_request_ever_reaches_a_model_outside_the_table(monkeypatch, seed):
+    # Every paid key is set and every source is agreed; the errors come in any order.
+    monkeypatch.setattr(router, "list_local_models", lambda _host: [])
+    free.save_agreed([source.provider for source in free.SOURCES], free.agreed_path())
+    gateway = AIGateway(credential_manager=StaticCredentialManager(Credentials(**ALL_KEYS)))
+    rng = random.Random(seed)
+    pool = random_errors()
+    table = set(free.model_providers())
+    seen = []
+
+    async def invoke(request, _credentials):
+        seen.append(request.model_name)
+        if rng.random() < 0.7:
+            raise rng.choice(pool)
+        return GatewayResponse(text="ok", model_name=request.model_name)
+
+    gateway._invoke_model_adapter = invoke
+    used = set()
+    for _ in range(40):
+        seen.clear()
+        request = free_request(allow_fallbacks=rng.random() < 0.5, max_attempts=2)
+        try:
+            await gateway.execute_request(request, backoff_base_s=0.0)
+        except RuntimeError:
+            pass  # Refusals and waits are said in words; they are no answer from a paid model.
+        assert set(seen) <= table, seen
+        used.update(seen)
+        for name in seen:
+            assert gateway.resolve_provider_for_model(name) in {s.provider for s in free.SOURCES}
+        # The next request starts from a clean state, as a new session would.
+        gateway._slow_until.clear()
+        free.rests_path().unlink(missing_ok=True)
+    # The run really moved along the chain, not only asked its first model.
+    assert len(used) >= 4, used
