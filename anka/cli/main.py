@@ -722,6 +722,27 @@ if HAS_TYPER:
         except OSError as exc:
             raise typer.BadParameter(str(exc)) from exc
 
+    @app.command("away")
+    def away_cmd(
+        since: str = typer.Argument("", help="Since when: 3h, 2d, yesterday, or a date"),
+        root: Optional[Path] = ROOT_OPTION,
+        as_json: bool = typer.Option(False, "--json", help="Print the page as JSON"),
+    ) -> None:
+        """What finished, was decided, or waits for you since your last visit. Changes nothing."""
+        from anka.cli import away
+
+        workspace = resolve_workspace(root)
+        try:
+            start = away.parse_since(since) if since else away.visit_since(workspace)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        found = away.gather(workspace, start)
+        if as_json:
+            typer.echo(away.as_json(found, start))
+            return
+        for line in away.lines(found, start):
+            typer.echo(line)
+
     @app.command("desktop")
     def desktop_cmd(
         folder: Optional[Path] = typer.Argument(None, help="Project folder to open first"),

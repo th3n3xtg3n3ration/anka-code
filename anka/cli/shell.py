@@ -56,7 +56,7 @@ from anka.agent.skills import find_skills
 from anka.agent.specialists import find_specialists
 from anka.agent.specs import Plan, Spec, SpecError, Task
 from anka.agent.websearch import WebSearch
-from anka.cli import actions, free_notes, language, route, update, ways
+from anka.cli import actions, away, free_notes, language, route, update, ways
 from anka.cli import together as copies
 from anka.cli import worktree as worktrees
 from anka.cli.commands import (
@@ -174,6 +174,9 @@ class ExitConsole(Exception):
 
 class AnkaInteractiveShell:
     """Read requests and commands until the user leaves."""
+
+    # Since when /away counts: the last visit, read when the console opened.
+    away_since: Optional[float] = None
 
     def __init__(self) -> None:
         LOOK.load()
@@ -310,6 +313,10 @@ class AnkaInteractiveShell:
         self.agent.checkpoints.clear_abandoned()
         self._refresh_state()
         self._welcome()
+        self.away_since = away.visit_since(self.root_path)
+        notice = away.arrival(self.root_path, self.away_since)
+        if notice:
+            self.console.print(Text(printable(notice), LOOK.warn))
         update.look_in_background(self.cfg.update_check)
         # A copy made by /fork opens its own conversation, with the request that started it.
         self._opening = (opening, send) if opening else None
@@ -384,6 +391,8 @@ class AnkaInteractiveShell:
                 self._inbox.put_nowait(item)
 
     def _submitted(self, text: str) -> None:
+        if not text.startswith(("/", "!")):
+            away.note_visit(self.root_path)  # The last request is when the user was last here.
         command = resolve_command(text.partition(" ")[0])
         if self._work is not None and command is not None and command.anytime:
             asyncio.ensure_future(self._handle_beside(text))
@@ -1047,6 +1056,17 @@ class AnkaInteractiveShell:
                 t("There is no choice {number} in the last task", number=argument)
             ) from exc
         await self._run_agent(item.follow_up())
+
+    async def _command_away(self, argument: str) -> None:
+        """What finished, was decided, or waits for the user since their last visit, or since."""
+        try:
+            since = away.parse_since(argument) if argument else self.away_since
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
+        session_id = self.agent.sessions.get_or_create_session().session_id
+        found = away.gather(self.root_path, since, session_id)
+        for line in away.lines(found, since):
+            self.console.print(Text(printable(line), LOOK.muted))
 
     def _last_choices(self) -> List[choices.Choice]:
         """Those of the last request that made any: saying "change the first" is a request too."""
