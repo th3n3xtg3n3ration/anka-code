@@ -50,7 +50,7 @@ def as_normal_user(command: str, folder: str) -> int:
     ):  # fmt: skip
         raise ctypes.WinError(ctypes.get_last_error())
     kernel = winbox._dll("kernel32")
-    kernel.WaitForSingleObject(process.hProcess, 9 * 60 * 1000)
+    kernel.WaitForSingleObject(process.hProcess, 7 * 60 * 1000)
     code = ctypes.c_uint32()
     kernel.GetExitCodeProcess(process.hProcess, ctypes.byref(code))
     return code.value
@@ -82,7 +82,7 @@ def say(question: str, answer: object) -> None:
 class Box:
     def __init__(self, python: Path, project: Path, scratch: Path) -> None:
         self.python, self.project, self.scratch = python, project, scratch
-        self.lesser, self.more = False, []
+        self.lesser, self.more, self.token = False, [], None
         self.name = "anka-" + secrets.token_hex(8)
         started = time.monotonic()
         self.package, self.reader = winbox.new_package(self.name), winbox.new_capability()
@@ -109,7 +109,7 @@ class Box:
             try:
                 process = winbox.Contained(
                     argv, cwd or self.project, {**self.env(), **(env or {})}, self.package,
-                    [self.reader, *self.more], nothing, out, out, lesser=self.lesser,
+                    [self.reader, *self.more], nothing, out, out, lesser=self.lesser, token=self.token,
                 )  # fmt: skip
             except OSError as exc:
                 return f"NOT STARTED: {exc}"
@@ -607,156 +607,139 @@ def named_capability(name: str) -> bytes:
     return struct.pack("<BB6s10I", 1, 10, b"\0\0\0\0\0\x0f", 3, 1024, *words)
 
 
+HELP = r"""
+import os
+_mkdir, _stat = os.mkdir, os.stat
+def mkdir(path, mode=0o777, *a, **k):
+    return _mkdir(path, 0o777 if mode == 0o700 else mode, *a, **k)
+def stat(path, *a, **k):
+    try: return _stat(path, *a, **k)
+    except PermissionError as e:
+        raise FileNotFoundError(2, 'hidden by the sandbox', path) from None
+os.mkdir, os.stat = mkdir, stat
+try: os.close(os.open('nul', os.O_RDWR))
+except OSError:
+    os.devnull = os.path.join(os.environ['TEMP'], 'nul.txt'); open(os.devnull, 'a').close()
+import _winapi
+def local(name):
+    start = '\\\\.\\pipe\\'
+    if isinstance(name, str) and name.startswith(start) and not name.startswith(start + 'LOCAL'):
+        return start + 'LOCAL\\' + name[len(start):]
+    return name
+for _name in ('CreateNamedPipe', 'CreateFile', 'WaitNamedPipe'):
+    def wrap(real):
+        return lambda name, *a: real(local(name), *a)
+    setattr(_winapi, _name, wrap(getattr(_winapi, _name)))
+"""
+
+
+def restricted_token(marker: bytes) -> int:
+    """This user's token, but good only where the marker, Users or Everybody is named too."""
+    kernel, security = winbox._dll("kernel32"), ctypes.WinDLL("advapi32", use_last_error=True)
+    token, new = ctypes.c_void_p(), ctypes.c_void_p()
+    current = ctypes.c_void_p(-1)
+    if not security.OpenProcessToken(current, 0xF01FF, ctypes.byref(token)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    buffer, size = ctypes.create_string_buffer(1024), ctypes.c_uint32()
+    security.GetTokenInformation(token, 28, buffer, 1024, ctypes.byref(size))
+    place = ctypes.c_void_p.from_buffer(buffer, 8).value
+    logon = ctypes.string_at(place, 8 + 4 * ctypes.string_at(place, 2)[1])
+    security.GetTokenInformation(token, 1, buffer, 1024, ctypes.byref(size))
+    place = ctypes.c_void_p.from_buffer(buffer, 0).value
+    me = ctypes.string_at(place, 8 + 4 * ctypes.string_at(place, 2)[1])
+    everybody, users = winbox.sid_bytes("S-1-1-0"), winbox.sid_bytes("S-1-5-32-545")
+    keep = [ctypes.create_string_buffer(x, len(x)) for x in (everybody, users, logon, marker)]
+    sids = (winbox._SidAndAttributes * len(keep))()
+    for index, item in enumerate(keep):
+        sids[index].Sid = ctypes.addressof(item)
+    if not security.CreateRestrictedToken(
+        token, 0, 0, None, 0, None, len(keep), sids, ctypes.byref(new)
+    ):
+        raise ctypes.WinError(ctypes.get_last_error())
+    entries = b"".join(winbox._entry(x, 0x10000000, False) for x in (me, logon, marker))
+    acl = struct.pack("<BBHHH", 2, 0, 8 + len(entries), 3, 0) + entries
+    acl_buffer = ctypes.create_string_buffer(acl, len(acl))
+    pointer = ctypes.c_void_p(ctypes.addressof(acl_buffer))
+    if not security.SetTokenInformation(new, 6, ctypes.byref(pointer), 8):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return new.value
+
+
 def programs() -> int:
-    """Which tools work inside, in a plain container and in a lesser one."""
+    """Which tools work inside, in a plain container and in one with a restricted token."""
     import winreg
 
     print("| question | " + platform.platform() + " " + platform.machine() + " |\n|---|---|")
-    user = Path.home()
+    user, began = Path.home(), time.monotonic()
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
         winreg.SetValueEx(key, "SPIKE_API_KEY", 0, winreg.REG_SZ, "SECRET-registry")
     box, project, scratch, beside, own = tools_of(user)
     (project / "test_x.py").write_text(
-        "def test_x(tmp_path):\n    (tmp_path / 'f').write_text('x')\n    assert True\n"
+        "import subprocess, sys, os\n"
+        "def test_x(tmp_path):\n    (tmp_path / 'f').write_text('x')\n"
+        "def test_y(capfd):\n    subprocess.run([sys.executable, '-c', 'print(5)'], stdin=subprocess.DEVNULL)\n"
+        "    assert '5' in capfd.readouterr().out\n"
     )
-    (project / "x.js").write_text("console.log(require('os').homedir(), __filename)")
-    (project / "x.test.js").write_text("require('node:test')('works', () => {})")
-    (project / "package.json").write_text('{"scripts": {"test": "node --test x.test.js"}}')
-    (project / "run.sh").write_text("echo from-script\n")
-    (project / "go.mod").write_text("module x\n\ngo 1.20\n")
-    (project / "x_test.go").write_text(
-        'package x\n\nimport "testing"\n\nfunc TestX(t *testing.T) {}\n'
+    (project / "pool.py").write_text(
+        "import multiprocessing as m\nif __name__ == '__main__':\n"
+        "    with m.get_context('spawn').Pool(2) as q: print(q.map(abs, [-1, -2]))\n"
     )
-    outside(["git", "init", "-q", str(project)])
-    venv = project.parent / "venv"
-    outside([str(own / "python.exe"), "-m", "venv", "--system-site-packages", str(venv)])
+    helper = scratch / "helper"
+    helper.mkdir()
+    (helper / "sitecustomize.py").write_text(HELP)
+    marker = winbox.sid_bytes("S-1-5-21-" + "-".join(str(secrets.randbits(31)) for _ in range(4)))
+    grant(own, marker, winbox.READ)
+    grant(project, marker, winbox.CHANGE)
+    grant(scratch, marker, winbox.CHANGE)
     grant(project, box.package, winbox.CHANGE)
-    winbox.remove_right(project / ".env", box.package)
-    grant(venv, box.reader, winbox.READ)
-    say(
-        "node, git, sh, go",
-        [shutil.which(name) for name in ("node", "git", "npm", "go", "cargo", "bash")],
-    )
-    from anka.execution.process import git_bash
-
-    bash = git_bash() or "bash"
+    grant(scratch, box.package, winbox.CHANGE)
     folders = []
     for top in ("C:\\", os.environ["SYSTEMROOT"], os.environ["PROGRAMDATA"], str(user), "D:\\"):
         for folder, inner, _files in os.walk(top):
             folders.append(folder)
             depth = folder.count("\\") - top.count("\\")
-            if depth >= (2 if top == "C:\\" else 5) or len(folders) > 60000:
+            if depth >= (1 if top == "C:\\" else 4) or len(folders) > 20000:
                 inner.clear()
-    # Windows has thousands of folders for its own parts, all alike.
-    folders = [
-        f
-        for f in dict.fromkeys(folders)
-        if not any(
-            part in f.lower()
-            for part in ("winsxs", "\\servicing\\", "\\assembly\\", str(project.parent).lower())
-        )
-    ][:30000]
-    (scratch / "folders.txt").write_text("\n".join(folders), encoding="utf-8")
-    hello = str(box.python)
+    skipped = ("winsxs", "\\servicing\\", "\\assembly\\", str(project.parent).lower())
+    folders = [f for f in dict.fromkeys(folders) if not any(part in f.lower() for part in skipped)]
+    (scratch / "folders.txt").write_text("\n".join(folders[:8000]), encoding="utf-8")
+    say("setup took", f"{time.monotonic() - began:.0f}s")
+    hello, extra = str(box.python), {"PYTHONPATH": str(helper)}
     questions = [
         ("python", [hello, "-c", "import sys; print('WORKS')"]),
         (
-            "python: hashes, ssl, sqlite, uuid",
+            "asyncio, ssl",
             [
                 hello,
                 "-c",
-                "import ssl,sqlite3,uuid,hashlib,random,platform,getpass; ssl.create_default_context();"
-                "print('WORKS', hashlib.md5(b'').hexdigest(), sqlite3.connect('x.db').execute('select 1').fetchone(), platform.platform(), getpass.getuser())",
+                "import ssl, asyncio; ssl.create_default_context(); print(asyncio.run(asyncio.sleep(0,'WORKS')))",
             ],
         ),
         (
-            "python: sockets",
-            [hello, "-c", "import asyncio; print(asyncio.run(asyncio.sleep(0,'WORKS')))"],
-        ),
-        (
-            "python: temp",
+            "asyncio subprocess",
             [
                 hello,
                 "-c",
-                "import tempfile; print(tempfile.mkdtemp()); d=tempfile.TemporaryDirectory(); open(d.name+'/x','w').write('x'); print('WORKS')",
+                "import asyncio, sys\nasync def f():\n p = await asyncio.create_subprocess_exec(sys.executable,'-c','print(7)',stdout=-1)\n"
+                " print(await p.communicate())\nasyncio.run(f())",
             ],
         ),
         (
-            "python: nul and subprocess",
+            "temp",
             [
                 hello,
                 "-c",
-                "import subprocess,sys; open('nul','w').write('x'); print(subprocess.run([sys.executable,'-c','print(1)'],stdin=-3,capture_output=True))",
+                "import tempfile\nwith tempfile.TemporaryDirectory() as d: open(d+'/x','w').write('x')\nprint('WORKS', d)",
             ],
         ),
-        (
-            "python: multiprocessing",
-            [
-                hello,
-                "-c",
-                "import multiprocessing as m\nif __name__=='__main__':\n    q=m.get_context('spawn').Pool(2); print(q.map(abs,[-1,-2]))",
-            ],
-        ),
-        (
-            "python: resolve",
-            [
-                hello,
-                "-c",
-                "import os,pathlib; print(os.path.realpath('src/a.py'), pathlib.Path('src/a.py').resolve(), os.stat('..'))",
-            ],
-        ),
+        ("nul", [hello, "-c", "import os; print(os.devnull); os.open(os.devnull, os.O_RDWR)"]),
+        ("multiprocessing", [hello, "pool.py"]),
         ("pytest", [hello, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "test_x.py"]),
-        (
-            "venv python",
-            [
-                str(venv / "Scripts" / "python.exe"),
-                "-c",
-                "import sys,pytest; print('WORKS', sys.prefix)",
-            ],
-        ),
-        ("cmd", ["cmd", "/d", "/s", "/c", "echo WORKS & dir /b"]),
-        ("bash", [bash, "-c", "echo WORKS; ls | head -3; sh run.sh; echo a > f.txt; cat f.txt"]),
-        ("bash /tmp", [bash, "-c", "mktemp; pwd"]),
         ("git status", ["git", "status", "--short"]),
+        ("cmd", ["cmd", "/d", "/s", "/c", "echo WORKS"]),
+        ("npm test", ["cmd", "/d", "/c", "npm --version"]),
         (
-            "git commit",
-            [
-                "git",
-                "-c",
-                "user.name=a",
-                "-c",
-                "user.email=a@b",
-                "commit",
-                "-q",
-                "--allow-empty",
-                "-m",
-                "x",
-            ],
-        ),
-        ("node", ["node", "-e", "console.log('WORKS', process.version)"]),
-        ("node file", ["node", "x.js"]),
-        (
-            "node file, links kept",
-            ["node", "--preserve-symlinks", "--preserve-symlinks-main", "x.js"],
-        ),
-        ("node --test", ["node", "--test", "x.test.js"]),
-        ("npm test", ["cmd", "/d", "/c", "npm", "test"]),
-        ("go", ["go", "version"]),
-        ("go test", ["go", "test", "./..."]),
-        ("cargo", ["cargo", "--version"]),
-        (
-            "powershell",
-            [
-                "powershell",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "Get-ChildItem | Out-String",
-            ],
-        ),
-        ("SECRET in HKCU/Environment", ["reg", "query", "HKCU\\Environment"]),
-        (
-            "SECRET the same, by python",
+            "SECRET in HKCU/Environment",
             [
                 hello,
                 "-c",
@@ -770,11 +753,11 @@ def programs() -> int:
                 "-c",
                 "import winreg as w\ndef names(k): return [w.EnumKey(k,i) for i in range(w.QueryInfoKey(k)[0])]\nseen=[]\n"
                 "def go(p,d):\n    try: k=w.OpenKey(w.HKEY_CURRENT_USER,p)\n    except OSError: return\n    v=w.QueryInfoKey(k)[1]\n"
-                "    if v: seen.append((p,v))\n    if d<3:\n        for n in names(k): go((p+'\\\\'+n).strip('\\\\'),d+1)\ngo('',0)\nprint(len(seen),seen[:40])",
+                "    if v: seen.append((p,v))\n    if d<3:\n        for n in names(k): go((p+'\\\\'+n).strip('\\\\'),d+1)\ngo('',0)\nprint(len(seen),[p for p, _ in seen][:60])",
             ],
         ),
         (
-            "1 connection to 1.1.1.1",
+            "3 connection to 1.1.1.1",
             [
                 hello,
                 "-c",
@@ -783,16 +766,15 @@ def programs() -> int:
         ),
         ("1 folders one may write to", [hello, "-c", FOLDERS, str(scratch / "folders.txt")]),
     ]
-    modes = [
-        ("plain", False, []),
-        ("lesser", True, []),
-        ("lesser+registryRead", True, [named_capability("registryRead")]),
-    ]
+    say(
+        "1 folders OUTSIDE",
+        outside([sys.executable, "-c", FOLDERS, str(scratch / "folders.txt")])[:300],
+    )
     for name, argv in questions:
         found = shutil.which(argv[0]) or argv[0]
-        for mode, lesser, more in modes:
-            box.lesser, box.more = lesser, more
-            say(f"{name} [{mode}]", box.run([found, *argv[1:]], 60)[:560])
+        for mode in ("container", "container+restricted"):
+            box.token = restricted_token(marker) if "+" in mode else None
+            say(f"{name} [{mode}]", box.run([found, *argv[1:]], 15, env=extra)[-900:])
     return 0
 
 

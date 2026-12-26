@@ -342,7 +342,8 @@ class Contained:
         stdout: Any = None,
         stderr: Any = None,
         processes: int = 256,
-        lesser: bool = True,
+        lesser: bool = False,
+        token: Any = None,
     ) -> None:
         import msvcrt
 
@@ -367,7 +368,7 @@ class Contained:
                 handle = msvcrt.get_osfhandle(stream.fileno())  # type: ignore[attr-defined]
                 os.set_handle_inheritable(handle, True)  # type: ignore[attr-defined]
                 handles.append(handle)
-            self._start(argv, cwd, env, package, capabilities, handles, lesser)
+            self._start(argv, cwd, env, package, capabilities, handles, lesser, token)
         except BaseException:
             self.end()
             raise
@@ -381,6 +382,7 @@ class Contained:
         capabilities: Sequence[bytes],
         handles: List[int],
         lesser: bool,
+        token: Any,
     ) -> None:
         kernel = self._kernel
         # Everything here must live until the process has been made.
@@ -423,8 +425,14 @@ class Contained:
                 "".join(f"{key}={env[key]}\0" for key in sorted(env, key=str.upper)) + "\0"
             )
             flags = 0x00080000 | 0x00000400 | 0x08000000 | 0x00000200
-            if not kernel.CreateProcessW(
-                None, line, None, None, True, flags, block, str(cwd), ctypes.byref(info),
+            if token:
+                create = _dll("advapi32").CreateProcessAsUserW
+                create.argtypes = [ctypes.c_void_p, *kernel.CreateProcessW.argtypes]
+                arguments = [ctypes.c_void_p(token)]
+            else:
+                create, arguments = kernel.CreateProcessW, []
+            if not create(
+                *arguments, None, line, None, None, True, flags, block, str(cwd), ctypes.byref(info),
                 ctypes.byref(made),
             ):  # fmt: skip
                 raise _failure(f"starting {argv[0]}")
