@@ -109,6 +109,8 @@ class UnattendedConfig(BaseModel):
     retry_model: str = ""
     # Queued tasks to work on at the same time.
     parallel: int = Field(default=1, ge=1, le=8)
+    # Keep the steps of each unattended task in the Anka folder; see anka.execution.trajectory.
+    trajectories: bool = False
 
 
 class PermissionsConfig(BaseModel):

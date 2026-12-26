@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import shlex
 import tempfile
 import webbrowser
@@ -44,6 +45,11 @@ from anka.execution.followup import LastTask, new_id, recall, remember
 from anka.execution.lane import Lane
 from anka.execution.schema import mismatches, read_reply
 from anka.execution.threads import in_thread
+from anka.execution.trajectory import (
+    RecordingEvents,
+    RecordingGateway,
+    Trajectory,
+)
 from anka.execution.untested import places
 from anka.execution.validation import (
     ConditionResult,
@@ -60,7 +66,7 @@ from anka.gateway import (
     TaskUsage,
 )
 from anka.gateway.router import FREE_MODEL
-from anka.workspace import resolve_workspace_path
+from anka.workspace import config_root, resolve_workspace_path
 
 UNATTENDED_MODES = {"autonomous", "unrestricted"}
 TESTS_CHANGED = "Tests pass only because existing tests or their settings were changed"
@@ -220,6 +226,23 @@ FAILURES = (
 )
 
 
+def _trajectory_folder() -> Path:
+    """Where unattended tasks keep their steps; a link in its place is refused."""
+    folder = config_root() / "trajectories"
+    try:
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError as exc:
+        raise ValueError(f"Cannot create {folder}: {exc.strerror}") from exc
+    if folder.is_symlink() or not folder.is_dir():
+        raise ValueError(f"{folder} is not a folder")
+    return folder
+
+
+def _safe_name(task_id: str) -> str:
+    """A file name from the task id, which must not be able to point anywhere else."""
+    return task_id if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", task_id or "") else new_id()
+
+
 class AutonomousExecutor:
     """Run one task from the request to the files, without a conversation."""
 
@@ -287,6 +310,12 @@ class AutonomousExecutor:
         self.task_id = ""
         # Keys and the like, hidden from what is kept for a later continuation.
         self.secrets: List[str] = []
+        # A file for the steps of the next task, from --trajectory; None for none.
+        self.trajectory_file: Optional[Path] = None
+        # Whether unattended tasks keep their steps too, as the user's settings say.
+        self.trajectories = config.unattended.trajectories
+        self._trajectory: Optional[Trajectory] = None
+        self._plain_view: Any = None
         # Seconds for a whole task; None means as long as it takes.
         self.timeout_seconds: Optional[float] = None
         # A JSON Schema that the answer has to be given in as well.
@@ -314,6 +343,7 @@ class AutonomousExecutor:
         outcome = TaskOutcome(status="failed")
         self.last_outcome = outcome
         self.images = list(images)
+        self._open_trajectory(approval_mode.lower(), user_prompt)
         self.view.begin()
         try:
             self.gateway.start_task(max_budget_usd)
@@ -342,6 +372,7 @@ class AutonomousExecutor:
             outcome.failure = "declined"
         if outcome.status == "failed":
             self.view.failed(outcome.error or "Unknown error")
+        self._close_trajectory(outcome)
         said = outcome.error or outcome.text
         told = await self.hooks.finished(self.root_path, outcome.status, outcome.files, said)
         for problem in told.problems:
@@ -349,6 +380,46 @@ class AutonomousExecutor:
         if told.go_on:  # The copy is gone by now, and nobody may be there to pay for more.
             self.view.notice("A hook asked to go on, which only works in the console")
         return outcome.succeeded
+
+    def _open_trajectory(self, approval_mode: str, task: str) -> None:
+        """Start the steps file if asked for; one that cannot be made is only a notice."""
+        target = self.trajectory_file
+        if target is None and not (self.trajectories and approval_mode in UNATTENDED_MODES):
+            return
+        try:
+            if target is None:
+                target = _trajectory_folder() / f"{_safe_name(self.task_id)}.jsonl"
+            # Imported here: the machine interface imports this module.
+            from anka.cli.machine import known_secrets
+
+            trajectory = Trajectory.create(target, [*self.secrets, *known_secrets()])
+        except ValueError as exc:
+            self.view.notice(t("No trajectory is kept: {exc}", exc=str(exc)))
+            return
+        self._trajectory = trajectory
+        self._plain_view = self.view
+        self.view = RecordingEvents(self.view, trajectory)
+        trajectory.write(
+            "task",
+            text=task,
+            task_id=self.task_id,
+            workspace=str(self.root_path),
+            approval_mode=approval_mode,
+        )
+
+    def _close_trajectory(self, outcome: TaskOutcome) -> None:
+        trajectory = self._trajectory
+        if trajectory is None:
+            return
+        trajectory.write("outcome", **outcome.to_dict())
+        trajectory.close()
+        self.view, self._plain_view, self._trajectory = self._plain_view, None, None
+
+    def _model_gateway(self) -> Any:
+        """The gateway the agent uses; with a trajectory it also records each request."""
+        if self._trajectory is None:
+            return self.gateway
+        return RecordingGateway(self.gateway, self._trajectory)
 
     async def _in_time(self, work: Any) -> None:
         """Let the task run, and end it when the caller's time is over."""
@@ -690,7 +761,7 @@ class AutonomousExecutor:
                 copy = await in_thread(lambda: WorkspaceCopy(self.root_path, scratch / "work"))
             # Nothing the agent keeps for itself outlives the copy.
             agent = Agent(
-                self.gateway,
+                self._model_gateway(),
                 copy.root,
                 self.view,
                 session_manager=SessionManager(scratch / "sessions"),

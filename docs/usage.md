@@ -280,6 +280,23 @@ A task that has to change existing tests, such as renaming a function, needs
 
 Tasks survive restarts. If a worker crashes, its task is retried once.
 
+### Keeping the steps of a run
+
+`anka run --trajectory steps.jsonl` writes what the run did, one step per JSON
+line: the task, each message, each tool call and its result, the usage of each
+request, the test results and the outcome. The file is private (0600), is never
+written through a symbolic link, and has the keys and tokens Anka knows hidden.
+It stops growing at 20 MB. Set `unattended: trajectories: true` in your own
+settings to keep one file per unattended task in the Anka folder; a project
+file cannot switch this on.
+
+Read it with `anka inspect steps.jsonl`, `anka inspect steps.jsonl --step 7` for
+one step in full, or `--json` for JSON lines. Such a file may come from anyone,
+so control characters are removed from what is shown and damaged lines are reported and skipped.
+
+The loop also stops early when the model is stuck: the same call failing three
+times with nothing changed in between, or two calls taking turns, A, B, A, B, A, B.
+
 ### Again and again
 
 ```bash
