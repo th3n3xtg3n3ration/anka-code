@@ -295,6 +295,12 @@ class SlowGateway:
     def context_window(self, _model):
         return 100_000
 
+    def role_model(self, _job):
+        return ""
+
+    def check_roles(self):
+        pass
+
     async def execute_request(self, request):
         self.requests.append(request)
         await asyncio.sleep(self.delay)

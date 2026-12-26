@@ -1141,6 +1141,14 @@ TURKISH: Dict[str, str] = {
     "Applying the agents' changes": "Ajanların değişikliklerini uyguluyor",
     "Saving a note": "Not kaydediyor",
     "Using a skill": "Bir beceri kullanıyor",
+    # Models for particular jobs
+    "plan mode": "plan modu",
+    "sub-agents": "alt ajanlar",
+    "review": "inceleme",
+    "summary": "özet",
+    "The model {model} set for {job} is not known. /model lists the usable ones": "{job} için ayarladığın {model} modeli bilinmiyor. /model kullanılabilir olanları listeler",
+    "The model {model} set for {job} is not installed": "{job} için ayarladığın {model} modeli kurulu değil",
+    "The model {model} set for {job} needs a key: none is set for {provider}. Run anka login --provider {provider}": "{job} için ayarladığın {model} modeli bir anahtar istiyor: {provider} için anahtar tanımlı değil. anka login --provider {provider} ile tanımla",
 }
 
 

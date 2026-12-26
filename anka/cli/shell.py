@@ -83,7 +83,7 @@ from anka.execution.validation import (
 )
 from anka.execution.worker import TaskWorker
 from anka.gateway import EFFORTS, AIGateway, TaskUsage, ledger, resolve_default_model
-from anka.gateway.router import FREE_MODEL, endpoint_models, save_model
+from anka.gateway.router import FREE_MODEL, ROLE_LABELS, endpoint_models, save_model
 from anka.github import read_failed_checks
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
 from anka.models.adapters.local_ollama import list_local_models
@@ -1524,6 +1524,7 @@ class AnkaInteractiveShell:
         if choice == "auto":
             save_model("")
             self.model_override = ""
+            self.agent.model_pinned = False
         else:
             if not self.gateway.is_known_model(choice):
                 raise RuntimeError(
@@ -1535,9 +1536,13 @@ class AnkaInteractiveShell:
                 )
             save_model(choice)
             self.model_override = choice
+            self.agent.model_pinned = True
         self.console.print(
             f"{t('Model: ')}[bold]{escape(self._model_name())}[/bold]", highlight=False
         )
+        for job, model in self.gateway.configured_roles().items():
+            label = t(ROLE_LABELS[job])
+            self.console.print(f"  [dim]{escape(label)}: {escape(model)}[/dim]", highlight=False)
 
     async def _command_effort(self, argument: str) -> None:
         choice: Optional[str] = argument.lower()

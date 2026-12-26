@@ -69,6 +69,12 @@ class MeteredGateway:
     def context_window(self, model: str) -> int:
         return int(self.gateway.context_window(model))
 
+    def role_model(self, job: str) -> str:
+        return self.gateway.role_model(job)
+
+    def check_roles(self) -> None:
+        self.gateway.check_roles()
+
     async def execute_request(self, request: GatewayRequest) -> GatewayResponse:
         if self.project:
             request = replace(request, project=self.project)

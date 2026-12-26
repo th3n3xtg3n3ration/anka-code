@@ -13,6 +13,7 @@ from typing import Any, Awaitable, Dict, List, Optional, Set
 
 from anka.cli.config.manager import ConfigManager, EndpointConfig
 from anka.cli.credentials import CredentialManager
+from anka.cli.language import t
 from anka.gateway import ledger
 from anka.gateway.base import EFFORTS, GatewayRequest, GatewayResponse
 from anka.models.adapters.anthropic import AnthropicAdapter
@@ -125,6 +126,21 @@ def load_endpoints() -> Dict[str, EndpointConfig]:
     return ConfigManager(workspace_path=config_root()).load_config().endpoints
 
 
+# The jobs that the user may give a model of their own; see ModelRolesConfig.
+ROLE_LABELS = {
+    "plan": "plan mode",
+    "subagents": "sub-agents",
+    "review": "review",
+    "summary": "summary",
+}
+
+
+def load_roles() -> Dict[str, str]:
+    """Return the models set for jobs in the user's own settings, never a project's."""
+    roles = ConfigManager(workspace_path=config_root()).load_config().models
+    return {job: model for job, model in roles.model_dump().items() if model}
+
+
 def endpoint_models(endpoints: Dict[str, EndpointConfig]) -> List[str]:
     """Return the models of all configured servers as "server/model"."""
     return [
@@ -178,6 +194,7 @@ class AIGateway:
         self.cred_mgr = credential_manager or CredentialManager()
         self.endpoints = load_endpoints()
         self.fallback_models = load_fallbacks()
+        self.role_settings = load_roles()
         # Whose requests these are, unless a request says so itself.
         self.project = ""
         self._installed_models: Set[str] = set()
@@ -192,6 +209,50 @@ class AIGateway:
     def default_model(self) -> str:
         """Return the model used when a caller does not choose one."""
         return resolve_default_model(self.cred_mgr.load_credentials())
+
+    def configured_roles(self) -> Dict[str, str]:
+        """Return the models the user set for jobs, by job; a job without one is left out."""
+        return dict(self.role_settings)
+
+    def role_model(self, role: str) -> str:
+        """Return the model the user set for a job, after checking it; "" if none is set."""
+        model = self.role_settings.get(role, "")
+        problem = self._role_problem(role, model) if model else ""
+        if problem:
+            raise RuntimeError(problem)
+        return model
+
+    def check_roles(self) -> None:
+        """Refuse to start work when a job's model is unknown or cannot be used."""
+        for role in self.role_settings:
+            self.role_model(role)
+
+    def _role_problem(self, role: str, model: str) -> str:
+        """Say, with the job's name, why its model cannot be used; "" if it can."""
+        job = t(ROLE_LABELS[role])
+        if not self.is_known_model(model):
+            return t(
+                "The model {model} set for {job} is not known. /model lists the usable ones",
+                model=model,
+                job=job,
+            )
+        provider = self.resolve_provider_for_model(model)
+        if provider in self.endpoints:
+            return ""
+        creds = self.cred_mgr.load_credentials()
+        if provider == "ollama":
+            if self._is_installed(model, creds.ollama_host):
+                return ""
+            return t("The model {model} set for {job} is not installed", model=model, job=job)
+        if creds.is_provider_configured(provider):
+            return ""
+        return t(
+            "The model {model} set for {job} needs a key: none is set for {provider}."
+            " Run anka login --provider {provider}",
+            model=model,
+            job=job,
+            provider=provider,
+        )
 
     def is_known_model(self, model_name: str) -> bool:
         """Accept registered models and any locally installed Ollama tag."""

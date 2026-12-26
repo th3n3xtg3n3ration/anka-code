@@ -643,6 +643,24 @@ money even if your model is free, so name only what you are willing to pay for. 
 model is never replaced by one in the cloud. Without this setting, only `openrouter/free`
 has a substitute: a local model, if there is one.
 
+### A model for some jobs
+
+Some jobs may take a model of their own, in `~/.anka/anka.yaml`:
+
+```yaml
+models:
+  plan: claude-opus-5-6     # requests in plan mode
+  subagents: claude-haiku-5-5  # delegate, research, ask_agent without a model of their own
+  review: claude-opus-5-6   # /review and `anka review`
+  summary: claude-haiku-5-5 # /compact and a long conversation being summarized
+```
+
+A job without a setting uses the current model. `--model` and a `/model` choice in the
+console apply to all jobs of that run, so they win over these. `/model` lists the jobs
+that have a model. A model that is unknown, or whose key is missing, stops the work before
+anything is sent, and the message names the job. Costs are counted for the model that
+answered each request.
+
 ### Which model is good enough?
 
 `anka bench` lets models do small tasks, such as finding the cause of a crash,
@@ -827,7 +845,7 @@ validation:
   max_repairs: 2
 ```
 
-`endpoints`, `fallback_models`, `mcp_servers`, `search`, `hooks`, and `unattended` are
+`endpoints`, `fallback_models`, `models`, `mcp_servers`, `search`, `hooks`, and `unattended` are
 ignored in a project, so that a repository cannot choose where your code and searches are sent, what you spend, or which programs start. `git` is ignored in a project too.
 A project can lower `max_usd_per_task`, but not raise it.
 
