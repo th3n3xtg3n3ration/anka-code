@@ -30,7 +30,7 @@ def as_normal_user(command: str, folder: str) -> int:
     password = "Aa1!" + secrets.token_urlsafe(24)
     subprocess.run(["net", "user", USER, "/delete"], capture_output=True)
     made = subprocess.run(
-        ["powershell", "-NoProfile", "-Command",
+        ["pwsh", "-NoProfile", "-Command",
          "$p = ConvertTo-SecureString $env:NEW_WORD -AsPlainText -Force;"
          f"New-LocalUser -Name {USER} -Password $p | Out-Null;"
          f"Add-LocalGroupMember -SID S-1-5-32-545 -Member {USER}"],
