@@ -30,14 +30,17 @@ class Action:
     kind: str
     when: str  # What the model reads to choose it; empty when the name says it all.
     takes: bool = False  # Whether the model's argument is passed on at all.
+    # Another action covers it with an argument, so only the short question to small models
+    # names it: the tool goes along with every request, and each name in it costs.
+    small_only: bool = False
 
 
 ACTIONS: Dict[str, Action] = {
     "status": Action("/status", "", SHOW, "model and safety settings, not git"),
     "usage": Action("/usage", "", SHOW, "tokens and cost"),
     "desktop": Action("/desktop", "", SHOW, ""),
-    "point": Action("/point", "", ASK, "point at page element: selector", True),
-    "point_again": Action("/point", "again", SHOW, "again"),
+    "point": Action("/point", "", ASK, "page element: selector, again", True),
+    "point_again": Action("/point", "again", SHOW, "", small_only=True),
     "context": Action("/context", "", SHOW, ""),
     "diff": Action("/diff", "", SHOW, "uncommitted changes"),
     "programs": Action("/programs", "", SHOW, "still running"),
@@ -48,7 +51,9 @@ ACTIONS: Dict[str, Action] = {
     "config": Action("/config", "", SHOW, ""),
     "help": Action("/help", "", SHOW, "commands"),
     "test": Action("/test", "", SHOW, "run tests"),
-    "copy": Action("/copy", "", SHOW, ""),
+    "copy": Action("/copy", "", SHOW, "answer; or: code", True),
+    "copy_code": Action("/copy", "code", SHOW, "", small_only=True),
+    "activity": Action("/activity", "", SHOW, "what you do now"),
     "plan": Action("/plan", "", WORK, "think a change through, change nothing: request", True),
     "review": Action("/review", "", WORK, "find bugs: branch, focus", True),
     "commit": Action("/commit", "", WORK, "commit changes: hint", True),
@@ -76,11 +81,16 @@ ACTIONS: Dict[str, Action] = {
     "together": Action("/together", "", SHOW, "bring copies together: names", True),
     "race": Action("/race", "", SHOW, "models race on a task: a,b task", True),
     "undo": Action("/undo", "", ASK, "take back changes"),
-    "undo_number": Action("/undo", "", ASK, "take back request N, keep later ones: number", True),
+    "undo_number": Action("/undo", "", ASK, "take back one earlier request: number", True),
+    "redo": Action("/redo", "", ASK, "undo the undo"),
     "rewind": Action("/rewind", "", ASK, "go back to earlier request"),
-    "why": Action("/why", "", SHOW, "which request wrote a line: file:line", True),
+    "why": Action("/why", "", SHOW, "which request wrote lines: file:12-20", True),
+    "side": Action("/side", "", ASK, "ask aside: question, back, drop", True),
+    "side_back": Action("/side", "back", ASK, "", small_only=True),
+    "side_drop": Action("/side", "drop", ASK, "", small_only=True),
     "new": Action("/new", "", ASK, "new conversation"),
     "resume": Action("/resume", "", ASK, "continue earlier: session", True),
+    "resume_from": Action("/resume", "from ", ASK, "claude or codex", True),
     "fork": Action("/fork", "", ASK, "copy before request N: number, text", True),
     "ways": Action("/ways", "", SHOW, "compare ways"),
     "keep": Action("/keep", "", ASK, "keep copy"),
@@ -120,8 +130,14 @@ def problem(name: str, argument: str) -> str:
             return "loop needs the request after the interval, such as 5m run the tests"
     if name == "choice" and not argument.isdigit():
         return "choice takes the number of a choice, such as 1"
-    if name == "point" and len(argument.split()) < 2:
+    if name == "copy" and argument not in ("", "code") and not argument.isdigit():
+        return "copy takes nothing, code, or how many answers back"
+    if name == "point" and argument != "again" and len(argument.split()) < 2:
         return "point needs the page and a CSS selector, such as index.html button.save"
+    if name == "undo_number" and not argument.isdigit():
+        return "undo_number takes the number of a request, 1 for the latest"
+    if name == "resume_from" and argument not in ("claude", "codex"):
+        return "resume_from takes claude or codex"
     if name == "comments" and argument and not argument.lstrip("#").isdigit():
         return "comments takes only the number of a pull request"  # Never those of strangers.
     if len(argument) > MAX_ARGUMENT:
@@ -145,7 +161,12 @@ def kind_of(name: str) -> Tuple[str, bool]:
     return ACTIONS[name].kind, name in FREE_FIRST
 
 
+def offered() -> Dict[str, Action]:
+    """The actions the tool names; see ``small_only``."""
+    return {name: action for name, action in ACTIONS.items() if not action.small_only}
+
+
 def description() -> str:
     """What the model reads: each action and when to use it."""
-    lines = [f"{name}: {action.when}" if action.when else name for name, action in ACTIONS.items()]
-    return "; ".join(lines)
+    # A name that says it all is not repeated here: the list of allowed values has it.
+    return "; ".join(f"{name}: {action.when}" for name, action in offered().items() if action.when)

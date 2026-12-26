@@ -176,7 +176,7 @@ USE_CONSOLE_SPEC = _tool(
     "use_console",
     "Carry out a console command the user asked for, after this reply. " + actions.description(),
     ["action"],
-    action=_string("Which action", enum=list(actions.ACTIONS)),
+    action=_string("Which action", enum=list(actions.offered())),
     argument=_string("One line of text, if the action takes it", maxLength=actions.MAX_ARGUMENT),
 )
 TOOL_SPECS: List[Dict[str, Any]] = [

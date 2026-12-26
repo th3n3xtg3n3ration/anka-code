@@ -33,6 +33,9 @@ test - only run the tests now
 loop - repeat a request every few minutes or hours; add the interval: loop 20m
 loop_stop - stop repeating
 undo - take back what the agent just did
+undo_number - take back one earlier request but keep the later ones; add its number, 1 is the latest: undo_number 3
+redo - bring back what the last undo took away
+why - which request wrote a line of a file, and when; not what the line does
 rewind - go back to an earlier point of the conversation
 retry - try the last request again
 plan - think this change through first, change nothing yet
@@ -49,6 +52,7 @@ usage - tokens and money spent
 desktop - open the Anka Desktop window, with its projects, conversations and changes
 context - what fills the context window
 status - which model and settings are in use
+activity - what you are doing at this moment, the steps of the work now
 programs - programs or servers still running in the background
 agents - list the agents
 skills - list the skills
@@ -62,6 +66,10 @@ remember - keep this in mind for all later conversations
 memory_list - show what is remembered
 new - start a new conversation, forget this one
 resume - continue an earlier conversation, such as yesterday's
+resume_from - go on with a conversation held in Claude Code or Codex; add claude or codex: resume_from codex
+side - ask a question on the side, without disturbing this conversation
+side_back - return from the side conversation to the main one
+side_drop - throw the side conversation away
 fork - go back to an earlier request and try it another way, in a copy; add the request's number: fork 2
 ways - compare the two ways next to each other
 keep - take the second way, the copy's result, into the project
@@ -70,6 +78,7 @@ compact - summarize the conversation to make room
 unsummarize - undo the summary, bring the full conversation back
 rename - give this conversation a title; never for code or files
 copy - copy the last answer
+copy_code - copy only the code of the last answer
 export - save the conversation as a file
 language - change the console's language; add its code: language de
 theme - change the console's colors
@@ -87,9 +96,15 @@ don't stop before the tests are green -> goal
 run the tests every 20 minutes -> loop 20m
 undo that -> undo
 az önceki değişikliği geri çevir -> undo
+take back my third request, keep what came after -> undo_number 3
+no, put the undone change back -> redo
+which request wrote line 40 of app.py? -> why
 one more time please -> retry
 what did you change? -> diff
 is something still running? -> programs
+şu an ne yapıyorsun? -> activity
+ask on the side: how does the parser work? -> side
+back to the main talk -> side_back
 what is waiting in the queue? -> queue_list
 do this later: update the docs -> queue_add
 look my work over for mistakes -> review
@@ -112,6 +127,7 @@ compare these two classes -> none
 return null instead of zero -> none
 giriş formunu düzelt -> none
 why is this slow? -> none
+what does line 12 of app.py do? -> none
 change the name of a variable or a file -> none
 make a dark theme for the website -> none
 write a script that commits files -> none
@@ -146,13 +162,19 @@ EFFORTS = ("low", "medium", "high", "off")
 # The actions whose argument the model chooses; the others take none, or the user's words.
 MODEL_ARGUMENT = frozenset(
     {"loop", "language", "effort", "queue_cancel", "comments", "point", "spec_check", "fork"}
+    | {"undo_number", "resume_from"}
 )
-USER_WORDS = frozenset({"plan", "queue_add", "remember"})
+USER_WORDS = frozenset({"plan", "queue_add", "remember", "side"})
 # Asked about although a strong model's choice would run: a wrong undo or new loses work, and
 # the others are named like things people have built ("rename cart.py", "add a dark theme").
 ASKED = frozenset(
     {"undo", "new", "rename", "theme", "export", "copy", "spec", "init", "ci", "comments"}
 )
+# "Why is line 12 like this" is about the user's code too, so its second question is another one.
+CHECK_WHY = """A user names a line of a file. What do they want to know?
+console - its origin: who, which request or which prompt wrote it, when, and whether it was tested
+code - its meaning: what it does, whether it is right, or a change to it
+Reply with one word: console or code."""
 # The shape of the answer, forced for local models: an action, and maybe its argument.
 SCHEMA = {
     "type": "object",
@@ -254,6 +276,12 @@ def build(
     elif name == "fork":  # The model gives the number; the copy's request is the user's words.
         number = argument.partition(" ")[0]
         argument = f"{number} {text}" if number.isdigit() else ""
+    elif name == "why":  # The file and the lines stand in the request itself.
+        argument = file_lines(text)
+        if not argument:
+            return None
+    elif name == "resume_from":
+        argument = argument.lower()
     elif name == "effort":
         argument = argument.lower() if argument.lower() in EFFORTS else ""
     elif name == "comments":
@@ -268,6 +296,28 @@ def build(
     if actions.problem(name, argument):
         return None
     return name, argument
+
+
+# "app.py:12", "line 12 of app.py", "app.py dosyasının 10-20. satırları"
+FILE = re.compile(
+    r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+(?:\.[\w-]+)*\.[A-Za-z]\w{0,9})(?::(\d+(?:-\d+)?))?"
+)
+LINES = re.compile(r"(?<![\w.])(\d+)(?:\s*(?:-|–|to|ile|and)\s*(\d+))?(?!\w)")
+
+
+def file_lines(text: str) -> str:
+    """The one file and the lines that a request names, as file:12 or file:12-20; else nothing."""
+    files = list(FILE.finditer(text))
+    if len(files) != 1:
+        return ""
+    name, lines = files[0].groups()
+    if not lines:
+        rest = text[: files[0].start()] + " " + text[files[0].end() :]
+        numbers = LINES.findall(rest)
+        if len(numbers) != 1:
+            return ""
+        lines = "-".join(part for part in numbers[0] if part)
+    return f"{name}:{lines}"
 
 
 def _meaning(name: str) -> str:
@@ -319,7 +369,11 @@ async def route(
             return None
         # Work on the code that is taken for a command is not done, so the pick is checked once.
         request = replace(
-            request, system_prompt=CHECK.format(what=_meaning(picked[0])), schema=CHECK_SCHEMA
+            request,
+            system_prompt=(
+                CHECK_WHY if picked[0] == "why" else CHECK.format(what=_meaning(picked[0]))
+            ),
+            schema=CHECK_SCHEMA,
         )
         response = await asyncio.wait_for(gateway.execute_request(request), TIMEOUT_SECONDS)
     except Exception:
