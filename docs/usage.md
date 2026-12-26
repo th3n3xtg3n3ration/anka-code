@@ -722,11 +722,22 @@ A project's recipe follows the same trust rule as the project's own agents and i
 console asks once in a terminal (see [Project instructions](#project-instructions-and-your-own-commands)).
 
 - `anka recipe list` shows the recipes; `anka recipe check <name>` shows the plan and runs nothing.
-- `anka recipe run <name> --input target=parser` shows the plan and asks once, with what it may cost;
-  `--yes` goes on without asking, `--budget` sets the most it may spend, `--allow-untested` applies
-  what no test checks.
+- `anka recipe run <name> --input target=parser` shows the plan and asks once. The question names the most
+  the whole run may spend: the budget of your configuration (`budget.max_usd_per_task`) unless `--budget`
+  says otherwise. Free and local models cost no money, so the question does not mention it.
+  `--yes` goes on without asking, `--allow-untested` applies what no test checks.
+- A run that stopped with steps done asks whether to start again or go on; `--yes` starts again.
 - `anka recipe continue <name>` goes on from the first step that is not done, after a stop or a restart.
-  It says when the recipe's text changed since the last run; the steps done keep their results.
+  It says once when a recipe's text or the files of its finished steps changed since the last run; the
+  steps done keep their results.
+- `anka recipe new <what it should do>` writes a recipe from words. The model writes the file; a file with
+  an error gets one more try. The plan is shown, and the file is saved to `.anka/recipes/<name>.md` only
+  after your yes. An existing file is never overwritten.
+- In the console, `/recipe` lists the recipes and asks which one to run; `/recipe <name> <words>` runs one
+  with the words as its input, and several inputs are asked one after the other. `/recipe continue [name]`,
+  `/recipe check <name>` and `/recipe new <what>` work as in the terminal. Esc stops a run; the steps done
+  stay, and `/recipe continue` goes on. Each writing step is a turn of the chat, so `/undo` takes back the
+  latest one.
 
 A recipe starts with a head, then one `## N. Title` per step (at most 12, at most 8 KB each):
 
@@ -740,13 +751,14 @@ agent: reader
 Read {change} and list the files and lines it touches.
 
 ## 2. Keep the real problems
-agent: judge
+agent: reader
 needs: 1
 
 Keep only the findings the code really shows. Reading: {result of 1}
 ```
 
-- `agent` names one of your agents. Such a step only reads: ready steps with an agent run side by side.
+- `agent: reader` is built in: a read-only helper with short plain instructions. An agent of your own with
+  the same name replaces it. Such a step only reads: ready steps with an agent run side by side.
   A step without one changes files, and runs alone, on a copy, with a checkpoint of its own.
 - `needs` lists the steps that must be done first. `check` is a command that must pass before the next
   step begins. A failing check gives the step its output and one more try (`tries`: 1 to 3, two by default).
