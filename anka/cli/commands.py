@@ -94,6 +94,7 @@ COMMAND_LIST = (
         "MODEL,MODEL task",
     ),
     Command("/undo", "Revert everything the last request changed", "Project"),
+    Command("/redo", "Bring back what the last /undo took", "Project"),
     Command("/rewind", "Go back to before an earlier request", "Project"),
     Command("/why", "Which request wrote these lines, and what proved it", "Project", "file:line"),
     Command(
@@ -111,12 +112,23 @@ COMMAND_LIST = (
     ),
     Command("/status", "Project, model, and safety at a glance", "Project", anytime=True),
     Command("/new", "Start a new conversation", "Conversation"),
-    Command("/resume", "Continue an earlier conversation", "Conversation", "[session-id]"),
+    Command(
+        "/resume",
+        "Continue an earlier conversation; words find one, from claude or from codex takes one up",
+        "Conversation",
+        "[words | from claude]",
+    ),
     Command(
         "/fork",
         "Go on in a copy from before a request, with its files",
         "Conversation",
         "[number] [request]",
+    ),
+    Command(
+        "/side",
+        "Ask on the side with all that is known; /side back returns, /side drop leaves nothing",
+        "Conversation",
+        "[question | back | drop]",
     ),
     Command("/ways", "Compare the two ways: the main folder and the copy", "Conversation"),
     Command("/keep", "Bring the copy's result into the main folder", "Conversation"),
@@ -134,7 +146,13 @@ COMMAND_LIST = (
         "<question>",
         anytime=True,
     ),
-    Command("/copy", "Copy the last answer to the clipboard", "Conversation", anytime=True),
+    Command(
+        "/copy",
+        "Copy the last answer to the clipboard; /copy 2 the one before, /copy code its code",
+        "Conversation",
+        "[2 | code]",
+        anytime=True,
+    ),
     Command("/export", "Save the conversation as a Markdown file", "Conversation", "[file]"),
     Command(
         "/usage",

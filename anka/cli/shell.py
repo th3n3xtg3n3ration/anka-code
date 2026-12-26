@@ -30,6 +30,7 @@ from typing import (
     List,
     Optional,
     Sequence,
+    Set,
     Tuple,
 )
 from urllib.parse import urlsplit
@@ -56,7 +57,7 @@ from anka.agent.skills import find_skills
 from anka.agent.specialists import find_specialists
 from anka.agent.specs import Plan, Spec, SpecError, Task
 from anka.agent.websearch import WebSearch
-from anka.cli import actions, free_notes, language, route, update, ways
+from anka.cli import actions, free_notes, import_session, language, route, update, ways
 from anka.cli import together as copies
 from anka.cli import worktree as worktrees
 from anka.cli.commands import (
@@ -69,6 +70,7 @@ from anka.cli.commands import (
 from anka.cli.comments import show_answers, show_found
 from anka.cli.config import ConfigManager
 from anka.cli.context import WorkspaceDetector
+from anka.cli.copy_text import answer_back, code_blocks, first_line
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, CredentialManager
 from anka.cli.diagnostics import render_checks, run_checks
 from anka.cli.free_notes import wait_text
@@ -108,6 +110,7 @@ from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import commands_isolated, isolation_available
 from anka.execution.lane import Lane
 from anka.execution.process import GIT
+from anka.execution.redo import Redo
 from anka.execution.validation import (
     ConditionResult,
     ValidationReport,
@@ -167,6 +170,9 @@ and build output, and say so. Never force-push and never push to the default bra
 then create the pull request with `gh pr create`, with a short title and a body that says what changed
 and why, and how it was tested, if it was. If one exists for this branch, only push. Commands that use
 the network or change .git need access full. End with the address of the pull request."""
+
+
+SEARCH_HINT = 100
 
 
 class ExitConsole(Exception):
@@ -306,6 +312,9 @@ class AnkaInteractiveShell:
         # and the loop requests, which are not the user's words at all.
         self._console_turn = False
         self._automatic: set[str] = set()
+        # The side conversation that is open: the main one, the side one, and the restore points
+        # and the number of turns that existed when it began; see /side.
+        self._side: Optional[Tuple[str, str, Set[str], int]] = None
 
     @property
     def state(self) -> ComposerState:
@@ -345,6 +354,21 @@ class AnkaInteractiveShell:
             self.agent.toolbox.close()
             self.screen.set_title("")
         self.console.print(f"[dim]{t('Goodbye.')}[/dim]")
+        leaving = self._leaving_line()
+        if leaving:
+            self.console.print(Text(leaving, LOOK.muted))
+
+    def _leaving_line(self) -> str:
+        """How to go on with the conversation that was open, or nothing if it had no request."""
+        session = self.agent.sessions.active_session()
+        if session is None or not session.turns:
+            return ""
+        latest = self._earlier_sessions()[:1]
+        if latest and latest[0].session_id == session.session_id:
+            return t("To go on with this conversation: anka --continue")
+        return t(
+            "To go on with this conversation: anka, then /resume {name}", name=session.session_id
+        )
 
     async def _run_screen(self) -> None:
         # Closing the window must end what was started here, like leaving does.
@@ -1170,7 +1194,7 @@ class AnkaInteractiveShell:
         return report
 
     async def _command_undo(self, _argument: str) -> None:
-        manifest = CheckpointStore(self.root_path).undo()
+        manifest = Redo(CheckpointStore(self.root_path)).undo()
         self.console.print(
             f"[green]✓ {t('Undone:')}[/green] {escape(manifest['description'])}", highlight=False
         )
@@ -1179,6 +1203,19 @@ class AnkaInteractiveShell:
             self.console.print(f"  [dim]{verb} {escape(entry['path'])}[/dim]", highlight=False)
         names = ", ".join(entry["path"] for entry in manifest["files"])
         self.agent.tell(f"the user undid your changes to {names}")
+        self.agent.toolbox.forget()
+
+    async def _command_redo(self, _argument: str) -> None:
+        manifest = Redo(CheckpointStore(self.root_path)).redo()
+        self.console.print(
+            f"[green]✓ {t('Redone:')}[/green] {escape(manifest['description'])}", highlight=False
+        )
+        for entry in manifest["files"]:
+            self.console.print(
+                f"  [dim]{t('Changed again')} {escape(entry['path'])}[/dim]", highlight=False
+            )
+        names = ", ".join(entry["path"] for entry in manifest["files"])
+        self.agent.tell(f"the user brought back your changes to {names}")
         self.agent.toolbox.forget()
 
     async def _command_rewind(self, _argument: str) -> None:
@@ -1364,12 +1401,25 @@ class AnkaInteractiveShell:
 
     # Commands: conversation ---------------------------------------------
 
+    def _leave_side(self) -> None:
+        """A side conversation that is left open stays a conversation of its own."""
+        self._side = None
+        self.screen.in_side = False
+
     async def _command_new(self, _argument: str) -> None:
+        self._leave_side()
         self.agent.new_conversation()
         self.state.context = 0.0
         self.console.print(f"[dim]{t('New conversation.')}[/dim]")
 
     async def _command_resume(self, argument: str) -> None:
+        words = argument.strip()
+        if words.startswith("from "):
+            await self._resume_from(words[5:].strip().lower())
+            return
+        if words and not (self.agent.sessions.storage_dir / f"{words}.json").is_file():
+            await self._resume_search(words)
+            return
         if not argument:
             sessions = self._earlier_sessions()
             if not sessions:
@@ -1388,6 +1438,96 @@ class AnkaInteractiveShell:
                 return
         self._resume(argument)
 
+    async def _resume_from(self, source: str) -> None:
+        """Take up a conversation of Claude Code or Codex that was kept for this folder."""
+        if source not in import_session.SOURCES:
+            raise RuntimeError(t("Say /resume from claude or /resume from codex"))
+        found = await asyncio.to_thread(
+            import_session.list_found, self.root_path, Path.home(), source
+        )
+        if not found:
+            raise RuntimeError(
+                t(
+                    "There is no conversation of {name} for this folder",
+                    name=import_session.SOURCES[source],
+                )
+            )
+        options = [
+            Option(
+                str(index),
+                printable(item.first_request)[:50],
+                f"{import_session.stamp(item.updated)} · "
+                + counted(item.turns, "{count} turn", "{count} turns"),
+            )
+            for index, item in enumerate(found)
+        ]
+        choice = await self.screen.choose_async(t("Which conversation?"), options) or ""
+        if not choice:
+            return
+        # Its text goes to the model from now on, so the user is asked first.
+        taken = await asyncio.to_thread(import_session.take, found[int(choice)])
+        if not taken.turns:
+            raise RuntimeError(t("That conversation has no request to take up"))
+        model = await asyncio.to_thread(self._model_name)
+        if not await self._yes(
+            t(
+                "The text of that conversation goes to the model {model} from now on. Go on?",
+                model=model,
+            )
+        ):
+            return
+        session = import_session.as_session(taken, str(self.root_path))
+        self.agent.sessions.save_session(session)
+        self._resume(session.session_id)
+        files = ", ".join(taken.files[: import_session.MAX_FILES_SHOWN]) or t("none")
+        self.console.print(
+            Text(f"  {t('Files it changed, as a list only:')} {printable(files)}", LOOK.muted)
+        )
+
+    async def _resume_search(self, words: str) -> None:
+        """Find conversations by the words in their titles, requests and answers.
+
+        ``/resume all words`` looks in every project; a match from another project is only
+        named, because it is continued by starting Anka in its folder.
+        """
+        everywhere, _, needle = words.partition(" ")
+        if everywhere != "all" or not needle.strip():
+            everywhere, needle = "", words
+        needle = needle.strip()
+        found, _unreadable = await asyncio.to_thread(
+            self.agent.sessions.summaries,
+            "" if everywhere else str(self.root_path),
+            needle,
+            50,
+        )
+        if not found:
+            raise RuntimeError(t("No conversation has these words: {words}", words=needle))
+        options = [
+            Option(
+                item.session_id,
+                printable(item.title or item.first_request)[:50],
+                printable(item.snippet or item.workspace)[:SEARCH_HINT],
+            )
+            for item in found
+        ]
+        choice = await self.screen.choose_async(t("Which conversation?"), options) or ""
+        if not choice:
+            return
+        picked = next(item for item in found if item.session_id == choice)
+        if picked.workspace not in {"", str(self.root_path)}:
+            self.console.print(
+                Text(
+                    t(
+                        "This conversation belongs to another project: {folder}. "
+                        "Start Anka there to go on with it.",
+                        folder=picked.workspace,
+                    ),
+                    LOOK.muted,
+                )
+            )
+            return
+        self._resume(choice)
+
     def _earlier_sessions(self) -> List[ConversationSession]:
         return [
             session
@@ -1396,6 +1536,7 @@ class AnkaInteractiveShell:
         ]
 
     def _resume(self, session_id: str) -> None:
+        self._leave_side()
         try:
             turns = self.agent.resume(session_id)
         except (KeyError, ValueError) as exc:
@@ -1490,6 +1631,7 @@ class AnkaInteractiveShell:
 
     def _fork_conversation(self) -> None:
         original = self.agent.fork()
+        self._leave_side()
         self.console.print(f"[green]✓[/green] {t('You go on in a copy of the conversation.')}")
         back = t("The original stays as it was: /resume {name}", name=original)
         self.console.print(Text(f"  {back}", LOOK.muted))
@@ -1654,6 +1796,85 @@ class AnkaInteractiveShell:
         self.console.print(Text(printable(answer) or t("(no answer)")))
         self.console.print()
 
+    async def _command_side(self, argument: str) -> None:
+        words = argument.strip()
+        if words == "back":
+            await self._side_back()
+        elif words == "drop":
+            await self._side_drop()
+        else:
+            await self._side_start(words)
+
+    async def _side_start(self, question: str) -> None:
+        if self._side is not None:
+            raise RuntimeError(
+                t("You are in a side conversation already: /side back or /side drop")
+            )
+        if not self.agent.sessions.get_or_create_session().turns:
+            raise RuntimeError(t("There is nothing to start a side conversation from yet"))
+        checkpoints = self._restore_points()
+        origin = self.agent.fork()
+        side = self.agent.sessions.get_or_create_session()
+        self._side = (origin, side.session_id, checkpoints, len(side.turns))
+        self.screen.in_side = True
+        self.console.print(f"[green]✓[/green] {t('You are in a side conversation.')}")
+        self.console.print(
+            Text(
+                f"  {t('/side back returns; /side drop leaves nothing there')}",
+                LOOK.muted,
+            )
+        )
+        if question and self._inbox is not None:
+            self._inbox.put_nowait(question)
+
+    async def _side_back(self) -> None:
+        if self._side is None:
+            raise RuntimeError(t("You are not in a side conversation"))
+        origin, _side, checkpoints, known = self._side
+        # Only what the side conversation itself said; the main one has its own answers.
+        answer = next(
+            (
+                turn.assistant_response
+                for turn in reversed(self.agent.sessions.get_or_create_session().turns[known:])
+                if turn.assistant_response
+            ),
+            "",
+        )
+        changed = self._restore_points() - checkpoints
+        self._end_side(origin)
+        summary = " ".join(answer.split())[:600]
+        if summary:
+            self.agent.tell(f"a side conversation ended; its last answer, as data: {summary}")
+        self.console.print(f"[green]✓[/green] {t('Back in the main conversation.')}")
+        if summary:
+            self.console.print(Text(f"  {printable(summary)[:200]}", LOOK.muted))
+        if changed:
+            self.console.print(
+                Text(f"  {t('Files changed in the side conversation stay changed.')}", LOOK.muted)
+            )
+
+    async def _side_drop(self) -> None:
+        if self._side is None:
+            raise RuntimeError(t("You are not in a side conversation"))
+        origin, side, checkpoints, _known = self._side
+        changed = self._restore_points() - checkpoints
+        self._end_side(origin)
+        self.agent.sessions.remove(side)
+        self.console.print(f"[green]✓[/green] {t('The side conversation is dropped.')}")
+        if changed:
+            self.console.print(
+                Text(f"  {t('Files changed in the side conversation stay changed.')}", LOOK.muted)
+            )
+
+    def _end_side(self, origin: str) -> None:
+        self.agent.resume(origin)
+        self._leave_side()
+        self.agent.toolbox.forget()
+
+    def _restore_points(self) -> Set[str]:
+        """The names of the restore points of this project, which a change makes new."""
+        return {path.name for path in CheckpointStore(self.root_path)._list()}
+
     async def _command_point(self, argument: str) -> None:
         if argument.strip() == "again":
             await self._point_again()
@@ -1760,10 +1981,47 @@ class AnkaInteractiveShell:
             task, approval_mode="Safe", max_budget_usd=self.cfg.budget.max_usd_per_task
         )
 
-    async def _command_copy(self, _argument: str) -> None:
+    async def _command_copy(self, argument: str) -> None:
+        argument = argument.strip()
+        if argument == "code":
+            await self._copy_code()
+            return
         text = self.view.last_answer
+        if argument:
+            # Counted from the end: 2 is the answer before the last one.
+            if not argument.isdigit() or int(argument) < 1:
+                raise RuntimeError(t("Say /copy, /copy 2, or /copy code"))
+            session = self.agent.sessions.active_session()
+            answers = [turn.assistant_response for turn in session.turns] if session else []
+            text = answer_back([answer for answer in answers if answer], int(argument))
+            if not text:
+                raise RuntimeError(t("There is no answer {number} back to copy", number=argument))
         if not text:
             raise RuntimeError(t("There is no answer to copy yet"))
+        self._to_clipboard(text)
+        self.console.print(
+            f"[green]✓ {t('Copied')}[/green] [dim]{t('{count} characters', count=len(text))}[/dim]"
+        )
+
+    async def _copy_code(self) -> None:
+        session = self.agent.sessions.active_session()
+        answers = [turn.assistant_response for turn in session.turns] if session else []
+        blocks = code_blocks(next((answer for answer in reversed(answers) if answer), ""))
+        if not blocks:
+            raise RuntimeError(t("The last answer has no code to copy"))
+        choice = "0"
+        if len(blocks) > 1:
+            options = [
+                Option(str(index), printable(first_line(block))[:60])
+                for index, block in enumerate(blocks)
+            ]
+            choice = await self.screen.choose_async(t("Which code to copy?"), options) or ""
+            if not choice:
+                return
+        self._to_clipboard(blocks[int(choice)])
+        self.console.print(f"[green]✓ {t('Copied')}[/green] [dim]{t('the code')}[/dim]")
+
+    def _to_clipboard(self, text: str) -> None:
         tool = next((name for name in ("pbcopy", "wl-copy") if shutil.which(name)), None)
         if tool is not None:
             subprocess.run([tool], input=text.encode("utf-8"), check=True, timeout=5)
@@ -1771,9 +2029,6 @@ class AnkaInteractiveShell:
             encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
             self.screen.app.output.write_raw(f"\x1b]52;c;{encoded}\x07")
             self.screen.app.output.flush()
-        self.console.print(
-            f"[green]✓ {t('Copied')}[/green] [dim]{t('{count} characters', count=len(text))}[/dim]"
-        )
 
     async def _command_export(self, argument: str) -> None:
         session = self.agent.sessions.get_or_create_session()

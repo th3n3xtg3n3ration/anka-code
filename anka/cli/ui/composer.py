@@ -268,6 +268,8 @@ class TerminalComposer:
         self._exit_armed_until = 0.0
         # The outcome of the last request, until the next one.
         self.outcome = Status()
+        # True while a side conversation is open; the box then says so.
+        self.in_side = False
         self.buffer = Buffer(
             multiline=True,
             completer=ThreadedCompleter(self.completer),

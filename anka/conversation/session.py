@@ -107,6 +107,8 @@ class SessionSummary:
     updated: float
     # Around the place where a search matched.
     snippet: str = ""
+    # The project folder the conversation was made in, as the API and the console write it.
+    workspace: str = ""
 
 
 def _state(path: Path) -> Optional[Tuple[int, int]]:
@@ -430,6 +432,10 @@ class SessionManager:
         self._active_session = None
         return self.get_or_create_session(session_id)
 
+    def active_session(self) -> Optional[ConversationSession]:
+        """The conversation that is open now, or None; nothing is created or read."""
+        return self._active_session
+
     def start_new(self) -> None:
         """Begin a new conversation with the next turn."""
         self._active_session = None
@@ -484,7 +490,9 @@ def _summary(data: Any, path: Path, needle: str) -> Optional[Tuple[str, SessionS
         snippet=snippet,
     )
     workspace = data.get("workspace", "")
-    return (workspace if isinstance(workspace, str) else ""), summary
+    workspace = workspace if isinstance(workspace, str) else ""
+    summary.workspace = workspace
+    return workspace, summary
 
 
 def _around(text: str, needle: str) -> str:
