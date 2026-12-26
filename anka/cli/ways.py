@@ -84,14 +84,14 @@ def start_state(root: Path, checkpoint_id: str) -> Tuple[State, List[str]]:
 
     The paths that cannot be rebuilt keep their present content; the caller says so and asks.
     """
-    before, unknown = CheckpointStore(root).before_from(checkpoint_id)
+    before, since, earlier = CheckpointStore(root).before_from(checkpoint_id)
     state: State = {
         relative: item for relative, item in _tree(root).items() if relative not in before
     }
     for relative, (data, mode) in before.items():
         if data is not None:
             state[relative] = (data, mode)
-    return state, unknown
+    return state, sorted(set(since) | set(earlier))
 
 
 def record_of(root: Path) -> Path:
@@ -292,8 +292,10 @@ def copy_changes(way: Way) -> Dict[str, Tuple[Optional[bytes], int]]:
 
 
 def main_changes(way: Way) -> Tuple[Dict[str, Tuple[Optional[bytes], int]], List[str]]:
-    """What the first way changed in the main folder since the request, as it was before it; and what cannot be told."""
-    return CheckpointStore(way.main).before_from(way.record["checkpoint"])
+    """What the first way changed in the main folder since the request, as it was before it; and the
+    files it changed that no longer hold what it left."""
+    found, since, _earlier = CheckpointStore(way.main).before_from(way.record["checkpoint"])
+    return found, since
 
 
 def _turns_of(session_id: str) -> List[ConversationTurn]:

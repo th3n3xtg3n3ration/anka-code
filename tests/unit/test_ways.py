@@ -446,9 +446,21 @@ def test_the_comparison_counts_each_way_and_runs_the_same_check_on_both(tmp_path
 
 def test_a_worktree_of_the_users_own_named_like_a_copy_is_never_taken_away(tmp_path, monkeypatch):
     project = repo(tmp_path)
-    own = worktree.start(project, "way-foo")  # Made with `anka -w way-foo`, with no record of Anka's.
+    own = worktree.start(
+        project, "way-foo"
+    )  # Made with `anka -w way-foo`, with no record of Anka's.
     (own.path / "b.txt").write_text("the user's own work\n", encoding="utf-8")  # Not yet committed.
-    git(own.path, "-c", "user.name=Test", "-c", "user.email=t@localhost", "commit", "-q", "-am", "own")
+    git(
+        own.path,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=t@localhost",
+        "commit",
+        "-q",
+        "-am",
+        "own",
+    )
     (own.path / "b.txt").write_text("unsaved\n", encoding="utf-8")
     monkeypatch.setattr(ways, "STALE_SECONDS", 0.0)
     two = request(project, [("a.txt", b"one\n")])
@@ -465,3 +477,26 @@ def test_a_clean_worktree_of_the_user_named_way_is_not_taken_away_either(tmp_pat
     two = request(project, [("a.txt", b"one\n")])
     ways.make(project, two, ways.start_state(project, two)[0])
     assert own.path.is_dir() and "anka/way-bar" in git(project, "branch", "--list")
+
+
+def test_an_old_hand_edit_of_a_file_neither_way_touched_does_not_block_keep(tmp_path):
+    project = repo(tmp_path)
+    request(project, [("a.txt", b"one\n")])  # Anka changed a.txt long ago.
+    (project / "a.txt").write_text("edited by hand, long after\n", encoding="utf-8")
+    two = request(project, [("b.txt", b"two\n")])  # The request the copy starts before.
+    way, unknown = make_copy(project, two)
+    assert unknown == ["a.txt"]  # Named when the copy is made, as it cannot be told apart.
+    (way.path / "b.txt").write_bytes(b"second way\n")
+    way = _as_ready(way)
+    keep = ways.plan_keep(way)
+    assert keep.conflicts == []
+    assert [item[0] for item in keep.writes] == ["b.txt"]
+
+
+def test_a_break_between_two_checkpoints_before_the_request_is_not_reported(tmp_path):
+    project = repo(tmp_path)
+    request(project, [("a.txt", b"one\n")])
+    (project / "a.txt").write_text("by hand\n", encoding="utf-8")
+    request(project, [("a.txt", b"two\n")])  # Overwrites the hand edit: nothing is left of it.
+    three = request(project, [("b.txt", b"three\n")])
+    assert ways.start_state(project, three)[1] == []
