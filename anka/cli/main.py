@@ -779,6 +779,30 @@ if HAS_TYPER:
         for line in away.lines(found, start):
             typer.echo(line)
 
+    @app.command("telegram")
+    def telegram_cmd(
+        action: str = typer.Argument("", help="setup, or off; nothing runs the bot"),
+        root: Optional[Path] = ROOT_OPTION,
+    ) -> None:
+        """News and stop from Telegram, for one account of yours. Ctrl+C ends it."""
+        from anka.cli import telegram
+
+        if action not in ("", "setup", "off"):
+            raise typer.BadParameter(t("Use setup, off, or nothing: anka telegram setup"))
+        workspace = resolve_workspace(root)
+        try:
+            code = telegram.main(
+                action,
+                workspace,
+                typer.echo,
+                lambda: typer.prompt(t("Token"), hide_input=True),
+                lambda question: typer.confirm(question, default=False),
+            )
+        except KeyboardInterrupt:
+            code = 0
+        if code:
+            raise typer.Exit(code)
+
     @app.command("desktop")
     def desktop_cmd(
         folder: Optional[Path] = typer.Argument(None, help="Project folder to open first"),
