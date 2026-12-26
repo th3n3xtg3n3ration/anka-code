@@ -333,6 +333,10 @@
               { key: 'changed_tests', state: 'ok', text: 'No test file was changed' },
               { key: 'cost', state: 'info', text: 'Cost of the task: $0.0123' },
             ],
+            choices: [
+              { text: 'An expired code is refused with a message (other option: it is ignored) - shop/cart.py:17', request: 'other 1' },
+              { text: 'Codes are compared without regard to upper and lower case (other option: exactly as typed)', request: 'other 2' },
+            ],
           },
         }
       }

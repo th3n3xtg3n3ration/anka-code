@@ -1212,7 +1212,7 @@
                   'li',
                   {},
                   node('span', { text: choice.text }),
-                  node('button', { type: 'button', class: 'btn', text: t('choices_other'), onclick: () => sendText(choice.request) }),
+                  node('button', { type: 'button', class: 'btn link', text: t('choices_other'), onclick: () => sendText(choice.request) }),
                 ),
               ),
             ),
