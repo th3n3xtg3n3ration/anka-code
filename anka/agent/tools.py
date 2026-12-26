@@ -42,6 +42,8 @@ from anka.agent.delegation import parse_tasks
 from anka.agent.documents import read_pdf
 from anka.agent.edits import AlreadyThere, edited, edited_all
 from anka.agent.events import AgentEvents, Approval, FileChange
+from anka.agent.guide import ANKA_HELP_SPEC
+from anka.agent.guide import answer as guide_answer
 from anka.agent.hooks import Hooks
 from anka.agent.instructions import Instructions
 from anka.agent.lint import LINT_SECONDS, matching, only_new, run_linter, with_files
@@ -553,6 +555,7 @@ class Toolbox(WorkspaceTools):
         self._tools["code_lookup"] = self._code_lookup
         self._tools["forget"] = self._forget_note
         self._tools["recall"] = self._recall
+        self._tools["anka_help"] = self._anka_help
         self._tools["note_choice"] = self._note_choice
         for spec in PROGRAM_SPECS:
             self._tools[spec["name"]] = getattr(self, f"_{spec['name']}")
@@ -585,6 +588,7 @@ class Toolbox(WorkspaceTools):
             *([CODE_LOOKUP_SPEC] if self.language_servers.offered() else []),
             *(NOTE_SPECS if self.notes is not None and not self.notes.read_only else []),
             *([RECALL_SPEC] if self.recall_search is not None else []),
+            ANKA_HELP_SPEC,
             CHOICE_SPEC,
             *([LOOK_AT_PAGE_SPEC, USE_PAGE_SPEC] if self.can_look() else []),
             *mcp_specs,
@@ -2356,6 +2360,10 @@ class Toolbox(WorkspaceTools):
         notes.remove(text)
         turn.note_changes += 1
         return ToolOutcome("Removed the note. The user was shown which one.", note=text)
+
+    async def _anka_help(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
+        """Parts of Anka's own guide for a question about Anka; read-only, nothing is changed."""
+        return ToolOutcome(guide_answer(str(args.get("words") or "")))
 
     async def _recall(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         if self.recall_search is None:

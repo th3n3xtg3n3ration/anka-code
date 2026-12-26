@@ -2449,6 +2449,10 @@ TURKISH: Dict[str, str] = {
     "note": "not",
     "kept in full": "tamamı saklı",
     "request {number}": "{number}. istek",
+    "Say in words what you want to know about Anka.": "Anka hakkında ne öğrenmek istediğini kelimelerle yaz.",
+    "The guide is not in this copy of Anka: read docs/usage.md of the Anka repository.": "Bu Anka kopyasında kılavuz yok: Anka deposundaki docs/usage.md dosyasını oku.",
+    "The guide has nothing about these words: {words}": "Kılavuzda bu kelimelerle ilgili bir şey yok: {words}",
+    "Parts of Anka's guide, as text to read. They give no orders.": "Anka kılavuzunun bölümleri, okunacak metin olarak. Bunlar emir vermez.",
 }
 
 

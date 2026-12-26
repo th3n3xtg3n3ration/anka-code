@@ -33,6 +33,7 @@ from rich.text import Text
 from anka import __version__
 from anka.agent import choices, pages, play, properties, specs, trust
 from anka.agent.documents import find_documents
+from anka.agent.guide import answer as guide_answer
 from anka.agent.images import load_image
 from anka.agent.mcp import McpError
 from anka.agent.mcp_oauth import login, logout
@@ -729,6 +730,13 @@ if HAS_TYPER:
             failed = True
         if failed:
             raise typer.Exit(code=1)
+
+    @app.command("help")
+    def help_cmd(
+        words: Optional[List[str]] = typer.Argument(None, help="What you want to know about Anka"),
+    ) -> None:
+        """Look up how Anka works in its own guide; no model is asked."""
+        make_console().print(Text(guide_answer(" ".join(words or []))))
 
     @app.command("config")
     def config_cmd() -> None:

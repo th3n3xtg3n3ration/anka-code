@@ -542,6 +542,7 @@ sandbox, so nothing can be downloaded or installed.
 | --- | --- |
 | `anka` | Start the console. `--continue` (`-c`) picks up the latest conversation, `--worktree` (`-w`) `[NAME]` starts it in its own worktree, see below; `--version` shows the version |
 | `anka shell` | The same as `anka` alone |
+| `anka help words` | Look up how Anka works in its own guide (`docs/usage.md` and `docs/limits.md` of the repository); no model is asked. In the console, a model may ask the same guide with the tool `anka_help` for questions about Anka itself |
 | `anka run "<task>"` | Run one task on a copy. Options: `--model`, `--budget`, `--approval-mode`, `--root`, `--stdin`, `--image`, `--json`, `--events`, `--attempts`, `--retry-model`, `--effort`, `--second-look`, `--until`, `--max-rounds`, `--race`, `--timeout`, `--output-schema`, `--trajectory`, `--allow`, `--deny`, `--mcp`, `--allow-test-changes`; with `--continue` and `--task` it builds on an earlier task |
 | `anka issue <number>` | Solve a GitHub issue and open a pull request. Options: `--budget`, `--model`, `--attempts`, `--retry-model`, `--allow-untested`, `--allow-test-changes`, `--comment`, `--root` |
 | `anka watch` | Run the affected tests after each save, and offer to fix failures (`--fix`, `--budget`, `--model`, `--root`) |
