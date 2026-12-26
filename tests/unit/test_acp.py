@@ -247,7 +247,7 @@ async def test_a_declined_edit_and_a_plan_and_a_picture(project, editors):
         {"content": "Edit", "priority": "medium", "status": "in_progress"},
     ]
     sent = editor.gateway.requests[0].messages[-1]
-    assert "\n\nlook at cart.py" in sent.content  # A note before it, hints after it.
+    assert sent.content.startswith("look at cart.py\n\n[Hints")
     assert [image["media_type"] for image in sent.metadata["images"]] == ["image/png"]
 
 
