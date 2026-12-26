@@ -9,7 +9,8 @@ New for you:
 
 - **Plain words work with small models too.** A free or local model now gets one short question
   first: which console command does this ask for, if any? A 4-billion-parameter model on a laptop
-  got 32 of 34 new sentences right this way, in English, Turkish, German, French and Chinese.
+  got about nine in ten new sentences right this way, in five languages. Where a mistake would
+  matter, it asks first, and "No" makes your words a normal request.
   When it finds none, your request goes on as always, and those requests are 800 tokens shorter.
 - Once Anka has read something in a request, every command it wants to run from your plain words is
   asked about first, except those that only show something, in case a file or a page asked for it.

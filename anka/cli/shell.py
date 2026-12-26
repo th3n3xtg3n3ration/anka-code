@@ -451,9 +451,7 @@ class AnkaInteractiveShell:
             return False
         name, argument = choice
         kind, free_first = actions.kind_of(name)
-        # A small model may be wrong: undo and new are asked about even as the first step,
-        # and so is anything that would otherwise run without a question.
-        asked = name in {"undo", "new"} or (kind == actions.ASK and not free_first)
+        asked = name in route.ASKED or (kind == actions.ASK and not free_first)
         if asked and not await self._confirmed(
             actions.describe(name, argument), t("No, treat it as a normal request")
         ):

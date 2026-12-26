@@ -390,3 +390,14 @@ def test_the_validator_gives_the_command_that_test_runs(tmp_path):
     assert WorkspaceValidator(project, ["make check", "npm run lint"]).test_command() == (
         "make check && npm run lint"
     )
+
+
+@pytest.mark.parametrize("name", ["rename", "theme"])
+def test_a_coding_request_mistaken_for_a_command_goes_on_after_no(shell, name):  # noqa: F811
+    shell.model_override = SMALL
+    asks([name, "Renamed."], shell)
+    shell.answer = ""
+    shell.run("rename cart.py to basket.py")
+    assert len(shell.questions) == 1 and shell.ran == []
+    sent = shell.agent.gateway.requests[-1]
+    assert sent.tools and "rename cart.py to basket.py" in str(sent.messages[-1].content)

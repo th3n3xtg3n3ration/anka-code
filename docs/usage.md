@@ -42,7 +42,9 @@ you can always type it yourself. Commands stay for those who like them.
 Smaller models, such as local ones, free ones, and models with mini, nano, small or 14b or
 less in their name, pick the command less reliably. For a short line of words they get one
 extra short request first, which only asks which command the line means and costs a few
-tokens. With such a model, undo and new always ask first, even as the first step.
+tokens. With such a model, undo, new and
+commands that are easily mistaken for coding work, such as rename or theme, always ask first; "No"
+makes it a normal request.
 
 Some things Anka asks about first, with the whole command shown and No as the
 default: undo, rewind, new, resume, fork, loop, goal, work, queue changes,
