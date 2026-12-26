@@ -110,6 +110,8 @@ from anka.workspace import resolve_workspace_path
 from anka.workspace_index import MAX_INDEXED_FILES
 
 MAX_RESULT_CHARS = 16_000
+# A path that names a result kept in this conversation, as read_file takes it.
+KEPT_PREFIX = "saved:"
 MAX_LISTED_FILES = 300
 # Reading 1,000 files for the first time takes about two seconds.
 MAX_HINTED = 1_000
@@ -409,6 +411,9 @@ class Toolbox(WorkspaceTools):
         # Set by the agent, unless the user switched notes off.
         self.notes: Optional[Notes] = None
         self.hooks = Hooks()
+        # Keeps a result that is cut, and gives it back by its id; set by the agent.
+        self.keep: Optional[Callable[[str], str]] = None
+        self.kept: Optional[Callable[[str], Optional[str]]] = None
         # Deny, ask and allow; set by whoever read the settings.
         self.policy = Policy()
         # The browser look_at_page uses, if one is installed and the user's settings name it.
@@ -573,10 +578,14 @@ class Toolbox(WorkspaceTools):
             head = 4_000 if name == "run_command" else MAX_RESULT_CHARS - 1_000
             tail = MAX_RESULT_CHARS - head
             cut = len(outcome.content) - MAX_RESULT_CHARS
-            outcome.content = (
-                f"{outcome.content[:head]}\n[... {cut} characters left out ...]\n"
-                f"{outcome.content[-tail:]}"
-            )
+            mark = f"[... {cut} characters left out ...]"
+            try:
+                kept = self.keep(outcome.content) if self.keep is not None else ""
+            except OSError:
+                kept = ""  # The mark then has no way to the whole; the head and tail stay.
+            if kept:
+                mark = f'[... {cut} characters left out: read_file with path "{KEPT_PREFIX}{kept}" gives all of it ...]'
+            outcome.content = f"{outcome.content[:head]}\n{mark}\n{outcome.content[-tail:]}"
         if name in WITH_INSTRUCTIONS and not outcome.failed and not outcome.declined:
             # After the cut: they have a limit of their own, and must arrive whole.
             outcome.content += await asyncio.to_thread(self._instructions_for, args)
@@ -671,6 +680,8 @@ class Toolbox(WorkspaceTools):
 
         Only for reading, only when one file fits, and the model is told.
         """
+        if str(args.get("path", "")).startswith(KEPT_PREFIX):
+            return args, ""
         try:
             relative, target = self._relative(args["path"])
         except (ToolError, RuntimeError, OSError):
@@ -731,6 +742,8 @@ class Toolbox(WorkspaceTools):
         )
 
     async def _tool_read_file(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
+        if str(args["path"]).startswith(KEPT_PREFIX):
+            return self._read_kept(str(args["path"])[len(KEPT_PREFIX) :], args)
         relative, target = self._readable(args["path"])
         if target.suffix.lower() == ".pdf":
             try:
@@ -742,37 +755,18 @@ class Toolbox(WorkspaceTools):
                 text += f"\n\n[{count - last} more pages; continue with start={last + 1}]"
             return ToolOutcome(text, note=_count(last - first + 1, "page"))
         text = self._read_text(target)
-        lines = text.splitlines()
-        try:
-            start = max(1, int(args.get("start") or 1))
-            wanted = int(args.get("end") or 0)
-        except (TypeError, ValueError) as exc:
-            raise ToolError("start and end must be line numbers") from exc
-        if start > max(1, len(lines)):
-            raise ToolError(f"{relative} has only {_count(len(lines), 'line')}")
-        if 0 < wanted < start:
-            raise ToolError("end must not be before start")
-        wanted = wanted if wanted > 0 else len(lines)
-        # Whole lines only: a gap in the middle would have to be read again.
-        shown: List[str] = []
-        room = MAX_RESULT_CHARS - 300
-        cut = False
-        for number, line in enumerate(lines[start - 1 : wanted][:MAX_READ_LINES], start):
-            if len(line) > room and not shown:
-                line = f"{line[:room]} [... {len(line) - room} characters more]"
-                cut = True
-            elif len(line) + 10 > room:
-                break
-            shown.append(f"{number}: {line}")
-            room -= len(shown[-1]) + 1
-        end = start - 1 + len(shown)
+        result = _numbered(text, relative, args)
         # Only a file that was shown whole may be replaced whole; a part or a cut line may not.
-        if start == 1 and end >= len(lines) and not cut:
+        if result.whole and not result.cut:
             self._seen[relative] = target.read_bytes()
-        body = "\n".join(shown)
-        if end < len(lines):
-            body += f"\n[{len(lines) - end} more lines; continue with start={end + 1}]"
-        return ToolOutcome(body or "(empty file)", note=_count(len(shown), "line"))
+        return result.outcome
+
+    def _read_kept(self, kept_id: str, args: Dict[str, Any]) -> ToolOutcome:
+        """A kept result, shown by line as a file is; only this conversation's own are kept."""
+        text = self.kept(kept_id) if self.kept is not None else None
+        if text is None:
+            raise ToolError(f"no kept result {kept_id!r} in this conversation")
+        return _numbered(text, f"{KEPT_PREFIX}{kept_id}", args).outcome
 
     async def _tool_search(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         pattern = str(args["pattern"])
@@ -2102,6 +2096,46 @@ def _only_crlf(data: bytes) -> bool:
 
 def _whole_word(name: str) -> Pattern[str]:
     return re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])")
+
+
+def _numbered(text: str, name: str, args: Dict[str, Any]) -> "_Shown":
+    """Lines of a text with numbers, from start to end, as much as one result holds."""
+    lines = text.splitlines()
+    try:
+        start = max(1, int(args.get("start") or 1))
+        wanted = int(args.get("end") or 0)
+    except (TypeError, ValueError) as exc:
+        raise ToolError("start and end must be line numbers") from exc
+    if start > max(1, len(lines)):
+        raise ToolError(f"{name} has only {_count(len(lines), 'line')}")
+    if 0 < wanted < start:
+        raise ToolError("end must not be before start")
+    wanted = wanted if wanted > 0 else len(lines)
+    # Whole lines only: a gap in the middle would have to be read again.
+    shown: List[str] = []
+    room = MAX_RESULT_CHARS - 300
+    cut = False
+    for number, line in enumerate(lines[start - 1 : wanted][:MAX_READ_LINES], start):
+        if len(line) > room and not shown:
+            line = f"{line[:room]} [... {len(line) - room} characters more]"
+            cut = True
+        elif len(line) + 10 > room:
+            break
+        shown.append(f"{number}: {line}")
+        room -= len(shown[-1]) + 1
+    end = start - 1 + len(shown)
+    body = "\n".join(shown)
+    if end < len(lines):
+        body += f"\n[{len(lines) - end} more lines; continue with start={end + 1}]"
+    whole = start == 1 and end >= len(lines)
+    return _Shown(ToolOutcome(body or "(empty file)", note=_count(len(shown), "line")), whole, cut)
+
+
+@dataclass
+class _Shown:
+    outcome: ToolOutcome
+    whole: bool
+    cut: bool
 
 
 def _count(number: int, one: str, many: str = "") -> str:

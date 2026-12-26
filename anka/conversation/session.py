@@ -16,11 +16,15 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from anka.protocols.messages import AnkaMessage, MessageRole
+from anka.screen.privacy import redact
 
 # The only names a conversation file may have; they are printed and typed after /resume.
 SESSION_ID = r"[A-Za-z0-9_.-]{1,128}"
 # How much of a request or of the text around a match a list shows.
 SHOWN_CHARS = 120
+# A result that is cut or left out is kept in full, up to this many characters.
+MAX_KEPT_CHARS = 2_000_000
+KEPT_ID = re.compile(r"[0-9a-f]{16}")
 # İ, ı, the Kelvin sign, and the dot above, as they are and as JSON escapes them.
 FOLDED_TO_PLAIN = (
     "\u0130",
@@ -244,6 +248,27 @@ class SessionManager:
             return json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise RuntimeError(f"{path} cannot be read: {exc}") from exc
+
+    def keep_result(self, text: str) -> str:
+        """Keep a result that the conversation cuts or leaves out; return its id.
+
+        Secrets are hidden as they are on the screen. The file lives in the session's folder.
+        """
+        folder = self.session_folder(self.get_or_create_session().session_id) / "results"
+        folder.mkdir(parents=True, exist_ok=True)
+        kept_id = uuid.uuid4().hex[:16]
+        (folder / f"{kept_id}.txt").write_text(redact(text[:MAX_KEPT_CHARS]), encoding="utf-8")
+        return kept_id
+
+    def read_result(self, kept_id: str) -> Optional[str]:
+        """What was kept under this id in the current conversation, or None."""
+        if not KEPT_ID.fullmatch(kept_id):
+            return None
+        folder = self.session_folder(self.get_or_create_session().session_id) / "results"
+        try:
+            return (folder / f"{kept_id}.txt").read_text(encoding="utf-8")
+        except OSError:
+            return None
 
     def remove(self, session_id: str) -> None:
         """Delete a conversation with everything kept beside it."""

@@ -68,7 +68,14 @@ from anka.agent.subagents import (
     SubAgentLedger,
     write_tools,
 )
-from anka.agent.tools import READ_ONLY_MODES, UNATTENDED, Toolbox, ToolOutcome, TurnContext
+from anka.agent.tools import (
+    KEPT_PREFIX,
+    READ_ONLY_MODES,
+    UNATTENDED,
+    Toolbox,
+    ToolOutcome,
+    TurnContext,
+)
 from anka.agent.websearch import WebSearch
 from anka.cli.language import t
 from anka.conversation.session import ConversationTurn, SessionManager
@@ -97,6 +104,7 @@ MAX_STEPS = 80
 logger = logging.getLogger("anka.agent.engine")
 
 MAX_OUTPUT_TOKENS = 8_192
+KEPT_MARK = re.compile(rf"{KEPT_PREFIX}([0-9a-f]{{16}})")
 # How often a model that said nothing is asked again, in other words, before the turn ends.
 MAX_EMPTY_REPLIES = 3
 EMPTY_NOTE = (
@@ -317,6 +325,8 @@ class Agent:
         # Whether the rule files of other coding tools count.
         self.other_rules = other_rules
         self.toolbox.hooks = hooks or Hooks()
+        self.toolbox.keep = self.sessions.keep_result
+        self.toolbox.kept = self.sessions.read_result
         # None: the user keeps no notes. Read-only ones are shown to the model, no more.
         self.toolbox.notes = notes
         self.toolbox.policy = policy or Policy()
@@ -1516,21 +1526,30 @@ class Agent:
                 if _can_be_left_out(message)
             )
             if waiting >= _leave_out_chars(window):
+                for message in self.messages[self._left_out_before : end]:
+                    if _can_be_left_out(message):
+                        self._keep_left_out(message)
                 self._left_out_before = end
                 # Instructions for folders came with such results; they come again.
                 if self.toolbox.instructions is not None:
                     self.toolbox.instructions.again()
         return [
-            AnkaMessage(
-                message.role,
-                f"[{len(message.content)} characters left out here to save room. "
-                "Call the tool again if you need them.]",
-                message.metadata,
-            )
+            AnkaMessage(message.role, _left_out_mark(message), message.metadata)
             if index < self._left_out_before and _can_be_left_out(message)
             else message
             for index, message in enumerate(self.messages)
         ]
+
+    def _keep_left_out(self, message: AnkaMessage) -> None:
+        """Keep what is left out, so that the mark can name the call that gives it back."""
+        if message.metadata.get("saved"):
+            return
+        found = KEPT_MARK.search(message.content)  # The tool kept it already, when it cut it.
+        try:
+            kept = found.group(1) if found else self.sessions.keep_result(message.content)
+        except OSError:
+            return  # The mark then only says to call the tool again.
+        message.metadata["saved"] = kept
 
     # Bookkeeping --------------------------------------------------------
 
@@ -1716,6 +1735,14 @@ def _leave_out_chars(window: int) -> int:
 def _is_local(model: str) -> bool:
     name = model.removeprefix(LOCAL_PREFIX)
     return ":" in name and "/" not in name
+
+
+def _left_out_mark(message: AnkaMessage) -> str:
+    kept = message.metadata.get("saved")
+    again = f'Read them with read_file path "{KEPT_PREFIX}{kept}", or call the tool again.'
+    if not kept:
+        again = "Call the tool again if you need them."
+    return f"[{len(message.content)} characters left out here to save room. {again}]"
 
 
 def _message(stored: Dict[str, Any]) -> AnkaMessage:
