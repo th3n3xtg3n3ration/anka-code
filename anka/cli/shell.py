@@ -63,6 +63,7 @@ from anka.cli import (
     away,
     board,
     free_notes,
+    helper_console,
     import_session,
     language,
     recipe_console,
@@ -1038,6 +1039,9 @@ class AnkaInteractiveShell:
 
     async def _command_recipe(self, argument: str) -> None:
         await recipe_console.command(self, argument)
+
+    async def _command_helper(self, argument: str) -> None:
+        await helper_console.command(self, argument)
 
     async def _command_plan(self, argument: str) -> None:
         self.state.mode = "plan"

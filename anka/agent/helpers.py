@@ -63,8 +63,6 @@ GOAL_LONG = "A goal has at most {limit} characters; this one has {count}"
 COMMAND_LONG = "A command has at most {limit} characters; this one has {count}"
 BUSY = "The helper's notes are busy: another window is changing them. Try again"
 TOO_MANY_CHANGES = "At most {limit} notes are written or struck in one run"
-LIMIT_TOOL = "Only the user starts a task; a helper cannot start one itself"
-NO_CHANGE_LEFT = "A helper run already finished its task; no more changes here"
 
 
 class HelperError(ValueError):
@@ -374,6 +372,17 @@ def notes_section(notes: List[str]) -> str:
         return ""
     lines = [f"- {note}" for note in notes if not looks_secret(note)]
     return "\n".join([f"{NOTES_HEAD}. {NOTES_RULE}", *lines]) if lines else ""
+
+
+def notes_for_run(root_path: Path, name: str) -> List[str]:
+    """The notes of a helper for a run that only reads them; nothing is written here."""
+    return HelperStore(root_path, name).notes()
+
+
+def instructions_with_notes(instructions: str, notes: List[str]) -> str:
+    """The helper's own instructions, then its notes as data; the instructions stay first."""
+    section = notes_section(notes)
+    return f"{instructions}\n\n{section}" if section else instructions
 
 
 NOTE_SPEC: Dict[str, Any] = {

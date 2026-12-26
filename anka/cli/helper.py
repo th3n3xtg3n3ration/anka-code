@@ -1,0 +1,425 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
+"""Helpers at the command line and in the console: list them, show a page, give tasks, work.
+
+The console and `anka helper` share the functions here; only the asking and printing differ.
+A run of a helper is one agent that reads and searches like a specialist, with the helper's
+own two tools. Only the user starts a run, and each run stays within the budget of the project.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import typer
+from rich.console import Console
+from rich.markup import escape
+from rich.text import Text
+
+from anka.agent import Agent
+from anka.agent.helpers import (
+    HelperError,
+    HelperRun,
+    HelperStore,
+    instructions_with_notes,
+)
+from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists
+from anka.cli import recipe as recipe_cli
+from anka.cli.language import t
+from anka.cli.ui.palette import LOOK
+from anka.cli.ui.style import printable
+from anka.conversation.session import SessionManager
+from anka.execution.checkpoint import CheckpointStore
+from anka.execution.validation import WorkspaceValidator
+from anka.gateway import TaskUsage
+
+MAX_ROUNDS = 5
+DEFAULT_ROUNDS = 5
+NO_HELPER = "There is no helper named {name}. A helper is an agent you describe in a file, such as .anka/agents/{name}.md"  # noqa: E501
+NONE_YET = "No helpers yet. Describe one in a file in .anka/agents or in your own agents folder."
+LINE = "{name}: {open} open, last result: {last}"
+PAGE_GOAL = "Goal: {text}"
+PAGE_COMMAND = "  it is done when this passes: {command}"
+PAGE_NO_GOAL = "No goal set. /helper NAME goal <sentence> sets one."
+PAGE_OPEN = "Open tasks"
+PAGE_DONE = "Last results"
+PAGE_NOTES = "Notes it wrote; they may be out of date"
+PAGE_NONE = "(none)"
+ASK_RUN = "Run {name}? A paid model may be used, up to {budget} USD in all. Type y to go on: "
+ASK_RUN_FREE = "Run {name}? Type y to go on: "
+REFUSED = "Nothing runs without a yes: answer in a terminal, or pass --yes."
+NO_OPEN = "No task is open for {name}."
+ROUND = "Round {number} of {limit} for the goal."
+GOAL_MET = "The goal is met: its command passes."
+GOAL_STUCK = "The helper says why not: {why}"
+GOAL_LIMIT = "The goal is not met after {limit} rounds. Run it again to go on."
+PRIVATE = "Helpers keep notes on this computer; a private conversation keeps none. /new ends it."
+CLEARED = "Everything {name} kept about this project is removed."
+CLEAR_ASK = "Remove everything {name} kept about this project? Type y to remove: "
+NOT_CLEARED = "Nothing was removed."
+FORGOT = "Struck: {text}"
+DONE_TASK = "Task {number} is {state}: {result}"
+NOT_STARTED = "Task {number} was not started: the budget is used up."
+NO_GOAL = "There is no goal to work toward. Set one with goal <sentence>."
+
+
+@dataclass
+class Result:
+    """What one task run left: its state and the answer shown to the user."""
+
+    number: int
+    state: str
+    text: str
+    cost: float = 0.0
+
+
+def find(root: Path, name: str) -> Specialist:
+    """The helper of this name; a HelperError with the reason when there is none."""
+    found = find_specialists(root)
+    key = name.strip().lower()
+    if key not in found:
+        raise HelperError(NO_HELPER, name=name)
+    return found[key]
+
+
+def store_of(root: Path, name: str) -> HelperStore:
+    return HelperStore(root, name)
+
+
+def listing(root: Path) -> List[Tuple[str, str, int, str]]:
+    """Each helper with its open tasks and last result, as (name, description, open, last)."""
+    rows = []
+    for name, item in find_specialists(root).items():
+        store = store_of(root, name)
+        open_count = sum(1 for task in store.tasks() if task["state"] == "open")
+        rows.append((name, item.description, open_count, store.last_result()))
+    return rows
+
+
+def page(store: HelperStore) -> List[str]:
+    """The lines of a helper's page: goal, open tasks, last results, notes."""
+    lines: List[str] = []
+    goal = store.goal()
+    if goal:
+        lines.append(t(PAGE_GOAL, text=goal["text"]))
+        if goal["command"]:
+            lines.append(t(PAGE_COMMAND, command=goal["command"]))
+    else:
+        lines.append(t(PAGE_NO_GOAL))
+    tasks = store.tasks()
+    lines.append(t(PAGE_OPEN))
+    open_tasks = [task for task in tasks if task["state"] in ("open", "doing")]
+    lines += [f"  {task['id']}. [{task['state']}] {task['text']}" for task in open_tasks]
+    if not open_tasks:
+        lines.append(f"  {t(PAGE_NONE)}")
+    lines.append(t(PAGE_DONE))
+    finished = [task for task in tasks if task["state"] in ("done", "failed")][-5:]
+    lines += [f"  {task['id']}. [{task['state']}] {task['result']}" for task in finished]
+    if not finished:
+        lines.append(f"  {t(PAGE_NONE)}")
+    lines.append(t(PAGE_NOTES))
+    lines += [f"  - {note}" for note in store.notes()] or [f"  {t(PAGE_NONE)}"]
+    return lines
+
+
+def add_task(store: HelperStore, text: str) -> Dict[str, Any]:
+    return store.add_task(text)
+
+
+async def run_task(
+    root: Path,
+    specialist: Specialist,
+    store: HelperStore,
+    gateway: Any,
+    model: str,
+    budget: float,
+    task: Dict[str, Any],
+) -> Result:
+    """Work on one open task with the helper's agent; the task ends done, failed or open again."""
+    number = task["id"]
+    store.set_state(number, "doing")
+    run = HelperRun(store, number)
+    usage = TaskUsage()
+    try:
+        with tempfile.TemporaryDirectory(prefix="anka-helper-") as folder:
+            agent = Agent(
+                gateway,
+                root,
+                session_manager=SessionManager(Path(folder) / "sessions"),
+                checkpoints=CheckpointStore(root, Path(folder) / "checkpoints"),
+                max_budget_usd=budget,
+            )
+            agent.toolbox.only = SPECIALIST_TOOLS
+            agent.toolbox.helper = run
+            agent.instructions = instructions_with_notes(specialist.instructions, store.notes())
+            agent.effort = specialist.effort or agent.effort
+            try:
+                found = await agent.run(
+                    task["text"],
+                    model=specialist.model or model,
+                    mode="research",
+                    into=usage,
+                )
+            finally:
+                agent.toolbox.close()
+    except RuntimeError as exc:  # The budget or a provider stopped the run: the task failed.
+        store.set_state(number, "failed", str(exc))
+        return Result(number, "failed", str(exc), usage.cost_usd)
+    except BaseException:  # Esc, a cancel or a crash: the task waits for the next start.
+        store.set_state(number, "open")
+        raise
+    answer = found.text or "(no answer)"
+    if run.finished is None:  # No task call: the answer is the result, counted as done.
+        store.set_state(number, "done", answer)
+        return Result(number, "done", answer, usage.cost_usd)
+    return Result(number, run.finished["state"], run.finished["result"], usage.cost_usd)
+
+
+async def work_one(
+    root: Path,
+    specialist: Specialist,
+    store: HelperStore,
+    gateway: Any,
+    model: str,
+    budget: float,
+    task: Dict[str, Any],
+) -> Result:
+    """Work on the task that was just given; the budget is the project's, as for every run."""
+    if budget <= 0:
+        return Result(task["id"], "open", t(NOT_STARTED, number=task["id"]))
+    return await run_task(root, specialist, store, gateway, model, budget, task)
+
+
+async def work_open(
+    root: Path,
+    specialist: Specialist,
+    store: HelperStore,
+    gateway: Any,
+    model: str,
+    budget: float,
+    only_first: bool = False,
+) -> List[Result]:
+    """Do the open tasks one after the other, sharing the budget; stop when it is spent."""
+    results: List[Result] = []
+    spent = 0.0
+    store.recover()
+    while True:
+        task = store.next_open()
+        if task is None:
+            break
+        left = budget - spent
+        if left <= 0:
+            results.append(Result(task["id"], "open", t(NOT_STARTED, number=task["id"])))
+            break
+        result = await run_task(root, specialist, store, gateway, model, left, task)
+        spent += result.cost
+        results.append(result)
+        if only_first:
+            break
+    return results
+
+
+async def pursue(
+    root: Path,
+    specialist: Specialist,
+    store: HelperStore,
+    gateway: Any,
+    model: str,
+    budget: float,
+    rounds: int = DEFAULT_ROUNDS,
+    say: Any = None,
+) -> str:
+    """Work toward the goal: a round is a task, and the command (if any) decides when it is met."""
+    goal = store.goal()
+    if goal is None:
+        raise HelperError(NO_GOAL)
+    limit = max(1, min(rounds, MAX_ROUNDS))
+    spent = 0.0
+    for number in range(1, limit + 1):
+        if say:
+            say(t(ROUND, number=number, limit=limit))
+        text = goal["text"]
+        if goal["command"]:
+            text += f" It is done when this command succeeds: {goal['command']}"
+        task = store.add_task(text)
+        left = budget - spent
+        if left <= 0:
+            return t(NOT_STARTED, number=task["id"])
+        result = await run_task(root, specialist, store, gateway, model, left, task)
+        spent += result.cost
+        if result.state == "failed":
+            return t(GOAL_STUCK, why=result.text)
+        if goal["command"]:
+            check = await WorkspaceValidator(root).condition_async(goal["command"], [])
+            if check.met:
+                return t(GOAL_MET)
+        else:
+            return result.text
+    return t(GOAL_LIMIT, limit=limit)
+
+
+def say_result(console: Console, result: Result) -> None:
+    shown = t(DONE_TASK, number=result.number, state=result.state, result=printable(result.text))
+    console.print(Text(shown, LOOK.good if result.state == "done" else LOOK.warn))
+
+
+def show_page(console: Console, store: HelperStore, name: str) -> None:
+    console.print(Text(f"{name}", LOOK.muted))
+    for line in page(store):
+        console.print(escape(printable(line)))
+
+
+def add_commands(
+    helper_app: typer.Typer,
+    root_option: Any,
+    resolve_workspace: Any,
+) -> None:
+    @helper_app.command("list")
+    def helper_list_cmd(root: Optional[Path] = root_option) -> None:
+        """List your helpers with their open tasks and last results."""
+        console, workspace = Console(), resolve_workspace(root)
+        rows = listing(workspace)
+        if not rows:
+            console.print(Text(t(NONE_YET), LOOK.muted))
+        for name, _description, open_count, last in rows:
+            console.print(escape(t(LINE, name=name, open=open_count, last=last or "-")))
+
+    @helper_app.command("show")
+    def helper_show_cmd(name: str, root: Optional[Path] = root_option) -> None:
+        """Show a helper's page: goal, open tasks, last results and notes."""
+        console, workspace = Console(), resolve_workspace(root)
+        try:
+            find(workspace, name)
+        except HelperError as exc:
+            console.print(Text(t(exc.template, **exc.values), LOOK.warn))
+            raise typer.Exit(code=1) from exc
+        show_page(console, store_of(workspace, name.lower()), name)
+
+    @helper_app.command("task")
+    def helper_task_cmd(
+        name: str,
+        words: List[str] = typer.Argument(None, help="The task"),  # noqa: B008
+        later: bool = typer.Option(False, "--later", help="Only add it; do not work now"),  # noqa: B008
+        yes: bool = typer.Option(False, "--yes", help="Work without asking"),  # noqa: B008
+        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),  # noqa: B008
+        root: Optional[Path] = root_option,
+    ) -> None:
+        """Give a helper a task; it works on it now unless --later is given."""
+        console, workspace = Console(), resolve_workspace(root)
+        text = " ".join(words or []).strip()
+        if not text:
+            raise typer.BadParameter(t("Say what the task is"))
+        try:
+            specialist = find(workspace, name)
+            store = store_of(workspace, specialist.name)
+            task = add_task(store, text)
+            if later:
+                console.print(Text(t("Task {number} is open.", number=task["id"]), LOOK.good))
+                return
+            gateway = recipe_cli.make_gateway()
+            used = model or gateway.default_model()
+            if not yes:
+                _ask(console, specialist.name, workspace, gateway, used)
+            results = [
+                asyncio.run(
+                    work_one(
+                        workspace,
+                        specialist,
+                        store,
+                        gateway,
+                        used,
+                        recipe_cli.budget_of(workspace),
+                        task,
+                    )
+                )
+            ]
+        except HelperError as exc:
+            console.print(Text(t(exc.template, **exc.values), LOOK.warn))
+            raise typer.Exit(code=1) from exc
+        for result in results:
+            say_result(console, result)
+
+    @helper_app.command("work")
+    def helper_work_cmd(
+        name: str,
+        yes: bool = typer.Option(False, "--yes", help="Work without asking"),  # noqa: B008
+        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),  # noqa: B008
+        root: Optional[Path] = root_option,
+    ) -> None:
+        """Do the open tasks of a helper, one by one, within the project's budget."""
+        console, workspace = Console(), resolve_workspace(root)
+        try:
+            specialist = find(workspace, name)
+            store = store_of(workspace, specialist.name)
+            gateway = recipe_cli.make_gateway()
+            used = model or gateway.default_model()
+            store.recover()  # A task an earlier stop left in progress is open again.
+            if store.next_open() is None:
+                console.print(Text(t(NO_OPEN, name=name), LOOK.muted))
+                return
+            if not yes:
+                _ask(console, specialist.name, workspace, gateway, used)
+            results = asyncio.run(
+                work_open(
+                    workspace, specialist, store, gateway, used, recipe_cli.budget_of(workspace)
+                )
+            )
+        except HelperError as exc:
+            console.print(Text(t(exc.template, **exc.values), LOOK.warn))
+            raise typer.Exit(code=1) from exc
+        for result in results:
+            say_result(console, result)
+
+    @helper_app.command("forget")
+    def helper_forget_cmd(
+        name: str,
+        words: List[str] = typer.Argument(None, help="The start of the note"),  # noqa: B008
+        root: Optional[Path] = root_option,
+    ) -> None:
+        """Strike one of a helper's notes."""
+        console, workspace = Console(), resolve_workspace(root)
+        try:
+            text = store_of(workspace, find(workspace, name).name).strike_note(
+                " ".join(words or [])
+            )
+        except HelperError as exc:
+            console.print(Text(t(exc.template, **exc.values), LOOK.warn))
+            raise typer.Exit(code=1) from exc
+        console.print(Text(t(FORGOT, text=text), LOOK.good))
+
+    @helper_app.command("clear")
+    def helper_clear_cmd(
+        name: str,
+        yes: bool = typer.Option(False, "--yes", help="Remove without asking"),  # noqa: B008
+        root: Optional[Path] = root_option,
+    ) -> None:
+        """Remove everything a helper kept about this project."""
+        console, workspace = Console(), resolve_workspace(root)
+        store = store_of(workspace, name.strip().lower())
+        if not yes:
+            if not recipe_cli._terminal():
+                console.print(Text(t(REFUSED), LOOK.warn))
+                raise typer.Exit(code=1)
+            if input(t(CLEAR_ASK, name=name)).strip().lower() not in ("y", "yes", "e", "evet"):
+                console.print(Text(t(NOT_CLEARED), LOOK.muted))
+                return
+        store.remove_all()
+        console.print(Text(t(CLEARED, name=name), LOOK.good))
+
+
+def _ask(console: Console, name: str, root: Path, gateway: Any, model: str) -> None:
+    """Ask before a paid run, the same way a recipe run asks; without a terminal, refuse."""
+    if not recipe_cli._terminal():
+        console.print(Text(t(REFUSED), LOOK.warn))
+        raise typer.Exit(code=1)
+    if recipe_cli.money_matters(gateway, model):
+        budget = recipe_cli.budget_of(root)
+        answer = input(t(ASK_RUN, name=name, budget=f"{budget:.2f}"))
+    else:
+        answer = input(t(ASK_RUN_FREE, name=name))
+    if answer.strip().lower() not in ("y", "yes", "e", "evet"):
+        raise typer.Exit(code=0)
