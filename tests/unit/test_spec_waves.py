@@ -135,3 +135,32 @@ def test_a_task_that_needs_another_is_not_started_before_it(repo):
     plan = spec.plan()
     assert [task.number for task in plan.tasks.values() if plan.ready(task)] == ["1", "2"]
     assert specs.spec_map(repo, spec)["waves"] == [["1", "2"], ["3"]]
+
+
+def test_a_task_in_a_wave_is_marked_running_while_it_runs_and_unmarked_when_cut_off(repo):
+    # The waves mark a task the way `anka spec run` does, also when the run is cancelled.
+    import io
+
+    from rich.console import Console
+
+    from anka.cli import specs as cli_specs
+
+    spec = specs.find_spec(repo, "adder")
+    seen = {}
+
+    class Cut(Exception):
+        pass
+
+    class Executor:
+        last_outcome = None
+
+        async def execute_autonomous_task(self, request, **options):
+            seen["running"] = specs.load_state(spec).get("tasks", {}).get("1", {}).get("running")
+            raise Cut()
+
+    task = spec.plan().tasks["1"]
+    console = Console(file=io.StringIO())
+    with pytest.raises(Cut):
+        asyncio.run(cli_specs._one_in_main(spec, console, lambda root: Executor(), task, 1.0))
+    assert seen["running"]  # Marked while it ran, by this process.
+    assert "running" not in specs.load_state(spec).get("tasks", {}).get("1", {})

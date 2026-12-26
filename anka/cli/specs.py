@@ -374,15 +374,19 @@ async def _one_in_main(
 ) -> Tuple[bool, float]:
     plan = spec.plan()
     show_task(console, spec, task)
-    executor = make_executor(spec.root)
-    applied = await executor.execute_autonomous_task(
-        specs.task_request(spec, task), approval_mode="Autonomous", max_budget_usd=budget
-    )
-    outcome = executor.last_outcome
-    assert outcome is not None
-    applied = applied and outcome.status == "applied"
-    reopened = specs.settle(spec, plan.states(), task.number if applied else "")
-    _record(spec, task, applied, outcome)
+    specs.mark_running(spec, task)
+    try:
+        executor = make_executor(spec.root)
+        applied = await executor.execute_autonomous_task(
+            specs.task_request(spec, task), approval_mode="Autonomous", max_budget_usd=budget
+        )
+        outcome = executor.last_outcome
+        assert outcome is not None
+        applied = applied and outcome.status == "applied"
+        reopened = specs.settle(spec, plan.states(), task.number if applied else "")
+        _record(spec, task, applied, outcome)
+    finally:
+        specs.clear_running(spec, task.number)
     if not applied:
         show_reopened(console, reopened)
         console.print(Text(f"! {t('Task {number} stays open.', number=task.number)}", LOOK.warn))
@@ -415,13 +419,19 @@ async def _side_by_side(
     async def carry_out(task: Task, session: worktree.Session) -> None:
         async with gate:
             show_task(console, spec, task)
-            executor = make_executor(session.folder)
-            applied = await executor.execute_autonomous_task(
-                specs.task_request(spec, task), approval_mode="Autonomous", max_budget_usd=budget
-            )
-            outcome = executor.last_outcome
-            assert outcome is not None
-            outcomes[task.number] = (applied and outcome.status == "applied", outcome)
+            specs.mark_running(spec, task)
+            try:
+                executor = make_executor(session.folder)
+                applied = await executor.execute_autonomous_task(
+                    specs.task_request(spec, task),
+                    approval_mode="Autonomous",
+                    max_budget_usd=budget,
+                )
+                outcome = executor.last_outcome
+                assert outcome is not None
+                outcomes[task.number] = (applied and outcome.status == "applied", outcome)
+            finally:
+                specs.clear_running(spec, task.number)
 
     await asyncio.gather(*(carry_out(task, item) for task, item in zip(wave, sessions)))
     spent = sum(outcome.usage.cost_usd for _, outcome in outcomes.values())
