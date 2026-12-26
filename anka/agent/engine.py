@@ -186,6 +186,21 @@ INTENT_NOTE = (
     "[Note: nothing was changed yet. If the request asks for a change, make it with the tools "
     "now. If it does not, leave the files alone and give your answer.]"
 )
+# After this many silent tool calls the model is asked for a word to the user.
+SILENT_CALLS = 5
+MAX_TELL_NOTES = 4
+TELL_NOTE = (
+    "\n\n[Note: the user has heard nothing for a while. Start your next reply with one short "
+    "sentence, in the user's language: what you found and what you do next. Put the next tool "
+    "call in the same reply.]"
+)
+# What someone says who has not finished yet; only read right after the note above.
+NEXT = re.compile(
+    r"\b(?:i will|i'll|i am going to|i'm going to|let me|next,? i)\b|\w+[ae]ca[gğ][ıi]m\b"
+    r"|\w+ece[gğ]im\b|\bşimdi\b.*\w+yorum\b",
+    re.IGNORECASE,
+)
+GO_ON_NOTE = "[Note: go on now with what you said. If all is done already, give your answer.]"
 LAST_STEP_NOTE = (
     "[Note: this is your last step for this request. Finish now, or say what is still open.]"
 )
@@ -870,6 +885,8 @@ class Agent:
         watch = StuckWatch()
         repairs = 0
         nudged = False
+        silent = tells = told = 0
+        asked_to_tell = False
         checked = told_leftovers = False
         lints, linted_revision = 0, -1
         plays_at_start, played_asked, kept_at = self.toolbox.page_plays, False, -1
@@ -902,9 +919,21 @@ class Agent:
                 early = await self._ask_together(calls, turn, model)
                 pictures: List[Dict[str, str]] = []
                 stuck = False
+                silent = len(calls) if text else silent + len(calls)
+                # A model that does not take the hint twice is left alone.
+                told = 0 if text and asked_to_tell else told
+                asked_to_tell = (
+                    not self.depth
+                    and silent >= SILENT_CALLS
+                    and tells < MAX_TELL_NOTES
+                    and told < 2
+                )
+                if asked_to_tell:
+                    silent, tells, told = 0, tells + 1, told + 1
                 for call in calls:
                     outcome = early.get(id(call)) or await self.toolbox.call(call, turn)
-                    self._add_result(call, outcome.content, outcome.failed)
+                    note = TELL_NOTE if asked_to_tell and call is calls[-1] else ""
+                    self._add_result(call, outcome.content + note, outcome.failed)
                     pictures += outcome.images
                     if outcome.declined:
                         report.status = "declined"
@@ -958,6 +987,10 @@ class Agent:
                     t("The model's reply was cut off at its length limit; Anka asks it to go on")
                 )
                 self._add(MessageRole.USER, CUT_OFF_NOTE)
+                continue
+            if asked_to_tell and len(text) < 500 and "?" not in text and NEXT.search(text):
+                asked_to_tell = False  # It told, and forgot the call that belongs to it.
+                self._add(MessageRole.USER, GO_ON_NOTE)
                 continue
             if self._says_it_will_change(request, text, turn):
                 self._intent_noted = True

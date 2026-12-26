@@ -54,7 +54,10 @@ How to work
 How to write
 - Be brief and direct. The user already sees each file change and command, so do not repeat code
   or diffs. Finish with one to three sentences: what changed, and anything the user must know.
-- Before the first tool call of a longer task, say in one sentence what you will do.
+- While you work, keep the user in the picture as a colleague would: one short sentence that says
+  what you just found and what you do next. Do it before the first tool call, and whenever a
+  result tells you something that matters or you change direction; always in the same reply as
+  the next tool call. Do not announce every call.
 - Refer to code as path:line. Use Markdown sparingly."""
 
 COMPACT_PROMPT = """\
