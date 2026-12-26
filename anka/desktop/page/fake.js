@@ -9,6 +9,20 @@
   const lines = (rows) => rows.map(([kind, old, next, text]) => ({ kind, old, new: next, text }))
   const data = {
     [shop]: {
+      stored: [{ id: 'session-eski1', title: 'Eski sepet işi', updated: '2026-12-20T10:00:00+03:00' }],
+      last_change: {
+        id: 'cp1',
+        description: 'Sepete indirim kodu',
+        files: [
+          {
+            path: 'shop/cart.py',
+            state: 'ok',
+            hunks: [
+              { added: 1, removed: 1, lines: lines([['-', 15, null, '    return amount'], ['+', null, 15, '    if code is None:']]) },
+            ],
+          },
+        ],
+      },
       changes: {
         files: [
           {
@@ -196,6 +210,44 @@
       if (name === 'undo') return { ok: true }
       if (name === 'run_task' || name === 'run_rest') return { ok: true }
       if (name === 'open_project') return { ok: true, project: null }
+      if (name === 'comment') {
+        const found = data[args.root]
+        const comment = { id: `c${Date.now()}`, path: args.path, line: args.line, text: 'def total(cart, code=None):', body: args.body, state: 'draft', conversation: '' }
+        found.comments = [...(found.comments || []), comment]
+        return { ok: true, comment }
+      }
+      if (name === 'drop_comment') {
+        const found = data[args.root]
+        found.comments = (found.comments || []).filter((item) => item.id !== args.id)
+        return { ok: true }
+      }
+      if (name === 'send_comments') {
+        const found = data[shop]
+        const drafts = (found.comments || []).filter((item) => item.state === 'draft')
+        found.comments = (found.comments || []).map((item) => ({ ...item, state: 'open', conversation: args.conversation }))
+        return { ok: true, sent: drafts.length }
+      }
+      if (name === 'take_back') {
+        const found = data[args.root]
+        found.last_change = null
+        return { ok: true, taken: [args.path] }
+      }
+      if (name === 'proof') {
+        return {
+          ok: true,
+          proof: {
+            command: 'python -m pytest -q',
+            items: [
+              { key: 'tests', checked: true, text: 'Tests passed: python -m pytest -q' },
+              { key: 'old_code', checked: false, text: 'Whether the new tests fail on the old code: not checked' },
+              { key: 'untested', checked: false, text: 'Lines no test reaches: not checked' },
+              { key: 'changed_tests', checked: true, text: 'Tests changed: shop/test_cart.py' },
+              { key: 'cost', checked: true, text: 'Cost of the task: $0.0123' },
+            ],
+          },
+        }
+      }
+      if (name === 'open_conversation') return { ok: true, conversation: { id: args.session, title: args.title, state: 'idle' } }
       return { ok: false, error: 'Bu komut bilinmiyor.' }
     },
   }

@@ -19,6 +19,8 @@
     sendError: '',
     specError: '',
     undoError: '',
+    reviewError: '', // comments, take-back and proof errors, shown beside the changes
+    commenting: '', // "path:line" of the line that gets a comment being written
   }
   const changed = new Set()
   const KINDS = {
@@ -183,6 +185,9 @@
     }
     const log = logOf(event.conversation)
     switch (event.type) {
+      case 'user':
+        log.items.push({ type: 'user', text: event.text })
+        break
       case 'said':
         addText(log, 'said', event.text)
         break
@@ -205,11 +210,13 @@
       case 'finished':
         log.running = false
         log.items.push({ type: 'end', reason: event.reason })
+        log.proofWanted = true
         changed.add(log.root)
         break
       case 'failed':
         log.running = false
         log.items.push({ type: 'failed', error: event.error })
+        log.proofWanted = true
         changed.add(log.root)
         break
       default:
@@ -231,6 +238,12 @@
       const roots = [...changed].filter(Boolean)
       changed.clear()
       await Promise.all(roots.map(refresh))
+      for (const [id, log] of Object.entries(state.logs)) {
+        if (!log.proofWanted) continue
+        log.proofWanted = false
+        const proof = await call('proof', { conversation: id })
+        log.proof = proof.ok ? proof.proof : null
+      }
       render()
     }
   }
@@ -267,6 +280,15 @@
             },
           ),
         )
+        const earlier = (data.stored || []).map((item) =>
+          sideItem(
+            item.title || t('untitled'),
+            t('earlier_conversation'),
+            'stored',
+            false,
+            () => openStored(entry.root, item),
+          ),
+        )
         const specs = (data.specs || []).map((spec) =>
           sideItem(
             spec.title,
@@ -285,7 +307,7 @@
           'section',
           { class: 'project' },
           node('h2', { text: entry.name }),
-          node('ul', {}, conversations, specs),
+          node('ul', {}, conversations, earlier, specs),
         )
       }),
     )
@@ -484,6 +506,7 @@
       body.replaceChildren(...items)
     }
     if (log && log.running) body.append(node('p', { class: 'thinking', role: 'status', text: t('thinking') }))
+    if (log && log.proof && !log.running) body.append(proofCard(log.proof))
     if (atBottom) body.scrollTop = body.scrollHeight
 
     const foot = $('foot')
@@ -696,23 +719,29 @@
     $('aside-note').textContent = t('spec_note')
   }
 
-  const diffLines = (given) =>
-    (given || []).map((line) => {
-      if (line.kind === '@') return node('div', { class: 'diff-line hunk' }, node('span', { class: 'n' }), node('span', { class: 'sign' }), node('span', { class: 'code', text: line.text }))
+  const diffLines = (given, path = '') =>
+    (given || []).flatMap((line) => {
+      if (line.kind === '@') return [node('div', { class: 'diff-line hunk' }, node('span', { class: 'n' }), node('span', { class: 'sign' }), node('span', { class: 'code', text: line.text }))]
       const kind = line.kind === '+' || line.kind === '-' ? line.kind : ' '
       const number = kind === '-' ? line.old : line.new
       const className = kind === '+' ? 'add' : kind === '-' ? 'del' : ''
-      return node(
-        'div',
-        { class: `diff-line ${className}` },
-        node('span', { class: 'n', text: number ?? '' }),
-        node('span', { class: 'sign', text: kind }),
-        node('span', { class: 'code', text: line.text }),
-      )
+      // Only lines of the new file take a comment: the number is where the comment points.
+      const commentable = Boolean(path) && kind !== '-' && number !== null && number !== undefined
+      const rows = [
+        node(
+          'div',
+          { class: `diff-line ${className}` },
+          commentable ? lineNumber(path, number) : node('span', { class: 'n', text: number ?? '' }),
+          node('span', { class: 'sign', text: kind }),
+          node('span', { class: 'code', text: line.text }),
+        ),
+      ]
+      if (commentable) rows.push(...lineComments(path, number))
+      return rows
     })
 
   const diffFile = (file) => {
-    const lines = diffLines(file.lines)
+    const lines = diffLines(file.lines, file.path)
     return [
       node(
         'div',
@@ -723,6 +752,238 @@
       ),
       lines.length ? node('div', { class: 'diff' }, lines) : node('p', { class: 'empty-note', text: t('no_diff') }),
     ]
+  }
+
+  // Review: comments on lines, taking back the last change, and the proof of a task.
+  const COMMENT_STATES = {
+    draft: 'comment_state_draft',
+    open: 'comment_state_open',
+    done: 'comment_state_done',
+  }
+  const TAKE_BACK_WHY = {
+    mixed: 'take_back_mixed',
+    changed: 'take_back_changed',
+    binary: 'take_back_binary',
+  }
+  const conversationOf = (root) => {
+    const sel = state.selected
+    if (!sel || sel.kind !== 'conversation' || sel.root !== root || !sel.id) return null
+    return (project(root).conversations || []).find((item) => item.id === sel.id) || null
+  }
+
+  const copyText = (text) => {
+    if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {})
+  }
+
+  const reviewed = async (answer, root) => {
+    state.reviewError = answer.ok ? '' : answer.error
+    if (answer.ok) await refresh(root)
+    render()
+  }
+
+  const lineNumber = (path, line) =>
+    node('button', {
+      type: 'button',
+      class: 'n line-button',
+      text: String(line),
+      'aria-label': t('comment_on_line', { line }),
+      onclick: () => {
+        state.commenting = `${path}:${line}`
+        state.reviewError = ''
+        render()
+      },
+    })
+
+  const commentNote = (item) =>
+    node(
+      'div',
+      { class: `comment-note ${item.state}` },
+      node('span', { class: 'comment-state', text: t(COMMENT_STATES[item.state] || 'comment_state_draft') }),
+      node('p', { text: item.body }),
+      item.state === 'draft'
+        ? node('button', {
+            type: 'button',
+            class: 'btn link',
+            text: t('comment_drop'),
+            onclick: async () => {
+              const root = currentRoot()
+              await reviewed(await call('drop_comment', { root, id: item.id }), root)
+            },
+          })
+        : '',
+    )
+
+  const lineComments = (path, line) => {
+    const root = currentRoot()
+    const found = (project(root).comments || []).filter((item) => item.path === path && item.line === line)
+    const rows = found.map(commentNote)
+    if (state.commenting === `${path}:${line}`) rows.push(commentForm(root, path, line))
+    return rows.map((row) => node('div', { class: 'comment-row' }, row))
+  }
+
+  const commentForm = (root, path, line) => {
+    const box = node('textarea', { rows: '2', 'aria-label': t('comment_label', { line }) })
+    const save = async () => {
+      const body = box.value.trim()
+      if (!body) return
+      const answer = await call('comment', { root, path, line, body })
+      if (answer.ok) state.commenting = ''
+      await reviewed(answer, root)
+    }
+    queueMicrotask(() => box.focus())
+    return node(
+      'form',
+      {
+        class: 'comment-form',
+        onsubmit: (event) => {
+          event.preventDefault()
+          save()
+        },
+      },
+      node('label', { class: 'sr', for: 'comment-box', text: t('comment_label', { line }) }),
+      Object.assign(box, { id: 'comment-box' }),
+      node(
+        'div',
+        { class: 'comment-actions' },
+        node('button', { type: 'submit', class: 'btn primary', text: t('comment_save') }),
+        node('button', {
+          type: 'button',
+          class: 'btn',
+          text: t('comment_cancel'),
+          onclick: () => {
+            state.commenting = ''
+            render()
+          },
+        }),
+      ),
+    )
+  }
+
+  const reviewPanels = (data, conversation) => {
+    const root = currentRoot()
+    const comments = data.comments || []
+    const drafts = comments.filter((item) => item.state === 'draft')
+    const panels = []
+    if (comments.length) {
+      panels.push(
+        node(
+          'section',
+          { class: 'review', 'aria-label': t('comments_title') },
+          node('h3', { text: t('comments_title') }),
+          node(
+            'ul',
+            { class: 'comment-list' },
+            comments.map((item) =>
+              node(
+                'li',
+                {},
+                node('code', { text: `${item.path}:${item.line}` }),
+                node('span', { class: 'comment-state', text: t(COMMENT_STATES[item.state] || 'comment_state_draft') }),
+              ),
+            ),
+          ),
+          node('p', { class: 'muted', text: conversation ? '' : t('comments_need_conversation') }),
+          node('button', {
+            type: 'button',
+            class: 'btn primary',
+            text: `${t('comments_send')} (${drafts.length})`,
+            hidden: !drafts.length,
+            disabled: !conversation,
+            onclick: async () => {
+              const answer = await call('send_comments', { conversation: conversation.id })
+              await reviewed(answer, root)
+            },
+          }),
+        ),
+      )
+    }
+    const change = data.last_change
+    if (change && change.files.length) {
+      panels.push(
+        node(
+          'section',
+          { class: 'last-change', 'aria-label': t('last_change_title') },
+          node('h3', { text: t('last_change_title') }),
+          node('p', { class: 'muted', text: change.description }),
+          change.files.map((file) => {
+            const whole = file.state === 'ok'
+            return node(
+              'div',
+              { class: 'taken-file' },
+              node(
+                'div',
+                { class: 'file-head' },
+                node('code', { text: file.path }),
+                whole ? '' : node('span', { class: 'note', text: t(TAKE_BACK_WHY[file.state] || 'take_back_changed') }),
+                node('button', {
+                  type: 'button',
+                  class: 'btn',
+                  text: t('take_back_file'),
+                  disabled: !whole,
+                  onclick: async () => reviewed(await call('take_back', { root, path: file.path }), root),
+                }),
+              ),
+              file.hunks.map((hunk, index) =>
+                node(
+                  'div',
+                  { class: 'hunk-block' },
+                  node('div', { class: 'diff' }, diffLines(hunk.lines)),
+                  node('button', {
+                    type: 'button',
+                    class: 'btn link',
+                    text: t('take_back_hunk'),
+                    disabled: !whole,
+                    onclick: async () =>
+                      reviewed(await call('take_back', { root, path: file.path, hunk: index }), root),
+                  }),
+                ),
+              ),
+            )
+          }),
+        ),
+      )
+    }
+    return panels
+  }
+
+  const proofCard = (proof) =>
+    node(
+      'section',
+      { class: 'proof', 'aria-label': t('proof_title') },
+      node('h2', { text: t('proof_title') }),
+      node(
+        'ul',
+        {},
+        proof.items.map((item) =>
+          node('li', { class: item.checked ? 'checked' : 'unchecked', text: item.text }),
+        ),
+      ),
+      proof.command
+        ? node(
+            'div',
+            { class: 'proof-command' },
+            node('span', { text: t('proof_try') }),
+            node('code', { text: proof.command }),
+            node('button', {
+              type: 'button',
+              class: 'btn',
+              text: t('copy'),
+              onclick: () => copyText(proof.command),
+            }),
+          )
+        : '',
+    )
+
+  const openStored = async (root, item) => {
+    const answer = await call('open_conversation', { root, session: item.id, title: item.title || '' })
+    if (!answer.ok) {
+      state.sendError = answer.error
+      render()
+      return
+    }
+    state.selected = { kind: 'conversation', root, id: item.id }
+    await refresh(root)
+    render()
   }
 
   const renderConversationAside = () => {
@@ -740,8 +1001,9 @@
         })
       : ''
     $('undo').hidden = !files.length
-    $('aside-error').textContent = state.undoError
+    $('aside-error').textContent = state.undoError || state.reviewError
     $('aside-body').replaceChildren(
+      ...reviewPanels(data, conversationOf(root)),
       ...(files.length ? files.flatMap(diffFile) : [node('p', { class: 'empty-note', text: t('changes_none') })]),
     )
     $('aside-note').textContent = data.ok === false ? data.error : ''

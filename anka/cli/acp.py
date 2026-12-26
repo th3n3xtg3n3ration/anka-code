@@ -13,6 +13,7 @@ import binascii
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -39,6 +40,7 @@ from anka.cli.language import t
 from anka.cli.ui.agent_view import BUSY_LABELS, EDITING, HIDDEN_START, REASONING, TEXT_CALL
 from anka.cli.ui.composer import MODES
 from anka.cli.ui.screen import plain
+from anka.conversation.session import SESSION_ID
 from anka.execution.changes import FileChange
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.gateway import AIGateway, resolve_default_model
@@ -352,7 +354,13 @@ class EditorEvents(AgentEvents):
     def notice(self, text: str) -> None:
         self._say(t(text), new=True)
 
+    def check(self, **fields: Any) -> None:
+        """What the engine checked, for the editor's proof: a fact, never a text for the user."""
+        self._update("anka_check", **fields)
+
     def tests(self, report: Any, attempt: int) -> None:
+        status = getattr(report.status, "value", str(report.status))
+        self.check(check="tests", status=status, commands=list(report.commands), attempt=attempt)
         if report.status is ValidationStatus.PASSED:
             title = t("Tests passed after the repair") if attempt else t("Tests passed")
             self._say(f"{title}: {', '.join(report.commands)}", new=True)
@@ -369,12 +377,16 @@ class EditorEvents(AgentEvents):
             self._say(f"{t('Not tested')}: {t(report.reason)}", new=True)
 
     def proof(self, proven: bool) -> None:
+        self.check(check="proof", proven=bool(proven))
         if proven:
             self._say(t("The tests fail without this change, so they check it"), new=True)
         else:
             self._say(t("The changed tests also pass without this change"), new=True)
 
     def untested(self, places: str) -> None:
+        self.check(
+            check="untested", places=[item.strip() for item in places.split(",") if item.strip()]
+        )
         self._say(f"{t('No test runs these new lines')}: {places}", new=True)
 
     # Questions ----------------------------------------------------------
@@ -550,6 +562,7 @@ class Server:
             "initialize": self._initialize,
             "authenticate": self._authenticate,
             "session/new": self._new_session,
+            "session/load": self._load_session,
             "session/prompt": self._prompt,
             "session/set_mode": self._set_mode,
         }
@@ -702,7 +715,7 @@ class Server:
             # Also to an editor that asked for another: it decides whether to go on.
             "protocolVersion": PROTOCOL_VERSION,
             "agentCapabilities": {
-                "loadSession": False,
+                "loadSession": True,
                 "promptCapabilities": {"image": True, "audio": False, "embeddedContext": True},
                 "mcpCapabilities": {"http": False, "sse": False},
             },
@@ -746,6 +759,72 @@ class Server:
         session = await asyncio.to_thread(self._open, root)
         self.sessions[session.id] = session
         return {"sessionId": session.id, "modes": self._modes(session)}
+
+    async def _load_session(self, _number: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        """Open a stored conversation: its transcript is sent again, then it goes on from there."""
+        name = params.get("sessionId")
+        if not isinstance(name, str) or not re.fullmatch(SESSION_ID, name):
+            raise Refused(NOT_FOUND, t("There is no conversation {name}", name=str(name)[:80]))
+        root = _folder(params.get("cwd"))
+        if name in self.sessions:
+            raise Refused(INVALID_REQUEST, t("This conversation is already open"))
+        if len(self.sessions) >= MAX_SESSIONS:
+            raise Refused(INVALID_REQUEST, t("Too many sessions are working at once"))
+        session = await asyncio.to_thread(self._open, root)
+        try:
+            stored = await asyncio.to_thread(session.agent.sessions.resume, name)
+            await asyncio.to_thread(session.agent.resume, name)
+        except (KeyError, RuntimeError, ValueError):
+            await session.close()
+            raise Refused(NOT_FOUND, t("There is no conversation {name}", name=name[:80])) from None
+        session.id = name
+        self.sessions[name] = session
+        self._replay(session, stored.messages)
+        return {"modes": self._modes(session)}
+
+    def _replay(self, session: Session, messages: List[Dict[str, Any]]) -> None:
+        """Tell the editor what the stored conversation said and did, in the order it went."""
+        for message in messages:
+            role, content = message.get("role"), message.get("content")
+            meta = message.get("metadata") if isinstance(message.get("metadata"), dict) else {}
+            if role == "user" and isinstance(content, str):
+                self._replayed(session, "user_message_chunk", content=_text(content))
+            elif role == "assistant":
+                if isinstance(content, str) and content:
+                    self._replayed(session, "agent_message_chunk", content=_text(content))
+                for call in meta.get("tool_calls", []):
+                    self._replayed_call(session, call)
+            elif role == "tool" and isinstance(meta.get("tool_call_id"), str):
+                status = "failed" if meta.get("is_error") else "completed"
+                text = content if isinstance(content, str) else ""
+                self._replayed(
+                    session,
+                    "tool_call_update",
+                    toolCallId=meta["tool_call_id"],
+                    status=status,
+                    content=[_content(text[:OUTPUT_CHARS])],
+                )
+
+    def _replayed(self, session: Session, name: str, **fields: Any) -> None:
+        self.notify(
+            "session/update", {"sessionId": session.id, "update": {"sessionUpdate": name, **fields}}
+        )
+
+    def _replayed_call(self, session: Session, call: Any) -> None:
+        if not isinstance(call, dict) or not isinstance(call.get("name"), str):
+            return
+        args = call.get("arguments") if isinstance(call.get("arguments"), dict) else {}
+        if call["name"] == "update_plan":
+            return
+        self._replayed(
+            session,
+            "tool_call",
+            toolCallId=str(call.get("id", "")),
+            title=_title(call["name"], args),
+            kind=KINDS.get(call["name"], "other"),
+            status="in_progress",
+            rawInput=_brief(args),
+        )
 
     def _open(self, root: Path) -> Session:
         """Build the agent as the console does."""
@@ -822,6 +901,7 @@ class Server:
         try:
             model = await asyncio.to_thread(self._model)
             report = await session.agent.run(request, model=model, mode=session.mode, images=images)
+            session.events.check(check="cost", cost_usd=float(report.usage.cost_usd))
             if not session.cancelled:
                 answer = {"result": {"stopReason": STOP_REASONS.get(report.status, "end_turn")}}
         except asyncio.CancelledError:

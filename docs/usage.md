@@ -433,6 +433,26 @@ the budget and the hiding of secrets work as in the console. Undo is the console
 Spec runs are `anka spec run`. The folders you open are remembered in the Anka folder; a
 folder that no longer exists is dropped. In the console, `/desktop` opens the window too.
 
+### Reviewing a change in the window
+
+Click a line number of a change (only lines of the new file take a comment) and write what
+you want changed there. Comments wait in the changes column until you press **Send comments**;
+they then go to the conversation as one request. Each comment carries its file, its line and
+the text of that line, as JSON data: the model weighs them and does not take a line as an
+order. A comment stays open until its line changes.
+
+The **Last change** part of the changes column takes back one file or one hunk of the last
+change, through the same restore points as `/undo`. A file that changed since the task is
+refused with the reason; take it back by hand then.
+
+When a task ends, its **Proof** card lists what was recorded: the test commands that ran and
+how they ended, whether the new tests fail on the old code, the lines no test reaches, the test
+files that changed, and the cost. Anything that was not recorded says "not checked". The
+command to run the tests yourself can be copied.
+
+Earlier conversations of the folder are listed under the conversations. Opening one shows its
+texts and steps again, and it goes on from there.
+
 The window is drawn by [pywebview](https://pywebview.flowrl.com). The first time, Anka asks
 whether to install it next to itself. On Linux it also needs GTK or Qt from your distribution.
 
