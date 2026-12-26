@@ -39,7 +39,7 @@ TEXTS: Dict[str, str] = {
     "step_failed": "failed",
     "composer_label": "Write to Anka",
     "composer_placeholder": "Tell Anka something",
-    "attach": "Add a picture or PDF",
+    "attach": "Attach file",
     "attachment_remove": "Remove {name}",
     "attachment_type": "{name} is not a picture or a PDF",
     "attachment_size": "{name} is too large",

@@ -35,7 +35,7 @@ LANGUAGES = {
 FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
-    "Add a picture or PDF": "Resim ya da PDF ekle",
+    "Attach file": "Dosya ekle",
     "Remove {name}": "{name} dosyasını kaldır",
     "{name} is not a picture or a PDF": "{name} bir resim ya da PDF değil",
     "{name} is too large": "{name} çok büyük",
