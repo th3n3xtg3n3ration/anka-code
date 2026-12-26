@@ -353,3 +353,35 @@ def test_gaps_are_shown_only_for_the_text_they_were_found_in(tmp_path):
     reword(spec, "return their sum", "return their total")
     assert specs.spec_map(tmp_path, spec)["gaps"] == []
     assert specs.CHECK_TEXT_REQUEST in specs.check_text_request(spec)
+
+
+def test_a_comment_is_kept_on_its_line_until_a_change_answers_it(tmp_path):
+    spec = make(tmp_path)
+    comment = specs.add_comment(spec, "requirements.md", 3, "  say what fast means  ")
+    assert comment["state"] == "open" and comment["body"] == "say what fast means"
+    assert comment["text"] == "## Introduction"
+    assert specs.open_comments(spec) == [comment]
+    assert specs.spec_map(tmp_path, spec)["comments"][0]["id"] == comment["id"]
+    specs.mark_comments(spec, [comment["id"]], "answered")
+    assert specs.open_comments(spec) == []
+    assert specs.spec_map(tmp_path, spec)["comments"][0]["state"] == "answered"
+
+
+def test_a_comment_needs_a_spec_file_a_real_line_and_words(tmp_path):
+    spec = make(tmp_path)
+    with pytest.raises(SpecError, match="not on"):
+        specs.add_comment(spec, "design.py", 1, "x")
+    with pytest.raises(SpecError, match="has no line"):
+        specs.add_comment(spec, "tasks.md", 999, "x")
+    with pytest.raises(SpecError, match="needs words"):
+        specs.add_comment(spec, "tasks.md", 1, "   ")
+
+
+def test_comments_on_one_file_are_sent_together_as_a_change_of_that_file(tmp_path):
+    spec = make(tmp_path)
+    first = specs.add_comment(spec, "tasks.md", 1, "split this")
+    second = specs.add_comment(spec, "tasks.md", 3, "name the file")
+    request = specs.comments_request(spec, "tasks.md", [first, second])
+    assert "Change specs/adder/tasks.md" in request and "Change only that file" in request
+    assert "split this" in request and "name the file" in request
+    assert "(the line says: - [x] 1. Add the function)" in request

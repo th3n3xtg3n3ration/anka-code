@@ -212,7 +212,18 @@ class AnkaInteractiveShell:
                 "/mcp": lambda: ("restart",),
                 "/comments": lambda: ("everyone",),
                 "/memory": lambda: ("add", "remove", "edit"),
-                "/spec": lambda: ("new", "list", "run", "update", "check", "check-text", "bug"),
+                "/spec": lambda: (
+                    "new",
+                    "list",
+                    "run",
+                    "update",
+                    "check",
+                    "check-text",
+                    "bug",
+                    "comment",
+                    "comments",
+                    "send",
+                ),
                 "/goal": lambda: ("clear",),
             },
             extra_commands=self._own_command_names,
@@ -1593,7 +1604,13 @@ class AnkaInteractiveShell:
         action, _, rest = argument.partition(" ")
         name, _, more = rest.strip().partition(" ")
         try:
-            if action == "new":
+            if action == "comment":
+                self._spec_comment(rest.strip())
+            elif action == "comments":
+                self._spec_comments(name)
+            elif action == "send":
+                await self._spec_send(name)
+            elif action == "new":
                 await self._spec_new(name, more.strip())
             elif action == "run":
                 await self._spec_run(name, more.strip())
@@ -1716,6 +1733,52 @@ class AnkaInteractiveShell:
         self._spec_written(spec, specs.TASKS)
         ready = t("The bug spec is ready. /spec run {name} carries out its first step.", name=name)
         self.console.print(Text(ready, LOOK.muted))
+
+    def _spec_comment(self, rest: str) -> None:
+        """A comment on one line of a spec file; it waits until /spec send answers it."""
+        usage = "/spec comment <name> <file> <line> <what to change>"
+        parts = rest.split(maxsplit=3)
+        if len(parts) < 4 or not parts[2].isdigit():
+            raise RuntimeError(t("Usage: {usage}", usage=usage))
+        name, file, line, body = parts[0], parts[1], int(parts[2]), parts[3]
+        spec = specs.find_spec(self.root_path, name)
+        comment = specs.add_comment(spec, file, line, body)
+        kept = t(
+            "Comment {id} on {file} line {line} is kept", id=comment["id"], file=file, line=line
+        )
+        self.console.print(Text.assemble(("✓ ", LOOK.good), printable(kept)))
+
+    def _spec_comments(self, name: str) -> None:
+        spec = specs.find_spec(self.root_path, name)
+        open_ones = [item for item in specs.open_comments(spec)]
+        if not open_ones:
+            self.console.print(Text(t("No open comments on {name}.", name=name), LOOK.muted))
+            return
+        for item in open_ones:
+            where = f"{item['id']} {item['file']}:{item['line']}"
+            self.console.print(Text(f"{where}  {printable(item['body'])}", LOOK.muted))
+
+    async def _spec_send(self, name: str) -> None:
+        """Send the open comments of each file together; the file is changed by a normal edit that
+        the user approves, and only then are its comments answered."""
+        spec = specs.find_spec(self.root_path, name)
+        for file in specs.FILES:
+            items = [item for item in specs.open_comments(spec) if item["file"] == file]
+            if not items:
+                continue
+            ids = [item["id"] for item in items]
+            specs.mark_comments(spec, ids, "sent")
+            report = await self._run_agent(
+                specs.comments_request(spec, file, items), mode="ask", typed=""
+            )
+            answered = report.status == "done" and spec.relative(file) in report.changed
+            specs.mark_comments(spec, ids, "answered" if answered else "open")
+            if answered:
+                done = t("{path} is changed; its comments are answered", path=spec.relative(file))
+                self.console.print(Text.assemble(("✓ ", LOOK.good), printable(done)))
+            else:
+                kept = t("{path} was not changed: its comments stay open", path=spec.relative(file))
+                self.console.print(Text(f"! {kept}", LOOK.warn))
 
     async def _spec_check_text(self, name: str) -> None:
         """Look for contradictions, unclear words and missing cases before work starts. One model

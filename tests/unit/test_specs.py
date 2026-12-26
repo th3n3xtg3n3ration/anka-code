@@ -12,6 +12,7 @@ from rich.console import Console
 from typer.testing import CliRunner
 
 from anka.agent import specs
+from anka.agent.engine import TurnReport
 from anka.agent.specs import SpecError
 from anka.cli import language
 from anka.cli.main import app
@@ -548,3 +549,35 @@ def test_a_bug_spec_is_three_files_with_the_same_steps(console_shell, monkeypatc
     assert states == {"1": ["1", "2"], "2": ["3"]}
     with pytest.raises(RuntimeError, match="Usage"):
         console_shell.run("/spec bug onlyname")
+
+
+def test_a_comment_is_answered_by_a_change_of_its_file_only(console_shell, monkeypatch):
+    spec = make_spec(Path.cwd())
+    printed = console_shell.run("/spec comment adder tasks.md 1 split this into two steps")
+    assert "is kept" in printed
+    listed = console_shell.run("/spec comments adder")
+    assert "split this into two steps" in listed and "tasks.md:1" in listed
+    asked = []
+
+    async def fake_agent(request, mode="", typed=""):
+        asked.append((request, mode))
+        write("specs/adder/tasks.md", PLAN.replace("- [ ] 2.", "- [ ] 2a."))
+        return TurnReport(status="done", changed=["specs/adder/tasks.md"])
+
+    monkeypatch.setattr(console_shell, "_run_agent", fake_agent)
+    console_shell.run("/spec send adder")
+    assert asked and asked[0][1] == "ask"  # Every edit of a comment is asked about first.
+    assert "split this into two steps" in asked[0][0]
+    assert "specs/adder/tasks.md" in asked[0][0]
+    assert specs.open_comments(spec) == []
+    assert specs.spec_map(Path.cwd(), spec)["comments"][0]["state"] == "answered"
+
+    console_shell.run("/spec comment adder tasks.md 1 one more")
+    monkeypatch.setattr(
+        console_shell,
+        "_run_agent",
+        lambda *_a, **_k: asyncio.sleep(0, TurnReport(status="declined")),
+    )
+    printed = console_shell.run("/spec send adder")
+    assert "stay open" in printed
+    assert len(specs.open_comments(spec)) == 1

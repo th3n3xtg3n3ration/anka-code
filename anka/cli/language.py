@@ -1685,6 +1685,13 @@ TURKISH: Dict[str, str] = {
     "The bug spec is ready. /spec run {name} carries out its first step.": "Hata belirtimi hazır. /spec run {name} ilk adımı yürütür.",
     "The spec {name} exists already. /spec run {name} works on it": "{name} belirtimi zaten var. /spec run {name} onunla çalışır",
     "{path} was not written. /spec bug {name} tries again.": "{path} yazılmadı. /spec bug {name} yeniden dener.",
+    "Comment {id} on {file} line {line} is kept": "{id} numaralı yorum {file} dosyasının {line}. satırında tutuldu",
+    "No open comments on {name}.": "{name} üzerinde açık yorum yok.",
+    "{path} is changed; its comments are answered": "{path} değişti; yorumları yanıtlandı",
+    "{path} was not changed: its comments stay open": "{path} değişmedi: yorumları açık kalıyor",
+    "A comment goes on requirements, design or tasks, not on {file}": "Yorum gereksinimler, tasarım ya da görevler üzerine yazılır, {file} üzerine değil",
+    "{file} has no line {line}": "{file} dosyasında {line}. satır yok",
+    "A comment needs words: /spec comment <name> <file> <line> <what to change>": "Yorum sözcük ister: /spec comment <ad> <dosya> <satır> <ne değişsin>",
     "A task it depends on was finished with the old text": "Bağlı olduğu bir görev eski metinle bitirildi",
     "Its tests pass, and they fail without the change": "Testleri geçiyor ve değişiklik olmadan başarısız oluyorlar",
 }
