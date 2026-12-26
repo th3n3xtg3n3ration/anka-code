@@ -117,7 +117,7 @@ WORDS = re.compile(r"[-/:_\s]|\.(?=\D)|(?<=\D)\.")
 QUOTES = " \t\"'`*"
 EFFORTS = ("low", "medium", "high", "off")
 # The actions whose argument the model chooses; the others take none, or the user's words.
-MODEL_ARGUMENT = frozenset({"loop", "language", "effort", "queue_cancel", "comments"})
+MODEL_ARGUMENT = frozenset({"loop", "language", "effort", "queue_cancel", "comments", "point"})
 USER_WORDS = frozenset({"plan", "queue_add", "remember"})
 # Asked about although a strong model's choice would run: a wrong undo or new loses work, and
 # the others are named like things people have built ("rename cart.py", "add a dark theme").

@@ -8,6 +8,7 @@ import getpass
 import logging
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -34,7 +35,7 @@ from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
-from anka.agent import Agent, TurnReport, context_view, specs
+from anka.agent import Agent, TurnReport, context_view, point, specs
 from anka.agent.documents import find_documents
 from anka.agent.goal import Goal, describe_goal, parse_goal, run_goal
 from anka.agent.hooks import Hooks
@@ -245,6 +246,9 @@ class AnkaInteractiveShell:
         }
         # Requests as the user typed them, unlike those that commands write.
         self._plain: set[str] = set()
+        # The element pointed at on a page, and its note; it goes with the next request once.
+        self._pointed: Optional[Tuple[point.Mark, str]] = None
+        self._point_waiting = False
         self._work: Optional[asyncio.Task[None]] = None
         self._inbox: Optional[asyncio.Queue[str]] = None
         # The /loop timer, and the task that hands its request to the console.
@@ -574,6 +578,7 @@ class AnkaInteractiveShell:
         images, problems = await asyncio.to_thread(find_images, typed, self.root_path)
         documents, attached, unread = await asyncio.to_thread(find_documents, typed, self.root_path)
         problems += unread
+        text, pictures = self._with_point(text, pictures)
         images = [*images, *pictures]
         if self.mcp.servers and RESOURCE_MENTION.search(typed):
             await self._start_mcp()
@@ -1339,6 +1344,54 @@ class AnkaInteractiveShell:
         )
         self.console.print(Text(printable(answer) or t("(no answer)")))
         self.console.print()
+
+    async def _command_point(self, argument: str) -> None:
+        if argument.strip() == "again":
+            await self._point_again()
+            return
+        try:
+            parts = shlex.split(argument)
+        except ValueError as exc:
+            raise RuntimeError(t("Put the selector in quotes if it has spaces")) from exc
+        if len(parts) < 2:
+            raise RuntimeError(t("Usage: {usage}", usage="/point <page> <selector> [note]"))
+        root = self.root_path
+        url = point.address_of(root, parts[0], point.project_inside(root))
+        mark = await asyncio.to_thread(
+            point.mark_selector,
+            self.agent.toolbox.browser,
+            root,
+            url,
+            point.DEFAULT_WIDTH,
+            parts[1],
+        )
+        self._pointed = (mark, " ".join(parts[2:]))
+        self._point_waiting = True
+        self.console.print(f"[green]✓[/green] {t('This element goes with your next message.')}")
+        for line in point.describe(mark):
+            self.console.print(Text(f"  {line}"))
+        for item in mark.sources:
+            self.console.print(Text(f"  {t('Likely in')} {item}"))
+
+    async def _point_again(self) -> None:
+        if self._pointed is None:
+            raise RuntimeError(t("Point at an element first: /point <page> <selector> [note]"))
+        mark, _note = self._pointed
+        check = await asyncio.to_thread(
+            point.check, self.agent.toolbox.browser, self.root_path, mark
+        )
+        for line in point.render_check(check):
+            self.console.print(Text(f"  {line}"))
+
+    def _with_point(
+        self, text: str, pictures: Sequence[Dict[str, str]]
+    ) -> Tuple[str, Sequence[Dict[str, str]]]:
+        """The request, with the pointed element added to it once, as data."""
+        if self._pointed is None or not self._point_waiting:
+            return text, pictures
+        self._point_waiting = False
+        block, images = point.attachment(self._pointed[0], self._pointed[1])
+        return f"{text}\n\n{block}", [*pictures, *images]
 
     async def _command_copy(self, _argument: str) -> None:
         text = self.view.last_answer
