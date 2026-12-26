@@ -1543,6 +1543,16 @@ class AnkaInteractiveShell:
         )
         self.agent.tell(f"the user brought the second way in: {', '.join(written)}")
         self.agent.toolbox.forget()
+        # The main folder holds other work too: its own tests say whether all of it still works.
+        result = await asyncio.to_thread(self._tests_of, way.main)
+        self.console.print(Text(t("Tests in the main folder: {result}", result=result), LOOK.muted))
+        if result == t("failed"):
+            self.console.print(
+                Text(
+                    t("The tests fail in the main folder now. Undo takes the kept result back."),
+                    LOOK.muted,
+                )
+            )
         if ways.way_of(self.root_path) is not None:
             self._hand_over_to_main(way)
 

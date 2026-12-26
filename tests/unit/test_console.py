@@ -1015,3 +1015,38 @@ def test_keep_first_goes_back_to_the_first_way_and_the_copy_stays(
     assert console_shell.handoff[0] == "" and way.path.is_dir()
     assert (project / "a.txt").read_text(encoding="utf-8") == "one\n"
     assert (way.path / "a.txt").read_text(encoding="utf-8") == "second\n"
+
+
+def test_after_a_keep_the_main_folders_tests_are_run_and_a_failure_is_said(
+    console_shell, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    project = Path.cwd()
+    git = ["git", "-c", "user.name=Test", "-c", "user.email=test@localhost"]
+    subprocess.run(["git", "init", "-q"], check=True)
+    (project / "a.txt").write_text("base\n", encoding="utf-8")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "base"], check=True)
+    checkpoint = console_shell.agent.checkpoints.begin("first")
+    checkpoint.write("a.txt", b"one\n")
+    checkpoint.finish()
+    console_shell.agent.points = [RewindPoint("first", 0, 0, checkpoint.id)]
+    console_shell.agent.sessions.get_or_create_session().turns.append(
+        ConversationTurn("t1", "first", "One.")
+    )
+    state, _unknown = ways.start_state(project, checkpoint.id)
+    way = ways.finish(ways.make(project, checkpoint.id, state), console_shell.agent, 0, "first")
+    (way.path / "a.txt").write_bytes(b"second\n")
+
+    async def yes(_title, _options, _selected=None):
+        return "yes"
+
+    monkeypatch.setattr(console_shell.screen, "choose_async", yes)
+    monkeypatch.setattr(
+        console_shell,
+        "_tests_of",
+        lambda folder: "failed" if folder.resolve() == project.resolve() else "passed",
+    )
+    output = console_shell.run("/keep")
+    assert "Tests in the main folder: failed" in output
+    assert "Undo takes the kept result back" in output
