@@ -565,7 +565,8 @@ def test_live_file_follows_the_run_and_is_removed_at_the_end(tmp_path, config_ho
     watch.begin("Fix the parser", "Ask", "model-x")
     files = _live_files(config_home)
     assert len(files) == 1
-    assert os.stat(files[0]).st_mode & 0o777 == 0o600
+    if os.name != "nt":  # Windows has no such bits; the user folder protects the file there.
+        assert os.stat(files[0]).st_mode & 0o777 == 0o600
     watch.plan([{"step": "Read the parser", "status": "in_progress"}])
     watch.tool_started("read_file", {"path": "parser.py"})
     seen = []

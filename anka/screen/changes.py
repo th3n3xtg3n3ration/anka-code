@@ -166,7 +166,10 @@ def _fingerprint(root: Path, rel: str, algo: str) -> Optional[Fingerprint]:
     """The fingerprint of a project file; links are described by their target, never followed."""
     path = root / rel
     if path.is_symlink():
-        target = os.fsencode(os.readlink(path))
+        name = os.readlink(path)
+        if os.name == "nt":  # Git records a link without the \\?\ prefix, with forward slashes.
+            name = (name[4:] if name.startswith("\\\\?\\") else name).replace("\\", "/")
+        target = os.fsencode(name)
         return Fingerprint(
             _blob_id(algo, target), "", hashlib.sha256(target).hexdigest(), len(target), True
         )

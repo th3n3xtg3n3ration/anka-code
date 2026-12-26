@@ -839,7 +839,8 @@ git:
 ```
 
 When a request in the console changed files and its tests passed, Anka commits
-exactly those files, with the request's first words as the message. It leaves out:
+exactly those files, with the request's first words as the message. On Windows outside WSL tests do not run,
+so nothing is committed there. It leaves out:
 
 - files that already had changes before the request, and anything you staged yourself;
 - files that you saved while the request ran;

@@ -86,7 +86,8 @@ def test_a_trajectory_file_is_private_even_when_it_existed_before(tmp_path):
     writer = Trajectory.create(path)
     writer.write("notice", text="new")
     writer.close()
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert [item["text"] for item in lines_of(path)] == ["new"]  # Replaced, not appended.
 
 

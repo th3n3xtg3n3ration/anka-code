@@ -11,6 +11,7 @@ from anka.cli.config import ConfigManager
 from anka.execution import autocommit
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
 from tests.scripted import ScriptedGateway, call
+from tests.unit.test_agent import needs_sandbox
 from tests.unit.test_console import console_shell  # noqa: F401
 
 
@@ -189,6 +190,7 @@ def test_the_console_commits_only_after_passed_tests(console_shell, status, comm
     assert (git(root, "status", "--porcelain") == "") is committed
 
 
+@needs_sandbox  # Without one the tests do not run, so nothing is committed.
 def test_a_full_console_turn_with_real_tests_commits_its_change(console_shell):  # noqa: F811
     root = _console_repo(console_shell)
     console_shell.cfg.git.auto_commit = True
