@@ -302,6 +302,33 @@ TURKISH: Dict[str, str] = {
     "Pull requests need the GitHub CLI: https://cli.github.com": "Pull request için GitHub CLI gerekli: https://cli.github.com",
     "No program is running.": "Çalışan program yok.",
     "Running programs. Stop one?": "Çalışan programlar. Biri durdurulsun mu?",
+    "Loop started: {what}": "Döngü başladı: {what}",
+    "Loop stopped: {reason}": "Döngü durdu: {reason}",
+    "No loop runs. /loop 5m <request> starts one.": "Döngü yok. /loop 5m <istek> başlatır.",
+    "No loop runs.": "Döngü çalışmıyor.",
+    "A loop runs already. /loop stop ends it.": "Bir döngü zaten çalışıyor. /loop stop bitirir.",
+    "every {interval}: {request} (run {runs} of {allowed})": (
+        "{interval} bir: {request} (çalışma {runs} / {allowed})"
+    ),
+    "stopped by you": "siz durdurdunuz",
+    "a permission was declined": "bir izin reddedildi",
+    "the run limit is reached": "çalışma sınırına ulaşıldı",
+    "the session budget is used up": "oturum bütçesi bitti",
+    "the interval looks like 90s, 5m or 2h": "aralık 90s, 5m ya da 2h gibi olmalı",
+    "the shortest interval is 1m": "en kısa aralık 1m",
+    "Run a request again on a timer; /loop stop ends it": (
+        "Bir isteği zamanlayıcıyla yeniden çalıştırır; /loop stop bitirir"
+    ),
+    'Program {number} printed a line matching "{pattern}": {line}': (
+        'Program {number} "{pattern}" ile eşleşen bir satır yazdı: {line}'
+    ),
+    'Program {number} printed a line matching "{pattern}": {line} ({skipped} more matches were left out)': (
+        'Program {number} "{pattern}" ile eşleşen bir satır yazdı: {line} ({skipped} eşleşme daha atlandı)'
+    ),
+    "Program {number} ended: {state}": "Program {number} bitti: {state}",
+    'Program {number}: no more matches are reported for "{pattern}"': (
+        'Program {number}: "{pattern}" için daha fazla eşleşme bildirilmeyecek'
+    ),
     "Stopped.": "Durduruldu.",
     "There is nothing to export yet": "Henüz kaydedilecek bir şey yok",
     "{path} already exists": "{path} zaten var",

@@ -51,6 +51,7 @@ from anka.cli.context import WorkspaceDetector
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, CredentialManager
 from anka.cli.diagnostics import render_checks, run_checks
 from anka.cli.language import counted, t
+from anka.cli.loop import TimedLoop, parse_interval, run_timer
 from anka.cli.notify import Notifier
 from anka.cli.rules import render_rules
 from anka.cli.specs import said, show_done, show_reopened, show_specs, show_task
@@ -184,6 +185,8 @@ class AnkaInteractiveShell:
             self.root_path, validation.commands, validation.timeout_seconds
         )
         self.programs = Programs(self.root_path)
+        self.programs.is_busy = lambda: self._work is not None
+        self.programs.notice = self._program_notice
         self.mcp = McpHub(self.cfg.mcp_servers, self.root_path)
         # What Anka noted about this project; None when the user switched that off.
         self.notes = Notes(self.root_path) if self.cfg.memory else None
@@ -214,6 +217,9 @@ class AnkaInteractiveShell:
         self._plain: set[str] = set()
         self._work: Optional[asyncio.Task[None]] = None
         self._inbox: Optional[asyncio.Queue[str]] = None
+        # The /loop timer, and the task that hands its request to the console.
+        self._timer: Optional[TimedLoop] = None
+        self._timer_task: Optional[asyncio.Future[None]] = None
 
     @property
     def state(self) -> ComposerState:
@@ -257,6 +263,7 @@ class AnkaInteractiveShell:
         try:
             await self.screen.run(self._serve)
         finally:
+            self._stop_timer("", show=False)
             self.programs.close()
             await self.mcp.close()
 
@@ -265,6 +272,9 @@ class AnkaInteractiveShell:
         self._inbox = asyncio.Queue()
         while True:
             text = await self._inbox.get()
+            if text in self.screen.withdrawn:  # Taken back for editing meanwhile.
+                self.screen.withdrawn.remove(text)
+                continue
             if text in self.screen.later:
                 self.screen.later.remove(text)
             self._work = asyncio.ensure_future(self._handle_and_report(text))
@@ -335,6 +345,7 @@ class AnkaInteractiveShell:
 
     def _interrupt(self) -> bool:
         """Stop the current work, and hand back what was typed for it."""
+        self._stop_timer(t("stopped by you"))
         if self._work is None or self._work.done():
             return False
         typed, self.screen.waiting = self.screen.waiting, []
@@ -440,6 +451,8 @@ class AnkaInteractiveShell:
             window = self.gateway.context_window(model)
             self.state.context = self.agent.context_tokens / window
         self._count(report.usage.total_tokens, report.usage.cost_usd)
+        if report.status == "declined":
+            self._stop_timer(t("a permission was declined"))
         if report.status == "refused":
             said = t("A hook of yours refused this request: {reason}", reason=report.text)
             self.console.print(Text(f"! {printable(said)}", style=LOOK.warn))
@@ -808,6 +821,8 @@ class AnkaInteractiveShell:
         self.console.print(f"[green]✓[/green] {t('You are back before that request.')}")
 
     async def _command_programs(self, _argument: str) -> None:
+        if self._timer_active():
+            self.console.print(Text(self._loop_text(self._timer), LOOK.muted))
         running = self.programs.running
         if not running:
             self.console.print(Text(t("No program is running."), LOOK.muted))
@@ -826,6 +841,73 @@ class AnkaInteractiveShell:
             await program.stop()
             self.agent.tell(f"the user stopped program {choice} ({program.command})")
             self.console.print(f"[green]✓[/green] {t('Stopped.')}")
+
+    async def _command_loop(self, argument: str) -> None:
+        """Run a request again on a timer; /loop lists them and /loop stop ends the timer."""
+        if not argument:
+            line = self._loop_text(self._timer) if self._timer_active() else ""
+            text = line or t("No loop runs. /loop 5m <request> starts one.")
+            self.console.print(Text(text, LOOK.muted))
+            return
+        if argument.strip().lower() == "stop":
+            if not self._timer_active():
+                raise RuntimeError(t("No loop runs."))
+            self._stop_timer(t("stopped by you"))
+            return
+        interval, _, request = argument.partition(" ")
+        if not request.strip():
+            raise RuntimeError(t("Usage: {usage}", usage="/loop 5m <request>"))
+        seconds = parse_interval(interval)
+        if self._timer_active():
+            raise RuntimeError(t("A loop runs already. /loop stop ends it."))
+        timer = TimedLoop(request.strip(), seconds)
+        self._timer = timer
+        self._timer_task = asyncio.ensure_future(
+            run_timer(
+                timer,
+                busy=self._timer_busy,
+                spent=lambda: self.state.cost_usd,
+                budget=self.cfg.budget.max_usd_per_task,
+                fire=self._timer_fire,
+            )
+        )
+        started = self._loop_text(timer)
+        self.console.print(f"[green]✓[/green] {t('Loop started: {what}', what=started)}")
+
+    def _timer_active(self) -> bool:
+        return self._timer is not None and self._timer.active
+
+    def _timer_busy(self) -> bool:
+        # A run waits for the console to be idle, and for what is already queued.
+        return self._work is not None or self._inbox is None or not self._inbox.empty()
+
+    def _timer_fire(self, text: str) -> None:
+        assert self._inbox is not None
+        self._inbox.put_nowait(text)
+
+    def _stop_timer(self, reason: str, show: bool = True) -> None:
+        timer = self._timer
+        if timer is None or not timer.active:
+            return
+        timer.stop(reason)
+        if self._timer_task is not None:
+            self._timer_task.cancel()
+            self._timer_task = None
+        if show:
+            self.console.print(Text(t("Loop stopped: {reason}", reason=t(reason)), LOOK.warn))
+
+    def _loop_text(self, timer: Optional[TimedLoop]) -> str:
+        assert timer is not None
+        return t(
+            "every {interval}: {request} (run {runs} of {allowed})",
+            interval=duration(timer.interval),
+            request=printable(timer.request)[:60],
+            runs=timer.runs,
+            allowed=timer.runs_allowed,
+        )
+
+    def _program_notice(self, template: str, fields: Dict[str, Any]) -> None:
+        self.view.notice(t(template, **fields))
 
     async def _command_status(self, _argument: str) -> None:
         workspace = await asyncio.to_thread(self.detector.detect)

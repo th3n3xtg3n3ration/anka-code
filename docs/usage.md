@@ -54,6 +54,7 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `/init` | Write AGENTS.md: what Anka should know about this project |
 | `/remember <note>` | Note something for all later conversations |
 | `/retry` | Send the last request again |
+| `/loop <5m> <request>` | Run a request again on a timer; `/loop` lists them, `/loop stop` ends it |
 | `/diff` | Show uncommitted changes |
 | `/undo` | Revert everything the last request changed |
 | `/rewind` | Go back to before an earlier request |
@@ -106,6 +107,15 @@ project but outside of it, so a repository cannot grant itself anything;
 Programs that keep running, such as `npm run dev`, start outside the sandbox and
 only after you agree. Anka reads their output and can open their pages. They end
 when Anka stops them, when you do with `/programs`, or when you leave.
+
+Anka can also watch a program for a line, such as "ready" or "error", and pass
+that line on while it works. The text is matched as plain text, at most one
+note every ten seconds. When Anka is idle, the line is shown to you instead.
+
+`/loop 5m <request>` runs a request again every five minutes, at least a minute
+apart, at most 20 times. It runs only while the console is idle. It stops with
+Esc, when you decline a permission, when the session budget is used up, or when
+you leave. Up in an empty box takes the last queued request back for editing.
 
 The sandbox is `sandbox-exec` on macOS and `bwrap` (bubblewrap) on Linux. Without
 either, every command needs your approval and changes are not tested. That is also the

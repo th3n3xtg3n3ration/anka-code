@@ -80,6 +80,8 @@ class Screen(TerminalComposer):
         # Typed while the agent works: for its next step, or for afterwards.
         self.waiting: List[str] = []
         self.later: List[str] = []
+        # Taken back for editing; the console skips them when its turn comes.
+        self.withdrawn: List[str] = []
         self.busy = False
         # Return what to show while working; None shows nothing.
         self.live: Callable[[], Optional[RenderableType]] = lambda: None
@@ -122,6 +124,20 @@ class Screen(TerminalComposer):
                 ConditionalContainer(Window(), asking),
             ]
         )
+
+    def take_back(self) -> bool:
+        """Put the last queued request into the box for editing; False when none is queued."""
+        if self.later:
+            text = self.later.pop()
+            self.withdrawn.append(text)
+        elif self.waiting:
+            text = self.waiting.pop()
+        else:
+            return False
+        self.buffer.text = text
+        self.buffer.cursor_position = len(text)
+        self.app.invalidate()
+        return True
 
     def status(self) -> Status:
         if self.menu is not None:
@@ -295,6 +311,17 @@ class Screen(TerminalComposer):
         @bindings.add("c-c", filter=Condition(lambda: self.busy and not self.buffer.text))
         def _interrupt(_event) -> None:
             self.on_interrupt()
+
+        @bindings.add(
+            "up",
+            filter=Condition(
+                lambda: (
+                    not self.buffer.text and bool(self.later or self.waiting) and self.menu is None
+                )
+            ),
+        )
+        def _take_back(_event) -> None:
+            self.take_back()
 
         @bindings.add("s-tab")
         def _mode(_event) -> None:

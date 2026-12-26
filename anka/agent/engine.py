@@ -912,7 +912,11 @@ class Agent:
             self._add(MessageRole.USER, text, **({"images": images} if images else {}))
             for problem in problems:
                 self.events.notice(problem)
-        return bool(typed)
+        # Program notes carry the program's text, so they never attach images.
+        notes = self.toolbox.programs.take_notes() if self.toolbox.programs is not None else []
+        for note in notes:
+            self._add(MessageRole.USER, note)
+        return bool(typed or notes)
 
     def _answer_open_calls(self) -> None:
         """Providers reject a conversation in which a call has no result."""
