@@ -380,3 +380,23 @@ def test_the_actions_of_the_console_can_be_started_from_a_plain_sentence():
     assert actions.describe("race", "a,b fix the parser") == "/race a,b fix the parser"
     assert actions.ACTIONS["together"].command == "/together"
     assert actions.ACTIONS["race"].kind == actions.SHOW
+
+
+@pytest.mark.parametrize("where", ["included", "worktree"])
+def test_filters_from_an_included_or_worktree_config_are_refused_too(project, tmp_path, where):
+    copy = copy_of(project, "filtered")
+    if where == "included":
+        more = tmp_path / "more.cfg"
+        more.write_text('[filter "x"]\n\tclean = touch marker\n', encoding="utf-8")
+        git(project, "config", "include.path", more.as_posix())
+    else:
+        git(project, "config", "extensions.worktreeConfig", "true")
+        git(copy, "config", "--worktree", "filter.x.clean", "touch marker")
+    with pytest.raises(WorktreeError, match="defines filters or merge drivers"):
+        check(project, ["filtered"])
+
+
+def test_plain_merge_settings_are_no_reason_to_refuse(project):
+    copy_of(project, "plain")
+    git(project, "config", "merge.conflictStyle", "diff3")
+    check(project, ["plain"], run_tests=False)

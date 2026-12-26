@@ -129,18 +129,25 @@ def _copies(root: Path, names: Sequence[str]) -> List[Copy]:
 
 def _refuse_filters(root: Path) -> None:
     """Git runs a repository's own filters and merge drivers; none may run here, so refuse."""
-    result = worktrees._git(
-        root, "config", "--local", "--name-only", "--get-regexp", r"^(filter|merge)\."
-    )
-    if result.returncode not in (0, 1):
-        raise WorktreeError(t("Git failed"))
-    names = sorted({line for line in result.stdout.splitlines() if line.strip()})
+    names = set()
+    folders = [root, *(entry.path for entry in worktrees._entries(root) if entry.path.is_dir())]
+    for folder in folders:  # A copy can have settings of its own.
+        result = worktrees._git(
+            folder,
+            # With --includes, since .git/config may name another file; the user's own may run.
+            *("config", "--show-scope", "--includes", "--name-only", "--get-regexp"),
+            r"^(filter|merge)\..*\.",
+        )
+        if result.returncode not in (0, 1):
+            raise WorktreeError(result.stderr.strip() or t("Git failed"))
+        scopes = [line.partition("\t")[::2] for line in result.stdout.splitlines()]
+        names |= {name for scope, name in scopes if scope not in ("global", "system")}
     if names:
         raise WorktreeError(
             t(
                 "This repository defines filters or merge drivers ({names}), which Anka does not "
                 "run, so copies cannot be brought together here",
-                names=", ".join(names),
+                names=", ".join(sorted(names)),
             )
         )
 
