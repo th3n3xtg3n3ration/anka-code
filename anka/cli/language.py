@@ -682,6 +682,32 @@ TURKISH: Dict[str, str] = {
     "every {interval}: {request} (run {runs} of {allowed})": (
         "{interval} bir: {request} (çalışma {runs} / {allowed})"
     ),
+    "Watching: {what}": "İzleniyor: {what}",
+    "Nothing is watched. /when checks -> <request> starts one.": (
+        "İzlenen bir şey yok. /when checks -> <istek> bir izleme başlatır."
+    ),
+    "Watch": "İzleme",
+    "Watching {what}": "{what} izleniyor",
+    "A command watch needs the sandbox, which is not here.": (
+        "Bir komutu izlemek için korumalı alan gerekir; burada yok."
+    ),
+    "{command}, again and again": "{command}, tekrar tekrar",
+    "The request after -> is empty": "-> sonrasındaki istek boş",
+    "The pull request is a number, as in pr 12": "Çekme isteği bir sayıdır, pr 12 gibi",
+    "Name the file to watch, as in file src/app.py": (
+        "İzlenecek dosyayı yazın, file src/app.py gibi"
+    ),
+    "Only files of this project can be watched": "Yalnız bu projenin dosyaları izlenebilir",
+    "Name the command to watch, as in command pytest -q": (
+        "İzlenecek komutu yazın, command pytest -q gibi"
+    ),
+    "Use checks, pr <number>, file <path> or command <command>, then -> <request>": (
+        "checks, pr <sayı>, file <yol> ya da command <komut> yazın, ardından -> <istek>"
+    ),
+    "Look at a thing from time to time, and start a request when it changes; /when stop ends it": (
+        "Bir şeye zaman zaman bakar, değişince bir isteği başlatır; /when stop bitirir"
+    ),
+    "the 24 hours are over": "24 saat doldu",
     "stopped by you": "siz durdurdunuz",
     "a permission was declined": "bir izin reddedildi",
     "the run limit is reached": "çalışma sınırına ulaşıldı",
