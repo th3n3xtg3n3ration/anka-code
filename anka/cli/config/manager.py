@@ -39,6 +39,8 @@ class ValidationConfig(BaseModel):
     max_repairs: int = Field(default=2, ge=0, le=10)
     # Let the model compare each finished change with the request once more.
     second_look: bool = False
+    # Run the same calls on the old and the new code and tell the model where they differ.
+    behaviour: bool = True
 
 
 class EndpointConfig(BaseModel):

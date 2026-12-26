@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
 
+from anka.cli.language import t
+from anka.execution.behaviour import Difference
 from anka.execution.boundaries import Twist
 from anka.execution.changes import FileChange, as_patch, decides_tests, is_test_file
 from anka.execution.untested import places
@@ -118,6 +120,17 @@ async def second_look(
     if verdict is None or verdict[1].upper() == "OK":
         return ""
     return verdict[2].strip()
+
+
+def behaviour_notice(differences: Sequence[Difference]) -> str:
+    """The one line the user sees about changed behaviour."""
+    shown = (
+        "Behaviour changed for {count} kind of calls: {calls}"
+        if len(differences) == 1
+        else "Behaviour changed for {count} kinds of calls: {calls}"
+    )
+    calls = "; ".join(item.text() for item in differences[:2])
+    return t(shown, count=len(differences), calls=calls)
 
 
 def revise_request(problem: str) -> str:

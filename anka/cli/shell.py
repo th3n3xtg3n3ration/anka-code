@@ -241,6 +241,7 @@ class AnkaInteractiveShell:
             programs=self.programs,
             formatters=self.cfg.format,
             second_look=validation.second_look,
+            behaviour=validation.behaviour,
             linters=self.cfg.lint,
             hooks=Hooks(**self.cfg.hooks.model_dump()),
             policy=self.policy,

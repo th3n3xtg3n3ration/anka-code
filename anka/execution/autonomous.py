@@ -17,6 +17,7 @@ from rich.text import Text
 from anka.agent import Agent
 from anka.agent.checks import (
     LAX_TESTS,
+    behaviour_notice,
     tests_and_code,
     tests_need_the_change,
     unnoticed_request,
@@ -40,6 +41,7 @@ from anka.cli.ui.run import RunGuidanceRenderer
 from anka.cli.ui.style import printable
 from anka.cli.ui.task_view import TaskView
 from anka.conversation.session import SessionManager
+from anka.execution.behaviour import Difference, behaviour_request
 from anka.execution.changes import FileChange, as_patch, decides_tests, is_test_file
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.followup import LastTask, new_id, recall, remember
@@ -180,6 +182,8 @@ class TaskOutcome:
     tests_prove_change: Optional[bool] = None
     # New lines of Python that no test runs, by file; None when that is not known.
     untested_lines: Optional[Dict[str, List[int]]] = None
+    # Where the same calls answer differently now, one text each; see execution/behaviour.py.
+    behaviour: List[str] = field(default_factory=list)
     checkpoint_id: Optional[str] = None
     # What the task is remembered as; empty when it cannot be continued.
     task_id: str = ""
@@ -219,6 +223,7 @@ class TaskOutcome:
             "tests_replaced": self.tests_replaced,
             "tests_prove_change": self.tests_prove_change,
             "untested_lines": self.untested_lines,
+            "behaviour": self.behaviour,
             "checkpoint_id": self.checkpoint_id,
             "task_id": self.task_id,
             "structured": self.structured,
@@ -310,6 +315,7 @@ class AutonomousExecutor:
         settings = config.validation
         self.formatters = config.format
         self.second_look = settings.second_look
+        self.behaviour = settings.behaviour
         self.linters = config.lint
         self.hooks = Hooks(**config.hooks.model_dump())
         self.memory = config.memory
@@ -914,6 +920,7 @@ class AutonomousExecutor:
                 checkpoints=CheckpointStore(copy.root, scratch / "checkpoints"),
                 formatters=self.formatters,
                 second_look=self.second_look,
+                behaviour=self.behaviour,
                 linters=self.linters,
                 hooks=self.hooks,
                 # Those of the project itself, not of this copy; nobody is there to see new ones.
@@ -1015,6 +1022,7 @@ class AutonomousExecutor:
             last = outcome.repairs >= self.max_repairs
             report = await self.validator.validate_async(changes, whole=last)
             outcome.validation, outcome.untested_lines = report, None
+            outcome.behaviour = []
             outcome.tests_prove_change = None
             if report.status is ValidationStatus.PASSED and tests_and_code(changes):
                 self.view.working("Trying the tests without the change")
@@ -1035,6 +1043,10 @@ class AutonomousExecutor:
                     self.view.working("Trying the limits in new lines the other way")
                     unnoticed = await self.validator.unnoticed_async(changes, report, untested)
                     notes += [unnoticed_request(unnoticed)] if unnoticed else []
+                found = await self._behaviour_found(changes, report)
+                outcome.behaviour = [item.text() for item in found]
+                if found and asks:
+                    notes.append(behaviour_request(found))
                 if notes:
                     good, request = (changes, report, turn.text), "\n\n".join(notes)
                     known = outcome.tests_prove_change, untested
@@ -1076,6 +1088,22 @@ class AutonomousExecutor:
                 self.view.untested(places(outcome.untested_lines))
             outcome.tests_replaced = await self._needs_other_tests(changes)
         return changes
+
+    async def _behaviour_found(
+        self, changes: List[FileChange], report: ValidationReport
+    ) -> List[Difference]:
+        """Return how the same calls answer differently now; the user is told, see behaviour.py."""
+        if (
+            not self.behaviour
+            or self.validator is None
+            or report.status is not ValidationStatus.PASSED
+        ):
+            return []
+        self.view.working("Running the same calls on the old and the new code")
+        found = await self.validator.behaviour_async(changes, report)
+        if found:
+            self.view.notice(behaviour_notice(found))
+        return found
 
     async def _needs_other_tests(self, changes: List[FileChange]) -> bool:
         """Return True when the project's own tests, as they were, reject the change."""
