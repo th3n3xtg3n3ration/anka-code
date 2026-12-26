@@ -1378,6 +1378,7 @@
 "Change": "修改",
 "Change criterion {n}": "修改条件 {n}",
 "Nothing to undo": "没有可撤销的内容",
+"The file was changed after that. Nothing was undone.": "此后文件已被修改。未撤销任何内容。",
 "There is no criterion {n}": "没有条件 {n}",
 "A criterion number looks like 2.3": "条件编号形如 2.3",
 "A requirement number looks like 2": "需求编号形如 2",

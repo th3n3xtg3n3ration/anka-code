@@ -843,6 +843,19 @@ def test_a_comment_that_was_sent_is_answered_once_its_file_has_changed(project, 
     assert [item["state"] for item in found["map"]["comments"]] == ["answered"]
 
 
+def test_undo_leaves_what_was_written_in_the_file_after_the_change(project, desk):
+    spec = _shop_spec(project)
+    api = desk(project)
+    base = {"root": str(project), "spec": "shop"}
+    api.call("spec_edit", {**base, "n": "1", "text": "As a shopper, I want two codes."})
+    path = spec / "requirements.md"
+    mine = path.read_text(encoding="utf-8") + "\nWritten in an editor.\n"
+    path.write_text(mine, encoding="utf-8")
+    answer = api.call("spec_undo", base)
+    assert answer["ok"] is False and "Nothing was undone" in answer["error"]
+    assert path.read_text(encoding="utf-8") == mine
+
+
 def test_undo_brings_back_the_gap_that_was_taken(project, desk):
     spec = _shop_spec(project)
     specs.save_gaps(

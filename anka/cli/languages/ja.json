@@ -1378,6 +1378,7 @@
 "Change": "変更",
 "Change criterion {n}": "基準 {n} を変更",
 "Nothing to undo": "元に戻すものはありません",
+"The file was changed after that. Nothing was undone.": "その後ファイルが変更されています。何も元に戻していません。",
 "There is no criterion {n}": "基準 {n} はありません",
 "A criterion number looks like 2.3": "基準番号は 2.3 のような形です",
 "A requirement number looks like 2": "要件番号は 2 のような形です",

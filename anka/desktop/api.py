@@ -254,11 +254,12 @@ def _last_step(run: "_Run") -> str:
     return redact(" ".join(line.split()))[:200]
 
 
-def _remember_undo(project: _Project, spec: Spec, document: str) -> None:
+def _remember_undo(project: _Project, spec: Spec, document: str, written: str) -> None:
     """Keep the requirements and the gaps as they are before a change of spec text, for Undo."""
     state = load_state(spec)
     project.spec_undo[spec.name] = {
         "document": document,
+        "written": written,
         "gaps": list(state.get("gaps", [])),
         "left": list(state.get("left_gaps", [])),
     }
@@ -1259,7 +1260,7 @@ class Api:
             if change is set_criterion:
                 raise Refused(t("There is no criterion {n}", n=args[0]))
             raise Refused(t("There is no requirement {n}", n=args[0]))
-        _remember_undo(project, spec, before)
+        _remember_undo(project, spec, before, after)
         atomic_write(spec.path(REQUIREMENTS), after.encode("utf-8"))
         if change is add_criterion:
             carry_gaps(spec, before, after, args[0])  # Its gaps still apply to the new words.
@@ -1299,6 +1300,8 @@ class Api:
         saved = project.spec_undo.pop(spec.name, None)
         if saved is None:
             raise Refused(t("Nothing to undo"))
+        if spec.read(REQUIREMENTS) != saved["written"]:  # Later work of someone else stays.
+            raise Refused(t("The file was changed after that. Nothing was undone."))
         atomic_write(spec.path(REQUIREMENTS), saved["document"].encode("utf-8"))
         restore_gaps(spec, saved["gaps"], saved["left"])
         return {}
@@ -1335,7 +1338,7 @@ class Api:
         ]
         number = max(numbers, default=0) + 1
         text = document.rstrip("\n") + f"\n\n### Requirement {number}: {sentence}\n"
-        _remember_undo(project, spec, document)
+        _remember_undo(project, spec, document, text)
         atomic_write(spec.path(REQUIREMENTS), text.encode("utf-8"))
         return {"requirement": number}
 

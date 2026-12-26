@@ -1772,6 +1772,7 @@ TURKISH: Dict[str, str] = {
     "Change": "Değiştir",
     "Change criterion {n}": "{n} ölçütünü değiştir",
     "Nothing to undo": "Geri alınacak bir şey yok",
+    "The file was changed after that. Nothing was undone.": "Dosya bundan sonra değiştirilmiş. Hiçbir şey geri alınmadı.",
     "There is no criterion {n}": "{n} numaralı ölçüt yok",
     "A criterion number looks like 2.3": "Ölçüt numarası 2.3 gibi görünür",
     "A requirement number looks like 2": "Gereksinim numarası 2 gibi görünür",

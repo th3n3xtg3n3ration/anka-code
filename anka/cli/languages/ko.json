@@ -1378,6 +1378,7 @@
 "Change": "변경",
 "Change criterion {n}": "기준 {n} 변경",
 "Nothing to undo": "되돌릴 것이 없습니다",
+"The file was changed after that. Nothing was undone.": "그 후 파일이 변경되었습니다. 되돌린 내용이 없습니다.",
 "There is no criterion {n}": "기준 {n}이(가) 없습니다",
 "A criterion number looks like 2.3": "기준 번호는 2.3 같은 형식입니다",
 "A requirement number looks like 2": "요구사항 번호는 2 같은 형식입니다",

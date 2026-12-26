@@ -46,6 +46,10 @@ APP_CALLS = {
     "spec_plan",
     "spec_edit",
     "spec_add",
+    "spec_add_criterion",
+    "spec_edit_criterion",
+    "spec_leave_gap",
+    "spec_undo",
     "spec_send_comments",
     "spec_update",
 }

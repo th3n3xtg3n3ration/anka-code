@@ -1378,6 +1378,7 @@
 "Change": "Modifica",
 "Change criterion {n}": "Modifica il criterio {n}",
 "Nothing to undo": "Niente da annullare",
+"The file was changed after that. Nothing was undone.": "Il file è stato modificato in seguito. Non è stato annullato nulla.",
 "There is no criterion {n}": "Non c'è il criterio {n}",
 "A criterion number looks like 2.3": "Un numero di criterio è come 2.3",
 "A requirement number looks like 2": "Un numero di requisito è come 2",

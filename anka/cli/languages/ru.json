@@ -1378,6 +1378,7 @@
 "Change": "Изменить",
 "Change criterion {n}": "Изменить критерий {n}",
 "Nothing to undo": "Нечего отменять",
+"The file was changed after that. Nothing was undone.": "Файл был изменён после этого. Ничего не отменено.",
 "There is no criterion {n}": "Критерия {n} нет",
 "A criterion number looks like 2.3": "Номер критерия выглядит как 2.3",
 "A requirement number looks like 2": "Номер требования выглядит как 2",
