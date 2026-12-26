@@ -18,7 +18,7 @@ import tempfile
 import threading
 import time
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence
@@ -78,6 +78,8 @@ class CommandResult:
     output: str
     duration_seconds: float
     timed_out: bool = False
+    # What the network proxy turned away during the run; empty without one.
+    refused: List[str] = field(default_factory=list)
 
 
 def _secret_paths() -> List[Path]:
@@ -109,13 +111,18 @@ def _folders_around(paths: Sequence[Path], roots: Sequence[Path]) -> List[Path]:
 
 
 def _macos_wrapper(
-    scratch: Path, writable: Sequence[Path] = (), hidden: Sequence[Path] = ()
+    scratch: Path,
+    writable: Sequence[Path] = (),
+    hidden: Sequence[Path] = (),
+    proxy_port: Optional[int] = None,
 ) -> List[str]:
     secret = [*_secret_paths(), *hidden]
     rules = [
         "(version 1)",
         "(allow default)",
         "(deny network*)",
+        # Only the proxy of the user's allowed hosts, which checks every target itself.
+        *([f'(allow network-outbound (remote ip "localhost:{proxy_port}"))'] if proxy_port else []),
         "(deny signal)",
         "(allow signal (target same-sandbox))",
         "(deny file-write*)",
@@ -177,6 +184,7 @@ def _nested_repositories(roots: Sequence[Path]) -> List[Path]:
 def _linux_wrapper(
     scratch: Path, writable: Sequence[Path] = (), hidden: Sequence[Path] = ()
 ) -> List[str]:
+    # Its network namespace is empty; commands with network access are refused before this.
     wrapper = [
         "bwrap",
         "--die-with-parent",
@@ -208,10 +216,15 @@ def _linux_wrapper(
 
 
 def _wrapper(
-    scratch: Path, writable: Sequence[Path] = (), hidden: Sequence[Path] = ()
+    scratch: Path,
+    writable: Sequence[Path] = (),
+    hidden: Sequence[Path] = (),
+    proxy_port: Optional[int] = None,
 ) -> Optional[List[str]]:
     if sys.platform == "darwin" and Path("/usr/bin/sandbox-exec").exists():
-        return _macos_wrapper(scratch, writable, hidden)
+        return _macos_wrapper(scratch, writable, hidden, proxy_port)
+    if proxy_port:
+        return None  # Only macOS can open one port and no other; see netproxy.
     if sys.platform.startswith("linux") and shutil.which("bwrap"):
         return _linux_wrapper(scratch, writable, hidden)
     return None
@@ -298,15 +311,21 @@ def run_isolated(
     writable: Sequence[Path] = (),
     hidden: Sequence[Path] = (),
     on_output: Optional[Callable[[str], None]] = None,
+    proxy_port: Optional[int] = None,
 ) -> CommandResult:
     """Run one command inside the sandbox with a scrubbed environment.
 
     ``writable`` names further folders the command may change, except for the
-    Git and Anka data in them; ``hidden`` files cannot be read. ``on_output`` receives output from this thread.
+    Git and Anka data in them; ``hidden`` files cannot be read. ``proxy_port`` is the one
+    local port the command may reach, where the proxy of the allowed hosts listens.
+    ``on_output`` receives output from this thread.
     """
     scratch = scratch.resolve()
     wrapper = _wrapper(
-        scratch, [path.resolve() for path in writable], [path.resolve() for path in hidden]
+        scratch,
+        [path.resolve() for path in writable],
+        [path.resolve() for path in hidden],
+        proxy_port,
     )
     if wrapper is None:
         raise RuntimeError("No supported isolation mechanism on this system")

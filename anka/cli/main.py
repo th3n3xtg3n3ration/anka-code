@@ -1124,15 +1124,17 @@ if HAS_TYPER:
             ..., help="A command, or edit:<path>, fetch:<address>, mcp:<server>:<tool>"
         ),
         access: str = typer.Option(
-            "write", "--access", help="Of a command: read, write, or full (outside the sandbox)"
+            "write",
+            "--access",
+            help="Of a command: read, write, net, or full (outside the sandbox)",
         ),
         root: Optional[Path] = ROOT_OPTION,
         deny: List[str] = DENY_OPTION,
         allow: List[str] = ALLOW_OPTION,
     ) -> None:
         """Show what the rules say about one action, and which rule decides. Runs nothing."""
-        if access not in {"read", "write", "full"}:
-            raise typer.BadParameter("Access must be read, write, or full")
+        if access not in {"read", "write", "net", "full"}:
+            raise typer.BadParameter("Access must be read, write, net, or full")
         language.load()
         policy, console = _rules(root, deny, allow), make_console()
         kind, _, rest = what.partition(":")

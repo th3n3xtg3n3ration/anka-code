@@ -110,6 +110,29 @@ Commands run in a sandbox: no network, no credentials, no `.env` files, and no
 writing outside the project or to its `.git`. While Anka asks before edits, the
 project is read-only for commands as well.
 
+Some commands must download packages. For those, list the hosts in your global
+settings (`anka.yaml`, never a project file):
+
+```yaml
+sandbox:
+  allowed_hosts:
+    - pypi.org
+    - files.pythonhosted.org
+    - "*.npmjs.org"
+```
+
+A command with access `net` then reaches only those names, on port 443, through a
+proxy that Anka starts for that command alone. Anka asks before each such command and
+lists the hosts. Unattended runs are refused `net` unless you also set
+`sandbox: unattended: true` in the same global file, because nobody is there to see
+what they reach. Without any hosts, or on Linux and Windows, `net` is refused. Every
+allowed host is also a place data can be sent to, so list only registries you trust.
+
+In `permissions:`, a rule that should cover network access says so in front, as
+`net: pip install *`, and `--allow` works the same way. Rules without a word, written
+before network access existed, never grant it; `full:` rules do, and deny and ask rules
+without a word still cover it.
+
 A command that needs more is shown to you first. "Always allow" is stored per
 project but outside of it, so a repository cannot grant itself anything;
 `/permissions` takes it back. Web pages are fetched, and searches sent, only after you agree.

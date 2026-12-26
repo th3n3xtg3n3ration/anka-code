@@ -61,8 +61,8 @@ class Rule:
     source: str
     # As it was written.
     text: str
-    # Of a command: "" for any, "write" for what may change files, "full" for what leaves
-    # the sandbox.
+    # Of a command: "" for any, "write" for what may change files, "net" for what may reach
+    # the hosts of sandbox.allowed_hosts, "full" for what leaves the sandbox.
     access: str = ""
 
     def __str__(self) -> str:
@@ -81,7 +81,7 @@ def parse_rule(text: Any, level: str, source: str) -> Rule:
     match = KIND_AHEAD.fullmatch(written)
     if match:
         word, pattern = match.group(1).lower(), match.group(2).strip()
-        if word in {"write", "full"}:
+        if word in {"write", "net", "full"}:
             access = word
         elif word in KINDS:
             kind = word
@@ -89,7 +89,7 @@ def parse_rule(text: Any, level: str, source: str) -> Rule:
             # A misspelled "fetch:" must not quietly become a rule that fits no command.
             raise ValueError(
                 f'{source}: the rule "{written}" begins with "{word}:", which is none of '
-                f"{', '.join(KINDS)}, write, full. Put command: in front if it is a command"
+                f"{', '.join(KINDS)}, write, net, full. Put command: in front if it is a command"
             )
     if not pattern:
         raise ValueError(f'{source}: the rule "{written}" names nothing')
@@ -212,18 +212,27 @@ def _concerns(rule: Rule, access: str) -> bool:
     """Whether a deny or ask rule speaks about a command with this access."""
     if rule.level == "allow":
         return False
-    return not rule.access or access == "full" or (rule.access == "write" and access == "write")
+    if rule.access == "write":  # Network access may change files as well.
+        return access in {"write", "net", "full"}
+    if rule.access == "net":
+        return access in {"net", "full"}
+    return not rule.access or access == "full"
 
 
 def _covering(rules: Sequence[Rule], taken: "Taken", access: str) -> Optional[Rule]:
     """Return a rule when every command in the text is one that these rules name.
 
     Only plain commands count: with a variable, a pattern or a redirection, the same words
-    can do something else. Leaving the sandbox takes a rule that says "full:".
+    can do something else. Leaving the sandbox takes a rule that says "full:". Network access
+    takes one that says "net:" or "full:": rules written before network access existed, with
+    no word in front, never grant it.
     """
     if not taken.plain or not taken.certain or not taken.simple:
         return None
-    usable = [rule for rule in rules if rule.access == "full" or access != "full"]
+    if access == "net":
+        usable = [rule for rule in rules if rule.access in {"net", "full"}]
+    else:
+        usable = [rule for rule in rules if rule.access == "full" or access != "full"]
     first: Optional[Rule] = None
     for words in taken.simple:
         written = " ".join(words)
