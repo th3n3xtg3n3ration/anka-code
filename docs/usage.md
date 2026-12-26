@@ -548,7 +548,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
-      - uses: th3n3xtg3n3ration/anka-code@v0.26.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.27.0
         with:
           pull-request: ${{ github.event.pull_request.number }}
           model: openrouter/free
@@ -977,7 +977,7 @@ the repository.
 When the console ends, a worktree where nothing changed and nothing was committed is removed.
 Otherwise it is kept, and the console prints its branch, its folder, `anka --worktree NAME` to
 go on, and `git merge` to bring the work in. Uncommitted and ignored files count as work, so
-a worktree with a build folder or a local `.env` is kept.
+a worktree with a build folder or a local `.env` is kept; caches such as `__pycache__` do not.
 
 - Commits: `/commit` and `git` commits from the console land on the worktree's branch. Git
   writes to the main repository, so a commit asks for full access, as in the main folder.

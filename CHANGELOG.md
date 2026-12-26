@@ -3,6 +3,26 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.27.0 (2026-12-26)
+
+New for you:
+
+- **Two consoles on one project.** `anka --worktree` works in its own folder and on its own Git
+  branch, so that two of them never change the same files. When nothing changed, it cleans up
+  after itself; otherwise it says how to go on and how to merge. `anka worktree list` and
+  `anka worktree remove` look after the rest, and refuse to delete work that is not merged.
+- **MCP servers can bring more than tools.** Their prompts are console commands
+  (`/mcp:server:prompt`), and `@server:uri` puts one of their resources into a request. What a
+  server sends is marked as its data; it cannot run commands or attach your files.
+
+Better with free models:
+
+- When a free model stays silent, Anka asks the free router once more, which usually picks another
+  model, before a local model takes over. The local one is now one that can use tools, if you have
+  any: before, a model that could only talk might have taken over and got nowhere.
+- Runs without anybody there (`anka run`, `anka work`) no longer offer the model a tool for asking
+  you.
+
 ## 0.26.0 (2026-12-26)
 
 New for you:

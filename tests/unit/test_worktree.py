@@ -6,7 +6,7 @@ import subprocess
 import pytest
 from typer.testing import CliRunner
 
-from anka.cli import worktree
+from anka.cli import language, worktree
 from anka.cli.main import _worktree_names, app
 from anka.cli.worktree import WorktreeError
 from anka.execution.isolation import isolation_available, run_isolated
@@ -415,3 +415,16 @@ def test_caches_do_not_keep_a_worktree(project):
     (session.path / "a b" / "__pycache__").mkdir(parents=True)
     (session.path / "a b" / "__pycache__" / "x.pyc").write_bytes(b"x")
     assert worktree.finish(session).removed
+
+
+def test_the_console_speaks_the_language_of_the_user_from_the_first_line(project, monkeypatch):
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("ANKA_LANG", "tr")
+    monkeypatch.setattr("anka.cli.main.run_interactive_shell", lambda _resume=False: None)
+    try:
+        shown = CliRunner().invoke(app, ["--worktree", "work"]).output
+        listed = CliRunner().invoke(app, ["worktree", "list"]).output
+    finally:
+        language.use("en")
+    assert "Klasör" in shown and "Working in" not in shown
+    assert "worktree oluşturulmamış" in listed

@@ -86,7 +86,9 @@ anka
   can take over when its limit is used up.
 - **Looks at pictures and PDF files.** Drop them into the terminal, or press `Ctrl+V`.
 - **Searches the web.** Stack Overflow without any setup, everything with a key.
-- **Learns new tools.** Connect MCP servers; Anka asks before it uses them.
+- **Learns new tools.** Connect MCP servers for tools, prompts and resources; Anka asks before it
+  uses a tool.
+- **Works side by side.** `anka --worktree` gives a second console its own folder and branch.
 - **Follows your rules.** Linters after each change, hooks around each step, and
   skills and agents that you describe in a text file.
 - **Can be measured.** `anka bench` shows which model is good enough for you, and compares

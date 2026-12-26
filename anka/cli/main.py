@@ -157,6 +157,7 @@ def run_interactive_shell(resume: bool = False) -> None:
 
 def run_in_worktree(name: str, resume: bool = False) -> None:
     """Run the console in its own worktree, and say what became of that worktree afterwards."""
+    language.load()
     try:
         session = worktrees.start(Path.cwd(), name)
     except WorktreeError as exc:
@@ -398,6 +399,7 @@ if HAS_TYPER:
     @worktree_app.command("list")
     def worktree_list() -> None:
         """Show the worktrees that consoles made for this project."""
+        language.load()
         try:
             found = worktrees.listing(Path.cwd())
         except WorktreeError as exc:
@@ -417,6 +419,7 @@ if HAS_TYPER:
         name: str = typer.Argument(..., help="The name the worktree was given"),
     ) -> None:
         """Remove a worktree with nothing uncommitted and nothing unmerged; asks first."""
+        language.load()
 
         def confirm(chosen: str) -> bool:
             question = t("Remove the worktree {name} and its branch anka/{name}?", name=chosen)
