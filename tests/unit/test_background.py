@@ -3,7 +3,7 @@
 """Commands that go on in the background, what a turn waits for, and what keeps the computer awake."""
 
 import asyncio
-import os
+import re
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -16,7 +16,7 @@ from anka.cli import shell as shell_module
 from anka.cli.shell import ExitConsole
 from anka.execution.isolation import seconds_of
 from tests.scripted import MODEL, call
-from tests.unit.test_agent import make, needs_commands, needs_sandbox
+from tests.unit.test_agent import make, needs_commands
 from tests.unit.test_console import console_shell  # noqa: F401  (the console fixture)
 
 YES = Decision(True)
@@ -31,15 +31,16 @@ def programs(tmp_path):
     programs.close()
 
 
-def alive(pid):
+def alive(sign):
+    """Whether a program with this sign in its command runs; numbers differ inside bwrap."""
     if sys.platform == "win32":
-        listing = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True)
-        return str(pid).encode() in listing.stdout
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
+        ask = "Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }"
+        command = ["powershell", "-NoProfile", "-Command", ask]
+    else:
+        command = ["ps", "-A", "-o", "args="]
+    shown = subprocess.run(command, capture_output=True).stdout.decode(errors="replace")
+    # The shell that starts it has the sign as well, but does not begin with "sleep".
+    return any(re.search(rf"sleep(\.exe)?\"?\s+{sign}\s*$", line) for line in shown.splitlines())
 
 
 async def until(condition, seconds=30):
@@ -85,40 +86,29 @@ async def test_ctrl_b_sends_the_running_command_to_the_background(programs, tmp_
     assert job.result.returncode == 0 and "late" in job.news()
 
 
-@needs_sandbox
+@needs_commands
 async def test_a_background_command_keeps_the_sandbox(programs, tmp_path):
     start = call("run_command", command="echo made > made.txt; sleep 0.2", background=True)
     agent, _gateway, _events = make(tmp_path, start, "Done.", answers=[YES], programs=programs)
     await agent.run("go", model=MODEL, mode="ask")
     job = programs.all[0]
     await asyncio.wait_for(job.ended(), 30)
-    assert "Operation not permitted" in job.result.output
+    assert re.search("not permitted|Read-only", job.result.output)
     assert not (tmp_path / "made.txt").exists()
 
 
 @needs_commands
 async def test_stopping_a_background_command_ends_what_it_started(programs, tmp_path):
     start = call(
-        "run_command", command="sleep 300 & echo child $!; wait", access="read", background=True
+        "run_command", command="sleep 304 & echo started; wait", access="read", background=True
     )
     agent, _gateway, _events = make(tmp_path, start, "Done.", answers=[YES], programs=programs)
     await agent.run("go", model=MODEL, mode="auto")
     job = programs.all[0]
-    seen, child = "", None
-    for _ in range(600):
-        seen += job.news()
-        if "child" in seen and seen.split("child")[1].split():
-            child = int(seen.split("child")[1].split()[0])
-            break
-        await asyncio.sleep(0.05)
-    assert child is not None and alive(child)
+    assert await until(lambda: alive(304))
     await job.stop()
     assert not job.running and job.state == "stopped"
-    for _ in range(60):
-        if not alive(child):
-            break
-        await asyncio.sleep(0.05)
-    assert not alive(child)
+    assert await until(lambda: not alive(304))
 
 
 @needs_commands
@@ -198,7 +188,7 @@ def test_a_user_command_with_an_ampersand_runs_in_the_background(console_shell):
     console_shell.programs.close()
 
 
-@needs_sandbox
+@needs_commands
 async def test_a_request_waits_for_a_command_that_writes_and_undo_covers_it(programs, tmp_path):
     (tmp_path / "a.txt").write_text("old")
     start = call(
@@ -212,7 +202,7 @@ async def test_a_request_waits_for_a_command_that_writes_and_undo_covers_it(prog
     assert (tmp_path / "a.txt").read_text() == "old"
 
 
-@needs_sandbox
+@needs_commands
 async def test_stopping_a_request_stops_the_command_that_writes(programs, tmp_path):
     start = call(
         "run_command", command="sleep 20; echo new > a.txt", access="write", background=True
