@@ -183,6 +183,8 @@ ASKED = frozenset(
         "export",
         "copy",
         "copy_code",
+        "redo",
+        "side_drop",
         "spec",
         "init",
         "ci",

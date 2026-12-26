@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, List, Optional, Sequence
 
 from prompt_toolkit.application import in_terminal
 from prompt_toolkit.filters import Condition
@@ -37,6 +37,8 @@ from anka.cli.ui.select import MenuView, Option
 from anka.cli.ui.style import clip
 
 FRAME_SECONDS = 0.1
+# A reason for a refusal is a sentence, not a file.
+MAX_REASON = 500
 # Terminals that know this mode show a redraw at once instead of flickering.
 BEGIN_SYNC, END_SYNC = "\x1b[?2026h", "\x1b[?2026l"
 PASTE_LINES = 12
@@ -88,6 +90,8 @@ class Screen(TerminalComposer):
         self.later: List[str] = []
         # Taken back for editing; the console skips them when its turn comes.
         self.withdrawn: List[str] = []
+        # Why the user refuses something, typed in the box while the work waits for it.
+        self._reason: Optional[asyncio.Future[str]] = None
         self.busy = False
         # Return what to show while working; None shows nothing.
         self.live: Callable[[], Optional[RenderableType]] = lambda: None
@@ -98,8 +102,6 @@ class Screen(TerminalComposer):
         self.on_interrupt: Callable[[], bool] = lambda: False
         self.on_mode: Callable[[], None] = lambda: None
         self.on_details: Callable[[], None] = lambda: None
-        # What stands for a long text or a picture, and what it stands for.
-        self._pastes: List[Tuple[str, str]] = []
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._scheduled = False
         self._typed_at = float("-inf")
@@ -314,6 +316,23 @@ class Screen(TerminalComposer):
     def _note_typing(self, _buffer: Any) -> None:
         self._typed_at = time.monotonic()
 
+    async def ask_reason(self, title: str) -> str:
+        """Let the user type a reason in the box; "" when none is typed or Escape is pressed."""
+        if not self.app.is_running:
+            return ""
+        self._reason = asyncio.get_running_loop().create_future()
+        # What was being typed for later is kept, as with any other question.
+        typed, pastes = self.buffer.text, list(self._pastes)
+        self.buffer.reset()
+        self.console.print(Text(title, LOOK.warn))
+        try:
+            return await self._reason
+        finally:
+            self._reason = None
+            self.buffer.reset()
+            self.buffer.text, self._pastes[:] = typed, pastes
+            self.buffer.cursor_position = len(typed)
+
     async def with_terminal(self, work: Callable[[], Any]) -> Any:
         """Hand the whole terminal to ``work``, which runs in a thread."""
         if self._loop is None:
@@ -325,10 +344,16 @@ class Screen(TerminalComposer):
 
     def _submit(self) -> None:
         text = self.buffer.text
+        if self._reason is not None and not self._reason.done():
+            for label, paste in self._pastes:
+                text = text.replace(label, paste)
+            self._reason.set_result(" ".join(text.split())[:MAX_REASON])
+            return
         if not text.strip():
             return
         self.buffer.append_to_history()
         self.buffer.reset()
+        self._sent()
         self._typed_at = float("-inf")  # Done typing.
         for label, paste in self._pastes:
             text = text.replace(label, paste)
@@ -343,11 +368,19 @@ class Screen(TerminalComposer):
         # Keys of the panel work only while the box is empty, so that typing is never lost.
         chosen = panel & Condition(lambda: not self.buffer.text)
 
-        @bindings.add("escape", filter=~listing & Condition(lambda: self.busy) & ~panel)
+        asking_reason = Condition(lambda: self._reason is not None and not self._reason.done())
+
+        @bindings.add("escape", filter=asking_reason & ~listing)
+        def _no_reason(_event) -> None:
+            self._reason.set_result("")
+
+        @bindings.add(
+            "escape", filter=~listing & Condition(lambda: self.busy) & ~panel & ~asking_reason
+        )
         def _stop(_event) -> None:
             self.on_interrupt()
 
-        @bindings.add("escape", filter=panel & ~listing)
+        @bindings.add("escape", filter=panel & ~listing & ~asking_reason)
         def _close_panel(_event) -> None:
             self.activity.close()
 
@@ -387,6 +420,18 @@ class Screen(TerminalComposer):
         def _take_back(_event) -> None:
             self.take_back()
 
+        @bindings.add(
+            "escape",
+            "escape",
+            filter=~listing & Condition(lambda: not self.busy and self.menu is None),
+        )
+        def _escape_twice(_event) -> None:
+            # Twice clears the box; in the empty box it opens /rewind, as nothing runs.
+            if self.buffer.text:
+                self._clear_box()
+            else:
+                self.on_submit("/rewind")
+
         @bindings.add("s-tab")
         def _mode(_event) -> None:
             self.state.cycle_mode()
@@ -418,6 +463,21 @@ class Screen(TerminalComposer):
             event.app.create_background_task(self._paste_image())
 
         return bindings
+
+    def _open_paste_at_cursor(self) -> bool:
+        text, cursor = self.buffer.text, self.buffer.cursor_position
+        for label, paste in self._pastes:
+            if not label.startswith("[pasted text"):
+                continue  # A picture stands for a file, not for its text.
+            start = text.find(label)
+            while start >= 0:
+                if start <= cursor <= start + len(label):
+                    self.buffer.text = text[:start] + paste + text[start + len(label) :]
+                    self.buffer.cursor_position = start
+                    self._pastes.remove((label, paste))
+                    return True
+                start = text.find(label, start + 1)
+        return False
 
     async def _paste_image(self) -> None:
         path = await asyncio.to_thread(clipboard_image)

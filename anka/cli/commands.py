@@ -5,12 +5,14 @@
 from __future__ import annotations
 
 import difflib
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
 
 from anka.agent.plugins import NAME, enabled
 from anka.agent.prompts import safe_to_send
+from anka.cli.language import t
 from anka.workspace import config_root
 
 
@@ -201,11 +203,50 @@ COMMAND_LIST = (
     Command("/permissions", "What you allowed for good, and taking it back", "Settings"),
     Command("/config", "Configuration files and limits", "Settings", anytime=True),
     Command("/doctor", "Diagnose the installation", "Settings"),
-    Command("/help", "Show this help", "Settings", anytime=True),
+    Command("/help", "Show this help", "Settings", "[all]", anytime=True),
     Command("/exit", "Leave Anka", "Settings", anytime=True),
 )
 
 COMMANDS: Dict[str, Command] = {command.name: command for command in COMMAND_LIST}
+# The keys of the console, for /help and for "?" in the empty box.
+KEYS = (
+    ("Enter while Anka works", "Add to the request; Anka reads it at the next step"),
+    ("Esc", "Stop the current work"),
+    ("Shift+Tab", "Ask before edits / edit freely / plan only"),
+    ("Ctrl+O", "Show the last shortened output or diff in full"),
+    ("Ctrl+R", "Search earlier requests"),
+    ("Ctrl+G", "Write the request in your editor"),
+    ("Ctrl+J", "New line"),
+    ("@path", "Mention a file; pictures are attached"),
+    ("Ctrl+V", "Attach the picture in the clipboard"),
+    ("!command", "Run a shell command yourself"),
+    ("Ctrl+S", "Put the request aside; in the empty box, bring it back"),
+    ("Esc Esc", "Clear the box; in the empty box, open /rewind"),
+    ("Up, in the empty box", "The text that Ctrl+C or Esc Esc cleared"),
+    ("Tab on a long paste", "Show the text of the paste again"),
+    ("?", "Show these keys in the box"),
+    ("Ctrl+Z", "Suspend Anka (macOS, Linux); fg brings it back"),
+    ("Ctrl+C twice, Ctrl+D", "Leave"),
+)
+# What most people need; "/" and "/help" show these first.
+COMMON = ("/help", "/new", "/resume", "/undo", "/rewind", "/model", "/mode", "/commit")
+# Other words for a command, in English and Turkish, for finding it by its meaning.
+SYNONYMS = {
+    "/undo": "back revert cancel geri al vazgeç",
+    "/rewind": "back earlier go geri dön önceki",
+    "/fork": "copy branch kopya",
+    "/new": "fresh reset clear yeni temizle",
+    "/resume": "continue sessions earlier devam",
+    "/model": "models change ai değiştir",
+    "/mode": "ask edit plan approve mod",
+    "/status": "info usage durum",
+    "/usage": "cost money spent tokens harcama",
+    "/help": "keys commands yardım tuşlar",
+    "/test": "tests run testler çalıştır",
+    "/commit": "git save kaydet",
+    "/clear": "screen temizle ekran",
+    "/exit": "quit leave çık",
+}
 ALIASES = {
     "/quit": "/exit",
     "/q": "/exit",
@@ -225,10 +266,38 @@ def resolve_command(name: str) -> Optional[Command]:
     return COMMANDS.get(ALIASES.get(lowered, lowered))
 
 
+def find_commands(query: str) -> List[Command]:
+    """Commands that fit the words typed after the slash: names first, then meanings."""
+    typed = query.lower().strip()
+    if not typed:
+        return [COMMANDS[name] for name in COMMON]
+    ranked = []
+    for position, command in enumerate(COMMAND_LIST):
+        words = _words(command)
+        if command.name.startswith("/" + typed):
+            rank = 0
+        elif any(word.startswith(typed) for word in words):
+            rank = 1
+        elif len(typed) >= 3 and difflib.get_close_matches(typed, words, n=1, cutoff=0.8):
+            rank = 2  # A small typo is forgiven.
+        else:
+            continue
+        ranked.append((rank, position, command))
+    return [command for _rank, _position, command in sorted(ranked, key=lambda item: item[:2])]
+
+
+def _words(command: Command) -> List[str]:
+    text = " ".join((command.name[1:], t(command.description), SYNONYMS.get(command.name, "")))
+    return re.findall(r"\w+", text.lower())
+
+
 def suggest_command(name: str) -> Optional[str]:
-    """Return the closest command to a mistyped one."""
+    """Return the closest command to a mistyped one, by its name or by what it does."""
     matches: List[str] = difflib.get_close_matches(name.lower(), COMMANDS, n=1, cutoff=0.6)
-    return matches[0] if matches else None
+    if matches:
+        return matches[0]
+    found = find_commands(name.lstrip("/"))
+    return found[0].name if found and len(name) > 2 else None
 
 
 @dataclass(frozen=True)

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
 from prompt_toolkit.application import Application
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
@@ -20,12 +20,14 @@ from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion, ThreadedCompleter
 from prompt_toolkit.cursor_shapes import CursorShape, SimpleCursorShapeConfig
 from prompt_toolkit.document import Document
+from prompt_toolkit.enums import EditingMode
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.history import FileHistory, History, InMemoryHistory
 from prompt_toolkit.input.typeahead import clear_typeahead
 from prompt_toolkit.key_binding import KeyBindings, merge_key_bindings
 from prompt_toolkit.key_binding.bindings.auto_suggest import load_auto_suggest_bindings
+from prompt_toolkit.key_binding.vi_state import InputMode
 from prompt_toolkit.layout import AnyContainer, ConditionalContainer, HSplit, Layout, VSplit, Window
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
@@ -42,8 +44,9 @@ from rich.padding import Padding
 from rich.rule import Rule
 from rich.text import Text
 
-from anka.cli.commands import COMMANDS
+from anka.cli.commands import COMMAND_LIST, COMMANDS, COMMON, KEYS, find_commands
 from anka.cli.language import t
+from anka.cli.ui import drafts
 from anka.cli.ui.mascot import HEIGHT, WIDTH, picture
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.select import Menu, Option, menu_style
@@ -130,6 +133,14 @@ class AnkaCompleter(Completer):
 
     def set_files(self, file_paths: Iterable[str]) -> None:
         self.file_paths = tuple(sorted(dict.fromkeys(file_paths)))
+        # "@" finds folders too: the folders of the files, each with a slash at its end.
+        folders = {
+            "/".join(parts[:depth]) + "/"
+            for path in self.file_paths
+            for parts in [path.split("/")[:-1]]
+            for depth in range(1, len(parts) + 1)
+        }
+        self.folder_paths = tuple(sorted(folders))
 
     def get_completions(
         self,
@@ -139,17 +150,19 @@ class AnkaCompleter(Completer):
         del complete_event
         text = document.text_before_cursor
         if text.startswith("/") and " " not in text:
-            for command in COMMANDS.values():
-                if command.name.startswith(text.lower()):
-                    yield Completion(
-                        command.name,
-                        start_position=-len(text),
-                        display=f"{command.name} {command.usage}".strip(),
-                        display_meta=t(command.description),
-                    )
-            for own_name, description in self.extra_commands().items():
-                if own_name.startswith(text.lower()):
-                    yield Completion(own_name, start_position=-len(text), display_meta=description)
+            for command in find_commands(text[1:]):
+                yield Completion(
+                    command.name,
+                    start_position=-len(text),
+                    display=f"{command.name} {command.usage}".strip(),
+                    display_meta=t(command.description),
+                )
+            if text != "/":  # The bare slash shows the common ones and says how many more.
+                for own_name, description in self.extra_commands().items():
+                    if own_name.startswith(text.lower()):
+                        yield Completion(
+                            own_name, start_position=-len(text), display_meta=description
+                        )
             return
 
         name, _, argument = text.partition(" ")
@@ -168,11 +181,13 @@ class AnkaCompleter(Completer):
                 if name.lower().startswith(prefix):
                     yield Completion(name, start_position=-len(prefix), display=f"@{name}")
         # Prefer names that start with the text over paths that merely contain it.
-        matches = [path for path in self.file_paths if prefix in path.lower()]
+        matches = [
+            path for path in (*self.file_paths, *self.folder_paths) if prefix in path.lower()
+        ]
         matches.sort(
             key=lambda path: (
                 path.lower() != prefix,
-                not path.rsplit("/", 1)[-1].lower().startswith(prefix),
+                not path.rstrip("/").rsplit("/", 1)[-1].lower().startswith(prefix),
             )
         )
         for path in matches[:50]:
@@ -255,8 +270,10 @@ class TerminalComposer:
         resource_names: Callable[[], Iterable[str]] = tuple,
         prompt_input: Any = None,
         prompt_output: Any = None,
+        vim: bool = False,
     ) -> None:
         self.state = state
+        self.vim = vim
         self.root_path = root_path.resolve()
         self.console = console or Console()
         self.completer = AnkaCompleter(
@@ -266,6 +283,14 @@ class TerminalComposer:
         self._prompt_input = prompt_input
         self._prompt_output = prompt_output
         self._exit_armed_until = 0.0
+        # "?" in the empty box lists the keys in place of the commands; any key closes it.
+        self.keys_open = False
+        # What stands for a long text or a picture, and what it stands for.
+        self._pastes: List[Tuple[str, str]] = []
+        # The text that Ctrl+C or Esc Esc cleared; Up in the empty box brings it back.
+        self._cleared: Optional[Tuple[str, List[Tuple[str, str]]]] = None
+        # Whether the box holds what Ctrl+S brought back; it is dropped once that is sent.
+        self._from_draft = False
         # The outcome of the last request, until the next one.
         self.outcome = Status()
         # True while a side conversation is open; the box then says so.
@@ -286,12 +311,14 @@ class TerminalComposer:
                 ColorDepth.TRUE_COLOR if self.console.color_system == "truecolor" else None
             ),
             cursor=SimpleCursorShapeConfig(CursorShape.BLINKING_BEAM),
+            editing_mode=EditingMode.VI if vim else EditingMode.EMACS,
             erase_when_done=True,
             input=prompt_input,
             output=prompt_output,
         )
         # A lone Escape closes the list; the default wait feels broken.
         self.app.ttimeoutlen = 0.05
+        self.app.key_processor.before_key_press += self._close_keys
 
     def _layout(self) -> HSplit:
         placeholder = ConditionalProcessor(
@@ -323,6 +350,10 @@ class TerminalComposer:
                 rounded(VSplit([self._mascot(), lines])),
                 ConditionalContainer(
                     Window(FormattedTextControl(self._menu), dont_extend_height=True), listing
+                ),
+                ConditionalContainer(
+                    Window(FormattedTextControl(self._keys_text), dont_extend_height=True),
+                    Condition(lambda: self.keys_open),
                 ),
                 # Takes the rest of the screen, so the box stays below the output.
                 Window(),
@@ -392,17 +423,26 @@ class TerminalComposer:
             style = "class:entry.current" if position == index else "class:entry.name"
             rows.append((style, f"  {pad(clip(item.display_text, name_width), name_width)}"))
             rows.append(("class:muted", f"{clip(item.display_meta_text, max(0, room))}\n"))
-        rows.append(
-            (
-                "class:muted",
-                "  "
-                + t(
-                    "{number}/{count} · Tab inserts · Esc closes",
-                    number=index + 1,
-                    count=len(completions),
-                ),
+        if self.buffer.text == "/":
+            more = len(COMMAND_LIST) - len(COMMON)
+            line = t(
+                "{shown} shown; {more} more: type a word to find them", shown=len(COMMON), more=more
             )
-        )
+        else:
+            line = t(
+                "{number}/{count} · Tab inserts · Esc closes",
+                number=index + 1,
+                count=len(completions),
+            )
+        rows.append(("class:muted", f"  {line}"))
+        return rows
+
+    def _keys_text(self) -> StyleAndTextTuples:
+        rows: StyleAndTextTuples = [("class:title", f"  {t('Keys')}\n")]
+        for keys, meaning in KEYS:
+            rows.append(("class:entry.name", f"  {t(keys):<24}"))
+            rows.append(("class:muted", f"{t(meaning)}\n"))
+        rows.append(("class:muted", f"  {t('Any key goes back to the box')}"))
         return rows
 
     def _status_line(self) -> StyleAndTextTuples:
@@ -412,6 +452,9 @@ class TerminalComposer:
         hint = self.status().hint
         mode = t(MODES[state.mode])
         left = hint or mode + ("  ⇧Tab" if width >= 60 else "")
+        if self.vim and not hint:
+            inserting = self.app.vi_state.input_mode == InputMode.INSERT
+            left = f"{t('INSERT') if inserting else t('NORMAL')}  {left}"
         right_parts = [clip(state.model_name, 32)]
         if width >= 90 and state.git_branch not in {"", "no git"}:
             right_parts.insert(0, clip(state.git_branch, 28))
@@ -535,7 +578,46 @@ class TerminalComposer:
         if not text.strip():
             return
         self.buffer.append_to_history()
+        self._sent()
         self.app.exit(result=text)
+
+    def _clear_box(self) -> None:
+        """Empty the box; what was in it comes back with Up."""
+        if self.buffer.text:
+            self._cleared = (self.buffer.text, list(self._pastes))
+        self.buffer.reset()
+        self._pastes.clear()
+
+    def _sent(self) -> None:
+        """Only the draft that was sent is dropped; one still put aside waits."""
+        if self._from_draft:
+            drafts.forget(self.root_path)
+        self._from_draft = False
+
+    def _put_aside(self) -> None:
+        """Ctrl+S: keep the text for later, or bring back what was kept when the box is empty."""
+        if not self.buffer.text:
+            kept = drafts.load(self.root_path)
+            if kept is None:
+                self.console.print(Text(t("No request is put aside"), LOOK.muted))
+                return
+            self.buffer.text = kept[0]
+            self.buffer.cursor_position = len(kept[0])
+            self._pastes[:] = kept[1]
+            self._from_draft = True
+            return
+        if drafts.keep(self.root_path, self.buffer.text, self._pastes, again=self._from_draft):
+            self._from_draft = False
+            self.console.print(
+                Text(t("Put aside. Ctrl+S in the empty box brings it back"), LOOK.muted)
+            )
+            self._clear_box()
+        else:
+            self.console.print(Text(t("Not kept: it looks like it holds a secret"), LOOK.warn))
+
+    def _open_paste_at_cursor(self) -> bool:
+        """Show the text of a long paste again, in place of its label; the composer keeps none."""
+        return False
 
     def _accept_completion(self) -> bool:
         """Insert the highlighted entry; return whether that changed the text."""
@@ -566,6 +648,8 @@ class TerminalComposer:
 
         @bindings.add("tab")
         def _tab(_event) -> None:
+            if self._open_paste_at_cursor():
+                return
             if buffer.complete_state is None:
                 buffer.start_completion(select_first=False)
             elif self._accept_completion():
@@ -580,6 +664,10 @@ class TerminalComposer:
         def _close_list(_event) -> None:
             buffer.cancel_completion()
 
+        @bindings.add("?", filter=Condition(lambda: not buffer.text and not self.keys_open))
+        def _keys(_event) -> None:
+            self.keys_open = True
+
         @bindings.add("s-tab")
         def _mode(_event) -> None:
             self.state.cycle_mode()
@@ -588,10 +676,30 @@ class TerminalComposer:
         def _clear(event) -> None:
             event.app.renderer.clear()
 
+        @bindings.add("c-s")
+        def _draft(_event) -> None:
+            self._put_aside()
+
+        if os.name == "posix":  # Windows has no such thing as a suspended program.
+
+            @bindings.add("c-z")
+            def _suspend(event) -> None:
+                event.app.suspend_to_background()
+                # Back from "fg", the box is drawn again on a clean screen.
+                event.app.renderer.clear()
+
+        @bindings.add("up", filter=Condition(lambda: not buffer.text and self._cleared is not None))
+        def _cleared_back(_event) -> None:
+            if self._cleared is not None:
+                text, self._pastes[:] = self._cleared
+                self._cleared = None
+                buffer.text = text
+                buffer.cursor_position = len(text)
+
         @bindings.add("c-c")
         def _interrupt(event) -> None:
             if buffer.text:
-                buffer.reset()
+                self._clear_box()
             elif time.monotonic() < self._exit_armed_until:
                 event.app.exit(exception=EOFError())
             else:
@@ -607,6 +715,12 @@ class TerminalComposer:
                 event.app.exit(exception=EOFError())
 
         return bindings
+
+    def _close_keys(self, _sender: Any) -> None:
+        # Runs before the key itself, which still does its own work.
+        if self.keys_open:
+            self.keys_open = False
+            self.app.invalidate()
 
     async def _disarm_exit(self) -> None:
         await asyncio.sleep(2.05)

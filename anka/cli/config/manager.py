@@ -262,6 +262,8 @@ class AnkaCLIConfig(BaseModel):
     notify: Literal["bell", "desktop", "off"] = "bell"
     # A sound with the desktop notice; where the system has none, the bell rings instead.
     notify_sound: bool = False
+    # How the input box edits: as usual, or with vim keys (the box then says INSERT or NORMAL).
+    editing: Literal["normal", "vim"] = "normal"
     unattended: UnattendedConfig = Field(default_factory=UnattendedConfig)
     agents: AgentsConfig = Field(default_factory=AgentsConfig)
     git: GitConfig = Field(default_factory=GitConfig)
@@ -323,6 +325,7 @@ PERSONAL_SETTINGS = (
     "browser",
     "notify",
     "notify_sound",
+    "editing",
     "memory",
     "instructions",
     "update_check",

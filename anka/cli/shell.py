@@ -42,6 +42,7 @@ from rich.text import Text
 
 from anka.agent import Agent, TurnReport, choices, context_view, point, properties, specs
 from anka.agent.documents import find_documents
+from anka.agent.excerpts import find_excerpts
 from anka.agent.goal import Goal, describe_goal, parse_goal, run_goal
 from anka.agent.hooks import Hooks
 from anka.agent.images import find_images, image_names
@@ -72,6 +73,8 @@ from anka.cli import worktree as worktrees
 from anka.cli.commands import (
     COMMAND_LIST,
     COMMANDS,
+    COMMON,
+    KEYS,
     own_commands,
     resolve_command,
     suggest_command,
@@ -223,6 +226,7 @@ class AnkaInteractiveShell:
             ),
             self.root_path,
             self.console,
+            vim=self.cfg.editing == "vim",
             arguments={
                 "/model": lambda: [*self._usable_models(), "auto"],
                 "/mode": lambda: MODES,
@@ -682,6 +686,9 @@ class AnkaInteractiveShell:
         images, problems = await asyncio.to_thread(find_images, typed, self.root_path)
         documents, attached, unread = await asyncio.to_thread(find_documents, typed, self.root_path)
         problems += unread
+        excerpts, excerpted, unread = await asyncio.to_thread(find_excerpts, typed, self.root_path)
+        problems += unread
+        attached = [*attached, *excerpted]
         text, pictures = self._with_point(text, pictures)
         images = [*images, *pictures]
         if self.mcp.servers and RESOURCE_MENTION.search(typed):
@@ -694,6 +701,8 @@ class AnkaInteractiveShell:
             attached = [image_names(images), *attached]
         if documents:
             text = f"{text}\n\n{documents}"
+        if excerpts:
+            text = f"{text}\n\n{excerpts}"
         if attached:
             names = t("Attached: {names}", names=printable(", ".join(attached)))
             self.console.print(Text(f"  ⎿ {names}\n", style=LOOK.muted))
@@ -2979,14 +2988,16 @@ class AnkaInteractiveShell:
         if news := update.notice(self.cfg.update_check):
             self.console.print(Text(news, LOOK.muted))
 
-    async def _command_help(self, _argument: str) -> None:
+    async def _command_help(self, argument: str) -> None:
         self.console.print(
             t("Plain words are enough, e.g. “how much did I spend?”. Anka reads, edits, and tests.")
         )
         self.console.print()
         group = ""
         table = Table.grid(padding=(0, 2))
-        for command in COMMAND_LIST:
+        everything = argument.lower() == "all"
+        shown = [c for c in COMMAND_LIST if everything or c.name in COMMON]
+        for command in shown:
             if command.group != group:
                 group = command.group
                 table.add_row(f"[cyan]{t(group)}[/cyan]")
@@ -2998,21 +3009,15 @@ class AnkaInteractiveShell:
             for name, description in own.items():
                 table.add_row(f"  [bold]{escape(name)}[/bold]", f"[dim]{escape(description)}[/dim]")
         table.add_row(f"[cyan]{t('Keys')}[/cyan]")
-        for keys, meaning in (
-            ("Enter while Anka works", "Add to the request; Anka reads it at the next step"),
-            ("Esc", "Stop the current work"),
-            ("Shift+Tab", "Ask before edits / edit freely / plan only"),
-            ("Ctrl+O", "Show the last shortened output or diff in full"),
-            ("Ctrl+R", "Search earlier requests"),
-            ("Ctrl+G", "Write the request in your editor"),
-            ("Ctrl+J", "New line"),
-            ("@path", "Mention a file; pictures are attached"),
-            ("Ctrl+V", "Attach the picture in the clipboard"),
-            ("!command", "Run a shell command yourself"),
-            ("Ctrl+C twice, Ctrl+D", "Leave"),
-        ):
+        for keys, meaning in KEYS:
             table.add_row(f"  [bold]{t(keys)}[/bold]", f"[dim]{t(meaning)}[/dim]")
         self.console.print(table)
+        if not everything:
+            more = len(COMMAND_LIST) - len(shown)
+            self.console.print(
+                t("{more} more: /help all, or type a word after / to find one", more=more),
+                style="dim",
+            )
 
     async def _command_exit(self, _argument: str) -> None:
         raise ExitConsole
