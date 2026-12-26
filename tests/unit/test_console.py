@@ -107,7 +107,7 @@ def requests(console_shell, monkeypatch):
     """Record what would be sent to the agent."""
     sent = []
 
-    async def run_agent(text, mode="", typed=None):
+    async def run_agent(text, mode="", typed=None, pictures=()):
         sent.append((text, mode))
 
     monkeypatch.setattr(console_shell, "_run_agent", run_agent)
