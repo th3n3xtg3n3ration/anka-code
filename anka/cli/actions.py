@@ -33,6 +33,7 @@ class Action:
 ACTIONS: Dict[str, Action] = {
     "status": Action("/status", "", SHOW, "Anka's own model and safety settings, not git"),
     "usage": Action("/usage", "", SHOW, "tokens and cost so far"),
+    "desktop": Action("/desktop", "", SHOW, "open the Anka Desktop window for this project"),
     "context": Action("/context", "", SHOW, "what fills the next request"),
     "diff": Action("/diff", "", SHOW, "uncommitted changes"),
     "programs": Action("/programs", "", SHOW, "programs still running"),

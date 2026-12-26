@@ -66,6 +66,7 @@ COMMAND_LIST = (
         "[command] [-- task] | clear",
     ),
     Command("/diff", "Show uncommitted changes", "Project", anytime=True),
+    Command("/desktop", "Open Anka Desktop, a window for this project", "Project"),
     Command("/undo", "Revert everything the last request changed", "Project"),
     Command("/rewind", "Go back to before an earlier request", "Project"),
     Command("/test", "Run the project's tests in the sandbox", "Project"),

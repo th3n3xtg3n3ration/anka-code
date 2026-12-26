@@ -986,6 +986,24 @@ class AnkaInteractiveShell:
             raise RuntimeError(result.stderr.strip() or "git failed")
         return result.stdout
 
+    async def _command_desktop(self, _argument: str) -> None:
+        """Open the desktop window in its own process, so the console keeps working."""
+        from anka.desktop.client import anka_command
+
+        command = anka_command("desktop", str(self.root_path))
+        try:
+            subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=os.name != "nt",
+            )
+        except OSError as exc:
+            self.console.print(f"[red]{escape(str(exc))}[/red]")
+            return
+        self.console.print(f"[dim]{t('Anka Desktop is opening.')}[/dim]")
+
     async def _command_diff(self, _argument: str) -> None:
         status = self._git("status", "--short")
         if not status:

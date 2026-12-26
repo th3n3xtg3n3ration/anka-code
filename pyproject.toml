@@ -42,6 +42,9 @@ api = [
     "fastapi>=0.110,<1",
     "uvicorn>=0.29,<1",
 ]
+desktop = [
+    "pywebview>=5,<7",
+]
 dev = [
     "coverage>=7.6,<8",
     "httpx>=0.27,<1",

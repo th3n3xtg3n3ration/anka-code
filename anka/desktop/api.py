@@ -1,0 +1,762 @@
+"""What the Anka Desktop page may ask for: one door, `Api.call`, checked before anything runs.
+
+The page names a method and gives its arguments as a plain object. Unknown names, wrong types
+and folders that are not open are refused here. Each open project has one `anka acp` engine;
+its questions and its work come back as events, which the page takes with `events`.
+"""
+
+from __future__ import annotations
+
+import difflib
+import json
+import logging
+import os
+import re
+import signal
+import subprocess
+import threading
+import uuid
+import webbrowser
+from collections import deque
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
+
+from anka import __version__
+from anka.agent.specs import SpecError, find_spec
+from anka.cli import language
+from anka.cli.language import t
+from anka.desktop.client import STOP_WAIT_SECONDS, AcpClient, EngineError, anka_command
+from anka.execution.checkpoint import CheckpointStore
+from anka.screen.data import ScreenData
+from anka.workspace import atomic_write, config_root
+
+logger = logging.getLogger("anka.desktop.api")
+
+EVENT_WAIT_SECONDS = 20.0
+EVENT_LIMIT = 2_000
+LIMIT_TEXT = 20_000
+LIMIT_SHORT = 200
+LIMIT_URL = 2_000
+MODES = ("ask", "auto", "plan")
+WORKING = ("working", "waiting")
+HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+TASK_NUMBER = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,3}){0,3}")
+REMEMBERED = "desktop.json"
+DETAIL_CHARS = 4_000
+
+
+class Refused(Exception):
+    """A request that gets an error as its answer."""
+
+
+@dataclass
+class _Ask:
+    """A question of an engine that waits for the page's answer."""
+
+    project: "_Project"
+    conversation: str
+    number: Any
+    options: Tuple[str, ...]
+
+
+@dataclass
+class _Run:
+    """A spec run started from the page: `anka spec run`, as the console does it."""
+
+    process: subprocess.Popen
+    task: str
+    lines: Deque[str] = field(default_factory=lambda: deque(maxlen=20))
+
+
+class _Project:
+    """One folder open in the app: its engine, its conversations and its spec runs."""
+
+    def __init__(self, root: Path, command: Optional[List[str]], api: "Api") -> None:
+        self.root = root
+        self.name = root.name or str(root)
+        self.conversations: Dict[str, Dict[str, str]] = {}
+        self.runs: Dict[str, _Run] = {}
+        self.closing = False
+        self.engine = AcpClient(
+            root,
+            on_message=lambda message: api._from_engine(self, message),
+            on_exit=lambda: api._engine_exited(self),
+            command=command,
+        )
+
+
+def _end(process: subprocess.Popen) -> None:
+    """Stop a run as Ctrl+C does, so that it ends its own commands and copies first."""
+    try:
+        if os.name == "nt":
+            process.terminate()
+        else:
+            process.send_signal(signal.SIGINT)
+        process.wait(STOP_WAIT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired):
+        process.kill()
+        process.wait()
+
+
+def _is_today(stamp: Any) -> bool:
+    try:
+        moment = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return moment.astimezone().date() == datetime.now().date()
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _diff_lines(diff: str) -> List[Dict[str, Any]]:
+    """The lines of a unified diff: the kind, and the line number before and after."""
+    lines: List[Dict[str, Any]] = []
+    old = new = 0
+    inside = False
+    for raw in diff.splitlines():
+        hunk = HUNK.match(raw)
+        if hunk:
+            old, new, inside = int(hunk.group(1)), int(hunk.group(2)), True
+            lines.append({"kind": "@", "old": None, "new": None, "text": raw})
+            continue
+        if not inside or raw.startswith("\\"):
+            continue  # File headers, and "no newline at end of file".
+        kind, text = (raw[:1] or " "), raw[1:]
+        if kind == "+":
+            lines.append({"kind": "+", "old": None, "new": new, "text": text})
+            new += 1
+        elif kind == "-":
+            lines.append({"kind": "-", "old": old, "new": None, "text": text})
+            old += 1
+        else:
+            lines.append({"kind": " ", "old": old, "new": new, "text": text})
+            old, new = old + 1, new + 1
+    return lines
+
+
+def _unified(old: Optional[str], new: Optional[str]) -> str:
+    before = (old or "").splitlines()
+    after = (new or "").splitlines()
+    return "\n".join(difflib.unified_diff(before, after, lineterm="", n=3))
+
+
+def _state_of(status: Any) -> str:
+    if status == "completed":
+        return "done"
+    if status == "failed":
+        return "failed"
+    return "running"
+
+
+def _items(content: Any) -> List[Dict[str, Any]]:
+    return [item for item in content if isinstance(item, dict)] if isinstance(content, list) else []
+
+
+def _output(content: Any) -> str:
+    texts = []
+    for item in _items(content):
+        inner = item.get("content")
+        if item.get("type") == "content" and isinstance(inner, dict):
+            texts.append(str(inner.get("text", "")))
+    return "\n".join(texts)[:DETAIL_CHARS]
+
+
+def _diff_of(content: Any) -> Optional[Dict[str, Any]]:
+    for item in _items(content):
+        if item.get("type") == "diff":
+            text = _unified(item.get("oldText"), item.get("newText"))
+            lines = _diff_lines(text)[:400]
+            return {"path": str(item.get("path", ""))[:500], "lines": lines}
+    return None
+
+
+def _detail(content: Any) -> str:
+    parts = []
+    for item in _items(content):
+        if item.get("type") == "diff":
+            parts.append(
+                f"{item.get('path', '')}\n{_unified(item.get('oldText'), item.get('newText'))}"
+            )
+        elif item.get("type") == "content" and isinstance(item.get("content"), dict):
+            parts.append(str(item["content"].get("text", "")))
+    return "\n\n".join(part for part in parts if part)[:DETAIL_CHARS]
+
+
+def _remembered() -> List[str]:
+    try:
+        data = json.loads((config_root() / REMEMBERED).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    folders = data.get("projects") if isinstance(data, dict) else None
+    return [item for item in folders if isinstance(item, str)] if isinstance(folders, list) else []
+
+
+class Api:
+    """The object the page calls; `call` is its only public method."""
+
+    def __init__(
+        self,
+        folder: Optional[Path] = None,
+        command: Optional[List[str]] = None,
+    ) -> None:
+        # Names with a leading underscore are not offered to the page.
+        self._command = command
+        self._window: Any = None
+        self._cond = threading.Condition(threading.RLock())
+        self._events: Deque[Dict[str, Any]] = deque()
+        self._projects: Dict[str, _Project] = {}
+        self._asks: Dict[str, _Ask] = {}
+        self._closed = False
+        self._methods: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
+            "start": self._start,
+            "events": self._events_call,
+            "open_project": self._open_project,
+            "close_project": self._close_project,
+            "project": self._project_view,
+            "new_conversation": self._new_conversation,
+            "send": self._send,
+            "stop": self._stop,
+            "set_mode": self._set_mode,
+            "answer": self._answer,
+            "undo": self._undo,
+            "open_link": self._open_link,
+            "run_task": self._run_task,
+            "run_rest": self._run_rest,
+        }
+        for path in _remembered():
+            if os.path.isdir(path):
+                self._open(Path(path))
+        if folder is not None:
+            self._open(Path(folder))
+        self._save()
+
+    # The one public method -------------------------------------------------
+
+    def call(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Run one method of the page. Always returns ``ok``, with ``error`` when not ok."""
+        try:
+            if not isinstance(name, str) or name not in self._methods:
+                raise Refused(t("There is no method {name}", name=str(name)[:80]))
+            if not isinstance(args, dict):
+                raise Refused(t("The arguments must be an object"))
+            return {"ok": True, **self._methods[name](args)}
+        except (Refused, EngineError) as exc:
+            return {"ok": False, "error": str(exc)}
+        except Exception as exc:  # Nothing the page sends may end the app.
+            logger.debug("%s failed", name, exc_info=True)
+            kind = type(exc).__name__
+            return {"ok": False, "error": t("The request failed: {kind}", kind=kind)}
+
+    # Checks ----------------------------------------------------------------
+
+    @staticmethod
+    def _text(args: Dict[str, Any], key: str, limit: int = LIMIT_TEXT) -> str:
+        value = args.get(key)
+        if not isinstance(value, str) or len(value) > limit:
+            raise Refused(
+                t("{key} must be text of at most {limit} characters", key=key, limit=limit)
+            )
+        return value
+
+    def _project(self, args: Dict[str, Any]) -> _Project:
+        project = self._projects.get(self._text(args, "root", LIMIT_URL))
+        if project is None:
+            raise Refused(t("That folder is not open in Anka Desktop"))
+        return project
+
+    def _conversation(self, args: Dict[str, Any]) -> Tuple[_Project, Dict[str, str]]:
+        name = self._text(args, "conversation", LIMIT_SHORT)
+        with self._cond:
+            for project in self._projects.values():
+                if name in project.conversations:
+                    return project, project.conversations[name]
+        raise Refused(t("There is no conversation {name}", name=name[:80]))
+
+    # Folders ---------------------------------------------------------------
+
+    def _open(self, path: Path) -> _Project:
+        root = path.expanduser().resolve()
+        key = str(root)
+        if key not in self._projects:
+            self._projects[key] = _Project(root, self._command, self)
+        return self._projects[key]
+
+    def _save(self) -> None:
+        config_root().mkdir(parents=True, exist_ok=True)
+        data = {"projects": list(self._projects)}
+        atomic_write(config_root() / REMEMBERED, json.dumps(data, indent=2).encode("utf-8"))
+
+    def _summary(self) -> List[Dict[str, str]]:
+        return [{"root": key, "name": project.name} for key, project in self._projects.items()]
+
+    def _pick_folder(self) -> str:
+        if self._window is None:
+            raise Refused(t("The window is not ready yet"))
+        import webview  # Only here: the window needs pywebview, the rest does not.
+
+        kind = getattr(getattr(webview, "FileDialog", None), "FOLDER", None)
+        kind = kind or webview.FOLDER_DIALOG
+        picked = self._window.create_file_dialog(kind)
+        return str(picked[0]) if picked else ""
+
+    def _open_project(self, _args: Dict[str, Any]) -> Dict[str, Any]:
+        chosen = self._pick_folder()
+        if not chosen:
+            return {"project": None}
+        if not os.path.isabs(chosen) or not os.path.isdir(chosen):
+            raise Refused(t("Choose a folder"))
+        project = self._open(Path(chosen))
+        self._save()
+        return {"project": {"root": str(project.root), "name": project.name}}
+
+    def _close_project(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        with self._cond:
+            key = str(project.root)
+            self._projects.pop(key, None)
+            self._save()
+        self._close(project)
+        return {}
+
+    def _close(self, project: _Project) -> None:
+        """Refuse the questions that wait, stop the spec runs, and end the engine."""
+        with self._cond:
+            project.closing = True
+            waiting = [(key, ask) for key, ask in self._asks.items() if ask.project is project]
+            for key, _ask in waiting:
+                del self._asks[key]
+            runs = list(project.runs.values())
+            project.runs.clear()
+            project.conversations.clear()
+        for _key, ask in waiting:
+            try:
+                project.engine.answer(ask.number, {"outcome": {"outcome": "cancelled"}})
+            except EngineError:
+                pass  # The engine is gone; there is nothing left to refuse.
+        for run in runs:
+            _end(run.process)
+        project.engine.close()
+
+    def _shutdown(self) -> None:
+        """Called when the window closes: every engine and spec run ends with it."""
+        with self._cond:
+            projects = list(self._projects.values())
+            self._closed = True
+            self._cond.notify_all()
+        for project in projects:
+            self._close(project)
+
+    # Start and events ------------------------------------------------------
+
+    def _start(self, _args: Dict[str, Any]) -> Dict[str, Any]:
+        from anka.desktop.texts import TEXTS  # Written with the page; English until translated.
+
+        return {
+            "texts": {key: t(english) for key, english in TEXTS.items()},
+            "language": language.current(),
+            "theme": "system",
+            "projects": self._summary(),
+            "version": __version__,
+        }
+
+    def _events_call(self, _args: Dict[str, Any]) -> Dict[str, Any]:
+        with self._cond:
+            self._cond.wait_for(lambda: bool(self._events) or self._closed, EVENT_WAIT_SECONDS)
+            news = list(self._events)
+            self._events.clear()
+        return {"events": news}
+
+    def _emit(self, event: Dict[str, Any]) -> None:
+        with self._cond:
+            self._events.append(event)
+            while len(self._events) > EVENT_LIMIT:
+                self._events.popleft()
+            self._cond.notify_all()
+
+    # Conversations ---------------------------------------------------------
+
+    def _engine(self, project: _Project) -> AcpClient:
+        try:
+            project.engine.ready()
+        except EngineError as exc:
+            raise Refused(str(exc)) from exc
+        return project.engine
+
+    def _new_conversation(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        engine = self._engine(project)
+        result = engine.call("session/new", {"cwd": str(project.root), "mcpServers": []})
+        identity = result.get("sessionId") if isinstance(result, dict) else None
+        if not isinstance(identity, str):
+            raise Refused(t("The engine did not start a conversation"))
+        record = {"id": identity, "title": "", "state": "idle", "updated": _now()}
+        with self._cond:
+            project.conversations[identity] = record
+        return {"conversation": dict(record)}
+
+    def _send(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project, record = self._conversation(args)
+        text = self._text(args, "text")
+        if not text.strip():
+            raise Refused(t("The message is empty"))
+        with self._cond:
+            if record["state"] in WORKING:
+                raise Refused(t("This conversation is still working on the last message"))
+            record["state"], record["updated"] = "working", _now()
+            if not record["title"]:
+                record["title"] = " ".join(text.split())[:60]
+        identity = record["id"]
+        prompt = [{"type": "text", "text": text}]
+        try:
+            self._engine(project).send(
+                "session/prompt",
+                {"sessionId": identity, "prompt": prompt},
+                lambda message: self._finished(project, identity, message),
+            )
+        except (EngineError, Refused):
+            with self._cond:
+                record["state"] = "idle"
+            raise
+        return {}
+
+    def _finished(self, project: _Project, identity: str, message: Dict[str, Any]) -> None:
+        """The answer to a message says how its work ended, or what went wrong."""
+        with self._cond:
+            record = project.conversations.get(identity)
+            if record is not None:
+                record["state"], record["updated"] = "idle", _now()
+            # A question that the end of the work left behind is no longer asked.
+            for request, ask in list(self._asks.items()):
+                if ask.project is project and ask.conversation == identity:
+                    del self._asks[request]
+                    self._emit(
+                        {"type": "approval_gone", "conversation": identity, "request": request}
+                    )
+            if "error" in message:
+                error = message["error"]
+                text = error.get("message") if isinstance(error, dict) else None
+                self._emit({"type": "failed", "conversation": identity, "error": str(text or "")})
+            else:
+                result = message.get("result") if isinstance(message.get("result"), dict) else {}
+                reason = str(result.get("stopReason", "end_turn"))
+                self._emit({"type": "finished", "conversation": identity, "reason": reason})
+            self._emit({"type": "changed", "conversation": identity, "root": str(project.root)})
+
+    def _stop(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project, record = self._conversation(args)
+        if record["state"] not in WORKING:
+            raise Refused(t("This conversation is not working"))
+        project.engine.notify("session/cancel", {"sessionId": record["id"]})
+        return {}
+
+    def _set_mode(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project, record = self._conversation(args)
+        mode = self._text(args, "mode", LIMIT_SHORT)
+        if mode not in MODES:
+            raise Refused(t("Known modes: {names}", names=", ".join(MODES)))
+        self._engine(project).call("session/set_mode", {"sessionId": record["id"], "modeId": mode})
+        self._emit({"type": "mode", "conversation": record["id"], "mode": mode})
+        return {"mode": mode}
+
+    # Questions ------------------------------------------------------------
+
+    def _asked(self, project: _Project, number: Any, params: Dict[str, Any]) -> None:
+        identity = params.get("sessionId")
+        call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
+        offered = [item for item in params.get("options", []) if isinstance(item, dict)]
+        if not isinstance(identity, str) or not offered:
+            project.engine.answer(number, {"outcome": {"outcome": "cancelled"}})
+            return
+        request = uuid.uuid4().hex
+        options = tuple(str(item.get("optionId", "")) for item in offered)
+        with self._cond:
+            self._asks[request] = _Ask(project, identity, number, options)
+            record = project.conversations.get(identity)
+            if record is not None:
+                record["state"] = "waiting"
+            command = str(call.get("title", "")) if call.get("kind") == "execute" else ""
+            self._emit(
+                {
+                    "type": "approval",
+                    "conversation": identity,
+                    "request": request,
+                    "title": str(call.get("title", ""))[:LIMIT_TEXT],
+                    "detail": _detail(call.get("content")),
+                    "command": command[:LIMIT_TEXT],
+                    "options": [
+                        {
+                            "id": str(item.get("optionId", "")),
+                            "label": str(item.get("name", "")),
+                            "kind": str(item.get("kind", "")),
+                        }
+                        for item in offered
+                    ],
+                }
+            )
+
+    def _answer(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        request = self._text(args, "request", LIMIT_SHORT)
+        option = self._text(args, "option", LIMIT_SHORT)
+        with self._cond:
+            ask = self._asks.get(request)
+            if ask is None:
+                raise Refused(t("No question waits with that number any more"))
+            if option not in ask.options:
+                raise Refused(t("That answer was not offered"))
+            del self._asks[request]
+            record = ask.project.conversations.get(ask.conversation)
+            if record is not None:
+                record["state"] = "working"
+            self._emit(
+                {"type": "approval_gone", "conversation": ask.conversation, "request": request}
+            )
+        outcome = {"outcome": "selected", "optionId": option}
+        ask.project.engine.answer(ask.number, {"outcome": outcome})
+        return {}
+
+    def _engine_exited(self, project: _Project) -> None:
+        """The engine ended: its conversations and questions are gone, and that is said."""
+        with self._cond:
+            if project.closing:
+                return
+            for identity, record in project.conversations.items():
+                if record["state"] in WORKING:
+                    self._emit(
+                        {
+                            "type": "failed",
+                            "conversation": identity,
+                            "error": t("The engine stopped"),
+                        }
+                    )
+            project.conversations.clear()
+            for request, ask in list(self._asks.items()):
+                if ask.project is project:
+                    del self._asks[request]
+                    self._emit(
+                        {
+                            "type": "approval_gone",
+                            "conversation": ask.conversation,
+                            "request": request,
+                        }
+                    )
+
+    def _from_engine(self, project: _Project, message: Dict[str, Any]) -> None:
+        """Messages from the engine: its steps and texts, and its questions."""
+        method = message.get("method")
+        params = message.get("params") if isinstance(message.get("params"), dict) else {}
+        if method == "session/update":
+            update = params.get("update")
+            identity = params.get("sessionId")
+            if isinstance(identity, str) and isinstance(update, dict):
+                self._update(identity, update)
+        elif method == "session/request_permission" and "id" in message:
+            self._asked(project, message["id"], params)
+
+    def _update(self, identity: str, update: Dict[str, Any]) -> None:
+        kind = update.get("sessionUpdate")
+        content = update.get("content")
+        text = content.get("text", "") if isinstance(content, dict) else ""
+        if kind in ("agent_message_chunk", "agent_thought_chunk"):
+            event = "said" if kind == "agent_message_chunk" else "thought"
+            self._emit({"type": event, "conversation": identity, "text": str(text)})
+        elif kind in ("tool_call", "tool_call_update"):
+            step: Dict[str, Any] = {"type": "step", "conversation": identity}
+            step["id"] = str(update.get("toolCallId", ""))
+            step["state"] = _state_of(update.get("status"))
+            for key in ("title", "kind"):
+                if isinstance(update.get(key), str):
+                    step[key] = update[key][:LIMIT_TEXT]
+            if "content" in update:
+                step["output"] = _output(update["content"])
+                step["diff"] = _diff_of(update["content"])
+            self._emit(step)
+        elif kind == "plan":
+            states = {"completed": "done", "in_progress": "running"}
+            items = [
+                {
+                    "text": str(item.get("content", ""))[:LIMIT_TEXT],
+                    "state": states.get(item.get("status"), "open"),
+                }
+                for item in update.get("entries", [])
+                if isinstance(item, dict)
+            ]
+            self._emit({"type": "plan", "conversation": identity, "items": items})
+        elif kind == "current_mode_update" and isinstance(update.get("currentModeId"), str):
+            mode = update["currentModeId"]
+            self._emit({"type": "mode", "conversation": identity, "mode": mode})
+
+    # Views of a project -----------------------------------------------------
+
+    def _project_view(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        data = ScreenData(project.root)
+        sessions = data.sessions()["sessions"]
+        cost_today = sum(
+            turn["cost_usd"]
+            for item in sessions
+            for turn in item["recent_turns"]
+            if _is_today(turn["timestamp"])
+        )
+        queue = data.queue()
+        queued = [
+            {**item, "column": column}
+            for column, items in queue["columns"].items()
+            for item in items
+        ]
+        with self._cond:
+            conversations = [dict(item) for item in project.conversations.values()]
+            running = [{"spec": name, "task": run.task} for name, run in project.runs.items()]
+        return {
+            "root": str(project.root),
+            "changes": self._changes(data.changes()),
+            "specs": self._specs(data.specs(), project, running),
+            "queue": queued,
+            "queue_available": queue["available"],
+            "running": running,
+            "cost_today": cost_today,
+            "conversations": conversations,
+        }
+
+    @staticmethod
+    def _changes(raw: Dict[str, Any]) -> Dict[str, Any]:
+        files = []
+        for item in raw.get("files", []):
+            files.append(
+                {
+                    "path": item["path"],
+                    "added": item["additions"],
+                    "removed": item["deletions"],
+                    "lines": _diff_lines(item["diff"]),
+                    "note": item["diff_omitted"] or "",
+                }
+            )
+        return {
+            "is_git_repository": bool(raw.get("is_git_repository")),
+            "files": files,
+            "added": sum(item["added"] for item in files),
+            "removed": sum(item["removed"] for item in files),
+            "truncated": bool(raw.get("truncated")),
+        }
+
+    @staticmethod
+    def _specs(
+        raw: Dict[str, Any], project: _Project, running: List[Dict[str, str]]
+    ) -> List[Dict[str, Any]]:
+        items = []
+        for spec in raw.get("specs", []):
+            documents = {item["file"]: item["content"] for item in spec["documents"]}
+            busy = {item["spec"]: item["task"] for item in running}
+            tasks = []
+            for task in spec["tasks"]:
+                state = "done" if task["done"] else "open"
+                if busy.get(spec["name"]) == task["number"]:
+                    state = "running"
+                tasks.append(
+                    {"n": task["number"], "text": task["title"], "requirement": "", "state": state}
+                )
+            items.append(
+                {
+                    "id": spec["name"],
+                    "title": spec["name"],
+                    "done": spec["done"],
+                    "total": spec["total"],
+                    "requirements": documents.get("requirements.md", ""),
+                    "design": documents.get("design.md", ""),
+                    "tasks": tasks,
+                    "missing": spec["missing"],
+                    "error": spec["error"],
+                }
+            )
+        return items
+
+    # Work and changes ---------------------------------------------------------
+
+    def _undo(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        with self._cond:
+            busy = any(item["state"] in WORKING for item in project.conversations.values())
+            if busy or project.runs:
+                raise Refused(t("Wait until the work stops, then undo"))
+        try:
+            manifest = CheckpointStore(project.root).undo(None)
+        except RuntimeError as exc:
+            raise Refused(t(str(exc))) from exc
+        self._emit({"type": "changed", "conversation": "", "root": str(project.root)})
+        return {
+            "undone": str(manifest.get("description", "")),
+            "files": [f["path"] for f in manifest["files"]],
+        }
+
+    def _open_link(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        url = self._text(args, "url", LIMIT_URL)
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            raise Refused(t("Only web addresses can be opened"))
+        webbrowser.open(url)
+        return {}
+
+    def _spec_run(self, args: Dict[str, Any], rest: bool) -> Dict[str, Any]:
+        project = self._project(args)
+        name = self._text(args, "spec", LIMIT_SHORT)
+        try:
+            spec = find_spec(project.root, name)
+        except SpecError as exc:
+            raise Refused(t(exc.text, **exc.values)) from exc
+        number = "" if rest else self._text(args, "n", LIMIT_SHORT)
+        if not rest and not TASK_NUMBER.fullmatch(number):
+            raise Refused(t("A task number looks like 3 or 3.1"))
+        choice = ["--all"] if rest else ["--task", number]
+        command = anka_command("spec", "run", spec.name, "--root", str(project.root))
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        with self._cond:
+            if spec.name in project.runs:
+                raise Refused(t("This spec is already running"))
+            process = subprocess.Popen(
+                [*command, *choice],
+                cwd=str(project.root),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                creationflags=flags,
+            )
+            run = _Run(process, number or "all")
+            project.runs[spec.name] = run
+        threading.Thread(
+            target=self._watch_run, args=(project, spec.name, run), daemon=True
+        ).start()
+        return {"running": {"spec": spec.name, "task": run.task}}
+
+    def _watch_run(self, project: _Project, name: str, run: _Run) -> None:
+        assert run.process.stdout is not None
+        for raw in run.process.stdout:
+            line = raw.decode("utf-8", errors="replace").strip()
+            if line:
+                run.lines.append(line)
+        code = run.process.wait()
+        with self._cond:
+            if project.closing:
+                return  # Stopped on purpose when the project was closed.
+            if project.runs.get(name) is run:
+                del project.runs[name]
+            if code:
+                last = (
+                    run.lines[-1]
+                    if run.lines
+                    else t("The spec run stopped with code {code}", code=code)
+                )
+                self._emit({"type": "failed", "conversation": "", "error": last})
+            self._emit({"type": "changed", "conversation": "", "root": str(project.root)})
+
+    def _run_task(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return self._spec_run(args, rest=False)
+
+    def _run_rest(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return self._spec_run(args, rest=True)
+
+
+__all__ = ["Api", "Refused"]

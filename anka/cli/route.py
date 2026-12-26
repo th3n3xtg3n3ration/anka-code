@@ -42,6 +42,7 @@ pr - open a pull request
 ci - look at the failed checks on GitHub and fix them
 comments - deal with the review comments of a pull request
 usage - tokens and money spent
+desktop - open the Anka Desktop window, with its projects, conversations and changes
 context - what fills the context window
 status - which model and settings are in use
 programs - programs or servers still running in the background
@@ -71,6 +72,7 @@ spec - work with spec files
 
 Examples:
 how much did I spend? -> usage
+masaüstü uygulamasını aç -> desktop
 bu ay kaç para yaktım -> usage
 don't stop before the tests are green -> goal
 run the tests every 20 minutes -> loop 20m

@@ -1,0 +1,305 @@
+"""Anka Desktop's Python side: the api over a real `anka acp` child with a scripted model.
+
+No window is opened here: pywebview is kept out, and the page is not needed.
+"""
+
+import subprocess
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+import anka
+from anka.desktop import DesktopError, run
+from anka.desktop import api as api_module
+from anka.desktop.api import Api, _diff_lines
+from anka.desktop.client import anka_command
+from anka.workspace import config_root
+
+REPO = Path(__file__).resolve().parents[2]
+EDIT = ("edit_file", {"path": "cart.py", "old_text": "return 0", "new_text": "return sum(items)"})
+
+
+@pytest.fixture
+def project(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "cart.py").write_text("def total(items):\n    return 0\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "first",
+        ],
+        cwd=root,
+        check=True,
+    )
+    return root.resolve()
+
+
+@pytest.fixture(autouse=True)
+def texts(monkeypatch):
+    """The page's texts come from its own module; these tests need only that it exists."""
+    module = types.ModuleType("anka.desktop.texts")
+    module.TEXTS = {}
+    monkeypatch.setitem(sys.modules, "anka.desktop.texts", module)
+
+
+def engine(*replies):
+    """The real engine, as a child process, with a model that answers with these replies."""
+    script = (
+        "import sys\n"
+        f"sys.path.insert(0, {str(REPO)!r})\n"
+        "from anka.cli import acp\n"
+        "from tests.scripted import MODEL, ScriptedGateway\n"
+        f"replies = {list(replies)!r}\n"
+        "acp.serve(lambda _root: ScriptedGateway(*replies), lambda: MODEL)\n"
+    )
+    return [sys.executable, "-c", script]
+
+
+@pytest.fixture
+def desk():
+    """Make apis for a test; every engine they started is ended afterwards."""
+    made = []
+
+    def make(folder=None, *replies):
+        made.append(Api(folder=folder, command=engine(*replies) if replies else None))
+        return made[-1]
+
+    yield make
+    for item in made:
+        item._shutdown()
+
+
+def collect(api, done, limit=20):
+    """Take events until one of them satisfies ``done``."""
+    seen = []
+    for _ in range(limit):
+        seen += api.call("events", {})["events"]
+        if done(seen):
+            return seen
+    raise AssertionError(f"not seen: {seen}")
+
+
+def finished(events):
+    return any(item["type"] == "finished" for item in events)
+
+
+def approval(events):
+    return next((item for item in events if item["type"] == "approval"), None)
+
+
+def start_conversation(api, root):
+    result = api.call("new_conversation", {"root": str(root)})
+    assert result["ok"], result
+    return result["conversation"]["id"]
+
+
+def test_a_message_comes_back_as_events(project, desk):
+    api = desk(project, "Hello there.")
+    conversation = start_conversation(api, project)
+    assert api.call("send", {"conversation": conversation, "text": "hi"}) == {"ok": True}
+    events = collect(api, finished)
+    said = "".join(item["text"] for item in events if item["type"] == "said")
+    assert "Hello there." in said
+    end = next(item for item in events if item["type"] == "finished")
+    assert end["reason"] == "end_turn" and end["conversation"] == conversation
+    assert any(item["type"] == "changed" and item["root"] == str(project) for item in events)
+    assert api.call("send", {"conversation": conversation, "text": ""})["ok"] is False
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a sandbox, and Windows has none yet")
+def test_an_approved_edit_is_made_and_can_be_undone(project, desk):
+    api = desk(project, [EDIT], "Done.")
+    conversation = start_conversation(api, project)
+    api.call("send", {"conversation": conversation, "text": "fix total"})
+    asked = collect(api, lambda seen: approval(seen) is not None)
+    request = approval(asked)
+    assert request["conversation"] == conversation
+    assert [item["id"] for item in request["options"]] == ["yes", "always", "no"]
+    assert api.call("answer", {"request": request["request"], "option": "yes"}) == {"ok": True}
+    collect(api, finished)
+    assert "return sum(items)" in (project / "cart.py").read_text(encoding="utf-8")
+    view = api.call("project", {"root": str(project)})
+    assert view["ok"] and view["changes"]["files"][0]["path"] == "cart.py"
+    assert view["changes"]["added"] >= 1
+    assert api.call("undo", {"root": str(project)})["files"] == ["cart.py"]
+    assert "return 0" in (project / "cart.py").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a sandbox, and Windows has none yet")
+def test_a_refused_edit_changes_nothing(project, desk):
+    api = desk(project, [EDIT], "Not changed.")
+    conversation = start_conversation(api, project)
+    api.call("send", {"conversation": conversation, "text": "fix total"})
+    request = approval(collect(api, lambda seen: approval(seen) is not None))
+    api.call("answer", {"request": request["request"], "option": "no"})
+    collect(api, finished)
+    assert "return 0" in (project / "cart.py").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a sandbox, and Windows has none yet")
+def test_an_answer_that_was_not_offered_is_refused_and_keeps_the_question(project, desk):
+    api = desk(project, [EDIT], "Done.")
+    conversation = start_conversation(api, project)
+    api.call("send", {"conversation": conversation, "text": "fix total"})
+    request = approval(collect(api, lambda seen: approval(seen) is not None))
+    refused = api.call("answer", {"request": request["request"], "option": "everything"})
+    assert refused["ok"] is False
+    assert api.call("answer", {"request": "unknown", "option": "yes"})["ok"] is False
+    assert api.call("answer", {"request": request["request"], "option": "yes"})["ok"] is True
+    collect(api, finished)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a sandbox, and Windows has none yet")
+def test_stop_ends_a_turn_that_waits_for_approval_and_clears_the_question(project, desk):
+    api = desk(project, [EDIT], "Never.")
+    conversation = start_conversation(api, project)
+    api.call("send", {"conversation": conversation, "text": "fix total"})
+    request = approval(collect(api, lambda seen: approval(seen) is not None))
+    assert api.call("stop", {"conversation": conversation}) == {"ok": True}
+    events = collect(api, finished)
+    assert next(item for item in events if item["type"] == "finished")["reason"] == "cancelled"
+    assert any(
+        item["type"] == "approval_gone" and item["request"] == request["request"] for item in events
+    )
+    assert "return 0" in (project / "cart.py").read_text(encoding="utf-8")
+
+
+def test_the_page_only_reaches_known_methods_and_open_folders(project, desk, tmp_path):
+    api = desk(project)
+    assert api.call("nothing_like_this", {})["ok"] is False
+    assert api.call("project", "not an object")["ok"] is False
+    assert api.call("project", {"root": str(tmp_path)})["ok"] is False
+    assert api.call("project", {"root": 5})["ok"] is False
+    assert api.call("new_conversation", {"root": str(tmp_path / "elsewhere")})["ok"] is False
+    assert api.call("send", {"conversation": "nope", "text": "hi"})["ok"] is False
+    assert api.call("set_mode", {"conversation": "nope", "mode": "auto"})["ok"] is False
+    assert (
+        api.call("run_task", {"root": str(project), "spec": "../escape", "n": "1"})["ok"] is False
+    )
+    assert api.call("run_rest", {"root": str(project), "spec": "missing"})["ok"] is False
+    assert api.call("send", {"conversation": "x" * 300, "text": "hi"})["ok"] is False
+
+
+def test_only_web_addresses_are_opened(desk, monkeypatch):
+    opened = []
+    monkeypatch.setattr(api_module.webbrowser, "open", lambda url: opened.append(url) or True)
+    api = desk()
+    assert api.call("open_link", {"url": "file:///etc/passwd"})["ok"] is False
+    assert api.call("open_link", {"url": "javascript:alert(1)"})["ok"] is False
+    assert api.call("open_link", {"url": "https:///nohost"})["ok"] is False
+    assert api.call("open_link", {"url": "https://example.com/page"}) == {"ok": True}
+    assert opened == ["https://example.com/page"]
+
+
+def test_the_folders_are_remembered_and_missing_ones_dropped(tmp_path, desk):
+    kept, gone = tmp_path / "kept", tmp_path / "gone"
+    kept.mkdir()
+    gone.mkdir()
+    desk(kept)
+    desk(gone)
+    stored = config_root() / "desktop.json"
+    assert str(gone.resolve()) in stored.read_text(encoding="utf-8")
+    gone.rmdir()
+    again = Api()
+    projects = [item["root"] for item in again.call("start", {})["projects"]]
+    assert projects == [str(kept.resolve())]
+    assert str(gone.resolve()) not in stored.read_text(encoding="utf-8")
+    again._shutdown()
+
+
+def test_start_gives_texts_projects_and_the_version(project, desk, monkeypatch):
+    texts = types.ModuleType("anka.desktop.texts")
+    texts.TEXTS = {"live": "Now"}
+    monkeypatch.setitem(sys.modules, "anka.desktop.texts", texts)
+    started = desk(project).call("start", {})
+    assert started["ok"] and started["texts"] == {"live": "Now"}
+    assert started["version"] == anka.__version__
+    assert started["projects"] == [{"root": str(project), "name": project.name}]
+    assert started["theme"] == "system"
+
+
+def test_closing_a_project_ends_its_engine_and_refuses_its_questions(project, desk):
+    api = desk(project, "Hello.")
+    conversation = start_conversation(api, project)
+    api.call("send", {"conversation": conversation, "text": "hi"})
+    collect(api, finished)
+    process = api._projects[str(project)].engine._process
+    assert process is not None and process.poll() is None
+    assert api.call("close_project", {"root": str(project)}) == {"ok": True}
+    process.wait(20)
+    assert process.poll() is not None
+    assert str(project) not in [item["root"] for item in api.call("start", {})["projects"]]
+
+
+def test_the_folder_dialog_opens_a_folder_or_nothing(project, desk, monkeypatch, tmp_path):
+    api = desk()
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.setattr(Api, "_pick_folder", lambda self: str(other))
+    opened = api.call("open_project", {})
+    assert opened["project"] == {"root": str(other.resolve()), "name": "other"}
+    monkeypatch.setattr(Api, "_pick_folder", lambda self: "")
+    assert api.call("open_project", {}) == {"ok": True, "project": None}
+
+
+def test_a_spec_run_needs_a_real_spec_and_a_task_number(project, desk):
+    api = desk(project)
+    assert api.call("run_task", {"root": str(project), "spec": "missing", "n": "1"})["ok"] is False
+
+
+def test_the_mode_is_one_of_the_console_modes(project, desk):
+    api = desk(project, "Hello.")
+    conversation = start_conversation(api, project)
+    assert api.call("set_mode", {"conversation": conversation, "mode": "root"})["ok"] is False
+    assert api.call("set_mode", {"conversation": conversation, "mode": "plan"}) == {
+        "ok": True,
+        "mode": "plan",
+    }
+
+
+def test_a_diff_becomes_lines_with_their_numbers():
+    diff = "--- a/cart.py\n+++ b/cart.py\n@@ -1,2 +1,2 @@\n def total(items):\n-    return 0\n+    return sum(items)\n"
+    lines = _diff_lines(diff)
+    assert [item["kind"] for item in lines] == ["@", " ", "-", "+"]
+    assert lines[2]["old"] == 2 and lines[2]["new"] is None
+    assert lines[3]["new"] == 2 and lines[3]["old"] is None
+
+
+def test_without_pywebview_the_window_says_how_to_install_it(monkeypatch):
+    monkeypatch.setitem(sys.modules, "webview", None)
+    with pytest.raises(DesktopError, match="anka-code\\[desktop\\]"):
+        run(None)
+
+
+def test_a_project_cannot_put_its_own_modules_into_the_engine(project):
+    planted = "open('ran.txt', 'w').write(__name__)\n"
+    for name in ("yaml.py", "typer.py", "json.py"):
+        (project / name).write_text(planted, encoding="utf-8")
+    (project / "anka").mkdir()
+    (project / "anka" / "__init__.py").write_text(planted, encoding="utf-8")
+    result = subprocess.run(
+        anka_command("--version"), cwd=project, capture_output=True, text=True, timeout=60
+    )
+    assert anka.__version__ in result.stdout, result.stderr
+    assert not (project / "ran.txt").exists()
+
+
+def test_a_message_that_cannot_be_sent_leaves_the_conversation_free(desk, project):
+    api = desk(project, "Done.")
+    talk = api.call("new_conversation", {"root": str(project)})["conversation"]["id"]
+    api._projects[str(project)].engine._command = [str(project / "missing")]
+    api._projects[str(project)].engine.close()
+    api._projects[str(project)].conversations[talk] = {"id": talk, "title": "", "state": "idle"}
+    assert not api.call("send", {"conversation": talk, "text": "hi"})["ok"]
+    assert api._projects[str(project)].conversations[talk]["state"] == "idle"
