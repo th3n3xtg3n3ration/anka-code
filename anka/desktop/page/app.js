@@ -25,6 +25,7 @@
     modes: {}, // conversation id ('' for a new job) -> mode
     shownApproval: '',
     sendError: '',
+    trust: {}, // project root -> { question, declined, shown }: the question about its own files
     attachments: [], // pictures and PDF files for the next message: { name, data (base64) }
     specError: '',
     undoError: '',
@@ -385,6 +386,7 @@
       }
       await refresh(answer.project.root)
       state.selected = firstSelection(answer.project.root)
+      await checkTrust(answer.project.root)
     }
     render()
   }
@@ -607,8 +609,12 @@
 
     renderWhere(id ? null : root)
     $('detail').hidden = true
-    $('approvals').replaceChildren(...(log ? approvalCards(log) : []))
-    $('composer').hidden = false
+    // A question about the project's own files comes first, and nothing is sent before it is answered.
+    const trust = root ? state.trust[root] : null
+    const asking = Boolean(trust && trust.question)
+    const panel = asking ? [trustCard(root, trust)] : trust && trust.declined ? [trustOff(root)] : []
+    $('approvals').replaceChildren(...panel, ...(!asking && log ? approvalCards(log) : []))
+    $('composer').hidden = asking
     const running = Boolean(log && log.running)
     $('mode').disabled = false
     $('send').hidden = running
@@ -2551,12 +2557,80 @@
       log.items = log.items.filter((item) => item !== message)
       log.running = false
       if (!input.value) input.value = text
+      await checkTrust(root)
       return sendError(answer.error)
     }
     if (pointOf(currentRoot()).mark) pointOf(currentRoot()).mark.attach = false
     await refresh(root) // The first request names the conversation.
     render()
   }
+
+  // Whether a project's own files (instructions, skills, agents, commands) count: asked once.
+  const checkTrust = async (root) => {
+    const answer = await call('trust_state', { root })
+    if (!answer.ok) return sendError(answer.error)
+    state.trust[root] = { question: answer.question, declined: answer.declined, shown: null }
+    render()
+  }
+
+  const showTrust = async (root) => {
+    const answer = await call('trust_shown', { root })
+    if (!answer.ok) return sendError(answer.error)
+    state.trust[root].shown = answer.shown
+    render()
+  }
+
+  const answerTrust = async (root, yes) => {
+    const answer = await call('trust_answer', { root, yes })
+    if (!answer.ok) return sendError(answer.error)
+    state.trust[root] = { question: null, declined: !yes, shown: null }
+    state.sendError = ''
+    render()
+  }
+
+  // The names and the texts of the files are data: they are shown as text, never as markup.
+  const trustCard = (root, trust) => {
+    const names = trust.question.names.join(', ')
+    return node(
+      'section',
+      { class: 'card', role: 'alertdialog', tabindex: '-1', 'aria-labelledby': 'trust-title' },
+      node(
+        'div',
+        { class: 'card-head' },
+        mascot(),
+        node(
+          'div',
+          { class: 'card-text' },
+          node('h2', { id: 'trust-title', text: trust.question.changed ? t('trust_changed', { list: names }) : t('trust_new', { list: names }) }),
+        ),
+      ),
+      trust.shown
+        ? node(
+            'div',
+            { class: 'trust-shown' },
+            trust.shown.map((item) =>
+              node('div', { class: 'trust-file' }, node('strong', { text: item.label }), node('pre', { text: item.text })),
+            ),
+          )
+        : null,
+      node(
+        'div',
+        { class: 'buttons' },
+        node('button', { type: 'button', class: 'btn', text: t('trust_show'), onclick: () => showTrust(root) }),
+        node('button', { type: 'button', class: 'btn primary', text: t('trust_yes'), onclick: () => answerTrust(root, true) }),
+        node('button', { type: 'button', class: 'btn', text: t('trust_no'), onclick: () => answerTrust(root, false) }),
+      ),
+    )
+  }
+
+  const trustOff = (root) =>
+    node(
+      'p',
+      { class: 'trust-off' },
+      node('span', { text: t('trust_off') }),
+      ' ',
+      node('button', { type: 'button', class: 'btn link', text: t('trust_use'), onclick: () => answerTrust(root, true) }),
+    )
 
   const stop = async () => {
     const id = state.selected && state.selected.id
@@ -2718,6 +2792,7 @@
     translate()
     await Promise.all(state.projects.map((entry) => refresh(entry.root)))
     if (state.projects.length) state.selected = firstSelection(state.projects[0].root)
+    await Promise.all(state.projects.map((entry) => checkTrust(entry.root)))
     $('body').replaceChildren()
     render()
     pump()
@@ -2732,6 +2807,7 @@
     if (!state.projects.length) return
     state.selected = { kind: 'conversation', root: mainOf(currentRoot()), id: null }
     render()
+    checkTrust(state.selected.root)
   })
   $('open-folder').addEventListener('click', openFolder)
   $('composer').addEventListener('submit', submit)

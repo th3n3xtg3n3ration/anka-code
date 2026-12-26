@@ -19,6 +19,9 @@ from anka.desktop.texts import TEXTS
 ROOT = Path(__file__).resolve().parents[2]
 APP_CALLS = {
     "start",
+    "trust_state",
+    "trust_shown",
+    "trust_answer",
     "comment",
     "drop_comment",
     "send_comments",

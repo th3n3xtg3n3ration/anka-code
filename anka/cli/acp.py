@@ -1009,6 +1009,9 @@ def serve(
     gateway: Optional[Callable[[Path], Any]] = None, model: Callable[[], str] = _default_model
 ) -> None:
     """Speak the protocol on this program's stdin and stdout until the editor leaves."""
+    from anka.agent import trust  # The window's engine says first whether the files count.
+
+    trust.follow_from_environment(Path.cwd())
     language.load()
     if sys.stdin.isatty():
         hint = t(

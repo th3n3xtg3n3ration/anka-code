@@ -30,7 +30,7 @@ from typing import Any, Callable, Deque, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
 from anka import __version__
-from anka.agent import point
+from anka.agent import point, trust
 from anka.agent.documents import MAX_ATTACHED_CHARS, MAX_DOCUMENT_BYTES, read_pdf
 from anka.agent.images import MAX_IMAGE_BYTES, MAX_IMAGES, media_type
 from anka.agent.pages import find_browser
@@ -159,11 +159,13 @@ class _Project:
         # What each conversation did, as the engine reported it: steps and checks.
         self.evidence: Dict[str, Dict[str, Any]] = {}
         self.closing = False
+        self.command = command
         self.engine = AcpClient(
             root,
             on_message=lambda message: api._from_engine(self, message),
             on_exit=lambda: api._engine_exited(self),
             command=command,
+            env={**os.environ, trust.WINDOW_ENV: trust.WINDOW_RECORD},
         )
 
 
@@ -434,6 +436,11 @@ def _attachments(given: Any) -> Tuple[List[Dict[str, Any]], List[str]]:
     return pictures, documents
 
 
+def _main_root(project: _Project) -> Optional[Path]:
+    """The folder that a copy was made from, so that what was approved there counts here."""
+    return Path(project.copy_of) if project.copy_of else None
+
+
 def _file_name(item: Any) -> str:
     """The name a page gives a file, without folders, and short."""
     if not isinstance(item, dict):
@@ -480,6 +487,8 @@ class Api:
         self._pointed: Dict[str, _Pointed] = {}
         # Turns sent with a marked element: the mark and the changed files when they were sent.
         self._pointed_turns: Dict[str, Tuple[Mark, frozenset]] = {}
+        # The question about a project's own files as it was shown: what it named, and the hashes.
+        self._trust_seen: Dict[str, Dict[str, Any]] = {}
         self._asks: Dict[str, _Ask] = {}
         self._last_together: Dict[str, Any] = {}  # main folder -> the last check of its copies.
         self._closed = False
@@ -521,6 +530,9 @@ class Api:
             "bring_in": self._bring_in,
             "remove_copies": self._remove_copies,
             "fit": self._fit,
+            "trust_state": self._trust_state,
+            "trust_shown": self._trust_shown,
+            "trust_answer": self._trust_answer,
         }
         for path in _remembered():
             if os.path.isdir(path):
@@ -713,6 +725,57 @@ class Api:
 
     # Conversations ---------------------------------------------------------
 
+    def _trust_state(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        found = trust.question(project.root, _main_root(project), trust.earlier_conversations)
+        if found is None:
+            trust.adopt(project.root)  # A folder from before the question is taken as seen.
+            return {"question": None, "declined": trust.declined(project.root)}
+        self._trust_seen[str(project.root)] = found
+        return {
+            "question": {"names": found["names"], "changed": found["changed"]},
+            "declined": False,
+        }
+
+    def _trust_shown(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        found = self._trust_seen.get(str(project.root))
+        if found is None:
+            return {"shown": []}
+        shown = trust.shown(project.root, found["names"])
+        return {"shown": [{"label": label, "text": text} for label, text in shown]}
+
+    def _trust_answer(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        found = self._trust_seen.get(str(project.root))
+        if found is None:
+            raise Refused(t("Answer the question about this project's files first"))
+        yes = args.get("yes") is True
+        if yes and any(record["state"] in WORKING for record in project.conversations.values()):
+            raise Refused(t("Wait until the work in this project ends, then answer again"))
+        trust.answer(project.root, yes, found["seen"])
+        if yes:
+            self._restart_engine(project)
+        return {}
+
+    def _restart_engine(self, project: _Project) -> None:
+        """A new engine for the project, so that its files count from now on. It starts at the
+        next request. The old engine's end is not the project's end, so nothing is cleared.
+        Its conversations are kept to read, but cannot go on: their sessions live in the old engine,
+        and a session reads its instructions only when it starts."""
+        old = project.engine
+        old._on_exit = lambda: None
+        old.close()
+        for record in project.conversations.values():
+            record["stale"] = True
+        project.engine = AcpClient(
+            project.root,
+            on_message=lambda message: self._from_engine(project, message),
+            on_exit=lambda: self._engine_exited(project),
+            command=project.command,
+            env={**os.environ, trust.WINDOW_ENV: trust.WINDOW_RECORD},
+        )
+
     def _engine(self, project: _Project) -> AcpClient:
         try:
             project.engine.ready()
@@ -759,6 +822,15 @@ class Api:
 
     def _send(self, args: Dict[str, Any]) -> Dict[str, Any]:
         project, record = self._conversation(args)
+        if record.get("stale"):
+            raise Refused(
+                t(
+                    "This conversation started before the answer about the project's files; start a new job to go on"
+                )
+            )
+        trust.adopt(project.root)
+        if trust.question(project.root, _main_root(project)) is not None:
+            raise Refused(t("Answer the question about this project's files first"))
         text = self._text(args, "text")
         pictures, documents = _attachments(args.get("attachments"))
         request = "\n\n".join(part for part in (text, *documents) if part.strip())

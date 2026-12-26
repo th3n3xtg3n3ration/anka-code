@@ -487,3 +487,8 @@ code, pre { font-family: var(--mono); }
   border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer;
   padding: 0 6px; line-height: 1;
 }
+.trust-shown { display: flex; flex-direction: column; gap: 10px; }
+.trust-file pre {
+  margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.45 var(--mono);
+}
+.trust-off { margin: 0; font-size: 14px; color: var(--sub); }

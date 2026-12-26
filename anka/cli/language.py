@@ -35,6 +35,11 @@ LANGUAGES = {
 FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
+    "This conversation started before the answer about the project's files; start a new job to go on": "Bu konuşma proje dosyaları hakkındaki yanıttan önce başladı; devam etmek için yeni bir iş başlat",
+    "Anka does not use this project's own files in this window.": "Anka bu projenin kendi dosyalarını bu pencerede kullanmıyor.",
+    "Use them": "Kullan",
+    "Answer the question about this project's files first": "Önce bu projenin kendi dosyaları hakkındaki soruyu yanıtla",
+    "Wait until the work in this project ends, then answer again": "Bu projedeki iş bitene kadar bekle, sonra yeniden yanıtla",
     "Attach file": "Dosya ekle",
     "Remove {name}": "{name} dosyasını kaldır",
     "{name} is not a picture or a PDF": "{name} bir resim ya da PDF değil",

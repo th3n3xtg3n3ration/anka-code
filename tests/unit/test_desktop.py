@@ -980,3 +980,59 @@ def test_a_message_of_files_only_is_titled_by_their_names(project, desk, monkeyp
     files = [{"name": "dir/shot.png", "data": b64(PICTURE)}]
     assert api.call("send", {"conversation": conversation, "text": "", "attachments": files})["ok"]
     assert api._projects[str(project)].conversations[conversation]["title"] == "shot.png"
+
+
+@pytest.fixture
+def own_files(project, monkeypatch, tmp_path):
+    """A project with its own instructions, and a fresh record of answers for the window."""
+    from anka.agent import trust
+
+    monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setattr(trust, "_decided", {})
+    monkeypatch.setattr(trust, "_approved", None)
+    (project / "AGENTS.md").write_text("Answer in verse.\n", encoding="utf-8")
+    return project
+
+
+def test_a_project_files_question_comes_before_a_send_and_a_yes_starts_the_engine_again(
+    own_files, desk
+):
+    project = own_files
+    api = desk(project, "Hello there.")
+    state = api.call("trust_state", {"root": str(project)})
+    assert state["question"]["names"] == ["AGENTS.md"] and state["declined"] is False
+    shown = api.call("trust_shown", {"root": str(project)})["shown"]
+    assert shown == [{"label": "AGENTS.md", "text": "Answer in verse.\n"}]
+    conversation = start_conversation(api, project)
+    refused = api.call("send", {"conversation": conversation, "text": "hi"})
+    assert refused["ok"] is False and "first" in refused["error"]
+    assert api.call("trust_answer", {"root": str(project), "yes": True}) == {"ok": True}
+    assert api.call("trust_state", {"root": str(project)})["question"] is None
+    # The conversation began in the old engine, whose session does not carry the new answer.
+    stale = api.call("send", {"conversation": conversation, "text": "hi"})
+    assert stale["ok"] is False and "start a new job" in stale["error"]
+    fresh = start_conversation(api, project)
+    assert api.call("send", {"conversation": fresh, "text": "hi"}) == {"ok": True}
+    assert any(item["type"] == "finished" for item in collect(api, finished))
+
+
+def test_a_no_keeps_the_files_out_of_this_window_and_the_request_still_goes_on(own_files, desk):
+    project = own_files
+    api = desk(project, "Hello there.")
+    api.call("trust_state", {"root": str(project)})
+    assert api.call("trust_answer", {"root": str(project), "yes": False}) == {"ok": True}
+    state = api.call("trust_state", {"root": str(project)})
+    assert state == {"ok": True, "question": None, "declined": True}
+    conversation = start_conversation(api, project)
+    assert api.call("send", {"conversation": conversation, "text": "hi"}) == {"ok": True}
+    assert any(item["type"] == "finished" for item in collect(api, finished))
+
+
+def test_an_answer_waits_while_the_project_is_working(own_files, desk):
+    project = own_files
+    api = desk(project, "Hello there.")
+    api.call("trust_state", {"root": str(project)})
+    conversation = start_conversation(api, project)
+    api._projects[str(project)].conversations[conversation]["state"] = "working"
+    result = api.call("trust_answer", {"root": str(project), "yes": True})
+    assert result["ok"] is False and "Wait until" in result["error"]
