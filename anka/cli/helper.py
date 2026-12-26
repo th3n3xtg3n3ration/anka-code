@@ -316,14 +316,15 @@ def add_commands(
         try:
             specialist = find(workspace, name)
             store = store_of(workspace, specialist.name)
-            task = add_task(store, text)
             if later:
+                task = add_task(store, text)
                 console.print(Text(t("Task {number} is open.", number=task["id"]), LOOK.good))
                 return
             gateway = recipe_cli.make_gateway()
             used = model or gateway.default_model()
             if not yes:
                 _ask(console, specialist.name, workspace, gateway, used)
+            task = add_task(store, text)
             results = [
                 asyncio.run(
                     work_one(

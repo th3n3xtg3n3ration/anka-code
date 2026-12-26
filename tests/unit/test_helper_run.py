@@ -66,7 +66,7 @@ def test_a_task_is_not_run_without_a_yes_in_a_pipe(root):
     result = invoke(root, "task", "reviewer", "Check", "calc.py")
     assert result.exit_code == 1
     assert "Nothing runs without a yes" in result.output
-    assert HelperStore(root, "reviewer").tasks()[0]["state"] == "open"
+    assert HelperStore(root, "reviewer").tasks() == []  # Refused before anything is kept.
 
 
 def test_a_task_runs_once_with_yes_and_its_result_is_kept(root, monkeypatch):
@@ -282,7 +282,7 @@ def test_the_console_nothing_runs_without_a_yes(root):
     shell = console_shell(root, gateway, Screen(), yes=False)
     asyncio.run(helper_console.command(shell, "reviewer Check calc.py"))
     assert gateway.requests == []
-    assert HelperStore(root, "reviewer").tasks()[0]["state"] == "open"
+    assert HelperStore(root, "reviewer").tasks() == []
 
 
 def test_the_console_page_menu_can_forget_a_note(root):

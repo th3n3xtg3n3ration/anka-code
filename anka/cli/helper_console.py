@@ -7,7 +7,7 @@ Nothing runs without a yes. In a private conversation no helper is read or writt
 
 from __future__ import annotations
 
-from typing import Any, List, Optional
+from typing import Any, Optional
 
 from rich.text import Text
 
@@ -134,12 +134,7 @@ def _add_only(shell: Any, name: str, text: str) -> None:
 async def _give_now(shell: Any, name: str, text: str) -> None:
     if not text.strip():
         raise RuntimeError(t("Say what the task is"))
-    store = _store(shell, name)
-    try:
-        task = cli.add_task(store, text.strip())
-    except HelperError as error:
-        raise RuntimeError(t(error.template, **error.values)) from error
-    await _confirmed_runs(shell, name, [task])
+    await _confirmed_runs(shell, name, text.strip())
 
 
 async def _work(shell: Any, name: str) -> None:
@@ -151,8 +146,8 @@ async def _work(shell: Any, name: str) -> None:
     await _confirmed_runs(shell, name, None)
 
 
-async def _confirmed_runs(shell: Any, name: str, given: Optional[List[Any]]) -> None:
-    """Work on the given task, or on every open task, after one yes that names the budget."""
+async def _confirmed_runs(shell: Any, name: str, given: Optional[str]) -> None:
+    """Add the given task and work on it, or work on every open task; one yes first."""
     specialist = cli.find(shell.root_path, name)
     store = _store(shell, name)
     model = shell._model_name()
@@ -168,9 +163,13 @@ async def _confirmed_runs(shell: Any, name: str, given: Optional[List[Any]]) -> 
             shell.root_path, specialist, store, shell.gateway, model, budget
         )
     else:
+        try:
+            task = cli.add_task(store, given)
+        except HelperError as error:
+            raise RuntimeError(t(error.template, **error.values)) from error
         results = [
             await cli.work_one(
-                shell.root_path, specialist, store, shell.gateway, model, budget, given[0]
+                shell.root_path, specialist, store, shell.gateway, model, budget, task
             )
         ]
     for result in results:
