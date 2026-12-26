@@ -80,12 +80,15 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | Command | Purpose |
 | --- | --- |
 | `/plan [request]` | Think a change through first, without touching files |
+| `/spec [new\|list\|run] …` | Requirements, design, and tasks as files, and working through them; see below |
 | `/review [branch] [focus]` | Look for bugs in the uncommitted changes, or in all since a branch |
 | `/commit [hint]` | Commit the current changes with a fitting message |
 | `/pr [hint]` | Open a pull request for the work on this branch |
 | `/ci` | Fix what the failed GitHub checks of this branch complain about |
+| `/comments [number] [everyone]` | Work through the open review comments of this branch's pull request |
 | `/init` | Write AGENTS.md: what Anka should know about this project |
 | `/remember <note>` | Note something for all later conversations |
+| `/memory [add\|remove\|edit] …` | The notes Anka wrote about this project, and removing or changing them |
 | `/retry` | Send the last request again |
 | `/loop <5m> <request>` | Run a request again on a timer; `/loop` lists them, `/loop stop` ends it |
 | `/goal <command> [-- task]` | Keep working until a command of yours succeeds; `/goal` shows it, `/goal clear` drops it |
@@ -97,6 +100,8 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `/status` | Project, model, and safety at a glance |
 | `/new` | Start a new conversation |
 | `/resume [session-id]` | Continue an earlier conversation |
+| `/fork` | Go on in a copy; the conversation so far stays as it is |
+| `/rename <title>` | Give this conversation a title for the lists |
 | `/compact` | Summarize the conversation to free up context |
 | `/copy` | Copy the last answer to the clipboard |
 | `/export [file]` | Save the conversation as a Markdown file |
@@ -108,6 +113,7 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `/work [1-8]` | Work through the queue without questions |
 | `/mode [ask\|auto\|plan]` | Ask before edits, edit freely, or only plan |
 | `/model [model-id]` | Choose the model; the choice is remembered |
+| `/effort [low\|medium\|high\|off]` | How hard the model thinks, for this session |
 | `/theme [name]` | Colors and mascot, with a preview |
 | `/language [code]` | Language of the console: `en`, `tr`, `de`, `es`, `fr`, `it`, `pt`, `ru`, `zh`, `ja`, `ko` |
 | `/login [provider]` | Save a provider API key |
@@ -267,10 +273,13 @@ sandbox, so nothing can be downloaded or installed.
 | Command | Purpose |
 | --- | --- |
 | `anka` | Start the console (`--continue` picks up the latest conversation) |
+| `anka shell` | The same as `anka` alone |
 | `anka run "<task>"` | Run one task (`--model`, `--budget`, `--approval-mode`, `--root`, `--stdin`, `--image`, `--json`) |
 | `anka issue <number>` | Solve a GitHub issue and open a pull request |
 | `anka watch` | Run the affected tests after each save, and offer to fix failures (`--fix`, `--budget`, `--model`, `--root`) |
 | `anka ci` | Fix what the failed GitHub checks of this branch complain about |
+| `anka comments [number]` | Work through the open review comments of this branch's pull request (`--everyone` also reads people outside the project) |
+| `anka spec list\|run` | List the specs, or carry out their open tasks unattended, on a copy |
 | `anka review` | Review this branch against `--base`, or a pull request with `--pr`; reads only, `--comment` posts to GitHub, `--json` prints findings (`--budget`, `--model`, `--root`) |
 | `anka mcp login\|logout <server>` | Sign in to an MCP server on the network |
 | `anka queue add\|list\|show\|cancel` | Manage queued tasks |
@@ -278,9 +287,13 @@ sandbox, so nothing can be downloaded or installed.
 | `anka worktree list\|remove NAME` | List the worktrees of consoles, or remove one that has nothing left in it |
 | `anka work` | Run queued tasks without questions |
 | `anka usage` | Requests, tokens, and cost per day and per model (`--days`, `--json`) |
+| `anka sessions` | The saved conversations of this project (`--search`, `--limit`) |
+| `anka permissions list\|check` | The rules of deny, ask and allow, and what they say about one action |
+| `anka acp` | Serve an editor that speaks the Agent Client Protocol |
+| `anka update` | Update Anka the way it was installed (`--check` only looks) |
 | `anka undo` | Revert the last applied task |
 | `anka login --provider <name>` | Store a provider key |
-| `anka status`, `config`, `doctor` | Inspect the project, the settings, the installation |
+| `anka status`, `anka config`, `anka doctor` | Inspect the project, the settings, the installation |
 
 In scripts, `--stdin` adds what is piped in, `--approval-mode Plan` changes
 nothing, and `--json` prints the result as one document while the steps go to
@@ -338,6 +351,14 @@ to leave it out. You see each step while Anka works, and can stop it. A change a
 card with its files, what the tests say, and *Show diff*, *Apply*, and *Discard*. It waits
 there until you decide, even if you ask for something else. The conversation ends when the
 window is closed or reloaded, and so do changes that you have not applied.
+
+## Larger work from a spec
+
+`/spec new <name> <idea>` writes three files into `specs/<name>/`, one after the other:
+`requirements.md`, `design.md` and `tasks.md`. You approve each before the next one starts, and can
+change them like any file. `/spec run <name>` works on the next open task, on one you give by number,
+or with `--all` on all of them. `anka spec run <name>` does the same unattended, on a copy, and keeps
+only tested changes unless you add `--allow-untested`. Specs in `.kiro/specs` are read too.
 
 ## A screen of your work
 

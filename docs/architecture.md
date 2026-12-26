@@ -7,7 +7,7 @@ call reaches does not belong in the repository.
 
 | Package | Responsibility |
 | --- | --- |
-| `anka.cli` | Typer commands, the console, its two languages, and settings |
+| `anka.cli` | Typer commands, the console, its languages, and settings |
 | `anka.agent` | The agent: loop, tools, prompts, permissions, and the MCP client |
 | `anka.conversation` | Stored conversations and the read-only project tools |
 | `anka.gateway` | Provider selection, retries, and fallback |
