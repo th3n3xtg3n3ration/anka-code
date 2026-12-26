@@ -66,7 +66,7 @@ LIST = """(query) => {
       el.getAttribute('title') || el.getAttribute('alt') || '';
     let value = '';
     if (tag === 'select') value = el.selectedOptions[0] ? el.selectedOptions[0].textContent : '';
-    else if ('value' in el && tag !== 'button') value = el.value;
+    else if ('value' in el && tag !== 'button' && type !== 'password') value = el.value;
     const control = tag === 'label' && el.control ? el.control : null;
     const anc = el.parentElement ? el.parentElement.closest(ACT) : null;
     refs.push({ el, control, anc });
@@ -174,13 +174,16 @@ class Step:
     nth: int = 0
     role: str = ""
     selector: str = ""
+    # Set when the text went into a password field; the answer then does not repeat it.
+    secret: bool = False
 
     def said(self) -> str:
         """The step as a person reads it, for the answer."""
         if self.action == "open":
             return f"open {self.target}"
         if self.action == "type":
-            return f'type "{_short(self.text)}" in {_short(self.target)}'
+            shown = "(hidden)" if self.secret else f'"{_short(self.text)}"'
+            return f"type {shown} in {_short(self.target)}"
         if self.action == "choose":
             return f'choose "{_short(self.text)}" in {_short(self.target)}'
         if self.action == "press":
@@ -454,6 +457,9 @@ def _step(
         _call(client, SELECT, item["id"])
         client.call("Input.insertText", {"text": step.text})
         _rest(page, started)
+        if item["password"]:
+            step.secret = True
+            return True, "typed a value in a password field of a page on this computer"
         return True, f"typed in {_short(item['name'] or item['tag'])}"
     if step.action == "choose":
         item = pick(items, step, fields=True)
@@ -470,6 +476,8 @@ def _step(
         _rest(page, started)
         return True, f'chose "{_short(step.text)}"'
     item = pick(items, step)
+    if item["type"] == "file":
+        raise Refused("uploads are not done; say which file the page needs instead")
     if item["disabled"]:
         raise Refused(f"{_short(item['name'] or item['tag'])} is disabled")
     x, y = _place(client, item)
@@ -540,6 +548,8 @@ def _expect(client: DevTools, step: Step) -> Tuple[bool, str]:
     items = listed.get("items", []) if isinstance(listed, dict) else []
     if step.expect == "value":
         item = pick(items, step, fields=True)
+        if item["password"]:
+            raise Refused("the value of a password field is not read")
         ok = item["value"] == step.text
         return ok, f"the value is {_short(item['value'])}" + (
             "" if ok else f", not {_short(step.text)}"

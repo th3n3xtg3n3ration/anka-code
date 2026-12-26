@@ -23,7 +23,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
-from anka.agent.devtools import Closed, DevTools, page_socket
+from anka.agent.devtools import Closed, DevTools, DevToolsError, page_socket
 from anka.agent.images import MAX_IMAGE_BYTES
 from anka.execution.process import NEW_GROUP, end_group, watch_group
 
@@ -311,6 +311,11 @@ def _setup(client: DevTools, width: int, height: int) -> None:
     )
     # Every request of the page is asked about first, redirects included.
     client.call("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
+    # Nothing is saved from the page: a download is refused.
+    try:
+        client.call("Page.setDownloadBehavior", {"behavior": "deny"})
+    except DevToolsError:
+        pass  # Older browsers do not know it; the profile is thrown away anyway.
 
 
 # Runs before the page's own scripts: the time of its last change, for the wait after a step.
@@ -354,6 +359,13 @@ def _collect(
     elif name == "Network.requestWillBeSent":
         names[data.get("requestId", "")] = str(data.get("request", {}).get("url", ""))
         result.pending.add(str(data.get("requestId", "")))
+    elif name == "Page.javascriptDialogOpening" and client is not None:
+        # A dialog would hold the page; it is answered with OK and the page is told what it said.
+        client.send("Page.handleJavaScriptDialog", {"accept": True})
+        _add(
+            result.problems,
+            f"{data.get('type', 'dialog')} answered with OK: {_cut(data.get('message', ''))}",
+        )
     elif name == "Network.loadingFinished":
         result.pending.discard(str(data.get("requestId", "")))
     elif name == "Network.responseReceived":

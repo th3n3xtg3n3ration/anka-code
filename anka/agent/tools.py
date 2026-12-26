@@ -23,10 +23,12 @@ from typing import (
     Awaitable,
     Callable,
     Dict,
+    Iterable,
     List,
     Optional,
     Pattern,
     Sequence,
+    Set,
     Tuple,
 )
 from urllib.parse import urlsplit
@@ -465,6 +467,8 @@ class Toolbox(WorkspaceTools):
         self._tools["web_search"] = self._web_search
         self._tools["look_at_page"] = self._look_at_page
         self._tools["use_page"] = self._use_page
+        # Addresses where the user allowed steps that act on the page, for this conversation.
+        self._acted_pages: Set[str] = set()
         self._tools["research"] = self._research
         self._tools["use_skill"] = self._use_skill
         self._tools["ask_agent"] = self._ask_agent
@@ -1779,6 +1783,11 @@ class Toolbox(WorkspaceTools):
                     urls[step.target] = await self._page_url(step.target, turn)
         except _NotOpened as stopped:
             return stopped.outcome
+        try:
+            if any(step.action in play.ACTING for step in steps):
+                await self._may_act(url, urls.values(), turn)
+        except _NotOpened as stopped:
+            return stopped.outcome
         stop = threading.Event()
         try:
             report = await asyncio.to_thread(
@@ -1789,6 +1798,33 @@ class Toolbox(WorkspaceTools):
             raise
         text, images = play.render(report, width)
         return ToolOutcome(text, failed=not report.passed, note=f"{width} px", images=images)
+
+    async def _may_act(self, url: str, others: Iterable[str], turn: TurnContext) -> None:
+        """Clicking and typing change the user's page, so they follow the rules of commands.
+
+        Plan and review modes only look; unattended runs have nobody to ask. In the asking mode
+        the user is asked once per page and conversation. A project page needs no question.
+        """
+        if turn.mode in READ_ONLY_MODES:
+            raise ToolError(
+                f"{turn.mode} mode: pages are only looked at here, not clicked or typed in"
+            )
+        if turn.mode == UNATTENDED:
+            raise ToolError("nobody is there to allow this. Look at the page instead")
+        if turn.mode != "ask":
+            return
+        for address in dict.fromkeys([url, *others]):
+            if (
+                not address.lower().startswith(("http://", "https://"))
+                or address in self._acted_pages
+            ):
+                continue
+            host = urlsplit(address).hostname or ""
+            question = Approval("fetch", t("Click and type on {host}?", host=host), address)
+            decision = await self.events.approve(question)
+            if not decision.allowed:
+                raise _NotOpened(_declined())
+            self._acted_pages.add(address)
 
     async def _look_at_page(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         if self.browser is None:

@@ -1,5 +1,6 @@
 """use_page: steps a person takes on a page, names found the way a person names them."""
 
+import functools
 import http.server
 import subprocess
 import threading
@@ -8,6 +9,7 @@ import time
 import pytest
 
 from anka.agent import AgentEvents, pages, play
+from anka.agent.events import Decision
 from anka.agent.tools import Toolbox, TurnContext
 from anka.conversation.tools import ToolError
 from anka.execution.checkpoint import CheckpointStore
@@ -299,3 +301,120 @@ def project_inside_for(root):
     from anka.agent.tools import Toolbox
 
     return Toolbox(root, AgentEvents()).inside_project
+
+
+class Asking(AgentEvents):
+    """Answers the questions it is asked, and keeps them."""
+
+    def __init__(self, allowed):
+        self.allowed = allowed
+        self.asked = []
+
+    async def approve(self, request):
+        self.asked.append(request)
+        return Decision(allowed=self.allowed)
+
+
+@pytest.fixture
+def served(form):
+    server = http.server.ThreadingHTTPServer(
+        ("127.0.0.1", 0),
+        functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(form)),
+    )
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+    server.server_close()
+
+
+def _mode(root, mode):
+    return TurnContext(mode, CheckpointStore(root, root.parent / "state").begin("test"))
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
+async def test_plan_and_unattended_runs_only_look_at_a_page(form):
+    box = Toolbox(form, AgentEvents())
+    box.browser = BROWSER
+    acting = {"path": "form.html", "steps": [{"action": "click", "target": "Save", "nth": 1}]}
+    for mode in ("plan", "unattended"):
+        with pytest.raises(ToolError, match="only looked at|nobody is there"):
+            await box._use_page(acting, _mode(form, mode))
+    looking = {
+        "path": "form.html",
+        "steps": [{"action": "expect", "expect": "text", "target": "Save"}],
+    }
+    outcome = await box._use_page(looking, _mode(form, "plan"))
+    assert "expect text Save: done" in outcome.content
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
+async def test_asking_mode_asks_once_for_a_dev_server_page_and_a_declined_one_is_not_clicked(
+    form, served
+):
+    acting = {
+        "path": f"{served}/form.html",
+        "steps": [{"action": "click", "target": "Save", "nth": 1}],
+    }
+    box = Toolbox(form, Asking(allowed=False))
+    box.browser = BROWSER
+    outcome = await box._use_page(acting, _mode(form, "ask"))
+    assert outcome.declined and len(box.events.asked) == 1
+
+    box = Toolbox(form, Asking(allowed=True))
+    box.browser = BROWSER
+    await box._use_page(acting, _mode(form, "ask"))
+    outcome = await box._use_page(acting, _mode(form, "ask"))
+    asked = [item.title for item in box.events.asked if item.title.startswith("Click")]
+    assert asked == ["Click and type on 127.0.0.1?"]
+    assert "click Save: done" in outcome.content
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
+async def test_auto_mode_acts_on_a_project_page_without_asking(form):
+    box = Toolbox(form, Asking(allowed=False))
+    box.browser = BROWSER
+    outcome = await box._use_page(
+        {"path": "form.html", "steps": [{"action": "click", "target": "Save", "nth": 1}]},
+        _mode(form, "auto"),
+    )
+    assert box.events.asked == []
+    assert "click Save: done" in outcome.content
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
+async def test_a_password_is_typed_only_on_this_computer_and_its_value_is_never_read(form, served):
+    (form / "login.html").write_text(
+        "<!DOCTYPE html><html><head><title>Login</title></head><body>"
+        '<label>Secret <input type="password" value="typed-earlier"></label>'
+        '<input type="file" aria-label="Upload">'
+        '<script>alert("Heads up");</script></body></html>',
+        encoding="utf-8",
+    )
+    box = Toolbox(form, Asking(allowed=True))
+    box.browser = BROWSER
+    outcome = await box._use_page(
+        {
+            "path": "login.html",
+            "steps": [
+                {"action": "expect", "expect": "value", "target": "Secret", "text": "x"},
+                {"action": "type", "target": "Secret", "text": "made-up-1"},
+                {"action": "click", "target": "Upload"},
+            ],
+        },
+        _mode(form, "auto"),
+    )
+    text = outcome.content
+    assert "the value of a password field is not read" in text
+    assert "a password is not typed on a page that is not on this computer" in text
+    assert "uploads are not done" in text
+    assert "alert answered with OK: Heads up" in text
+    assert "typed-earlier" not in text
+    outcome = await box._use_page(
+        {
+            "path": f"{served}/login.html",
+            "steps": [{"action": "type", "target": "Secret", "text": "made-up-1"}],
+        },
+        _mode(form, "auto"),
+    )
+    assert "typed a value in a password field of a page on this computer" in outcome.content
+    assert "made-up-1" not in outcome.content
