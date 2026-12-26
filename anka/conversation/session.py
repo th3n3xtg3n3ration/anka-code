@@ -393,6 +393,33 @@ class SessionManager:
         self.save_session(copy)
         return copy
 
+    def start_copy(
+        self,
+        source: ConversationSession,
+        turns: List[ConversationTurn],
+        messages: List[Dict[str, Any]],
+        workspace: str,
+        session_id: str = "",
+    ) -> ConversationSession:
+        """A new stored conversation that holds the given turns and messages; the source stays as it is.
+
+        The active conversation of this manager does not change: a copy is resumed by its name.
+        """
+        copy = replace(
+            source,
+            session_id=session_id or f"session-{uuid.uuid4().hex[:8]}",
+            turns=list(turns),
+            messages=list(messages),
+            total_tokens=sum(turn.tokens_used for turn in turns),
+            total_cost_usd=sum(turn.cost_usd for turn in turns),
+            workspace=workspace,
+        )
+        source_folder = self.session_folder(source.session_id)
+        if source_folder.is_dir():  # The kept results its marks point to go on too.
+            shutil.copytree(source_folder, self.session_folder(copy.session_id))
+        self.save_session(copy)
+        return copy
+
     def resume(self, session_id: str) -> ConversationSession:
         """Continue a stored conversation."""
         self._validate_session_id(session_id)
