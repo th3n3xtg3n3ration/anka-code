@@ -350,6 +350,8 @@ class Toolbox(WorkspaceTools):
         # Set by the interactive console. The tool stays in every request, so that the provider's
         # cache of the conversation holds; whether it may be used is decided per request.
         self.offer_console = False
+        # Whether nobody can answer in this run, so that no question is offered.
+        self.nobody_there = False
         # What the sub-agents of this session changed in their copies, for apply_delegated.
         self.subagents: Optional[SubAgentLedger] = None
         self.code_map = CodeMap(self.root_path)
@@ -393,7 +395,7 @@ class Toolbox(WorkspaceTools):
             return [spec for spec in TOOL_SPECS if spec["name"] in self.only]
         mcp_specs, found = self._mcp_specs()
         return [
-            *TOOL_SPECS,
+            *(s for s in TOOL_SPECS if s["name"] != "ask_user" or not self.nobody_there),
             *([RESEARCH_SPEC] if self.research is not None else []),
             *([SKILL_SPEC] if self.skills else []),
             *([specialist_spec(list(self.specialists.values()))] if self.specialists else []),

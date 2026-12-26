@@ -306,6 +306,7 @@ class Agent:
         await self._start_mcp()
         checkpoint = self.checkpoints.begin(" ".join(request.split())[:200])
         turn = self.turn = TurnContext(mode=mode, checkpoint=checkpoint, console=console)
+        self.toolbox.nobody_there = mode == UNATTENDED
         if not self.system_prompt:
             self._write_system_prompt()
         point = RewindPoint(
