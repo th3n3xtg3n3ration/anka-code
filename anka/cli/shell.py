@@ -89,6 +89,7 @@ from anka.cli.specs import (
     show_task,
 )
 from anka.cli.ui import ComposerState
+from anka.cli.ui.activity_view import ActivityPanel
 from anka.cli.ui.agent_view import AgentView
 from anka.cli.ui.composer import MODES, Status
 from anka.cli.ui.diff import render_diff_lines
@@ -237,6 +238,7 @@ class AnkaInteractiveShell:
         self.view = AgentView(
             self.console, self.screen, on_always=self._stop_asking, on_waiting=self._waiting
         )
+        self.screen.activity = ActivityPanel(self.view.activity, self.screen.app.invalidate)
         # Lets `anka screen` show this run; every event still reaches the view.
         self.watch = LiveWatch(self.view, self.root_path, cost=lambda: self.state.cost_usd)
         validation = self.cfg.validation
@@ -246,6 +248,10 @@ class AnkaInteractiveShell:
         self.programs = Programs(self.root_path)
         self.programs.is_busy = lambda: self._work is not None
         self.programs.notice = self._program_notice
+        self.view.activity.read_programs = lambda: [
+            (program.command, program.started) for program in self.programs.running
+        ]
+        self.view.activity.read_queue = lambda: self.store.counts(self.root_path).get(RUNNING, 0)
         self.mcp = McpHub(self.cfg.mcp_servers, self.root_path)
         # What Anka noted about this project; None when the user switched that off.
         self.notes = Notes(self.root_path) if self.cfg.memory else None
@@ -1199,6 +1205,10 @@ class AnkaInteractiveShell:
             self.screen.buffer.text = point.request
             self.screen.buffer.cursor_position = len(point.request)
         self.console.print(f"[green]✓[/green] {t('You are back before that request.')}")
+
+    async def _command_activity(self, _argument: str) -> None:
+        assert self.screen.activity is not None
+        self.screen.activity.show()
 
     async def _command_programs(self, _argument: str) -> None:
         if self._timer_active():

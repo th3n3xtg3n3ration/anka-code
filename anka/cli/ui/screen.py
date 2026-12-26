@@ -30,6 +30,7 @@ from rich.text import Text
 
 from anka.agent.images import clipboard_image
 from anka.cli.language import t
+from anka.cli.ui.activity_view import ActivityPanel
 from anka.cli.ui.composer import ComposerState, Status, TerminalComposer, rounded
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.select import MenuView, Option
@@ -80,6 +81,8 @@ class Screen(TerminalComposer):
     ) -> None:
         # Set before the layout is built, which refers to them.
         self.menu: Optional[MenuView] = None
+        # What runs now, above the box; set by the console.
+        self.activity: Optional[ActivityPanel] = None
         # Typed while the agent works: for its next step, or for afterwards.
         self.waiting: List[str] = []
         self.later: List[str] = []
@@ -102,6 +105,8 @@ class Screen(TerminalComposer):
         self._typed_at = float("-inf")
         super().__init__(state, root_path, console, **options)
         self.buffer.on_text_changed += self._note_typing
+        # Mouse reporting is on only while the panel is open, so the terminal selects text otherwise.
+        self.app.mouse_support = self.app.renderer.mouse_support = Condition(self._panel_open)
         self.app.key_bindings = merge_key_bindings([self.app.key_bindings, self._screen_keys()])
         writer = getattr(console, "file", None)
         if isinstance(writer, ScreenWriter):
@@ -115,10 +120,16 @@ class Screen(TerminalComposer):
         live = Window(FormattedTextControl(self._live_text), dont_extend_height=True)
         question = DynamicContainer(lambda: self.menu.window if self.menu else Window())
         queued = Window(FormattedTextControl(self._waiting_text), dont_extend_height=True)
+        panel = Window(FormattedTextControl(self._panel_text), dont_extend_height=True)
+        activity = Window(FormattedTextControl(self._activity_line), height=1)
         return HSplit(
             [
                 ConditionalContainer(live, Condition(lambda: self.busy and self.menu is None)),
                 ConditionalContainer(queued, Condition(lambda: bool(self.waiting or self.later))),
+                ConditionalContainer(panel, Condition(lambda: self._panel_open() and not asking())),
+                ConditionalContainer(
+                    activity, Condition(lambda: self._line_shown() and not asking())
+                ),
                 ConditionalContainer(
                     rounded(VSplit([self._mascot(), question]), "class:accent"), asking
                 ),
@@ -127,6 +138,21 @@ class Screen(TerminalComposer):
                 ConditionalContainer(Window(), asking),
             ]
         )
+
+    def _panel_open(self) -> bool:
+        return self.activity is not None and self.activity.open and self.menu is None
+
+    def _line_shown(self) -> bool:
+        return self.activity is not None and self.activity.activity.has_line()
+
+    def _activity_line(self) -> Any:
+        return self.activity.line(self._columns()) if self.activity else []
+
+    def _panel_text(self) -> Any:
+        if self.activity is None:
+            return []
+        size = self.app.output.get_size()
+        return self.activity.text(self._columns() - 1, max(4, size.rows // 2))
 
     def take_back(self) -> bool:
         """Put the last queued request into the box for editing; False when none is queued."""
@@ -241,6 +267,8 @@ class Screen(TerminalComposer):
             await asyncio.sleep(FRAME_SECONDS)
             if self.busy or self.menu is not None:
                 self.app.invalidate()
+            if self.activity is not None:
+                self.activity.tick()
 
     async def choose_async(
         self,
@@ -307,9 +335,35 @@ class Screen(TerminalComposer):
         bindings = KeyBindings()
         listing = Condition(lambda: self.buffer.complete_state is not None)
 
-        @bindings.add("escape", filter=~listing & Condition(lambda: self.busy))
+        panel = Condition(self._panel_open)
+        # Keys of the panel work only while the box is empty, so that typing is never lost.
+        chosen = panel & Condition(lambda: not self.buffer.text)
+
+        @bindings.add("escape", filter=~listing & Condition(lambda: self.busy) & ~panel)
         def _stop(_event) -> None:
             self.on_interrupt()
+
+        @bindings.add("escape", filter=panel & ~listing)
+        def _close_panel(_event) -> None:
+            self.activity.close()
+
+        @bindings.add(
+            "c-t", filter=Condition(lambda: self.activity is not None and self.menu is None)
+        )
+        def _activity(_event) -> None:
+            self.activity.toggle()
+
+        @bindings.add("up", filter=chosen)
+        def _up(_event) -> None:
+            self.activity.move(-1)
+
+        @bindings.add("down", filter=chosen)
+        def _down(_event) -> None:
+            self.activity.move(1)
+
+        @bindings.add("enter", filter=chosen)
+        def _enter(_event) -> None:
+            self.activity.enter()
 
         @bindings.add("c-c", filter=Condition(lambda: self.busy and not self.buffer.text))
         def _interrupt(_event) -> None:
@@ -319,7 +373,10 @@ class Screen(TerminalComposer):
             "up",
             filter=Condition(
                 lambda: (
-                    not self.buffer.text and bool(self.later or self.waiting) and self.menu is None
+                    not self.buffer.text
+                    and bool(self.later or self.waiting)
+                    and self.menu is None
+                    and not self._panel_open()
                 )
             ),
         )

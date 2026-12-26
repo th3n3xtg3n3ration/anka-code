@@ -102,6 +102,12 @@ COMMAND_LIST = (
     ),
     Command("/test", "Run the project's tests in the sandbox", "Project"),
     Command("/programs", "Programs Anka started, and stopping them", "Project"),
+    Command(
+        "/activity",
+        "What Anka is doing now: the plan, its steps, helpers and programs",
+        "Project",
+        anytime=True,
+    ),
     Command("/status", "Project, model, and safety at a glance", "Project", anytime=True),
     Command("/new", "Start a new conversation", "Conversation"),
     Command("/resume", "Continue an earlier conversation", "Conversation", "[session-id]"),
