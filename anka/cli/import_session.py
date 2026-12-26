@@ -237,8 +237,9 @@ def taken_text(taken: Taken) -> str:
 def as_session(taken: Taken, workspace: str) -> ConversationSession:
     """A new conversation with the taken turns; the note comes before the first request."""
     turns = list(taken.turns)
+    title = " ".join(turns[0].user_prompt.split())[:80]  # Listed by it, as a title of its own.
     turns[0].user_prompt = f"{taken_text(taken)}\n\n{turns[0].user_prompt}"
-    return ConversationSession(turns=turns, workspace=workspace, title="")
+    return ConversationSession(turns=turns, workspace=workspace, title=title)
 
 
 def stamp(value: float) -> str:
