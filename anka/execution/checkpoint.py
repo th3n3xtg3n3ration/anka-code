@@ -38,9 +38,18 @@ class CheckpointStore:
         # Where a session keeps the files as they were before a command.
         self.copies = self._base / "copies"
 
-    def begin(self, description: str) -> RollingCheckpoint:
-        """Start a checkpoint that grows while an agent works."""
-        return RollingCheckpoint(self, description)
+    def begin(self, description: str, task: str = "") -> RollingCheckpoint:
+        """Start a checkpoint that grows while an agent works; ``task`` names the queued task."""
+        return RollingCheckpoint(self, description, task)
+
+    def tagged(self, task: str) -> List[str]:
+        """The checkpoints that a queued task wrote, oldest first."""
+        found = []
+        for directory in self._list():
+            manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+            if task and manifest.get("task") == task:
+                found.append(directory.name)
+        return found
 
     def prune(self) -> None:
         """Forget the oldest checkpoints."""
@@ -265,9 +274,10 @@ class RollingCheckpoint:
     rewritten after each step, so an interrupted turn can be undone as well.
     """
 
-    def __init__(self, store: CheckpointStore, description: str) -> None:
+    def __init__(self, store: CheckpointStore, description: str, task: str = "") -> None:
         self.store = store
         self.description = description
+        self.task = task
         self.id = f"{time.time_ns():020d}-{uuid.uuid4().hex[:6]}"
         self.directory = store.directory / self.id
         # Without the content of large files, which only the disk holds.
@@ -404,6 +414,8 @@ class RollingCheckpoint:
             "description": self.description,
             "files": [self._entries[path] for path in changed],
         }
+        if self.task:  # Lets a worker that was killed find, and take back, its own change.
+            manifest["task"] = self.task
         atomic_write(self.directory / "manifest.json", json.dumps(manifest).encode("utf-8"))
 
     def finish(self) -> None:

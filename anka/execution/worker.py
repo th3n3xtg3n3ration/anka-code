@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import os
-import uuid
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 from anka.execution.autonomous import AutonomousExecutor
+from anka.execution.checkpoint import CheckpointStore
 from anka.kernel.store import CANCELLED, FAILED, SUCCEEDED, TaskRecord, TaskStore, owner_name
 
 HEARTBEAT_SECONDS = 2.0
@@ -81,15 +81,33 @@ class TaskWorker:
             budget = min(budget, self.budget_left)
         self.reserved_usd += budget
         try:
+            if task.interrupted:
+                # A worker died while this task may have been applying: take that back first.
+                undone = self._take_back_interrupted(task)
+                if undone is not None:
+                    self.store.finish(task.id, self.owner, FAILED, undone)
+                    self.failed += 1
+                    return self.store.get(task.id)
             return await self._run_within(task, budget)
         finally:
             self.reserved_usd -= budget
+
+    def _take_back_interrupted(self, task: TaskRecord) -> Optional[str]:
+        """Undo the restore points of an interrupted run; return why that failed, if it did."""
+        checkpoints = CheckpointStore(self.workspace)
+        try:
+            for checkpoint_id in checkpoints.tagged(task.id):
+                checkpoints.undo(checkpoint_id)
+        except (OSError, RuntimeError, ValueError) as exc:
+            return str(exc)
+        return None
 
     async def _run_within(self, task: TaskRecord, budget: float) -> TaskRecord:
         executor = self.executor_factory()
         executor.nothing_is_fine = task.repeated
         executor.until = task.until  # Set by the user's own command line, when queued.
         executor.on_free_wait = lambda until: self.store.set_wait(task.id, self.owner, until)
+        executor.task_id = task.id
         if self.on_started is not None:
             self.on_started(task, executor)
         execution = asyncio.ensure_future(

@@ -492,6 +492,8 @@ class AutonomousExecutor:
         # A command that has to succeed before the work counts as done. Only the user's
         # own command line sets it: never a file of the project, and never the model.
         self.until = ""
+        # The queued task this run is for, so that its restore point can be found after a crash.
+        self.task_id = ""
         self.max_rounds = MAX_ROUNDS
         self._before: Optional[ConditionResult] = None
         self.last_outcome: Optional[TaskOutcome] = None
@@ -1462,7 +1464,7 @@ class AutonomousExecutor:
             current = target.read_bytes() if target.is_file() else None
             if current != change.before:
                 raise OvertakenError(f"{change.path} changed while the task was running")
-        checkpoint = self.checkpoints.begin(" ".join(description.split())[:200])
+        checkpoint = self.checkpoints.begin(" ".join(description.split())[:200], self.task_id)
         try:
             for change in changes:
                 checkpoint.write(change.path, change.after, change.mode)
