@@ -41,7 +41,8 @@ call reaches does not belong in the repository.
    Failures go back to the model at most `max_repairs` times, unless the tests
    already failed with the original files.
 5. `checks.py` looks for what passing tests do not show: changed tests also run on
-   the old code, where they should fail, `untested.py` follows which new lines run,
+   the old code, where they should fail, `behaviour.py` runs the same calls on
+   the old and the new code, `untested.py` follows which new lines run,
    `boundaries.py` turns limits in them the other way, and the optional second look
    compares the patch with the request. Each finding goes to the model once.
 6. `RollingCheckpoint` collects everything the turn changed, so `/undo` reverts
@@ -97,6 +98,7 @@ downloaded packages are, and where build results may go
 (`~/.cache/anka/builds/<project>`, dropped after 30 days without use).
 
 `github.py` turns an issue into a pull request in a separate Git worktree.
+`together.py` tries copies on one result and brings them in through a checkpoint.
 `kernel/schedule.py` computes when repeated tasks are due; `TaskWorker` queues them.
 
 ## Benchmark

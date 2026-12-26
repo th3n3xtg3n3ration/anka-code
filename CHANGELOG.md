@@ -3,6 +3,39 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.29.0 (2026-12-26)
+
+New for you:
+
+- **Point at your page.** In Anka Desktop, open a local page, click the part you mean and say what
+  to change; in the console, `/point`. Afterwards you see before and after, and what else moved
+  though nobody asked for it.
+- **Review in the window.** Comment on lines of a change and send the comments together, take back
+  one file or one part of it, and see on a card what was tested and what was not.
+- **Race models.** `anka run --race MODEL,MODEL "task"` lets two or three models try at once. Each
+  try must also pass the tests of the others; the best is kept, and the rest stop early when one is
+  proven.
+- **Specs that check themselves.** `anka spec check` turns each requirement into a test with random
+  inputs. A test counts only if it fails on a slightly broken copy of your code, and the smallest
+  input that breaks a requirement is shown.
+- **Jobs side by side.** A new job in the window can work in its own copy of the project. "Bring
+  together" then says which copies touch the same code, tries them together with your tests, names
+  the one that breaks them, and brings the rest in; Undo takes that back. In the console: "bring my
+  copies together" or `/together`.
+
+Better with small and free models:
+
+- After a change to Python code, Anka runs the same calls on the old and the new code and shows the
+  model where the answers differ, for example when a key is used twice. In solutions that a free
+  model got wrong although its own tests passed, this showed the mistake in 3 of 9.
+
+Repaired:
+
+- When a named model could not answer, a check could go on with another configured model, which may
+  cost money. No other model steps in now unless that was asked for.
+- When the time of a task is over, that is what is reported, also when tidying up fails.
+- On Windows, a language server's path keeps its backslashes.
+
 ## 0.28.0 (2026-12-26)
 
 New for you:

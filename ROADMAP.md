@@ -63,11 +63,12 @@ is true and a test shows it.
 
 | | Seen in | What it is there | What Anka adds |
 | --- | --- | --- | --- |
-| | Cursor | Click an element of your page and say what to change. | Pictures before and after, and a list of what else moved though nobody asked. |
-| | Cursor, Kilo Code | Several models work on one task, you compare. | Every try must also pass the tests of the others; proof picks the winner, and the rest stop to save money. |
-| | Kiro | The requirements of a spec become tests with random inputs. | A test counts only if it fails on a slightly broken copy; the smallest failing input is shown. |
-| | Codex, Kilo Code | Comments on lines of a diff in the app. | One file or one hunk can be taken back, and a proof card says what was tested and what was not. |
-| | Codex, Cursor | Several conversations at once, each in its own copy. | Before they meet, Anka says which changes touch the same code, and tests them together. |
+| ✅ | Cursor | Click an element of your page and say what to change. | Pictures before and after, and a list of what else moved though nobody asked. |
+| ✅ | Cursor, Kilo Code | Several models work on one task, you compare. | Every try must also pass the tests of the others; proof picks the winner, and the rest stop to save money. |
+| ✅ | Kiro | The requirements of a spec become tests with random inputs. | A test counts only if it fails on a slightly broken copy; the smallest failing input is shown. |
+| ✅ | Codex, Kilo Code | Comments on lines of a diff in the app. | One file or one hunk can be taken back, and a proof card says what was tested and what was not. |
+| ✅ | Codex, Cursor | Several conversations at once, each in its own copy. | Before they meet, Anka says which changes touch the same code, and tests them together. |
+| ✅ | Measured here | Good tests of its own, and still wrong. | The same calls run on the old and the new code; where the answers differ, the model sees it. |
 
 ## Later
 

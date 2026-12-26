@@ -707,7 +707,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
-      - uses: th3n3xtg3n3ration/anka-code@v0.28.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.29.0
         with:
           pull-request: ${{ github.event.pull_request.number }}
           model: openrouter/free

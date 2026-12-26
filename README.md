@@ -74,6 +74,10 @@ anka
   of the project; you approve what comes back.
 - **Has a window of its own.** `anka desktop` shows projects, conversations, changes and specs
   in an app, where you ask, allow and take back.
+- **Works side by side.** Each job in its own copy; Anka says which ones touch the same code and
+  tests them together before they come in. `anka run --race` lets models compete, and tests decide.
+- **Sees what a change changed.** The same calls run on the old and the new code, and the model
+  hears where the answers differ.
 - **Looks at its web pages.** Anka opens the page it changed, sees what is wrong, and corrects it.
 - **Takes plugins.** `anka plugin add owner/repo` brings commands, skills and agents.
 - **Shows it on a screen.** `anka screen --open` is a local page with the running plan, the
@@ -133,7 +137,7 @@ The small phoenix in the corner shows what Anka is doing.
 - [Architecture](docs/architecture.md) and [known limits](docs/limits.md)
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-Anka Code is young: version 0.28 is an alpha. Use it in projects under version
+Anka Code is young: version 0.29 is an alpha. Use it in projects under version
 control, and read its changes before you ship them.
 
 ## License
