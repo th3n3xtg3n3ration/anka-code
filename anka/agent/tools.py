@@ -53,6 +53,7 @@ from anka.agent.notes import MAX_NOTES_PER_REQUEST, NOTE_SPECS, Notes, cleaned
 from anka.agent.pages import PAGE_SUFFIXES, is_local, look, render
 from anka.agent.permissions import Permissions, command_rule, fetch_rule
 from anka.agent.policy import Policy, Verdict
+from anka.agent.profile import OPTIONAL, wanted_tools
 from anka.agent.programs import PROGRAM_SPECS, Program, Programs
 from anka.agent.research import MAX_QUESTIONS, RESEARCH_SPEC, read_questions
 from anka.agent.review import CodeReviewer
@@ -375,6 +376,8 @@ class Toolbox(WorkspaceTools):
         self.offer_console = False
         # Whether nobody can answer in this run, so that no question is offered.
         self.nobody_there = False
+        # The request and mode of this run, when a small local model gets the short list.
+        self.request_profile: Optional[Tuple[str, str]] = None
         # What the sub-agents of this session changed in their copies, for apply_delegated.
         self.subagents: Optional[SubAgentLedger] = None
         self.code_map = CodeMap(self.root_path)
@@ -418,6 +421,16 @@ class Toolbox(WorkspaceTools):
 
     @property
     def specs(self) -> List[Dict[str, Any]]:
+        """What the model is sent. A small local model gets only the tools its request needs."""
+        listed = self.catalog
+        if self.request_profile is None or self.only is not None:
+            return listed
+        wanted = wanted_tools(*self.request_profile)
+        return [spec for spec in listed if spec["name"] not in OPTIONAL or spec["name"] in wanted]
+
+    @property
+    def catalog(self) -> List[Dict[str, Any]]:
+        """Every tool this request may use; a call to one left out of specs still runs."""
         if self.only is not None:
             return [spec for spec in TOOL_SPECS if spec["name"] in self.only]
         mcp_specs, found = self._mcp_specs()
@@ -503,7 +516,7 @@ class Toolbox(WorkspaceTools):
         turn.calls += 1
         if call.get("error"):
             return ToolOutcome(f"Error: {call['error']}. Send the call again.", failed=True)
-        spec = next((item for item in self.specs if item["name"] == name), None)
+        spec = next((item for item in self.catalog if item["name"] == name), None)
         if spec is None and self.only is None and self.mcp is not None and name in self.mcp.listed:
             return self._offer(self.mcp.listed[name])
         if spec is None:

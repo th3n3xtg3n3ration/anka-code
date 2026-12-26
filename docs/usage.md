@@ -854,6 +854,8 @@ money even if your model is free, so name only what you are willing to pay for. 
 model is never replaced by one in the cloud. Without this setting, only `openrouter/free`
 has a substitute: a local model, if there is one.
 
+A local model with a window of 40,000 tokens or fewer is offered the tools most work needs. Delete, rename, web fetch and asking you are offered when the request calls for them, and a tool that is not offered still runs when the model names it. The first message of a request lists up to 12 definitions whose names its words use, as hints to check.
+
 ### A model for some jobs
 
 Some jobs may take a model of their own, in `~/.anka/anka.yaml`:

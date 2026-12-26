@@ -1,0 +1,44 @@
+"""The built-in tools a small local model is shown. Every other tool stays callable by name."""
+
+from __future__ import annotations
+
+import re
+from typing import Set
+
+# A local model whose window is this many tokens or fewer is offered the short list.
+SMALL_WINDOW = 40_000
+# Offered with every request.
+CORE = frozenset(
+    {
+        "list_files",
+        "search",
+        "read_file",
+        "edit_file",
+        "write_file",
+        "run_command",
+        "code_map",
+        "update_plan",
+    }
+)
+OPTIONAL = frozenset({"delete_file", "rename_symbol", "fetch_url", "ask_user"})
+# What in the request, in English or Turkish, calls for an optional tool.
+ASKS = {
+    "delete_file": re.compile(
+        r"\b(?:delet\w*|remov\w*|drop|erase|sil\w*|kaldır\w*|temizle\w*)\b", re.IGNORECASE
+    ),
+    "rename_symbol": re.compile(r"\b(?:renam\w*|adlandır\w*|adını|yeniden ad\w*)", re.IGNORECASE),
+    "fetch_url": re.compile(
+        r"https?://|\b(?:fetch\w*|url|web\w*|internet|online|docs?|documentation|download\w*"
+        r"|sayfa\w*|belge\w*|dokümantasyon\w*|site\w*)\b",
+        re.IGNORECASE,
+    ),
+    "ask_user": re.compile(r"\?|\b(?:which|choose|ask|hangi\w*|sor\w*|seç\w*)\b", re.IGNORECASE),
+}
+
+
+def wanted_tools(request: str, mode: str) -> Set[str]:
+    """Return the optional tools that this request, in this mode, calls for."""
+    found = {name for name, pattern in ASKS.items() if pattern.search(request)}
+    if mode == "plan":  # Plan mode ends by asking the user whether to carry the plan out.
+        found.add("ask_user")
+    return found

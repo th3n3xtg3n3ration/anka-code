@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import functools
 import re
 from collections import Counter
 from dataclasses import dataclass
@@ -15,7 +16,23 @@ MAX_FILES = 20_000
 MAX_FILE_BYTES = 500_000
 MAX_USES = 60
 MAX_LISTED = 120
+HINT_LINES = 12
+HINT_CHARS = 1_200
 WORD = re.compile(r"[A-Za-z_$][\w$]*")
+# Words of a request, in any script, that a name can match.
+WORDS = re.compile(r"[^\W\d_]\w*")
+NAME_PARTS = re.compile(r"_|(?<=[a-z])(?=[A-Z])")
+# Words that name nothing in particular, in English and Turkish.
+COMMON_WORDS = frozenset(
+    """a about after all also and any are as at be before but by can change could do does
+    during each else for from get give how i if in into is it its just let make me my no not of
+    on only or please same so some still such than that the then there these this to use want
+    we what when where which who why will with would you your add fix run update file files code
+    bug error problem thing things need should more most one new old
+    bir bu şu ve ile için da de ki mi mı mu mü ne neden nasıl gibi daha çok en var yok olan
+    olarak sonra önce dosya kod kodu hata sorun şey lütfen ama veya hem tüm her yap düzelt
+    ekle değiştir güncelle kullan çalıştır bunu şunu""".split()
+)
 MODIFIERS = (
     r"(?:(?:export|default|declare|public|private|protected|internal|static|final|abstract|sealed"
     r"|override|virtual|open|data|suspend|inline|async|unsafe|partial|readonly|fileprivate"
@@ -183,6 +200,46 @@ class CodeMap:
             used = f"  [{count} files]" if count > 0 else ""
             lines.append(f"  {symbol.line}: {symbol.signature}{used}")
         return lines
+
+    def request_hints(self, request: str, files: Sequence[str]) -> List[str]:
+        """Return "path:line: signature" for definitions whose names the request uses, best first.
+
+        An exact name ranks first, then a word of a name, then a top-level definition in a file
+        named like a word. Common words name nothing and are left out.
+        """
+        words = {word.casefold() for word in WORDS.findall(request)}
+        words = {word for word in words if len(word) >= 3 and word not in COMMON_WORDS}
+        if not words:
+            return []
+        found = []
+        for relative, item in self._load(files).items():
+            stem = PurePosixPath(relative).stem.casefold()
+            for symbol in item.symbols:
+                if symbol.name.casefold() in words:
+                    score = 3
+                elif not words.isdisjoint(_parts(symbol.name)):
+                    score = 2
+                elif stem in words and symbol.depth == 0:
+                    score = 1
+                else:
+                    continue
+                line = f"{relative}:{symbol.line}: {symbol.signature}"
+                found.append((-score, relative, symbol.line, line))
+        found.sort()
+        lines: List[str] = []
+        size = 0
+        for *_order, line in found[:HINT_LINES]:
+            if size + len(line) > HINT_CHARS:
+                break
+            lines.append(line)
+            size += len(line)
+        return lines
+
+
+@functools.lru_cache(maxsize=65_536)
+def _parts(name: str) -> FrozenSet[str]:
+    """Split a name into its words: calculate_total and calculateTotal both give total."""
+    return frozenset(part.casefold() for part in NAME_PARTS.split(name) if part)
 
 
 def symbols_of(relative: str, text: str) -> List[Symbol]:

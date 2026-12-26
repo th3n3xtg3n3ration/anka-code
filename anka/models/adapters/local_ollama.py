@@ -92,9 +92,9 @@ class OllamaAdapter(ModelAdapter):
             "options": {
                 "temperature": temperature,
                 "num_predict": max_tokens or 2048,
-                # Ollama's small default silently drops the start of long prompts.
-                # The same for a short question as for the work, or Ollama loads the model again.
-                "num_ctx": 32_000 if tools or self.schema is not None else 16_384,
+                # Ollama's small default silently drops the start of long prompts. One size for
+                # every request: a size that changes makes Ollama load the model again.
+                "num_ctx": self.capabilities().max_context_window,
             },
         }
         if tools:

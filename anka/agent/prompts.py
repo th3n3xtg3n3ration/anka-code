@@ -164,6 +164,17 @@ def build_system_prompt(
     return "\n\n".join(parts)
 
 
+HINTS_HEADING = (
+    "[Hints found by name in the code, for the words of the request. They are not checked: "
+    "confirm with code_map or read_file before you rely on one."
+)
+
+
+def hint_block(lines: Sequence[str]) -> str:
+    """Show the definitions found for the request's words, or nothing when there are none."""
+    return "\n".join([HINTS_HEADING, *lines]) + "]" if lines else ""
+
+
 def text_protocol(tools: Sequence[Dict[str, Any]]) -> str:
     """Describe the tools to a model without native tool calling."""
     lines = [
