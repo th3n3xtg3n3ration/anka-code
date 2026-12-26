@@ -203,6 +203,14 @@ class Refused(Exception):
         self.text = text
 
 
+# What a password field is called, in the languages Anka speaks.
+SECRET_FIELD = re.compile(
+    r"passw|passphrase|pwd|secret|\bpin\b|token|api.?key|parola|şifre|sifre|kennwort|contraseñ|"
+    r"contrasen|clave|mot de passe|senha|пароль|密码|密碼|口令|パスワード|暗証|비밀번호|암호",
+    re.IGNORECASE,
+)
+
+
 @dataclass
 class Step:
     action: str
@@ -301,6 +309,10 @@ def parse(raw: Any) -> List[Step]:
         )
         step.secret = item.get("secret") is True
         _check(step, number)
+        if action == "type" and step.text == "(hidden)":
+            raise PlayError(
+                f"step {number}: (hidden) stands for a value that is not kept; give the value again"
+            )
         if step.expect == "value" and item.get("text") is None:
             # Nothing given must not pass on an empty field; "" says that it should be empty.
             raise PlayError(
@@ -432,6 +444,16 @@ def pick(items: Sequence[Dict[str, Any]], step: Step, fields: bool = False) -> D
     return matches[0]
 
 
+def _hide_untried(steps: List[Step], report: Report) -> None:
+    """A value that never reached its field may be a password: then its field's name tells."""
+    for step in steps:
+        if step.action == "type" and step.text and not step.secret:
+            tried = any(item.step is step and item.done for item in report.outcomes)
+            if not tried and SECRET_FIELD.search(f"{step.target} {step.selector}"):
+                step.secret = True
+                report.secrets.append(step.text)
+
+
 def perform(
     browser: str,
     url: str,
@@ -442,6 +464,20 @@ def perform(
     stop: threading.Event,
 ) -> Report:
     """Open the page, run the steps, and end the browser again. ``urls`` has each open step's address."""
+    report = _perform(browser, url, width, inside, steps, urls, stop)
+    _hide_untried(steps, report)
+    return report
+
+
+def _perform(
+    browser: str,
+    url: str,
+    width: int,
+    inside: Callable[[Path], bool],
+    steps: List[Step],
+    urls: Dict[str, str],
+    stop: threading.Event,
+) -> Report:
     result = pages.Look()
     try:
         with pages.open_page(browser, url, width, inside, stop, result) as page:
@@ -543,15 +579,16 @@ def _step(
             value = os.environ.get(PASSWORD_ENV, "")
             if not value:
                 raise Refused(Say("needs a password"))
+        if item["password"] or step.secret:
+            # Kept out of every text, and of the file: the value is never told back. Before it is
+            # typed, so that a browser that ends meanwhile changes nothing about that.
+            step.secret = True
+            if value:
+                report.secrets.append(value)
         x, y = _place(client, item)
         _click(client, x, y)
         _call(client, SELECT, item["id"])
         client.call("Input.insertText", {"text": value})
-        if item["password"] or step.secret:
-            # Kept out of every text, and of the file: the value is never told back.
-            step.secret = True
-            if value:
-                report.secrets.append(value)
         _rest(page, started)
         if item["password"]:
             return True, Say("typed a value in a password field of a page on this computer")

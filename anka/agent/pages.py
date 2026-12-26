@@ -91,6 +91,8 @@ class Look:
     extra: Any = None
     # Requests of the page that have not finished yet, by id.
     pending: Set[str] = field(default_factory=set)
+    # The documents that the page itself (not a frame in it) has held so far.
+    documents: Set[str] = field(default_factory=set)
 
 
 def find_browser(configured: Optional[str] = None) -> Optional[str]:
@@ -201,8 +203,12 @@ class Page:
     def navigate(self, url: str) -> None:
         """Open an address in this page and wait as look does; what it did wrong is kept."""
         self.result.loaded = False
-        self.client.call("Page.navigate", {"url": url})
-        _settle(self.client, self.result)
+        # The empty page the browser starts with may say only now that it has loaded, so a load
+        # counts once this document is there. No id: the same document, at another place in it.
+        document = str(self.client.call("Page.navigate", {"url": url}).get("loaderId") or "")
+        if not document:
+            self.result.loaded = True
+        _settle(self.client, self.result, document)
 
 
 @contextmanager
@@ -329,11 +335,16 @@ new MutationObserver(() => { window.__ankaMoved = performance.now(); })
   .observe(document, { subtree: true, childList: true, attributes: true, characterData: true });"""
 
 
-def _settle(client: DevTools, result: Look) -> None:
+def _settle(client: DevTools, result: Look, document: str = "") -> None:
     """Wait until the load event, then give scripts a moment to run."""
     started = time.monotonic()
-    while not result.loaded and time.monotonic() - started < TIME_LIMIT:
+
+    def there() -> bool:
+        return result.loaded and (not document or document in result.documents)
+
+    while not there() and time.monotonic() - started < TIME_LIMIT:
         client.pump(0.1)
+    result.loaded = there()
     client.pump(SETTLE)
 
 
@@ -349,6 +360,9 @@ def _collect(
     """Keep what the page did wrong, and answer every request: allowed ones go on, the rest fail."""
     if name == "Page.loadEventFired":
         result.loaded = True
+    elif name == "Page.frameNavigated" and not data.get("frame", {}).get("parentId"):
+        result.documents.add(str(data.get("frame", {}).get("loaderId", "")))
+        result.loaded = False
     elif name == "Fetch.requestPaused" and client is not None:
         request = data.get("request", {})
         url = str(request.get("url", ""))
