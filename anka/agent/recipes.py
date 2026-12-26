@@ -333,13 +333,16 @@ async def run(
     while True:
         waiting = ready(recipe, progress.done)
         if not waiting:
-            return Report(finished=len(progress.done) == len(recipe.steps))
+            if len(progress.done) == len(recipe.steps):
+                return Report(finished=True)
+            return Report(finished=False, stop=Stop("", "blocked"))  # Not reachable after parsing.
         readers = [step for step in waiting if step.reader]
         batch = readers or waiting[:1]
         share = max(0.0, budget - progress.spent) / len(batch)
         stops = await asyncio.gather(
             *(_step(step, progress, runner, share, save, announce) for step in batch)
         )
+        save(progress)  # The money spent counts for the next run, also when a step stopped.
         for stop in stops:
             if stop is not None:
                 return Report(finished=False, stop=stop)

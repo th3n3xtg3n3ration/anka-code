@@ -192,7 +192,7 @@ def test_a_run_that_stops_can_go_on_from_the_first_step_not_done(tmp_path, monke
         seen.append(request.split()[0])
         if request.startswith("Fix") and failing[0]:
             failing[0] = False
-            return Outcome(ok=False, reason="planned")
+            return Outcome(ok=False, reason="planned", cost=0.5)
         return Outcome(ok=True, text="ok", checkpoint="cp")
 
     async def check(command):
@@ -207,6 +207,7 @@ def test_a_run_that_stops_can_go_on_from_the_first_step_not_done(tmp_path, monke
     assert not first.finished
     saved = recipes.load_progress(tmp_path, "go")
     assert saved is not None and set(saved.done) == {"1"}
+    assert saved.spent == pytest.approx(0.5)  # The money of the stopped step is not forgotten.
     assert saved.inputs == {"input": "core"}
     seen.clear()
     second = asyncio.run(

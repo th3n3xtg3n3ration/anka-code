@@ -300,7 +300,7 @@ def add_commands(
         assert stop is not None
         why = t(
             WHY.get(stop.reason, "{why}"),
-            tries=recipe.step(stop.number).tries,
+            tries=next((item.tries for item in recipe.steps if item.number == stop.number), 0),
             why=_reason(stop.reason),
         )
         console.print(
