@@ -88,6 +88,7 @@ class TaskWorker:
     async def _run_within(self, task: TaskRecord, budget: float) -> TaskRecord:
         executor = self.executor_factory()
         executor.nothing_is_fine = task.repeated
+        executor.until = task.until  # Set by the user's own command line, when queued.
         if self.on_started is not None:
             self.on_started(task, executor)
         execution = asyncio.ensure_future(

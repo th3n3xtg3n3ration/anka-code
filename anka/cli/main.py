@@ -748,16 +748,23 @@ if HAS_TYPER:
             "--every",
             help='Repeat while `anka work --watch` runs: 6h, 1d, 03:00, or "mon,fri 03:00"',
         ),
+        until: str = typer.Option(
+            "",
+            "--until",
+            help="A command that must succeed in the sandbox before the task counts as done",
+        ),
         root: Optional[Path] = ROOT_OPTION,
     ) -> None:
         """Queue a task for `anka work`."""
         try:
+            if every and until:
+                raise ValueError("--until cannot be combined with --every")
             if every:
                 schedule = TaskStore().repeat(resolve_workspace(root), task, every, budget)
                 when = datetime.fromtimestamp(schedule.next_at).strftime("%Y-%m-%d %H:%M")
                 make_console().print(f"[green]✓ Planned[/green] {schedule.id} · next: {when}")
                 return
-            record = TaskStore().submit(resolve_workspace(root), task, budget)
+            record = TaskStore().submit(resolve_workspace(root), task, budget, until=until)
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
         make_console().print(f"[green]✓ Queued[/green] {record.id}")
