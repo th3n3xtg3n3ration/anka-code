@@ -33,7 +33,7 @@ COMMAND_LIST = (
         "/spec",
         "Requirements, design, and tasks as files, and working through them",
         "Work",
-        "[new|list|run] …",
+        "[new|list|run|check] …",
     ),
     Command("/commit", "Commit the current changes with a fitting message", "Work", "[hint]"),
     Command("/pr", "Open a pull request for the work on this branch", "Work", "[hint]"),
