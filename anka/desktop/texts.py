@@ -159,7 +159,7 @@ TEXTS: Dict[str, str] = {
     "plan_idea_placeholder": "For example: a discount code box in the cart",
     "plan_name_label": "Name of the spec",
     "plan_name_placeholder": "discount-codes",
-    "plan_button": "Plan it first",
+    "plan_button": "Write the requirements",
     "plan_next_design": "The requirements are written. Next comes the design.",
     "plan_write_design": "Write the design",
     "plan_next_tasks": "The design is written. Next come the tasks.",

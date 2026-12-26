@@ -544,7 +544,7 @@
     return node(
       'form',
       {
-        class: 'plan',
+        class: 'plan-card',
         'aria-label': t('plan_title'),
         onsubmit: async (event) => {
           event.preventDefault()
@@ -767,7 +767,7 @@
       ...(requirement
         ? [
             node('h3', { text: t('requirement_n', { n: requirement.n }) }),
-            requirement.title ? node('p', {}, node('strong', { text: requirement.title })) : null,
+            requirement.title ? node('p', {}, node('strong', { text: requirement.title })) : '',
             node('p', { text: requirement.text || '' }),
           ]
         : []),
@@ -810,7 +810,6 @@
     const sentence = node('button', {
       type: 'button',
       class: 'req-text',
-      'aria-label': t('req_change_label', { n: item.n }),
       title: t('req_change'),
       text: `${item.n}. ${item.text}`,
       onclick: () => {

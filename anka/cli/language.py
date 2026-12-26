@@ -1695,6 +1695,7 @@ TURKISH: Dict[str, str] = {
     "A task it depends on was finished with the old text": "Bağlı olduğu bir görev eski metinle bitirildi",
     "Its tests pass, and they fail without the change": "Testleri geçiyor ve değişiklik olmadan başarısız oluyorlar",
     "Plan it first": "Önce planla",
+    "Write the requirements": "Gereksinimleri yaz",
     "Anka writes the requirements first. You read and approve them, then the design, then the tasks.": "Anka önce gereksinimleri yazar. Okuyup onaylarsın, sonra tasarım, sonra görevler gelir.",
     "The idea, feature or bug": "Fikir, özellik ya da hata",
     "For example: a discount code box in the cart": "Örneğin: sepete indirim kodu kutusu",
