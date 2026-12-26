@@ -33,12 +33,14 @@ from anka.agent.mcp import McpHub
 from anka.agent.notes import Notes
 from anka.agent.permissions import Permissions
 from anka.agent.policy import Policy
+from anka.agent.profile import SMALL_WINDOW
 from anka.agent.programs import Programs
 from anka.agent.prompts import (
     COMPACT_PROMPT,
     CONSOLE_NOTE,
     MODE_NOTES,
     build_system_prompt,
+    hint_block,
     text_protocol,
 )
 from anka.agent.research import (
@@ -97,11 +99,15 @@ EMPTY_NOTE = (
 # busy minute does not throw away the work done so far.
 OUTAGE_WAITS = (5.0, 20.0, 60.0)
 COMPACT_AT = 0.7
+# What a summary may write, and the least room it is given however small the window is.
+SUMMARY_TOKENS = 4_096
+MIN_SUMMARY_TOKENS = 500
 REPEAT_WARNING = 3
 REPEAT_LIMIT = 5
 RECENT_STEPS = 10
 # Measured: with half of this, short conversations cost more where a cache is cheap.
 LEAVE_OUT_CHARS = 80_000
+CUT_MARK = "\n[...]\n"
 KEPT_RESULT_CHARS = 600
 THINKING = re.compile(r"\A\s*<think>.*?</think>\s*", re.DOTALL)
 # A side question (/btw): answered from the conversation, with no tools, and not kept.
@@ -326,6 +332,8 @@ class Agent:
         checkpoint = self.checkpoints.begin(" ".join(request.split())[:200])
         turn = self.turn = TurnContext(mode=mode, checkpoint=checkpoint, console=console)
         self.toolbox.nobody_there = mode == UNATTENDED
+        small = _is_local(model) and self.gateway.context_window(model) <= SMALL_WINDOW
+        self.toolbox.request_profile = (request, mode) if small else None
         if not self.system_prompt:
             self._write_system_prompt()
         point = RewindPoint(
@@ -345,6 +353,9 @@ class Agent:
             )
         note = MODE_NOTES.get(mode)
         content = f"{note}\n\n{request}" if note else request
+        hints = hint_block(self.toolbox.code_map.request_hints(request, self.toolbox._mapped()))
+        if hints:  # Kept with the request, so that every later step sees the same text.
+            content = f"{content}\n\n{hints}"
         self._add(
             MessageRole.USER,
             f"{content}\n\n{hook_note(added)}" if added else content,
@@ -911,7 +922,7 @@ class Agent:
                 "(budget.max_usd_per_task in the configuration)"
             )
         is_local = _is_local(model)
-        messages = self._to_send()
+        messages = self._to_send(model)
         effort, empty, outages = self.effort, 0, 0
         for _attempt in range(3 + MAX_EMPTY_REPLIES + len(OUTAGE_WAITS)):
             as_text = model in self._text_models
@@ -945,7 +956,7 @@ class Agent:
                     raise RuntimeError(f"The model gave no answer {empty} times: {exc}") from exc
                 # The same conversation often gets the same silence, so it ends differently.
                 # The note is not kept: later steps have no use for it.
-                messages = [*self._to_send(), AnkaMessage(MessageRole.USER, EMPTY_NOTE)]
+                messages = [*self._to_send(model), AnkaMessage(MessageRole.USER, EMPTY_NOTE)]
                 if exc.cut_off:  # All its room went into thinking.
                     effort = "low"
                 continue
@@ -988,7 +999,10 @@ class Agent:
 
     async def _compact_if_needed(self, model: str, request: str, report: TurnReport) -> None:
         window = self.gateway.context_window(model)
-        size = max(self.context_tokens, _estimate(self._to_send()))
+        # The system prompt and the tools go with every request, so they fill the window too.
+        sent = json.dumps(self.toolbox.specs, ensure_ascii=False)
+        overhead = (len(self.system_prompt) + len(sent)) // 4
+        size = max(self.context_tokens, _estimate(self._to_send(model)) + overhead)
         if size > window * COMPACT_AT and len(self.messages) > 2:
             self.events.working("Summarizing the conversation to make room")
             await self.compact(model, report.usage, current_request=request)
@@ -1012,16 +1026,20 @@ class Agent:
         transcript = "\n\n".join(
             f"{message.role.value.upper()}: {message.content}" for message in _plain(self.messages)
         )
-        # Four characters are about one token; leave room for the answer.
-        limit = int(self.gateway.context_window(model) * COMPACT_AT * 3)
+        # Three characters to a token, the safe side for most languages, and what is left of the
+        # window after the answer and the system prompt is the room for the transcript.
+        room = self.gateway.context_window(model) - SUMMARY_TOKENS - (len(system) + 2) // 3
+        limit = max(room, MIN_SUMMARY_TOKENS) * 3
         if len(transcript) > limit:
-            transcript = f"{transcript[: limit // 4]}\n[...]\n{transcript[-limit * 3 // 4 :]}"
+            head = limit // 4
+            tail = limit - head - len(CUT_MARK)
+            transcript = transcript[:head] + CUT_MARK + transcript[len(transcript) - tail :]
         response = await self.gateway.execute_request(
             GatewayRequest(
                 prompt=transcript,
                 system_prompt=system,
                 model_name=model,
-                max_tokens=4_096,
+                max_tokens=SUMMARY_TOKENS,
                 timeout_seconds=120.0,
                 allow_fallbacks=model == FREE_MODEL,
                 on_stream=self._quiet,
@@ -1055,7 +1073,7 @@ class Agent:
         No task budget applies: no task runs between requests, so the question is one
         request, and max_tokens bounds what it can cost.
         """
-        messages = _plain([*self._to_send(), AnkaMessage(MessageRole.USER, question)])
+        messages = _plain([*self._to_send(model), AnkaMessage(MessageRole.USER, question)])
         response = await self.gateway.execute_request(
             GatewayRequest(
                 messages=messages,
@@ -1096,7 +1114,7 @@ class Agent:
         if self.instructions:
             self.system_prompt += f"\n\nYour special role\n{self.instructions}"
 
-    def _to_send(self) -> List[AnkaMessage]:
+    def _to_send(self, model: str = "") -> List[AnkaMessage]:
         """Leave out what older tool calls returned; the model can call again.
 
         Tool output is most of a conversation, and dropping the old part costs no
@@ -1110,6 +1128,7 @@ class Agent:
             if message.role is MessageRole.ASSISTANT
         ]
         signed = any(message.metadata.get("native") for message in self.messages)
+        window = self.gateway.context_window(model) if model else 0
         if len(steps) > RECENT_STEPS and not signed:
             end = steps[-RECENT_STEPS]
             waiting = sum(
@@ -1117,7 +1136,7 @@ class Agent:
                 for message in self.messages[self._left_out_before : end]
                 if _can_be_left_out(message)
             )
-            if waiting >= LEAVE_OUT_CHARS:
+            if waiting >= _leave_out_chars(window):
                 self._left_out_before = end
                 # Instructions for folders came with such results; they come again.
                 if self.toolbox.instructions is not None:
@@ -1220,6 +1239,11 @@ def _can_be_left_out(message: AnkaMessage) -> bool:
         and message.metadata.get("name")
         not in {"ask_user", "use_skill", "research", "ask_agent", "delegate"}
     )
+
+
+def _leave_out_chars(window: int) -> int:
+    """Old results are left out once they fill a quarter of the window, at most LEAVE_OUT_CHARS."""
+    return min(LEAVE_OUT_CHARS, window) if window else LEAVE_OUT_CHARS
 
 
 def _is_local(model: str) -> bool:
