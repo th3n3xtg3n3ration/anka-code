@@ -39,7 +39,7 @@ TURKISH: Dict[str, str] = {
     "This project changed its instructions for Anka: {list}. Use them?": "Bu projenin Anka için talimatları değişti: {list}. Kullanılsın mı?",
     "No, not for now": "Şimdilik hayır",
     "Show them": "Göster",
-    "Choose 1, 2 or 3": "1, 2 veya 3 seçin",
+    "Choose 1, 2 or 3": "1, 2 veya 3 seç",
     "Anka does not use this project's files in this session; it asks again later.": "Anka bu oturumda projenin dosyalarını kullanmıyor; sonra yeniden soracak.",
     "Project files": "Proje dosyaları",
     "on": "açık",
@@ -54,7 +54,7 @@ TURKISH: Dict[str, str] = {
     "No note needs a look.": "Hiçbir notun bakılması gerekmiyor.",
     "Proposed: remove. /memory remove {number} removes it": "Önerilen: silmek. /memory remove {number} onu siler",
     "Proposed: keep or change. /memory edit {number} <note> changes it": "Önerilen: tutmak ya da değiştirmek. /memory edit {number} <not> onu değiştirir",
-    "Nothing was changed. You decide each note.": "Hiçbir şey değişmedi. Her notu sen karar verirsin.",
+    "Nothing was changed. You decide each note.": "Hiçbir şey değişmedi. Her not için kararı sen verirsin.",
     "No changes to notes yet.": "Notlarda henüz bir değişiklik yok.",
     "changed from {old} to {new}": "{old} notu {new} olarak değiştirildi",
     "removed: {note}": "silindi: {note}",
@@ -721,14 +721,14 @@ TURKISH: Dict[str, str] = {
     "The request after -> is empty": "-> sonrasındaki istek boş",
     "The pull request is a number, as in pr 12": "Çekme isteği bir sayıdır, pr 12 gibi",
     "Name the file to watch, as in file src/app.py": (
-        "İzlenecek dosyayı yazın, file src/app.py gibi"
+        "İzlenecek dosyayı yaz, file src/app.py gibi"
     ),
     "Only files of this project can be watched": "Yalnız bu projenin dosyaları izlenebilir",
     "Name the command to watch, as in command pytest -q": (
-        "İzlenecek komutu yazın, command pytest -q gibi"
+        "İzlenecek komutu yaz, command pytest -q gibi"
     ),
     "Use checks, pr <number>, file <path> or command <command>, then -> <request>": (
-        "checks, pr <sayı>, file <yol> ya da command <komut> yazın, ardından -> <istek>"
+        "checks, pr <sayı>, file <yol> ya da command <komut> yaz, ardından -> <istek>"
     ),
     "Look at a thing from time to time, and start a request when it changes; /when stop ends it": (
         "Bir şeye zaman zaman bakar, değişince bir isteği başlatır; /when stop bitirir"
@@ -2263,7 +2263,7 @@ TURKISH: Dict[str, str] = {
     "Take back request {number}?": "{number} numaralı isteği geri alayım mı?",
     "Send status (what runs and waits), away (since your last visit), or stop (then yes to confirm: stops the queued and running tasks of this project). Anka takes no new tasks and no answers here.": "Şunları yaz: durum (ne çalışıyor ve neyi bekliyor), yokken (son ziyaretinden beri), ya da dur (ardından onay için evet: bu projedeki sıradaki ve çalışan görevleri durdurur). Anka burada yeni görev almaz ve onay vermez.",
     "Running: {title}": "Çalışıyor: {title}",
-    "Nothing runs and nothing waits.": "Hiçbir şey çalışmıyor ve kimseyi beklemiyor.",
+    "Nothing runs and nothing waits.": "Çalışan da bekleyen de yok.",
     "Queue: {waiting} waiting, {working} working, {done} done, {failed} failed.": "Sıra: {waiting} bekliyor, {working} çalışıyor, {done} bitti, {failed} başarısız.",
     "Nothing new since your last visit.": "Son ziyaretinden beri yeni bir şey yok.",
     "Send yes within a minute to stop {count} task(s) in this project. Anything else keeps them running.": "Bu projedeki {count} görevi durdurmak için bir dakika içinde evet yaz. Başka bir şey yazarsan görevler çalışmaya devam eder.",
@@ -2309,7 +2309,7 @@ TURKISH: Dict[str, str] = {
     "just now": "az önce",
     "{count} min ago": "{count} dk önce",
     "{count} h ago": "{count} sa önce",
-    "waits for a free model": "boş bir model bekliyor",
+    "waits for a free model": "ücretsiz bir model bekliyor",
     "conversation": "konuşma",
     "needs your yes:": "senin onayını bekliyor:",
     "asks:": "soruyor:",
