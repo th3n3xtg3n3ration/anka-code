@@ -631,6 +631,22 @@ is kept with its conversation, and the command to run the tests yourself can be 
 Earlier conversations of the folder are listed under the conversations. Opening one shows what
 the user typed, its answers and its steps, and it goes on from there.
 
+### A spec as a map
+
+The spec window shows one row per requirement: its state in words and by a mark (proved, done,
+working, open, changed, fails), its sentence, and, when opened, its tasks, the files it changed
+(click one to see its diff on the right), its tests and its check with the input that failed.
+Click a sentence to change it and save; the tasks finished with the old sentence then show as
+changed, with **Redo these N**. Nothing starts by itself. Gaps found before the work are shown at
+the top: **Take this sentence** writes it in, **Leave it** hides it for this window. Under
+**Tasks**, tasks that can run side by side are listed under Together, the ones that wait for them
+under Then.
+
+New job has **Plan it first**: an idea and a name for the spec. The requirements are written
+first, then the design and the tasks, each by a conversation whose change you approve. On the
+Requirements and Design tabs, each passage takes a comment; **Send comments** sends them as one
+request that changes those files only.
+
 ### Jobs in their own copy
 
 A new job says where it runs: **In this folder**, or **In its own copy**. The copy is a Git
