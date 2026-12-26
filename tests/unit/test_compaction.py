@@ -180,8 +180,8 @@ def test_removing_a_conversation_removes_what_was_kept_beside_it(tmp_path):
 
 async def test_later_summaries_keep_the_requests_once(tmp_path):
     gateway = ScriptedGateway(
-        "The first part of the work, summarized in a few lines of text.",
-        "The second part, summarized in a few lines of text as well.",
+        "The first part of the work, summarized in a few lines of text. " * 5,
+        "The second part, summarized in a few lines of text as well. " * 5,
     )
     agent = Agent(gateway, tmp_path, Recorder(answers=[]))
     agent.messages = conversation()
