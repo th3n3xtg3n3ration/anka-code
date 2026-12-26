@@ -375,6 +375,8 @@ class Toolbox(WorkspaceTools):
             hidden=self._secret_files,
             readable=lambda relative: not self._is_sensitive(relative),
             sandboxed=lambda: isolation_available(),
+            users=lambda relative: users_of(relative, self._files(), self.root_path),
+            naming=lambda name: self.code_map.holding(name, self._mapped()),
         )
         # Set by the agent; helpers have none, and only the tools named in "only".
         self.research: Optional[Callable[[List[str]], Awaitable[str]]] = None

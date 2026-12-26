@@ -32,11 +32,15 @@ from anka.execution.isolation import SandboxedProcess, isolation_available, star
 START_SECONDS = 20.0
 ANSWER_SECONDS = 15.0
 # Diagnostics come after an edit, and the server is quiet for this long before we believe them.
-DIAGNOSTICS_SECONDS = 30.0
+DIAGNOSTICS_SECONDS = 15.0
 QUIET_SECONDS = 1.0
 MAX_RESULTS = 30
 MAX_SYMBOLS = 200
 MAX_CHECK_FILES = 20
+# Servers check open files only, so those that use a changed file are opened with it.
+MAX_RELATED = 10
+# Once the changed files are checked, how long to wait for word about the others.
+RELATED_SECONDS = 2.0
 MAX_REPORTED = 20
 # The server may not know where the project's packages are, so these say little about the code.
 UNKNOWN_PACKAGE = re.compile(
@@ -160,6 +164,32 @@ def _program(commands: Tuple[Tuple[str, ...], ...], root: Path) -> Optional[List
             continue
         return [found, *command[1:]]
     return None
+
+
+def _typescript(program: Optional[List[str]], root: Path) -> Tuple[Optional[List[str]], str]:
+    """How to start a TypeScript server, and the tsserver.js it should use, if it needs telling.
+
+    typescript-language-server works with TypeScript up to 6; from 7 on, tsc is a server itself.
+    """
+    compiler = _program((("tsc", "--lsp", "--stdio"),), root)
+    package = Path(compiler[0]).resolve().parent.parent if compiler else None
+    if program:
+        places = [
+            folder / "node_modules" / "typescript" for folder in Path(program[0]).resolve().parents
+        ]
+        for place in [*places, *([package] if package else [])]:
+            library = place / "lib" / "tsserver.js"
+            if library.is_file() and not _inside(library, root):
+                return program, str(library)
+        if (root / "node_modules" / "typescript" / "lib" / "tsserver.js").is_file():
+            return program, ""  # The server finds the project's own; it runs in the sandbox.
+    try:
+        about = json.loads((package / "package.json").read_text(encoding="utf-8"))
+        if int(str(about["version"]).partition(".")[0]) >= 7:
+            return compiler, ""
+    except (AttributeError, TypeError, OSError, ValueError, KeyError):
+        pass  # No tsc, or something else of that name.
+    return None, ""
 
 
 def relative_of(uri: str, root: str) -> Optional[str]:
@@ -412,7 +442,11 @@ class LspServer:
         hidden: Callable[[], List[Path]],
         launch: Callable[[List[str], Path, List[Path], Path], SandboxedProcess],
         on_failure: Callable[[str, str], None],
+        options: Optional[Dict[str, Any]] = None,
     ) -> None:
+        self.options = options
+        # Whether it reports errors only when asked, as TypeScript's own server does.
+        self.pull = "--lsp" in program
         self.name, self.program, self.root = name, program, root
         self.hidden, self.launch, self.on_failure = hidden, launch, on_failure
         self.docs: Dict[str, Tuple[int, str]] = {}
@@ -469,6 +503,12 @@ class LspServer:
         )
         params = dict(INIT_PARAMS)
         params["rootUri"] = self.root.as_uri()
+        if self.pull:
+            capabilities = dict(params["capabilities"])
+            capabilities["textDocument"] = {**capabilities["textDocument"], "diagnostic": {}}
+            params["capabilities"] = capabilities
+        if self.options:
+            params["initializationOptions"] = self.options
         params["workspaceFolders"] = [{"uri": self.root.as_uri(), "name": self.root.name}]
         answer = await self._ask("initialize", params)
         capabilities = (answer or {}).get("capabilities") or {}
@@ -503,16 +543,31 @@ class LspServer:
         )  # fmt: skip
         return True
 
-    async def settle(self, uris: Set[str], since: int) -> bool:
-        """Wait until each URI has new diagnostics and the server has been quiet a moment."""
+    async def ask_diagnostics(self, uris: Set[str]) -> None:
+        for uri in sorted(uris):
+            answer = await self._ask("textDocument/diagnostic", {"textDocument": {"uri": uri}})
+            items = (answer or {}).get("items")
+            if isinstance(items, list):  # Otherwise nothing changed since the last answer.
+                notice = {"uri": uri, "diagnostics": items}
+                self._on_notice("textDocument/publishDiagnostics", notice)
+
+    async def settle(self, uris: Set[str], since: int, hoped: Set[str]) -> bool:
+        """Wait until each URI has new diagnostics and the server has been quiet a moment.
+
+        ``hoped`` are files that it may or may not speak about again; they get a little time.
+        """
         deadline = time.monotonic() + DIAGNOSTICS_SECONDS
+        enough: Optional[float] = None
         while True:
             if self.dead:
                 return False
             waiting = [uri for uri in uris if self.stamp.get(uri, 0) <= since]
             quiet = time.monotonic() - self.last_publish >= QUIET_SECONDS
-            if not waiting and quiet:
-                return True
+            if not waiting:
+                enough = enough or time.monotonic() + RELATED_SECONDS
+                open_ones = [uri for uri in hoped if self.stamp.get(uri, 0) <= since]
+                if quiet and (not open_ones or time.monotonic() >= enough):
+                    return True
             if time.monotonic() >= deadline:
                 return not waiting
             await asyncio.sleep(0.05)
@@ -666,7 +721,13 @@ class LanguageServers:
         readable: Callable[[str], bool] = lambda _relative: True,
         sandboxed: Callable[[], bool] = isolation_available,
         launch: Callable[[List[str], Path, List[Path], Path], SandboxedProcess] = _sandboxed_launch,
+        users: Callable[[str], List[str]] = lambda _relative: [],
+        naming: Callable[[str], List[str]] = lambda _symbol: [],
     ) -> None:
+        # Files that seem to use a file, and files that hold a name.
+        self.users = users
+        self.naming = naming
+        self._options: Dict[str, Dict[str, Any]] = {}
         self.root = root.resolve()
         self.notice = notice
         self.settings = settings
@@ -695,6 +756,10 @@ class LanguageServers:
                 extensions = project_extensions(self.root)
                 for spec in specs:
                     program = _program(spec.commands, self.root)
+                    if spec in KNOWN_SERVERS and spec.name == "typescript":
+                        program, library = _typescript(program, self.root)
+                        if library:
+                            self._options[spec.name] = {"tsserver": {"path": library}}
                     if program is not None and extensions & set(spec.extensions):
                         self._found.append((spec, program))
         return self._found
@@ -709,7 +774,13 @@ class LanguageServers:
     def _server(self, spec: ServerSpec, program: List[str]) -> LspServer:
         if spec.name not in self._servers:
             self._servers[spec.name] = LspServer(
-                spec.name, program, self.root, self.hidden, self.launch, self._failed
+                spec.name,
+                program,
+                self.root,
+                self.hidden,
+                self.launch,
+                self._failed,
+                self._options.get(spec.name),
             )
         return self._servers[spec.name]
 
@@ -760,14 +831,18 @@ class LanguageServers:
         self, server: LspServer, files: List[str], before: Dict[str, Optional[bytes]]
     ) -> str:
         olds = {rel: before[rel] for rel in files if before.get(rel) is not None}
-        await self._publish(
-            server, {rel: old.decode("utf-8", "replace") for rel, old in olds.items()}
-        )
+        related = await self._related(files, self.users)
+        # Whatever else is open may have changed on the disk since the server saw it.
+        others = {*related, *self._open(server)} - set(files)
+        shown = {rel: old.decode("utf-8", "replace") for rel, old in olds.items()}
+        shown.update({rel: _text_of(self.root, rel) for rel in others if self._checkable(rel)})
+        await self._publish(server, shown)
         baseline = {
             uri: Counter(_key(item) for item in items if _is_error(item))
             for uri, items in server.diagnostics.items()
         }
-        await self._publish(server, {rel: _text_of(self.root, rel) for rel in files})
+        hoped = {server.uri(rel) for rel in related}
+        await self._publish(server, {rel: _text_of(self.root, rel) for rel in files}, hoped)
         report = []
         for uri, items in sorted(server.diagnostics.items()):
             relative = relative_of(uri, str(self.root))
@@ -790,11 +865,32 @@ class LanguageServers:
             report[MAX_REPORTED:] = [f"[{len(report) - MAX_REPORTED} more]"]
         return "\n".join(report)
 
-    async def _publish(self, server: LspServer, texts: Dict[str, str]) -> None:
+    async def _related(self, files: List[str], find: Callable[[str], List[str]]) -> List[str]:
+        """Files to open along, of the same language as those they were found for."""
+
+        def look() -> List[str]:
+            found: List[str] = []
+            for one in files:
+                for relative in find(one):
+                    if relative not in found and relative not in files:
+                        found.append(relative)
+            return [relative for relative in found if self._checkable(relative)][:MAX_RELATED]
+
+        return await asyncio.to_thread(look)
+
+    def _open(self, server: LspServer) -> List[str]:
+        names = (relative_of(uri, str(self.root)) for uri in server.docs)
+        return [name for name in names if name and self._checkable(name)]
+
+    async def _publish(
+        self, server: LspServer, texts: Dict[str, str], hoped: Set[str] = frozenset()
+    ) -> None:
         """Make the server show these texts, and wait for what it says about them."""
         since = server.counter
         sent = {server.uri(rel) for rel, text in texts.items() if server.sync(rel, text)}
-        if sent and not await server.settle(sent, since):
+        if server.pull:
+            await server.ask_diagnostics(sent | hoped)
+        elif sent and not await server.settle(sent, since, hoped):
             raise ServerFailure("it did not report the diagnostics in time")
 
     async def lookup(
@@ -839,6 +935,11 @@ class LanguageServers:
             )
         if action == "references":
             params["context"] = {"includeDeclaration": True}
+            # Some servers answer from open files only until they have read the whole project.
+            suffixes = self._for(relative)[0].extensions
+            for other in {*self._open(server), *await self._related([symbol], self.naming)}:
+                if other != relative and Path(other).suffix.lower() in suffixes:
+                    server.sync(other, _text_of(self.root, other))
             result = await server.request("textDocument/references", params)
         else:
             result = await server.request("textDocument/definition", params)

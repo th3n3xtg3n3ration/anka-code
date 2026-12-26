@@ -135,6 +135,10 @@ class CodeMap:
         self._files = known
         return known
 
+    def holding(self, name: str, files: Sequence[str]) -> List[str]:
+        """Return the files in which a name occurs."""
+        return [relative for relative, item in self._load(files).items() if name in item.words]
+
     def find(self, name: str, files: Sequence[str]) -> Tuple[List[str], List[str]]:
         """Return where a name is defined, and where else it appears."""
         wanted = re.split(r"\.|::|#|->", name.strip().rstrip("()"))[-1]

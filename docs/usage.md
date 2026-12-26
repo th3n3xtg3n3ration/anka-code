@@ -787,8 +787,8 @@ the code: `code_lookup` finds where a name is defined, where it is used, its typ
 docs, or the functions of a file. After a change, the errors that the server reports
 and the change brought in are passed on, but only where no linter or type checker has
 already reported something. Servers that Anka knows: `pyright-langserver` (or
-`basedpyright-langserver`, or `pylsp`), `typescript-language-server`, `gopls`,
-`rust-analyzer`, and `clangd`. Anka never installs one, and a program inside the project
+`basedpyright-langserver`, or `pylsp`), `typescript-language-server`, the server in TypeScript 7
+(`tsc`), `gopls`, `rust-analyzer`, and `clangd`. The files that use a changed one are checked too. Anka never installs one, and a program inside the project
 folder is not taken for a server. A server runs in the same sandbox as the linters, and
 one that fails or hangs is left out for the rest of the session.
 

@@ -410,3 +410,26 @@ def test_packages_the_server_does_not_know_are_not_errors_and_the_list_is_short(
     shown = asyncio.run(check())[1].splitlines()
     assert shown[0] == "new.fake:2: bad 0"
     assert len(shown) == 21 and shown[-1] == "[10 more]"
+
+
+def test_typescript_is_started_the_way_its_version_needs(tmp_path, monkeypatch):
+    root, tools = tmp_path / "project", tmp_path / "tools"
+    root.mkdir()
+    package = tools / "node_modules" / "typescript"
+    server = tools / "node_modules" / "typescript-language-server" / "cli.mjs"
+    for file in (package / "bin" / "tsc", package / "lib" / "tsserver.js", server):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("", encoding="utf-8")
+    installed = {"typescript-language-server": str(server), "tsc": str(package / "bin" / "tsc")}
+    monkeypatch.setattr(lsp.shutil, "which", installed.get)
+    (package / "package.json").write_text('{"version": "5.9.2"}', encoding="utf-8")
+    known = [str(server), "--stdio"]
+    assert lsp._typescript(known, root) == (known, str(package / "lib" / "tsserver.js"))
+    # From 7 on there is no tsserver.js, and tsc is the server.
+    (package / "lib" / "tsserver.js").unlink()
+    (package / "package.json").write_text('{"version": "7.1.2"}', encoding="utf-8")
+    assert lsp._typescript(known, root)[0] == [installed["tsc"], "--lsp", "--stdio"]
+    assert lsp._typescript(None, root)[0] == [installed["tsc"], "--lsp", "--stdio"]
+    # An older compiler alone is no server.
+    (package / "package.json").write_text('{"version": "5.9.2"}', encoding="utf-8")
+    assert lsp._typescript(None, root) == (None, "")
