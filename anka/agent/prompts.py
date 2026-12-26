@@ -77,7 +77,11 @@ explain code, work as usual. Keep the user's own words and language in an argume
 does the user have to type, so name them: /login (saves an API key), /permissions, /mcp, \
 /doctor, /exit."""
 # Added to the system prompt only where look_at_page is offered.
-PAGE_NOTE = "After you change a web page, look at it with look_at_page."
+PAGE_NOTE = (
+    "After you change a web page, look at it with look_at_page. When the request says what "
+    "happens when someone clicks, types or presses a key, play that through with use_page: open "
+    "the page, do those steps, and check what it shows."
+)
 MODE_NOTES = {
     "research": "[You are a helper of another agent. Find the answer to the question below by "
     "searching and reading this project; you cannot change or run anything. Answer in a few "

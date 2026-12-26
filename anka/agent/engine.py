@@ -155,6 +155,17 @@ QUESTION_WORDS = frozenset(
 )
 # The model ends a reply at its length limit: it goes on in a small step, at most this often.
 MAX_CUT_OFFS = 3
+# Once after a page changed, when the request says what happens on it and nothing was played yet.
+PLAY_NOTE = (
+    "[The request says what should happen when someone acts on the page, and you changed a page "
+    "without playing that through. Play it through now with use_page: open the page, do the "
+    "steps the request describes, and check what the page shows. Report what happened.]"
+)
+WEB_FILES = (".html", ".htm", ".xhtml", ".svg", ".css", ".js", ".jsx", ".tsx", ".vue", ".svelte")
+# What a request says happens when someone acts, such as "when I click ..." (English or Turkish).
+WHEN = re.compile(r"\b(when|after|once|if)\b|\w+(ınca|ince|unca|ünce)\b", re.IGNORECASE)
+ACTS = re.compile(r"click|press|tap|type|submit|choose|select|tıkla|gönder|seç|yaz", re.IGNORECASE)
+
 CUT_OFF_NOTE = (
     "[Note: your reply was cut off at the length limit before it was finished. Go on in one "
     "small step: a short tool call, or the next part of the answer.]"
@@ -725,6 +736,7 @@ class Agent:
         nudged = False
         checked = told_leftovers = False
         lints, linted_revision = 0, -1
+        plays_at_start, played_asked = self.toolbox.page_plays, False
         for step in range(self.max_steps):
             if step == self.max_steps - 1:
                 self._add(MessageRole.USER, LAST_STEP_NOTE)
@@ -835,6 +847,10 @@ class Agent:
                     lints += 1
                     self._add(MessageRole.USER, problems)
                     continue
+            if not played_asked and self._behaviour_to_play(request, turn, plays_at_start):
+                played_asked = True
+                self._add(MessageRole.USER, PLAY_NOTE)
+                continue
             failure = await self._verify(turn, report, repairs)
             if failure is None:
                 note = None if checked else await self._check_further(request, model, turn, report)
@@ -863,6 +879,16 @@ class Agent:
         await self._verify(turn, report, self.max_repairs)
         if untested := await self._untested(turn, report):
             self.events.untested(places(untested))
+
+    def _behaviour_to_play(self, request: str, turn: TurnContext, plays_at_start: int) -> bool:
+        """True when a page changed for a request that says what happens on it, and none was played."""
+        if not self.toolbox.can_look() or turn.mode in READ_ONLY_MODES | {UNATTENDED}:
+            return False
+        if self.toolbox.page_plays != plays_at_start:
+            return False
+        if not any(path.lower().endswith(WEB_FILES) for path in turn.checkpoint.changed):
+            return False
+        return bool(WHEN.search(request) and ACTS.search(request))
 
     def _says_it_will_change(self, request: str, text: str, turn: TurnContext) -> bool:
         """True when a reply says it will edit, but nothing changed and no question was asked."""

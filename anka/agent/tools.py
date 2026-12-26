@@ -473,6 +473,8 @@ class Toolbox(WorkspaceTools):
         self._tools["use_page"] = self._use_page
         # Addresses where the user allowed steps that act on the page, for this conversation.
         self._acted_pages: Set[str] = set()
+        # How many page runs of use_page there were; the engine sees whether one came meanwhile.
+        self.page_plays = 0
         self._tools["research"] = self._research
         self._tools["use_skill"] = self._use_skill
         self._tools["ask_agent"] = self._ask_agent
@@ -1806,6 +1808,7 @@ class Toolbox(WorkspaceTools):
         except asyncio.CancelledError:
             stop.set()
             raise
+        self.page_plays += 1
         text, images = play.render(report, width)
         play.keep_last(self.root_path, value, width, steps)
         if keep and report.passed:
