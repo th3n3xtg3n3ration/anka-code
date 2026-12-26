@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from anka import __version__
+from anka.agent import properties
 from anka.agent.specs import FILES, SpecError, find_specs
 from anka.cli.language import current as current_language
 from anka.cli.language import t
@@ -335,6 +336,31 @@ class ScreenData:
                     "tasks": tasks,
                     "documents": documents,
                     "error": error,
+                    "properties": _properties(spec),
                 }
             )
         return {"specs": items}
+
+
+def _properties(spec: Any) -> Optional[Dict[str, Any]]:
+    """The last property check of a spec, with its time and whether the files changed since."""
+    stored = properties.load(spec)
+    if stored is None:
+        return None
+    return {
+        "checked_at": _shown(stored.checked_at, 40),
+        "out_of_date": properties.out_of_date(spec, stored),
+        "spent": round(float(stored.spent), 4),
+        "results": [
+            {
+                "number": _shown(str(item.get("number", "")), 20),
+                "title": _shown(str(item.get("title", "")), 200),
+                "verdict": _shown(str(item.get("verdict", "")), 40),
+                "why": _shown(str(item.get("why", "")), 300),
+                "input": _shown(str(item.get("input", "")), 300),
+                "caught": int(item.get("caught", 0) or 0),
+                "tried": int(item.get("tried", 0) or 0),
+            }
+            for item in stored.results[:MAX_SPECS]
+        ],
+    }

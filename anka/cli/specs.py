@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
-from typing import Callable, List
+from collections import Counter
+from typing import Any, Callable, List, Sequence, Tuple
 
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
-from anka.agent import specs
+from anka.agent import properties, specs
 from anka.agent.specs import Spec, SpecError, Task
 from anka.cli.language import counted, t
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.style import printable
 from anka.execution.autonomous import AutonomousExecutor
+from anka.gateway import GatewayRequest
 
 
 def said(error: SpecError) -> str:
@@ -39,7 +41,21 @@ def progress(spec: Spec) -> str:
             "{count} box without a number is left out",
             "{count} boxes without a number are left out",
         )
+    if checked := checks_summary(spec):
+        state += " · " + checked
     return state
+
+
+def checks_summary(spec: Spec) -> str:
+    """How the last property check of a spec came out, in a few words; nothing if never run."""
+    stored = properties.load(spec)
+    if stored is None:
+        return ""
+    if properties.out_of_date(spec, stored):
+        return t("requirements: out of date, checked {time}", time=stored.checked_at)
+    counts = Counter(str(item.get("verdict", "")) for item in stored.results)
+    parts = [f"{count} {t(verdict)}" for verdict, count in counts.items()]
+    return t("requirements: {summary}", summary=", ".join(parts)) if parts else ""
 
 
 def show_specs(console: Console, found: List[Spec]) -> None:
@@ -119,3 +135,52 @@ async def run_unattended(
         show_done(console, spec, task, reopened)
         if not everything:
             return True
+
+
+def make_ask(gateway: Any, model: str) -> Callable[[str, str], Any]:
+    """One question to the model, as the property check asks it; the answer comes with its cost."""
+
+    async def ask(system: str, text: str) -> Tuple[str, float]:
+        response = await gateway.execute_request(
+            GatewayRequest(
+                prompt=text,
+                system_prompt=system,
+                model_name=model,
+                max_tokens=4_096,
+                timeout_seconds=120.0,
+            )
+        )
+        return response.text, float(response.cost_usd or 0.0)
+
+    return ask
+
+
+def show_checks(console: Console, outcomes: Sequence[properties.Outcome]) -> None:
+    """One line per requirement; only a run that passed and was checked says "holds"."""
+    for item in outcomes:
+        number = item.number
+        if item.verdict == properties.HOLDS:
+            line = t(
+                "Requirement {number} holds. The property fails for {caught} of {tried} changed "
+                "copies of the code.",
+                number=number,
+                caught=item.caught,
+                tried=item.tried,
+            )
+            console.print(Text.assemble(("✓ ", LOOK.good), printable(line)))
+        elif item.verdict == properties.FAILS:
+            line = t(
+                "Requirement {number} fails for: {input}",
+                number=number,
+                input=printable(item.input),
+            )
+            console.print(Text(f"✗ {line}", LOOK.warn))
+        else:
+            head = t("Requirement {number}: {verdict}", number=number, verdict=t(item.verdict))
+            detail = printable(t(item.why)) if item.why else ""
+            console.print(Text(f"! {head}" + (f": {detail}" if detail else ""), LOOK.warn))
+
+
+def show_spent(console: Console, spent: float, budget: float) -> None:
+    line = t("Spent ${spent} of the ${budget} budget", spent=f"{spent:.4f}", budget=f"{budget:g}")
+    console.print(Text(line, LOOK.muted))

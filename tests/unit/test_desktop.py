@@ -4,6 +4,7 @@ No window is opened here: pywebview is kept out, and the page is not needed.
 """
 
 import importlib
+import json
 import subprocess
 import sys
 import types
@@ -210,12 +211,12 @@ def test_the_folders_are_remembered_and_missing_ones_dropped(tmp_path, desk):
     desk(kept)
     desk(gone)
     stored = config_root() / "desktop.json"
-    assert str(gone.resolve()) in stored.read_text(encoding="utf-8")
+    assert str(gone.resolve()) in json.loads(stored.read_text(encoding="utf-8"))["projects"]
     gone.rmdir()
     again = Api()
     projects = [item["root"] for item in again.call("start", {})["projects"]]
     assert projects == [str(kept.resolve())]
-    assert str(gone.resolve()) not in stored.read_text(encoding="utf-8")
+    assert str(gone.resolve()) not in json.loads(stored.read_text(encoding="utf-8"))["projects"]
     again._shutdown()
 
 

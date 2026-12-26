@@ -401,3 +401,14 @@ def test_a_coding_request_mistaken_for_a_command_goes_on_after_no(shell, name): 
     assert len(shell.questions) == 1 and shell.ran == []
     sent = shell.agent.gateway.requests[-1]
     assert sent.tools and "rename cart.py to basket.py" in str(sent.messages[-1].content)
+
+
+def test_spec_check_keeps_a_spec_name_and_asks_first():
+    from anka.cli import actions
+
+    assert route.build(("spec_check", "login"), "check the login spec") == ("spec_check", "login")
+    assert actions.passed_on("spec_check", "login") == "check login"
+    assert actions.kind_of("spec_check") == (actions.ASK, False)
+    # A name that no spec can have, or none at all, is a normal turn.
+    assert route.build(("spec_check", "../login"), "check it") is None
+    assert route.build(("spec_check", ""), "check it") is None
