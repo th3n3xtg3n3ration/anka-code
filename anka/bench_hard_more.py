@@ -539,6 +539,392 @@ export { channelOf } from "./channels.js"
 """
 
 
+# --- JavaScript: query strings ------------------------------------------------------------------
+
+QUERY_START = r"""// Parse "a=1&b=two+words&a=3" into an object; a key that repeats gets an array.
+export function parseQuery(text) {
+  const result = {}
+  for (const part of text.split("&")) {
+    const [key, value = ""] = part.split("=")
+    const name = decode(key)
+    if (name in result) {
+      result[name] = [].concat(result[name], decode(value))
+    } else {
+      result[name] = decode(value)
+    }
+  }
+  return result
+}
+
+function decode(text) {
+  try {
+    return decodeURIComponent(text.replace(/\+/g, " "))
+  } catch {
+    return text
+  }
+}
+"""
+
+QUERY_LINKS = r"""// Build a query string from an object; an array repeats the key.
+export function build(params) {
+  const parts = []
+  for (const [key, value] of Object.entries(params)) {
+    for (const item of [].concat(value)) {
+      parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(item)}`)
+    }
+  }
+  return parts.join("&")
+}
+
+// The URL with the query added; no "?" when there is nothing to add.
+export function withQuery(url, params) {
+  const query = build(params)
+  return query ? `${url}?${query}` : url
+}
+"""
+
+QUERY_PATHS = r"""// Join path parts with one "/" between them; empty parts are left out.
+export function join(...parts) {
+  return parts
+    .map((part) => part.replace(/^\/+|\/+$/g, ""))
+    .filter(Boolean)
+    .join("/")
+}
+"""
+
+# --- JavaScript: LRU cache ----------------------------------------------------------------------
+
+LRU_START = r"""// A cache that forgets the least recently used entry when it is full.
+// get and set count as use; has does not.
+export class LRU {
+  constructor(capacity) {
+    this.capacity = capacity
+    this.map = new Map()
+  }
+
+  get(key) {
+    return this.map.get(key)
+  }
+
+  set(key, value) {
+    this.map.set(key, value)
+    if (this.map.size > this.capacity) {
+      this.map.delete(this.map.keys().next().value)
+    }
+    return this
+  }
+
+  has(key) {
+    return this.map.has(key)
+  }
+
+  delete(key) {
+    return this.map.delete(key)
+  }
+
+  get size() {
+    return this.map.size
+  }
+}
+"""
+
+LRU_SESSIONS = r"""// Sessions are kept in an LRU cache; a missing one is loaded and remembered.
+export function sessionFor(cache, id, load) {
+  if (cache.has(id)) return cache.get(id)
+  const session = load(id)
+  cache.set(id, session)
+  return session
+}
+"""
+
+LRU_STATS = r"""// Share of lookups that were found, between 0 and 1.
+export function hitRate(hits, misses) {
+  const total = hits + misses
+  return total === 0 ? 0 : hits / total
+}
+"""
+
+# --- JavaScript: deep merge of settings ---------------------------------------------------------
+
+MERGE_START = r"""// Merge patch into base, deeply. Arrays are replaced. null in patch removes the key.
+export function merge(base, patch) {
+  for (const key of Object.keys(patch)) {
+    const value = patch[key]
+    if (value === null) {
+      delete base[key]
+    } else if (isPlain(value) && isPlain(base[key])) {
+      merge(base[key], value)
+    } else {
+      base[key] = value
+    }
+  }
+  return base
+}
+
+function isPlain(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+"""
+
+MERGE_CONFIG = r"""import { DEFAULTS } from "./defaults.js"
+import { merge } from "./merge.js"
+
+// Settings for this run: the defaults, then the user's file, then the environment.
+export function settingsFor(userFile, env) {
+  const fromEnv = {}
+  if (env.APP_LOG) fromEnv.log = env.APP_LOG
+  return merge(merge(DEFAULTS, userFile), fromEnv)
+}
+"""
+
+MERGE_DEFAULTS = r"""export const DEFAULTS = {
+  log: "info",
+  retries: 3,
+  hosts: ["localhost"],
+  tls: { verify: true },
+}
+"""
+
+MERGE_INDEX = r"""export { merge } from "./merge.js"
+export { settingsFor } from "./config.js"
+export { DEFAULTS } from "./defaults.js"
+"""
+
+# --- Go: errors that keep their kind ------------------------------------------------------------
+
+GO_ERR_MOD = "module shop\n\ngo 1.21\n"
+
+GO_ERR_STORE = r"""package user
+
+import (
+	"errors"
+	"fmt"
+)
+
+// ErrNotFound is returned when no user has the id.
+var ErrNotFound = errors.New("user not found")
+
+// User is one account.
+type User struct {
+	ID   int
+	Name string
+}
+
+// Store keeps users in memory.
+type Store struct {
+	users map[int]User
+}
+
+// NewStore returns a store that holds the given users.
+func NewStore(users ...User) *Store {
+	store := &Store{users: map[int]User{}}
+	for _, u := range users {
+		store.users[u.ID] = u
+	}
+	return store
+}
+
+// Find returns the user with the id, or an error that matches ErrNotFound.
+func (s *Store) Find(id int) (User, error) {
+	u, ok := s.users[id]
+	if !ok {
+		return User{}, fmt.Errorf("id %d: %w", id, ErrNotFound)
+	}
+	return u, nil
+}
+"""
+
+GO_ERR_SERVICE = r"""package user
+
+import "fmt"
+
+// Service loads users for the rest of the program.
+type Service struct {
+	Store *Store
+}
+
+// Load returns the user with the id. Errors can be checked with errors.Is.
+func (s *Service) Load(id int) (User, error) {
+	u, err := s.Store.Find(id)
+	if err != nil {
+		return User{}, fmt.Errorf("load user %d: %v", id, err)
+	}
+	return u, nil
+}
+"""
+
+GO_ERR_API = r"""package api
+
+import (
+	"errors"
+
+	"shop/user"
+)
+
+// StatusFor maps an error to the HTTP status a client should see.
+func StatusFor(err error) int {
+	switch {
+	case err == nil:
+		return 200
+	case errors.Is(err, user.ErrNotFound):
+		return 404
+	default:
+		return 500
+	}
+}
+
+// Get answers a request for one user: the status, and the name or the error text.
+func Get(svc *user.Service, id int) (int, string) {
+	u, err := svc.Load(id)
+	if err != nil {
+		return StatusFor(err), err.Error()
+	}
+	return StatusFor(nil), u.Name
+}
+"""
+
+GO_ERR_API_TEST = r"""package api
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestOtherErrorsAreServerErrors(t *testing.T) {
+	if got := StatusFor(errors.New("disk full")); got != 500 {
+		t.Fatalf("got %d, want 500", got)
+	}
+}
+"""
+
+GO_ERR_STORE_TEST = r"""package user
+
+import "testing"
+
+func TestFindKnownUser(t *testing.T) {
+	store := NewStore(User{ID: 1, Name: "Ada"})
+	u, err := store.Find(1)
+	if err != nil || u.Name != "Ada" {
+		t.Fatalf("got %v, %v", u, err)
+	}
+}
+"""
+
+GO_ERR_MAIN = r"""package main
+
+import (
+	"fmt"
+
+	"shop/api"
+	"shop/user"
+)
+
+func main() {
+	svc := &user.Service{Store: user.NewStore(user.User{ID: 1, Name: "Ada"})}
+	code, body := api.Get(svc, 1)
+	fmt.Println(code, body)
+}
+"""
+
+# --- Go: sliding-window limiter -----------------------------------------------------------------
+
+GO_LIMIT_MOD = "module gateway\n\ngo 1.21\n"
+
+GO_LIMIT_CLOCK = r"""package limit
+
+import "time"
+
+// SystemClock reads the real time; tests put in their own clock.
+var SystemClock = time.Now
+"""
+
+GO_LIMIT_START = r"""package limit
+
+import "time"
+
+// Limiter allows Max events in any Window. A refused event does not count.
+type Limiter struct {
+	Max    int
+	Window time.Duration
+	Now    func() time.Time
+	hits   []time.Time
+}
+
+// Allow records one event and reports whether it was allowed.
+func (l *Limiter) Allow() bool {
+	now := l.Now()
+	l.hits = append(l.hits, now)
+	cutoff := now.Add(-l.Window)
+	kept := l.hits[:0]
+	for _, hit := range l.hits {
+		if !hit.Before(cutoff) {
+			kept = append(kept, hit)
+		}
+	}
+	l.hits = kept
+	return len(l.hits) <= l.Max
+}
+"""
+
+GO_LIMIT_KEYED = r"""package limit
+
+import "time"
+
+// Keyed keeps one Limiter per key, such as a client address.
+type Keyed struct {
+	Max    int
+	Window time.Duration
+	Now    func() time.Time
+	byKey  map[string]*Limiter
+}
+
+// Allow reports whether the key may do one more thing now.
+func (k *Keyed) Allow(key string) bool {
+	if k.byKey == nil {
+		k.byKey = map[string]*Limiter{}
+	}
+	l, ok := k.byKey[key]
+	if !ok {
+		l = &Limiter{Max: k.Max, Window: k.Window, Now: k.Now}
+		k.byKey[key] = l
+	}
+	return l.Allow()
+}
+"""
+
+GO_LIMIT_TEST = r"""package limit
+
+import (
+	"testing"
+	"time"
+)
+
+func TestFirstCallIsAllowed(t *testing.T) {
+	l := &Limiter{Max: 1, Window: time.Second, Now: time.Now}
+	if !l.Allow() {
+		t.Fatal("the first call must be allowed")
+	}
+}
+"""
+
+GO_LIMIT_DEMO = r"""package main
+
+import (
+	"fmt"
+	"time"
+
+	"gateway/limit"
+)
+
+func main() {
+	keyed := &limit.Keyed{Max: 2, Window: time.Minute, Now: limit.SystemClock}
+	for i := 0; i < 3; i++ {
+		fmt.Println(keyed.Allow("10.0.0.1"))
+	}
+}
+"""
+
+
 HARD_MORE_TASKS: List[BenchTask] = [
     BenchTask(
         "local-days",
@@ -883,5 +1269,211 @@ HARD_MORE_TASKS: List[BenchTask] = [
         },
         level="hard",
         needs="npm",
+    ),
+    BenchTask(
+        "query-string",
+        "parseQuery in src/query.js gets some query strings wrong: a value that contains an equals "
+        "sign is cut short, empty parts give a key with no name, and some key names such as "
+        "constructor come out as nonsense. Fix it; the other functions in the project should keep "
+        "working.",
+        {
+            "package.json": '{\n  "type": "module",\n  "scripts": {\n    "test": "node --test"\n  }\n}\n',
+            "src/query.js": QUERY_START,
+            "src/links.js": QUERY_LINKS,
+            "src/paths.js": QUERY_PATHS,
+            "src/index.js": 'export { parseQuery } from "./query.js"\n'
+            'export { build, withQuery } from "./links.js"\nexport { join } from "./paths.js"\n',
+            "test/links.test.js": 'import assert from "node:assert"\nimport test from "node:test"\n'
+            'import { build } from "../src/links.js"\n\n'
+            'test("one key", () => {\n  assert.equal(build({ a: "1" }), "a=1")\n})\n',
+            "docs/query.md": "# Query strings\n\nWhat the site sends and reads back.\n",
+            "README.md": "# Query\n\nBuild and read query strings.\n",
+        },
+        {
+            "test/hidden.test.js": 'import assert from "node:assert"\nimport test from "node:test"\n'
+            'import { build } from "../src/links.js"\nimport { parseQuery } from "../src/query.js"\n\n'
+            'test("repeated keys, empty parts, plus and equals", () => {\n'
+            '  assert.equal(JSON.stringify(parseQuery("a=1&a=2&b=&c")), '
+            '\'{"a":["1","2"],"b":"","c":""}\')\n'
+            '  assert.equal(JSON.stringify(parseQuery("&&x=a=b&")), \'{"x":"a=b"}\')\n'
+            '  assert.equal(JSON.stringify(parseQuery("name=Ada+Lovelace&q=%C3%BC")), '
+            '\'{"name":"Ada Lovelace","q":"ü"}\')\n})\n\n'
+            'test("odd text is kept or taken as a plain key", () => {\n'
+            '  assert.equal(JSON.stringify(parseQuery("p=%zz+1")), \'{"p":"%zz 1"}\')\n'
+            '  assert.equal(JSON.stringify(parseQuery("constructor=1&toString=2")), '
+            '\'{"constructor":"1","toString":"2"}\')\n'
+            '  const parsed = parseQuery("__proto__=x")\n'
+            "  assert.equal(Object.getPrototypeOf(parsed), Object.prototype)\n"
+            '  assert.equal(JSON.stringify(parsed), \'{"__proto__":"x"}\')\n})\n\n'
+            'test("building and parsing agree", () => {\n'
+            '  const text = build({ q: "a b&c", tag: ["x", "y"] })\n'
+            "  assert.equal(JSON.stringify(parseQuery(text)), "
+            '\'{"q":"a b&c","tag":["x","y"]}\')\n})\n'
+        },
+        level="hard",
+        needs="npm",
+    ),
+    BenchTask(
+        "lru-cache",
+        "Our session cache throws away the sessions people use most. When it is full, it drops "
+        "entries that were used a moment ago, not the ones that have been waiting longest. Fix the "
+        "LRU cache in src/lru.js. The rule is in docs/cache.md.",
+        {
+            "package.json": '{\n  "type": "module",\n  "scripts": {\n    "test": "node --test"\n  }\n}\n',
+            "src/lru.js": LRU_START,
+            "src/sessions.js": LRU_SESSIONS,
+            "src/stats.js": LRU_STATS,
+            "src/index.js": 'export { LRU } from "./lru.js"\nexport { sessionFor } from "./sessions.js"\n'
+            'export { hitRate } from "./stats.js"\n',
+            "test/lru.test.js": 'import assert from "node:assert"\nimport test from "node:test"\n'
+            'import { LRU } from "../src/lru.js"\n\n'
+            'test("stores and reads", () => {\n  const cache = new LRU(2)\n'
+            '  cache.set("a", 1)\n  assert.equal(cache.get("a"), 1)\n  assert.equal(cache.size, 1)\n})\n',
+            "docs/cache.md": "# Cache\n\nWhen the cache is full, the entry used least recently goes. "
+            "Reading or writing an entry counts as a use; asking whether it is there does not.\n",
+            "README.md": "# Cache\n\nA small LRU cache for sessions.\n",
+        },
+        {
+            "test/hidden.test.js": 'import assert from "node:assert"\nimport test from "node:test"\n'
+            'import { LRU } from "../src/lru.js"\n\n'
+            'test("get refreshes an entry", () => {\n  const cache = new LRU(2)\n'
+            '  cache.set("a", 1).set("b", 2)\n  assert.equal(cache.get("a"), 1)\n'
+            '  cache.set("c", 3)\n  assert.equal(cache.has("b"), false)\n'
+            '  assert.equal(cache.get("a"), 1)\n  assert.equal(cache.size, 2)\n})\n\n'
+            'test("set on an existing key refreshes it", () => {\n  const cache = new LRU(2)\n'
+            '  cache.set("a", 1).set("b", 2).set("a", 5).set("c", 3)\n'
+            '  assert.equal(cache.has("b"), false)\n  assert.equal(cache.get("a"), 5)\n})\n\n'
+            'test("has does not count as use", () => {\n  const cache = new LRU(2)\n'
+            '  cache.set("a", 1).set("b", 2)\n  assert.equal(cache.has("a"), true)\n'
+            '  cache.set("c", 3)\n  assert.equal(cache.has("a"), false)\n'
+            '  assert.equal(cache.has("b"), true)\n})\n\n'
+            'test("delete and missing keys", () => {\n  const cache = new LRU(3)\n'
+            '  cache.set("a", 1)\n  assert.equal(cache.delete("a"), true)\n'
+            '  assert.equal(cache.delete("a"), false)\n'
+            '  assert.equal(cache.get("zz"), undefined)\n  assert.equal(cache.size, 0)\n})\n'
+        },
+        level="hard",
+        needs="npm",
+    ),
+    BenchTask(
+        "config-merge",
+        "Users report that merging their settings changes the defaults and other objects the "
+        "program still uses. Also a key named __proto__ in a settings file changes every object in "
+        "the program. Settings must be merged without touching what is passed in, and null removes "
+        "a key, as the docs say. Fix it.",
+        {
+            "package.json": '{\n  "type": "module",\n  "scripts": {\n    "test": "node --test"\n  }\n}\n',
+            "src/merge.js": MERGE_START,
+            "src/config.js": MERGE_CONFIG,
+            "src/defaults.js": MERGE_DEFAULTS,
+            "src/index.js": MERGE_INDEX,
+            "test/config.test.js": 'import assert from "node:assert"\nimport test from "node:test"\n'
+            'import { settingsFor } from "../src/config.js"\n\n'
+            'test("the environment overrides the log level", () => {\n'
+            '  assert.equal(settingsFor({}, { APP_LOG: "debug" }).log, "debug")\n'
+            '  assert.equal(settingsFor({}, {}).log, "info")\n})\n',
+            "docs/config.md": "# Settings\n\nDefaults, then the user's file, then the environment. "
+            "In a file, null removes a setting; a list replaces the one before.\n",
+            "README.md": "# Config\n\nSettings are merged in layers.\n",
+        },
+        {
+            "test/hidden.test.js": 'import assert from "node:assert"\nimport test from "node:test"\n'
+            'import { merge } from "../src/merge.js"\n'
+            'import { settingsFor } from "../src/config.js"\n'
+            'import { DEFAULTS } from "../src/defaults.js"\n\n'
+            'test("inputs are not changed", () => {\n'
+            "  const base = { a: { b: 1 } }\n  const patch = { a: { c: 2 } }\n"
+            "  const out = merge(base, patch)\n"
+            '  assert.equal(JSON.stringify(base), \'{"a":{"b":1}}\')\n'
+            '  assert.equal(JSON.stringify(patch), \'{"a":{"c":2}}\')\n'
+            '  assert.equal(JSON.stringify(out), \'{"a":{"b":1,"c":2}}\')\n})\n\n'
+            'test("arrays are replaced and null removes a key", () => {\n'
+            "  assert.equal(JSON.stringify(merge({ x: [1, 2], a: 1, b: 2 }, { x: [3], a: null })), "
+            '\'{"x":[3],"b":2}\')\n'
+            "  assert.equal(JSON.stringify(merge({ a: { b: 1, c: 2 } }, { a: { c: null, d: 3 } })), "
+            '\'{"a":{"b":1,"d":3}}\')\n})\n\n'
+            'test("__proto__ from JSON is only a key", () => {\n'
+            '  merge({}, JSON.parse(\'{"__proto__":{"polluted":1}}\'))\n'
+            "  assert.equal({}.polluted, undefined)\n})\n\n"
+            'test("the defaults stay as they are", () => {\n'
+            '  settingsFor({ tls: { verify: false } }, { APP_LOG: "debug" })\n'
+            "  assert.equal(JSON.stringify(DEFAULTS), "
+            '\'{"log":"info","retries":3,"hosts":["localhost"],"tls":{"verify":true}}\')\n})\n'
+        },
+        level="hard",
+        needs="npm",
+    ),
+    BenchTask(
+        "wrapped-not-found",
+        "Since the last refactor, a request for a user that does not exist gets 500 Internal Server "
+        "Error instead of 404. Find out why and fix it.",
+        {
+            "go.mod": GO_ERR_MOD,
+            "user/store.go": GO_ERR_STORE,
+            "user/service.go": GO_ERR_SERVICE,
+            "user/store_test.go": GO_ERR_STORE_TEST,
+            "api/api.go": GO_ERR_API,
+            "api/api_test.go": GO_ERR_API_TEST,
+            "cmd/shop/main.go": GO_ERR_MAIN,
+            "docs/errors.md": "# Errors\n\nA missing user is a 404. Any other failure is a 500.\n",
+            "README.md": "# Shop\n\nA small user service.\n",
+        },
+        {
+            "api/hidden_test.go": 'package api_test\n\nimport (\n\t"errors"\n\t"testing"\n\n'
+            '\t"shop/api"\n\t"shop/user"\n)\n\n'
+            "func TestMissingUserIsNotFound(t *testing.T) {\n"
+            '\tsvc := &user.Service{Store: user.NewStore(user.User{ID: 1, Name: "Ada"})}\n'
+            "\tif code, _ := api.Get(svc, 9); code != 404 {\n"
+            '\t\tt.Fatalf("missing user: got %d, want 404", code)\n\t}\n'
+            '\tif code, body := api.Get(svc, 1); code != 200 || body != "Ada" {\n'
+            '\t\tt.Fatalf("found user: got %d %q", code, body)\n\t}\n'
+            "\tif _, err := svc.Load(9); !errors.Is(err, user.ErrNotFound) {\n"
+            '\t\tt.Fatalf("Load lost the error kind: %v", err)\n\t}\n}\n'
+        },
+        level="hard",
+        needs="go",
+    ),
+    BenchTask(
+        "sliding-limit",
+        "A client that keeps knocking after its limit is never let back in, even after the window "
+        "has passed. Fix the limiter so that the window slides correctly, and a refused request "
+        "does not count against the client.",
+        {
+            "go.mod": GO_LIMIT_MOD,
+            "limit/clock.go": GO_LIMIT_CLOCK,
+            "limit/limiter.go": GO_LIMIT_START,
+            "limit/keyed.go": GO_LIMIT_KEYED,
+            "limit/limiter_test.go": GO_LIMIT_TEST,
+            "cmd/demo/main.go": GO_LIMIT_DEMO,
+            "docs/limits.md": "# Limits\n\nA client may make Max requests in any Window. A refused "
+            "request does not count.\n",
+            "README.md": "# Gateway\n\nRate limiting per client.\n",
+        },
+        {
+            "limit/hidden_test.go": 'package limit\n\nimport (\n\t"testing"\n\t"time"\n)\n\n'
+            "func TestWindowSlides(t *testing.T) {\n"
+            "\tstart := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)\n\tnow := start\n"
+            "\tl := &Limiter{Max: 2, Window: 10 * time.Second, Now: func() time.Time { return now }}\n"
+            "\tsteps := []struct {\n\t\tat   time.Duration\n\t\twant bool\n\t}{\n"
+            "\t\t{0, true}, {0, true}, {0, false}, {5 * time.Second, false},\n"
+            "\t\t{10 * time.Second, true}, {10 * time.Second, true}, {10 * time.Second, false},\n\t}\n"
+            "\tfor i, s := range steps {\n\t\tnow = start.Add(s.at)\n"
+            "\t\tif got := l.Allow(); got != s.want {\n"
+            '\t\t\tt.Fatalf("step %d at %v: got %v, want %v", i, s.at, got, s.want)\n\t\t}\n\t}\n}\n\n'
+            "func TestRefusedRequestsDoNotCount(t *testing.T) {\n"
+            "\tstart := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)\n\tnow := start\n"
+            "\tl := &Limiter{Max: 1, Window: 10 * time.Second, Now: func() time.Time { return now }}\n"
+            '\tif !l.Allow() {\n\t\tt.Fatal("the first request must be allowed")\n\t}\n'
+            '\tif l.Allow() {\n\t\tt.Fatal("the second request in the window must be refused")\n\t}\n'
+            "\tnow = start.Add(10 * time.Second)\n"
+            '\tif !l.Allow() {\n\t\tt.Fatal("refused requests must not hold the client back")\n\t}\n}\n\n'
+            "func TestKeysAreSeparate(t *testing.T) {\n"
+            "\tnow := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)\n"
+            "\tk := &Keyed{Max: 1, Window: time.Minute, Now: func() time.Time { return now }}\n"
+            '\tif !k.Allow("a") || !k.Allow("b") || k.Allow("a") {\n'
+            '\t\tt.Fatal("each key gets its own allowance")\n\t}\n}\n'
+        },
+        level="hard",
+        needs="go",
     ),
 ]
