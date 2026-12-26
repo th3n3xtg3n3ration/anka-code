@@ -143,7 +143,7 @@ def _steering(root: Path) -> Dict[str, List[Path]]:
             if (folder / "SKILL.md").is_file():  # Its scripts and other files count as well.
                 files = sorted(item for item in folder.rglob("*") if item.is_file())
                 found[f"{name}/{folder.name}/SKILL.md"] = files[:MAX_FILES]
-    for name in (*specialists.FOLDERS, ".anka/commands"):
+    for name in (*specialists.FOLDERS, ".anka/commands", ".anka/recipes"):
         place = root / name
         for path in sorted(place.glob("*.md")) if place.is_dir() else []:
             if path.is_file():

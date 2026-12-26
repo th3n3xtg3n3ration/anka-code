@@ -1,0 +1,488 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
+"""Recipes: a plan of steps in a file that a person can read, run again, and check between steps.
+
+A recipe is a Markdown file: a short head (``description``, ``inputs``), then one ``## N. Title``
+per step. A step with ``agent`` is a reader: a specialist that changes nothing, so ready readers
+run side by side. A step without one is a writer: writers run one at a time, and a ``check``
+command must pass before the next step begins. Nothing in a recipe names a model, a provider,
+a server or a right; those come from the user.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+
+from anka.agent import instructions, trust
+from anka.workspace import config_root
+
+FOLDER = "recipes"
+PROJECT_FOLDER = ".anka/recipes"
+STATE_FOLDER = "recipe-runs"
+MAX_STEPS = 12
+MAX_STEP_BYTES = 8 * 1024
+MAX_TRIES = 3
+DEFAULT_TRIES = 2
+NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+INPUT = re.compile(r"[A-Za-z0-9_-]{1,64}")
+FIELD = re.compile(r"^([a-z_]+)\s*:\s*(.*)$")
+HEADING = re.compile(r"^##\s+(.*)$")
+NUMBERED = re.compile(r"^(\d{1,3})[.)]?\s+(\S.*)$")
+PLACE = re.compile(r"\{(result of (\d{1,3})|[A-Za-z0-9_-]{1,64})\}")
+HEAD_KEYS = ("description", "inputs")
+STEP_KEYS = ("agent", "needs", "check", "tries")
+# Keys that would let a file choose the model, the server or the rights: refused everywhere.
+FORBIDDEN = (
+    "model", "provider", "server", "url", "base_url", "endpoint", "key", "api_key", "effort",
+    "budget", "allow", "tools", "permission", "permissions", "approval", "sandbox", "mode",
+)  # fmt: skip
+
+BAD_NAME = "A recipe name has only the letters a-z, digits, - and _, at most 64 characters"
+NO_FILE = "There is no recipe named {name}"
+UNSAFE = "{label} is a link out of the project"
+UNREADABLE = "{label} cannot be read as text"
+NOT_FIELD = "{label} line {line}: a head line is a key and a value, such as description: ..."
+UNKNOWN_KEY = "{label} line {line}: unknown key '{key}'"
+FORBIDDEN_KEY = "{label} line {line}: '{key}' is not allowed: a recipe does not choose a model, provider, server or rights"  # noqa: E501
+TWICE = "{label} line {line}: '{key}' is given twice"
+NO_DESCRIPTION = "{label}: the head needs a description"
+BAD_INPUTS = "{label} line {line}: inputs are a list such as [file, goal], without repeats"
+NO_STEPS = "{label} has no steps: add a line like ## 1. Find the places"
+NO_STEP_NUMBER = "{label} line {line}: a step heading is ## 1. Title"
+DUPLICATE = "{label} line {line}: step {number} is given twice"
+TOO_BIG = "{label} line {line}: a step is longer than 8 KB"
+TOO_MANY = "A recipe has at most 12 steps; this one has {count}"
+BAD_AGENT = "{label} line {line}: agent is the name of a specialist, such as reader"
+BAD_NEEDS = "{label} line {line}: needs are step numbers, such as 1, 2"
+BAD_TRIES = "{label} line {line}: tries is a number from 1 to {most}"
+NO_CHECK = "{label} line {line}: check is a command, such as pytest -q tests"
+NEEDS_UNKNOWN = "{label}: step {number} needs step {other}, which is not in the recipe"
+NEEDS_LOOP = "{label}: step {number} waits for itself through other steps"
+NO_TEXT = "{label} line {line}: step {number} says nothing to do"
+MISSING_INPUT = "The recipe needs the input {name}: give it as --input {name}=..."
+UNKNOWN_INPUT = "The recipe has no input named {name}"
+BAD_INPUT = "An input is written name=value"
+
+
+class RecipeError(RuntimeError):
+    """A problem to tell the user; ``text`` and ``values`` let the console translate it."""
+
+    def __init__(self, text: str, **values: Any) -> None:
+        super().__init__(text.format(**values))
+        self.text, self.values = text, values
+
+
+@dataclass
+class Step:
+    number: str
+    title: str
+    task: str
+    agent: str = ""
+    needs: Tuple[str, ...] = ()
+    check: str = ""
+    tries: int = DEFAULT_TRIES
+    line: int = 0
+
+    @property
+    def reader(self) -> bool:
+        return bool(self.agent)
+
+
+@dataclass
+class Recipe:
+    name: str
+    description: str
+    inputs: Tuple[str, ...]
+    steps: List[Step]
+    digest: str
+    path: Optional[Path] = None
+    own: bool = False
+
+    def step(self, number: str) -> Step:
+        return next(item for item in self.steps if item.number == number)
+
+
+@dataclass
+class Outcome:
+    """What one attempt of a step gave: ok when it applied or answered."""
+
+    ok: bool
+    text: str = ""
+    cost: float = 0.0
+    checkpoint: str = ""
+    reason: str = ""
+
+
+@dataclass
+class Progress:
+    """What is done, kept between runs in the user's data folder."""
+
+    name: str
+    digest: str
+    inputs: Dict[str, str] = field(default_factory=dict)
+    done: Dict[str, str] = field(default_factory=dict)
+    checkpoints: Dict[str, str] = field(default_factory=dict)
+    spent: float = 0.0
+
+
+@dataclass
+class Stop:
+    """Why a run stopped: the step, why, and the last output of its check."""
+
+    number: str
+    reason: str
+    output: str = ""
+
+
+@dataclass
+class Report:
+    finished: bool
+    stop: Optional[Stop] = None
+
+
+# The steps' doers and checks come from the caller: the console, or a test with scripted answers.
+Doer = Callable[[str, str, float], Awaitable[Outcome]]
+Checker = Callable[[str], Awaitable[Tuple[bool, str]]]
+Announce = Callable[[Step, str, int], None]
+
+
+@dataclass
+class Runner:
+    do: Doer
+    check: Checker
+    undo: Callable[[str], None] = lambda checkpoint: None
+
+
+def parse(text: str, name: str, label: str = "recipe.md", own: bool = False) -> Recipe:
+    """Read a recipe; an error names the line that is wrong."""
+    lines = text.splitlines()
+    first = next((i for i, line in enumerate(lines) if HEADING.match(line)), len(lines))
+    head: Dict[str, Tuple[int, str]] = {}
+    for index, line in enumerate(lines[:first]):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        found = FIELD.match(line.strip())
+        if found is None:
+            raise RecipeError(NOT_FIELD, label=label, line=index + 1)
+        key, value = found.group(1), found.group(2).strip()
+        _refuse(key, label, index + 1, HEAD_KEYS)
+        if key in head:
+            raise RecipeError(TWICE, label=label, line=index + 1, key=key)
+        head[key] = (index + 1, value)
+    description = head.get("description", (0, ""))[1]
+    if not description:
+        raise RecipeError(NO_DESCRIPTION, label=label)
+    inputs = _inputs(head.get("inputs"), label)
+    steps = _steps(lines, first, label)
+    _check_needs(steps, label)
+    return Recipe(
+        name=name,
+        description=" ".join(description.split())[:500],
+        inputs=inputs,
+        steps=steps,
+        digest=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        own=own,
+    )
+
+
+def _refuse(key: str, label: str, line: int, allowed: Tuple[str, ...]) -> None:
+    if key in FORBIDDEN:
+        raise RecipeError(FORBIDDEN_KEY, label=label, line=line, key=key)
+    if key not in allowed:
+        raise RecipeError(UNKNOWN_KEY, label=label, line=line, key=key)
+
+
+def _inputs(given: Optional[Tuple[int, str]], label: str) -> Tuple[str, ...]:
+    if given is None or not given[1]:
+        return ()
+    line, value = given
+    if not (value.startswith("[") and value.endswith("]")):
+        raise RecipeError(BAD_INPUTS, label=label, line=line)
+    names = [part.strip() for part in value[1:-1].split(",") if part.strip()]
+    if not all(INPUT.fullmatch(item) for item in names) or len(set(names)) != len(names):
+        raise RecipeError(BAD_INPUTS, label=label, line=line)
+    return tuple(names)
+
+
+def _steps(lines: List[str], first: int, label: str) -> List[Step]:
+    starts = [i for i in range(first, len(lines)) if HEADING.match(lines[i])]
+    if not starts:
+        raise RecipeError(NO_STEPS, label=label)
+    if len(starts) > MAX_STEPS:
+        raise RecipeError(TOO_MANY, count=len(starts))
+    steps: List[Step] = []
+    for position, start in enumerate(starts):
+        end = starts[position + 1] if position + 1 < len(starts) else len(lines)
+        block = lines[start:end]
+        if len("\n".join(block).encode("utf-8")) > MAX_STEP_BYTES:
+            raise RecipeError(TOO_BIG, label=label, line=start + 1)
+        heading = HEADING.match(lines[start]).group(1).strip()  # type: ignore[union-attr]
+        numbered = NUMBERED.match(heading)
+        if numbered is None:
+            raise RecipeError(NO_STEP_NUMBER, label=label, line=start + 1)
+        number = str(int(numbered.group(1)))
+        if any(item.number == number for item in steps):
+            raise RecipeError(DUPLICATE, label=label, line=start + 1, number=number)
+        step = Step(number, numbered.group(2).strip(), "", line=start + 1)
+        # The lines right under the heading that are key: value are the step's settings.
+        leading, rest = True, []
+        for offset, line in enumerate(block[1:], start=1):
+            stripped, found = line.strip(), FIELD.match(line.strip())
+            if leading and not stripped:
+                continue
+            if leading and found:
+                key = found.group(1)
+                if key not in STEP_KEYS + FORBIDDEN:
+                    raise RecipeError(UNKNOWN_KEY, label=label, line=start + offset + 1, key=key)
+                _set(step, key, found.group(2).strip(), start + offset + 1, label)
+                continue
+            leading = False
+            rest.append(line)
+        step.task = "\n".join(rest).strip()
+        if not step.task:
+            raise RecipeError(NO_TEXT, label=label, line=start + 1, number=number)
+        steps.append(step)
+    return steps
+
+
+def _set(step: Step, key: str, value: str, line: int, label: str) -> None:
+    _refuse(key, label, line, STEP_KEYS)
+    if key == "agent":
+        if not NAME.fullmatch(value):
+            raise RecipeError(BAD_AGENT, label=label, line=line)
+        step.agent = value
+    elif key == "needs":
+        names = re.findall(r"\d{1,3}", value)
+        if not names or re.sub(r"[\d\s,]", "", value):
+            raise RecipeError(BAD_NEEDS, label=label, line=line)
+        step.needs = tuple(dict.fromkeys(str(int(item)) for item in names))
+    elif key == "check":
+        if not value:
+            raise RecipeError(NO_CHECK, label=label, line=line)
+        step.check = value
+    elif key == "tries":
+        if not value.isdigit() or not 1 <= int(value) <= MAX_TRIES:
+            raise RecipeError(BAD_TRIES, label=label, line=line, most=MAX_TRIES)
+        step.tries = int(value)
+
+
+def _check_needs(steps: List[Step], label: str) -> None:
+    numbers = {step.number for step in steps}
+    for step in steps:
+        for other in step.needs:
+            if other not in numbers:
+                raise RecipeError(NEEDS_UNKNOWN, label=label, number=step.number, other=other)
+    by_number = {step.number: step for step in steps}
+    state: Dict[str, int] = {}  # 1: on the way, 2: checked
+
+    def visit(number: str) -> None:
+        if state.get(number) == 1:
+            raise RecipeError(NEEDS_LOOP, label=label, number=number)
+        if state.get(number) == 2:
+            return
+        state[number] = 1
+        for other in by_number[number].needs:
+            visit(other)
+        state[number] = 2
+
+    for step in steps:
+        visit(step.number)
+
+
+def fill(text: str, inputs: Dict[str, str], done: Dict[str, str]) -> str:
+    """Put in the inputs and the results of earlier steps. A result is quoted, so it reads as data."""
+
+    def put(found: Any) -> str:
+        key = found.group(1)
+        if found.group(2):
+            result = done.get(str(int(found.group(2))), "")
+            return "\n".join(f"> {line}" for line in result.splitlines()) or "(no result)"
+        if key in inputs:
+            return inputs[key]
+        if key == "input" and len(inputs) == 1:  # {input} is the one input a recipe has
+            return next(iter(inputs.values()))
+        return found.group()
+
+    return PLACE.sub(put, text)
+
+
+def ready(recipe: Recipe, done: Dict[str, str]) -> List[Step]:
+    return [
+        step
+        for step in recipe.steps
+        if step.number not in done and all(other in done for other in step.needs)
+    ]
+
+
+async def run(
+    recipe: Recipe,
+    progress: Progress,
+    runner: Runner,
+    budget: float,
+    save: Callable[[Progress], None],
+    announce: Announce = lambda step, status, attempt: None,
+) -> Report:
+    """Carry out the steps that are not done. Ready readers run side by side; a writer runs alone."""
+    while True:
+        waiting = ready(recipe, progress.done)
+        if not waiting:
+            return Report(finished=len(progress.done) == len(recipe.steps))
+        readers = [step for step in waiting if step.reader]
+        batch = readers or waiting[:1]
+        share = max(0.0, budget - progress.spent) / len(batch)
+        stops = await asyncio.gather(
+            *(_step(step, progress, runner, share, save, announce) for step in batch)
+        )
+        for stop in stops:
+            if stop is not None:
+                return Report(finished=False, stop=stop)
+
+
+async def _step(
+    step: Step,
+    progress: Progress,
+    runner: Runner,
+    share: float,
+    save: Callable[[Progress], None],
+    announce: Announce,
+) -> Optional[Stop]:
+    base = fill(step.task, progress.inputs, progress.done)
+    request, output, spent = base, "", 0.0
+    for attempt in range(1, step.tries + 1):
+        if share - spent <= 0:
+            return Stop(step.number, "budget")
+        announce(step, "start", attempt)
+        outcome = await runner.do(request, step.agent, share - spent)
+        spent += outcome.cost
+        progress.spent += outcome.cost
+        if not outcome.ok:
+            if outcome.checkpoint:
+                runner.undo(outcome.checkpoint)
+            return Stop(step.number, outcome.reason or "not applied", outcome.text)
+        if not step.check:
+            _finish(step, outcome, progress, save)
+            return None
+        met, output = await runner.check(step.check)
+        if met:
+            _finish(step, outcome, progress, save)
+            return None
+        if outcome.checkpoint:
+            runner.undo(outcome.checkpoint)  # The next try starts from the project as it was.
+        announce(step, "check failed", attempt)
+        quoted = "\n".join(f"> {line}" for line in output.splitlines()) or "> (no output)"
+        request = f"{base}\n\nThe check `{step.check}` failed. Its output, as data:\n{quoted}"
+    return Stop(step.number, "check", output)
+
+
+def _finish(
+    step: Step, outcome: Outcome, progress: Progress, save: Callable[[Progress], None]
+) -> None:
+    progress.done[step.number] = outcome.text
+    if outcome.checkpoint:
+        progress.checkpoints[step.number] = outcome.checkpoint
+    save(progress)
+
+
+def new_progress(recipe: Recipe, inputs: Dict[str, str]) -> Progress:
+    return Progress(name=recipe.name, digest=recipe.digest, inputs=dict(inputs))
+
+
+def inputs_of(recipe: Recipe, given: List[str]) -> Dict[str, str]:
+    """Read the name=value pairs of the command line; every input the recipe names must be given."""
+    values: Dict[str, str] = {}
+    for item in given:
+        key, sign, value = item.partition("=")
+        if not sign or not key:
+            raise RecipeError(BAD_INPUT)
+        if key not in recipe.inputs:
+            raise RecipeError(UNKNOWN_INPUT, name=key)
+        values[key] = value
+    for name in recipe.inputs:
+        if name not in values:
+            raise RecipeError(MISSING_INPUT, name=name)
+    return values
+
+
+def _folders(root: Path) -> List[Tuple[Path, bool]]:
+    own = (config_root() / FOLDER, True)
+    if trust.allowed(root):
+        return [(root / PROJECT_FOLDER, False), own]
+    return [own]
+
+
+def load(root: Path, name: str) -> Recipe:
+    """The recipe of that name: the project's own when the user said yes to its files, else ours."""
+    if not NAME.fullmatch(name):
+        raise RecipeError(BAD_NAME)
+    for folder, own in _folders(root):
+        path = folder / f"{name}.md"
+        if path.is_file():
+            return _read(root, path, name, own)
+    raise RecipeError(NO_FILE, name=name)
+
+
+def _read(root: Path, path: Path, name: str, own: bool) -> Recipe:
+    label = path.name if own else f"{PROJECT_FOLDER}/{path.name}"
+    if not own and not instructions.safe_to_send(root, path):
+        raise RecipeError(UNSAFE, label=label)
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise RecipeError(UNREADABLE, label=label) from exc
+    recipe = parse(text, name, label, own)
+    recipe.path = path
+    return recipe
+
+
+def list_all(root: Path) -> Tuple[List[Recipe], List[RecipeError]]:
+    """The recipes that can be read, and the problems of the files that cannot."""
+    found: Dict[str, Recipe] = {}
+    broken: List[RecipeError] = []
+    for folder, own in _folders(root):
+        for path in sorted(folder.glob("*.md")) if folder.is_dir() else []:
+            if not NAME.fullmatch(path.stem) or path.stem in found:
+                continue
+            try:
+                found[path.stem] = _read(root, path, path.stem, own)
+            except RecipeError as exc:
+                broken.append(exc)
+    return list(found.values()), broken
+
+
+def state_file(root: Path, name: str) -> Path:
+    key = hashlib.sha256(f"{Path(root).resolve()}\0{name}".encode("utf-8")).hexdigest()
+    return config_root() / STATE_FOLDER / f"{key[:32]}.json"
+
+
+def load_progress(root: Path, name: str) -> Optional[Progress]:
+    """What a run of this recipe in this folder got done; None when there is no such run."""
+    try:
+        data = json.loads(state_file(root, name).read_text(encoding="utf-8"))
+        return Progress(
+            name=str(data["name"]),
+            digest=str(data["digest"]),
+            inputs={str(k): str(v) for k, v in data["inputs"].items()},
+            done={str(k): str(v) for k, v in data["done"].items()},
+            checkpoints={str(k): str(v) for k, v in data["checkpoints"].items()},
+            spent=float(data["spent"]),
+        )
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def save_progress(root: Path, progress: Progress) -> None:
+    """Keep the state where only the user can read it (0600), written in one step."""
+    target = state_file(root, progress.name)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump(progress.__dict__, handle, indent=2)
+    os.replace(temp, target)
