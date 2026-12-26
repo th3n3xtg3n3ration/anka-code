@@ -37,6 +37,11 @@ QUIET_SECONDS = 1.0
 MAX_RESULTS = 30
 MAX_SYMBOLS = 200
 MAX_CHECK_FILES = 20
+MAX_REPORTED = 20
+# The server may not know where the project's packages are, so these say little about the code.
+UNKNOWN_PACKAGE = re.compile(
+    r"import .* could not be resolved|cannot find module|could not import|unresolved import", re.I
+)
 MAX_FILE_BYTES = 1_000_000
 MAX_BODY_BYTES = 64_000_000
 MAX_HEADER_BYTES = 4_096
@@ -777,8 +782,12 @@ class LanguageServers:
                 if remaining[_key(item)]:
                     remaining[_key(item)] -= 1
                     continue
+                if UNKNOWN_PACKAGE.search(str(item.get("message", ""))):
+                    continue
                 line = (item.get("range") or {}).get("start", {}).get("line", 0)
                 report.append(f"{relative}:{line + 1}: {_plain(str(item.get('message', '')))}")
+        if len(report) > MAX_REPORTED:
+            report[MAX_REPORTED:] = [f"[{len(report) - MAX_REPORTED} more]"]
         return "\n".join(report)
 
     async def _publish(self, server: LspServer, texts: Dict[str, str]) -> None:

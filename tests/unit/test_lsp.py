@@ -395,3 +395,18 @@ def test_code_lookup_is_offered_only_with_a_server_and_hides_secrets(tmp_path):
     box.close()
     box.language_servers = LanguageServers(project, [].append, settings={}, sandboxed=lambda: False)
     assert "code_lookup" not in [spec["name"] for spec in box.specs]
+
+
+def test_packages_the_server_does_not_know_are_not_errors_and_the_list_is_short(tmp_path):
+    lines = ['ERROR: Import "flask" could not be resolved', *(f"ERROR: bad {n}" for n in range(30))]
+    (tmp_path / "new.fake").write_text("\n".join(lines) + "\n")
+    servers = servers_for(tmp_path, "normal", [])
+
+    async def check():
+        result = await servers.problems({"new.fake": None})
+        servers.close()
+        return result
+
+    shown = asyncio.run(check())[1].splitlines()
+    assert shown[0] == "new.fake:2: bad 0"
+    assert len(shown) == 21 and shown[-1] == "[10 more]"
