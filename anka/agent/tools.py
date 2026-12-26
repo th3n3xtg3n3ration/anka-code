@@ -31,7 +31,7 @@ from typing import (
 )
 from urllib.parse import urlsplit
 
-from anka.agent.arguments import fitted
+from anka.agent.arguments import fitted, shape, tool_name
 from anka.agent.delegation import parse_tasks
 from anka.agent.documents import read_pdf
 from anka.agent.edits import edited
@@ -127,6 +127,17 @@ UNATTENDED = "unattended"
 # The shell could not start the command, or it took too long.
 NOT_STARTED = re.compile(r"code 12[67]$|exceeded \d+s$")
 ACCESS_LEVELS = ("read", "write", "net", "full")
+# A line that stands for code the model left out, in English or Turkish.
+LEFT_OUT = re.compile(
+    r"(?:\.\.\.|…)\s*(?:existing|rest|remaining|previous|unchanged)\b"
+    r"|\brest (?:of (?:the )?\w+ )?(?:is )?unchanged\b"
+    r"|\bkodun? (?:kalan|geri kalan)\w*"
+    r"|\b(?:kalan|geri kalan)\w* (?:kod|k[ıi]s[ıi]m)\w* ayn\w*",
+    re.IGNORECASE,
+)
+LEFT_OUT_MARKS = ("#", "//", "/*", "*", "<!--", "--", ";", "%", "...", "…", "[", "(", "{/*")
+# Up to this many lines, a file is better written whole than edited again.
+MAX_WHOLE_FILE_LINES = 300
 # Where the user is there to see a note being written. Everywhere else notes are only read.
 NOTE_MODES = {"ask", "auto", "plan", "review"}
 # Their file may be in a folder, or of a kind, that has instructions of its own.
@@ -399,6 +410,8 @@ class Toolbox(WorkspaceTools):
         # Set by the agent for each conversation.
         self.instructions: Optional[Instructions] = None
         self._seen: Dict[str, bytes] = {}
+        # Failed edits in a row per file; the second one is told a way out.
+        self._edit_failures: Dict[str, int] = {}
         # MCP tools the model has found in this conversation, in the order they were found.
         self._offered: List[str] = []
         self._copies: Optional[FileCopies] = None
@@ -514,22 +527,25 @@ class Toolbox(WorkspaceTools):
 
     async def call(self, call: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         """Run one call. Problems become text that the model can react to."""
-        name, args = call["name"], call["arguments"]
+        specs = self.catalog  # A tool left out of the short list still runs.
+        # Before anything else: the permission and hook rules must see the real name.
+        name, args = tool_name(call["name"], [item["name"] for item in specs]), call["arguments"]
         turn.calls += 1
+        spec = next((item for item in specs if item["name"] == name), None)
         if call.get("error"):
-            return ToolOutcome(f"Error: {call['error']}. Send the call again.", failed=True)
-        spec = next((item for item in self.catalog if item["name"] == name), None)
+            using = f" Use {shape(spec)}." if spec else ""
+            return ToolOutcome(f"Error: {call['error']}. Send the call again.{using}", failed=True)
         if spec is None and self.only is None and self.mcp is not None and name in self.mcp.listed:
             return self._offer(self.mcp.listed[name])
         if spec is None:
-            known = ", ".join(item["name"] for item in self.specs)
+            known = ", ".join(item["name"] for item in specs)
             return ToolOutcome(f"Error: unknown tool {name!r}. Available: {known}", failed=True)
         tool, remarks = self._tools.get(name), ""
         if tool:
             try:
                 args, unknown = fitted(args, spec)
             except ToolError as exc:
-                return ToolOutcome(f"Error: {exc}", failed=True)
+                return ToolOutcome(f"Error: {exc}. Use {shape(spec)}.", failed=True)
             if name == "read_file":  # Before the hooks, which must see what is read.
                 args, remarks = await asyncio.to_thread(self._found, args)
             if unknown:
@@ -729,19 +745,22 @@ class Toolbox(WorkspaceTools):
         if 0 < wanted < start:
             raise ToolError("end must not be before start")
         wanted = wanted if wanted > 0 else len(lines)
-        if wanted >= len(lines):  # Whoever asks for a part may not replace the whole.
-            self._seen[relative] = target.read_bytes()
         # Whole lines only: a gap in the middle would have to be read again.
         shown: List[str] = []
         room = MAX_RESULT_CHARS - 300
+        cut = False
         for number, line in enumerate(lines[start - 1 : wanted][:MAX_READ_LINES], start):
             if len(line) > room and not shown:
                 line = f"{line[:room]} [... {len(line) - room} characters more]"
+                cut = True
             elif len(line) + 10 > room:
                 break
             shown.append(f"{number}: {line}")
             room -= len(shown[-1]) + 1
         end = start - 1 + len(shown)
+        # Only a file that was shown whole may be replaced whole; a part or a cut line may not.
+        if start == 1 and end >= len(lines) and not cut:
+            self._seen[relative] = target.read_bytes()
         body = "\n".join(shown)
         if end < len(lines):
             body += f"\n[{len(lines) - end} more lines; continue with start={end + 1}]"
@@ -896,14 +915,24 @@ class Toolbox(WorkspaceTools):
     # Changing files -----------------------------------------------------
 
     async def _tool_edit_file(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
-        relative, target = self._readable(args["path"])
-        before = target.read_bytes()
-        self._read_text(target)  # Refuses what is no text.
-        old, new = str(args["old_text"]), str(args["new_text"])
-        if not old:
-            raise ToolError("old_text is empty; use write_file to replace the whole file")
-        after = edited(before.decode("utf-8"), old, new, bool(args.get("replace_all")))
-        return await self._change(relative, before, after, turn)
+        key = str(args.get("path", ""))
+        try:
+            relative, target = self._readable(args["path"])
+            key = relative
+            before = target.read_bytes()
+            self._read_text(target)  # Refuses what is no text.
+            old, new = str(args["old_text"]), str(args["new_text"])
+            if not old:
+                raise ToolError("old_text is empty; use write_file to replace the whole file")
+            after = edited(before.decode("utf-8"), old, new, bool(args.get("replace_all")))
+            outcome = await self._change(relative, before, after, turn)
+        except ToolError as exc:
+            failures = self._edit_failures[key] = self._edit_failures.get(key, 0) + 1
+            if failures < 2:
+                raise
+            raise ToolError(f"{exc}. {_again(key, self.root_path / key)}") from exc
+        self._edit_failures.pop(key, None)
+        return outcome
 
     async def _tool_write_file(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         relative, target = self._relative(args["path"])
@@ -916,6 +945,12 @@ class Toolbox(WorkspaceTools):
             if self._seen.get(relative) != before:
                 state = "has changed since you read it" if relative in self._seen else "exists"
                 raise ToolError(f"{relative} {state}; read it first, or use edit_file")
+        left_out = _left_out_line(content, before)
+        if left_out:
+            raise ToolError(
+                f"the content leaves code out ({left_out[:80]!r}), and the file does not hold it; "
+                "write the whole file, or use edit_file for one part"
+            )
         if content and not content.endswith("\n"):
             content += "\n"
         # The model cannot see them, so it does not mean to change all line ends.
@@ -1975,6 +2010,28 @@ SANDBOX_SIGNS = re.compile(
     r"network is unreachable|temporary failure in name|ENOTFOUND|EPERM|EROFS|nodename nor servname",
     re.IGNORECASE,
 )
+
+
+def _left_out_line(content: str, before: Optional[bytes]) -> str:
+    """Return a line that stands for code left out, if the old file does not have it."""
+    known = {line.strip() for line in (before or b"").decode("utf-8", "replace").splitlines()}
+    for line in content.splitlines():
+        # Only as a comment or after dots: "the rest is unchanged" is also plain prose.
+        marked = line.lstrip().startswith(LEFT_OUT_MARKS)
+        if marked and LEFT_OUT.search(line) and line.strip() not in known:
+            return line.strip()
+    return ""
+
+
+def _again(key: str, target: Path) -> str:
+    """Say how to get past a second failed edit of the same file."""
+    try:
+        lines = len(target.read_text(encoding="utf-8", errors="replace").splitlines())
+    except OSError:
+        lines = 0
+    if lines <= MAX_WHOLE_FILE_LINES:
+        return f"Read {key} again, then write_file it whole"
+    return "Use an old_text that is shorter and occurs only once, such as one line"
 
 
 def _apply_problem(item: SubAgent) -> str:

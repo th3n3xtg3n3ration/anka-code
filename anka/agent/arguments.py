@@ -7,9 +7,19 @@ takes something else. Only what has one possible meaning is put right.
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, Iterable, List, Tuple
 
 from anka.conversation.tools import ToolError
+
+# Names other agents give to the tools of this one; used only if the target is offered.
+OTHER_TOOL_NAMES = {
+    "run_command": ("bash", "shell", "execute_command"),
+    "read_file": ("cat", "view", "open_file"),
+    "edit_file": ("str_replace", "replace", "str_replace_editor"),
+    "write_file": ("create_file",),
+    "search": ("grep", "search_files"),
+    "list_files": ("ls", "list_dir"),
+}
 
 OTHER_NAMES = {
     "path": ("file_path", "filepath", "filename", "file"),
@@ -54,6 +64,28 @@ def fitted(args: Dict[str, Any], spec: Dict[str, Any]) -> Tuple[Dict[str, Any], 
     if folder and "command" in known:  # It would run in the wrong place.
         raise ToolError(f"there is no argument {folder}; begin the command with cd instead")
     return result, unknown
+
+
+def tool_name(name: str, offered: Iterable[str]) -> str:
+    """Return the offered tool a model meant: any case, dashes, or another agent's name."""
+    names = set(offered)
+    if name in names:
+        return name
+    plain = name.strip().lower().replace("-", "_")
+    if plain in names:
+        return plain
+    for target, others in OTHER_TOOL_NAMES.items():
+        if target in names and plain in others:
+            return target
+    return name
+
+
+def shape(spec: Dict[str, Any]) -> str:
+    """Return the arguments of a tool on one line, the required ones marked."""
+    params = spec["parameters"]
+    required = params.get("required", [])
+    parts = [f"{name}*" if name in required else name for name in params["properties"]]
+    return f"{spec['name']}({', '.join(parts)})"
 
 
 def _typed(name: str, value: Any, kind: Any, args: Dict[str, Any]) -> Any:
