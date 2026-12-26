@@ -106,6 +106,7 @@ Pencere mi istersin? `anka desktop` açar. Tarayıcıda bir sayfa değil, bir uy
 - Dosya değişmeden önce farkı görürsün. `Shift+Tab` serbest düzenlemeye ya da yalnızca planlamaya geçirir.
 - Sen izin vermedikçe komutlar internetsiz, şifrelerine ve proje dışına erişmeden çalışır.
 - `anka why app.py:12` bir satırın arkasındaki isteği, testlerini ve seçimlerini söyler.
+- Başkasının projesindeki talimatlar ve beceriler sana sorulmadan geçerli olmaz.
 - İş bitince bir kart neyin test edildiğini, neyin edilmediğini ve kaça mal olduğunu söyler.
 
 **Sen yokken sürdürür**

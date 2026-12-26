@@ -107,6 +107,7 @@ installs what it needs after asking.
 - Commands run without network, without your credentials, and without access outside the project,
   unless you allow one.
 - `anka why app.py:12` names the request behind a line, with its tests and its choices.
+- A project someone else made is asked about before its instructions and skills count.
 - After a job, a card says what was tested, what was not, and what it cost.
 
 **It goes on without you**

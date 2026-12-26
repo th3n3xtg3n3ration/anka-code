@@ -107,26 +107,18 @@ not read, and Cursor, Windsurf, Antigravity, Devin and Gemini CLI are still to b
 
 | | Meaning | Features |
 | --- | --- | --- |
-| ✅ | Anka has it. | 138 |
-| 🔧 | Anka has it, theirs is better: improve. | 76 |
-| 🔨 | Being written. | 11 |
-| ⬜ | Open: to be built, and one step further than theirs. | 61 |
+| ✅ | Anka has it. | 152 |
+| 🔧 | Anka has it, theirs is better: improve. | 71 |
+| 🔨 | Being written. | 4 |
+| ⬜ | Open: to be built, and one step further than theirs. | 59 |
 | ➖ | Not now, with the reason. | 72 |
 
 What comes first, by its worth for one developer:
 
-1. Notes that are checked again, and earlier conversations the model can look up.
-2. Watching a pull request, its checks, a file or a command without a model.
-3. News and stop by Telegram, for one paired person.
-4. A question before a new project's instructions and skills count.
-5. Hidden characters and secrets kept from the model everywhere.
-6. Conversations that can be deleted, or are never stored.
-7. The output of `!command` for the model, if you say so.
-8. All conversations on one screen, those that need you first.
-9. Recipes: several agents by a plan you can read, run again, and check with tests between the steps.
-10. Named helpers with their own notes, tasks and goals, within your budget.
-11. The window catches up with the console: pictures, model choice, search.
-12. The edit format that suits each model, measured first.
+1. Recipes: several agents by a plan you can read, run again, and check with tests between the steps.
+2. Named helpers with their own notes, tasks and goals, within your budget.
+3. The window catches up with the console: pictures, model choice, search.
+4. The edit format that suits each model, measured first.
 
 <details>
 <summary><b>Install, update, always on</b> · ✅ 12, 🔧 6, ⬜ 7, ➖ 5</summary>
@@ -167,7 +159,7 @@ What comes first, by its worth for one developer:
 </details>
 
 <details>
-<summary><b>Console and window</b> · ✅ 17, 🔧 11, 🔨 3, ⬜ 6, ➖ 6</summary>
+<summary><b>Console and window</b> · ✅ 20, 🔧 8, 🔨 3, ⬜ 6, ➖ 6</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
@@ -181,15 +173,15 @@ What comes first, by its worth for one developer:
 | ⬜ | Tidies up a prompt before it is sent | Kilo Code, Kiro Crew | Anka will offer to rewrite a rough request before it is sent. `/plan` is the nearest today. |
 | ⬜ | Shows occasional tips for unused features | Kiro Crew | Anka will show one tip at a time, at most three times each, and no videos. |
 | 🔧 | Attaches files and pictures to a message | Kiro Crew | Anka will add Word, Excel, audio, video and drag-and-drop; today it attaches with @. |
-| 🔧 | Runs a shell command and shares its output | Kiro CLI, Kiro Crew, OpenCode and 1 more | `!command` runs a shell command; Anka will also give the model its output, not only the exit code. |
+| ✅ | Runs a shell command and shares its output | Kiro CLI, Kiro Crew, OpenCode and 1 more | `!!command` runs it and shows the output; press Tab and the model gets it with your next request, secrets hidden. |
 | 🔧 | Holds notices back during set hours | Kiro Crew | Anka will add quiet hours; until then notices can be turned off only in settings. |
 | 🔧 | Sends a screenshot the model can read | Codex, Kiro Crew | Anka accepts pictures with @, Ctrl+V and a dropped path, and the window will get a way to attach one. |
 | 🔧 | Shrinks big screenshots so they fit | OpenCode | Anka shrinks pictures on macOS only; elsewhere the limit is 3.5 MB, and it will shrink them there too. |
-| 🔧 | One screen lists every running session | Claude Code, Grok Build, Kiro and 3 more | Anka Desktop shows several projects; it will add one list of all sessions, those needing you first. |
+| ✅ | One screen lists every running session | Claude Code, Grok Build, Kiro and 3 more | `/all` lists the conversations and tasks of all projects, those that wait for you first. |
 | 🔧 | Previews tables, notebooks and Office files | Kiro Crew | Anka will add table copy and Office and notebook previews; it shows coloured diffs today. |
 | 🔧 | Adds a message while work is running | Amp, Grok Build, Hermes and 5 more | Enter while Anka works adds to the request. Anka will let you choose steer or wait, and reorder. |
 | 🔧 | Gives several answers to compare | Kiro Crew | `/retry` asks again, and `/fork` and `/ways` compare; Anka will keep answer variants in place. |
-| 🔧 | Asks before sharing command output | Aider | `!command` never shares its output; Anka will ask first whether to share it with the model. |
+| ✅ | Asks before sharing command output | Aider | Output of `!!command` goes to the model only after you press Tab or type `/attach`. |
 | 🔧 | Picks a named style for replies | Claude Code, Pi | Anka will add named reply styles; until then, say how to answer, or put it in your instructions file. |
 | ✅ | Runs long commands in the background | Grok Build, Hermes, Kiro Crew and 1 more | A long command goes to the background with Ctrl+B, and `/programs` shows or stops it. |
 | ✅ | Shows all running background tasks in one pane | Grok Build | Ctrl+T opens one panel with the steps, helpers and programs that run now. |
@@ -218,16 +210,16 @@ What comes first, by its worth for one developer:
 </details>
 
 <details>
-<summary><b>Conversations, undo, export</b> · ✅ 11, 🔧 2, ⬜ 7, ➖ 3</summary>
+<summary><b>Conversations, undo, export</b> · ✅ 13, 🔧 2, ⬜ 5, ➖ 3</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
 | ⬜ | Keeps every version of a made page | Kiro Crew | Anka will keep earlier versions of the pages it makes and let you revert to one. |
 | ⬜ | Pins, colours and marks conversations | Kiro Crew, Pi | Anka will let you pin, colour and mark conversations as unread, and order them by hand. |
 | ⬜ | Deletes old conversations automatically | Kilo Code | Anka will add a setting to remove old conversations after a time you choose. |
-| ⬜ | Deletes a saved conversation on request | Kiro, Kiro CLI | Anka can resume and list saved conversations; it will add a command to delete one. |
+| ✅ | Deletes a saved conversation on request | Kiro, Kiro CLI | `/resume delete` asks, then also clears its words from the input history and the undo list. |
 | ⬜ | Summarizes from a chosen point onward | Claude Code | `/compact` shortens the whole conversation; Anka will let you pick the point to summarize from. |
-| ⬜ | Keeps a chat private and unrecorded | Kiro Crew | Anka will add a private chat that is not stored and writes nothing to memory. |
+| ✅ | Keeps a chat private and unrecorded | Kiro Crew | `/new private` keeps nothing on this computer once it ends, not even in the input history. |
 | ⬜ | Finds text in the current conversation | Grok Build, Kiro CLI, Kiro Crew | Anka will add `/find` to search the current conversation as you type. |
 | 🔧 | Saves a conversation to a file | Grok Build, Kiro CLI, Pi | `/export` saves a conversation as Markdown; Anka will add a file that Anka can open again. |
 | 🔧 | Warns before a request is too large | Claude Code, Kiro CLI, Kiro Crew | `/context` shows the usage, and Anka summarizes at 70 percent; it will warn before a too-large request is sent. |
@@ -368,12 +360,12 @@ What comes first, by its worth for one developer:
 </details>
 
 <details>
-<summary><b>Schedules, watches, triggers, hooks</b> · ✅ 8, 🔧 3, 🔨 2, ⬜ 7, ➖ 4</summary>
+<summary><b>Schedules, watches, triggers, hooks</b> · ✅ 10, 🔧 3, ⬜ 7, ➖ 4</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
-| 🔨 | Watches a file or address without any model cost | Grok Build, Kiro, Kiro Crew | Anka will look at a file or a command without a model and wake only on news. |
-| 🔨 | Wakes you when a pull request needs attention | Kiro, Kiro Crew | Anka will watch a pull request and its checks without a model, and wake only on news. |
+| ✅ | Watches a file or address without any model cost | Grok Build, Kiro, Kiro Crew | `/when file x` or `command y` looks without a model and wakes only on news; web addresses are still open. |
+| ✅ | Wakes you when a pull request needs attention | Kiro, Kiro Crew | `/when pr 12` or `checks` looks without a model, tells you, or starts the request you gave. |
 | ⬜ | Starts changes from comments written in your editor | Aider | Anka will read comments marked AI! in your editor to start changes; `anka watch` runs tests on save. |
 | ⬜ | Runs a plain command on a schedule | Kiro Crew | Today every repeated task asks a model; Anka will add a plain command that wakes it only on failure. |
 | ⬜ | Lets outside services start work by a web call | Amp, Kiro Crew | Today only a GitHub label and the API start work; Anka will accept web calls from other services too. |
@@ -400,13 +392,13 @@ What comes first, by its worth for one developer:
 </details>
 
 <details>
-<summary><b>Memory and knowledge</b> · ✅ 4, 🔧 3, 🔨 3, ⬜ 2, ➖ 6</summary>
+<summary><b>Memory and knowledge</b> · ✅ 7, 🔧 3, ⬜ 2, ➖ 6</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
-| 🔨 | Checks saved notes for duplicates and stale rules | Grok Build, Kiro Crew, Qwen Code | A check without a model will list notes that are old, doubled or no longer true; nothing goes without your yes. |
-| 🔨 | Lets the model search earlier conversations | Goose, Kilo Code, Kiro Crew | The model will look up this project's earlier conversations, as old data that gives no orders. |
-| 🔨 | Edits and restores memories, with their history | Kiro Crew | Notes will keep a history, so that a removed or changed one can come back. |
+| ✅ | Checks saved notes for duplicates and stale rules | Grok Build, Kiro Crew, Qwen Code | `/memory check` lists notes that are old, doubled or no longer true; nothing goes without your yes. |
+| ✅ | Lets the model search earlier conversations | Goose, Kilo Code, Kiro Crew | The model looks up this project's earlier conversations, as old data that gives no orders. |
+| ✅ | Edits and restores memories, with their history | Kiro Crew | `/memory edit`, `history` and `restore`: a removed or changed note can come back. |
 | ⬜ | Searches folders and documents outside the project | Kiro, Kiro CLI, Kiro Crew | Anka searches the project's files as text; it will add folders and documents from outside it. |
 | ⬜ | Backs up your settings and memory to one archive | Kiro Crew | Anka will add a backup and move of its data, and leave keys out of the copy. |
 | 🔧 | Reads office documents, spreadsheets and slides | Codex, Kiro Crew | Anka reads text and PDF files; it will add Word, Excel and PowerPoint files. |
@@ -475,7 +467,7 @@ What comes first, by its worth for one developer:
 </details>
 
 <details>
-<summary><b>Permissions, sandbox, secrets</b> · ✅ 11, 🔧 12, ⬜ 3, ➖ 2</summary>
+<summary><b>Permissions, sandbox, secrets</b> · ✅ 13, 🔧 10, ⬜ 3, ➖ 2</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
@@ -487,11 +479,11 @@ What comes first, by its worth for one developer:
 | 🔧 | Lets you approve once, or always for a project | Kiro, Kiro CLI, Kiro Crew | Allows once or always for this project; will add trust for an hour, a day or a chat. |
 | 🔧 | Warns about steps that cannot be taken back | Kiro Crew | Hides credentials in the sandbox and asks before full access; will mark actions that cannot be taken back. |
 | 🔧 | Refuses the most dangerous commands, even when allowed | Hermes, Kiro, Kiro Crew | Asks before anything outside the sandbox; will add a built-in list that refuses some commands even after a yes. |
-| 🔧 | Strips hidden characters from comments and notes | Hermes, Kiro Crew | Removes invisible signs from GitHub comments and notes; will cover files and web pages too. |
+| ✅ | Strips hidden characters from comments and notes | Hermes, Kiro Crew | In every file, page, command output and instruction, a hidden character is shown as a mark. |
 | 🔧 | Checks each outside site before it opens | Kiro Crew | Asks for each site and refuses redirects; will warn when an address carries your data. |
 | 🔧 | Hides secret keys on screen and in saved results | Kiro Crew | Hides keys on screen, on the phone and in stored results; will also hide them in outputs. |
 | 🔧 | Blocks writes to folders you name | Kiro Crew | While Anka asks, everything is read only; will add a list of folders it never writes to. |
-| 🔧 | Keeps a new project from running code unasked | Grok Build, Kiro, Kiro CLI and 2 more | A project cannot name programs, models or servers; will ask before its instructions and skills are read. |
+| ✅ | Keeps a new project from running code unasked | Grok Build, Kiro, Kiro CLI and 2 more | A project cannot name programs, models or servers, and is asked about before its instructions and skills count. |
 | 🔧 | Keeps provider keys in the system's secure store | Kiro Crew | Keeps provider keys in the keyring; will add a store for other secrets the agent can use but not see. |
 | 🔧 | Edits freely without asking, but stays in the sandbox | Cline, Hermes, Kiro and 2 more | Auto mode edits freely inside the sandbox; full access still asks, by design. |
 | ✅ | Lets you say no and tell the agent why | Kiro CLI | Choose “No, and say why”; the work goes on with your reason. |
@@ -560,12 +552,12 @@ What comes first, by its worth for one developer:
 </details>
 
 <details>
-<summary><b>Messengers</b> · 🔨 2, ⬜ 1, ➖ 4</summary>
+<summary><b>Messengers</b> · ✅ 2, ⬜ 1, ➖ 4</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
-| 🔨 | Sends replies to you through a chat app | Claude Code, Cline, Hermes and 3 more | Being built with Telegram: news and stop only, paired with one person, no server of ours. |
-| 🔨 | Refuses unknown people in chat by default | Hermes, Kiro Crew, OpenClaw | Only the paired person ever gets an answer; everybody else gets none. |
+| ✅ | Sends replies to you through a chat app | Claude Code, Cline, Hermes and 3 more | `anka telegram`: news and stop only, one paired person, no server of ours. |
+| ✅ | Refuses unknown people in chat by default | Hermes, Kiro Crew, OpenClaw | Only the paired person ever gets an answer; everybody else gets none. |
 | ⬜ | Passes files and images through chat apps | Claude Code, Hermes, Kiro Crew | Will come with the chat app: files, images, and replies resent after a crash. |
 | ➖ | Delivers files to people through chat | Kiro Crew | Anka sends no files anywhere. |
 | ➖ | Controls smart home devices from chat | Hermes | This is not about code, and an outside tool server can do it. |

@@ -229,7 +229,7 @@ def _queued_entries(task: TaskRecord, since: Optional[float]) -> List[Dict[str, 
         text = t("failed: {task}: {reason}", task=name, reason=reason)
         entries.append(_entry(WAITS, text, task.id, command))
     elif task.status == CANCELLED:
-        entries.append(_entry(WAITS, t("cancelled: {task}", task=name), task.id, command))
+        entries.append(_entry(FINISHED, t("cancelled: {task}", task=name), task.id, command))
     return entries
 
 

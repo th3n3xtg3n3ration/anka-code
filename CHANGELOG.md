@@ -3,6 +3,32 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.33.0 (2026-12-27)
+
+New for you:
+
+- **"Tell me when the checks are through."** `/when` looks at CI checks, a pull request, a file or a
+  command without a model, so waiting costs nothing. It tells you, or starts the request you gave it.
+- **Notes that notice when they are old.** `/memory check` lists notes that name what is gone, whose
+  command failed, or that say the same twice. `/memory history` and `restore` bring one back. Anka
+  also finds what you decided in earlier conversations of the project.
+- **All your work on one screen.** `/all`, or `anka all`: every project, those that wait for you first.
+- **A stranger's project gives no orders.** The first console in a folder asks before its
+  instructions, skills, agents, commands and settings count, shows them, and asks again for those
+  that change.
+- **Nothing hidden.** Invisible characters in files, pages and command output are shown as marks.
+- **Private conversations.** `/new private` keeps nothing on this computer once it ends.
+  `/resume delete` removes a saved one with its words in the input history and the undo list.
+- **Give the model what a command printed.** `!!npm test` runs it, and Tab hands its output over.
+- **News and stop on Telegram.** `anka telegram setup` pairs one account. It never takes tasks or
+  approvals. Tried with a stand-in server only.
+- **Drawings in the console.** A small Mermaid flowchart or sequence in an answer is drawn with
+  characters.
+
+Each of these starts from a plain sentence as well, except Telegram's setup.
+
+Changed: `/away` lists a cancelled task under "Finished".
+
 ## 0.32.0 (2026-12-27)
 
 New for you:

@@ -180,7 +180,7 @@ Each step appears above a prompt that stays open.
 | `/new` | Start a new conversation |
 | `/new private` | Start a private conversation: nothing of it stays on this computer. It writes no session file, no notes and no `why` record, and its typed text is not kept in the input history. Its undo works while it lasts. `/new` or leaving ends it and removes what it kept. `/resume`, `/fork`, `/remember`, `/memory`, `/queue`, `/work`, `/spec`, `/loop`, `/when` and `/goal` are not available in it. Usage counts still count its tokens and cost, without any text |
 | `/attach` | Give the output of the last `!!` command to the model with the next request (Tab in the empty box does the same) |
-| `/resume delete [number or session-id]` | Delete an earlier conversation after asking: its requests, answers and kept results go for good; the changes it made to files stay in the undo history. A conversation that is open now is not deleted |
+| `/resume delete [number, words or session-id]` | Delete an earlier conversation after asking: its requests, answers and kept results go for good, also from the input history and the undo list; the changes it made to files stay in the undo history. A conversation that is open now is not deleted |
 | `/resume [session-id]` | Continue an earlier conversation. `/resume parser` finds this project's conversations with those words; `/resume all parser` looks in every project, and a match from another project is only named: start Anka in its folder. `/resume from claude` or `/resume from codex` takes up a conversation of those agents kept for this folder; its text goes to the model you use, and Anka asks first |
 | `/side <question>` | Ask on the side, with everything known so far and all tools. `/side back` returns and leaves a short summary; `/side drop` leaves nothing. Files changed there stay changed |
 | `/fork` | Try again from an earlier request in a copy of the files; `/fork 3 new request` |
@@ -418,9 +418,10 @@ turns those off. `/init` writes a first version, and
 A project someone else made can steer Anka too: its instruction files, skills, agents, commands
 and `.anka.yaml`. The first console in such a folder asks once whether to use them; you can say
 yes, no for now, or show them first. A yes is kept for the folder, and a file that is later
-added or changed is asked about by name. Without a terminal (`anka run`, pipes, CI, the desktop)
+added or changed is asked about by name. A folder in which you worked before is not asked about. Without a terminal (`anka run`, pipes, CI, the desktop)
 nothing is asked and the project's files are used as before.
-Hidden characters in files, instructions and skills are shown as marks such as `<U+202E>`.
+Hidden characters in files, pages, command output, instructions and skills are shown as marks such
+as `<U+202E>`.
 Notes are kept between conversations; `memory: false` in your settings stops Anka from
 keeping them.
 A note carries what Anka saw: the date, the conversation, and, if it says how to run
@@ -1007,7 +1008,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       # Install what your tests need here.
-      - uses: th3n3xtg3n3ration/anka-code@v0.32.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.33.0
         with:
           model: openrouter/free
         env:
@@ -1085,7 +1086,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
-      - uses: th3n3xtg3n3ration/anka-code@v0.32.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.33.0
         with:
           pull-request: ${{ github.event.pull_request.number }}
           model: openrouter/free
