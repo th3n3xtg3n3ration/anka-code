@@ -70,9 +70,8 @@ def run_checks(workspace: Path, credentials: CredentialManager) -> List[Check]:
     endpoints = load_endpoints()
     for name, endpoint in endpoints.items():
         count = len(list_endpoint_models(endpoint))
-        checks.append(
-            (bool(count), name, f"{endpoint.url} · {count} models" if count else endpoint.url)
-        )
+        detail = t("{url} · {count} models", url=endpoint.url, count=count)
+        checks.append((bool(count), name, detail if count else endpoint.url))
     free_items = free.states(credentials.load_credentials())
     # Without a free source, another provider is no fault.
     fine = free_notes.usable(free_items) or bool(providers or endpoints)
@@ -83,9 +82,10 @@ def run_checks(workspace: Path, credentials: CredentialManager) -> List[Check]:
             bool(providers or local or endpoints),
             "Model providers",
             ", ".join(
-                [*endpoints, *providers] + ([f"local ({len(local)} models)"] if local else [])
+                [*endpoints, *providers]
+                + ([t("local ({count} models)", count=len(local))] if local else [])
             )
-            or "Not configured (run `anka login --provider openrouter`)",
+            or t("Not configured (run `anka login --provider openrouter`)"),
         )
     )
     return checks

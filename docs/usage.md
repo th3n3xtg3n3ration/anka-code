@@ -205,6 +205,12 @@ choice is remembered. Answers come in the language you write in, whatever the co
 speaks. Windows under 60 columns and terminals without colors show the
 console without the mascot.
 
+The same language applies to the commands: `anka doctor`, `anka status`, `anka queue list`
+and the other commands print in it, from the moment the command starts. Output for programs
+stays English and unchanged: JSON (`--json`, `anka queue show`), the names of options, the
+messages of Click and Typer (`Usage:`, `Missing argument`), and the help screens of
+`anka --help`.
+
 `/rewind` lists the requests of this session, also those from before a summary. Choosing
 one brings back the conversation as it was before it and, if you want, the files. It
 refuses if you have edited one of those files since.

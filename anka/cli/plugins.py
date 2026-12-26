@@ -448,11 +448,11 @@ def _left_out(rows: List[Row]) -> Tuple[str, ...]:
     for _mode, kind, _sha, _size, path in rows:
         top = path.split("/")[0]
         if top in LEFT_OUT:
-            items.add(f"{top}: {LEFT_OUT[top]}")
+            items.add(f"{top}: {t(LEFT_OUT[top])}")
         elif kind == "commit":
-            items.add(f"{path}: submodule, not fetched")
+            items.add(f"{path}: {t('submodule, not fetched')}")
         elif top in KINDS and kind == "blob" and not _wanted(path):
-            items.add(f"{path}: not read")
+            items.add(f"{path}: {t('not read')}")
     return tuple(sorted(items))
 
 
