@@ -452,6 +452,9 @@ def fake_upstream(behaviour, seconds=0.0):
                 time.sleep(0.1)
             if behaviour == "trickle" and not closed.is_set():
                 conn.sendall(b"END")
+                # Closing under a waiting recv can drop what is on its way, on Windows at least.
+                conn.shutdown(socket.SHUT_WR)
+                closed.wait(10)
             if behaviour == "silent":
                 closed.wait(10)
 
@@ -460,12 +463,12 @@ def fake_upstream(behaviour, seconds=0.0):
 
 
 def test_a_download_keeps_the_tunnel_open_while_the_client_says_nothing():
-    listener, port = fake_upstream("trickle", seconds=1.5)
+    listener, port = fake_upstream("trickle", seconds=2.5)
     proxy = started(
         ["pypi.org"],
         resolver=lambda *_a, **_k: answer(PUBLIC),
         connector=connector_to(port, []),
-        idle_seconds=0.3,
+        idle_seconds=1.0,  # Ten times the pause between two bytes, and far below the whole time.
     )
     try:
         with proxy:
