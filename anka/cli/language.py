@@ -33,6 +33,22 @@ LANGUAGES = {
 FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
+    "Free models, one after another": "Ücretsiz modeller, sırayla",
+    "{label} works now": "{label} şu an çalışıyor",
+    "all rest; {label} comes back at {time}": "hepsi dinleniyor; {label} {time} saatinde geri döner",
+    "no free source is ready": "hazır bir ücretsiz kaynak yok",
+    "ready": "hazır",
+    "resting": "dinleniyor",
+    "no key": "anahtar yok",
+    "not agreed": "onaylanmadı",
+    "not available": "kullanılamıyor",
+    "until {time}": "{time} saatine kadar",
+    "{label} ({model}): {state}": "{label} ({model}): {state}",
+    "{label} needs a key. Get one on its site: {site}": "{label} bir anahtar istiyor. Sitesinden alın: {site}",
+    "Then type /login. It asks for the key hidden, and asks once whether it may be used for free work.": "Sonra /login yazın. Anahtarı gizli sorar ve ücretsiz işlerde kullanılıp kullanılamayacağını bir kez sorar.",
+    "{label} has a key, but is not used for free work yet. /login asks whether it may be.": "{label} anahtarı var, ama henüz ücretsiz işlerde kullanılmıyor. Kullanılıp kullanılmayacağını /login sorar.",
+    "Open {site} in the browser?": "{site} sayfası tarayıcıda açılsın mı?",
+    "Free models": "Ücretsiz modeller",
     "Free requests rest until {time}. This task does not wait that long: unattended.wait_for_free_hours": "Ücretsiz istekler {time} saatine kadar bekliyor. Bu görev o kadar beklemez: unattended.wait_for_free_hours",
     "Free requests rest until {time}. The task waits for them.": "Ücretsiz istekler {time} saatine kadar bekliyor. Görev onları bekliyor.",
     "All free models are used up for now. I will go on at {time}. Esc stops the wait.": "Ücretsiz modellerin hepsi şimdilik tükendi. {time} saatinde devam edeceğim. Esc beklemeyi durdurur.",

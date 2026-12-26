@@ -1237,5 +1237,21 @@
 "Free requests rest until {time}. This task does not wait that long: unattended.wait_for_free_hours": "無料リクエストは {time} まで休止中です。このタスクはそれほど待ちません：unattended.wait_for_free_hours",
 "Free requests rest until {time}. The task waits for them.": "無料リクエストは {time} まで休止中です。タスクはそれを待ちます。",
 "All free models are used up for now. I will go on at {time}. Esc stops the wait.": "今は無料モデルがすべて上限に達しています。{time} に再開します。Esc で待機を止めます。",
-"waits for free requests until {time}": "無料リクエストを {time} まで待っています"
+"waits for free requests until {time}": "無料リクエストを {time} まで待っています",
+"Free models, one after another": "無料モデル（順番に使用）",
+"{label} works now": "{label} が今使えます",
+"all rest; {label} comes back at {time}": "すべて休止中；{label} は {time} に復帰",
+"no free source is ready": "使える無料の提供元がありません",
+"ready": "使用可能",
+"resting": "休止中",
+"no key": "キーなし",
+"not agreed": "未同意",
+"not available": "利用できない",
+"until {time}": "{time} まで",
+"{label} ({model}): {state}": "{label}（{model}）：{state}",
+"{label} needs a key. Get one on its site: {site}": "{label} にはキーが必要です。サイトで取得してください：{site}",
+"Then type /login. It asks for the key hidden, and asks once whether it may be used for free work.": "次に /login と入力します。キーは伏せ字で尋ねられ、無料の作業に使ってよいかを一度だけ聞かれます。",
+"{label} has a key, but is not used for free work yet. /login asks whether it may be.": "{label} にはキーがありますが、まだ無料の作業には使われていません。使ってよいかは /login で聞かれます。",
+"Open {site} in the browser?": "{site} をブラウザで開きますか？",
+"Free models": "無料モデル"
 }

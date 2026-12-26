@@ -14,6 +14,7 @@ import shutil
 import signal
 import subprocess
 import time
+import webbrowser
 from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
@@ -53,7 +54,7 @@ from anka.agent.skills import find_skills
 from anka.agent.specialists import find_specialists
 from anka.agent.specs import Spec, SpecError, Task
 from anka.agent.websearch import WebSearch
-from anka.cli import actions, language, route, update
+from anka.cli import actions, free_notes, language, route, update
 from anka.cli import together as copies
 from anka.cli.commands import (
     COMMAND_LIST,
@@ -1253,6 +1254,7 @@ class AnkaInteractiveShell:
                 "Project": str(self.root_path),
                 "Git": t(git) if git == "no git" else f"{git}, {t(tree)}",
                 "Model": self._model_name() + ("" if self._has_model() else t(" (not available)")),
+                "Free models": free_notes.summary(self._free_states()),
                 "Effort": self._effort_text(),
                 "Mode": t(MODES[self.state.mode]),
                 "Sandbox": sandbox,
@@ -1856,12 +1858,21 @@ class AnkaInteractiveShell:
         choice: Optional[str] = argument
         usable = list(await asyncio.to_thread(self._usable_models))
         if not argument:
-            if not usable:
-                raise RuntimeError(t("No model is available: /login adds a provider"))
             options = [Option(model, model, self._model_hint(model)) for model in usable]
+            free_items = await asyncio.to_thread(self._free_states)
+            options.append(
+                Option(
+                    "free",
+                    t("Free models, one after another"),
+                    free_notes.summary(free_items),
+                )
+            )
             options.append(Option("auto", "auto", t("let Anka choose")))
             choice = await self.screen.choose_async(t("Which model?"), options, self._model_name())
         if not choice:
+            return
+        if choice == "free":
+            await self._choose_free_models()
             return
         if choice == "auto":
             save_model("")
@@ -1883,6 +1894,41 @@ class AnkaInteractiveShell:
         for job, model in self.gateway.configured_roles().items():
             label = t(ROLE_LABELS[job])
             self.console.print(f"  [dim]{escape(label)}: {escape(model)}[/dim]", highlight=False)
+
+    def _free_states(self) -> List[free.SourceState]:
+        return free.states(self.cred_mgr.load_credentials())
+
+    async def _choose_free_models(self) -> None:
+        """Use the free sources one after another; without a usable one, say how to add one."""
+        items = await asyncio.to_thread(self._free_states)
+        for item in items:
+            self.console.print(
+                f"  [dim]{escape(free_notes.state_line(item))}[/dim]", highlight=False
+            )
+        if not free_notes.usable(items):
+            for line in free_notes.setup_lines(items):
+                self.console.print(escape(line), highlight=False)
+            await self._offer_free_sites(items)
+            return
+        save_model(FREE_MODEL)
+        self.model_override = FREE_MODEL
+        self.console.print(
+            f"{t('Model: ')}[bold]{escape(self._model_name())}[/bold]", highlight=False
+        )
+
+    async def _offer_free_sites(self, items: List[free.SourceState]) -> None:
+        """Ask once, for the first source without a key, whether to open its site."""
+        first = next((item for item in items if item.state == "no key"), None)
+        site = free_notes.SITES.get(first.provider, "") if first is not None else ""
+        if not site:
+            return
+        answer = await self.screen.choose_async(
+            t("Open {site} in the browser?", site=site),
+            [Option("", t("No"), key="n"), Option("yes", t("Yes"), key="y")],
+            "",
+        )
+        if answer == "yes":
+            webbrowser.open(site)
 
     async def _command_effort(self, argument: str) -> None:
         choice: Optional[str] = argument.lower()

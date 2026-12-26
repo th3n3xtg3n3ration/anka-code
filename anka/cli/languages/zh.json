@@ -1237,5 +1237,21 @@
 "Free requests rest until {time}. This task does not wait that long: unattended.wait_for_free_hours": "免费请求暂停到 {time}。此任务不会等待这么久：unattended.wait_for_free_hours",
 "Free requests rest until {time}. The task waits for them.": "免费请求暂停到 {time}。任务会等待它们。",
 "All free models are used up for now. I will go on at {time}. Esc stops the wait.": "目前所有免费模型都已用完。我将在 {time} 继续。按 Esc 停止等待。",
-"waits for free requests until {time}": "等待免费请求，直到 {time}"
+"waits for free requests until {time}": "等待免费请求，直到 {time}",
+"Free models, one after another": "免费模型，依次使用",
+"{label} works now": "{label} 现在可用",
+"all rest; {label} comes back at {time}": "全部暂停；{label} 将在 {time} 恢复",
+"no free source is ready": "没有可用的免费来源",
+"ready": "可用",
+"resting": "暂停中",
+"no key": "没有密钥",
+"not agreed": "未同意",
+"not available": "不可用",
+"until {time}": "直到 {time}",
+"{label} ({model}): {state}": "{label}（{model}）：{state}",
+"{label} needs a key. Get one on its site: {site}": "{label} 需要密钥。请在其网站获取：{site}",
+"Then type /login. It asks for the key hidden, and asks once whether it may be used for free work.": "然后输入 /login。它会隐藏输入地要求密钥，并询问一次是否可用于免费工作。",
+"{label} has a key, but is not used for free work yet. /login asks whether it may be.": "{label} 已有密钥，但尚未用于免费工作。/login 会询问是否可以。",
+"Open {site} in the browser?": "在浏览器中打开 {site}？",
+"Free models": "免费模型"
 }

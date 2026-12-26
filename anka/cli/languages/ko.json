@@ -1237,5 +1237,21 @@
 "Free requests rest until {time}. This task does not wait that long: unattended.wait_for_free_hours": "무료 요청은 {time}까지 쉬고 있습니다. 이 작업은 그만큼 기다리지 않습니다: unattended.wait_for_free_hours",
 "Free requests rest until {time}. The task waits for them.": "무료 요청은 {time}까지 쉬고 있습니다. 작업은 그때까지 기다립니다.",
 "All free models are used up for now. I will go on at {time}. Esc stops the wait.": "지금은 무료 모델이 모두 소진되었습니다. {time}에 계속하겠습니다. Esc로 기다림을 멈춥니다.",
-"waits for free requests until {time}": "{time}까지 무료 요청을 기다리는 중"
+"waits for free requests until {time}": "{time}까지 무료 요청을 기다리는 중",
+"Free models, one after another": "무료 모델, 순서대로 사용",
+"{label} works now": "지금은 {label}이(가) 작동합니다",
+"all rest; {label} comes back at {time}": "모두 쉬는 중; {label}은(는) {time}에 돌아옵니다",
+"no free source is ready": "준비된 무료 제공자가 없습니다",
+"ready": "준비됨",
+"resting": "쉬는 중",
+"no key": "키 없음",
+"not agreed": "동의하지 않음",
+"not available": "사용 불가",
+"until {time}": "{time}까지",
+"{label} ({model}): {state}": "{label} ({model}): {state}",
+"{label} needs a key. Get one on its site: {site}": "{label}에는 키가 필요합니다. 사이트에서 받으세요: {site}",
+"Then type /login. It asks for the key hidden, and asks once whether it may be used for free work.": "그다음 /login을 입력하세요. 키는 가려서 물어보며, 무료 작업에 사용해도 되는지 한 번 묻습니다.",
+"{label} has a key, but is not used for free work yet. /login asks whether it may be.": "{label}에는 키가 있지만 아직 무료 작업에 쓰이지 않습니다. 사용해도 되는지는 /login이 묻습니다.",
+"Open {site} in the browser?": "브라우저에서 {site}을(를) 열까요?",
+"Free models": "무료 모델"
 }

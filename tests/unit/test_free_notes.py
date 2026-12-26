@@ -88,3 +88,22 @@ def test_acp_and_machine_show_the_same_line(english):
 def test_the_turkish_line_is_translated(monkeypatch):
     monkeypatch.setattr(language._Current, "code", "tr")
     assert "ücretsiz istekleri" in move_line(payload("day"))
+
+
+def test_doctor_says_whether_a_free_source_is_ready(tmp_path, english):
+    from anka.cli.credentials import CredentialManager
+    from anka.cli.diagnostics import run_checks
+
+    checks = {
+        title: (healthy, detail)
+        for healthy, title, detail in run_checks(tmp_path, CredentialManager())
+    }
+    healthy, detail = checks["Free models"]
+    assert not healthy and detail == "no free source is ready"
+    CredentialManager().set_key("openrouter", "or-test-key")
+    free.save_agreed(["openrouter"], free.agreed_path())
+    checks = {
+        title: (healthy, detail)
+        for healthy, title, detail in run_checks(tmp_path, CredentialManager())
+    }
+    assert checks["Free models"] == (True, "OpenRouter works now")

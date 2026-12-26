@@ -11,10 +11,12 @@ from typing import List, Tuple
 from rich.console import Console
 from rich.markup import escape
 
+from anka.cli import free_notes
 from anka.cli.credentials import CredentialManager
 from anka.cli.language import t
 from anka.execution.isolation import isolation_available
 from anka.execution.process import WINDOWS
+from anka.gateway import free
 from anka.gateway.router import load_endpoints
 from anka.models.adapters.compatible import list_endpoint_models
 from anka.models.adapters.local_ollama import list_local_models
@@ -66,6 +68,8 @@ def run_checks(workspace: Path, credentials: CredentialManager) -> List[Check]:
         checks.append(
             (bool(count), name, f"{endpoint.url} · {count} models" if count else endpoint.url)
         )
+    free_items = free.states(credentials.load_credentials())
+    checks.append((free_notes.usable(free_items), "Free models", free_notes.summary(free_items)))
     local = list_local_models(credentials.load_credentials().ollama_host)
     checks.append(
         (

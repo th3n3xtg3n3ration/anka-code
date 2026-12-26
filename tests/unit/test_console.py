@@ -28,7 +28,7 @@ from anka.cli.ui.plan import PlanRenderer
 from anka.cli.ui.select import Option
 from anka.execution.changes import FileChange
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
-from anka.gateway import GatewayResponse, resolve_default_model
+from anka.gateway import GatewayResponse, free, resolve_default_model, router
 from anka.github import FailedChecks
 from anka.workspace import config_root
 from tests.scripted import ScriptedGateway, call
@@ -167,7 +167,48 @@ def test_model_choice_is_remembered(console_shell, monkeypatch):
 
     monkeypatch.setattr(console_shell.screen, "choose_async", choose)
     console_shell.run("/model")
-    assert offered == ["gemma3:4b", "auto"]
+    assert offered == ["gemma3:4b", "free", "auto"]
+
+
+def test_free_models_use_the_chain_once_a_source_is_ready(console_shell, monkeypatch):
+    console_shell.cred_mgr.set_key("openrouter", "or-test-key")
+    free.save_agreed(["openrouter"], free.agreed_path())
+    output = console_shell.run("/model free")
+    assert "OpenRouter (openrouter/free): ready" in output
+    assert console_shell.model_override == router.FREE_MODEL
+    assert "works now" in console_shell.run("/status")
+
+
+def test_without_a_key_the_model_choice_says_how_and_opens_the_site_on_yes(
+    console_shell, monkeypatch
+):
+    opened, asked = [], []
+
+    async def choose(title, options, _selected=None):
+        asked.append(title)
+        return "yes" if title.startswith("Open") else None
+
+    monkeypatch.setattr(console_shell.screen, "choose_async", choose)
+    monkeypatch.setattr(shell_module.webbrowser, "open", opened.append)
+    output = console_shell.run("/model free")
+    assert "needs a key. Get one on its site: https://openrouter.ai" in output
+    assert "Then type /login." in output
+    assert console_shell.model_override != router.FREE_MODEL
+    assert opened == ["https://openrouter.ai"]
+    assert "Open https://openrouter.ai in the browser?" in asked[0]
+    assert "no free source is ready" in console_shell.run("/status")
+
+
+def test_no_site_opens_without_a_yes(console_shell, monkeypatch):
+    opened = []
+
+    async def choose(_title, _options, _selected=None):
+        return None
+
+    monkeypatch.setattr(console_shell.screen, "choose_async", choose)
+    monkeypatch.setattr(shell_module.webbrowser, "open", opened.append)
+    console_shell.run("/model free")
+    assert opened == []
 
 
 def test_queue_round_trip(console_shell):

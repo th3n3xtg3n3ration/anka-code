@@ -1237,5 +1237,21 @@
 "Free requests rest until {time}. This task does not wait that long: unattended.wait_for_free_hours": "Las peticiones gratuitas descansan hasta las {time}. Esta tarea no espera tanto: unattended.wait_for_free_hours",
 "Free requests rest until {time}. The task waits for them.": "Las peticiones gratuitas descansan hasta las {time}. La tarea las espera.",
 "All free models are used up for now. I will go on at {time}. Esc stops the wait.": "Por ahora se han agotado todos los modelos gratuitos. Continuaré a las {time}. Esc detiene la espera.",
-"waits for free requests until {time}": "espera peticiones gratuitas hasta las {time}"
+"waits for free requests until {time}": "espera peticiones gratuitas hasta las {time}",
+"Free models, one after another": "Modelos gratuitos, uno tras otro",
+"{label} works now": "{label} funciona ahora",
+"all rest; {label} comes back at {time}": "todos descansan; {label} vuelve a las {time}",
+"no free source is ready": "ninguna fuente gratuita está lista",
+"ready": "listo",
+"resting": "descansa",
+"no key": "sin clave",
+"not agreed": "no aceptado",
+"not available": "no disponible",
+"until {time}": "hasta las {time}",
+"{label} ({model}): {state}": "{label} ({model}): {state}",
+"{label} needs a key. Get one on its site: {site}": "{label} necesita una clave. Consíguela en su sitio: {site}",
+"Then type /login. It asks for the key hidden, and asks once whether it may be used for free work.": "Luego escriba /login. Pide la clave oculta y pregunta una vez si puede usarse para trabajo gratuito.",
+"{label} has a key, but is not used for free work yet. /login asks whether it may be.": "{label} tiene una clave, pero aún no se usa para trabajo gratuito. /login pregunta si puede usarse.",
+"Open {site} in the browser?": "¿Abrir {site} en el navegador?",
+"Free models": "Modelos gratuitos"
 }

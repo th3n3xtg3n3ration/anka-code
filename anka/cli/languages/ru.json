@@ -1237,5 +1237,21 @@
 "Free requests rest until {time}. This task does not wait that long: unattended.wait_for_free_hours": "Бесплатные запросы приостановлены до {time}. Эта задача столько не ждёт: unattended.wait_for_free_hours",
 "Free requests rest until {time}. The task waits for them.": "Бесплатные запросы приостановлены до {time}. Задача ждёт их.",
 "All free models are used up for now. I will go on at {time}. Esc stops the wait.": "Пока все бесплатные модели исчерпаны. Продолжу в {time}. Esc прерывает ожидание.",
-"waits for free requests until {time}": "ждёт бесплатных запросов до {time}"
+"waits for free requests until {time}": "ждёт бесплатных запросов до {time}",
+"Free models, one after another": "Бесплатные модели, по очереди",
+"{label} works now": "{label} работает сейчас",
+"all rest; {label} comes back at {time}": "все приостановлены; {label} вернётся в {time}",
+"no free source is ready": "ни один бесплатный источник не готов",
+"ready": "готов",
+"resting": "приостановлен",
+"no key": "нет ключа",
+"not agreed": "не согласовано",
+"not available": "недоступен",
+"until {time}": "до {time}",
+"{label} ({model}): {state}": "{label} ({model}): {state}",
+"{label} needs a key. Get one on its site: {site}": "{label} нужен ключ. Получите его на сайте: {site}",
+"Then type /login. It asks for the key hidden, and asks once whether it may be used for free work.": "Затем введите /login. Ключ запрашивается скрыто, и один раз спрашивается, можно ли использовать его для бесплатной работы.",
+"{label} has a key, but is not used for free work yet. /login asks whether it may be.": "У {label} есть ключ, но он ещё не используется для бесплатной работы. /login спросит, можно ли.",
+"Open {site} in the browser?": "Открыть {site} в браузере?",
+"Free models": "Бесплатные модели"
 }
