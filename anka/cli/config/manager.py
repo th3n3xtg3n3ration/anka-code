@@ -52,6 +52,16 @@ class EndpointConfig(BaseModel):
     output_usd_per_million: float = Field(default=0.0, ge=0)
 
 
+class McpToolsConfig(BaseModel):
+    """Which tools of a server Anka offers; names as the server gives them."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    only: List[str] = Field(default_factory=list)
+    # Named "except" in the file; a word of Python, so the field has another name here.
+    without: List[str] = Field(default_factory=list, alias="except")
+
+
 class McpServerConfig(BaseModel):
     """Tools over the Model Context Protocol: a program to start, or an address."""
 
@@ -67,6 +77,12 @@ class McpServerConfig(BaseModel):
     # ${NAME} stands for a variable of the user's environment.
     env: Dict[str, str] = Field(default_factory=dict)
     enabled: bool = True
+    tools: McpToolsConfig = Field(default_factory=McpToolsConfig)
+    # "read-only": tools that say they only read run without asking in the console.
+    approve: Literal["ask", "read-only"] = "ask"
+    # Seconds to wait for the server to start, and for each answer to a tool call.
+    start_seconds: float = Field(default=60.0, gt=0, le=3600)
+    call_seconds: float = Field(default=300.0, gt=0, le=7200)
 
     @model_validator(mode="after")
     def _one_way(self) -> "McpServerConfig":
@@ -109,6 +125,8 @@ class UnattendedConfig(BaseModel):
     retry_model: str = ""
     # Queued tasks to work on at the same time.
     parallel: int = Field(default=1, ge=1, le=8)
+    # MCP servers that unattended runs may use; their read-only tools run without a question.
+    mcp_servers: List[str] = Field(default_factory=list)
 
 
 class PermissionsConfig(BaseModel):

@@ -384,6 +384,11 @@ if HAS_TYPER:
         ),
         deny: List[str] = DENY_OPTION,
         allow: List[str] = ALLOW_OPTION,
+        mcp: List[str] = typer.Option(
+            [],
+            "--mcp",
+            help="An MCP server of anka.yaml whose read-only tools may run; repeat for more",
+        ),
     ) -> None:
         """Run one task on a copy, test it, and ask before applying."""
         _narrowed(Policy(), deny, allow)  # Before anything is spent on a rule that is wrong.
@@ -452,6 +457,11 @@ if HAS_TYPER:
         # From this command line only; no file of the project can name a command.
         executor.until = (until or "").strip()
         executor.max_rounds = max_rounds or executor.max_rounds
+        known = ConfigManager(workspace).load_config().mcp_servers
+        for name in mcp:
+            if name not in known:
+                raise typer.BadParameter(t("No MCP server {name} in anka.yaml", name=name))
+        executor.mcp_names = list(dict.fromkeys([*executor.mcp_names, *mcp]))
         request = "\n\n".join(
             part for part in (task + (_piped_input() if stdin else ""), documents) if part
         )

@@ -43,13 +43,29 @@ class Handler(BaseHTTPRequestHandler):
             result = {"protocolVersion": "2025-03-26", "capabilities": {}}
             self.send(200, self.document(number, result), Mcp_Session_Id="s-1")
         elif method == "tools/list":
-            tools = [{"name": "echo", "inputSchema": {}}, {"name": "slow"}, {"name": "bad"}]
+            tools = [
+                {"name": "echo", "inputSchema": {}},
+                {"name": "slow"},
+                {"name": "bad"},
+                {"name": "grow"},
+            ]
+            if self.server.grown:
+                tools.append({"name": "later"})
             self.send(200, self.document(number, {"tools": tools}))
         elif message["params"]["name"] == "slow":
             self.server.release.wait(10)
             self.send(200, self.document(number, {}))
         elif message["params"]["name"] == "bad":
             self.send(200, b"<html>")
+        elif message["params"]["name"] == "grow":
+            # The list changes first, in the same stream as the answer.
+            self.server.grown = True
+            change = {"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}
+            body = (
+                f"event: message\r\ndata: {json.dumps(change)}\r\n\r\n"
+                f"event: message\r\ndata: {self.document(number, {}).decode()}\r\n\r\n"
+            )
+            self.send(200, body.encode(), "text/event-stream")
         else:
             text = message["params"]["arguments"]["text"]
             events = [
@@ -72,6 +88,7 @@ def server():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
     server.seen, server.messages, server.status = [], [], 200
+    server.grown = False
     server.release = threading.Event()
     server.url = f"http://127.0.0.1:{server.server_port}/mcp"
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -137,6 +154,20 @@ async def test_a_call_can_be_stopped_and_nonsense_is_an_error(server, tmp_path):
     with pytest.raises(asyncio.CancelledError):
         await slow
     assert server.seen[-1][0] == "notifications/cancelled"
+    await hub.close()
+
+
+async def test_a_list_change_over_http_is_listed_again(server, tmp_path):
+    hub = hub_for(server, tmp_path)
+    await hub.start()
+    assert "mcp__web__later" not in [spec["name"] for spec in hub.specs]
+    await hub.call("mcp__web__grow", {})
+    for _ in range(100):
+        if "mcp__web__later" in [spec["name"] for spec in hub.specs]:
+            break
+        await asyncio.sleep(0.02)
+    else:
+        raise AssertionError("the new tool was not listed")
     await hub.close()
 
 

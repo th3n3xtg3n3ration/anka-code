@@ -3,24 +3,33 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
 import os
 import re
+import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
 from anka import __version__
+from anka.agent.images import MAX_IMAGE_BYTES, load_image, media_type
 from anka.cli.config.manager import McpServerConfig
 from anka.execution.process import NEW_GROUP, WINDOWS, end_group, watch_group
 
 PROTOCOL_VERSION = "2025-06-18"
-START_SECONDS = 60.0
-CALL_SECONDS = 300.0
+CALL_SECONDS = 300.0  # The defaults of the settings start_seconds and call_seconds.
 MAX_MESSAGE_BYTES = 32 * 1024 * 1024
 MAX_TOOLS_PER_SERVER = 100
 MAX_DESCRIPTION_CHARS = 1_000
+# Pictures a single result may carry, and the base64 text that is read at most.
+MAX_PICTURES = 3
+# Pages of tools a server may list; more than this is not a real list.
+MAX_PAGES = 50
+MAX_PICTURE_TEXT = MAX_IMAGE_BYTES * 4
+SUFFIXES = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}
 PREFIX = "mcp__"
 VARIABLE = re.compile(r"\$\{(\w+)\}")
 
@@ -59,6 +68,8 @@ class McpTool:
 class McpResult:
     text: str
     failed: bool = False
+    # Pictures in the form images.py makes for the user's own.
+    images: List[Dict[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -77,6 +88,12 @@ class McpServer:
         self._waiting: Dict[int, asyncio.Future[Any]] = {}
         self._next_id = 0
         self._log: Any = None
+        self._tasks: Set[asyncio.Future[Any]] = set()
+        # One relist at a time; a change that comes meanwhile gets one more run.
+        self._relist_again = False
+        self._relisting: Optional[asyncio.Future[Any]] = None
+        # Called after the server changed its tools; the hub lists them again.
+        self.on_change: Optional[Callable[[], None]] = None
 
     @property
     def running(self) -> bool:
@@ -85,10 +102,11 @@ class McpServer:
     async def start(self) -> None:
         """Start the program and ask for its tools; problems end up in ``error``."""
         self.error, self.tools = "", []
+        seconds = self.config.start_seconds
         try:
-            await asyncio.wait_for(self._start(), START_SECONDS)
+            await asyncio.wait_for(self._start(), seconds)
         except asyncio.TimeoutError:
-            self.error = f"no answer within {START_SECONDS:.0f}s"
+            self.error = f"no answer within {seconds:g}s"
         except FileNotFoundError:
             self.error = f"{self.config.command} was not found"
         except (McpError, OSError, ValueError) as exc:
@@ -123,21 +141,63 @@ class McpServer:
             "initialize",
             {
                 "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
+                # Roots: the server may ask which folder it works on.
+                "capabilities": {"roots": {}},
                 "clientInfo": {"name": "anka-code", "version": __version__},
             },
         )
         await self._send({"method": "notifications/initialized"})
+        self.tools = await self._list_tools()
+
+    async def _list_tools(self) -> List[McpTool]:
+        """Every tool the user lets Anka see, up to the limit."""
+        found: List[McpTool] = []
         cursor: Optional[str] = None
-        while len(self.tools) < MAX_TOOLS_PER_SERVER:
+        seen: Set[str] = set()
+        for _page in range(MAX_PAGES):
             page = await self._request("tools/list", {"cursor": cursor} if cursor else {})
-            self.tools += [
-                tool for item in page.get("tools") or [] if (tool := self._tool(item)) is not None
-            ]
+            for item in page.get("tools") or []:
+                tool = self._tool(item)
+                if tool is not None and self._wanted(tool.name):
+                    found.append(tool)
             cursor = page.get("nextCursor")
-            if not cursor:
+            # A server that hands back a cursor it already gave is going round in circles.
+            if not isinstance(cursor, str) or not cursor or cursor in seen:
                 break
-        del self.tools[MAX_TOOLS_PER_SERVER:]
+            seen.add(cursor)
+            if len(found) >= MAX_TOOLS_PER_SERVER:
+                break
+        del found[MAX_TOOLS_PER_SERVER:]
+        return found
+
+    def _wanted(self, name: str) -> bool:
+        """The user's "tools" settings: only these, and never the ones named in except."""
+        if self.config.tools.only and name not in self.config.tools.only:
+            return False
+        return name not in self.config.tools.without
+
+    def _relist_soon(self) -> None:
+        if self._relisting is not None and not self._relisting.done():
+            self._relist_again = True  # Looked at again once the listing in progress ends.
+            return
+        task = asyncio.ensure_future(self._relist())
+        self._relisting = task
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _relist(self) -> None:
+        while True:
+            self._relist_again = False
+            try:
+                tools = await asyncio.wait_for(self._list_tools(), self.config.start_seconds)
+            except (McpError, ValueError, asyncio.TimeoutError):
+                tools = None  # Keep the tools there were; the server may be gone.
+            if tools is not None:
+                self.tools = tools
+                if self.on_change is not None:
+                    self.on_change()
+            if not self._relist_again:
+                return
 
     def _environment(self, own: Mapping[str, str]) -> Dict[str, str]:
         """Pass on the user's environment without the keys of model providers."""
@@ -177,17 +237,32 @@ class McpServer:
         """Run one tool."""
         if not self.running:
             raise McpError(f"the server {self.name} is not running")
+        seconds = self.config.call_seconds
         try:
             result = await asyncio.wait_for(
                 self._request("tools/call", {"name": tool.name, "arguments": arguments}),
-                CALL_SECONDS,
+                seconds,
             )
         except asyncio.TimeoutError as exc:
-            raise McpError(f"{self.name} did not answer within {CALL_SECONDS:.0f}s") from exc
-        parts = [_text(item) for item in result.get("content") or [] if isinstance(item, dict)]
+            raise McpError(f"{self.name} did not answer within {seconds:g}s") from exc
+        parts: List[str] = []
+        pictures: List[Dict[str, str]] = []
+        for item in result.get("content") or []:
+            if not isinstance(item, dict):
+                continue
+            if item.get("type") == "image":
+                picture = None
+                if len(pictures) < MAX_PICTURES:
+                    picture = _picture(item, self.name, len(pictures) + 1)
+                if picture is not None:
+                    pictures.append(picture)
+                else:
+                    parts.append("[image left out]")
+                continue
+            parts.append(_text(item))
         if not parts and result.get("structuredContent") is not None:
             parts = [json.dumps(result["structuredContent"], ensure_ascii=False)]
-        return McpResult("\n".join(parts), failed=result.get("isError") is True)
+        return McpResult("\n".join(parts), failed=result.get("isError") is True, images=pictures)
 
     # The protocol: one JSON document per line ----------------------------
 
@@ -240,9 +315,14 @@ class McpServer:
     async def _handle(self, message: Dict[str, Any]) -> None:
         if "method" in message:
             if message.get("id") is None:
-                return  # A notification.
+                if message["method"] == "notifications/tools/list_changed":
+                    self._relist_soon()
+                return  # Other notifications need no answer.
             if message["method"] == "ping":
                 await self._send({"id": message["id"], "result": {}})
+            elif message["method"] == "roots/list":
+                roots = [{"uri": self.root_path.as_uri(), "name": self.root_path.name}]
+                await self._send({"id": message["id"], "result": {"roots": roots}})
             else:
                 error = {"code": -32601, "message": "Not supported"}
                 await self._send({"id": message["id"], "error": error})
@@ -268,6 +348,8 @@ class McpServer:
 
     async def close(self) -> None:
         """End the program and whatever it started."""
+        for task in list(self._tasks):
+            task.cancel()
         process, self._process = self._process, None
         if process is not None:
             if process.stdin is not None:
@@ -299,7 +381,12 @@ def filled_in(value: str, variables: Mapping[str, str] = os.environ) -> str:
 class McpHub:
     """All configured servers, started when they are first needed."""
 
-    def __init__(self, servers: Dict[str, McpServerConfig], root_path: Path) -> None:
+    def __init__(
+        self,
+        servers: Dict[str, McpServerConfig],
+        root_path: Path,
+        unattended: Iterable[str] = (),
+    ) -> None:
         from anka.agent.mcp_http import HttpMcpServer
 
         self.servers = [
@@ -307,25 +394,54 @@ class McpHub:
             for name, config in servers.items()
             if config.enabled
         ]
+        self.root_path = root_path
+        # Servers the user named for unattended runs; nobody else's may run there.
+        self.unattended = frozenset(unattended)
+        # Whether the user already allowed a rule for this project; set by the caller.
+        self.granted: Callable[[str], bool] = lambda rule: False
         self.started = False
+        self.problems: List[str] = []
         self._tools: Dict[str, Tuple[McpServer, McpTool]] = {}
+        self._servers = {server.name: server for server in self.servers}
 
     async def start(self) -> List[str]:
         """Start everything once; return what went wrong."""
         if self.started:
             return []
+        for server in self.servers:
+            server.on_change = self._index
         try:
             await asyncio.gather(*(server.start() for server in self.servers))
         except asyncio.CancelledError:
             await self.close()
             raise
         self.started = True
+        self._index()
+        self.problems = [
+            f"{server.name}: {server.error}" for server in self.servers if server.error
+        ]
+        return self.problems
+
+    def _index(self) -> None:
+        """Name every tool the servers offer now, for the model."""
         self._tools = {}
         for server in self.servers:
             for tool in server.tools:
                 tool.public_name = self._public_name(tool)
                 self._tools[tool.public_name] = (server, tool)
-        return [f"{server.name}: {server.error}" for server in self.servers if server.error]
+
+    def approves(self, tool: McpTool) -> bool:
+        """Whether the user's setting lets this read-only tool run without a question."""
+        server = self._servers.get(tool.server)
+        return server is not None and tool.read_only and server.config.approve == "read-only"
+
+    def unattended_ok(self, tool: McpTool, allowed: bool = False) -> bool:
+        """Whether an unattended run may use this tool: its server was named for such runs,
+        and the tool reads only, or the user already allowed it (by rule or for this project).
+        """
+        if tool.server not in self.unattended:
+            return False
+        return tool.read_only or allowed or self.granted(tool.rule)
 
     def _public_name(self, tool: McpTool) -> str:
         """Fit the providers' rules: letters, digits, _ and -, at most 64, unique."""
@@ -352,6 +468,32 @@ class McpHub:
         await asyncio.gather(*(server.close() for server in self.servers))
         self.started = False
         self._tools = {}
+
+
+def _picture(item: Dict[str, Any], server: str, number: int) -> Optional[Dict[str, str]]:
+    """Keep a picture the way images.py keeps the user's: as a private file, checked there."""
+    data = item.get("data")
+    if not isinstance(data, str) or len(data) > MAX_PICTURE_TEXT:
+        return None
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except (ValueError, binascii.Error):
+        return None
+    kind = media_type(raw)
+    if not kind:
+        return None
+    handle, name = tempfile.mkstemp(prefix="anka-mcp-", suffix=SUFFIXES[kind])
+    path = Path(name)
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(raw)
+        picture = load_image(path)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        return None
+    finally:
+        path.unlink(missing_ok=True)
+    picture["name"] = f"{server} picture {number}"
+    return picture
 
 
 def _text(item: Dict[str, Any]) -> str:

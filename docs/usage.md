@@ -659,6 +659,30 @@ They start with your first request. `/mcp` shows them and their tools, and
 `/mcp restart` starts them again. They are outside the sandbox, so Anka asks
 before using a tool until you allow it for this project.
 
+Each server can narrow and speed up its use:
+
+```yaml
+mcp_servers:
+  issues:
+    command: npx
+    args: ["-y", "some-mcp-server"]
+    tools:
+      except: ["delete_issue"]     # or only: [list_issues, get_issue]
+    approve: read-only             # tools that say they only read run without asking
+    start_seconds: 60
+    call_seconds: 300
+```
+
+Pictures a tool returns (up to three per result) go to the model with the next step; a
+result that is too large or not a picture is left out and says so. Servers that
+send `notifications/tools/list_changed` get their tools listed again.
+
+`anka run` and `anka work` use a server only when you name it, in your own
+`anka.yaml` under `unattended: mcp_servers: [issues]` or with `anka run --mcp issues`.
+Then a tool that says it only reads runs without a question. Any other tool runs only if
+you allowed it for this project, and a deny rule always wins. A server that did not start
+is listed in `mcp_problems` of the `--json` result.
+
 ## Settings and files
 
 `~/.anka/anka.yaml` holds your settings, `.anka.yaml` in a project overrides them:
