@@ -32,10 +32,11 @@ from anka.agent.documents import find_documents
 from anka.agent.images import load_image
 from anka.agent.mcp import McpError
 from anka.agent.mcp_oauth import login, logout
+from anka.agent.plugins import installed
 from anka.agent.policy import Policy, policy_from
 from anka.bench import BenchResult, as_dict, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
-from anka.cli import acp, language, update
+from anka.cli import acp, language, plugins, update
 from anka.cli import worktree as worktrees
 from anka.cli.comments import show_answers, show_found
 from anka.cli.config import ConfigManager
@@ -120,6 +121,11 @@ if HAS_TYPER:
         no_args_is_help=True,
     )
     app.add_typer(spec_app, name="spec")
+    plugin_app = typer.Typer(
+        help="Commands, skills, and agents that others wrote, from Git or a folder",
+        no_args_is_help=True,
+    )
+    app.add_typer(plugin_app, name="plugin")
     ROOT_OPTION = typer.Option(
         None, "--root", "-r", help="Workspace root directory (defaults to the current directory)"
     )
@@ -222,6 +228,23 @@ def _finish_worktree(session: worktrees.Session, console: Any) -> None:
 def _worktree_failed(exc: WorktreeError) -> None:
     typer.echo(f"Error: {exc}", err=True)
     raise typer.Exit(1)
+
+
+def _plugin_failed(exc: plugins.PluginError) -> None:
+    typer.echo(f"Error: {exc}", err=True)
+    raise typer.Exit(1)
+
+
+def _plugin_approved(proposal: plugins.Proposal, yes: bool) -> bool:
+    for line in plugins.describe(proposal):
+        typer.echo(line)
+    if yes:
+        return True
+    if proposal.previous is None:
+        question = t("Install it?")
+    else:
+        question = t("Update the plugin {name}?", name=proposal.plugin.name)
+    return typer.confirm(question, default=False)
 
 
 WORKTREE_FLAGS = ("--worktree", "-w")
@@ -434,6 +457,88 @@ if HAS_TYPER:
             if removed
             else t("Kept the worktree {name}.", name=name)
         )
+
+    @plugin_app.command("add")
+    def plugin_add(
+        source: str = typer.Argument(..., help="owner/repo, an https or ssh address, or a folder"),
+        ref: str = typer.Option("", "--ref", help="Branch, tag, or commit; default: main branch"),
+        yes: bool = typer.Option(False, "--yes", help="Install without asking"),
+    ) -> None:
+        """Show a plugin's commands, skills, and agents, and install it when you say so."""
+        language.load()
+        try:
+            proposal = plugins.prepare_add(source, ref)
+        except plugins.PluginError as exc:
+            _plugin_failed(exc)
+        if _plugin_approved(proposal, yes):
+            plugins.apply(proposal)
+            typer.echo(t("Installed the plugin {name}.", name=proposal.plugin.name))
+        else:
+            typer.echo(t("Did not install the plugin."))
+
+    @plugin_app.command("list")
+    def plugin_list() -> None:
+        """Show the plugins installed, with their source and pinned commit."""
+        language.load()
+        found = installed()
+        if not found:
+            make_console().print(t("No plugins are installed"))
+            return
+        table = Table(show_header=True, header_style="bold")
+        for heading in ("Name", "Version", "Source", "Commit", "Commands", "Skills", "Agents"):
+            table.add_column(t(heading))
+        for item in found:
+            table.add_row(
+                item.name,
+                escape(item.version),
+                escape(item.source),
+                item.commit[:12],
+                str(len(item.commands)),
+                str(len(item.skills)),
+                str(len(item.agents)),
+            )
+        make_console().print(table)
+
+    @plugin_app.command("update")
+    def plugin_update(
+        name: Optional[str] = typer.Argument(None, help="The plugin; default: all of them"),
+        yes: bool = typer.Option(False, "--yes", help="Update without asking"),
+    ) -> None:
+        """Look for newer commits of installed plugins; nothing changes without your yes."""
+        language.load()
+        names = [name] if name else [item.name for item in installed()]
+        if not names:
+            make_console().print(t("No plugins are installed"))
+            return
+        for chosen in names:
+            try:
+                proposal = plugins.prepare_update(chosen)
+            except plugins.PluginError as exc:
+                _plugin_failed(exc)
+            if proposal.previous and proposal.previous.commit == proposal.plugin.commit:
+                typer.echo(t("The plugin {name} is up to date.", name=chosen))
+                continue
+            if _plugin_approved(proposal, yes):
+                plugins.apply(proposal)
+                typer.echo(t("Updated the plugin {name}.", name=chosen))
+            else:
+                typer.echo(t("Kept the plugin {name} as it was.", name=chosen))
+
+    @plugin_app.command("remove")
+    def plugin_remove(
+        name: str = typer.Argument(..., help="The plugin's name"),
+        yes: bool = typer.Option(False, "--yes", help="Remove without asking"),
+    ) -> None:
+        """Remove an installed plugin and its files."""
+        language.load()
+        if not yes and not typer.confirm(t("Remove the plugin {name}?", name=name), default=False):
+            typer.echo(t("Kept the plugin {name}.", name=name))
+            return
+        try:
+            plugins.remove(name)
+        except plugins.PluginError as exc:
+            _plugin_failed(exc)
+        typer.echo(t("Removed the plugin {name}.", name=name))
 
     @app.command("config")
     def config_cmd() -> None:

@@ -6,12 +6,13 @@ agent that asked. The files have the format other coding agents use for theirs.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence
 
 import yaml
 
+from anka.agent.plugins import enabled
 from anka.agent.skills import split_head
 from anka.gateway.base import EFFORTS
 from anka.workspace import config_root
@@ -43,6 +44,14 @@ def find_specialists(root_path: Path) -> Dict[str, Specialist]:
             item = _load(path, with_model=place == own)
             if item is not None and len(found) < MAX_AGENTS:
                 found.setdefault(item.name, item)
+    # A plugin's agents keep the plugin's name as prefix, and never choose a model or effort.
+    for plugin, place in enabled("agents"):
+        for path in sorted(place.glob("*.md")) if place.is_dir() else []:
+            item = _load(path, with_model=False)
+            if item is not None and len(found) < MAX_AGENTS:
+                name = f"{plugin.name}:{item.name}"
+                description = f"{item.description} ({plugin.label})"[:500]
+                found.setdefault(name, replace(item, name=name, description=description))
     return found
 
 
