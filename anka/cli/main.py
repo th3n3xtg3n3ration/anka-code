@@ -1782,6 +1782,23 @@ if HAS_TYPER:
             verb = t("Restored") if entry["blob"] else t("Removed")
             console.print(f"  {verb} {escape(entry['path'])}")
 
+    @app.command("why")
+    def why_cmd(
+        target: str = typer.Argument(..., help="File and line, such as app.py:12 or app.py:10-20"),
+        root: Optional[Path] = ROOT_OPTION,
+    ) -> None:
+        """Say which request wrote these lines, and what proved it."""
+        from anka.execution import why
+
+        console = make_console()
+        try:
+            lines = why.lines_for(resolve_workspace(root), target)
+        except (ValueError, OSError) as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(code=1) from exc
+        for line in lines:
+            console.print(escape(line), highlight=False)
+
     @app.command("status")
     def status_cmd(root: Optional[Path] = ROOT_OPTION) -> None:
         """Show the project and its task queue."""

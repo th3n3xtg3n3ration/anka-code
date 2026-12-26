@@ -77,6 +77,7 @@ ACTIONS: Dict[str, Action] = {
     "race": Action("/race", "", SHOW, "models race on a task: a,b task", True),
     "undo": Action("/undo", "", ASK, "take back changes"),
     "rewind": Action("/rewind", "", ASK, "go back to earlier request"),
+    "why": Action("/why", "", SHOW, "which request wrote a line: file:line", True),
     "new": Action("/new", "", ASK, "new conversation"),
     "resume": Action("/resume", "", ASK, "continue earlier: session", True),
     "fork": Action("/fork", "", ASK, "copy before request N: number, text", True),

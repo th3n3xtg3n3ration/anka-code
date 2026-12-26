@@ -95,6 +95,7 @@ COMMAND_LIST = (
     ),
     Command("/undo", "Revert everything the last request changed", "Project"),
     Command("/rewind", "Go back to before an earlier request", "Project"),
+    Command("/why", "Which request wrote these lines, and what proved it", "Project", "file:line"),
     Command(
         "/unsummarize",
         "Bring back the conversation as it was before the last summary",

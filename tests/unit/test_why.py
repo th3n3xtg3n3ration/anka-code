@@ -229,3 +229,18 @@ async def test_a_finished_turn_is_remembered_by_the_engine(project):  # noqa: F8
     text = "\n".join(why.lines_for(project, "cart.py:2"))
     assert "make the total sum the items" in text
     assert f"model {MODEL}" in text
+
+
+async def test_the_slash_command_prints_the_same_lines(tmp_path):
+    from types import SimpleNamespace
+
+    from anka.cli.shell import AnkaInteractiveShell
+
+    run_request(tmp_path, "add a flag", {"a.py": "flag = None\n"})
+    printed = []
+    stub = SimpleNamespace(
+        agent=SimpleNamespace(root_path=tmp_path),
+        console=SimpleNamespace(print=lambda text, **_: printed.append(text)),
+    )
+    await AnkaInteractiveShell._command_why(stub, "a.py:1")
+    assert "add a flag" in "\n".join(printed)
