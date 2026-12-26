@@ -92,6 +92,9 @@ language - change the console's language; add its code: language de
 theme - change the console's colors
 effort - think more or less; add low, medium, high or off: effort high
 model - use another model
+recipe - run a saved recipe, or show which there are; add its name if it is said: recipe release
+recipe_new - write a new recipe, a plan of steps that can be run again
+recipe_go_on - go on with the recipe that stopped
 init - write AGENTS.md, the project's instructions
 spec - work with spec files
 spec_check - check each requirement of a spec with generated inputs; add its name: spec_check login
@@ -126,6 +129,12 @@ are your notes still right? -> memory_check
 bu konuşma kaydedilmesin -> private
 throw away the chat about the login page -> delete_chat login
 delete the login page -> none
+run the release recipe -> recipe release
+hangi tarifler var? -> recipe
+show my recipes -> recipe
+go on with the unfinished recipe -> recipe_go_on
+make a recipe that updates the packages -> recipe_new
+add a recipe page to the food site -> none
 bütün projelerimde neler sürüyor? -> all
 do this later: update the docs -> queue_add
 look my work over for mistakes -> review
@@ -170,6 +179,13 @@ code - write, change, fix, move, check or explain something in the user's own co
 If it names a part of their program or page (a button, function, page, test, parameter, file, menu, message, field), it is code.
 Reply with one word: console or code."""
 
+# "Recipe" is also a word of cooking pages, and "write a recipe" sounds like writing code.
+CHECK_RECIPE = """This coding agent has recipes: saved plans of steps that it can run again. In Turkish: tarif. A user typed a request to it. What is it about?
+console - the agent's recipes: run one, show them, continue one, or write a new one
+code - recipes in the user's own program or page: a recipe page, list, model, table, method, or food
+A recipe that does work, such as one that checks, builds or updates something, is console. A recipe added to a page or fixed in a page is code.
+Reply with one word: console or code."""
+
 TIMEOUT_SECONDS = 20.0
 MAX_TOKENS = 2_000  # Enough for a reasoning model to finish its thinking and answer.
 # A local model answers in a few words once its answer's shape is forced.
@@ -193,10 +209,11 @@ MODEL_ARGUMENT = frozenset(
         "spec_check",
         "fork",
         "delete_chat",
+        "recipe",
     }
     | {"undo_number", "resume_from"}
 )
-USER_WORDS = frozenset({"plan", "queue_add", "remember", "side"})
+USER_WORDS = frozenset({"plan", "recipe_new", "queue_add", "remember", "side"})
 # Asked about although a strong model's choice would run: a wrong undo or new loses work, and
 # the others are named like things people have built ("rename cart.py", "add a dark theme").
 ASKED = frozenset(
@@ -335,6 +352,9 @@ def build(
     elif name in ("resume", "resume_from"):  # The other agent stands in the request itself.
         named = {word.lower() for word in OTHER_AGENTS.findall(text)}
         name, argument = ("resume_from", named.pop()) if len(named) == 1 else ("resume", "")
+    elif name == "recipe":  # Only a name that the user said; without one the console shows all.
+        said = argument.partition(" ")[0]
+        argument = said if re.search(rf"(?<!\w){re.escape(said)}(?!\w)", text) else ""
     elif name == "effort":
         argument = argument.lower() if argument.lower() in EFFORTS else ""
     elif name == "comments":
@@ -406,6 +426,12 @@ def parse(reply: str, text: str, tests: str = "") -> Optional[Tuple[str, str]]:
     return build(pick(reply), text, tests)
 
 
+def _second_question(name: str) -> str:
+    if name == "why":
+        return CHECK_WHY
+    return CHECK_RECIPE if name.startswith("recipe") else CHECK.format(what=_meaning(name))
+
+
 async def route(
     gateway: object,
     model: str,
@@ -439,9 +465,7 @@ async def route(
         # Work on the code that is taken for a command is not done, so the pick is checked once.
         request = replace(
             request,
-            system_prompt=(
-                CHECK_WHY if picked[0] == "why" else CHECK.format(what=_meaning(picked[0]))
-            ),
+            system_prompt=_second_question(picked[0]),
             schema=CHECK_SCHEMA,
         )
         response = await asyncio.wait_for(gateway.execute_request(request), TIMEOUT_SECONDS)

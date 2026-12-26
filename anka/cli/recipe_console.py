@@ -19,6 +19,7 @@ from anka.cli.language import t
 from anka.cli.specs import make_ask
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.select import Option
+from anka.cli.ui.style import printable
 from anka.execution.validation import WorkspaceValidator
 
 USAGE = "Use /recipe, /recipe NAME [words], /recipe continue [NAME], /recipe check NAME or /recipe new <what>"  # noqa: E501
@@ -211,9 +212,8 @@ async def _new(shell: Any, what: str) -> None:
         raise RuntimeError(t("Usage: {usage}", usage="/recipe new <what it should do>"))
     ask = make_ask(shell.gateway, shell._model_name())
     name, text, _cost = await cli.write_recipe(ask, what, shell.root_path)  # noqa: F841
-    recipe = recipes.parse(text, name, label=f"{name}.md", own=False)
     shell.console.print(Text(t("This is the recipe. Anka saves it only after a yes."), LOOK.muted))
-    _show(shell, recipe, None)
+    shell.console.print(Text(printable(text)))  # All of it: from the next start it steers Anka.
     if not await shell._confirmed(t(SAVE_QUESTION, name=name)):
         return
     used, relative = cli.save_new(shell.root_path, name, text)

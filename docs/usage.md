@@ -761,15 +761,15 @@ Keep only the findings the code really shows. Reading: {result of 1}
   the same name replaces it. Such a step only reads: ready steps with an agent run side by side.
   A step without one changes files, and runs alone, on a copy, with a checkpoint of its own.
 - `needs` lists the steps that must be done first. `check` is a command that must pass before the next
-  step begins. A failing check gives the step its output and one more try (`tries`: 1 to 3, two by default).
-  If the check still fails, the change of that step is taken back and the run stops and says which step.
+  step begins, on top of the project's own tests. A failure gives the next try its output (`tries`: 1 to 3,
+  two by default). If the last try fails too, the change of that step is taken back and the run stops and says which step.
 - `{input}` is the one input, `{name}` any input, and `{result of 1}` the text step 1 gave, quoted as data.
 - A recipe never names a model, a provider, a server or a right: such a line is refused. Budget and
   tests are the ones of the run.
 
 Three recipes to copy into your own folder are in [docs/recipes](recipes/): review a change, write tests
-for a module, and upgrade a dependency step by step. The review one needs agents named `reviewer` and
-`judge`; the other two need `reader`. `anka recipe check` says when one is missing.
+for a module, and upgrade a dependency step by step. They need no agent
+of your own. In the console a sentence is enough: "run the review recipe", "write a recipe that updates the packages".
 
 ## A screen of your work
 

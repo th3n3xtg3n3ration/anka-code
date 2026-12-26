@@ -400,3 +400,22 @@ def test_a_changed_file_of_a_finished_step_counts_as_a_change(tmp_path):
     assert recipes.files_changed(tmp_path, progress) is True
     (tmp_path / "calc.py").unlink()
     assert recipes.files_changed(tmp_path, progress) is True
+
+
+def test_a_try_that_was_not_kept_gets_its_reason_in_the_next_one(tmp_path):
+    recipe = recipes.parse(
+        "description: d\n\n## 1. Do it\ntries: 2\n\nDo it.\n", "one", "one.md", own=True
+    )
+    asked = []
+
+    async def do(request, _agent, _budget, _check):
+        asked.append(request)
+        return recipes.Outcome(ok=len(asked) == 2, reason="Tests failed: 1 != 2", again=True)
+
+    async def check(_command):
+        raise AssertionError("no check")
+
+    runner = recipes.Runner(do=do, check=check, undo=lambda _name: None)
+    progress = recipes.new_progress(recipe, {})
+    report = asyncio.run(recipes.run(recipe, progress, runner, 1.0, lambda _progress: None))
+    assert report.finished and "> Tests failed: 1 != 2" in asked[1]

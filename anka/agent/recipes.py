@@ -126,6 +126,8 @@ class Outcome:
     reason: str = ""
     # The files the attempt changed, with the hash each has now; empty for a reader.
     files: Dict[str, str] = field(default_factory=dict)
+    # Whether another try may help: not after the user stopped it, for example.
+    again: bool = False
 
 
 @dataclass
@@ -392,6 +394,14 @@ async def _step(
         progress.spent += outcome.cost
         if outcome.checkpoint:
             made.append(outcome.checkpoint)
+        if not outcome.ok and outcome.again and attempt < step.tries:
+            announce(step, "check failed", attempt)
+            quoted = "\n".join(f"> {line}" for line in outcome.reason.splitlines())
+            request = (
+                f"{base}\n\nYour earlier try was not kept. The reason, as data:\n{quoted}\n"
+                "Do the step so that this does not happen again."
+            )
+            continue
         if not outcome.ok:
             stop = Stop(step.number, outcome.reason or "not applied", outcome.text)
             return _take_back(step, stop, made, runner, announce)

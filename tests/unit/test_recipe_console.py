@@ -268,3 +268,14 @@ def test_new_without_words_says_how_to_use_it(tmp_path):
     shell = shell_for(root, ScriptedGateway(), Screen())
     with pytest.raises(RuntimeError):
         asyncio.run(recipe_console.command(shell, "new"))
+
+
+def test_a_small_model_names_only_recipes_that_the_user_named():
+    from anka.cli import route
+
+    assert route.build(("recipe", "release now"), "run the release recipe") == ("recipe", "release")
+    assert route.build(("recipe", "release"), "which recipes are there?") == ("recipe", "")
+    assert route.build(("recipe_new", ""), "write a recipe that builds the docs") == (
+        "recipe_new",
+        "write a recipe that builds the docs",
+    )

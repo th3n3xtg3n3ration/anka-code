@@ -8,6 +8,7 @@ import asyncio
 import re
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -28,7 +29,7 @@ from anka.cli.ui.style import printable
 from anka.conversation.session import SessionManager
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
-from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
+from anka.execution.validation import WorkspaceValidator
 from anka.gateway import AIGateway, TaskUsage
 from anka.gateway import free as free_models
 from anka.gateway.router import FREE_MODEL
@@ -120,13 +121,6 @@ def check_agents(recipe: Recipe, workspace: Path) -> Dict[str, Specialist]:
 NO_SUCH_AGENT = "Step {number} names an agent that is not set up: {agent}"
 
 
-class CheckGate(WorkspaceValidator):
-    """The recipe's own check judges a writer step, so the project's test run does not gate it."""
-
-    async def validate_async(self, changes, **_options):
-        return ValidationReport(ValidationStatus.NOT_RUN, "the recipe's check judges this step")
-
-
 def make_runner(
     workspace: Path,
     console: Console,
@@ -140,14 +134,13 @@ def make_runner(
     async def do(request: str, agent: str, budget: float, check: str) -> Outcome:
         if agent:
             return await _reader(workspace, model, gateway, agents[agent], request, budget)
-        # A step with a check is judged by that check, which runs in the project after the change.
+        # The project's tests still decide where there are any; the check comes on top of them.
         executor = AutonomousExecutor(
             root_path=workspace,
             console=console,
             gateway=gateway,
             model_name=model,
             require_tests=require_tests and not check,
-            validator=CheckGate(workspace) if check else None,
         )
         done = await executor.execute_autonomous_task(
             request, approval_mode="Autonomous", max_budget_usd=budget
@@ -160,6 +153,7 @@ def make_runner(
             cost=outcome.usage.cost_usd,
             checkpoint=outcome.checkpoint_id or "",
             reason=outcome.error or "not applied",
+            again=outcome.status != "cancelled",
             files={path: recipes.hash_of(workspace, path) for path in outcome.files},
         )
 
@@ -367,10 +361,16 @@ async def write_recipe(ask: Callable[[str, str], Any], what: str, root: Path) ->
     return _slug(recipe.description), text, cost
 
 
+# Words that mean something else after /recipe.
+RESERVED = ("list", "check", "continue", "new")
+
+
 def _slug(words: str) -> str:
     """A file name from the description: short, plain, never empty."""
-    slug = re.sub(r"[^a-z0-9]+", "-", words.lower()).strip("-")[:40].strip("-")
-    return slug or "recipe"
+    plain = unicodedata.normalize("NFKD", words.lower().replace("ı", "i"))
+    plain = "".join(letter for letter in plain if not unicodedata.combining(letter))
+    slug = re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:40].strip("-")
+    return slug if slug and slug not in RESERVED else "recipe"
 
 
 def save_new(root: Path, name: str, text: str) -> tuple:
@@ -431,8 +431,7 @@ def add_commands(
         except RecipeError as exc:
             console.print(Text(said(exc), LOOK.warn))
             raise typer.Exit(code=1) from exc
-        recipe = recipes.parse(text, name, own=False)
-        show_plan(console, recipe, None)
+        console.print(Text(printable(text), LOOK.muted))
         if not yes:
             if not _terminal():
                 console.print(Text(t(REFUSED), LOOK.warn))
