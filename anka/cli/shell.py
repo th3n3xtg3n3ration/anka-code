@@ -62,6 +62,7 @@ from anka.cli import worktree as worktrees
 from anka.cli.commands import (
     COMMAND_LIST,
     COMMANDS,
+    COMMON,
     own_commands,
     resolve_command,
     suggest_command,
@@ -2620,14 +2621,16 @@ class AnkaInteractiveShell:
         if news := update.notice(self.cfg.update_check):
             self.console.print(Text(news, LOOK.muted))
 
-    async def _command_help(self, _argument: str) -> None:
+    async def _command_help(self, argument: str) -> None:
         self.console.print(
             t("Plain words are enough, e.g. “how much did I spend?”. Anka reads, edits, and tests.")
         )
         self.console.print()
         group = ""
         table = Table.grid(padding=(0, 2))
-        for command in COMMAND_LIST:
+        everything = argument.lower() == "all"
+        shown = [c for c in COMMAND_LIST if everything or c.name in COMMON]
+        for command in shown:
             if command.group != group:
                 group = command.group
                 table.add_row(f"[cyan]{t(group)}[/cyan]")
@@ -2654,6 +2657,12 @@ class AnkaInteractiveShell:
         ):
             table.add_row(f"  [bold]{t(keys)}[/bold]", f"[dim]{t(meaning)}[/dim]")
         self.console.print(table)
+        if not everything:
+            more = len(COMMAND_LIST) - len(shown)
+            self.console.print(
+                t("{more} more: /help all, or type a word after / to find one", more=more),
+                style="dim",
+            )
 
     async def _command_exit(self, _argument: str) -> None:
         raise ExitConsole

@@ -42,7 +42,7 @@ from rich.padding import Padding
 from rich.rule import Rule
 from rich.text import Text
 
-from anka.cli.commands import COMMANDS
+from anka.cli.commands import COMMAND_LIST, COMMANDS, COMMON, find_commands
 from anka.cli.language import t
 from anka.cli.ui.mascot import HEIGHT, WIDTH, picture
 from anka.cli.ui.palette import LOOK
@@ -139,17 +139,19 @@ class AnkaCompleter(Completer):
         del complete_event
         text = document.text_before_cursor
         if text.startswith("/") and " " not in text:
-            for command in COMMANDS.values():
-                if command.name.startswith(text.lower()):
-                    yield Completion(
-                        command.name,
-                        start_position=-len(text),
-                        display=f"{command.name} {command.usage}".strip(),
-                        display_meta=t(command.description),
-                    )
-            for own_name, description in self.extra_commands().items():
-                if own_name.startswith(text.lower()):
-                    yield Completion(own_name, start_position=-len(text), display_meta=description)
+            for command in find_commands(text[1:]):
+                yield Completion(
+                    command.name,
+                    start_position=-len(text),
+                    display=f"{command.name} {command.usage}".strip(),
+                    display_meta=t(command.description),
+                )
+            if text != "/":  # The bare slash shows the common ones and says how many more.
+                for own_name, description in self.extra_commands().items():
+                    if own_name.startswith(text.lower()):
+                        yield Completion(
+                            own_name, start_position=-len(text), display_meta=description
+                        )
             return
 
         name, _, argument = text.partition(" ")
@@ -390,17 +392,18 @@ class TerminalComposer:
             style = "class:entry.current" if position == index else "class:entry.name"
             rows.append((style, f"  {pad(clip(item.display_text, name_width), name_width)}"))
             rows.append(("class:muted", f"{clip(item.display_meta_text, max(0, room))}\n"))
-        rows.append(
-            (
-                "class:muted",
-                "  "
-                + t(
-                    "{number}/{count} · Tab inserts · Esc closes",
-                    number=index + 1,
-                    count=len(completions),
-                ),
+        if self.buffer.text == "/":
+            more = len(COMMAND_LIST) - len(COMMON)
+            line = t(
+                "{shown} shown; {more} more: type a word to find them", shown=len(COMMON), more=more
             )
-        )
+        else:
+            line = t(
+                "{number}/{count} · Tab inserts · Esc closes",
+                number=index + 1,
+                count=len(completions),
+            )
+        rows.append(("class:muted", f"  {line}"))
         return rows
 
     def _status_line(self) -> StyleAndTextTuples:
