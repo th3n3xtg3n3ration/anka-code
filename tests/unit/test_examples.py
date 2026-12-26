@@ -219,6 +219,7 @@ async def test_an_example_that_only_loads_on_the_old_code_is_told(tmp_path, pyth
     assert [item.quote for item in found.failing] == ["Empty lists give zero"]
 
 
+@needs_sandbox
 async def test_a_model_that_fails_gives_no_examples(tmp_path):
     async def failing(_system, _text):
         raise RuntimeError("no answer")

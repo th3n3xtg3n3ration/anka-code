@@ -1,6 +1,7 @@
 """A worker that is killed: its task is taken again, and nothing it wrote is left half done."""
 
 import importlib.util
+import json
 import os
 import sqlite3
 import subprocess
@@ -121,7 +122,7 @@ def test_three_kills_and_the_task_still_ends_right(tmp_path):
     spec.loader.exec_module(kill_try)
     started = time.monotonic()
     report = kill_try.run_seed(1, 3, False, folder=tmp_path / "run", quick=True)
-    assert report["ok"], report
+    assert report["ok"], json.dumps(report, indent=1)
     # About 10 seconds on an idle machine; the limit is wide because the machine may be busy.
     assert time.monotonic() - started < 60
 

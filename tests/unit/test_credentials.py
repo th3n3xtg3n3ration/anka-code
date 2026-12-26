@@ -3,10 +3,13 @@
 import os
 import stat
 import tempfile
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from anka.cli import credentials
 from anka.cli.credentials import CredentialManager
 
 
@@ -67,3 +70,35 @@ def test_ollama_requires_explicit_configuration(temp_config_dir, monkeypatch):
     monkeypatch.setenv("OLLAMA_HOST", "http://localhost:11434")
     assert cm.load_credentials().ollama_configured is True
     assert "ollama" in cm.list_configured_providers()
+
+
+def test_a_key_store_that_waits_for_an_answer_does_not_hold_the_work(temp_config_dir, monkeypatch):
+    """macOS asks in a window whether the program may read a key; at night nobody answers."""
+    asked, over = [], threading.Event()
+
+    def waits(_service, name):
+        asked.append(name)
+        over.wait(20)
+
+    manager = CredentialManager(config_dir=temp_config_dir)
+    manager.set_key("groq", "from-the-file")
+    monkeypatch.setattr(credentials, "HAS_KEYRING", True)
+    monkeypatch.setattr(credentials, "keyring", SimpleNamespace(get_password=waits), raising=False)
+    monkeypatch.setattr(credentials, "KEYRING_SECONDS", 0.1)
+    monkeypatch.setattr(credentials, "KEYRING_SECONDS_ALONE", 0.1)
+    monkeypatch.setattr(credentials, "_keyring_silent", threading.Event())
+    try:
+        assert manager.get_key("groq") == "from-the-file"
+        assert manager.load_credentials().groq_api_key == "from-the-file"
+        assert asked == ["groq"]  # One window, not one for each provider.
+    finally:
+        over.set()
+
+
+def test_the_key_store_comes_before_the_file(temp_config_dir, monkeypatch):
+    manager = CredentialManager(config_dir=temp_config_dir)
+    manager.set_key("groq", "from-the-file")
+    store = SimpleNamespace(get_password=lambda _service, _name: " from-the-store ")
+    monkeypatch.setattr(credentials, "HAS_KEYRING", True)
+    monkeypatch.setattr(credentials, "keyring", store, raising=False)
+    assert manager.get_key("groq") == "from-the-store"

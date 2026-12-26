@@ -292,12 +292,13 @@ async def test_conversations_continue_after_a_restart(project):
 
 
 async def test_long_conversations_are_summarized(project):
-    agent, gateway, events = make(project, "x" * 4_000, "The summary.", "Answer.", window=1_000)
+    summary = "The summary: the first question was answered in full."
+    agent, gateway, events = make(project, "x" * 4_000, summary, "Answer.", window=1_000)
     await agent.run("first", model=MODEL)
     await agent.run("second question", model=MODEL)
     sent = gateway.requests[-1].messages
     assert len(sent) == 1
-    assert "The summary." in sent[0].content and "second question" in sent[0].content
+    assert summary in sent[0].content and "second question" in sent[0].content
     assert events.notes
 
 

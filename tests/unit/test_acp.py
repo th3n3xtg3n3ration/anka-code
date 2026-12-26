@@ -457,16 +457,23 @@ async def test_the_choices_go_to_an_editor_that_asked_for_checks(project, editor
         chosen="The later one wins",
         other="an error",
     )
-    asking = editors(reply, "Done.")
+    # Choices are only shown for a turn that changed something.
+    write = call("write_file", path="new.py", content="x = 1")
+    asking = editors(reply, write, "Done.")
     await asking.request(
         "initialize", protocolVersion=1, clientCapabilities={"_meta": {"anka/checks": True}}
     )
     session = (await asking.request("session/new", cwd=str(project), mcpServers=[]))["result"]
-    assert "result" in await asking.answer(asking.prompt(session["sessionId"], "hi"))
+    turn = asking.prompt(session["sessionId"], "hi")
+    asking.choose(await asking.permission(), "yes")
+    assert "result" in await asking.answer(turn)
     [check] = [item for item in asking.updates("anka_check") if item.get("check") == "choices"]
     assert check["items"][0]["text"] == "The later one wins (other option: an error)"
 
-    silent = editors(reply, "Done.")
+    (project / "new.py").unlink()
+    silent = editors(reply, write, "Done.")
     session = await silent.start(project)
-    assert "result" in await silent.answer(silent.prompt(session, "hi"))
+    turn = silent.prompt(session, "hi")
+    silent.choose(await silent.permission(), "yes")
+    assert "result" in await silent.answer(turn)
     assert not silent.updates("anka_check")

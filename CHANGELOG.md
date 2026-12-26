@@ -30,6 +30,8 @@ Repaired:
   now stay word for word.
 - `validation.examples` (off): turns the sentences of your request into small tests and runs them on
   the change. It stays off until our own measurement shows that it helps.
+- When macOS asks whether Anka may read a key and nobody is there to answer, work goes on after five
+  seconds with the key in Anka's own file. Before, `anka work` waited for ever.
 - The build caches of all projects together stay below 6 GB. Before, only each one had a limit.
 
 ## 0.29.0 (2026-12-26)

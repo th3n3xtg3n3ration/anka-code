@@ -11,6 +11,8 @@ import json
 import logging
 import os
 import stat
+import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -41,6 +43,33 @@ SUPPORTED_PROVIDERS = {
 }
 # Not for models: their keys are only used for web searches.
 SEARCH_SERVICES = ("brave", "tavily")
+# The system may ask in a window whether this program may read a key. A person needs time to
+# answer; with nobody there, the window would hold the work for ever.
+KEYRING_SECONDS = 60.0
+KEYRING_SECONDS_ALONE = 5.0
+_keyring_silent = threading.Event()  # It did not answer once, so this process asks no more.
+
+
+def _from_keyring(name: str) -> Optional[str]:
+    """The key in the system's key store; None when there is none, or no answer in time."""
+    if _keyring_silent.is_set():
+        return None
+    found: List[Optional[str]] = []
+
+    def ask() -> None:
+        try:
+            found.append(keyring.get_password(KEYRING_SERVICE_NAME, name))
+        except Exception as exc:
+            logger.debug("Keyring access failed for %s: %s", name, exc)
+
+    asking = threading.Thread(target=ask, name="anka-keyring", daemon=True)
+    asking.start()
+    someone = sys.stdin is not None and sys.stdin.isatty()
+    asking.join(KEYRING_SECONDS if someone else KEYRING_SECONDS_ALONE)
+    if asking.is_alive():
+        _keyring_silent.set()
+        logger.warning("The system's key store does not answer; using the keys in Anka's own file")
+    return (found[0] or "").strip() or None if found else None
 
 
 @dataclass
@@ -126,12 +155,9 @@ class CredentialManager:
 
         # Try OS Keyring first
         if HAS_KEYRING and p != "ollama":
-            try:
-                secret = keyring.get_password(KEYRING_SERVICE_NAME, p)
-                if secret and secret.strip():
-                    return secret.strip()
-            except Exception as e:
-                logger.debug("Keyring access failed for %s: %s", provider, e)
+            secret = _from_keyring(p)
+            if secret:
+                return secret
 
         file_key = "ollama_host" if p == "ollama" else f"{p}_api_key"
         return file_data.get(file_key)

@@ -137,7 +137,7 @@ def start_model(script: List[Tuple[str, Dict[str, str]]] = SCRIPT) -> Tuple[Scri
 
 
 def worker_env(config: Path, host: str) -> Dict[str, str]:
-    env = {key: value for key, value in os.environ.items() if key != "ANTHROPIC_API_KEY"}
+    env = {key: value for key, value in os.environ.items() if not key.endswith("_API_KEY")}
     env.update(
         PYTHONPATH=str(ROOT),
         ANKA_CONFIG_DIR=str(config),
@@ -146,9 +146,12 @@ def worker_env(config: Path, host: str) -> Dict[str, str]:
         ANKA_LANG="en",
         ANKA_NO_UPDATE_CHECK="1",
         PYTHONUNBUFFERED="1",
-        # Only this interpreter's tools: a language server found on PATH would start and stop.
-        PATH=f"{Path(sys.executable).parent}{os.pathsep}/usr/bin{os.pathsep}/bin",
+        # Never the keys of the person at this computer.
+        PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring",
     )
+    if os.name == "posix":
+        # Only this interpreter's tools: a language server found on PATH would start and stop.
+        env["PATH"] = f"{Path(sys.executable).parent}:/usr/bin:/bin"
     return env
 
 

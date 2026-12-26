@@ -10,6 +10,7 @@ from anka.bench_tasks import ALL_TASKS
 from anka.execution.changes import FileChange, as_patch
 from anka.execution.validation import WorkspaceValidator
 from tests.unit import test_examples as examples_tests
+from tests.unit.test_agent import needs_sandbox
 
 TOOLS = Path(__file__).resolve().parents[2] / "tools"
 sys.path.insert(0, str(TOOLS))
@@ -51,6 +52,7 @@ async def test_a_diff_that_does_not_apply_is_reported(monkeypatch, bad):
     assert rows[0].solved is False and "does not apply" in rows[0].reason
 
 
+@needs_sandbox
 @pytest.mark.parametrize("name", ["env-settings"])
 @pytest.mark.parametrize("right", [True, False])
 async def test_the_examples_of_a_bench_result_are_counted_and_failures_named(
@@ -87,6 +89,7 @@ async def test_a_task_the_judge_rejects_is_not_solved(monkeypatch, python):
     assert rows[0].solved is False and rows[0].reason == "the hidden tests fail"
 
 
+@needs_sandbox
 def test_the_command_line_prints_one_line_per_task(monkeypatch, capsys, tmp_path, python):
     monkeypatch.setattr(try_examples, "judge", passing_judge)
     result = result_of("env-settings", {"appconf/loader.py": examples_tests.LOADER_SOLUTION})
