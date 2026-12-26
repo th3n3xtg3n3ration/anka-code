@@ -800,6 +800,7 @@ class Agent:
                 note = None if checked else await self._check_further(request, model, turn, report)
                 checked = True
                 if note is None:
+                    await self._settle_proof(turn, report)
                     if untested := await self._untested(turn, report):
                         self.events.untested(places(untested))
                     return
@@ -968,8 +969,15 @@ class Agent:
         if proven and report.validation is not None:
             self.events.proof(True)
         elif proven is False:
-            self.events.proof(False)
+            turn.lax_revision = turn.revision
         return proven is False
+
+    async def _settle_proof(self, turn: TurnContext, report: TurnReport) -> None:
+        """After tests that proved nothing were sent back: say what holds for the final ones."""
+        if turn.lax_revision < 0:
+            return
+        if turn.lax_revision == turn.revision or await self._tests_are_lax(turn, report):
+            self.events.proof(False)
 
     @staticmethod
     def _has_work_to_check(turn: TurnContext) -> bool:

@@ -61,9 +61,17 @@ async def test_a_test_that_proves_nothing_is_sent_back_once(signs):
     )
     proofs = recorded(events)
     report = await agent.run("fix sign", model=MODEL, mode="auto")
-    assert report.text == "Better." and proofs == []
+    assert report.text == "Better." and proofs == [True]  # What holds at the end, said once.
     assert LAX_TESTS in [item.content for item in gateway.requests[2].messages]
     # The model may insist, for example because it only refactored.
+    (signs / "m.py").write_text("def sign(x):\n    return 1\n", encoding="utf-8")
+    first = [call("read_file", path="m.py"), call("read_file", path="test_m.py"), FIX]
+    agent, _gateway, events = make(
+        signs, [*first, write_test(LAX)], "Done.", "As meant.", validate=True
+    )
+    proofs = recorded(events)
+    await agent.run("fix sign", model=MODEL, mode="auto")
+    assert proofs == [False]
     agent, gateway, _events = make(
         signs, [call("read_file", path="test_m.py"), write_test(LAX)], "Fine.", validate=True
     )
