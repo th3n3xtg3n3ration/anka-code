@@ -38,7 +38,6 @@ TURKISH: Dict[str, str] = {
     "Search earlier conversations": "Önceki konuşmalarda ara",
     "No earlier conversation matches": "Hiçbir önceki konuşma eşleşmiyor",
     "open": "açık",
-    "Delete": "Sil",
     "Delete this conversation for good? It cannot be undone.": "Bu konuşma kalıcı olarak silinsin mi? Geri alınamaz.",
     "Delete for good": "Kalıcı olarak sil",
     "Keep it": "Kalsın",
