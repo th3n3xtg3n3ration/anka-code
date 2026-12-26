@@ -82,6 +82,7 @@ from anka.github import (
 )
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
 from anka.pull_comments import read_pull_comments
+from anka.review_pr import ReviewError, run_review, show_review
 
 MAX_PIPED_CHARS = 100_000
 MAX_SCHEMA_CHARS = 100_000
@@ -607,6 +608,44 @@ if HAS_TYPER:
             )
         )
         if not done:
+            raise typer.Exit(code=1)
+
+    @app.command("review")
+    def review_cmd(
+        pr: Optional[int] = typer.Option(
+            None, "--pr", min=1, help="Number of the pull request to review"
+        ),
+        base: Optional[str] = typer.Option(
+            None, "--base", help="Branch to compare this one with; default: the default branch"
+        ),
+        comment_on_github: bool = typer.Option(
+            False, "--comment", help="Post the important findings to the pull request"
+        ),
+        as_json: bool = typer.Option(False, "--json", help="Print the findings as JSON"),
+        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),
+        budget: float = typer.Option(2.0, "--budget", "-b", help="Max budget in USD"),
+        root: Optional[Path] = ROOT_OPTION,
+    ) -> None:
+        """Review a branch or pull request; reads only, and exits 1 on an important finding."""
+        language.load()
+        console, workspace = make_console(), resolve_workspace(root)
+        try:
+            outcome = run_review(
+                workspace,
+                pr=pr,
+                base=base,
+                comment=comment_on_github,
+                model=model,
+                budget=budget,
+            )
+        except (GitHubError, ReviewError) as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(code=1) from exc
+        if as_json:
+            print(json.dumps(outcome.as_dict(), ensure_ascii=False, indent=2))
+        else:
+            show_review(console, outcome)
+        if outcome.failed:
             raise typer.Exit(code=1)
 
     @app.command("comments")

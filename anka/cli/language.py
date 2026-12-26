@@ -266,6 +266,37 @@ TURKISH: Dict[str, str] = {
     "Nothing is open in the review of this pull request.": (
         "Bu pull request'in incelemesinde açık bir şey yok."
     ),
+    # anka review
+    "Name a pull request or a base branch, not both": (
+        "Bir pull request ya da bir temel dal adı ver, ikisini birden değil"
+    ),
+    "--comment needs --pr": "--comment için --pr gerekir",
+    "Budget must be greater than zero": "Bütçe sıfırdan büyük olmalı",
+    "branch {branch} against {base}": "{branch} dalı, {base} dalına karşı",
+    "No base branch {name}; name one with --base": (
+        "{name} temel dalı yok; --base ile bir dal adı ver"
+    ),
+    "No base branch; name one with --base": "Temel dal yok; --base ile bir dal adı ver",
+    "The reviewer of {check} gave no verdict": "{check} denetçisi bir sonuç vermedi",
+    "The reviewer of {check} gave no JSON": "{check} denetçisi geçerli JSON vermedi",
+    "The reviewer of {check} gave a finding that is not valid": (
+        "{check} denetçisi geçersiz bir bulgu verdi"
+    ),
+    "The review did not finish: {why}": "İnceleme tamamlanmadı: {why}",
+    "The change is too big to review at once ({size} characters); review a part of it": (
+        "Değişiklik tek seferde incelemek için çok büyük ({size} karakter); bir parçasını incele"
+    ),
+    "Anka Code review of {target}.": "{target} için Anka Code incelemesi.",
+    "passed": "geçti",
+    "Not on a line of the change, or too many for inline comments:": (
+        "Değişikliğin bir satırında değil ya da satır içi yorum için fazla:"
+    ),
+    "Review of {target}": "{target} incelemesi",
+    "Nothing to review: the change is empty.": "İncelenecek bir şey yok: değişiklik boş.",
+    "Posted: {inline} inline, {summary} in the summary; {skipped} left out.": (
+        "Gönderildi: {inline} satır içi, {summary} özette; {skipped} dışarıda bırakıldı."
+    ),
+    "Nothing new to post.": "Gönderilecek yeni bir şey yok.",
     "{count} more did not fit. Resolve the finished ones on GitHub, then start again.": (
         "{count} tanesi daha sığmadı. Bitenleri GitHub'da çözüldü olarak işaretleyip yeniden başlat."
     ),

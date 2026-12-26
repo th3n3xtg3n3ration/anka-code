@@ -191,6 +191,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka issue <number>` | Solve a GitHub issue and open a pull request |
 | `anka watch` | Run the affected tests after each save, and offer to fix failures (`--fix`, `--budget`, `--model`, `--root`) |
 | `anka ci` | Fix what the failed GitHub checks of this branch complain about |
+| `anka review` | Review this branch against `--base`, or a pull request with `--pr`; reads only, `--comment` posts to GitHub, `--json` prints findings (`--budget`, `--model`, `--root`) |
 | `anka mcp login\|logout <server>` | Sign in to an MCP server on the network |
 | `anka queue add\|list\|show\|cancel` | Manage queued tasks |
 | `anka work` | Run queued tasks without questions |
@@ -339,6 +340,24 @@ set labels can start it, so issues from strangers wait for you.
 branch with the GitHub CLI, looks for the cause in your project, and shows you a tested
 change like `anka run` does. Nothing is pushed. If the project is not to blame, for example
 because a download failed, Anka is told to change nothing and say so.
+
+### Reviewing a branch or a pull request
+
+`anka review` reads the change and prints its findings: the file, the line, how severe it is,
+the case in which it fails, and a suggestion. `--base main` compares this branch with `main`
+(the default is the default branch of `origin`); `--pr 7` reviews pull request 7 from GitHub.
+Only committed changes are reviewed. Nothing from the change is run: the reviewers can read and
+search files, and nothing else.
+
+The rules come from the base branch, not from the change: `.anka/checks/*.md` (each file is one
+reviewer, and ends with `VERDICT: PASS` or `VERDICT: FAIL`) and the `## Review` section of
+`AGENTS.md`. Without check files, one built-in review runs. A pull request cannot weaken its own
+review. The exit code is 1 when a check fails or a finding is important.
+
+`--comment` posts one review to the pull request, with only important findings. Those on a line
+of the change become comments on that line; the others go into the summary. Nobody is
+mentioned, the review never approves or requests changes, and a hidden marker keeps a second run
+from repeating what was posted. `--json` prints everything, including minor findings.
 
 ### Trying again
 
