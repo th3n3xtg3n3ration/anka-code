@@ -1802,7 +1802,8 @@ class AnkaInteractiveShell:
         if self._side is None:
             raise RuntimeError(t("You are not in a side conversation"))
         origin, side, checkpoints = self._side
-        answer = self.view.last_answer or next(
+        # Only what the side conversation itself said; the main one has its own answers.
+        answer = next(
             (
                 turn.assistant_response
                 for turn in reversed(self.agent.sessions.get_or_create_session().turns)
