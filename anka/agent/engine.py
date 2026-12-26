@@ -100,6 +100,48 @@ OUTAGE_WAITS = (5.0, 20.0, 60.0)
 COMPACT_AT = 0.7
 REPEAT_WARNING = 3
 REPEAT_LIMIT = 5
+# Said once a request, when the model says it will change files but has changed none.
+INTENT = re.compile(
+    r"\b(?:i will|i'll|i am going to|i'm going to)\s+now\s+(?:edit|change|fix|update|modify"
+    r"|replace|rewrite|apply|write)\b"
+    r"|\b(?:i will|i'll|let me)\s+(?:edit|fix|modify|replace|rewrite)\b"
+    r"|(?:düzenleyeceğim|değiştireceğim|düzelteceğim|güncelleyeceğim"
+    r"|değiştiriyorum|düzeltiyorum|düzenliyorum|güncelliyorum)",
+    re.IGNORECASE,
+)
+# A code block at the end, presented as the change: the words before it say so.
+PRESENTED = re.compile(
+    r"fix|change|update|edit|replace|düzelt|değiştir|güncelle|aşağıd|şöyle", re.IGNORECASE
+)
+QUESTION_WORDS = frozenset(
+    {
+        "how",
+        "what",
+        "why",
+        "where",
+        "when",
+        "which",
+        "who",
+        "nasıl",
+        "neden",
+        "niye",
+        "ne",
+        "nerede",
+        "hangi",
+        "kim",
+        "kaç",
+    }
+)
+# The model ends a reply at its length limit: it goes on in a small step, at most this often.
+MAX_CUT_OFFS = 3
+CUT_OFF_NOTE = (
+    "[Note: your reply was cut off at the length limit before it was finished. Go on in one "
+    "small step: a short tool call, or the next part of the answer.]"
+)
+INTENT_NOTE = "[Note: nothing was changed yet. Make the change with the tools now, or say why not.]"
+LAST_STEP_NOTE = (
+    "[Note: this is your last step for this request. Finish now, or say what is still open.]"
+)
 RECENT_STEPS = 10
 # Measured: with half of this, short conversations cost more where a cache is cheap.
 LEAVE_OUT_CHARS = 80_000
@@ -234,6 +276,9 @@ class Agent:
         # 0 for the agent the user talks to; sub-agents have 1 and cannot start more.
         self.depth = 0
         self.subagents = SubAgentLedger()
+        # Per request: how often the reply was cut off, and whether the intent note was given.
+        self._cut_offs = 0
+        self._intent_noted = False
 
     # Conversation -------------------------------------------------------
 
@@ -314,6 +359,7 @@ class Agent:
         ``into`` collects the usage, also when the request fails.
         """
         started = time.monotonic()
+        self._cut_offs, self._intent_noted = 0, False
         self.gateway.check_roles()  # A job's model that cannot be used stops the work at once.
         model = self.model_for(MODE_JOBS.get(mode, ""), model)
         report = TurnReport(usage=into or TaskUsage())
@@ -604,7 +650,9 @@ class Agent:
         nudged = False
         checked = told_leftovers = False
         lints, linted_revision = 0, -1
-        for _step in range(self.max_steps):
+        for step in range(self.max_steps):
+            if step == self.max_steps - 1:
+                self._add(MessageRole.USER, LAST_STEP_NOTE)
             self._take_messages()
             await self._compact_if_needed(model, request, report)
             response = await self._request(model, report)
@@ -636,6 +684,9 @@ class Agent:
                         return
                     key = json.dumps([call["name"], call["arguments"], outcome.content[:500]])
                     repeats[key] = repeats.get(key, 0) + 1
+                    if repeats[key] >= REPEAT_LIMIT:
+                        watch.repeated(call, repeats[key])
+                        stuck = True
                     stuck = watch.add(call, outcome.content, outcome.failed, turn.revision) or stuck
                 if pictures and model in self._blind_models:
                     self._add(MessageRole.USER, BLIND_NOTE)
@@ -649,16 +700,18 @@ class Agent:
                     )
                 if turn.action is not None:  # The console carries it out after this turn.
                     return
-                worst = max(repeats.values())
                 if stuck:
+                    if watch.first_time():
+                        self._add(MessageRole.USER, watch.note())
+                        self.events.notice(
+                            t("The model keeps making the same call; Anka asks it for another way")
+                        )
+                        continue
                     report.status = "stopped"
                     self.events.notice(t("Stopped: the model keeps making the same call"))
+                    await self._wrap_up(turn, report)
                     return
-                if worst >= REPEAT_LIMIT:
-                    report.status = "stopped"
-                    self.events.notice("Stopped: the model kept repeating the same step")
-                    return
-                if worst == REPEAT_WARNING:
+                if max(repeats.values()) == REPEAT_WARNING:
                     self._add(
                         MessageRole.USER,
                         "[Note: you have repeated the same call with the same result. "
@@ -671,6 +724,20 @@ class Agent:
             if not text and not nudged:
                 nudged = True
                 self._add(MessageRole.USER, EMPTY_NOTE)
+                continue
+            if _was_cut_off(response) and self._cut_offs < MAX_CUT_OFFS:
+                self._cut_offs += 1
+                self.events.notice(
+                    t("The model's reply was cut off at its length limit; Anka asks it to go on")
+                )
+                self._add(MessageRole.USER, CUT_OFF_NOTE)
+                continue
+            if self._says_it_will_change(request, text, turn):
+                self._intent_noted = True
+                self.events.notice(
+                    t("The model said it would change files, but has not; Anka asks it to act")
+                )
+                self._add(MessageRole.USER, INTENT_NOTE)
                 continue
             left = [
                 path
@@ -707,6 +774,32 @@ class Agent:
             )
         report.status = "stopped"
         self.events.notice("Paused: this took very many steps. Say continue to go on")
+        await self._wrap_up(turn, report)
+
+    async def _wrap_up(self, turn: TurnContext, report: TurnReport) -> None:
+        """A stopped request still gets the checks of a normal end, once; no repair follows."""
+        await self._format(turn)
+        if self._has_work_to_check(turn):
+            await self._lint(turn, last=True)
+        await self._verify(turn, report, self.max_repairs)
+        if untested := await self._untested(turn, report):
+            self.events.untested(places(untested))
+
+    def _says_it_will_change(self, request: str, text: str, turn: TurnContext) -> bool:
+        """True when a reply says it will edit, but nothing changed and no question was asked."""
+        words = request.split()
+        asks = request.rstrip().endswith("?") or (
+            bool(words) and words[0].lower().strip("¿?¡!.,") in QUESTION_WORDS
+        )
+        if self._intent_noted or asks or turn.mode in READ_ONLY_MODES or turn.checkpoint.changed:
+            return False
+        if "?" in text or "？" in text:
+            return False
+        if INTENT.search(text):
+            return True
+        prose = text.split("```")[0]
+        ends_in_code = text.rstrip().endswith("```") and text.count("```") >= 2
+        return ends_in_code and bool(PRESENTED.search(prose))
 
     async def _ask_together(
         self, calls: Sequence[Dict[str, Any]], turn: TurnContext, model: str
@@ -1227,6 +1320,10 @@ def hook_note(context: str) -> str:
 
 def go_on_request(reason: str) -> str:
     return f"[A hook of the user asks you to go on with this request:\n{reason}]"
+
+
+def _was_cut_off(response: GatewayResponse) -> bool:
+    return str(response.finish_reason).lower() in {"length", "max_tokens"}
 
 
 def repair_request(failure: str) -> str:

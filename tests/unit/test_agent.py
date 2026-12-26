@@ -315,9 +315,10 @@ async def test_models_without_native_tools_use_text(project):
 
 
 async def test_runaway_models_and_budgets_stop(project):
-    agent, _gateway, events = make(project, *[call("list_files")] * 10)
+    agent, gateway, events = make(project, *[call("list_files")] * 10)
     assert (await agent.run("go", model=MODEL)).status == "stopped"
-    assert "repeating" in events.notes[0]
+    # The fifth same result gets a note first; the sixth stops.
+    assert len(gateway.requests) == 6 and "keeps making the same call" in events.notes[-1]
     agent, _gateway, _events = make(project, "x", max_budget_usd=0.0)
     with pytest.raises(RuntimeError, match="budget"):
         await agent.run("go", model=MODEL)

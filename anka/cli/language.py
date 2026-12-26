@@ -152,6 +152,15 @@ TURKISH: Dict[str, str] = {
     "Paused: this took very many steps. Say continue to go on": (
         "Ara verildi: iş çok uzun sürdü. Sürdürmek için devam yaz"
     ),
+    "The model keeps making the same call; Anka asks it for another way": (
+        "Model aynı çağrıyı yapmaya devam ediyor; Anka başka bir yol ister"
+    ),
+    "The model's reply was cut off at its length limit; Anka asks it to go on": (
+        "Modelin yanıtı uzunluk sınırında kesildi; Anka devam etmesini ister"
+    ),
+    "The model said it would change files, but has not; Anka asks it to act": (
+        "Model dosyaları değiştireceğini söyledi, ama değiştirmedi; Anka yapmasını ister"
+    ),
     "{model} did not answer, switched to {other}": "{model} yanıt vermedi, {other} kullanılıyor",
     # Results
     "Explored": "İncelendi",

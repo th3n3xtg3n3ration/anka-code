@@ -298,7 +298,8 @@ async def test_unrelated_failure_is_not_blamed_on_a_new_file(project):
 
 async def test_a_model_that_goes_in_circles_applies_nothing(project):
     again = call("read_file", path="calc.py")
-    executor, _gateway = make(project, FIX, *[again] * 5, statuses=[])
+    # The same result five times gets a note; the sixth time stops.
+    executor, _gateway = make(project, FIX, *[again] * 6, statuses=[])
     assert not await executor.execute_autonomous_task("Implement add", "Autonomous")
     assert "stopped before the task was done" in executor.last_outcome.error
     assert (project / "calc.py").read_text() == OLD

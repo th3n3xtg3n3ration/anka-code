@@ -10,6 +10,10 @@ def call(name, /, **arguments):
     return name, arguments
 
 
+class Cut(str):
+    """A text reply that the model stopped at its length limit."""
+
+
 class ScriptedGateway:
     """Each reply is text, one call, a list of calls, an exception, or a function."""
 
@@ -48,6 +52,7 @@ class ScriptedGateway:
             prompt_tokens=10,
             completion_tokens=5,
             cost_usd=self.cost_usd,
+            finish_reason="length" if isinstance(reply, Cut) else "stop",
             tool_calls=[
                 {"id": f"c{len(self.requests)}-{i}", "name": name, "arguments": arguments}
                 for i, (name, arguments) in enumerate(calls)
