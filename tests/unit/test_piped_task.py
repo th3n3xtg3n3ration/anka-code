@@ -28,6 +28,7 @@ def test_a_dash_reads_the_task_from_a_pipe(asked):
     result = CliRunner().invoke(main.app, options, input="ş" * 100_000 + "\n")
     assert result.exit_code == 0, result.output
     assert asked == [("ş" * 100_000, "ab", True)]
+    assert 1_000 < result.output.count("ş") < 3_000  # The start of it: all took over a minute.
 
 
 @pytest.mark.parametrize("options, text", [(["-"], " \n"), (["-", "--stdin"], "x")])

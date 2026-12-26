@@ -169,6 +169,9 @@ else:
     app = None
 
 
+MAX_TASK_SHOWN = 2_000  # Characters of a task above its run; the model gets all of it.
+
+
 def _ask_account_id() -> str:
     """Ask for the Cloudflare account id, three times at most; Abort when no right one comes."""
     for _ in range(3):
@@ -885,7 +888,9 @@ if HAS_TYPER:
 
         console.print()
         console.print(f"[bold cyan]{t('Task')}[/bold cyan]")
-        console.print(f"  [bold white]{escape(task)}[/bold white]")
+        # A log of a hundred thousand characters took the terminal more than a minute.
+        shown = task if len(task) <= MAX_TASK_SHOWN else task[:MAX_TASK_SHOWN] + " …"
+        console.print(f"  [bold white]{escape(shown)}[/bold white]", highlight=False)
         if until:
             goal = t("until this succeeds: {command}", command=until.strip())
             console.print(f"  [dim]{escape(goal)}[/dim]")

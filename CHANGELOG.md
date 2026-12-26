@@ -37,6 +37,7 @@ Repaired:
 
 - When Anka was killed, the hidden browser it had opened went on running on macOS and Linux.
 - A copy of a conversation (`/fork`) also takes the long results its text points to.
+- A long task from a pipe (`anka run -`) no longer holds the terminal for a minute before it starts.
 - A link to a file that an editor sends on Windows is understood.
 
 Changed: `/fork` now asks which request to go back to and copies the files too. In a folder without
