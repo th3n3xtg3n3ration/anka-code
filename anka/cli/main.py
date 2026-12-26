@@ -74,7 +74,7 @@ from anka.execution.trajectory import check_path
 from anka.execution.untested import places
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.execution.worker import TaskWorker
-from anka.gateway import EFFORTS, AIGateway, ledger, resolve_default_model
+from anka.gateway import EFFORTS, AIGateway, free, ledger, resolve_default_model
 from anka.github import (
     GitHubError,
     comment,
@@ -418,6 +418,14 @@ if HAS_TYPER:
             console.print(f"[bold green]✓ Securely saved API key for provider '{p}' [/bold green]")
         except Exception as e:
             console.print(f"[bold red]Failed to save API key for {p}: {e}[/bold red]")
+            return
+        if p in free.ASKED:
+            try:
+                agreed = typer.confirm(free.consent_question(p), default=False)
+            except typer.Abort:
+                agreed = False  # No answer is no.
+            free.record_consent(p, agreed)
+            console.print(t("Free work may use it.") if agreed else t("Free work will not use it."))
 
     @worktree_app.command("list")
     def worktree_list() -> None:

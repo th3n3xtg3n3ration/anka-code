@@ -194,3 +194,27 @@ def test_groq_is_asked_through_its_own_address(monkeypatch):
 def test_the_source_of_a_model_is_found_by_name():
     assert free.source_of("gemini-3.6-flash").provider == "gemini"
     assert free.source_of("gpt-4o") is None
+
+
+@pytest.mark.parametrize("answer, agreed", [("y\n", True), ("n\n", False), ("", False)])
+def test_login_asks_once_and_only_a_yes_puts_the_source_in_the_chain(answer, agreed):
+    from typer.testing import CliRunner
+
+    from anka.cli.credentials import CredentialManager
+    from anka.cli.main import app
+
+    result = CliRunner().invoke(app, ["login", "--provider", "gemini", "--key", "g"], input=answer)
+    assert result.exit_code == 0, result.output
+    assert "Google uses free requests to improve its products" in result.output
+    assert CredentialManager().get_key("gemini") == "g"
+    assert ("gemini" in free.load_agreed(free.agreed_path())) is agreed
+
+
+def test_a_key_stored_without_an_answer_is_not_in_the_chain(monkeypatch):
+    gateway, _seen = gateway_with(
+        monkeypatch, agreed=(), openrouter_api_key="o", gemini_api_key="g"
+    )
+    creds = Credentials(openrouter_api_key="o", gemini_api_key="g", groq_api_key="q")
+    assert gateway._free_chain(creds) == [router.FREE_MODEL]
+    free.record_consent("groq", True)
+    assert "openai/gpt-oss-120b" in gateway._free_chain(creds)

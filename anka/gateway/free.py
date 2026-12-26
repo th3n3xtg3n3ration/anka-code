@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, Optional, Set, Tuple
 
+from anka.cli.language import t
 from anka.workspace import atomic_write, config_root
 
 CHECKED = "2026-12-26"
@@ -156,6 +157,28 @@ def save_rests(rests: Dict[str, float], path: Path) -> None:
 
 def _is_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+# Providers whose free use the user is asked about at login; the answer decides the chain.
+ASKED = ("gemini", "groq", "zai", "cloudflare")
+
+
+def consent_question(provider: str) -> str:
+    """Say, in one plain question, what agreeing to free use of a provider's key means."""
+    if provider == "gemini":
+        return t(
+            "Use it for free work? Google uses free requests to improve its products."
+            " Only if billing is off in this project."
+        )
+    if provider == "groq":
+        return t("Use it for free work? Only with the free plan: a paid plan's key costs money.")
+    return t("Use it for free work? Only the free models Anka lists are used.")
+
+
+def record_consent(provider: str, agreed: bool, path: Optional[Path] = None) -> None:
+    path = path or agreed_path()
+    names = load_agreed(path)
+    save_agreed(names | {provider} if agreed else names - {provider}, path)
 
 
 def agreed_path() -> Path:
