@@ -405,6 +405,12 @@ Anka reads `AGENTS.md` (or `ANKA.md`, `CLAUDE.md`) in the project folder and
 `.windsurf/rules`, and `.kiro/steering`. In your settings, `instructions: others: false`
 turns those off. `/init` writes a first version, and
 `/remember always use tabs` adds a note to the project's file or to your own.
+A project someone else made can steer Anka too: its instruction files, skills, agents, commands
+and `.anka.yaml`. The first console in such a folder asks once whether to use them; you can say
+yes, no for now, or show them first. A yes is kept for the folder, and a file that is later
+added or changed is asked about by name. Without a terminal (`anka run`, pipes, CI, the desktop)
+nothing is asked and the project's files are used as before.
+Hidden characters in files, instructions and skills are shown as marks such as `<U+202E>`.
 Notes are kept between conversations; `memory: false` in your settings stops Anka from
 keeping them.
 A note carries what Anka saw: the date, the conversation, and, if it says how to run
