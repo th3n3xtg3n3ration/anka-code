@@ -1,6 +1,6 @@
 # Known limits
 
-What Anka Code cannot do yet, or where you should be careful. Version 0.27.
+What Anka Code cannot do yet, or where you should be careful. Version 0.28.
 
 | Area | Limit |
 | --- | --- |
@@ -14,6 +14,9 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.27.
 | Own agents | They advise and cannot change files. `tools` in files made for other programs is ignored. |
 | GitHub | `anka issue` needs the GitHub CLI and works with the remote `origin`. `anka ci` reads GitHub Actions only, not checks of other services. |
 | `anka screen` | Read-only: approvals and changes stay in the terminal. A rename shows as one deleted and one new file. |
+| Anka Desktop | Tried on macOS only. It shows what happened since the window was opened; earlier conversations are in the console. Linux needs GTK or Qt. |
+| Plugins | Hooks and MCP servers of a plugin are left out and named. The download from Git has no size limit of its own; the plugin itself has. |
+| Language servers | They must be installed already. Not on Windows, because there is no sandbox to run them in. |
 | Sub-agents | At most six per request. A local model works on their tasks one after the other. |
 | `/goal` | The command runs in the sandbox, so it cannot need the network. Anka notices when the work changed the script that the command starts, but not what that script reads in turn. |
 | `anka review` | Only committed changes, up to 150,000 characters of diff. Tried with stand-ins for GitHub, not yet on real pull requests. |

@@ -861,5 +861,9 @@
 "yes": "はい",
 "uncommitted or ignored files": "コミットされていないファイルや無視されているファイル",
 "{name} has commits that are not merged into the main folder yet": "{name} には、まだメインのフォルダに取り込まれていない commit があります",
-"{name} has uncommitted or ignored files; commit or remove them first": "{name} にはコミットされていないファイルや無視されているファイルがあります。先にコミットするか削除してください"
+"{name} has uncommitted or ignored files; commit or remove them first": "{name} にはコミットされていないファイルや無視されているファイルがあります。先にコミットするか削除してください",
+"Anka Desktop needs pywebview. Install it with: {command}": "Anka Desktop には pywebview が必要です。インストール: {command}",
+"Anka Desktop needs pywebview, which draws its window. Install it now?": "Anka Desktop のウィンドウ表示には pywebview が必要です。今インストールしますか?",
+"Installing pywebview": "pywebview をインストール中",
+"pywebview could not be installed: {problem}": "pywebview をインストールできませんでした: {problem}"
 }

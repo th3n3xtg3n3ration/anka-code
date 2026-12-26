@@ -861,5 +861,9 @@
 "yes": "是",
 "uncommitted or ignored files": "未提交或被忽略的文件",
 "{name} has commits that are not merged into the main folder yet": "{name} 中有尚未合并到主文件夹的 commit",
-"{name} has uncommitted or ignored files; commit or remove them first": "{name} 中有未提交或被忽略的文件；请先提交或删除它们"
+"{name} has uncommitted or ignored files; commit or remove them first": "{name} 中有未提交或被忽略的文件；请先提交或删除它们",
+"Anka Desktop needs pywebview. Install it with: {command}": "Anka Desktop 需要 pywebview。安装命令：{command}",
+"Anka Desktop needs pywebview, which draws its window. Install it now?": "Anka Desktop 需要 pywebview 来绘制窗口。现在安装吗？",
+"Installing pywebview": "正在安装 pywebview",
+"pywebview could not be installed: {problem}": "无法安装 pywebview：{problem}"
 }

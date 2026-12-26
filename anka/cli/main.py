@@ -588,10 +588,18 @@ if HAS_TYPER:
         folder: Optional[Path] = typer.Argument(None, help="Project folder to open first"),
     ) -> None:
         """Open Anka Desktop: projects, conversations, changes and specs in a window."""
-        from anka.desktop import DesktopError, run
+        from anka.desktop import DesktopError, install, run
 
         if folder is not None and not folder.is_dir():
             raise typer.BadParameter(f"Folder does not exist: {folder}")
+        if not install.installed() and sys.stdin.isatty() and sys.stdout.isatty():
+            question = t("Anka Desktop needs pywebview, which draws its window. Install it now?")
+            if typer.confirm(question, default=False):
+                typer.echo(t("Installing pywebview"))
+                if problem := install.install():
+                    said = t("pywebview could not be installed: {problem}", problem=problem)
+                    typer.echo(said, err=True)
+                    raise typer.Exit(1)
         try:
             run(folder.resolve() if folder is not None else None)
         except DesktopError as exc:

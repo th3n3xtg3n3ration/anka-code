@@ -58,7 +58,10 @@ TURKISH: Dict[str, str] = {
     "The engine is not running": "Motor çalışmıyor",
     "The engine did not answer in time": "Motor zamanında yanıt vermedi",
     "The engine refused the request": "Motor isteği reddetti",
-    "Anka Desktop needs pywebview. Install it with: pip install 'anka-code[desktop]'": "Anka Masaüstü pywebview gerektirir. Şöyle kur: pip install 'anka-code[desktop]'",
+    "Anka Desktop needs pywebview. Install it with: {command}": "Anka Masaüstü pywebview ister. Şöyle kur: {command}",
+    "Anka Desktop needs pywebview, which draws its window. Install it now?": "Anka Masaüstü, penceresini çizen pywebview'e ihtiyaç duyuyor. Şimdi kurayım mı?",
+    "Installing pywebview": "pywebview kuruluyor",
+    "pywebview could not be installed: {problem}": "pywebview kurulamadı: {problem}",
     "Anka Desktop is opening.": "Anka Masaüstü açılıyor.",
     # The box
     "Ready": "Hazır",

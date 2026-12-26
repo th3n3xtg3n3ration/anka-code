@@ -15,6 +15,7 @@ is true and a test or a measurement shows it. Work goes from the top down; the f
 | ✅ | **Plain words** | Say what you want in any language; no command to learn, with small models too. |
 | ✅ | **Screen** | `anka screen` shows the work in the browser. |
 | ✅ | **Side by side** | `anka --worktree`, and MCP prompts and resources. |
+| ✅ | **Plugins** | `anka plugin add owner/repo` brings commands, skills and agents, and installing runs nothing. |
 
 ## The road to 1.0
 

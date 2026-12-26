@@ -3,6 +3,37 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.28.0 (2026-12-26)
+
+New for you:
+
+- **Anka Desktop.** `anka desktop`, or "open the desktop app", opens a window of its own: your
+  projects and conversations, the plan, each step, the changes as diffs, the specs with their
+  tasks, and the questions Anka asks. It offers to install what it needs. Tried on macOS; Windows
+  and Linux are new and not yet tried by hand.
+- **Plugins.** `anka plugin add owner/repo` brings commands, skills and agents, also from plugins
+  made for other agents. You see what is in one before you say yes, and installing runs nothing.
+- **Language servers.** If one for your language is installed, Anka sees the errors an edit causes in
+  other files right away, and finds definitions and uses by type instead of by name.
+- **Anka looks at the page it builds.** It opens a local page in a headless Chrome, sees the
+  picture, the errors and what does not fit, and corrects it. The page reaches nothing else.
+- **Several tries, the best one wins.** With `--attempts`, a try whose new test fails on the old
+  code and passes on the new one is taken; without such proof, the best of them.
+
+Better with small and free models:
+
+- An empty or cut-off reply is asked for again in other words, and a provider that is busy in the
+  middle of a task is waited for instead of losing the work.
+- A model that goes in circles first hears of another way; only then does Anka stop, and it still
+  runs the checks. A model that only says it will change something is asked to do it.
+- Calls written as text in more forms, other agents' names for tools, and edits that are nearly
+  right (typographic quotes, `...` for lines left out) are read as they were meant, where only one
+  meaning is possible. A file is never replaced by one that says "the rest is unchanged".
+- Local models get a shorter list of tools, summaries that fit their window, and the places in the
+  code whose names fit the request.
+
+Also: `anka bench` has 18 more hard tasks, 30 in all, and takes `--attempts`.
+
 ## 0.27.0 (2026-12-26)
 
 New for you:

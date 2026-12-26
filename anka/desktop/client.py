@@ -111,7 +111,7 @@ class AcpClient:
             with self._lock:
                 replies, self._replies = self._replies, {}
             for reply in replies.values():
-                reply({"id": None, "error": {"code": -32603, "message": "engine stopped"}})
+                reply({"id": None, "error": {"code": -32603, "message": t("The engine stopped")}})
             if self._process is process:
                 self._on_exit()
 

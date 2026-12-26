@@ -422,10 +422,9 @@ end; a file of a process that has stopped is ignored. The page follows your lang
 ## Anka Desktop
 
 `anka desktop` opens a window with your projects, their conversations, the changes, the specs
-and the queue. It is an app, not a page in the browser, and it needs pywebview:
+and the queue. It is an app, not a page in the browser:
 
 ```bash
-pip install "anka-code[desktop]"
 anka desktop ~/my-project   # the folder opens first; leave it out to pick one in the window
 ```
 
@@ -433,6 +432,9 @@ Each open project runs its own engine, the same one as `anka acp`, so approval, 
 the budget and the hiding of secrets work as in the console. Undo is the console's `/undo`.
 Spec runs are `anka spec run`. The folders you open are remembered in the Anka folder; a
 folder that no longer exists is dropped. In the console, `/desktop` opens the window too.
+
+The window is drawn by [pywebview](https://pywebview.flowrl.com). The first time, Anka asks
+whether to install it next to itself. On Linux it also needs GTK or Qt from your distribution.
 
 ## Working without you
 
@@ -628,7 +630,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
-      - uses: th3n3xtg3n3ration/anka-code@v0.27.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.28.0
         with:
           pull-request: ${{ github.event.pull_request.number }}
           model: openrouter/free

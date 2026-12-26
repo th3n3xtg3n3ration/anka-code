@@ -72,6 +72,10 @@ anka
   can take over when a cheap one fails.
 - **Shares the work.** Up to four sub-agents take whole tasks at the same time, on copies
   of the project; you approve what comes back.
+- **Has a window of its own.** `anka desktop` shows projects, conversations, changes and specs
+  in an app, where you ask, allow and take back.
+- **Looks at its web pages.** Anka opens the page it changed, sees what is wrong, and corrects it.
+- **Takes plugins.** `anka plugin add owner/repo` brings commands, skills and agents.
 - **Shows it on a screen.** `anka screen --open` is a local page with the running plan, the
   task queue, specs, and changes.
 - **Solves GitHub issues.** `anka issue 12`, or a label, leads to a tested pull request.
@@ -129,7 +133,7 @@ The small phoenix in the corner shows what Anka is doing.
 - [Architecture](docs/architecture.md) and [known limits](docs/limits.md)
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-Anka Code is young: version 0.24 is an alpha. Use it in projects under version
+Anka Code is young: version 0.28 is an alpha. Use it in projects under version
 control, and read its changes before you ship them.
 
 ## License

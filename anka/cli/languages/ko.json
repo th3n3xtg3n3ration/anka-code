@@ -861,5 +861,9 @@
 "yes": "예",
 "uncommitted or ignored files": "커밋되지 않았거나 무시된 파일",
 "{name} has commits that are not merged into the main folder yet": "{name}에 아직 메인 폴더에 합쳐지지 않은 커밋이 있습니다",
-"{name} has uncommitted or ignored files; commit or remove them first": "{name}에 커밋되지 않았거나 무시된 파일이 있습니다. 먼저 커밋하거나 삭제하세요"
+"{name} has uncommitted or ignored files; commit or remove them first": "{name}에 커밋되지 않았거나 무시된 파일이 있습니다. 먼저 커밋하거나 삭제하세요",
+"Anka Desktop needs pywebview. Install it with: {command}": "Anka Desktop에는 pywebview가 필요합니다. 설치: {command}",
+"Anka Desktop needs pywebview, which draws its window. Install it now?": "Anka Desktop의 창을 그리려면 pywebview가 필요합니다. 지금 설치할까요?",
+"Installing pywebview": "pywebview 설치 중",
+"pywebview could not be installed: {problem}": "pywebview를 설치하지 못했습니다: {problem}"
 }

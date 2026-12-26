@@ -861,5 +861,9 @@
 "yes": "oui",
 "uncommitted or ignored files": "fichiers non commités ou ignorés",
 "{name} has commits that are not merged into the main folder yet": "{name} contient des commits pas encore fusionnés dans le dossier principal",
-"{name} has uncommitted or ignored files; commit or remove them first": "{name} contient des fichiers non commités ou ignorés ; commitez-les ou supprimez-les d'abord"
+"{name} has uncommitted or ignored files; commit or remove them first": "{name} contient des fichiers non commités ou ignorés ; commitez-les ou supprimez-les d'abord",
+"Anka Desktop needs pywebview. Install it with: {command}": "Anka Desktop a besoin de pywebview. Pour l’installer : {command}",
+"Anka Desktop needs pywebview, which draws its window. Install it now?": "Anka Desktop a besoin de pywebview, qui dessine sa fenêtre. L’installer maintenant ?",
+"Installing pywebview": "Installation de pywebview",
+"pywebview could not be installed: {problem}": "Impossible d’installer pywebview : {problem}"
 }

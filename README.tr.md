@@ -72,6 +72,10 @@ anka
   başaramazsa daha güçlüsü devralabilir.
 - **İşi paylaştırır.** En çok dört alt ajan, projenin kopyaları üzerinde aynı anda çalışır;
   sonuçlar projene sen onaylayınca girer.
+- **Kendi penceresi var.** `anka desktop` projeleri, konuşmaları, değişiklikleri ve belirtimleri
+  bir uygulamada gösterir; oradan ister, izin verir, geri alırsın.
+- **Yaptığı sayfaya bakar.** Değiştirdiği web sayfasını açar, neyin bozuk olduğunu görür ve düzeltir.
+- **Eklenti alır.** `anka plugin add sahip/depo` komutlar, beceriler ve ajanlar getirir.
 - **Ekranda gösterir.** `anka screen --open`, süren planı, görev kuyruğunu, belirtimleri ve
   değişiklikleri gösteren yerel bir sayfa açar.
 - **GitHub sorunlarını çözer.** `anka issue 12` ya da bir etiket, test edilmiş bir
@@ -128,7 +132,7 @@ Ayrıntılı belgeler İngilizcedir.
 - [Mimari](docs/architecture.md) ve [bilinen sınırlar](docs/limits.md)
 - [Güvenlik](SECURITY.md) · [Katkı](CONTRIBUTING.md) · [Değişiklikler](CHANGELOG.md)
 
-Anka Code daha genç: 0.24 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
+Anka Code daha genç: 0.28 bir alfa sürümü. Sürüm kontrolündeki projelerde kullan ve
 değişiklikleri yayına almadan önce oku.
 
 ## Lisans

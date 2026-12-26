@@ -988,8 +988,19 @@ class AnkaInteractiveShell:
 
     async def _command_desktop(self, _argument: str) -> None:
         """Open the desktop window in its own process, so the console keeps working."""
+        from anka.desktop import install
         from anka.desktop.client import anka_command
 
+        if not install.installed():
+            question = t("Anka Desktop needs pywebview, which draws its window. Install it now?")
+            options = [Option("", t("No"), key="n"), Option("yes", t("Yes"), key="y")]
+            if not await self.screen.choose_async(question, options, ""):
+                return
+            self.console.print(Text(t("Installing pywebview"), LOOK.muted))
+            if problem := await asyncio.to_thread(install.install):
+                said = t("pywebview could not be installed: {problem}", problem=printable(problem))
+                self.console.print(f"[red]{escape(said)}[/red]")
+                return
         command = anka_command("desktop", str(self.root_path))
         try:
             subprocess.Popen(

@@ -2,16 +2,18 @@
 
 The window is pywebview's, and it shows one page that is kept inside the program. Each open
 project has its own `anka acp` engine, so the page is only a view: the work, the approvals and
-the sandbox are the engine's. pywebview is an optional extra: `pip install "anka-code[desktop]"`.
+the sandbox are the engine's. pywebview is an optional extra; `anka desktop` offers to install it.
 """
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 from typing import Optional
 
 from anka.cli import language
 from anka.cli.language import t
+from anka.desktop.install import install_command
 
 
 class DesktopError(RuntimeError):
@@ -23,7 +25,8 @@ def run(folder: Optional[Path] = None) -> None:
     try:
         import webview
     except ImportError as exc:
-        hint = t("Anka Desktop needs pywebview. Install it with: pip install 'anka-code[desktop]'")
+        command = " ".join(shlex.quote(part) for part in install_command())
+        hint = t("Anka Desktop needs pywebview. Install it with: {command}", command=command)
         raise DesktopError(hint) from exc
     from anka.desktop.api import Api
     from anka.desktop.page import render
@@ -41,6 +44,8 @@ def run(folder: Optional[Path] = None) -> None:
     api._window = window  # Set after creation: pywebview needs the api to make the window.
     try:
         webview.start()
+    except webview.errors.WebViewException as exc:  # Linux without GTK or Qt, for one.
+        raise DesktopError(str(exc)) from exc
     finally:
         api._shutdown()
 

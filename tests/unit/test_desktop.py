@@ -278,8 +278,26 @@ def test_a_diff_becomes_lines_with_their_numbers():
 
 def test_without_pywebview_the_window_says_how_to_install_it(monkeypatch):
     monkeypatch.setitem(sys.modules, "webview", None)
-    with pytest.raises(DesktopError, match="anka-code\\[desktop\\]"):
+    with pytest.raises(DesktopError, match="pip.*pywebview"):
         run(None)
+
+
+def test_the_console_offers_to_install_what_the_window_needs(monkeypatch):
+    from typer.testing import CliRunner
+
+    from anka.cli import main
+    from anka.desktop import install
+
+    tried = []
+    monkeypatch.setitem(sys.modules, "webview", None)
+    monkeypatch.setattr(install, "install", lambda: tried.append(1) or "no network")
+    # Not a terminal: nobody can answer, so nothing is installed.
+    result = CliRunner().invoke(main.app, ["desktop"])
+    assert result.exit_code == 1 and not tried
+    assert install.installed() is False
+    monkeypatch.setattr(install.importlib.util, "find_spec", lambda _name: None)
+    monkeypatch.setattr(install.shutil, "which", lambda _name: "/bin/uv")
+    assert install.install_command()[:3] == ["/bin/uv", "pip", "install"]
 
 
 def test_a_project_cannot_put_its_own_modules_into_the_engine(project):
