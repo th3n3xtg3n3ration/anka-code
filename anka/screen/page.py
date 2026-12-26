@@ -54,7 +54,7 @@ a { color: var(--acc); }
 /* Hero band: the top bar, then what is running now */
 .band {
   background: var(--hero); color: var(--heroink);
-  padding: 0 clamp(16px, 4vw, 48px) 36px;
+  padding: 0 clamp(16px, 4vw, 48px) 28px;
 }
 .topbar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px;
@@ -66,26 +66,32 @@ a { color: var(--acc); }
 .sub { font-size: 14px; color: var(--herosub); }
 .stamp { margin-left: auto; font-size: 14px; color: var(--herosub); }
 .stamp.failed { color: var(--heroink); font-weight: 600; }
-.now { display: flex; flex-direction: column; gap: 32px; }
-.stack { display: flex; flex-direction: column; gap: 32px; }
-.hero { display: flex; flex-wrap: wrap; align-items: center; gap: 24px 48px; }
-.hero-main { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.now { display: flex; flex-direction: column; gap: 26px; padding-top: 16px; }
+.stack { display: flex; flex-direction: column; gap: 26px; }
+.hero {
+  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
+  gap: 20px 48px;
+}
+.hero.idle { align-items: center; gap: 16px 28px; }
+.hero.idle .hero-main { flex-basis: 260px; }
+.doing { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.hero-main { flex: 1 1 min(420px, 100%); min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 h1 {
-  margin: 0; font-size: clamp(28px, 4vw, 44px); line-height: 1.1;
+  margin: 0; font-size: clamp(24px, 3vw, 34px); line-height: 1.1;
   letter-spacing: -0.02em; text-wrap: balance;
 }
 .lede { margin: 0; font-size: 17px; line-height: 1.5; max-width: 56ch; color: var(--herosub); }
-.nowline { font-size: 19px; line-height: 1.4; }
+.nowline { min-width: 0; font-size: 19px; line-height: 1.4; }
 .target { font: 15px/1.4 var(--mono); color: var(--herosub); }
 .ask {
-  display: flex; flex-wrap: wrap; align-self: flex-start; align-items: baseline; gap: 4px 14px;
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; min-width: 0;
   background: var(--btn); color: var(--btnink); padding: 10px 14px; font-size: 17px; max-width: 100%;
 }
 .ask span { font-size: 15px; }
-.facts { display: flex; flex-wrap: wrap; gap: 10px 32px; margin: 4px 0 0; }
+.facts { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 0; }
 .facts dt { font-size: 13px; color: var(--herosub); }
 .facts dd {
-  margin: 0; font: 600 17px/1.4 var(--mono); font-variant-numeric: tabular-nums;
+  margin: 0; font: 600 16px/1.4 var(--mono); font-variant-numeric: tabular-nums;
 }
 .bird { display: block; flex: none; max-width: 100%; height: auto; }
 .hero-bird { --px-b: var(--hero-b); --px-y: var(--hero-b); --px-m: var(--hero-m); }
@@ -107,7 +113,7 @@ h1 {
 }
 .track.many { grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
 .step { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.bar { position: relative; height: 12px; background: var(--track); overflow: hidden; }
+.bar { position: relative; height: 8px; background: var(--track); overflow: hidden; }
 .step.done .bar { background: var(--heroink); }
 .bar i { display: none; position: absolute; left: 0; top: 0; bottom: 0; width: 50%; background: var(--btn); }
 .step.current .bar i { display: block; }
@@ -123,7 +129,7 @@ h1 {
 .agents li { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .agent-name { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .agent-sub { font-size: 14px; color: var(--herosub); overflow-wrap: anywhere; }
-.sub-bird { --px-b: var(--hero-b); display: block; flex: none; height: 30px; width: auto; }
+.sub-bird { --px-b: var(--hero-b); display: block; flex: none; height: 24px; width: auto; }
 .others { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--track); }
 .others li {
   display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline;
@@ -462,7 +468,7 @@ progress::-moz-progress-bar { background: var(--good); }
   function drawBird(mood, set, label, hero) {
     var look = MOODS[mood] || MOODS.think;
     var width = look.props ? 14 : 8;
-    var px = hero ? (window.matchMedia("(max-width: 600px)").matches ? 13 : 22) : 5;
+    var px = hero ? (mood === "sleep" ? 9 : 6) : 4;
     var svg = document.createElementNS(SVG_NS, "svg");
     svg.setAttribute("viewBox", "0 0 " + width + " 6");
     svg.setAttribute("width", width * px);
@@ -582,12 +588,15 @@ progress::-moz-progress-bar { background: var(--good); }
     var action = actionOf(run);
     var stack = el("div", "stack");
     var hero = el("div", "hero");
-    hero.appendChild(drawBird(moodOf(run), null, action.text, true));
     var main = el("div", "hero-main");
     main.appendChild(el("h1", "", run.title || T("untitled")));
-    main.appendChild(run.waiting ? askBox(run.waiting) : nowLine(action));
-    main.appendChild(factsOf(run));
+    // The bird stands next to the words that say what it is doing.
+    var doing = el("div", "doing");
+    doing.appendChild(drawBird(moodOf(run), null, null, true));
+    doing.appendChild(run.waiting ? askBox(run.waiting) : nowLine(action));
+    main.appendChild(doing);
     hero.appendChild(main);
+    hero.appendChild(factsOf(run));
     stack.appendChild(hero);
     if (run.plan.length) { stack.appendChild(planTrack(run.plan)); }
     if (run.subagents.length) { stack.appendChild(agentList(run.subagents)); }
@@ -609,7 +618,7 @@ progress::-moz-progress-bar { background: var(--good); }
   }
 
   function idleHero() {
-    var hero = el("div", "hero");
+    var hero = el("div", "hero idle");
     hero.appendChild(drawBird("sleep", null, T("resting"), true));
     var main = el("div", "hero-main");
     main.appendChild(el("h1", "", T("idle_title")));
