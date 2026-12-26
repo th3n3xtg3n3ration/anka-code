@@ -30,6 +30,8 @@ class Decision:
 
     allowed: bool
     always: bool = False
+    # Why the user said no, in their own words; the work goes on with it.
+    reason: str = ""
 
 
 class AgentEvents:

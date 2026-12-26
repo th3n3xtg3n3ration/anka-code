@@ -865,6 +865,8 @@ TURKISH: Dict[str, str] = {
     "Put aside. Ctrl+S in the empty box brings it back": "Bir kenara konuldu. Boş kutuda Ctrl+S geri getirir",
     "No request is put aside": "Bir kenara konmuş bir istek yok",
     "Not kept: it looks like it holds a secret": "Saklanmadı: gizli bilgi içeriyor gibi görünüyor",
+    "No, and say why": "Hayır, nedenini yaz",
+    "Why not? Type it and press Enter. Esc or an empty line stops here.": "Neden olmasın? Yaz ve Enter'a bas. Esc ya da boş satır burada durdurur.",
     "{name} is not attached: it may hold secrets": "{name} eklenmedi: gizli bilgi içerebilir",
     "{name} cannot be read as text": "{name} metin olarak okunamıyor",
     "The range {first}-{last} of {name} is backwards": "{name} içindeki {first}-{last} aralığı ters",

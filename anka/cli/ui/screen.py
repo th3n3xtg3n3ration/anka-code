@@ -37,6 +37,8 @@ from anka.cli.ui.select import MenuView, Option
 from anka.cli.ui.style import clip
 
 FRAME_SECONDS = 0.1
+# A reason for a refusal is a sentence, not a file.
+MAX_REASON = 500
 # Terminals that know this mode show a redraw at once instead of flickering.
 BEGIN_SYNC, END_SYNC = "\x1b[?2026h", "\x1b[?2026l"
 PASTE_LINES = 12
@@ -86,6 +88,8 @@ class Screen(TerminalComposer):
         self.later: List[str] = []
         # Taken back for editing; the console skips them when its turn comes.
         self.withdrawn: List[str] = []
+        # Why the user refuses something, typed in the box while the work waits for it.
+        self._reason: Optional[asyncio.Future[str]] = None
         self.busy = False
         # Return what to show while working; None shows nothing.
         self.live: Callable[[], Optional[RenderableType]] = lambda: None
@@ -281,6 +285,18 @@ class Screen(TerminalComposer):
     def _note_typing(self, _buffer: Any) -> None:
         self._typed_at = time.monotonic()
 
+    async def ask_reason(self, title: str) -> str:
+        """Let the user type a reason in the box; "" when none is typed or Escape is pressed."""
+        if not self.app.is_running:
+            return ""
+        self._reason = asyncio.get_running_loop().create_future()
+        self.console.print(Text(title, LOOK.warn))
+        try:
+            return await self._reason
+        finally:
+            self._reason = None
+            self.buffer.reset()
+
     async def with_terminal(self, work: Callable[[], Any]) -> Any:
         """Hand the whole terminal to ``work``, which runs in a thread."""
         if self._loop is None:
@@ -292,6 +308,9 @@ class Screen(TerminalComposer):
 
     def _submit(self) -> None:
         text = self.buffer.text
+        if self._reason is not None and not self._reason.done():
+            self._reason.set_result(" ".join(text.split())[:MAX_REASON])
+            return
         if not text.strip():
             return
         self.buffer.append_to_history()
@@ -307,7 +326,13 @@ class Screen(TerminalComposer):
         bindings = KeyBindings()
         listing = Condition(lambda: self.buffer.complete_state is not None)
 
-        @bindings.add("escape", filter=~listing & Condition(lambda: self.busy))
+        asking_reason = Condition(lambda: self._reason is not None and not self._reason.done())
+
+        @bindings.add("escape", filter=asking_reason)
+        def _no_reason(_event) -> None:
+            self._reason.set_result("")
+
+        @bindings.add("escape", filter=~listing & Condition(lambda: self.busy) & ~asking_reason)
         def _stop(_event) -> None:
             self.on_interrupt()
 

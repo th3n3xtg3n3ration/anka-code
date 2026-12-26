@@ -622,11 +622,18 @@ class AgentView(AgentEvents):
             self.console.print(
                 Text(f"  {t('A rule asks about this: {rule}', rule=request.asked_by)}", LOOK.warn)
             )
-        answer = await self._question(
-            title, [yes, no] if request.asked_by else [yes, always, no], request.kind, request.title
-        )
+        choices = [yes, no] if request.asked_by else [yes, always, no]
+        why = Option("why", t("No, and say why"), key="w")
+        answer = await self._question(title, [*choices, why], request.kind, request.title)
         if answer == "always" and request.kind == "edit":
             self.on_always()
+        if answer == "why":
+            # The reason is the user's own words; the work goes on with it, unlike a plain no.
+            reason = await self.screen.ask_reason(
+                t("Why not? Type it and press Enter. Esc or an empty line stops here.")
+            )
+            self.step_started = self.last_output = time.monotonic()
+            return Decision(False, reason=reason)
         self.step_started = self.last_output = time.monotonic()
         return Decision(answer in {"yes", "always"}, always=answer == "always")
 
