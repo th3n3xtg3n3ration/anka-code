@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 from typing import Any, Dict, List
+from urllib.parse import urlsplit
 
 from rich.cells import cell_len, set_cell_size
 from rich.console import Console, ConsoleOptions, RenderResult
@@ -16,6 +17,7 @@ from rich.table import Table
 from rich.text import Text
 from rich.theme import Theme, ThemeStackError
 
+from anka.cli.ui.diagram import draw
 from anka.cli.ui.palette import LOOK
 
 
@@ -88,6 +90,10 @@ class _PlainCode(CodeBlock):
     """Code without the blank lines and background Rich adds."""
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        drawn = draw(str(self.text)) if self.lexer_name == "mermaid" else None
+        if drawn is not None:
+            yield Text(drawn)
+            return
         yield Syntax(
             str(self.text).rstrip(),
             self.lexer_name,
@@ -118,7 +124,7 @@ class AnswerMarkdown(Markdown):
     }
 
     def __init__(self, text: str) -> None:
-        super().__init__(printable(text), code_theme="ansi_dark")
+        super().__init__(show_link_targets(printable(text)), code_theme="ansi_dark")
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         # Rich starts lists with a blank line; the caller decides about spacing.
@@ -139,6 +145,42 @@ class AnswerMarkdown(Markdown):
 
 
 FENCE = re.compile(r"^\s*(```|~~~)")
+LINK = re.compile(r"\[([^\]\n]+)\]\(([^)\s]+)\)")
+ADDRESS = re.compile(r"^(?:[a-z]+://|www\.)|^[\w-]+(?:\.[\w-]+)+(?:[/:?]|$)", re.IGNORECASE)
+
+
+def _host(address: str) -> str:
+    """The host of an address as a reader sees it; ``www.`` does not count."""
+    if "://" not in address:
+        address = "//" + address
+    host = (urlsplit(address).hostname or "").lower()
+    return host[4:] if host.startswith("www.") else host
+
+
+def show_link_targets(text: str) -> str:
+    """Show where a link really goes when its text names another address.
+
+    ``[bank.example](https://evil.example)`` is written out with its real target as
+    plain text, so the reader cannot be sent elsewhere by a link that looks safe.
+    Code blocks are left as they are.
+    """
+    lines, fenced = [], False
+    for line in text.split("\n"):
+        if FENCE.match(line):
+            fenced = not fenced
+        elif not fenced and "](" in line:
+            line = LINK.sub(lambda m: _checked_link(m.group(1), m.group(2)), line)
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _checked_link(label: str, target: str) -> str:
+    if not ADDRESS.match(label.strip()):
+        return f"[{label}]({target})"
+    scheme = urlsplit(target).scheme.lower()
+    if scheme in ("http", "https") and _host(label.strip()) == _host(target):
+        return f"[{label}]({target})"
+    return f"{label} ({target})"
 
 
 def split_complete_blocks(text: str) -> int:
