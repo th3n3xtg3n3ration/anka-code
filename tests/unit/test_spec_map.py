@@ -473,3 +473,61 @@ def test_a_gap_stays_while_the_wording_of_its_own_requirement_does(tmp_path):
     )
     reword(spec, "return their sum", "return their total")  # Only requirement 1 changed.
     assert [gap["requirement"] for gap in specs.spec_map(tmp_path, spec)["gaps"]] == ["2"]
+
+
+def test_a_missing_case_is_added_as_the_next_criterion_and_the_story_stays(tmp_path):
+    spec = make(tmp_path)
+    document = specs.add_criterion(REQUIREMENTS, "1", "IF the sum overflows THEN refuse it")
+    lines = document.splitlines()
+    assert "**User Story:** As a user, I want sums, so that I can count." in lines
+    index = lines.index("2. IF a value is not a number THEN THE SYSTEM SHALL refuse it")
+    assert lines[index + 1] == "3. IF the sum overflows THEN refuse it"
+    assert lines[index + 2] == ""  # The next requirement is not touched.
+    assert "### Requirement 2: Showing" in lines
+
+
+def test_a_requirement_without_criteria_gets_a_list_with_the_case_in_the_file_s_line_ends(tmp_path):
+    without = REQUIREMENTS.replace(
+        "#### Acceptance Criteria\n\n1. WHEN the sum is known THE SYSTEM SHALL show it\n", ""
+    )
+    crlf = without.replace("\n", "\r\n")
+    document = specs.add_criterion(crlf, "2", "WHEN the sum is zero THE SYSTEM SHALL show 0")
+    assert (
+        "#### Acceptance Criteria\r\n\r\n1. WHEN the sum is zero THE SYSTEM SHALL show 0\r\n"
+        in document
+    )
+    assert document.count("\r\n") == document.count("\n")  # No line of the file lost its end.
+
+
+def test_a_criterion_is_worded_again_under_its_number_and_the_map_lists_it(tmp_path):
+    document = specs.set_criterion(
+        REQUIREMENTS, "1.2", "IF a value is text THEN THE SYSTEM SHALL refuse it"
+    )
+    assert "2. IF a value is text THEN THE SYSTEM SHALL refuse it\n" in document
+    assert specs.set_criterion(REQUIREMENTS, "1.9", "x") is None
+    spec = make(tmp_path)
+    [first] = [item for item in specs.spec_map(tmp_path, spec)["requirements"] if item["n"] == "1"]
+    assert first["criteria"] == [
+        {"n": "1.1", "text": "WHEN two numbers are given THE SYSTEM SHALL return their sum"},
+        {"n": "1.2", "text": "IF a value is not a number THEN THE SYSTEM SHALL refuse it"},
+    ]
+
+
+def test_the_story_is_the_only_line_a_sentence_changes(tmp_path):
+    document = specs.set_sentence(
+        REQUIREMENTS, "2", "As a user, I want the total, so that I can read it."
+    )
+    assert "**User Story:** As a user, I want the total, so that I can read it.\n" in document
+    assert "1. WHEN the sum is known THE SYSTEM SHALL show it" in document
+
+
+def test_a_gap_for_a_requirement_still_applies_after_a_criterion_is_added_to_it(tmp_path):
+    spec = make(tmp_path)
+    specs.save_gaps(spec, [{"requirement": "2", "kind": "missing", "text": "say what zero shows"}])
+    before = spec.read("requirements.md")
+    after = specs.add_criterion(before, "2", "WHEN the sum is zero THE SYSTEM SHALL show 0")
+    spec.path("requirements.md").write_text(after, encoding="utf-8")
+    specs.carry_gaps(spec, before, after, "2")
+    assert [gap["text"] for gap in specs.spec_map(tmp_path, spec)["gaps"]] == [
+        "say what zero shows"
+    ]

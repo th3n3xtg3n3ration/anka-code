@@ -1103,15 +1103,18 @@
     )
     const rows = found.map(specNote)
     if (state.commenting === key) rows.push(commentForm(root, path, 'new', passage.line, { spec: spec.id }))
+    // The button shows on hover and keyboard focus, or always when the passage has a comment; not on headings.
+    const heading = /^\s*#/.test(passage.lines[0] || '')
+    const offered = !heading || found.length > 0
     return node(
       'section',
       { class: 'passage' },
       text,
-      state.commenting === key
+      state.commenting === key || !offered
         ? ''
         : node('button', {
             type: 'button',
-            class: 'btn link passage-comment',
+            class: found.length ? 'btn link passage-comment has-note' : 'btn link passage-comment',
             text: t('passage_comment'),
             'aria-label': t('comment_on_line', { line: passage.line }),
             onclick: () => {

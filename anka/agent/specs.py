@@ -509,6 +509,93 @@ def requirement_blocks(text: str) -> Dict[str, Tuple[str, str]]:
     return blocks
 
 
+CRITERION = re.compile(r"^\s*(\d+)\.\s+(.*?)\s*$")
+REQUIREMENT_LINE = re.compile(r"^#+ *Requirement +(\d+)\b")
+
+
+def criteria_of(number: str, body: str) -> List[Dict[str, str]]:
+    """The acceptance criteria of a requirement, numbered as the tasks name them: "2.3"."""
+    found = [CRITERION.match(line) for line in body.splitlines()]
+    return [{"n": f"{number}.{match.group(1)}", "text": match.group(2)} for match in found if match]
+
+
+def _block(lines: List[str], number: str) -> Optional[Tuple[int, int]]:
+    """Where requirement ``number`` starts and where its block ends, in the lines of the file."""
+    start = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if (found := REQUIREMENT_LINE.match(line)) and found.group(1) == number
+        ),
+        None,
+    )
+    if start is None:
+        return None
+    ends = [
+        i
+        for i in range(start + 1, len(lines))
+        if REQUIREMENT_LINE.match(lines[i]) or re.match(r"^#{1,2}\s", lines[i])
+    ]
+    return start, (ends[0] if ends else len(lines))
+
+
+def set_sentence(document: str, number: str, sentence: str) -> Optional[str]:
+    """The document with requirement ``number``'s user story (or its title) in place of the old one."""
+    lines = document.splitlines(keepends=True)
+    block = _block(lines, number)
+    if block is None:
+        return None
+    start, end = block
+    for index in range(start + 1, end):
+        story = re.match(r"^(\*\*User Story:\*\*\s*).*?\s*$", lines[index].rstrip())
+        if story:
+            lines[index] = story.group(1) + sentence + "\n"
+            return "".join(lines)
+    title = re.match(r"^(#+ *Requirement +\d+\b[: ]*).*?\s*$", lines[start].rstrip())
+    lines[start] = title.group(1) + sentence + "\n"
+    return "".join(lines)
+
+
+def add_criterion(document: str, number: str, sentence: str) -> Optional[str]:
+    """The document with one more acceptance criterion at the end of requirement ``number``: the
+    next number, or a new list when the requirement has none. The file's line ends stay."""
+    lines = document.splitlines(keepends=True)
+    block = _block(lines, number)
+    if block is None:
+        return None
+    start, end = block
+    nl = "\r\n" if lines[start].endswith("\r\n") else "\n"
+    found = [i for i in range(start + 1, end) if CRITERION.match(lines[i].rstrip("\r\n"))]
+    if found:
+        labels = [int(CRITERION.match(lines[i].rstrip("\r\n")).group(1)) for i in found]
+        lines.insert(found[-1] + 1, f"{max(labels) + 1}. {sentence}{nl}")
+        return "".join(lines)
+    last = end - 1
+    while last > start and not lines[last].strip():
+        last -= 1
+    if not lines[last].endswith("\n"):
+        lines[last] += nl
+    lines[last + 1 : last + 1] = [nl, f"#### Acceptance Criteria{nl}", nl, f"1. {sentence}{nl}"]
+    return "".join(lines)
+
+
+def set_criterion(document: str, key: str, sentence: str) -> Optional[str]:
+    """The document with the criterion ``key`` ("2.3") worded as ``sentence``; its number stays."""
+    number, _, label = key.partition(".")
+    lines = document.splitlines(keepends=True)
+    block = _block(lines, number)
+    if block is None:
+        return None
+    start, end = block
+    for index in range(start + 1, end):
+        found = CRITERION.match(lines[index].rstrip("\r\n"))
+        if found and found.group(1) == label:
+            ending = lines[index][len(lines[index].rstrip("\r\n")) :]
+            lines[index] = f"{label}. {sentence}{ending}"
+            return "".join(lines)
+    return None
+
+
 def requirement_text(title: str, body: str) -> str:
     """The sentence a requirement is known by: its user story, or else its title."""
     for line in body.splitlines():
@@ -1090,6 +1177,7 @@ def _requirement(
         "text": requirement_text(title, body),
         "state": label,
         "why": why,
+        "criteria": criteria_of(number, body),
         "tasks": [item["n"] for item in linked],
         "files": files,
         "tests": tests,

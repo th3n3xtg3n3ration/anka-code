@@ -412,6 +412,9 @@ code, pre { font-family: var(--mono); }
 .passage-text h1, .passage-text h2, .passage-text h3, .passage-text h4 { font-size: 15px; font-weight: 600; margin: 4px 0; }
 .passage .passage-comment { align-self: flex-start; min-height: 30px; padding: 0; font-size: 13px; font-weight: 500; color: var(--sub); text-decoration: none; }
 .passage .passage-comment:hover { color: var(--ink); text-decoration: underline; }
+.passage .passage-comment { opacity: 0; }
+.passage:hover .passage-comment, .passage:focus-within .passage-comment, .passage .passage-comment.has-note { opacity: 1; }
+.passage .passage-comment:focus-visible { opacity: 1; outline: 2px solid var(--ink); outline-offset: 2px; }
 .passage .comment-row { padding: 0; }
 
 /* Gaps the check found: calm lines, each with what to take or to leave. */
