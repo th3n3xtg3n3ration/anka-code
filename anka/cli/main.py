@@ -430,7 +430,7 @@ def _delete_saved(name: str, yes: bool) -> None:
         if not typer.confirm(question):
             console.print(Text(t("Kept."), "dim"))
             return
-    if board.is_open(name):
+    if board.is_open(name) or manager.open_elsewhere(name):
         console.print(f"[red]{escape(t('This conversation is open in another console'))}[/red]")
         raise typer.Exit(code=1)
     forget(manager, name)

@@ -19,12 +19,15 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from anka.execution.process import GIT
 from anka.workspace import config_root
 
 STORE = "trust.json"
+# Set by the window for the engine it starts; see follow_from_environment.
+WINDOW_ENV = "ANKA_TRUST"
+WINDOW_RECORD = "record"
 MAX_FILES = 500
 MAX_FOLDERS = 2_000
 SKIPPED = {".git", "node_modules", ".venv", "venv", "__pycache__"}
@@ -214,7 +217,8 @@ def note_own_change(root: Path, relative: str, before: Optional[bytes]) -> None:
     projects, since = _load()
     files = projects.get(_key(root))
     if files is None:
-        return
+        # A project without a record yet: a file Anka creates is the user's own request.
+        files = projects[_key(root)] = {}
     was = None if before is None else hashlib.sha256(before).hexdigest()
     if files.get(relative) != was:
         return
@@ -326,21 +330,111 @@ def ask_at_console(
     if main is not None and not _decided.get(_key(main), True):
         _decided[_key(root)] = False  # The copy of a project whose files were declined just now.
         return
-    current = fingerprints(root)
-    projects, since = _load()
+    current, _, fresh, changed, since, _ = _look(root, main, earlier)
     if not (config_root() / STORE).exists():
-        _save(projects, since)  # From now on a conversation alone is no sign of trust.
-    files = projects.get(_key(root), {})
-    approved = {**projects.get(_key(main), {}), **files} if main is not None else files
-    if current and not approved and earlier(main or root, since):
-        approved = current
-    fresh = [name for name in sorted(current) if approved.get(name) != current[name]]
-    yes = not fresh or _asked(root, t, fresh, changed=bool(approved))
+        _save({}, since)  # From now on a conversation alone is no sign of trust.
+    yes = not fresh or _asked(root, t, fresh, changed=changed)
     _decided[_key(root)] = yes
     _approved = (_approved or set()) | (set(current.values()) if yes else set())
-    if yes and current != files:
+    if yes and current != _load()[0].get(_key(root), {}):
         # What was there when the question was asked, not what may have come in since.
         _record(root, current)
+
+
+def _look(
+    root: Path, main: Optional[Path], earlier: Callable[[Path, float], bool]
+) -> Tuple[Dict[str, str], Dict[str, str], List[str], bool, float, bool]:
+    """The steering files now, the ones said yes to, the new or changed names, and whether any
+    was approved before. ``auto`` is set when an old folder is taken as seen, without a question.
+    """
+    current = fingerprints(root)
+    projects, since = _load()
+    files = projects.get(_key(root), {})
+    approved = {**projects.get(_key(main), {}), **files} if main is not None else files
+    auto = False
+    if current and not approved and earlier(main or root, since):
+        approved, auto = current, True
+    fresh = [name for name in sorted(current) if approved.get(name) != current[name]]
+    return current, files, fresh, bool(approved), since, auto
+
+
+def question(
+    root: Path,
+    main: Optional[Path] = None,
+    earlier: Callable[[Path, float], bool] = earlier_conversations,
+    again: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """What the user must answer before this project's own files count, or None when nothing is.
+
+    The names are the steering files that are new or changed; ``seen`` is what was there, to pass
+    to answer(). Writes nothing. A folder with conversations from before the question existed is
+    not asked (see adopt). A "no" is kept for the process; with ``again``, a "yes" is not, so a
+    change made since is asked about again (the window asks before each new job).
+    """
+    decided = _decided.get(_key(root))
+    if decided is False or (decided is True and not again):
+        return None
+    current, _, fresh, changed, _, _ = _look(root, main, earlier)
+    if not fresh:
+        return None
+    return {"names": fresh, "changed": changed, "seen": current}
+
+
+def answer(root: Path, yes: bool, seen: Dict[str, str]) -> None:
+    """Keep the answer to a question: ``seen`` is what it showed, not what came in since."""
+    global _approved
+    _decided[_key(root)] = yes
+    _approved = (_approved or set()) | (set(seen.values()) if yes else set())
+    if yes:
+        _record(root, seen)
+
+
+def adopt(root: Path, earlier: Callable[[Path, float], bool] = earlier_conversations) -> None:
+    """A folder with conversations from before the question existed is taken as seen, as the
+    console does; nothing is asked. Writes only then."""
+    if _key(root) in _decided:
+        return
+    current, _, _, _, since, auto = _look(root, None, earlier)
+    if auto:
+        if not (config_root() / STORE).exists():
+            _save({}, since)
+        _record(root, current)
+
+
+def declined(root: Path) -> bool:
+    """Whether the user said no to this project's files in this process."""
+    return _decided.get(_key(root)) is False
+
+
+def follow_from_environment(root: Path) -> None:
+    """In the engine that the window starts: take its word for trust, and take the word away.
+
+    The variable is removed from the environment, so no command that the model runs sees it.
+    Without the variable nothing changes.
+    """
+    if os.environ.pop(WINDOW_ENV, "") == WINDOW_RECORD:
+        follow_record(root)
+
+
+def follow_record(root: Path) -> None:
+    """For a process with no terminal that the window started: the project's own files count
+    only if each of them is as the user last said yes to, and nothing else changed. Otherwise,
+    and when anything goes wrong, they do not count in this process. Writes nothing, asks nothing.
+    """
+    global _approved
+    key = _key(root)
+    try:
+        current = fingerprints(root)
+        record = _load()[0].get(key)
+        # Only the files there now are compared: one the user deleted does not take the rest
+        # out. Every one that is there must be as the user said yes to, and nothing new.
+        known = dict(record or {})
+        matched = all(known.get(name) == fingerprint for name, fingerprint in current.items())
+    except Exception:  # Fail safe: whatever went wrong, the files stay out.
+        matched = False
+        current = {}
+    _decided[key] = matched
+    _approved = set(current.values()) if matched else set()
 
 
 def _asked(root: Path, t: Callable[..., str], names: List[str], changed: bool) -> bool:

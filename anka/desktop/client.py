@@ -59,8 +59,10 @@ class AcpClient:
         on_message: Callable[[Message], None],
         on_exit: Callable[[], None],
         command: Optional[List[str]] = None,
+        env: Optional[Dict[str, str]] = None,
     ) -> None:
         self.root = root
+        self._env = env
         self._on_message = on_message
         self._on_exit = on_exit
         self._command = command or anka_command("acp")
@@ -87,6 +89,7 @@ class AcpClient:
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                     creationflags=flags,
+                    env=self._env,
                 )
             except OSError as exc:
                 raise EngineError(t("Anka could not start its engine: {error}", error=exc)) from exc

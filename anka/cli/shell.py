@@ -1893,7 +1893,7 @@ class AnkaInteractiveShell:
         )
         if not await self._yes(question):
             return
-        if board.is_open(name):
+        if board.is_open(name) or manager.open_elsewhere(name):
             raise RuntimeError(t("This conversation is open in another console"))
         await asyncio.to_thread(forget, manager, name)
         self.console.print(f"[green]✓[/green] {t('Deleted: {title}', title=title)}")

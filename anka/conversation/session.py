@@ -6,6 +6,7 @@ Anka Conversation Engine - Session & History Management
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import re
@@ -17,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from anka.execution.process import pid_alive
 from anka.protocols.messages import AnkaMessage, MessageRole
 from anka.screen.privacy import redact
 
@@ -148,6 +150,15 @@ def _make_folder(path: Path) -> None:
     path.mkdir(mode=0o700, exist_ok=True)
 
 
+def _unmark(path: Path) -> None:
+    """At exit: take away a mark that names this process."""
+    try:
+        if path.read_text(encoding="utf-8") == str(os.getpid()):
+            path.unlink()
+    except OSError:
+        pass
+
+
 class SessionManager:
     """Manages creation, persistence, and loading of conversation sessions."""
 
@@ -161,6 +172,7 @@ class SessionManager:
             )
             self.storage_dir = config_root / "sessions"
         self._active_session: Optional[ConversationSession] = None
+        self._mark: Optional[Path] = None  # See mark_open.
         # Which state of a file is known here, to notice that another window wrote it.
         self._known: Dict[str, Optional[Tuple[int, int]]] = {}
 
@@ -327,6 +339,7 @@ class SessionManager:
         """
         self._validate_session_id(session_id)
         (self.storage_dir / f"{session_id}.json").unlink(missing_ok=True)
+        (self.storage_dir / f"{session_id}.open").unlink(missing_ok=True)
         folder = self.session_folder(session_id)
         if folder.is_symlink():
             folder.unlink()
@@ -336,6 +349,44 @@ class SessionManager:
         from anka.execution import why  # Imported here: the why record is not needed otherwise.
 
         why.forget_session(session_id)
+
+    def mark_open(self, session_id: str) -> None:
+        """Say that this process has the conversation open: another console or window does not delete it.
+
+        The mark names the process. It goes when the process ends or takes up another conversation;
+        one left by a process that was killed does not count (see open_elsewhere).
+        """
+        self._validate_session_id(session_id)
+        path = self.storage_dir / f"{session_id}.open"
+        if path == self._mark:
+            return
+        self.close_mark()
+        try:
+            _write_text(path, str(os.getpid()))
+        except OSError:
+            return  # A full disk must not stop the work for this.
+        self._mark = path
+        atexit.register(_unmark, path)
+
+    def close_mark(self) -> None:
+        """This process has no conversation open any more."""
+        if self._mark is not None:
+            _unmark(self._mark)
+            self._mark = None
+
+    def open_elsewhere(self, session_id: str) -> bool:
+        """Whether another process that is still running has the conversation open.
+
+        A mark that cannot be read, or whose process has ended, does not count.
+        """
+        self._validate_session_id(session_id)
+        try:
+            pid = int((self.storage_dir / f"{session_id}.open").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if pid == os.getpid():
+            return False
+        return pid_alive(pid)
 
     def info(self, session_id: str) -> Optional[SessionSummary]:
         """What a stored conversation is called and when it was used; None if it cannot be read."""

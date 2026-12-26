@@ -25,6 +25,15 @@
     modes: {}, // conversation id ('' for a new job) -> mode
     shownApproval: '',
     sendError: '',
+    models: {}, // conversation id -> { current }: the model its requests use; '' is a new job
+    find: { text: '', results: [], root: '', confirm: '', timer: 0 }, // search over earlier conversations
+    modelList: [],
+    modelOpen: false,
+    modelOpenFor: '',
+    modelFilter: '',
+    draftModel: '', // the model picked for a new job, sent once its conversation exists
+    trust: {}, // project root -> { question, declined, shown }: the question about its own files
+    attachments: [], // pictures and PDF files for the next message: { name, data (base64) }
     specError: '',
     undoError: '',
     points: {}, // project root -> the Page view: address, picture, marked element, check
@@ -140,6 +149,7 @@
       waiting: 'state_waiting',
       done: 'state_done',
       failed: 'state_failed',
+      earlier: 'earlier_conversation',
     }
     return t(names[conversation.state] || 'state_idle')
   }
@@ -384,6 +394,7 @@
       }
       await refresh(answer.project.root)
       state.selected = firstSelection(answer.project.root)
+      await checkTrust(answer.project.root)
     }
     render()
   }
@@ -605,9 +616,14 @@
     if (again) again.focus({ preventScroll: true })
 
     renderWhere(id ? null : root)
+    drawModels()
     $('detail').hidden = true
-    $('approvals').replaceChildren(...(log ? approvalCards(log) : []))
-    $('composer').hidden = false
+    // A question about the project's own files comes first, and nothing is sent before it is answered.
+    const trust = root ? state.trust[root] : null
+    const asking = Boolean(trust && trust.question)
+    const panel = asking ? [trustCard(root, trust)] : trust && trust.declined ? [trustOff(root)] : []
+    $('approvals').replaceChildren(...panel, ...(!asking && log ? approvalCards(log) : []))
+    $('composer').hidden = asking
     const running = Boolean(log && log.running)
     $('mode').disabled = false
     $('send').hidden = running
@@ -2096,6 +2112,77 @@
     render()
   }
 
+  // Search over the earlier conversations of the current project: titles, requests and answers.
+  const runFind = async () => {
+    if (!state.selected) return
+    const root = mainOf(state.selected.root)
+    const answer = await call('find_conversations', { root, search: state.find.text })
+    state.find.root = root
+    state.find.results = answer.ok ? answer.conversations : []
+    state.find.confirm = ''
+    drawFind(answer.ok ? '' : answer.error)
+  }
+
+  const openFound = async (item) => {
+    if (item.open) {
+      state.selected = { kind: 'conversation', root: state.find.root, id: item.id }
+      render()
+      return
+    }
+    await openStored(state.find.root, { id: item.id, title: item.title })
+  }
+
+  // A conversation is deleted for good only after the question below it is answered yes.
+  const deleteFound = async (item) => {
+    const answer = await call('delete_conversation', { root: state.find.root, session: item.id })
+    if (!answer.ok) {
+      // A refusal is a sentence in the search, the conversation stays in the list.
+      state.find.confirm = ''
+      drawFind(answer.error)
+      return
+    }
+    await runFind()
+  }
+
+  const drawFind = (error = '') => {
+    const text = state.find.text.trim()
+    $('find-results').hidden = !text
+    $('find-results').replaceChildren(...(text ? state.find.results : []).map((item) => {
+      if (state.find.confirm === item.id) {
+        return node(
+          'li',
+          { class: 'find-row' },
+          node(
+            'div',
+            { class: 'find-confirm' },
+            node('p', { text: t('find_confirm') }),
+            node('button', { type: 'button', class: 'btn', text: t('find_keep'), onclick: () => { state.find.confirm = ''; drawFind() } }),
+            node('button', { type: 'button', class: 'btn primary', text: t('find_delete_yes'), onclick: () => deleteFound(item) }),
+          ),
+        )
+      }
+      return node(
+        'li',
+        { class: 'find-row' },
+        node(
+          'div',
+          { class: 'find-item' },
+          node(
+            'button',
+            { type: 'button', class: 'find-open', onclick: () => openFound(item) },
+            node('span', { class: 'find-title', text: item.title || t('untitled') }),
+            node('span', { class: 'find-meta', text: item.open ? `${item.updated} · ${t('find_open')}` : item.updated }),
+            item.snippet ? node('span', { class: 'find-snippet', text: item.snippet }) : null,
+          ),
+          node('button', { type: 'button', class: 'link-button find-delete', text: t('find_delete'), onclick: () => { state.find.confirm = item.id; drawFind() } }),
+        ),
+      )
+    }))
+    const empty = $('find-empty')
+    empty.hidden = !text || (!error && state.find.results.length > 0)
+    empty.textContent = error || t('find_none')
+  }
+
   // Where a new job runs: in this folder, or in its own copy of it (a Git worktree the app made).
   const renderWhere = (root) => {
     const box = $('where')
@@ -2441,25 +2528,102 @@
 
   const submit = async (event) => {
     event.preventDefault()
-    await sendText($('ask').value.trim())
+    const text = $('ask').value.trim()
+    if (!text && !state.attachments.length) return
+    const files = state.attachments
+    state.attachments = []
+    renderAttachments()
+    await sendText(text, files)
+    if (state.sendError && files.length) {
+      state.attachments = files.concat(state.attachments)
+      renderAttachments()
+    }
+  }
+
+  // Files come from the user's own drop, paste or choice, never from a path in a message.
+  const ATTACH_TYPE = /^(image\/(png|jpeg|gif|webp)|application\/pdf)$/
+  const ATTACH_NAME = /\.(png|jpe?g|gif|webp|pdf)$/i
+  const MAX_ATTACH_FILES = 10
+  const MAX_ATTACH_BYTES = 50 * 1024 * 1024
+
+  // The box grows with its text, up to about eight lines.
+  const fitBox = (box) => {
+    box.style.height = 'auto'
+    box.style.height = `${Math.min(box.scrollHeight, 168)}px`
+  }
+
+  const readAsBase64 = (file) => new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',')[1] || '')
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(file)
+  })
+
+  // A refused file is skipped; the others are kept, and the first refusal is said.
+  const addFiles = async (files) => {
+    let problem = ''
+    for (const file of Array.from(files)) {
+      if (state.attachments.length >= MAX_ATTACH_FILES) {
+        problem = problem || t('attachments_many', { count: MAX_ATTACH_FILES })
+        break
+      }
+      if (!ATTACH_TYPE.test(file.type) && !ATTACH_NAME.test(file.name)) {
+        problem = problem || t('attachment_type', { name: file.name })
+        continue
+      }
+      if (file.size > MAX_ATTACH_BYTES) {
+        problem = problem || t('attachment_size', { name: file.name })
+        continue
+      }
+      const data = await readAsBase64(file)
+      state.attachments.push({ name: file.name, data })
+    }
+    renderAttachments()
+    if (problem) return sendError(problem)
+    state.sendError = ''
+  }
+
+  const renderAttachments = () => {
+    const box = $('attachments')
+    box.replaceChildren(...state.attachments.map((file, index) => {
+      const label = t('attachment_remove', { name: file.name })
+      return node('span', { class: 'chip' },
+        node('span', { text: file.name }),
+        node('button', {
+          type: 'button', class: 'chip-x', 'aria-label': label, title: label, text: '\u00d7',
+          onclick: () => {
+            state.attachments.splice(index, 1)
+            renderAttachments()
+          },
+        }))
+    }))
+    box.hidden = !state.attachments.length
   }
 
   // Also used by "Take the other option": the words are sent as a message of their own.
-  const sendText = async (text) => {
+  const sendText = async (text, files = []) => {
     const input = $('ask')
-    if (!text || !state.selected || state.selected.kind !== 'conversation') return
+    if ((!text && !files.length) || !state.selected || state.selected.kind !== 'conversation') return
     state.sendError = ''
     let root = state.selected.root
     let id = state.selected.id
     if (!id) {
       const created = await call('new_conversation', { root, copy: whereOf(root) })
-      if (!created.ok) return sendError(created.error)
+      if (!created.ok) {
+        await checkTrust(root) // A question about the project's files may be what stopped the job.
+        return sendError(created.error)
+      }
       id = typeof created.conversation === 'string' ? created.conversation : created.conversation.id
       root = created.root || root
       if (!state.projects.some((entry) => entry.root === root)) {
         state.projects.push({ root, name: created.name || root, ...(created.copy_of ? { copy_of: created.copy_of } : {}) })
       }
       state.selected = { kind: 'conversation', root, id }
+      if (state.draftModel) {
+        const picked = await call('set_model', { conversation: id, model: state.draftModel })
+        if (!picked.ok) return sendError(picked.error)
+        state.draftModel = ''
+      }
       await refresh(root)
       // The mode was chosen before there was a conversation; without it nothing may start.
       const mode = $('mode').value
@@ -2469,22 +2633,177 @@
     }
     const log = logOf(id)
     log.root = root
-    const message = { type: 'user', text }
+    const message = { type: 'user', text: text || files.map((file) => file.name).join(', ') }
     log.items.push(message)
     log.running = true
     log.turnStarted = Date.now()
     if (input.value.trim() === text) input.value = ''
+    fitBox(input)
     render()
-    const answer = await call('send', { conversation: id, text })
+    const answer = await call('send', { conversation: id, text, attachments: files })
     if (!answer.ok) {
       log.items = log.items.filter((item) => item !== message)
       log.running = false
       if (!input.value) input.value = text
+      await checkTrust(root)
       return sendError(answer.error)
     }
     if (pointOf(currentRoot()).mark) pointOf(currentRoot()).mark.attach = false
     await refresh(root) // The first request names the conversation.
     render()
+  }
+
+  // Whether a project's own files (instructions, skills, agents, commands) count: asked once.
+  const checkTrust = async (root) => {
+    const answer = await call('trust_state', { root })
+    if (!answer.ok) return sendError(answer.error)
+    state.trust[root] = { question: answer.question, declined: answer.declined, shown: null }
+    render()
+  }
+
+  const showTrust = async (root) => {
+    const answer = await call('trust_shown', { root })
+    if (!answer.ok) return sendError(answer.error)
+    state.trust[root].shown = answer.shown
+    render()
+  }
+
+  const answerTrust = async (root, yes) => {
+    const answer = await call('trust_answer', { root, yes })
+    if (!answer.ok) return sendError(answer.error)
+    state.trust[root] = { question: null, declined: !yes, shown: null }
+    state.sendError = ''
+    render()
+  }
+
+  // The names and the texts of the files are data: they are shown as text, never as markup.
+  const trustCard = (root, trust) => {
+    const names = trust.question.names.join(', ')
+    return node(
+      'section',
+      { class: 'card', role: 'alertdialog', tabindex: '-1', 'aria-labelledby': 'trust-title' },
+      node(
+        'div',
+        { class: 'card-head' },
+        mascot(),
+        node(
+          'div',
+          { class: 'card-text' },
+          node('h2', { id: 'trust-title', text: trust.question.changed ? t('trust_changed', { list: names }) : t('trust_new', { list: names }) }),
+        ),
+      ),
+      trust.shown
+        ? node(
+            'div',
+            { class: 'trust-shown' },
+            trust.shown.map((item) =>
+              node('div', { class: 'trust-file' }, node('strong', { text: item.label }), node('pre', { text: item.text })),
+            ),
+          )
+        : null,
+      node(
+        'div',
+        { class: 'buttons' },
+        node('button', { type: 'button', class: 'btn', text: t('trust_show'), onclick: () => showTrust(root) }),
+        node('button', { type: 'button', class: 'btn primary', text: t('trust_yes'), onclick: () => answerTrust(root, true) }),
+        node('button', { type: 'button', class: 'btn', text: t('trust_no'), onclick: () => answerTrust(root, false) }),
+      ),
+    )
+  }
+
+  const trustOff = (root) =>
+    node(
+      'p',
+      { class: 'trust-off' },
+      node('span', { text: t('trust_off') }),
+      ' ',
+      node('button', { type: 'button', class: 'btn link', text: t('trust_use'), onclick: () => answerTrust(root, true) }),
+    )
+
+  // The model of this conversation, as /model chooses it. Names and groups only.
+  const modelKey = () => (state.selected && state.selected.id) || ''
+  const currentModel = () => {
+    const key = modelKey()
+    return key ? (state.models[key] || {}).current || '' : state.draftModel
+  }
+
+  const openModels = async () => {
+    const key = modelKey()
+    const answer = await call('models', key ? { conversation: key } : {})
+    if (!answer.ok) return sendError(answer.error)
+    if (key) state.models[key] = { current: answer.current }
+    state.modelList = answer.models
+    state.modelOpen = true
+    state.modelOpenFor = key
+    state.modelFilter = ''
+    render()
+    $('model-search').value = ''
+    $('model-search').focus()
+  }
+
+  const closeModels = () => {
+    state.modelOpen = false
+    render()
+    $('model-button').focus()
+  }
+
+  const chooseModel = async (model) => {
+    const key = modelKey()
+    if (key) {
+      const answer = await call('set_model', { conversation: key, model })
+      if (!answer.ok) return sendError(answer.error)
+      state.models[key] = { current: model }
+    } else {
+      state.draftModel = model
+    }
+    state.modelOpen = false
+    render()
+    $('ask').focus()
+  }
+
+  const shownModels = () => {
+    const filter = state.modelFilter.trim().toLowerCase()
+    return state.modelList.filter((item) => item.id.toLowerCase().includes(filter))
+  }
+
+  const groupLabel = (group) => {
+    if (group === 'free') return t('model_group_free')
+    if (group === 'local') return t('model_group_local')
+    if (group === 'own') return t('model_group_own')
+    return t('model_group_paid')
+  }
+
+  const drawModels = () => {
+    const current = currentModel()
+    const shown = shownModels()
+    $('model-items').replaceChildren(...shown.map((item) =>
+      node(
+        'li',
+        {},
+        node(
+          'button',
+          {
+            type: 'button',
+            class: 'model-item',
+            role: 'option',
+            'aria-selected': item.id === current ? 'true' : 'false',
+            onclick: () => chooseModel(item.id),
+          },
+          node('span', { text: item.id }),
+          node('span', { class: 'model-group', text: groupLabel(item.group) }),
+        ),
+      ),
+    ))
+    const empty = $('model-empty')
+    empty.hidden = shown.length > 0
+    empty.textContent = state.modelList.length ? t('model_none') : t('model_empty')
+    const button = $('model-button')
+    const name = current || t('model_auto')
+    button.textContent = t('model_button', { model: name })
+    button.setAttribute('aria-label', t('model_label', { model: name }))
+    button.setAttribute('aria-expanded', String(state.modelOpen))
+    if (state.modelOpen && state.modelOpenFor !== modelKey()) state.modelOpen = false
+    $('models').hidden = !state.modelOpen
   }
 
   const stop = async () => {
@@ -2647,6 +2966,7 @@
     translate()
     await Promise.all(state.projects.map((entry) => refresh(entry.root)))
     if (state.projects.length) state.selected = firstSelection(state.projects[0].root)
+    await Promise.all(state.projects.map((entry) => checkTrust(entry.root)))
     $('body').replaceChildren()
     render()
     pump()
@@ -2661,9 +2981,50 @@
     if (!state.projects.length) return
     state.selected = { kind: 'conversation', root: mainOf(currentRoot()), id: null }
     render()
+    checkTrust(state.selected.root)
   })
   $('open-folder').addEventListener('click', openFolder)
   $('composer').addEventListener('submit', submit)
+  $('model-button').addEventListener('click', () => (state.modelOpen ? closeModels() : openModels()))
+  $('model-search').addEventListener('input', (event) => {
+    state.modelFilter = event.target.value
+    drawModels()
+  })
+  $('model-search').addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeModels()
+    if (event.key === 'Enter' && shownModels().length) chooseModel(shownModels()[0].id)
+  })
+  $('find').addEventListener('input', (event) => {
+    state.find.text = event.target.value
+    clearTimeout(state.find.timer)
+    state.find.timer = setTimeout(runFind, 200)
+  })
+  $('find').addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.target.value = ''
+      state.find.text = ''
+      drawFind()
+    }
+  })
+  $('attach').addEventListener('click', () => $('attach-file').click())
+  $('attach-file').addEventListener('change', (event) => {
+    addFiles(event.target.files)
+    event.target.value = ''
+  })
+  $('ask').addEventListener('input', () => fitBox($('ask')))
+  $('ask').addEventListener('paste', (event) => {
+    const files = event.clipboardData && event.clipboardData.files
+    if (files && files.length) {
+      event.preventDefault()
+      addFiles(files)
+    }
+  })
+  // A file dropped outside the box must not open in the window; only the box takes files.
+  window.addEventListener('dragover', (event) => event.preventDefault())
+  window.addEventListener('drop', (event) => event.preventDefault())
+  $('composer').addEventListener('drop', (event) => {
+    if (event.dataTransfer && event.dataTransfer.files.length) addFiles(event.dataTransfer.files)
+  })
   $('ask').addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault()

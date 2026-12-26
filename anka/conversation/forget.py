@@ -19,8 +19,20 @@ from anka.workspace import atomic_write, config_root
 DELETED = "(deleted conversation)"
 
 
+class Open(RuntimeError):
+    """The conversation is open in another console or window, which has to close it first."""
+
+    def __init__(self) -> None:
+        super().__init__("This conversation is open in another console")
+
+
 def forget(manager: SessionManager, session_id: str) -> None:
-    """Remove the conversation, its requests in the input history and in the restore points."""
+    """Remove the conversation, its requests in the input history and in the restore points.
+
+    Refused (Open) while another running process has it open: its work would go on without it.
+    """
+    if manager.open_elsewhere(session_id):
+        raise Open
     try:
         session = SessionManager(manager.storage_dir).resume(session_id)
     except (KeyError, RuntimeError):

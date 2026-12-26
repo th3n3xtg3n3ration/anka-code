@@ -171,3 +171,23 @@ class OutputFile:
                 os.unlink(self._name)
             except OSError:  # Something the command started still has it open.
                 pass
+
+
+def pid_alive(pid: int) -> bool:
+    """Whether a process with this number runs, whoever it belongs to."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":  # Signal 0 would be a console event there, so ask the system instead.
+        import ctypes
+
+        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)  # type: ignore[attr-defined]
+        if handle:
+            ctypes.windll.kernel32.CloseHandle(handle)  # type: ignore[attr-defined]
+        return bool(handle)
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except (OSError, OverflowError):
+        return False
+    return True

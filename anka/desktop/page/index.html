@@ -16,6 +16,11 @@
 <nav class="side" data-tl="projects_label">
 <div class="brand"><svg aria-hidden="true" focusable="false" viewBox="0 0 8 6" shape-rendering="crispEdges"><rect x="3" y="0" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="4" y="0" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="1" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="3" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="4" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="5" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="6" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="1" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="2" width="1.02" height="1.02" fill="#1b1518"></rect><rect x="3" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="4" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="5" y="2" width="1.02" height="1.02" fill="#1b1518"></rect><rect x="6" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="0" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="1" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="3" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="4" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="5" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="6" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="7" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="1" y="4" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="3" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="4" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="5" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="6" y="4" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="5" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="5" y="5" width="1.02" height="1.02" fill="#d9432f"></rect></svg><span>anka</span></div>
 <button type="button" class="new" id="new-job" data-t="new_job"></button>
+<div class="find">
+<input type="search" id="find" data-tp="find_placeholder" autocomplete="off">
+<ul class="find-results" id="find-results" hidden></ul>
+<p class="find-none" id="find-empty" hidden></p>
+</div>
 <div class="projects" id="projects"></div>
 <button type="button" class="link-button" id="open-folder" data-t="open_folder"></button>
 <div class="side-foot"><span id="queue-line"></span><span id="cost-line"></span></div>
@@ -30,11 +35,23 @@
 <p class="error" id="send-error" role="alert"></p>
 <fieldset class="where" id="where" hidden></fieldset>
 <form class="composer" id="composer" hidden>
+<div class="attachments" id="attachments" hidden></div>
 <label class="sr" for="ask" data-t="composer_label"></label>
 <textarea id="ask" rows="1" data-tp="composer_placeholder"></textarea>
+<div class="models" id="models" hidden>
+<input type="search" id="model-search" data-tp="model_search" autocomplete="off">
+<ul class="model-items" id="model-items" role="listbox"></ul>
+<p class="trust-off" id="model-empty" hidden></p>
+</div>
+<div class="composer-row">
+<button type="button" class="btn link model-button" id="model-button" aria-haspopup="listbox" aria-expanded="false"></button>
+<button type="button" class="btn link" id="attach" data-t="attach"></button>
 <label class="mode"><span class="sr" data-t="mode_label"></span><select id="mode"></select></label>
+<span class="grow"></span>
 <button type="submit" class="btn primary" id="send" data-t="send"></button>
 <button type="button" class="btn" id="stop" data-t="stop" hidden></button>
+</div>
+<input type="file" id="attach-file" class="sr" multiple accept="image/png,image/jpeg,image/gif,image/webp,application/pdf" tabindex="-1" aria-hidden="true">
 </form>
 </div>
 </main>

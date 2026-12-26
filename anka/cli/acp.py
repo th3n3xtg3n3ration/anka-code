@@ -138,11 +138,23 @@ class Session:
     task: Optional["asyncio.Future[None]"] = None
     cancelled: bool = False
     used: float = 0.0
+    # The model the window chose for this conversation; empty: the default (see _choice).
+    choice: str = ""
 
     async def close(self) -> None:
         self.agent.toolbox.close()
         self.programs.close()
         await self.mcp.close()
+
+
+MODEL_CHOICE = re.compile(r"[A-Za-z0-9._:/-]{1,120}")
+
+
+def _choice(params: Dict[str, Any]) -> str:
+    """The model the window chose for this prompt, in its _meta. Only a plain name is taken."""
+    meta = params.get("_meta")
+    value = meta.get("model") if isinstance(meta, dict) else ""
+    return value if isinstance(value, str) and MODEL_CHOICE.fullmatch(value) else ""
 
 
 def _text(text: str) -> Dict[str, Any]:
@@ -808,20 +820,30 @@ class Server:
             raise Refused(NOT_FOUND, t("There is no conversation {name}", name=name[:80])) from None
         session.id = name
         self.sessions[name] = session
-        self._replay(session, stored.messages, [item.user_prompt for item in stored.turns])
+        shown = self._replay(session, stored.messages, [item.user_prompt for item in stored.turns])
+        if not shown:
+            # A conversation kept without its messages still has its requests and answers.
+            for item in stored.turns:
+                self._replayed(session, "user_message_chunk", content=_text(item.user_prompt))
+                if item.assistant_response:
+                    self._replayed(
+                        session, "agent_message_chunk", content=_text(item.assistant_response)
+                    )
         return {"modes": self._modes(session)}
 
-    def _replay(self, session: Session, messages: List[Dict[str, Any]], prompts: List[str]) -> None:
+    def _replay(self, session: Session, messages: List[Dict[str, Any]], prompts: List[str]) -> int:
         """Tell the editor what the stored conversation said and did, in the order it went.
 
         Only what the user typed is a user's text: the notes the engine adds to a request are
         left out. Messages written before "typed" was kept are matched against the requests of
         the turns, in order.
         """
+        shown = 0
         for message in messages:
             role, content = message.get("role"), message.get("content")
             meta = message.get("metadata") if isinstance(message.get("metadata"), dict) else {}
             if role == "user" and isinstance(meta.get("typed"), str):
+                shown += 1
                 self._replayed(session, "user_message_chunk", content=_text(meta["typed"]))
             elif (
                 role == "user"
@@ -830,13 +852,17 @@ class Server:
                 and isinstance(content, str)
                 and prompts[0] in content
             ):
+                shown += 1
                 self._replayed(session, "user_message_chunk", content=_text(prompts.pop(0)))
             elif role == "assistant":
                 if isinstance(content, str) and content:
+                    shown += 1
                     self._replayed(session, "agent_message_chunk", content=_text(content))
                 for call in meta.get("tool_calls", []):
+                    shown += 1
                     self._replayed_call(session, call)
             elif role == "tool" and isinstance(meta.get("tool_call_id"), str):
+                shown += 1
                 status = "failed" if meta.get("is_error") else "completed"
                 text = content if isinstance(content, str) else ""
                 self._replayed(
@@ -846,6 +872,7 @@ class Server:
                     status=status,
                     content=[_content(text[:OUTPUT_CHARS])],
                 )
+        return shown
 
     def _replayed(self, session: Session, name: str, **fields: Any) -> None:
         self.notify(
@@ -932,6 +959,7 @@ class Server:
         if session.task is not None:
             raise Refused(INVALID_REQUEST, t("This session is still working on the last prompt"))
         request, images = read_prompt(params.get("prompt"), session.root)
+        session.choice = _choice(params)
         session.cancelled = False
         session.task = asyncio.ensure_future(self._turn(session, number, request, images))
         return PENDING
@@ -943,7 +971,7 @@ class Server:
         session.events.begin()
         answer: Dict[str, Any] = {"result": {"stopReason": "cancelled"}}
         try:
-            model = await asyncio.to_thread(self._model)
+            model = session.choice or await asyncio.to_thread(self._model)
             report = await session.agent.run(request, model=model, mode=session.mode, images=images)
             session.events.check(check="cost", cost_usd=float(report.usage.cost_usd))
             stored = session.agent.sessions.get_or_create_session().session_id
@@ -1009,6 +1037,9 @@ def serve(
     gateway: Optional[Callable[[Path], Any]] = None, model: Callable[[], str] = _default_model
 ) -> None:
     """Speak the protocol on this program's stdin and stdout until the editor leaves."""
+    from anka.agent import trust  # The window's engine says first whether the files count.
+
+    trust.follow_from_environment(Path.cwd())
     language.load()
     if sys.stdin.isatty():
         hint = t(

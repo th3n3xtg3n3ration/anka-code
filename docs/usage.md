@@ -856,6 +856,13 @@ the budget and the hiding of secrets work as in the console. Undo is the console
 Spec runs are `anka spec run`. The folders you open are remembered in the Anka folder; a
 folder that no longer exists is dropped. In the console, `/desktop` opens the window too.
 
+### Pictures and PDF files
+
+Drop a picture or a PDF into the box, paste one, or use **Attach file**. Each one shows as a chip that
+you can remove. A picture goes to the model as the console sends it, with the same size limit (3.5 MB);
+a model that cannot see pictures gets the console's note instead. A PDF is read as text, marked as data.
+Only what you drop or paste is read: a path written in a message does not attach a file.
+
 ### What the answer is doing
 
 While an answer runs, a line above it says what is going on, for example "1 task running ·

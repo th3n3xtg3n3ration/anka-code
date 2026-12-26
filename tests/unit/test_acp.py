@@ -480,3 +480,37 @@ async def test_the_choices_go_to_an_editor_that_asked_for_checks(project, editor
     silent.choose(await silent.permission(), "yes")
     assert "result" in await silent.answer(turn)
     assert not silent.updates("anka_check")
+
+
+def test_only_a_plain_model_name_from_the_window_is_taken_for_a_prompt():
+    from anka.cli.acp import _choice
+
+    assert _choice({"_meta": {"model": "anka-test/model-a:free"}}) == "anka-test/model-a:free"
+    assert _choice({"_meta": {"model": "x; rm -rf ~"}}) == ""
+    assert _choice({"_meta": {"model": 3}}) == ""
+    assert _choice({"_meta": "model-a"}) == ""
+    assert _choice({}) == ""
+
+
+async def test_a_stored_conversation_without_messages_shows_its_requests_and_answers(
+    project, editors
+):
+    from anka.conversation.session import ConversationSession, ConversationTurn, SessionManager
+
+    stored = ConversationSession(session_id="session-kept01")
+    stored.workspace = str(project)
+    stored.turns.append(
+        ConversationTurn(
+            turn_id="1", user_prompt="Round the tax", assistant_response="Done, per line."
+        )
+    )
+    SessionManager().save_session(stored)
+    editor = editors()
+    await editor.request("initialize", protocolVersion=1, clientCapabilities={})
+    loaded = await editor.request(
+        "session/load", sessionId="session-kept01", cwd=str(project), mcpServers=[]
+    )
+    assert "error" not in loaded
+    users = [item["content"]["text"] for item in editor.updates("user_message_chunk")]
+    said = [item["content"]["text"] for item in editor.updates("agent_message_chunk")]
+    assert users == ["Round the tax"] and said == ["Done, per line."]
