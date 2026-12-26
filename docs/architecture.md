@@ -7,46 +7,53 @@ call reaches does not belong in the repository.
 
 | Package | Responsibility |
 | --- | --- |
-| `anka.cli` | Typer commands, the console, its languages, and settings |
-| `anka.agent` | The agent: loop, tools, prompts, permissions, and the MCP client |
-| `anka.conversation` | Stored conversations and the read-only project tools |
-| `anka.gateway` | Provider selection, retries, and fallback |
-| `anka.models.adapters` | Provider-specific HTTP request and response mapping |
-| `anka.execution` | Sandbox, project copies, tests, restore points, one-off tasks, and the unattended worker |
+| `anka.cli` | Typer commands (`main.py`), the console (`shell.py`), slash commands (`commands.py`), languages (`language.py`, `languages/`), settings (`config/manager.py`), plugins, updates, and worktrees |
 | `anka.cli.ui` | Input box, menus, live progress, and diffs; no decisions about work |
-| `anka.kernel.store` | Durable SQLite task queue shared by the CLI, worker, and API |
+| `anka.agent` | The agent: loop (`engine.py`), tools (`tools.py`), prompts, permissions, hooks, MCP client (`mcp.py`), sub-agents, skills, specs, review, and the checks of its work |
+| `anka.conversation` | Stored conversations (`session.py`), export, and the read-only project tools |
+| `anka.gateway` | Provider selection (`router.py`), retries, fallback, usage metering and the usage ledger |
+| `anka.models` | The model interface (`base.py`); `anka.models.adapters` has one module per provider, and `chat_format.py` for the neutral shape of calls and results |
+| `anka.execution` | Sandbox and network proxy (`netproxy.py`), project copies, tests, restore points, the unattended task (`autonomous.py`), and the worker |
+| `anka.kernel` | Durable SQLite task queue (`store.py`) shared by the CLI, worker, and API, and the schedule of repeated tasks (`schedule.py`) |
 | `anka.workspace`, `anka.workspace_index` | Path rules and atomic writes used by every writer; the list of project files |
-| `anka.tools` | The Git tool, which only accepts options known to be read-only |
-| `anka.api` | Optional FastAPI task submission and status endpoints |
+| `anka.tools` | Built-in tools, such as the Git tool (`builtin/git.py`), which only accepts options known to be read-only |
+| `anka.protocols` | The message values that the model adapters receive |
+| `anka.desktop` | Anka Desktop (`anka desktop`): the window, its page, the copies of jobs, and the review of a change; each project runs an `anka acp` engine |
+| `anka.screen` | The read-only page of `anka screen`: the live state, the queue, specs, changes, and sessions |
+| `anka.api` | Optional FastAPI task submission and status endpoints (`server.py`) |
 | `anka.observability` | Metrics exposed by the API |
+| `anka.bench`, `anka.bench_task`, `anka.bench_tasks`, `anka.bench_hard`, `anka.bench_hard_more` | `anka bench` and its tasks |
+| `anka.github`, `anka.review_pr`, `anka.pull_comments` | `anka issue`, `anka review`, and `anka comments` with GitHub |
 
 ## Agent flow
 
-`anka/agent` holds the loop and knows nothing about terminals. It reports to an
-`AgentEvents` object, which the console implements as `AgentView`.
+`anka/agent` holds the loop (`Agent` in `engine.py`) and knows nothing about terminals. It
+reports to an `AgentEvents` object (`events.py`), which the console implements as `AgentView`
+(`cli/ui/agent_view.py`).
 
 1. `Agent.run` adds the request to the conversation and asks the model, passing
    the tools in the provider's native format. `chat_format.py` defines the
    neutral shape of calls and results. Models without tool calling get a
    plain-text protocol instead, chosen when the provider rejects tools.
-2. `Toolbox` runs the calls. Edits replace exact text; whole files can only be
+2. `Toolbox` (`tools.py`) runs the calls. Edits replace exact text; whole files can only be
    overwritten after reading them. Problems are returned as text, so the model
    can correct itself.
    `hooks.py` asks the user's own commands before and after each call.
 3. `run_command` has three access levels. `read` and `write` run in the sandbox;
    `full` runs outside it and always needs an approval or a rule in
-   `Permissions`. Files changed by commands are recorded like edits.
+   `Permissions` (`permissions.py`, `policy.py`). Files changed by commands are recorded like edits.
 4. When the model is done and files changed, formatters run, then linters
-   (`lint.py`), whose old findings are left out. After that, `WorkspaceValidator` tests a copy.
+   (`agent/lint.py`), whose old findings are left out. After that, `WorkspaceValidator`
+   (`execution/validation.py`) tests a copy.
    Failures go back to the model at most `max_repairs` times, unless the tests
    already failed with the original files.
-5. `checks.py` looks for what passing tests do not show: changed tests also run on
-   the old code, where they should fail, `behaviour.py` runs the same calls on
-   the old and the new code, `untested.py` follows which new lines run,
-   `boundaries.py` turns limits in them the other way, and the optional second look
+5. `agent/checks.py` looks for what passing tests do not show. Changed tests also run on
+   the old code, where they should fail. In `execution/`, `behaviour.py` runs the same calls on
+   the old and the new code, `untested.py` follows which new lines run, and
+   `boundaries.py` turns limits in them the other way. The optional second look
    compares the patch with the request. Each finding goes to the model once.
-6. `RollingCheckpoint` collects everything the turn changed, so `/undo` reverts
-   it as a whole, also after an interruption.
+6. `RollingCheckpoint` (`execution/checkpoint.py`) collects everything the turn changed, so
+   `/undo` reverts it as a whole, also after an interruption.
 
 The conversation only grows at its end: some providers sign reasoning together
 with everything before it and reject edited histories. Changes of mode or
@@ -55,21 +62,21 @@ undone work are therefore told in new messages. For all other models,
 in portions, so that the provider's cache keeps working. When the context is 70% full,
 `Agent.compact` replaces the whole conversation by a summary.
 
-`Screen` keeps one prompt_toolkit application open for the whole session and
+`Screen` (`cli/ui/screen.py`) keeps one prompt_toolkit application open for the whole session and
 prints everything else above it through `ScreenWriter`. Colors are read from
-`LOOK` (`palette.py`) at drawing time, so a palette can change while running.
-`mascot.py` holds the pictures; `AgentView.current_mood` picks one.
+`LOOK` (`cli/ui/palette.py`) at drawing time, so a palette can change while running.
+`cli/ui/mascot.py` holds the pictures; `AgentView.current_mood` picks one.
 
 ## Task flow
 
 `anka run`, `anka work`, `/work`, and the API have nobody to answer questions
-while they work. `AutonomousExecutor` therefore gives the agent a copy:
+while they work. `AutonomousExecutor` (`execution/autonomous.py`) therefore gives the agent a copy:
 
-1. `WorkspaceCopy` copies the files Git does not ignore, links installed
+1. `WorkspaceCopy` (`execution/workspace_copy.py`) copies the files Git does not ignore, links installed
    dependencies (read-only in the sandbox), and starts a new Git repository, so
    that ignore rules and diffs work without touching the real one.
 2. The agent works there in the mode `unattended`: edits need no approval, and
-   whatever would need one is refused. `TaskView` prints the steps.
+   whatever would need one is refused. `cli/ui/task_view.py` prints the steps.
 3. `WorkspaceCopy.changes` compares the copy with what was copied. It does not
    rely on what the agent reports.
 4. `WorkspaceValidator` tests the change against the real project. Failures go
@@ -77,7 +84,7 @@ while they work. `AutonomousExecutor` therefore gives the agent a copy:
 5. Changed tests are tried on the old code. If tests or their settings changed, the original ones have to pass as well.
 6. Safe mode asks. Unattended runs stop here unless the tests passed.
 7. If this fails and `unattended.attempts` allows it, the task starts over with a
-   new copy. Tasks that run side by side share a `Lane`: only one at a time copies
+   new copy. Tasks that run side by side share a `Lane` (`execution/lane.py`): only one at a time copies
    the project or writes to it, and a change is tested again when another one was
    applied since its copy was made.
 8. Files changed in the meantime are rejected. The rest is written through a
@@ -95,16 +102,16 @@ is read again only after it changed.
 
 `execution/toolchains.py` knows how languages run their tests in the sandbox: where
 downloaded packages are, and where build results may go
-(`~/.cache/anka/builds/<project>`, dropped after 30 days without use).
+(`~/.cache/anka/builds/`, one folder per project, dropped after 30 days without use).
 
 `github.py` turns an issue into a pull request in a separate Git worktree.
-`together.py` tries copies on one result and brings them in through a checkpoint.
-`kernel/schedule.py` computes when repeated tasks are due; `TaskWorker` queues them.
+`cli/together.py` tries copies on one result and brings them in through a checkpoint.
+`kernel/schedule.py` computes when repeated tasks are due; `TaskWorker` (`execution/worker.py`) queues them.
 
 ## Benchmark
 
-`anka bench` (`bench.py`) runs `AutonomousExecutor` on the projects in
-`bench_tasks.py`. Hidden tests decide, or, when the task is to write tests, broken
+`anka bench` (`anka/bench.py`) runs `AutonomousExecutor` on the projects in
+`anka/bench_tasks.py`, with the harder ones in `bench_hard.py` and `bench_hard_more.py`. Hidden tests decide, or, when the task is to write tests, broken
 versions of the code that these tests have to notice. `test_bench.py` proves for
 every task that a right solution passes and the starting point does not.
 
@@ -140,6 +147,12 @@ flowchart LR
 - Task queue: `~/.anka/tasks.db`
 - Restore points: `~/.anka/checkpoints/`
 - Console history: `~/.anka/history`
+- The last `anka run` tasks, for `--continue`: `~/.anka/last-tasks/`
+- Model usage, one file per month: `~/.anka/usage/`
+- MCP sign-ins: `~/.anka/mcp-sign-ins/`
+- Plugins: `~/.anka/plugins/`
+- Worktrees of consoles: `$XDG_DATA_HOME/anka/worktrees` (or `%LOCALAPPDATA%\anka\worktrees`)
+- Build results of the sandbox: `$XDG_CACHE_HOME/anka/builds/` (`~/.cache` by default)
 
 `ANKA_CONFIG_DIR` replaces the global `~/.anka` root. Credentials and sessions
 must never be committed to a repository.
