@@ -54,7 +54,7 @@ async def gone(pid):
 async def test_a_server_runs_until_it_is_stopped(programs, tmp_path):
     (tmp_path / "hello.txt").write_text("hi", encoding="utf-8")
     server = await programs.start(SERVER)
-    await programs.wait(server, 10)
+    await programs.wait(server, 60)  # Until its first words, on a slow computer too.
     port = server.news().split()[1]
     address = f"http://127.0.0.1:{port}/hello.txt"
     read = await asyncio.to_thread(lambda: urllib.request.urlopen(address, timeout=5).read())

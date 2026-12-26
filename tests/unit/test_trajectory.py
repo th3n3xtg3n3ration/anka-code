@@ -59,7 +59,9 @@ def test_a_file_with_other_content_is_never_emptied(tmp_path):
         Trajectory.create(source)
     assert source.read_text(encoding="utf-8") == "print('my work')\n"
     result = CliRunner().invoke(app, ["run", "fix it", "--trajectory", str(source)])
-    assert result.exit_code == 2 and "not a trajectory" in re.sub(r"[│\s]+", " ", result.output)
+    # A long folder name breaks the line in the middle, colors and frame included.
+    plain = re.sub(r"(?:\x1b\[[0-9;]*m|[│\s])+", " ", result.output)
+    assert result.exit_code == 2 and "not a trajectory" in plain
     assert source.read_text(encoding="utf-8") == "print('my work')\n"
 
 
