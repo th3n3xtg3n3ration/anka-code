@@ -581,3 +581,33 @@ def test_a_comment_is_answered_by_a_change_of_its_file_only(console_shell, monke
     printed = console_shell.run("/spec send adder")
     assert "stay open" in printed
     assert len(specs.open_comments(spec)) == 1
+
+
+def test_anka_spec_update_redoes_only_the_tasks_finished_with_the_old_words(project, monkeypatch):
+    from anka.execution.validation import ValidationReport
+
+    spec = make_spec(
+        project,
+        plan="- [x] 1. one\n  - _Requirements: 1.1_\n- [x] 2. two\n  - _Requirements: 1.1_\n",
+    )
+    for number in ("1", "2"):
+        specs.record_task(spec, spec.plan().tasks[number], True, files=[], tests=["test_adder"])
+    spec.path("requirements.md").write_text(
+        REQUIREMENTS.replace("I want sums", "I want two sums"), encoding="utf-8"
+    )
+    assert [task.number for task in specs.redo_list(spec)[0]] == ["1", "2"]
+    gateway = ScriptedGateway(write("a.py", "A = 2\n"), "One.", write("b.py", "B = 2\n"), "Two.")
+    monkeypatch.setattr("anka.execution.autonomous.AIGateway", lambda **_kwargs: gateway)
+    report = ValidationReport(PASSED, "scripted", ["pytest"], "")
+    monkeypatch.setattr(WorkspaceValidator, "validate", lambda _self, *_a, **_k: report)
+    runner = CliRunner()
+    result = runner.invoke(app, ["spec", "update", "adder", "--root", str(project)])
+    assert result.exit_code == 0, result.output
+    assert "2 tasks redone." in result.output
+    assert specs.redo_list(spec) == ([], [])
+    records = specs.load_state(spec)["tasks"]
+    assert records["1"]["files"] == ["a.py"] and records["2"]["files"] == ["b.py"]
+    assert not any("running" in record for record in records.values())
+    assert spec.plan().states() == {"1": True, "2": True}
+    again = runner.invoke(app, ["spec", "update", "adder", "--root", str(project)])
+    assert again.exit_code == 0 and "Nothing changed since the tasks were finished." in again.output

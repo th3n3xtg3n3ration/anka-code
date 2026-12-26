@@ -58,6 +58,7 @@ from anka.cli.rules import explain, parts_of, render_rules
 from anka.cli.shell import AnkaInteractiveShell
 from anka.cli.specs import (
     make_ask,
+    run_redo,
     run_unattended,
     run_waves,
     said,
@@ -1390,6 +1391,40 @@ if HAS_TYPER:
                 done = asyncio.run(
                     run_unattended(spec, console, make_executor, number=task, budget_usd=budget)
                 )
+        except specs.SpecError as exc:
+            console.print(f"[red]{escape(said(exc))}[/red]")
+            raise typer.Exit(code=1) from exc
+        if not done:
+            raise typer.Exit(code=1)
+
+    @spec_app.command("update")
+    def spec_update_cmd(
+        name: str = typer.Argument(..., help="Name of the spec"),
+        budget: float = typer.Option(
+            5.0, "--budget", "-b", help="Max budget in USD for the whole run"
+        ),
+        allow_untested: bool = typer.Option(
+            False, "--allow-untested", help="Also apply and tick what no test could check"
+        ),
+        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),
+        root: Optional[Path] = ROOT_OPTION,
+    ) -> None:
+        """Redo the tasks finished with an old wording of a requirement, and only those."""
+        if budget <= 0:
+            raise typer.BadParameter("Budget must be greater than zero")
+        console, workspace = make_console(), resolve_workspace(root)
+
+        def make_executor() -> AutonomousExecutor:
+            return AutonomousExecutor(
+                root_path=workspace,
+                console=console,
+                model_name=model,
+                require_tests=not allow_untested,
+            )
+
+        try:
+            spec = specs.find_spec(workspace, name)
+            done = asyncio.run(run_redo(spec, console, make_executor, budget_usd=budget))
         except specs.SpecError as exc:
             console.print(f"[red]{escape(said(exc))}[/red]")
             raise typer.Exit(code=1) from exc

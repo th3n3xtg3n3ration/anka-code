@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import secrets
 from dataclasses import dataclass, field
@@ -12,6 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from anka.agent.prompts import safe_to_send
 from anka.cli.language import t
+from anka.kernel.store import owner_name, worker_alive_here
 from anka.screen.privacy import redact
 from anka.workspace import atomic_write, stays_inside
 
@@ -44,6 +46,7 @@ NEEDS_FIRST = "Task {number} needs other tasks first; run those, or run the next
 BAD_FILE = "A comment goes on requirements, design or tasks, not on {file}"
 NO_LINE = "{file} has no line {line}"
 NO_COMMENT = "A comment needs words: /spec comment <name> <file> <line> <what to change>"
+NO_GAP = "There is no gap like this one to leave"
 MESSAGES = (
     BAD_NAME,
     UNKNOWN,
@@ -57,6 +60,7 @@ MESSAGES = (
     BAD_FILE,
     NO_LINE,
     NO_COMMENT,
+    NO_GAP,
 )
 
 PHASE_REQUESTS = {
@@ -725,6 +729,28 @@ def save_gaps(spec: Spec, gaps: List[Dict[str, Any]]) -> None:
     )
 
 
+def mark_running(spec: Spec, task: Task) -> None:
+    """Mark a task as being carried out by this process. The mark counts only while that process
+    lives, so a run that died never leaves a task that looks as if it works for ever."""
+    state = load_state(spec)
+    records = state.setdefault("tasks", {})
+    if not isinstance(records, dict):
+        records = state["tasks"] = {}
+    records[task.number] = {
+        **dict(records.get(task.number, {})),
+        "running": owner_name(os.getpid()),
+    }
+    _write_state(spec, state)
+
+
+def clear_running(spec: Spec, number: str) -> None:
+    state = load_state(spec)
+    record = dict(state.get("tasks", {})).get(number)
+    if isinstance(record, dict) and "running" in record:
+        del record["running"]
+        _write_state(spec, state)
+
+
 def record_task(spec: Spec, task: Task, finished: bool, **facts: Any) -> None:
     """Keep what a task was finished with, beside the spec: the wording of its requirements as
     they were, the files, the tests, the proof and the checkpoint. No secret is kept: names are
@@ -734,7 +760,8 @@ def record_task(spec: Spec, task: Task, finished: bool, **facts: Any) -> None:
     if not isinstance(records, dict):
         records = state["tasks"] = {}
     if not finished:
-        records[task.number] = {**records.get(task.number, {}), "failed": True}
+        kept = {k: v for k, v in dict(records.get(task.number, {})).items() if k != "running"}
+        records[task.number] = {**kept, "failed": True}
     else:
         blocks = requirement_blocks(spec.read(REQUIREMENTS))
         requirements: Dict[str, Dict[str, str]] = {}
@@ -788,7 +815,7 @@ def spec_map(root: Path, spec: Spec) -> Dict[str, Any]:
     for task in steps:
         record = records.get(task.number, {})
         changed = task.done and _is_changed(record, blocks)
-        if record.get("running"):
+        if worker_alive_here(record.get("running")):
             label = "working"
         elif record.get("failed") and not task.done:
             label = "fails"
@@ -848,12 +875,31 @@ def _follow_changes(tasks: List[Dict[str, Any]], changed: List[str]) -> None:
                 grew = True
 
 
+def gap_key(gap: Dict[str, Any]) -> str:
+    """Names a gap by what it says, so that a gap left stays left while the text is the same."""
+    text = f"{gap.get('kind')}|{gap.get('requirement')}|{gap.get('text')}"
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
 def _gaps_of(spec: Spec, state: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """The gaps of the text as it is now; gaps found in older words are not shown."""
+    """The gaps of the text as it is now, without those left; gaps found in older words are not
+    shown."""
     current = hashlib.sha256(spec.read(REQUIREMENTS).encode("utf-8")).hexdigest()
     if state.get("gaps_for") != current:
         return []
-    return [dict(item) for item in state.get("gaps", []) if isinstance(item, dict)]
+    left = set(state.get("left_gaps", []))
+    found = [dict(item) for item in state.get("gaps", []) if isinstance(item, dict)]
+    return [{**item, "key": gap_key(item)} for item in found if gap_key(item) not in left]
+
+
+def leave_gap(spec: Spec, key: str) -> None:
+    """Leave a gap as it is: it is not shown again for this text of the requirements."""
+    state = load_state(spec)
+    if key not in {item["key"] for item in _gaps_of(spec, state)}:
+        raise SpecError(NO_GAP)
+    left = [item for item in state.get("left_gaps", []) if isinstance(item, str)]
+    state["left_gaps"] = sorted({*left, key})
+    _write_state(spec, state)
 
 
 def _is_changed(record: Dict[str, Any], blocks: Dict[str, Tuple[str, str]]) -> bool:
@@ -938,7 +984,10 @@ def _requirement(
     ):
         label, why = "proved", t("Its tests pass, and they fail without the change")
     elif linked and all(item["state"] == "done" for item in linked):
-        label, why = "done", t("Its tasks are finished; no check proves it yet")
+        if any(records.get(item["n"], {}).get("tests") for item in linked):
+            label, why = "done", t("Its tasks are finished; no check proves it yet")
+        else:
+            label, why = "done", t("Its tasks are finished; no test is named for it")
     elif "working" in labels:
         label, why = "working", t("A task for it is running")
     elif "fails" in labels:

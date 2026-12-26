@@ -133,40 +133,94 @@ async def run_unattended(
         if budget_usd - spent <= 0:
             console.print(Text(f"! {t('The budget is used up; the other tasks stay open.')}"))
             return False
-        show_task(console, spec, task)
+        applied, cost = await _carry_out(
+            spec,
+            plan,
+            task,
+            console,
+            make_executor,
+            budget_usd - spent,
+            specs.task_request(spec, task),
+        )
+        spent += cost
+        if not applied:
+            return False
+        if not everything:
+            return True
+
+
+async def run_redo(
+    spec: Spec,
+    console: Console,
+    make_executor: Callable[[], AutonomousExecutor],
+    *,
+    budget_usd: float = 5.0,
+) -> bool:
+    """Redo the tasks that were finished with an old wording of a requirement, and only those.
+
+    Each one gets the old and the new wording in front of its spec text. Stops at the first task
+    that is not applied; the rest keep the work they had.
+    """
+    tasks, changes = specs.redo_list(spec)
+    if not tasks:
+        console.print(Text(t("Nothing changed since the tasks were finished."), LOOK.muted))
+        return True
+    show_changes(console, changes, [task.number for task in tasks])
+    spent = 0.0
+    for task in tasks:
+        if budget_usd - spent <= 0:
+            console.print(Text(f"! {t('The budget is used up; the other tasks stay open.')}"))
+            return False
+        applied, cost = await _carry_out(
+            spec,
+            spec.plan(),
+            task,
+            console,
+            make_executor,
+            budget_usd - spent,
+            specs.update_request(spec, task, changes),
+        )
+        spent += cost
+        if not applied:
+            return False
+    console.print(
+        Text(counted(len(tasks), "{count} task redone.", "{count} tasks redone."), LOOK.good)
+    )
+    return True
+
+
+async def _carry_out(
+    spec: Spec,
+    plan: Any,
+    task: Task,
+    console: Console,
+    make_executor: Callable[[], AutonomousExecutor],
+    budget_usd: float,
+    request: str,
+) -> Tuple[bool, float]:
+    """One task on a copy: its box and its record change only for an applied, tested change.
+    While it runs, its record says so; the mark is cleared again even when the run breaks."""
+    show_task(console, spec, task)
+    specs.mark_running(spec, task)
+    try:
         executor = make_executor()
         applied = await executor.execute_autonomous_task(
-            specs.task_request(spec, task),
-            approval_mode="Autonomous",
-            max_budget_usd=budget_usd - spent,
+            request, approval_mode="Autonomous", max_budget_usd=budget_usd
         )
         outcome = executor.last_outcome
         assert outcome is not None
-        spent += outcome.usage.cost_usd
         applied = applied and outcome.status == "applied"
         reopened = specs.settle(spec, plan.states(), task.number if applied else "")
-        validation = outcome.validation
-        names = validation.commands if validation is not None else []
-        added, removed = specs.line_counts(outcome.diff, spec.relative() + "/")
-        specs.record_task(
-            spec,
-            task,
-            applied,
-            files=outcome.files,
-            added=added,
-            removed=removed,
-            tests=names,
-            proof={"tests_prove_change": outcome.tests_prove_change},
-            checkpoint=outcome.checkpoint_id,
-        )
-        if not applied:
-            show_reopened(console, reopened)
-            stays = t("Task {number} stays open.", number=task.number)
-            console.print(Text(f"! {stays}", LOOK.warn))
-            return False
-        show_done(console, spec, task, reopened)
-        if not everything:
-            return True
+        _record(spec, task, applied, outcome, outcome.checkpoint_id)
+    finally:
+        specs.clear_running(spec, task.number)
+    if not applied:
+        show_reopened(console, reopened)
+        stays = t("Task {number} stays open.", number=task.number)
+        console.print(Text(f"! {stays}", LOOK.warn))
+        return False, outcome.usage.cost_usd
+    show_done(console, spec, task, reopened)
+    return True, outcome.usage.cost_usd
 
 
 def make_ask(gateway: Any, model: str) -> Callable[[str, str], Any]:

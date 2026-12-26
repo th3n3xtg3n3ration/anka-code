@@ -35,9 +35,15 @@ from anka.agent.specs import (
     TASKS,
     Spec,
     SpecError,
+    add_comment,
+    comments_request,
     find_spec,
+    leave_gap,
+    mark_comments,
+    open_comments,
     open_spec,
     phase_request,
+    redo_list,
     spec_map,
 )
 from anka.cli import language, together
@@ -129,8 +135,8 @@ class _Project:
         self.name = copy_name or root.name or str(root)
         self.conversations: Dict[str, Dict[str, str]] = {}
         self.runs: Dict[str, _Run] = {}
-        # Spec -> requirement -> the tasks finished with its old text, until they are redone.
-        self.edited: Dict[str, Dict[str, List[str]]] = {}
+        # The spec comments sent in a conversation, until the answer says which were answered.
+        self.spec_sends: Dict[str, Dict[str, Any]] = {}
         self.comments: Dict[str, Dict[str, Any]] = {}
         # What each conversation did, as the engine reported it: steps and checks.
         self.evidence: Dict[str, Dict[str, Any]] = {}
@@ -423,6 +429,7 @@ class Api:
             "spec_edit": self._spec_edit,
             "spec_update": self._spec_update,
             "spec_add": self._spec_add,
+            "spec_leave_gap": self._spec_leave_gap,
             "point_look": self._point_look,
             "point_mark": self._point_mark,
             "point_again": self._point_again,
@@ -730,6 +737,7 @@ class Api:
                 reason = str(result.get("stopReason", "end_turn"))
                 self._emit({"type": "finished", "conversation": identity, "reason": reason})
             self._emit({"type": "changed", "conversation": identity, "root": str(project.root)})
+        self._spec_sent_done(project, identity)
         self._keep_card(project, identity)
 
     def _stop(self, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -807,6 +815,8 @@ class Api:
         with self._cond:
             if project.closing:
                 return
+            for identity in list(project.spec_sends):
+                self._spec_sent_done(project, identity)
             for identity, record in project.conversations.items():
                 if record["state"] in WORKING:
                     self._emit(
@@ -971,18 +981,21 @@ class Api:
         for spec in raw.get("specs", []):
             documents = {item["file"]: item["content"] for item in spec["documents"]}
             mapped = _map_of(project.root, spec["name"])
-            edited = project.edited.get(spec["name"], {})
-            redo = {task for tasks_of in edited.values() for task in tasks_of}
-            for item in mapped["requirements"]:
-                if str(item["n"]) in edited:
-                    item["state"] = "changed"
+            changed = {task["n"] for task in mapped["tasks"] if task["state"] == "changed"}
+            edited = {
+                str(item["n"]): [number for number in item["tasks"] if number in changed]
+                for item in mapped["requirements"]
+                if changed.intersection(item["tasks"])
+            }
+            live = {identity for sent in project.spec_sends.values() for identity in sent["ids"]}
+            for comment in mapped["comments"]:
+                if comment["state"] == "sent" and comment["id"] not in live:
+                    comment["state"] = "open"  # Sent before, in a conversation that is gone.
             tasks = []
             for task in mapped["tasks"]:
                 current = busy.get(spec["name"])
                 running_now = bool(current) and current["task"] == task["n"]
                 state = "running" if running_now else task["state"]
-                if task["n"] in redo and not running_now:
-                    state = "changed"
                 last = current["last"] if running_now else ""
                 tasks.append({**task, "state": state, "last_step": last})
             items.append(
@@ -1230,16 +1243,10 @@ class Api:
         affected = [
             task["n"]
             for task in mapped["tasks"]
-            if task["requirement"] == int(number) and task["state"] in FINISHED
+            if task["requirement"] == number and task["state"] in FINISHED
         ]
         if sentence != found["text"]:
-            _write_requirement(spec, number, sentence)
-            with self._cond:
-                edits = project.edited.setdefault(spec.name, {})
-                if affected:
-                    edits[number] = affected
-                else:
-                    edits.pop(number, None)
+            _write_requirement(spec, number, sentence)  # The records show the tasks that changed.
         return {"affected": affected}
 
     def _spec_add(self, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -1269,7 +1276,7 @@ class Api:
         """Redo the tasks that were finished with an old requirement text, and only those."""
         project = self._project(args)
         spec = self._spec_of(project, args)
-        if not project.edited.get(spec.name):
+        if not redo_list(spec)[0]:
             raise Refused(t("No requirement was changed since its tasks were finished"))
         return {"running": self._start_run(project, spec, [], "changed", redo=True)}
 
@@ -1285,8 +1292,6 @@ class Api:
                 return  # Stopped on purpose when the project was closed.
             if project.runs.get(name) is run:
                 del project.runs[name]
-            if not code and run.redo:
-                project.edited.pop(name, None)
             if code:
                 last = (
                     run.lines[-1]
@@ -1316,6 +1321,7 @@ class Api:
             spec = self._spec_named(project, spec)
             if side != review.NEW or path not in spec_paths(spec):
                 raise Refused(t("A comment on a spec is on one of its three files, on a new line"))
+            return {"comment": self._spec_comment(spec, path, line, body)}
         with self._cond:
             if len(project.comments) >= review.MAX_COMMENTS:
                 raise Refused(t("There are too many comments; send them first"))
@@ -1323,11 +1329,19 @@ class Api:
             item = review.new_comment(project.root, path, side, line, body, **around)
         except ReviewError as exc:
             raise Refused(str(exc)) from exc
-        if spec is not None:
-            item["spec"] = spec.name
         with self._cond:
             project.comments[item["id"]] = item
         return {"comment": dict(item)}
+
+    @staticmethod
+    def _spec_comment(spec: Spec, path: str, line: int, body: str) -> Dict[str, Any]:
+        """A comment on a passage of a spec file: kept beside the spec until it is sent and answered."""
+        file = next(name for name in FILES if spec.relative(name) == path)
+        try:
+            item = add_comment(spec, file, line, body)
+        except SpecError as exc:
+            raise Refused(t(exc.text, **exc.values)) from exc
+        return {**item, "path": path, "spec": spec.name}
 
     def _drop_comment(self, args: Dict[str, Any]) -> Dict[str, Any]:
         project = self._project(args)
@@ -1360,26 +1374,71 @@ class Api:
         return self._spec_of(project, {"spec": name})
 
     def _spec_send_comments(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        """The comments on a spec's passages go to a new conversation, which changes those files."""
+        """The comments on one spec file go to a new conversation, which may change that file only.
+
+        Each file's comments are sent on their own; the file's change is approved as a diff, and
+        the comments are answered only when the file changed.
+        """
         project = self._project(args)
         spec = self._spec_of(project, args)
         with self._cond:
-            drafts = [
-                item
-                for item in project.comments.values()
-                if item["state"] == review.DRAFT and item.get("spec") == spec.name
-            ]
-        if not drafts:
+            live = {i for sent in project.spec_sends.values() for i in sent["ids"]}
+        gone = [
+            item["id"]
+            for item in spec_map(project.root, spec)["comments"]
+            if item["state"] == "sent" and item["id"] not in live
+        ]
+        if gone:
+            mark_comments(spec, gone, "open")
+        pending = open_comments(spec)
+        if not pending:
             raise Refused(t("There are no comments on this spec to send"))
+        file = next(name for name in FILES if any(item["file"] == name for item in pending))
+        items = [item for item in pending if item["file"] == file]
+        ids = [item["id"] for item in items]
         created = self._new_conversation({"root": str(project.root)})
         identity = created["conversation"]["id"]
         with self._cond:
             project.conversations[identity]["title"] = t("Comments on {name}", name=spec.name)
-        self._send({"conversation": identity, "text": review.spec_message(drafts, spec.name)})
+            project.spec_sends[identity] = {
+                "spec": spec.name,
+                "file": file,
+                "ids": ids,
+                "before": spec.read(file),
+            }
+        mark_comments(spec, ids, "sent")
+        try:
+            self._send({"conversation": identity, "text": comments_request(spec, file, items)})
+        except (EngineError, Refused):
+            mark_comments(spec, ids, "open")
+            with self._cond:
+                project.spec_sends.pop(identity, None)
+            raise
+        return {"sent": len(items), "conversation": identity, "file": spec.relative(file)}
+
+    def _spec_sent_done(self, project: _Project, identity: str) -> None:
+        """The conversation that carried spec comments ended: they are answered if their file changed."""
         with self._cond:
-            for item in drafts:
-                item["state"], item["conversation"] = review.OPEN, identity
-        return {"sent": len(drafts), "conversation": identity}
+            sent = project.spec_sends.pop(identity, None)
+        if sent is None:
+            return
+        try:
+            spec = find_spec(project.root, sent["spec"])
+            changed = spec.read(sent["file"]) != sent["before"]
+            mark_comments(spec, sent["ids"], "answered" if changed else "open")
+        except (SpecError, OSError):
+            pass
+
+    def _spec_leave_gap(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """A gap of the check that is left as it is; the requirements do not change."""
+        project = self._project(args)
+        spec = self._spec_of(project, args)
+        key = self._text(args, "key", LIMIT_SHORT)
+        try:
+            leave_gap(spec, key)
+        except SpecError as exc:
+            raise Refused(t(exc.text, **exc.values)) from exc
+        return {}
 
     def _take_back(self, args: Dict[str, Any]) -> Dict[str, Any]:
         project = self._project(args)

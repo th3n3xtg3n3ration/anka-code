@@ -109,6 +109,7 @@ TEXTS: Dict[str, str] = {
     "comment_state_draft": "Not sent yet",
     "comment_state_open": "Sent, waiting for an answer",
     "comment_state_done": "The line changed since",
+    "comment_state_answered": "Answered",
     "comments_title": "Comments",
     "comments_send": "Send comments",
     "comments_need_conversation": "Open a conversation to send the comments to.",

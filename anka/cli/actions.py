@@ -56,7 +56,7 @@ ACTIONS: Dict[str, Action] = {
     "init": Action("/init", "", WORK, "write AGENTS.md"),
     "retry": Action("/retry", "", WORK, "resend last request"),
     "choice": Action("/choices", "", WORK, "change choice: number", True),
-    "spec": Action("/spec", "", WORK, "spec files: new, list, run", True),
+    "spec": Action("/spec", "", WORK, "spec: new, run, update", True),
     "spec_check": Action(
         "/spec",
         "check ",

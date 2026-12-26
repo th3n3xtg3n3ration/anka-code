@@ -17,7 +17,6 @@
     specFile: '', // a changed file of the spec, shown in the changes column
     editing: '', // "spec|n" of the requirement whose sentence is being changed
     editError: '',
-    settledGaps: new Set(), // "spec|index" of the gaps taken or left in this window
     gapError: '',
     open: new Set(), // step ids whose output is open
     modes: {}, // conversation id ('' for a new job) -> mode
@@ -932,7 +931,7 @@
 
   // The bar of the requirements whose tasks were finished with the old text. Nothing starts by itself.
   const changedBar = (spec, root) => {
-    const count = Object.values(spec.edited || {}).flat().length
+    const count = new Set(Object.values(spec.edited || {}).flat()).size
     if (!count) return null
     return node(
       'div',
@@ -951,20 +950,23 @@
 
   // The gaps the check found before any work: a sentence to take, or to leave. Nothing changes until taken.
   const gapsView = (spec, root) => {
-    const gaps = ((spec.map && spec.map.gaps) || [])
-      .map((gap, index) => ({ gap, key: `${spec.id}|${index}` }))
-      .filter(({ key }) => !state.settledGaps.has(key))
+    // The core keeps the gaps left and the gaps of older words out; taking one changes the text.
+    const gaps = (spec.map && spec.map.gaps) || []
     if (!gaps.length) return null
-    const takeGap = async (gap, key) => {
+    const takeGap = async (gap) => {
       state.gapError = ''
       const answer = gap.requirement
         ? await call('spec_edit', { root, spec: spec.id, n: String(gap.requirement), text: gap.text })
         : await call('spec_add', { root, spec: spec.id, text: gap.text })
       if (!answer.ok) state.gapError = answer.error
-      else {
-        state.settledGaps.add(key)
-        await refresh(root)
-      }
+      await refresh(root)
+      render()
+    }
+    const leaveGap = async (gap) => {
+      state.gapError = ''
+      const answer = await call('spec_leave_gap', { root, spec: spec.id, key: gap.key })
+      if (!answer.ok) state.gapError = answer.error
+      await refresh(root)
       render()
     }
     return node(
@@ -976,7 +978,7 @@
       node(
         'ul',
         { class: 'gap-list' },
-        gaps.map(({ gap, key }) =>
+        gaps.map((gap) =>
           node(
             'li',
             { class: 'gap' },
@@ -990,14 +992,13 @@
             node(
               'div',
               { class: 'buttons' },
-              node('button', { type: 'button', class: 'btn', text: t('gap_take'), onclick: () => takeGap(gap, key) }),
+              node('button', { type: 'button', class: 'btn', text: t('gap_take'), onclick: () => takeGap(gap) }),
               node('button', {
                 type: 'button',
                 class: 'btn link',
                 text: t('gap_leave'),
                 onclick: () => {
-                  state.settledGaps.add(key)
-                  render()
+                  leaveGap(gap)
                 },
               }),
             ),
@@ -1092,10 +1093,10 @@
     const key = commentKey(path, 'new', passage.line)
     const text = node('div', { class: 'passage-text' })
     renderMarkdown(text, passage.lines.join('\n'), openLink)
-    const found = (project(root).comments || []).filter(
-      (item) => item.spec === spec.id && item.path === path && item.line === passage.line,
+    const found = ((spec.map && spec.map.comments) || []).filter(
+      (item) => item.file === file && item.line === passage.line,
     )
-    const rows = found.map(commentNote)
+    const rows = found.map(specNote)
     if (state.commenting === key) rows.push(commentForm(root, path, 'new', passage.line, { spec: spec.id }))
     return node(
       'section',
@@ -1132,7 +1133,7 @@
 
   // The comments on a spec's passages wait here until they are sent; the answer changes the files.
   const specCommentBar = (spec, root) => {
-    const drafts = (project(root).comments || []).filter((item) => item.spec === spec.id && item.state === 'draft')
+    const drafts = ((spec.map && spec.map.comments) || []).filter((item) => item.state === 'open')
     if (!drafts.length) return null
     return node(
       'div',
@@ -1261,6 +1262,16 @@
         render()
       },
     })
+
+  // A comment on a spec's passage: the core keeps it as "open", "sent" or "answered".
+  const SPEC_COMMENT_STATES = { open: 'comment_state_draft', sent: 'comment_state_open', answered: 'comment_state_answered' }
+  const specNote = (item) =>
+    node(
+      'div',
+      { class: `comment-note ${item.state}` },
+      node('span', { class: 'comment-state', text: t(SPEC_COMMENT_STATES[item.state] || 'comment_state_draft') }),
+      node('p', { text: item.body }),
+    )
 
   const commentNote = (item) =>
     node(

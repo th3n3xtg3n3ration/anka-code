@@ -79,6 +79,15 @@ def owner_name(pid: int) -> str:
     return f"{pid}-{_computer()}-{uuid.uuid4().hex[:8]}"
 
 
+def worker_alive_here(owner: Optional[str]) -> bool:
+    """True only while the worker with this owner name runs on this computer. A pid that is gone,
+    or a name from another computer, says nothing that a task could wait for."""
+    parts = (owner or "").split("-")
+    if len(parts) != 3 or not parts[0].isdigit() or parts[1] != _computer():
+        return False
+    return not _owner_gone(owner)
+
+
 def _owner_gone(owner: Optional[str]) -> bool:
     """True when the worker that holds a task has exited on this computer.
 

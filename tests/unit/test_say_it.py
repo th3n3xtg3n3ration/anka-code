@@ -332,3 +332,15 @@ def test_the_console_lists_the_choices_and_changes_one_on_the_users_word(shell, 
     assert "There is no choice" not in shell.run("/choices")
     with pytest.raises(RuntimeError, match="no choice 9"):
         shell.run("/choices 9")
+
+
+def test_update_the_spec_in_plain_words_reaches_the_spec_update(shell, monkeypatch):
+    seen = []
+
+    async def update(name):
+        seen.append(name)
+
+    monkeypatch.setattr(shell, "_spec_update", update)
+    asks([[call("use_console", action="spec", argument="update cart")]], shell)
+    shell.run("update the spec cart, I changed a requirement")
+    assert seen == ["cart"] and shell.questions == []

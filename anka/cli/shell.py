@@ -1869,6 +1869,7 @@ class AnkaInteractiveShell:
         show_task(self.console, spec, task)
         before = plan.states()
         text = specs.update_request(spec, task, changes or []) if request is None else request
+        specs.mark_running(spec, task)
         try:
             # Without "typed": text from a file must not attach files of the user.
             report = await self._run_agent(text, typed="")
@@ -1878,6 +1879,8 @@ class AnkaInteractiveShell:
             except (SpecError, OSError):
                 pass
             raise
+        finally:
+            specs.clear_running(spec, task.number)
         problem = await self._spec_problem(report, task)
         reopened = specs.settle(spec, before, "" if problem else task.number)
         if problem:

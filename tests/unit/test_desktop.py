@@ -15,6 +15,8 @@ from pathlib import Path
 import pytest
 
 import anka
+from anka.agent import specs
+from anka.agent.specs import find_spec
 from anka.desktop import DesktopError, review, run
 from anka.desktop import api as api_module
 from anka.desktop.api import Api, _diff_lines
@@ -357,12 +359,12 @@ def test_a_spec_shows_its_requirements_and_tasks_from_the_files(project, desk):
     [found] = api.call("project", {"root": str(project)})["specs"]
     requirements = found["map"]["requirements"]
     assert [(item["n"], item["text"], item["state"]) for item in requirements] == [
-        (1, "As a shopper, I want a code.", "open"),
-        (2, "Totals", "open"),
+        ("1", "As a shopper, I want a code.", "open"),
+        ("2", "Totals", "open"),
     ]
     assert [(item["n"], item["state"], item["requirement"]) for item in found["tasks"]] == [
-        ("1", "done", 1),
-        ("2", "open", 2),
+        ("1", "done", "1"),
+        ("2", "open", "2"),
     ]
     assert requirements[0]["tasks"] == ["1", "2"]
 
@@ -401,6 +403,12 @@ def test_plan_it_first_keeps_the_order_and_the_names(project, desk):
     assert api.call("spec_plan", {**plan, "file": "tasks.md"})["ok"] is False
 
 
+def _finish_first_task(project):
+    """Task 1 finished with the wording it has: the records keep that wording."""
+    spec = find_spec(project, "shop")
+    specs.record_task(spec, spec.plan().tasks["1"], True, files=[], tests=["test_code"])
+
+
 def _shop_spec(project):
     spec = project / "specs" / "shop"
     spec.mkdir(parents=True)
@@ -418,6 +426,7 @@ def _shop_spec(project):
 
 def test_a_changed_requirement_marks_the_tasks_finished_with_the_old_text(project, desk):
     spec = _shop_spec(project)
+    _finish_first_task(project)
     api = desk(project)
     edit = {"root": str(project), "spec": "shop", "n": "1"}
     assert api.call("spec_edit", {**edit, "text": "As a shopper, I want two codes."}) == {
@@ -431,6 +440,9 @@ def test_a_changed_requirement_marks_the_tasks_finished_with_the_old_text(projec
     assert found["edited"] == {"1": ["1"]}
     assert found["map"]["requirements"][0]["state"] == "changed"
     assert [item["state"] for item in found["tasks"]] == ["changed", "open"]
+    # The records say so, so a new window that opens the folder again shows the same.
+    [again] = desk(project).call("project", {"root": str(project)})["specs"]
+    assert again["edited"] == {"1": ["1"]}
 
 
 def test_a_requirement_without_a_user_story_changes_its_title(project, desk):
@@ -471,11 +483,12 @@ def test_a_gap_taken_as_a_new_requirement_gets_the_next_number(project, desk):
     assert document.endswith("### Requirement 3: Codes stack\n")
     assert "### Requirement 2: Totals" in document
     [found] = api.call("project", {"root": str(project)})["specs"]
-    assert [item["n"] for item in found["map"]["requirements"]] == [1, 2, 3]
+    assert [item["n"] for item in found["map"]["requirements"]] == ["1", "2", "3"]
 
 
 def test_redo_starts_only_the_update_of_a_changed_spec(project, desk, monkeypatch):
     _shop_spec(project)
+    _finish_first_task(project)
     api = desk(project)
     base = {"root": str(project), "spec": "shop"}
     assert api.call("spec_update", base)["ok"] is False  # Nothing changed, nothing starts.
@@ -502,8 +515,9 @@ def test_redo_starts_only_the_update_of_a_changed_spec(project, desk, monkeypatc
     }
     assert started and "update" in started[0] and "--task" not in started[0]
     collect(api, lambda events: any(item["type"] == "changed" for item in events))
+    # The records still say what changed: only `anka spec update` records the redo.
     [found] = api.call("project", {"root": str(project)})["specs"]
-    assert found["edited"] == {}
+    assert found["edited"] == {"1": ["1"]}
 
 
 def test_a_running_task_shows_the_last_line_its_run_printed_without_secrets(project):
@@ -517,7 +531,7 @@ def test_a_running_task_shows_the_last_line_its_run_printed_without_secrets(proj
             {"name": "shop", "documents": [], "done": 1, "total": 2, "missing": [], "error": ""}
         ]
     }
-    [found] = Api._specs(raw, types.SimpleNamespace(root=project, edited={}), running)
+    [found] = Api._specs(raw, types.SimpleNamespace(root=project, spec_sends={}), running)
     assert [(item["n"], item["state"]) for item in found["tasks"]] == [
         ("1", "done"),
         ("2", "running"),
@@ -544,12 +558,16 @@ def test_a_comment_on_a_passage_of_a_spec_is_for_that_spec_only(project, desk):
     assert comment["spec"] == "shop"
     assert api.call("send_comments", {"conversation": "none"})["ok"] is False
     assert api.call("spec_send_comments", {"root": str(project), "spec": "shop"})["ok"] is True
-    [sent] = [item for item in api.call("project", {"root": str(project)})["comments"]]
-    assert sent["state"] == "open"
     events = collect(api, finished)
     assert "Requirement one now names the shopper." in "".join(
         item["text"] for item in events if item["type"] == "said"
     )
+    # The file did not change, so the comment is not answered: it waits to be sent again.
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    assert [(item["file"], item["line"], item["state"]) for item in found["map"]["comments"]] == [
+        ("requirements.md", 3, "open")
+    ]
+    assert api.call("project", {"root": str(project)})["comments"] == []
 
 
 def test_a_conversation_does_not_send_the_comments_of_a_spec(project, desk):

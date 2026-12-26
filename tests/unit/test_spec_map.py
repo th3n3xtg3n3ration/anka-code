@@ -349,7 +349,9 @@ def test_gaps_are_shown_only_for_the_text_they_were_found_in(tmp_path):
     spec = make(tmp_path)
     gaps = [{"requirement": "1", "kind": "unclear", "text": "say what fast means"}]
     specs.save_gaps(spec, gaps)
-    assert specs.spec_map(tmp_path, spec)["gaps"] == gaps
+    [shown] = specs.spec_map(tmp_path, spec)["gaps"]
+    assert {k: v for k, v in shown.items() if k != "key"} == gaps[0]
+    assert shown["key"] == specs.gap_key(gaps[0])
     reword(spec, "return their sum", "return their total")
     assert specs.spec_map(tmp_path, spec)["gaps"] == []
     assert specs.CHECK_TEXT_REQUEST in specs.check_text_request(spec)
@@ -385,3 +387,52 @@ def test_comments_on_one_file_are_sent_together_as_a_change_of_that_file(tmp_pat
     assert "Change specs/adder/tasks.md" in request and "Change only that file" in request
     assert "split this" in request and "name the file" in request
     assert "(the line says: - [x] 1. Add the function)" in request
+
+
+def test_a_running_mark_counts_only_while_its_process_lives(tmp_path):
+    import subprocess
+    import sys
+
+    from anka.kernel.store import owner_name
+
+    spec = make(tmp_path)
+    task = spec.plan().tasks["1"]
+    specs.mark_running(spec, task)
+    assert spec_map_state(tmp_path, spec, "1") == "working"
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    state = specs.load_state(spec)
+    state["tasks"]["1"]["running"] = owner_name(gone.pid)
+    specs._write_state(spec, state)
+    assert spec_map_state(tmp_path, spec, "1") != "working"  # The process has died: not working.
+    specs.mark_running(spec, task)
+    specs.clear_running(spec, "1")
+    assert "running" not in specs.load_state(spec)["tasks"]["1"]
+    assert spec_map_state(tmp_path, spec, "1") != "working"
+
+
+def spec_map_state(root, spec, number):
+    return next(item for item in specs.spec_map(root, spec)["tasks"] if item["n"] == number)[
+        "state"
+    ]
+
+
+def test_a_gap_left_stays_left_for_this_text_of_the_requirements(tmp_path):
+    spec = make(tmp_path)
+    specs.save_gaps(spec, [{"requirement": "1", "kind": "unclear", "text": "say what fast means"}])
+    [gap] = specs.spec_map(tmp_path, spec)["gaps"]
+    specs.leave_gap(spec, gap["key"])
+    assert specs.spec_map(tmp_path, spec)["gaps"] == []
+    specs.save_gaps(spec, [{"requirement": "1", "kind": "unclear", "text": "say what fast means"}])
+    assert specs.spec_map(tmp_path, spec)["gaps"] == []  # Found again, and still left.
+    with pytest.raises(SpecError):
+        specs.leave_gap(spec, "000000000000")
+
+
+def test_a_finished_requirement_without_a_named_test_says_so(tmp_path):
+    spec = make(tmp_path, plan=PLAN.replace("- [ ] 2.", "- [x] 2."))
+    specs.record_task(spec, spec.plan().tasks["1"], True, files=["a.py"], tests=[])
+    specs.record_task(spec, spec.plan().tasks["2"], True, files=["a.py"], tests=[])
+    requirement = specs.spec_map(tmp_path, spec)["requirements"][0]
+    assert requirement["state"] == "done"
+    assert requirement["why"] == "Its tasks are finished; no test is named for it"
