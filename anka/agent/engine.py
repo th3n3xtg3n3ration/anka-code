@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
+from anka.agent.arguments import tool_name
 from anka.agent.checks import (
     LAX_TESTS,
     leftovers_request,
@@ -120,6 +121,22 @@ MARKUP_CALL = re.compile(
 )
 MARKUP_VALUE = re.compile(
     rf'{MARKUP}parameter name="([^"]*)"([^>]*)>(.*?){MARKUP_END}parameter>', re.DOTALL
+)
+# Calls written as text in the forms of other models; they count only at the end of a reply.
+TAIL_FUNCTION = re.compile(
+    r"(?:<tool_call>\s*)?<function=([^>\n]+)>(.*?)</function>\s*(?:</tool_call>\s*)?", re.DOTALL
+)
+TAIL_PARAMETER = re.compile(r"<parameter=([^>\n]+)>\n?(.*?)\n?</parameter>", re.DOTALL)
+FENCED = re.compile(
+    r"^[ \t]*```[\w-]*[ \t]*\n((?:(?!```).)*?)\n?[ \t]*```\s*\Z", re.MULTILINE | re.DOTALL
+)
+BARE_START = re.compile(r"(?m)^[ \t]*[\[{]")
+LLAMA_END = re.compile(r"(?:\s*<\|(?:eom_id|eot_id)\|>)+\s*\Z")
+# Where a model shows a call as an example rather than making one.
+EXAMPLE_LEAD = re.compile(
+    r"\b(?:example|examples|e\.g\.|for instance|such as|sample|like this|format)\b"
+    r"|\b(?:örnek|örneğin|biçim|şöyle|şu şekilde)\b",
+    re.IGNORECASE,
 )
 NO_TOOL_SUPPORT = re.compile(r"support\w* tool|tool use|tools? (?:is|are) not", re.IGNORECASE)
 NO_IMAGE_SUPPORT = re.compile(r"image|vision|multimodal", re.IGNORECASE)
@@ -605,10 +622,10 @@ class Agent:
             await self._compact_if_needed(model, request, report)
             response = await self._request(model, report)
             text = THINKING.sub("", response.text).strip()
-            calls = response.tool_calls or _text_calls(text)
-            if calls and not response.tool_calls:
-                start = TEXT_CALL.search(text) or MARKUP_CALLS.search(text)
-                text = text[: start.start()].strip() if start else text
+            calls = response.tool_calls
+            if not calls:
+                cut, calls = _text_calls_at(text, [item["name"] for item in self.toolbox.specs])
+                text = text[:cut].strip()
             self._add(
                 MessageRole.ASSISTANT,
                 text,
@@ -1284,12 +1301,24 @@ def _markup_call(match: "re.Match[str]") -> Dict[str, Any]:
     return tool_call(match["name"], arguments)
 
 
-def _text_calls(text: str) -> List[Dict[str, Any]]:
-    """Find calls written as text, by the text protocol or by a confused model."""
+def _text_calls(text: str, names: Optional[Sequence[str]] = None) -> List[Dict[str, Any]]:
+    return _text_calls_at(text, names)[1]
+
+
+def _text_calls_at(
+    text: str, names: Optional[Sequence[str]] = None
+) -> Tuple[int, List[Dict[str, Any]]]:
+    """Find calls written as text: where they begin, and the calls; none: the end of the text.
+
+    ``names`` are the tools on offer; None accepts any name.
+    """
     start = MARKUP_CALLS.search(text)
     if start and not TEXT_CALL.search(text):
-        return [_markup_call(match) for match in MARKUP_CALL.finditer(text, start.start())]
+        calls = [_markup_call(match) for match in MARKUP_CALL.finditer(text, start.start())]
+        if calls:
+            return start.start(), calls
     calls = []
+    first = TEXT_CALL.search(text)
     for match in TEXT_CALL.finditer(text):
         raw = text[match.end() :]
         try:
@@ -1300,4 +1329,102 @@ def _text_calls(text: str) -> List[Dict[str, Any]]:
         if isinstance(value, dict) and "name" in value:
             arguments = value.get("arguments", value.get("args", value.get("parameters", {})))
             calls.append(tool_call(value["name"], arguments))
-    return calls
+    if first and calls:
+        return first.start(), calls
+    return _tail_calls(text, names)
+
+
+def _tail_calls(text: str, names: Optional[Sequence[str]]) -> Tuple[int, List[Dict[str, Any]]]:
+    found = [
+        hit
+        for detect in (_function_calls, _listed_calls, _tagged_calls, _fenced_calls, _bare_calls)
+        if (hit := detect(text))
+    ]
+    for start, calls in sorted(found, key=lambda hit: hit[0]):
+        if _accepted(text, start, calls, names):
+            return start, calls
+    return len(text), []
+
+
+def _accepted(text: str, start: int, calls: List[Dict[str, Any]], names: Any) -> bool:
+    """A call counts when it is the end of the reply, is not shown as an example, and is offered."""
+    lead = text[:start].strip()
+    if lead and EXAMPLE_LEAD.search(lead.rsplit("\n\n", 1)[-1]):
+        return False
+    for call in calls:
+        if names is not None:
+            call["name"] = tool_name(call["name"], names)
+            if call["name"] not in names:
+                return False
+    return True
+
+
+def _function_calls(text: str) -> Optional[Tuple[int, List[Dict[str, Any]]]]:
+    """<function=NAME><parameter=KEY>VALUE</parameter></function>, one or more, to the end."""
+    found = re.search(r"(?:<tool_call>\s*)?<function=", text)
+    if not found:
+        return None
+    calls, at = [], found.start()
+    while block := TAIL_FUNCTION.match(text, at):
+        parameters = {name.strip(): value for name, value in TAIL_PARAMETER.findall(block[2])}
+        calls.append(tool_call(block[1].strip(), parameters))
+        at = block.end()
+    return (found.start(), calls) if calls and not text[at:].strip() else None
+
+
+def _listed_calls(text: str) -> Optional[Tuple[int, List[Dict[str, Any]]]]:
+    """[TOOL_CALLS] followed by a JSON list of calls."""
+    found = text.find("[TOOL_CALLS]")
+    return _json_calls(text, found, found + len("[TOOL_CALLS]")) if found >= 0 else None
+
+
+def _tagged_calls(text: str) -> Optional[Tuple[int, List[Dict[str, Any]]]]:
+    """<|python_tag|> followed by a JSON call."""
+    found = text.find("<|python_tag|>")
+    return _json_calls(text, found, found + len("<|python_tag|>")) if found >= 0 else None
+
+
+def _fenced_calls(text: str) -> Optional[Tuple[int, List[Dict[str, Any]]]]:
+    found = FENCED.search(text)
+    calls = _calls_of(_whole_json(found[1])) if found else None
+    return (found.start(), calls) if calls else None
+
+
+def _bare_calls(text: str) -> Optional[Tuple[int, List[Dict[str, Any]]]]:
+    for start in BARE_START.finditer(text):
+        at = start.end() - 1
+        calls = _calls_of(_whole_json(text[at:]))
+        if calls:
+            return at, calls
+    return None
+
+
+def _json_calls(text: str, start: int, body: int) -> Optional[Tuple[int, List[Dict[str, Any]]]]:
+    calls = _calls_of(_whole_json(LLAMA_END.sub("", text[body:])))
+    return (start, calls) if calls else None
+
+
+def _whole_json(text: str) -> Any:
+    """Return the JSON object or list that is all of the text, or None."""
+    text = text.strip()
+    if not text or text[0] not in "{[":
+        return None
+    try:
+        value, end = json.JSONDecoder(strict=False).raw_decode(text)
+    except json.JSONDecodeError:
+        return None
+    return value if not text[end:].strip() else None
+
+
+def _calls_of(value: Any) -> Optional[List[Dict[str, Any]]]:
+    """Calls from an object or a list of them, each with a name and its arguments."""
+    items = value if isinstance(value, list) else [value]
+    calls = []
+    for item in items:
+        if not (isinstance(item, dict) and isinstance(item.get("name"), str)):
+            return None
+        key = next((key for key in ("arguments", "args", "parameters") if key in item), None)
+        if key is None:
+            return None
+        calls.append(tool_call(item["name"], item[key]))
+    return calls or None

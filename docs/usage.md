@@ -897,6 +897,14 @@ endpoints:
 These settings come from `~/.anka/anka.yaml` only. They are never shown in
 errors, and they are not sent on when a server redirects to another host.
 
+### Models that write their calls as text
+
+Some models write a tool call in their reply instead of sending it: as JSON, in a
+`json` block, or in the `<function=...>` or `[TOOL_CALLS]` forms. Anka runs such a call
+when it is the end of the reply, names a tool on offer, and is not shown as an example.
+It goes through the same approvals as any other call. Names such as `cat` or `bash`
+are taken for the tool that does the same, when that tool is on offer.
+
 ## MCP servers
 
 MCP servers give Anka further tools, such as a database or an issue tracker. Add

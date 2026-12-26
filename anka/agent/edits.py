@@ -14,6 +14,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from anka.conversation.tools import ToolError
 
+MAX_CHAIN_STEPS = 50_000
 MAX_SHOWN_LINES = 40
 MAX_SHOWN_CHARS = 200
 LINE_END = re.compile(r"\r\n|\r|\n")
@@ -36,6 +37,8 @@ def edited(raw: str, old: str, new: str, replace_all: bool = False) -> str:
             if plain == plain_new:
                 raise ToolError("old_text and new_text are the same")
             old, spans = plain, _find(text, plain, plain_new, replace_all)
+    if spans is None:
+        spans = _forgiven(text, old, new)
     if spans is None:
         raise ToolError(_not_found(text.split("\n"), old.strip("\n").split("\n")))
     return _put_in(raw, text, spans)
@@ -90,6 +93,138 @@ def _find(text: str, old: str, new: str, replace_all: bool) -> Optional[List[Spa
             end += not new and old.endswith("\n") and end < len(text)
             return [(start, end, "\n".join(replacement))]
     return None
+
+
+# Forgiving matches -------------------------------------------------------
+
+# One character for one character, so that positions stay the same.
+PLAIN = str.maketrans(
+    {
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201a": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u201e": '"',
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u2212": "-",
+        "\u00a0": " ",
+        "\u202f": " ",
+        "\u3000": " ",
+        **{code: " " for code in range(0x2002, 0x200B)},
+    }
+)
+
+
+def _forgiven(text: str, old: str, new: str) -> Optional[List[Span]]:
+    """Retry a text that was not found, each way only where it has exactly one meaning."""
+    for attempt in (_plain_marks, _escapes, _left_out):
+        spans = attempt(text, old, new)
+        if spans:
+            return spans
+    return None
+
+
+def _places(text: str, part: str) -> List[int]:
+    # Places may overlap, as in _find.
+    return [match.start() for match in re.finditer(f"(?={re.escape(part)})", text)]
+
+
+def _plain_marks(text: str, old: str, new: str) -> Optional[List[Span]]:
+    """Typographic quotes, dashes and unusual spaces read as plain ones."""
+    folded, wanted = text.translate(PLAIN), old.translate(PLAIN)
+    places = _places(folded, wanted) if wanted else []
+    if len(places) != 1:
+        return None
+    at = places[0]
+    return [(at, at + len(old), _kept(text[at : at + len(old)], new))]
+
+
+def _kept(found: str, new: str) -> str:
+    """The replacement, with the file's own characters wherever new_text only repeats them."""
+    matcher = difflib.SequenceMatcher(
+        None, found.translate(PLAIN), new.translate(PLAIN), autojunk=False
+    )
+    return "".join(
+        found[first:last] if kind == "equal" else new[from_:to]
+        for kind, first, last, from_, to in matcher.get_opcodes()
+    )
+
+
+def _escapes(text: str, old: str, new: str) -> Optional[List[Span]]:
+    """A literal \\n or \\" that a model wrote where the file has the character itself."""
+    plain_old = _unescaped(old)
+    places = _places(text, plain_old) if plain_old else []
+    if len(places) != 1 or plain_old == _unescaped(new):
+        return None
+    return [(places[0], places[0] + len(plain_old), _unescaped(new))]
+
+
+def _unescaped(part: str) -> str:
+    return part.replace("\\n", "\n").replace('\\"', '"')
+
+
+def _left_out(text: str, old: str, new: str) -> Optional[List[Span]]:
+    """old_text with "..." lines for lines left out, when new_text keeps those marks.
+
+    What the "..." stood for in the file stays as it is.
+    """
+    marks = [line for line in old.split("\n") if line.strip() == "..."]
+    if not marks or [line for line in new.split("\n") if line.strip() == "..."] != marks:
+        return None
+    parts = _split_at_marks(old)
+    lines = text.split("\n")
+    chains = _chains(lines, parts)
+    if len(chains) != 1:
+        return None
+    (first, last, gaps) = chains[0]
+    replacement: List[str] = []
+    for index, piece in enumerate(_split_at_marks(new)):
+        replacement += piece
+        if index < len(gaps):
+            replacement += gaps[index]
+    start = sum(len(line) + 1 for line in lines[:first])
+    end = start + len("\n".join(lines[first:last]))
+    return [(start, end, "\n".join(replacement))]
+
+
+def _split_at_marks(part: str) -> List[List[str]]:
+    pieces: List[List[str]] = [[]]
+    for line in part.split("\n"):
+        if line.strip() == "...":
+            pieces.append([])
+        else:
+            pieces[-1].append(line)
+    return pieces
+
+
+def _chains(lines: List[str], parts: List[List[str]]) -> List[Tuple[int, int, List[List[str]]]]:
+    """Each place where the parts occur in order, with the lines between them; at most two."""
+    if any(not part or not any(line.strip() for line in part) for part in parts):
+        return []
+    found: List[Tuple[int, int, List[List[str]]]] = []
+    budget = [MAX_CHAIN_STEPS]
+
+    def walk(index: int, after: int, first: int, gaps: List[List[str]]) -> None:
+        if len(found) > 1 or budget[0] <= 0:
+            return
+        budget[0] -= 1
+        part = parts[index]
+        for at in range(after, len(lines) - len(part) + 1):
+            if [line.rstrip() for line in lines[at : at + len(part)]] != [
+                line.rstrip() for line in part
+            ]:
+                continue
+            begin = at if index == 0 else first
+            between = [*gaps, lines[after:at]] if index else gaps
+            if index == len(parts) - 1:
+                found.append((begin, at + len(part), between))
+            else:
+                walk(index + 1, at + len(part), begin, between)
+
+    walk(0, 0, 0, [])
+    return found if budget[0] > 0 else []
 
 
 def _at_lines(text: str, places: Sequence[int]) -> str:
