@@ -1327,8 +1327,11 @@ the answer lists them with numbers, and the next try says which one with `nth`.
   as "when I click Save, the word Saved appears", Anka asks the model once to play that through.
 
 To keep a run as a test, say so: "keep this as a test" makes the model pass a name. Or run
-`anka play save NAME` after a page run, which keeps the last one. The test is a plain JSON file in
-`.anka/plays`, and you can read and change it. Then:
+`anka play save NAME` after a page run, which keeps the last one. Keeping a test is a change of the
+turn: you see it, approve it by the mode you are in, and `/undo` takes it back. The test is a plain
+JSON file in `.anka/plays`, and you can read and change it. A value typed into a password field is
+not written there: the file says `"secret": true`, and the value comes from the `ANKA_PLAY_PASSWORD`
+variable. Without it the test is shown as `not run: needs a password`. Then:
 
 ```text
 anka play            runs every kept test again, with no model
@@ -1346,6 +1349,10 @@ and an unattended run lists them in its JSON as `kept_tests`:
 - A test whose page is on another address is never run.
 - Each test can open only the project's pages and addresses on this computer. A redirect or a
   link to anything else is refused, and the page is told so.
+- A test is trusted as it was when you ran it by hand or kept it. If someone changes its file
+  afterwards, it waits until you run `anka play` again.
+- A failing step stops the run; the steps after it are shown as `not tried`, and the test fails.
+- The last page run of a project is remembered in your Anka folder, not in the project.
 
 Each step is one line, `ok` or `FAIL`. The exit code is 0 when all tests pass and 1 when one does
 not. The picture of the first failing step is written to the Anka folder, in `plays`.
