@@ -123,7 +123,7 @@ QUOTES = " \t\"'`*"
 EFFORTS = ("low", "medium", "high", "off")
 # The actions whose argument the model chooses; the others take none, or the user's words.
 MODEL_ARGUMENT = frozenset(
-    {"loop", "language", "effort", "queue_cancel", "comments", "point", "spec_check"}
+    {"loop", "language", "effort", "queue_cancel", "comments", "point", "spec_check", "fork"}
 )
 USER_WORDS = frozenset({"plan", "queue_add", "remember"})
 # Asked about although a strong model's choice would run: a wrong undo or new loses work, and
@@ -222,6 +222,9 @@ def build(
         argument = f"{tests} -- {text}"
     elif name == "language":  # Without a code, the console shows the choice.
         argument = argument.lower() if argument.lower() in language.LANGUAGES else ""
+    elif name == "fork":  # The model gives the number; the copy's request is the user's words.
+        number = argument.partition(" ")[0]
+        argument = f"{number} {text}" if number.isdigit() else ""
     elif name == "effort":
         argument = argument.lower() if argument.lower() in EFFORTS else ""
     elif name == "comments":

@@ -412,3 +412,16 @@ def test_spec_check_keeps_a_spec_name_and_asks_first():
     # A name that no spec can have, or none at all, is a normal turn.
     assert route.build(("spec_check", "../login"), "check it") is None
     assert route.build(("spec_check", ""), "check it") is None
+
+
+def test_a_fork_keeps_the_number_the_model_gave_and_the_users_words():
+    # The model answers with a number only (its argument is short); the words of the user are the
+    # request of the copy, as with a loop. Without them the copy opened with no request at all.
+    assert route.build(
+        ("fork", "2"), "go back to my second request and try it with a table instead"
+    ) == (
+        "fork",
+        "2 go back to my second request and try it with a table instead",
+    )
+    # Without a number the console lists the requests, as /fork does.
+    assert route.build(("fork", "x"), "go back") == ("fork", "")
