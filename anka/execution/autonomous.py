@@ -49,6 +49,7 @@ from anka.execution.trajectory import (
     RecordingEvents,
     RecordingGateway,
     Trajectory,
+    prune_folder,
 )
 from anka.execution.untested import places
 from anka.execution.validation import (
@@ -340,10 +341,33 @@ class AutonomousExecutor:
 
         With ``follow_up`` it continues the last remembered task of the project.
         """
+        self._open_trajectory(approval_mode.lower(), user_prompt)
+        try:
+            return await self._run_task(
+                user_prompt, approval_mode, max_budget_usd, images, follow_up
+            )
+        except (
+            BaseException
+        ):  # Ctrl+C, a cancelled timeout: the steps file still says how it ended.
+            outcome = self.last_outcome
+            if outcome is not None and not outcome.succeeded:
+                outcome.status, outcome.failure = "failed", "interrupted"
+                outcome.error = outcome.error or "Interrupted"
+            raise
+        finally:
+            self._close_trajectory(self.last_outcome)
+
+    async def _run_task(
+        self,
+        user_prompt: str,
+        approval_mode: str,
+        max_budget_usd: Optional[float],
+        images: Sequence[Dict[str, str]],
+        follow_up: bool,
+    ) -> bool:
         outcome = TaskOutcome(status="failed")
         self.last_outcome = outcome
         self.images = list(images)
-        self._open_trajectory(approval_mode.lower(), user_prompt)
         self.view.begin()
         try:
             self.gateway.start_task(max_budget_usd)
@@ -372,7 +396,6 @@ class AutonomousExecutor:
             outcome.failure = "declined"
         if outcome.status == "failed":
             self.view.failed(outcome.error or "Unknown error")
-        self._close_trajectory(outcome)
         said = outcome.error or outcome.text
         told = await self.hooks.finished(self.root_path, outcome.status, outcome.files, said)
         for problem in told.problems:
@@ -388,7 +411,9 @@ class AutonomousExecutor:
             return
         try:
             if target is None:
-                target = _trajectory_folder() / f"{_safe_name(self.task_id)}.jsonl"
+                folder = _trajectory_folder()
+                prune_folder(folder)
+                target = folder / f"{_safe_name(self.task_id)}.jsonl"
             # Imported here: the machine interface imports this module.
             from anka.cli.machine import known_secrets
 
@@ -407,9 +432,9 @@ class AutonomousExecutor:
             approval_mode=approval_mode,
         )
 
-    def _close_trajectory(self, outcome: TaskOutcome) -> None:
+    def _close_trajectory(self, outcome: Optional[TaskOutcome]) -> None:
         trajectory = self._trajectory
-        if trajectory is None:
+        if trajectory is None or outcome is None:
             return
         trajectory.write("outcome", **outcome.to_dict())
         trajectory.close()

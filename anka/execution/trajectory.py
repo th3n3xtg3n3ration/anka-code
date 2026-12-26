@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import stat
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -25,16 +26,76 @@ MIN_PART_CHARS = 4
 HIDDEN = "[secret]"
 CUT = "…"
 DRAIN_CHUNK = 64 * 1024
+# The folder of unattended tasks keeps at most this many files and this many bytes.
+KEEP_FILES = 50
+KEEP_BYTES = 200 * 1024 * 1024
+# The names Anka writes: a task id, which is hex or a safe name, and the extension.
+FILE_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}\.jsonl")
 
 
 def check_path(path: Path) -> None:
-    """Refuse a file a trajectory must not go to: a link, a folder that is missing, a non-file."""
+    """Refuse a file a trajectory must not go to: a link, a missing folder, a non-file, and
+    any file with content that is not a trajectory, since writing would empty it."""
     if path.is_symlink():
         raise ValueError(f"{path} is a symbolic link; choose another file")
     if not path.parent.is_dir():
         raise ValueError(f"The folder does not exist: {path.parent}")
     if path.exists() and not path.is_file():
         raise ValueError(f"{path} is not a file")
+    if path.exists() and path.stat().st_size and not _is_trajectory(path):
+        raise ValueError(f"{path} exists and is not a trajectory; choose another file")
+
+
+def prune_folder(
+    folder: Path,
+    reserve: int = MAX_FILE_BYTES,
+    keep_files: int = KEEP_FILES,
+    keep_bytes: int = KEEP_BYTES,
+) -> None:
+    """Delete the oldest trajectory files so that one more of ``reserve`` bytes fits.
+
+    Only regular files named the way Anka names them are touched; links never are.
+    """
+    try:
+        entries = []
+        for entry in folder.iterdir():
+            if not FILE_NAME.fullmatch(entry.name):
+                continue
+            info = os.lstat(entry)
+            if stat.S_ISREG(info.st_mode):
+                entries.append((info.st_mtime, entry, info.st_size))
+    except OSError:
+        return
+    entries.sort(key=lambda item: item[0], reverse=True)  # Newest first.
+    count, size, full = 0, 0, False
+    for _mtime, entry, length in entries:
+        fits = count < keep_files - 1 and size + length <= keep_bytes - reserve
+        if fits and not full:
+            count, size = count + 1, size + length
+            continue
+        full = True  # Everything older goes too, so the newest are the ones kept.
+        try:
+            entry.unlink()
+        except OSError:
+            pass
+
+
+def _is_trajectory(path: Path) -> bool:
+    """Whether the first line is a record that a trajectory writes."""
+    with open(path, "rb") as handle:
+        first = handle.readline(MAX_LINE_BYTES + 1)
+    if len(first) > MAX_LINE_BYTES:
+        return False
+    try:
+        record = json.loads(first.decode("utf-8", errors="strict"))
+    except (ValueError, RecursionError):
+        return False
+    return (
+        isinstance(record, dict)
+        and record.get("v") == VERSION
+        and isinstance(record.get("type"), str)
+        and isinstance(record.get("seq"), int)
+    )
 
 
 class Trajectory:

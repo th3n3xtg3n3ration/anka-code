@@ -462,7 +462,7 @@ class Agent:
                         return
                     key = json.dumps([call["name"], call["arguments"], outcome.content[:500]])
                     repeats[key] = repeats.get(key, 0) + 1
-                    stuck = watch.add(call, outcome.failed, turn.revision) or stuck
+                    stuck = watch.add(call, outcome.content, outcome.failed, turn.revision) or stuck
                 worst = max(repeats.values())
                 if stuck:
                     report.status = "stopped"
