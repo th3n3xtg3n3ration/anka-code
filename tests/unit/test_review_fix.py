@@ -53,6 +53,9 @@ class ScriptedValidator:
     async def unnoticed_async(self, _changes, _passed, _untested):
         return []
 
+    async def behaviour_async(self, _changes, _passed):
+        return []
+
 
 def reply(findings, verdict="FAIL"):
     block = json.dumps({"findings": findings})

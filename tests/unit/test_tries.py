@@ -178,6 +178,9 @@ class Silent:
     async def unnoticed_async(self, _changes, _passed, _untested):
         return []
 
+    async def behaviour_async(self, _changes, _passed):
+        return []
+
 
 async def test_a_try_with_no_reason_is_still_announced(project):  # noqa: F811
     executor, _gateway = retrying(project, BREAK, "Broke.", FIX, "Ok.", attempts=2)
