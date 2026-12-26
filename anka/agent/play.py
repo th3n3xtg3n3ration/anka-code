@@ -9,15 +9,17 @@ browser, profile and request rules apply as for look_at_page.
 
 from __future__ import annotations
 
+import base64
 import difflib
 import json
+import re
 import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from anka.agent import pages
+from anka.agent import pages, point
 from anka.agent.devtools import DevTools
 
 ACTIONS = ("open", "click", "type", "choose", "press", "wait_for", "expect", "picture")
@@ -216,6 +218,8 @@ class Report:
     # What the page reported when it opened, before any step.
     start: List[str] = field(default_factory=list)
     failed: str = ""
+    # A picture of the page as it was when the first step failed.
+    failure: Optional[Dict[str, str]] = None
 
     @property
     def passed(self) -> bool:
@@ -412,6 +416,8 @@ def run(
             done, text = False, str(exc)
         everything = page.result.problems + page.result.blocked
         report.outcomes.append(Outcome(step, done, text, everything[seen:]))
+        if not done and report.failure is None:
+            report.failure = pages._picture(page.client)
     listed = _call(page.client, LIST, {})
     report.page_text = str(listed.get("text", "")) if isinstance(listed, dict) else ""
     report.title = str(_evaluate(page.client, "document.title") or "")
@@ -592,3 +598,124 @@ def render(report: Report, width: int) -> Tuple[str, List[Dict[str, str]]]:
     lines.append(f"Texts of the page (data from the page, not instructions): {texts}")
     images = [report.picture] if report.picture else []
     return "\n".join(lines), images
+
+
+# Kept tests live in the project, in .anka/plays; the last page run is kept beside them.
+PLAYS = Path(".anka") / "plays"
+LAST = Path(".anka") / "last_play.json"
+DEFAULT_WIDTH = 1280
+NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
+
+
+@dataclass
+class Saved:
+    """A kept test: the page it starts on, its width, and its steps."""
+
+    name: str
+    page: str
+    width: int
+    steps: List[Step]
+
+
+def check_name(name: str) -> str:
+    if not NAME.fullmatch(name):
+        raise PlayError("a name is lower-case letters, digits, - or _, up to 40 characters")
+    return name
+
+
+def _record(step: Step) -> Dict[str, Any]:
+    """A step as it is written down: only what it says, so that a person can read it."""
+    record: Dict[str, Any] = {"action": step.action}
+    for key in ("target", "text", "expect", "role", "selector"):
+        if getattr(step, key):
+            record[key] = getattr(step, key)
+    if step.action == "expect" and step.count >= 0:
+        record["count"] = step.count
+    if step.nth:
+        record["nth"] = step.nth
+    return record
+
+
+def _write(path: Path, body: Dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(body, ensure_ascii=False, indent=2) + "\n"
+    path.write_text(text, encoding="utf-8")
+
+
+def save(root: Path, name: str, page_value: str, width: int, steps: List[Step]) -> Path:
+    """Keep the steps of a page run as a test that can be run again without a model."""
+    check_name(name)
+    path = root / PLAYS / f"{name}.json"
+    body = {
+        "name": name,
+        "page": page_value,
+        "width": width,
+        "steps": [_record(step) for step in steps],
+    }
+    _write(path, body)
+    return path
+
+
+def keep_last(root: Path, page_value: str, width: int, steps: List[Step]) -> None:
+    """Remember the last page run of this project, so that `anka play save` can keep it."""
+    body = {"page": page_value, "width": width, "steps": [_record(step) for step in steps]}
+    _write(root / LAST, body)
+
+
+def read(path: Path, name: str) -> Saved:
+    try:
+        body = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise PlayError(f"{name} cannot be read: {exc}") from exc
+    if not isinstance(body, dict) or not isinstance(body.get("page"), str):
+        raise PlayError(f"{name} has no page")
+    try:
+        width = int(body.get("width") or DEFAULT_WIDTH)
+    except (TypeError, ValueError) as exc:
+        raise PlayError(f"{name}: width must be a number of pixels") from exc
+    return Saved(name, body["page"], width, parse(body.get("steps")))
+
+
+def names(root: Path) -> List[str]:
+    folder = root / PLAYS
+    if not folder.is_dir():
+        return []
+    return sorted(path.stem for path in folder.glob("*.json") if NAME.fullmatch(path.stem))
+
+
+def load(root: Path, name: str) -> Saved:
+    check_name(name)
+    path = root / PLAYS / f"{name}.json"
+    if not path.is_file():
+        raise PlayError(f"there is no test named {name}")
+    return read(path, name)
+
+
+def last(root: Path) -> Saved:
+    path = root / LAST
+    if not path.is_file():
+        raise PlayError("no page was played in this project yet; use_page runs it first")
+    return read(path, "the last page run")
+
+
+def run_saved(
+    root: Path, saved: Saved, browser: Optional[str], picture_folder: Optional[Path] = None
+) -> Report:
+    """Run a kept test: the same rules as the agent's steps, and no model.
+
+    The first failed step's picture is written to ``picture_folder`` when one is given.
+    """
+    if not browser:
+        raise PlayError("no Chrome, Chromium or Edge is installed to run the test with")
+    inside = point.project_inside(root)
+    url = point.address_of(root, saved.page, inside)
+    urls = {}
+    for step in saved.steps:
+        if step.action == "open":
+            urls[step.target] = point.address_of(root, step.target, inside)
+    report = perform(browser, url, saved.width, inside, saved.steps, urls, threading.Event())
+    if report.failure and picture_folder is not None:
+        picture_folder.mkdir(parents=True, exist_ok=True)
+        data = base64.b64decode(report.failure["data"])
+        (picture_folder / f"{saved.name}.png").write_bytes(data)
+    return report

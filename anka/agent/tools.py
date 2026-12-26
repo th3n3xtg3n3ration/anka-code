@@ -305,6 +305,10 @@ USE_PAGE_SPEC = _tool(
     "project pages and addresses on this computer.",
     ["path", "steps"],
     path=_string("Path of an HTML file in the project, or an http address on this computer"),
+    keep_as=_string(
+        "Only when the user asks to keep this as a test: a name of lower-case letters, digits, "
+        "- or _. Kept when every step is done, and run again with `anka play`"
+    ),
     steps={
         "type": "array",
         "maxItems": play.MAX_STEPS,
@@ -1774,6 +1778,12 @@ class Toolbox(WorkspaceTools):
             raise ToolError(str(exc)) from exc
         value = str(args.get("path") or "").strip()
         width = self._page_width(args)
+        keep = str(args.get("keep_as") or "").strip()
+        try:
+            if keep:
+                play.check_name(keep)
+        except play.PlayError as exc:
+            raise ToolError(str(exc)) from exc
         try:
             url = await self._page_url(value, turn)
             # Every page the steps open is allowed before the browser starts.
@@ -1797,6 +1807,14 @@ class Toolbox(WorkspaceTools):
             stop.set()
             raise
         text, images = play.render(report, width)
+        play.keep_last(self.root_path, value, width, steps)
+        if keep and report.passed:
+            path = play.save(self.root_path, keep, value, width, steps)
+            text += f"\nKept as {path.relative_to(self.root_path).as_posix()}; `anka play` runs it again."
+        elif keep:
+            text += (
+                "\nNot kept as a test: a step failed. Fix the page or the steps, then try again."
+            )
         return ToolOutcome(text, failed=not report.passed, note=f"{width} px", images=images)
 
     async def _may_act(self, url: str, others: Iterable[str], turn: TurnContext) -> None:
