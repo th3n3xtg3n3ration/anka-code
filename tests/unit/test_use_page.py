@@ -1,6 +1,9 @@
 """use_page: steps a person takes on a page, names found the way a person names them."""
 
+import http.server
 import subprocess
+import threading
+import time
 
 import pytest
 
@@ -171,3 +174,128 @@ async def test_the_tool_needs_a_browser_and_a_valid_plan(form):
     box.browser = "/bin/sh"
     with pytest.raises(ToolError, match="action must be"):
         await box._use_page({"path": "form.html", "steps": [{"action": "fly"}]}, _turn(form))
+
+
+def _steps(*items):
+    return play.parse(list(items))
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
+def test_a_covered_button_is_refused_and_the_cover_is_named(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "cover.html").write_text(
+        "<!DOCTYPE html><html><body>"
+        '<button id="go" style="width:200px;height:60px">Go</button>'
+        '<div style="position:fixed;left:0;top:0;width:100vw;height:100vh;background:#0000"></div>'
+        "</body></html>",
+        encoding="utf-8",
+    )
+    url = (root / "cover.html").resolve().as_uri()
+    inside = project_inside_for(root)
+    report = play.perform(
+        BROWSER,
+        url,
+        800,
+        inside,
+        _steps({"action": "click", "target": "Go"}),
+        {},
+        threading.Event(),
+    )
+    assert report.outcomes and not report.outcomes[0].done
+    assert "covered by div" in report.outcomes[0].text
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
+def test_late_text_and_a_slow_request_are_waited_for(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "late.html").write_text(
+        "<!DOCTYPE html><html><head><title>Late</title></head><body>"
+        '<button onclick="load()">Load</button><p id="out"></p>'
+        "<script>setTimeout(() => { document.body.insertAdjacentHTML('beforeend', "
+        "'<p>Arrived later</p>') }, 400);"
+        "async function load() { const r = await fetch('/slow'); "
+        "document.getElementById('out').textContent = await r.text(); }</script>"
+        "</body></html>",
+        encoding="utf-8",
+    )
+    served = threading.Event()
+
+    page = (root / "late.html").read_bytes()
+
+    class Slow(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/":
+                body, kind = page, "text/html"
+            else:
+                time.sleep(0.6)
+                body, kind = b"slow answer", "text/plain"
+                served.set()
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        steps = _steps(
+            {"action": "wait_for", "text": "Arrived later"},
+            {"action": "click", "target": "Load"},
+            {"action": "expect", "expect": "text", "target": "slow answer"},
+        )
+        report = play.perform(
+            BROWSER,
+            f"http://127.0.0.1:{server.server_port}/",
+            800,
+            project_inside_for(root),
+            steps,
+            {},
+            threading.Event(),
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert served.is_set()
+    assert [item.done for item in report.outcomes] == [True, True, True], report.outcomes
+    assert "Arrived later" in report.outcomes[0].text
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
+def test_a_typed_value_replaces_the_old_one_and_enter_submits(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "search.html").write_text(
+        "<!DOCTYPE html><html><head><title>Search</title></head><body>"
+        "<form onsubmit=\"document.getElementById('r').textContent='Searched ' + "
+        'this.q.value; return false">'
+        '<input name="q" aria-label="Search" value="old words"></form>'
+        '<p id="r"></p></body></html>',
+        encoding="utf-8",
+    )
+    report = play.perform(
+        BROWSER,
+        (root / "search.html").resolve().as_uri(),
+        800,
+        project_inside_for(root),
+        _steps(
+            {"action": "type", "target": "Search", "text": "new"},
+            {"action": "press", "text": "Enter"},
+            {"action": "expect", "expect": "text", "target": "Searched new"},
+            {"action": "expect", "expect": "value", "target": "Search", "text": "new"},
+        ),
+        {},
+        threading.Event(),
+    )
+    assert [item.done for item in report.outcomes] == [True, True, True, True], report.outcomes
+
+
+def project_inside_for(root):
+    from anka.agent.tools import Toolbox
+
+    return Toolbox(root, AgentEvents()).inside_project

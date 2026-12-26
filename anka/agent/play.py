@@ -104,31 +104,56 @@ LIST = """(query) => {
   return { items, text: cut(document.body ? document.body.innerText : '', 4000) };
 }"""
 
-# Runs in the page with the number of one element: what the step does, and whether it could.
+# Runs in the page: scrolls the element into view and says where a press would land.
+PLACE = """(number) => {
+  const el = document.querySelector(`[data-anka-play="${number}"]`);
+  if (!el) return null;
+  el.scrollIntoView({ block: 'center', inline: 'center' });
+  const box = el.getBoundingClientRect();
+  const x = box.left + box.width / 2;
+  const y = box.top + box.height / 2;
+  const top = box.width && box.height ? document.elementFromPoint(x, y) : null;
+  const cover = top && top !== el && !el.contains(top)
+    ? top.tagName.toLowerCase() + (top.id ? '#' + top.id : '') : '';
+  const sized = box.width > 0 && box.height > 0;
+  return { x: x, y: y, sized: sized, clear: sized && !cover, cover: cover };
+}"""
+
+# Runs in the page: selects what a text field holds, so that typing replaces it.
+SELECT = """(number) => {
+  const el = document.querySelector(`[data-anka-play="${number}"]`);
+  if (el && el.select && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) el.select();
+  return 'ok';
+}"""
+
+# Runs in the page: a native select is set by its option text, and the page is told of the change.
 ACT = """(number, action, text) => {
   const el = document.querySelector(`[data-anka-play="${number}"]`);
   if (!el) return 'gone';
-  if (action === 'click') { el.click(); return 'ok'; }
-  if (action === 'focus') { el.focus(); return 'ok'; }
-  if (action === 'type') {
-    el.focus();
-    if (el.isContentEditable) el.textContent = text;
-    else { el.value = text; }
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-    return 'ok';
-  }
-  if (action === 'choose') {
-    const want = text.replace(/\\s+/g, ' ').trim().toLowerCase();
-    const option = [...el.options].find((item) => item.textContent.replace(/\\s+/g, ' ').trim().toLowerCase() === want);
-    if (!option) return 'no option';
-    option.selected = true;
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-    return 'ok';
-  }
-  return 'unknown';
+  const want = text.replace(/\\s+/g, ' ').trim().toLowerCase();
+  const option = [...el.options].find((item) => item.textContent.replace(/\\s+/g, ' ').trim().toLowerCase() === want);
+  if (!option) return 'no option';
+  option.selected = true;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  return 'ok';
 }"""
+
+
+# What a press is in the browser: the key, its code, its Windows key code, and the text it types.
+KEY_CODES = {
+    "Enter": ("Enter", 13, "\r"),
+    "Tab": ("Tab", 9, ""),
+    "Escape": ("Escape", 27, ""),
+    "Space": (" ", 32, " "),
+    "Backspace": ("Backspace", 8, ""),
+    "Delete": ("Delete", 46, ""),
+    "ArrowUp": ("ArrowUp", 38, ""),
+    "ArrowDown": ("ArrowDown", 40, ""),
+}
+REST_LIMIT = 5.0
+# How long the page must be still before a step counts as done.
+QUIET = 0.3
 
 
 class PlayError(ValueError):
@@ -398,6 +423,7 @@ def _step(
     stop: Optional[threading.Event],
 ) -> Tuple[bool, str]:
     client = page.client
+    started = time.monotonic()
     if step.action == "open":
         page.navigate(open_url(step.target))
         return True, "opened"
@@ -412,36 +438,92 @@ def _step(
     if step.action == "expect":
         return _expect(client, step)
     if step.action == "press":
-        _evaluate(client, _KEY_JS % json.dumps(step.text))
+        _press(client, step.text)
+        _rest(page, started)
         return True, f"pressed {step.text}"
     listed = _call(client, LIST, {"selector": step.selector} if step.selector else {})
     if not isinstance(listed, dict) or listed.get("error"):
         raise Refused("that is not a CSS selector")
     items = listed.get("items", [])
-    if step.action in ("type", "choose"):
+    if step.action == "type":
         item = pick(items, step, fields=True)
         if item["password"] and not page.local_host:
             raise Refused("a password is not typed on a page that is not on this computer")
-        if step.action == "type":
-            _call(client, ACT, item["id"], "type", step.text)
-            return True, f"typed in {_short(item['name'] or item['tag'])}"
-        if _call(client, ACT, item["id"], "choose", step.text) == "no option":
-            raise Refused(f"{_short(item['name'])} has no option {_short(step.text)}")
+        x, y = _place(client, item)
+        _click(client, x, y)
+        _call(client, SELECT, item["id"])
+        client.call("Input.insertText", {"text": step.text})
+        _rest(page, started)
+        return True, f"typed in {_short(item['name'] or item['tag'])}"
+    if step.action == "choose":
+        item = pick(items, step, fields=True)
+        if item["tag"] == "select":
+            if _call(client, ACT, item["id"], "choose", step.text) == "no option":
+                raise Refused(f"{_short(item['name'])} has no option {_short(step.text)}")
+            _rest(page, started)
+            return True, f'chose "{_short(step.text)}"'
+        x, y = _place(client, item)
+        _click(client, x, y)
+        option = pick(_call(client, LIST, {}).get("items", []), Step("click", target=step.text))
+        x, y = _place(client, option)
+        _click(client, x, y)
+        _rest(page, started)
         return True, f'chose "{_short(step.text)}"'
     item = pick(items, step)
     if item["disabled"]:
         raise Refused(f"{_short(item['name'] or item['tag'])} is disabled")
-    _call(client, ACT, item["id"], "click", "")
+    x, y = _place(client, item)
+    _click(client, x, y)
+    _rest(page, started)
     return True, f"clicked {_short(item['name'] or item['tag'])}"
 
 
-_KEY_JS = """(key) => {
-  const target = document.activeElement || document.body;
-  for (const type of ['keydown', 'keyup']) {
-    target.dispatchEvent(new KeyboardEvent(type, { key: key, bubbles: true }));
-  }
-  return 'ok';
-}"""
+def _place(client: DevTools, item: Dict[str, Any]) -> Tuple[float, float]:
+    """Where to act on the element: in view, and not covered by another element."""
+    name = _short(item["name"] or item["tag"])
+    spot = _call(client, PLACE, item["id"])
+    if not isinstance(spot, dict):
+        raise Refused(f"{name} is no longer on the page")
+    if not spot["sized"]:
+        raise Refused(f"{name} has no size on the page, so nobody can see it")
+    if not spot["clear"]:
+        raise Refused(
+            f"{name} is covered by {spot['cover']}. Close that first, or say which element to use"
+        )
+    return spot["x"], spot["y"]
+
+
+def _click(client: DevTools, x: float, y: float) -> None:
+    """A real mouse: it moves there, presses and lets go, as a person's would."""
+    client.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+    for kind in ("mousePressed", "mouseReleased"):
+        client.call(
+            "Input.dispatchMouseEvent",
+            {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1},
+        )
+
+
+def _press(client: DevTools, key: str) -> None:
+    name, code, text = KEY_CODES[key]
+    down = {"key": name, "windowsVirtualKeyCode": code, "nativeVirtualKeyCode": code}
+    client.call("Input.dispatchKeyEvent", {"type": "keyDown", "text": text, **down})
+    client.call("Input.dispatchKeyEvent", {"type": "keyUp", **down})
+
+
+def _rest(page: pages.Page, started: float) -> None:
+    """Wait until the page's requests have finished and its DOM has been still for a moment.
+
+    The step's own requests are reported a moment after the step, so the wait lasts at least
+    QUIET from the start of the step. The wait has an upper limit; a page that never rests goes on.
+    """
+    until = time.monotonic() + REST_LIMIT
+    while time.monotonic() < until and not page.stop.is_set():
+        page.client.pump(0.05)
+        if page.result.pending or time.monotonic() - started < QUIET:
+            continue
+        still = _evaluate(page.client, "performance.now() - window.__ankaMoved")
+        if isinstance(still, (int, float)) and still >= QUIET * 1000:
+            return
 
 
 def _expect(client: DevTools, step: Step) -> Tuple[bool, str]:

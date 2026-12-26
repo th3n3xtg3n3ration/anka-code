@@ -19,7 +19,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
@@ -87,6 +87,8 @@ class Look:
     loaded: bool = False
     # What an extra probe of the same page returned (see anka/agent/point.py).
     extra: Any = None
+    # Requests of the page that have not finished yet, by id.
+    pending: Set[str] = field(default_factory=set)
 
 
 def find_browser(configured: Optional[str] = None) -> Optional[str]:
@@ -301,12 +303,20 @@ def _port(log: str, deadline: float, stop: threading.Event) -> Optional[int]:
 def _setup(client: DevTools, width: int, height: int) -> None:
     for name in ("Page", "Runtime", "Log", "Network"):
         client.call(f"{name}.enable")
+    # When the page last changed; a step waits until it has been still for a moment.
+    client.call("Page.addScriptToEvaluateOnNewDocument", {"source": WATCH})
     client.call(
         "Emulation.setDeviceMetricsOverride",
         {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 768},
     )
     # Every request of the page is asked about first, redirects included.
     client.call("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
+
+
+# Runs before the page's own scripts: the time of its last change, for the wait after a step.
+WATCH = """window.__ankaMoved = performance.now();
+new MutationObserver(() => { window.__ankaMoved = performance.now(); })
+  .observe(document, { subtree: true, childList: true, attributes: true, characterData: true });"""
 
 
 def _settle(client: DevTools, result: Look) -> None:
@@ -343,11 +353,15 @@ def _collect(
             _add(result.blocked, f"{_cut(url)} ({reason})")
     elif name == "Network.requestWillBeSent":
         names[data.get("requestId", "")] = str(data.get("request", {}).get("url", ""))
+        result.pending.add(str(data.get("requestId", "")))
+    elif name == "Network.loadingFinished":
+        result.pending.discard(str(data.get("requestId", "")))
     elif name == "Network.responseReceived":
         status = int(data.get("response", {}).get("status", 0))
         if status >= 400:
             _add(result.problems, f"HTTP {status}: {_cut(data.get('response', {}).get('url', ''))}")
     elif name == "Network.loadingFailed":
+        result.pending.discard(str(data.get("requestId", "")))
         url = names.get(data.get("requestId", ""), "")
         if not any(url and url in item for item in result.blocked):
             _add(result.problems, f"did not load: {_cut(url)} ({data.get('errorText', 'failed')})")
