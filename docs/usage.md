@@ -451,8 +451,8 @@ files are added at the end; the `#` above keeps them away from a tool that check
 the whole project.
 
 Without a `lint` setting, Anka runs the type checker the project already uses, if it
-finds one: pyright or mypy (from their config files), `tsc` from the project's own
-`node_modules`, or `go vet` in a Go module. Each checks the whole project, gets 60
+finds one, once the model is done with a request: pyright or mypy (from their config files), `tsc` from the project's own
+`node_modules`, or `go vet` in a Go module. Each checks the whole project, gets 20
 seconds, and is left out for the rest of the session if it takes longer. Set
 `lint: false` to turn these checks off.
 

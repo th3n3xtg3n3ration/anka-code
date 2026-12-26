@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import List
 
 # Whole-project checkers are slower than a linter on a few files, so they get less time.
-CHECK_SECONDS = 60.0
+CHECK_SECONDS = 20.0
 PROJECT_TOOL_FOLDERS = (".venv/bin", "venv/bin", "node_modules/.bin")
 
 
