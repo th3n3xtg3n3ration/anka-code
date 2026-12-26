@@ -1281,8 +1281,6 @@ TURKISH: Dict[str, str] = {
     # The screen
     "Skip to content": "İçeriğe atla",
     "{count} task running": "{count} görev çalışıyor",
-    "{count} program running": "{count} program çalışıyor",
-    "{count} programs running": "{count} program çalışıyor",
     "Hide details": "Ayrıntıları gizle",
     "Looking around": "Etrafa bakıyor",
     "Changing files": "Dosyaları değiştiriyor",

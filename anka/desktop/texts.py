@@ -205,8 +205,6 @@ TEXTS: Dict[str, str] = {
     "criterion_change": "Change",
     "criterion_change_label": "Change criterion {n}",
     "activity_task": "{count} task running",
-    "activity_program_one": "{count} program running",
-    "activity_program_many": "{count} programs running",
     "activity_details": "Details",
     "activity_hide": "Hide details",
     "group_look": "Looking around",

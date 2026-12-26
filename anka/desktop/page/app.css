@@ -119,6 +119,7 @@ code, pre { font-family: var(--mono); }
   border-radius: 8px; padding: 8px 12px; cursor: pointer;
 }
 .worked-line { color: var(--sub); }
+.activity-line .parts { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .activity-line .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--yellow); flex: none; }
 .activity-line .parts, .worked-line .parts { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .activity-line .hint, .worked-line .hint, .time, .result, .gword { color: var(--sub); font-size: 13px; white-space: nowrap; }
@@ -131,12 +132,12 @@ code, pre { font-family: var(--mono); }
   font: inherit; font-size: 14px; line-height: 1.45; color: var(--ink); background: none;
   border: 0; border-radius: 6px; padding: 3px 4px; text-align: left; cursor: pointer;
 }
-.group .mark { width: 14px; flex: none; color: var(--sub); }
+.group .gmark { width: 14px; flex: none; color: var(--sub); }
 .group .gtitle { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 .group .time { margin-left: auto; }
-.row.running .mark, .row.unfinished .mark { color: var(--warn); }
-.row.done .mark { color: var(--good); }
-.row.failed .mark, .row.failed .gword { color: var(--bad); }
+.row.running .gmark, .row.unfinished .gmark { color: var(--warn); }
+.row.done .gmark { color: var(--good); }
+.row.failed .gmark, .row.failed .gword { color: var(--bad); }
 .actions { list-style: none; margin: 0 0 4px 24px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .action { display: flex; flex-direction: column; }
 .action-head .what { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--ink); }

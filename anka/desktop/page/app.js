@@ -34,7 +34,7 @@
     together: {}, // main folder -> the bring-together card (see cardOf)
     plan: { name: '', idea: '', error: '' }, // the Plan it first card of a new job
     toggled: new Map(), // key -> open or closed, once someone opened or closed a row of an answer
-    activityScroll: null, // scroll place of the open list of steps, kept while updates arrive
+    activityScroll: {}, // conversation -> scroll place of the open list of steps, kept while updates arrive
   }
   const changed = new Set()
   const MODES = ['ask', 'auto', 'plan']
@@ -570,11 +570,13 @@
     const body = $('body')
     const atBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 24
     const keep = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : ''
-    const top = log && log.running && id ? activityBlock(log, id) : ''
     const items = log ? groupItems(log.items, log) : []
+    if (log && log.running && id) {
+      const from = log.items.map((item) => item.type).lastIndexOf('user')
+      items.splice(from < 0 ? 0 : groupItems(log.items.slice(0, from + 1), log).length, 0, activityBlock(log, id))
+    }
     if (!items.length) {
       body.replaceChildren(
-        top,
         node(
           'div',
           { class: 'empty' },
@@ -585,7 +587,7 @@
         id ? '' : planCard(root),
       )
     } else {
-      body.replaceChildren(top, ...items)
+      body.replaceChildren(...items)
     }
     if (log && log.running) body.append(node('p', { class: 'thinking', role: 'status', text: t('thinking') }))
     if (log && log.proof && !log.running) body.append(proofCard(log.proof))
@@ -593,7 +595,7 @@
     if (atBottom) body.scrollTop = body.scrollHeight
     const list = body.querySelector('.activity .groups')
     if (list) {
-      if (state.activityScroll !== null) list.scrollTop = state.activityScroll
+      if (id in state.activityScroll) list.scrollTop = state.activityScroll[id]
       else {
         const running = list.querySelector('.row.running')
         if (running) list.scrollTop = running.offsetTop
@@ -711,7 +713,7 @@
 
   // Steps under the plan step they were done for, in the plan's order while it runs. The rest are
   // formed by rule, one group after another. A group's key stays the same while updates arrive.
-  const groupSteps = (steps, plan, live) => {
+  const groupSteps = (steps, plan, live, of = '') => {
     const groups = []
     const byText = new Map()
     const add = (title, item, key) => {
@@ -721,7 +723,7 @@
     }
     if (live) {
       for (const item of plan) {
-        const group = add(item.text, item, `p:${item.text}`)
+        const group = add(item.text, item, `p:${of}:${item.text}`)
         if (!byText.has(item.text)) byText.set(item.text, group)
       }
     }
@@ -731,7 +733,7 @@
       if (step.planText) {
         let group = byText.get(step.planText)
         if (!group) {
-          group = add(step.planText, null, `p:${step.planText}`)
+          group = add(step.planText, null, `p:${of}:${step.planText}`)
           byText.set(step.planText, group)
         }
         group.steps.push(step)
@@ -800,7 +802,7 @@
     const head = node(
       'button',
       { type: 'button', class: `group ${state}`, 'aria-expanded': String(open), 'data-key': group.key, onclick: () => toggle(group.key, byDefault) },
-      node('span', { class: 'mark', 'aria-hidden': 'true', text: GROUP_MARK[state] || '○' }),
+      node('span', { class: 'gmark', 'aria-hidden': 'true', text: GROUP_MARK[state] || '○' }),
       node('span', { class: 'gtitle', text: group.title }),
       node('span', { class: 'gword', text: stateLabel(state) }),
       timeNode(spanOf(group.steps, live)),
@@ -815,10 +817,11 @@
   const activityBlock = (log, id) => {
     const key = `activity-${id}`
     const open = isOpen(key, false)
-    const steps = log.items.filter((item) => item.type === 'step')
-    const programs = steps.filter((step) => step.kind === 'execute' && step.state === 'running').length
+    const from = log.items.map((item) => item.type).lastIndexOf('user')
+    const steps = log.items.slice(from + 1).filter((item) => item.type === 'step')
+    const now = steps.filter((step) => step.state === 'running').pop()
     const parts = [t('activity_task', { count: 1 })]
-    if (programs) parts.push(counted(programs, 'activity_program_one', 'activity_program_many'))
+    if (now) parts.push(actionWords(now))
     const since = log.turnStarted
     const line = node(
       'button',
@@ -829,14 +832,14 @@
       node('span', { class: 'hint', text: (open ? t('activity_hide') : t('activity_details')) }),
     )
     if (!open) return node('div', { class: 'activity' }, line)
-    const groups = groupSteps(steps, log.plan || [], true)
+    const groups = groupSteps(steps, log.plan || [], true, `${id}:${from}`)
     return node(
       'div',
       { class: 'activity open' },
       line,
       node(
         'ol',
-        { class: 'groups', 'aria-label': t('plan'), onscroll: (event) => { state.activityScroll = event.currentTarget.scrollTop } },
+        { class: 'groups', 'aria-label': t('plan'), onscroll: (event) => { state.activityScroll[id] = event.currentTarget.scrollTop } },
         groups.map((group) => groupRow(group, true)),
       ),
     )
@@ -846,20 +849,19 @@
   const testsWords = (steps) => {
     const runs = steps.filter((step) => isTestRun(step) && step.state !== 'running').map(testCounts)
     if (!runs.length) return t('fold_no_test')
-    const passed = runs.reduce((sum, counts) => sum + counts.passed, 0)
-    const failed = runs.reduce((sum, counts) => sum + counts.failed, 0)
+    // The last run says how it ended; adding up repeated runs would count tests twice.
+    const { passed, failed } = runs[runs.length - 1]
     const words = []
     if (passed) words.push(counted(passed, 'test_passed_one', 'test_passed_many'))
     if (failed) words.push(counted(failed, 'test_failed_one', 'test_failed_many'))
     return words.length ? words.join(' · ') : t('fold_tests_unknown')
   }
-  const foldLine = (turn, log) => {
+  const foldLine = (turn) => {
     const parts = []
     const span = spanOf(turn.steps, false)
     if (span && span.until) parts.push(t('fold_worked', { time: clockOf(span.until - span.since) }))
-    // A turn with a plan counts the plan's steps; without one, the groups the actions formed.
-    const planned = turn.steps.some((step) => step.planText) && log && log.plan ? log.plan.length : 0
-    const steps = planned || groupSteps(turn.steps, [], false).length
+    // What is counted is what the opened list shows.
+    const steps = groupSteps(turn.steps, [], false).length
     parts.push(counted(steps, 'fold_step_one', 'fold_step_many'))
     const files = new Set(
       turn.steps
@@ -871,17 +873,17 @@
     parts.push(testsWords(turn.steps))
     return parts.join(' · ')
   }
-  const foldBlock = (turn, log) => {
+  const foldBlock = (turn) => {
     const key = `fold-${turn.steps[0].id}`
     const open = isOpen(key, false)
     const line = node(
       'button',
       { type: 'button', class: 'worked-line', 'aria-expanded': String(open), 'data-key': key, onclick: () => toggle(key, false) },
-      node('span', { class: 'parts', text: foldLine(turn, log) }),
+      node('span', { class: 'parts', text: foldLine(turn) }),
       node('span', { class: 'hint', text: (open ? t('activity_hide') : t('activity_details')) }),
     )
     if (!open) return node('div', { class: 'worked' }, line)
-    const groups = groupSteps(turn.steps, [], false)
+    const groups = groupSteps(turn.steps, [], false, turn.steps[0].id)
     return node('div', { class: 'worked' }, line, node('ol', { class: 'groups' }, groups.map((group) => groupRow(group, false))))
   }
 
@@ -906,17 +908,19 @@
     }
     const last = turns[turns.length - 1]
     if (last) last.live = Boolean(log && log.running) && !last.closed
+    const live = Boolean(log && log.running)
+    const lastUser = entries.map((entry) => entry.type).lastIndexOf('user')
     const out = []
     for (const entry of entries) {
       if (entry.type === 'step') {
         const owner = turnOf.get(entry)
         if (owner.emitted) continue
         owner.emitted = true
-        if (!owner.live) out.push(foldBlock(owner, log))
+        if (!owner.live) out.push(foldBlock(owner))
         continue
       }
-      // A sentence before an action is shown with the actions, not in the flow.
-      if (entry.type === 'said' && entry.intermediate) continue
+      // While it works, what Anka tells stays readable; afterwards it folds with the actions.
+      if (entry.type === 'said' && entry.intermediate && !(live && entries.indexOf(entry) > lastUser)) continue
       const rendered = renderItem(entry)
       if (rendered) out.push(rendered)
     }
