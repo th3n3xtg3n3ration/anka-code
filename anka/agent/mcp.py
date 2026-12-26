@@ -26,6 +26,8 @@ MAX_TOOLS_PER_SERVER = 100
 MAX_DESCRIPTION_CHARS = 1_000
 # Pictures a single result may carry, and the base64 text that is read at most.
 MAX_PICTURES = 3
+# Pages of tools a server may list; more than this is not a real list.
+MAX_PAGES = 50
 MAX_PICTURE_TEXT = MAX_IMAGE_BYTES * 4
 SUFFIXES = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}
 PREFIX = "mcp__"
@@ -87,6 +89,9 @@ class McpServer:
         self._next_id = 0
         self._log: Any = None
         self._tasks: Set[asyncio.Future[Any]] = set()
+        # One relist at a time; a change that comes meanwhile gets one more run.
+        self._relist_again = False
+        self._relisting: Optional[asyncio.Future[Any]] = None
         # Called after the server changed its tools; the hub lists them again.
         self.on_change: Optional[Callable[[], None]] = None
 
@@ -148,14 +153,19 @@ class McpServer:
         """Every tool the user lets Anka see, up to the limit."""
         found: List[McpTool] = []
         cursor: Optional[str] = None
-        while len(found) < MAX_TOOLS_PER_SERVER:
+        seen: Set[str] = set()
+        for _page in range(MAX_PAGES):
             page = await self._request("tools/list", {"cursor": cursor} if cursor else {})
             for item in page.get("tools") or []:
                 tool = self._tool(item)
                 if tool is not None and self._wanted(tool.name):
                     found.append(tool)
             cursor = page.get("nextCursor")
-            if not cursor:
+            # A server that hands back a cursor it already gave is going round in circles.
+            if not isinstance(cursor, str) or not cursor or cursor in seen:
+                break
+            seen.add(cursor)
+            if len(found) >= MAX_TOOLS_PER_SERVER:
                 break
         del found[MAX_TOOLS_PER_SERVER:]
         return found
@@ -167,17 +177,27 @@ class McpServer:
         return name not in self.config.tools.without
 
     def _relist_soon(self) -> None:
+        if self._relisting is not None and not self._relisting.done():
+            self._relist_again = True  # Looked at again once the listing in progress ends.
+            return
         task = asyncio.ensure_future(self._relist())
+        self._relisting = task
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
     async def _relist(self) -> None:
-        try:
-            self.tools = await self._list_tools()
-        except (McpError, ValueError):
-            return  # Keep the tools there were; the server may be gone.
-        if self.on_change is not None:
-            self.on_change()
+        while True:
+            self._relist_again = False
+            try:
+                tools = await asyncio.wait_for(self._list_tools(), self.config.start_seconds)
+            except (McpError, ValueError, asyncio.TimeoutError):
+                tools = None  # Keep the tools there were; the server may be gone.
+            if tools is not None:
+                self.tools = tools
+                if self.on_change is not None:
+                    self.on_change()
+            if not self._relist_again:
+                return
 
     def _environment(self, own: Mapping[str, str]) -> Dict[str, str]:
         """Pass on the user's environment without the keys of model providers."""

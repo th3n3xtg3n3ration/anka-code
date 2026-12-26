@@ -730,12 +730,15 @@ class AutonomousExecutor:
         """The servers an unattended run may use; only those the user named, from the copy."""
         if not self.mcp_names:
             return None
-        known = {
-            name: self.mcp_configs[name] for name in self.mcp_names if name in self.mcp_configs
-        }
+        known = {}
         for name in self.mcp_names:
-            if name not in known:
+            config = self.mcp_configs.get(name)
+            if config is None:
                 outcome.mcp_problems.append(t("No MCP server {name} in anka.yaml", name=name))
+            elif not config.enabled:
+                outcome.mcp_problems.append(t("MCP server {name} is switched off", name=name))
+            else:
+                known[name] = config
         hub = McpHub(known, root, unattended=known)
         # What the user allowed for this project, not what this copy has allowed itself.
         hub.granted = Permissions(self.root_path).allows

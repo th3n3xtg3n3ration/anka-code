@@ -79,6 +79,9 @@ def answer(number, name):
     return text(f"{name} ok")
 
 
+ENDLESS = "endless" in sys.argv  # Every page of the list hands back the same cursor.
+
+
 def main():
     if "slow-start" in sys.argv:
         time.sleep(3)
@@ -90,6 +93,8 @@ def main():
         params = message.get("params", {})
         if method == "initialize":
             send({"id": number, "result": {"protocolVersion": "2025-06-18", "capabilities": {}}})
+        elif method == "tools/list" and ENDLESS:
+            send({"id": number, "result": {"tools": [], "nextCursor": "same"}})
         elif method == "tools/list":
             send({"id": number, "result": {"tools": list(LISTED)}})
         elif method == "tools/call":

@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from rich.console import Console
 
 from anka.agent import Decision
-from anka.agent.mcp import McpError, McpHub
+from anka.agent.mcp import McpError, McpHub, McpServer
 from anka.agent.policy import USER, Policy, parse_rule
 from anka.agent.tools import UNATTENDED
 from anka.cli.config import ConfigManager
@@ -89,6 +89,50 @@ async def test_start_and_call_timeouts_are_the_users_to_set(tmp_path):
     await hub.start()
     with pytest.raises(McpError, match="did not answer within 0.5s"):
         await hub.call("mcp__demo__hang", {})
+    await hub.close()
+
+
+async def test_a_server_that_keeps_handing_back_a_cursor_is_stopped(tmp_path):
+    hub = McpHub({"endless": config("endless")}, tmp_path)
+    assert await asyncio.wait_for(hub.start(), 10) == []
+    assert hub.specs == []
+    await hub.close()
+
+
+async def test_relists_never_overlap_and_a_change_during_one_gets_one_more(tmp_path):
+    server = McpServer("demo", config(), tmp_path)
+    calls, active, peak = [], 0, 0
+
+    async def listing():
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        calls.append(1)
+        if len(calls) == 1:
+            server._relist_soon()  # A change arrives while the first listing runs.
+        await asyncio.sleep(0.05)
+        active -= 1
+        return []
+
+    server._list_tools = listing
+    for _ in range(5):  # A burst before the listing starts is covered by that listing.
+        server._relist_soon()
+    while server._tasks:
+        await asyncio.sleep(0.01)
+    assert len(calls) == 2 and peak == 1
+
+
+async def test_a_disabled_server_named_for_unattended_runs_is_reported(project):
+    executor = AutonomousExecutor(
+        root_path=project,
+        console=Console(file=StringIO(), color_system=None),
+        gateway=ScriptedGateway(),
+    )
+    executor.mcp_configs = {"off": config(enabled=False)}
+    executor.mcp_names = ["off"]
+    outcome = TaskOutcome(status="failed")
+    hub = executor._mcp_hub(outcome, project)
+    assert hub.servers == [] and outcome.mcp_problems == ["MCP server off is switched off"]
     await hub.close()
 
 
