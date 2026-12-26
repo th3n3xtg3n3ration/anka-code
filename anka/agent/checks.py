@@ -23,6 +23,18 @@ LAX_TESTS = (
 )
 
 
+# For a change without a test of its own: every other check needs one to say anything.
+BREAK_IT = (
+    "[Automatic check: no test shows that your change does all that was asked. Before you finish, "
+    "try to break it. Write down for yourself the whole rule the request or the documentation "
+    "asks for, not only the example, and choose the cases most likely to be still wrong: the same "
+    "cause in another place or one level deeper, each clause of the rule, mixed or empty input, "
+    "the other callers. Run them against the real code in one command that prints what is expected "
+    "and what comes out. Fix what is wrong; do not add what nobody asked for. Then give your "
+    "complete final answer again.]"
+)
+
+
 def untested_request(untested: Dict[str, List[int]]) -> str:
     return (
         f"[Automatic check: the tests pass, but none of them runs these new lines: "

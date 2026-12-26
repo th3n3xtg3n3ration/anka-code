@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from anka.agent.arguments import tool_name
 from anka.agent.checks import (
+    BREAK_IT,
     LAX_TESTS,
     leftovers_request,
     revise_request,
@@ -64,6 +65,7 @@ from anka.agent.subagents import (
     SubAgentLedger,
     write_tools,
 )
+from anka.agent.symbols import CODE
 from anka.agent.tools import READ_ONLY_MODES, UNATTENDED, Toolbox, ToolOutcome, TurnContext
 from anka.agent.websearch import WebSearch
 from anka.cli.language import t
@@ -231,6 +233,8 @@ class RewindPoint:
 
 class Agent:
     """One conversation about one project."""
+
+    break_it = True  # Ask the model to attack a change that no test of its own shows.
 
     def __init__(
         self,
@@ -905,6 +909,8 @@ class Agent:
                 unnoticed = await self.validator.unnoticed_async(changes, passed, untested)
                 notes += [unnoticed_request(unnoticed)] if unnoticed else []
             return "\n\n".join(notes) or None
+        if self.break_it and any(Path(path).suffix.lower() in CODE for path in checkpoint.changed):
+            return BREAK_IT
         return None
 
     @staticmethod
