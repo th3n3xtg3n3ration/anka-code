@@ -31,6 +31,7 @@ def prepare(repository: Path, arguments: list) -> int:
     own = Path.home() / "anka"
     shutil.copytree(repository, own)
     env = {**os.environ, "PYTHONPATH": str(own), "PYTHONUTF8": "1"}
+    env["ANKA_TEST_SANDBOX"] = "1"  # Fails, rather than skips, where the sandbox does not work.
     env["PATH"] = os.pathsep.join([str(python), str(python / "Scripts"), env["PATH"]])
     return subprocess.run([str(python / "python.exe"), *arguments], cwd=own, env=env).returncode
 

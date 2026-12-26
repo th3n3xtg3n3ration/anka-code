@@ -36,6 +36,4 @@ jobs:
         run: python -m pip install -q -e ".[dev,api]"
 
       - name: Try to get out as a normal user
-        env:
-          ANKA_TEST_SANDBOX: "1"
         run: python tools/as_normal_user.py -m pytest -q -rs --tb=short tests/unit/test_winbox.py tests/unit/test_isolation.py
