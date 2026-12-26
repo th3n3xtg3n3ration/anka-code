@@ -115,6 +115,8 @@ EMPTY_NOTE = (
 # busy minute does not throw away the work done so far.
 OUTAGE_WAITS = (5.0, 20.0, 60.0)
 COMPACT_AT = 0.7
+# After an undo of a summary the whole conversation is kept up to here, the answer needs room too.
+FULL_AFTER_UNDO = 0.9
 # What a summary may write: a share of the window, between these two.
 SUMMARY_SHARE = 8
 SUMMARY_LEAST, SUMMARY_MOST = 1_000, 8_192
@@ -1367,8 +1369,7 @@ class Agent:
         overhead = (len(self.system_prompt) + len(sent)) // 4
         size = max(self.context_tokens, _estimate(self._to_send(model)) + overhead)
         # After an undo the whole conversation is sent, as long as the window holds it.
-        threshold = 1.0 if self._full_again else COMPACT_AT
-        self._full_again = False
+        threshold = FULL_AFTER_UNDO if self._full_again else COMPACT_AT
         if size > window * threshold and len(self.messages) > 2:
             self.events.working("Summarizing the conversation to make room")
             await self.compact(model, report.usage, current_request=request)
@@ -1408,6 +1409,7 @@ class Agent:
             with_images = [item for item in self.messages if item.metadata.get("images")]
             metadata = {"images": with_images[-1].metadata["images"]} if with_images else {}
         self.compactions.append(Compaction(list(self.messages), list(self.points)))
+        self._full_again = False  # A summary happened: the usual threshold applies again.
         self._save_compactions()
         # The requests stay in the summary's metadata, so that later summaries keep them too.
         kept = {**metadata, "summary": True, "asked": asked}

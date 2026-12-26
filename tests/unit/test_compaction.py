@@ -1,5 +1,7 @@
 """Summaries: an empty or absurdly short answer is never kept; what is left is still whole."""
 
+import json
+
 import pytest
 
 from anka.agent import engine
@@ -190,3 +192,28 @@ async def test_later_summaries_keep_the_requests_once(tmp_path):
     text = agent.messages[0].content
     assert text.count("Add a total to cart.py") == 1 and text.count("Now the tests") == 1
     assert text.count("[The user's requests, word for word]") == 1
+
+
+async def test_after_an_undo_the_full_conversation_stays_until_a_summary_really_happens(tmp_path):
+    gateway = ScriptedGateway(
+        "The first summary of the work, long enough to be kept as one."
+        " It says what was asked, what was read and changed, which tests ran and what they said, and what is still open for the next step, in plain words that the agent can pick up again.",
+        "The second summary of the work, long enough to be kept as one."
+        " It says what was asked, what was read and changed, which tests ran and what they said, and what is still open for the next step, in plain words that the agent can pick up again.",
+        window=20_000,
+    )
+    agent = Agent(gateway, tmp_path, Recorder(answers=[]))
+    agent.messages = conversation()
+    await agent.compact(MODEL)
+    agent.unsummarize()
+    overhead = len(json.dumps(agent.toolbox.specs, ensure_ascii=False)) // 4
+    big = "x" * 4 * (16_000 - overhead)  # Between 0.7 and 0.9 of the window.
+    agent.messages = [AnkaMessage(USER, big), AnkaMessage(ASSISTANT, "ok"), AnkaMessage(USER, "Go")]
+    before = len(gateway.requests)
+    await agent._compact_if_needed(MODEL, "more", TurnReport())
+    await agent._compact_if_needed(MODEL, "more", TurnReport())
+    assert len(gateway.requests) == before
+    agent.messages.append(AnkaMessage(USER, "x" * 4 * 4_000))  # Past 0.9: a summary is needed.
+    await agent._compact_if_needed(MODEL, "more", TurnReport())
+    assert len(gateway.requests) == before + 1
+    assert not agent._full_again
