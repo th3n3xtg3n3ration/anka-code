@@ -109,7 +109,7 @@ from anka.execution.netproxy import NetProxy, net_unavailable_reason
 from anka.execution.process import GIT
 from anka.execution.toolchains import build_environment
 from anka.execution.validation import ValidationStatus
-from anka.workspace import resolve_workspace_path
+from anka.workspace import config_root, resolve_workspace_path
 from anka.workspace_index import MAX_INDEXED_FILES
 
 MAX_RESULT_CHARS = 16_000
@@ -1819,6 +1819,36 @@ class Toolbox(WorkspaceTools):
                 "\nNot kept as a test: a step failed. Fix the page or the steps, then try again."
             )
         return ToolOutcome(text, failed=not report.passed, note=f"{width} px", images=images)
+
+    async def run_kept_tests(self) -> Tuple[int, List[str]]:
+        """Run the kept page tests of project pages again; the count that passed, and what failed.
+
+        Tests whose page is an address are left out: the server that serves it is not known here.
+        """
+        if self.browser is None:
+            return 0, []
+        passed, failed = 0, []
+        for name in play.names(self.root_path):
+            try:
+                saved = play.load(self.root_path, name)
+                if saved.page.lower().startswith(("http://", "https://")):
+                    continue
+                report = await asyncio.to_thread(
+                    play.run_saved, self.root_path, saved, self.browser, config_root() / "plays"
+                )
+            except play.PlayError as exc:
+                failed.append(f"{name}: {exc}")
+                continue
+            if report.passed:
+                passed += 1
+                continue
+            told = [
+                f"step {number}: {outcome.step.said()}: {outcome.text}"
+                for number, outcome in enumerate(report.outcomes, 1)
+                if not outcome.done
+            ]
+            failed.append(f"{name}: " + ("; ".join(told) or report.failed or "no step ran"))
+        return passed, failed
 
     async def _may_act(self, url: str, others: Iterable[str], turn: TurnContext) -> None:
         """Clicking and typing change the user's page, so they follow the rules of commands.

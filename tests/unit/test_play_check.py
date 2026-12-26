@@ -77,3 +77,41 @@ async def test_a_plan_run_is_not_asked_to_play(project):
     agent.toolbox.browser = "/bin/sh"
     await agent.run("When I click Save, Saved appears.", model=MODEL, mode="plan")
     assert all(PLAY_NOTE not in [item.content for item in req.messages] for req in gateway.requests)
+
+
+BROKEN = "<!DOCTYPE html><html><body><button>Save</button></body></html>"
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
+async def test_a_kept_test_that_fails_after_a_change_goes_back_to_the_model(project):
+    from anka.agent import play
+
+    play.save(
+        project,
+        "saving",
+        "form.html",
+        800,
+        play.parse(
+            [
+                {"action": "click", "target": "Save"},
+                {"action": "expect", "expect": "text", "target": "Saved"},
+            ]
+        ),
+    )
+    agent, gateway, _events = make(
+        project,
+        call("write_file", path="form.html", content=BROKEN),
+        "Written.",
+        call("write_file", path="form.html", content=FORM),
+        "Fixed.",
+    )
+    agent.toolbox.browser = BROWSER
+    await agent.run("Add a Save button to the form.", model=MODEL, mode="auto")
+    assert len(gateway.requests) == 4
+    repair = [item.content for item in gateway.requests[2].messages]
+    assert any(
+        "The kept page tests fail after your change" in text and "saving:" in text
+        for text in repair
+    )
+    passed, failed = await agent.toolbox.run_kept_tests()
+    assert (passed, failed) == (1, [])
