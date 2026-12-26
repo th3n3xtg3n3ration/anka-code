@@ -447,6 +447,11 @@ TURKISH: Dict[str, str] = {
     "The model counted {used} tokens for the last request.": (
         "Model son istek için {used} token saydı."
     ),
+    "A quick question about this conversation; no tools, and it is not kept": (
+        "Bu konuşma hakkında hızlı bir soru; araç kullanılmaz, kaydedilmez"
+    ),
+    "A side question; it is not kept in the conversation": ("Yan soru; konuşmada saklanmaz"),
+    "(no answer)": "(yanıt yok)",
     "Clear the screen": "Ekranı temizle",
     "List tasks for later, or add / cancel one": "Sonraki işleri listele, ekle ya da iptal et",
     "Work through the queue without questions": "Sıradaki işleri soru sormadan yap",

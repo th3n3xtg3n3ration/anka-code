@@ -73,7 +73,7 @@ from anka.execution.lane import Lane
 from anka.execution.process import GIT
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
 from anka.execution.worker import TaskWorker
-from anka.gateway import EFFORTS, AIGateway, ledger, resolve_default_model
+from anka.gateway import EFFORTS, AIGateway, TaskUsage, ledger, resolve_default_model
 from anka.gateway.router import FREE_MODEL, endpoint_models, save_model
 from anka.github import read_failed_checks
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
@@ -940,6 +940,20 @@ class AnkaInteractiveShell:
             self._model_name()
         )
         self.console.print(f"[green]✓[/green] {t('The conversation is now a short summary.')}")
+
+    async def _command_btw(self, argument: str) -> None:
+        self._require(argument, "/btw")
+        model = await asyncio.to_thread(self._model_name)
+        usage = TaskUsage()
+        try:
+            answer = await self.agent.aside(argument, model, usage)
+        finally:
+            self._count(usage.total_tokens, usage.cost_usd)
+        self.console.print(
+            Text(f"  {t('A side question; it is not kept in the conversation')}", LOOK.muted)
+        )
+        self.console.print(Text(printable(answer) or t("(no answer)")))
+        self.console.print()
 
     async def _command_copy(self, _argument: str) -> None:
         text = self.view.last_answer

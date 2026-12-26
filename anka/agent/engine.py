@@ -65,6 +65,11 @@ RECENT_STEPS = 10
 LEAVE_OUT_CHARS = 80_000
 KEPT_RESULT_CHARS = 600
 THINKING = re.compile(r"\A\s*<think>.*?</think>\s*", re.DOTALL)
+# A side question (/btw): answered from the conversation, with no tools, and not kept.
+ASIDE_NOTE = (
+    "The user asks a quick side question about this conversation. Answer it briefly, from "
+    "what the conversation shows. You cannot use tools here."
+)
 TEXT_CALL = re.compile(r"^\s*(?:```\w*\s*)?TOOL\s*:?\s*(?=\{)|<tool_call>\s*(?=\{)", re.MULTILINE)
 # The markup some models use inside; it reaches the text when a provider misses it.
 MARKUP = r"<[\u200b\s]*\uff5cDSML\uff5c\s*"
@@ -832,6 +837,32 @@ class Agent:
         self._left_out_before = 0
         self._write_system_prompt()
         self.context_tokens = _estimate(self.messages)
+
+    async def aside(self, question: str, model: str, usage: TaskUsage) -> str:
+        """Answer a side question with the conversation as context; nothing is stored."""
+        # The same budget as the requests of a task; a side question must not get around it.
+        if self.max_budget_usd is not None and usage.cost_usd >= self.max_budget_usd:
+            raise RuntimeError(
+                f"This request has used its budget of ${self.max_budget_usd:.2f} "
+                "(budget.max_usd_per_task in the configuration)"
+            )
+        messages = _plain([*self._to_send(), AnkaMessage(MessageRole.USER, question)])
+        response = await self.gateway.execute_request(
+            GatewayRequest(
+                messages=messages,
+                system_prompt=f"{self.system_prompt}\n\n{ASIDE_NOTE}".strip(),
+                model_name=model,
+                max_tokens=2_048,
+                tools=[],
+                timeout_seconds=300.0 if _is_local(model) else 120.0,
+                max_attempts=2,
+                allow_fallbacks=model == FREE_MODEL,
+                on_stream=self._quiet,
+                effort=self.effort,
+            )
+        )
+        usage.record(response)
+        return THINKING.sub("", response.text).strip()
 
     def conversation_size(self) -> int:
         """Estimated tokens the conversation sends, without the system prompt and tools."""
