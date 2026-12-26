@@ -193,8 +193,7 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     ),
     _tool(
         "edit_file",
-        "Replace one exact piece of text in a file. Preferred for changing existing files. "
-        "For several changes to one file, send edits instead.",
+        "Replace one exact piece of text in a file. Preferred for changing existing files.",
         ["path"],
         path=PATH,
         old_text=_string(
@@ -205,16 +204,8 @@ TOOL_SPECS: List[Dict[str, Any]] = [
         replace_all={"type": "boolean", "description": "Replace every occurrence"},
         edits={
             "type": "array",
-            "description": "Several replacements at once, each found in the file as it was; "
-            "all apply, or none does",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "old_text": {"type": "string"},
-                    "new_text": {"type": "string"},
-                },
-                "required": ["old_text", "new_text"],
-            },
+            "description": "Several {old_text, new_text} replacements: all apply, or none",
+            "items": {"type": "object"},
         },
     ),
     _tool(
