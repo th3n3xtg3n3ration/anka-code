@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from anka.agent.prompts import safe_to_send
+from anka.cli.language import t
 from anka.workspace import atomic_write, stays_inside
 
 # A plain folder: ".anka" is closed to the model's tools on purpose, because what lies there
@@ -345,3 +348,212 @@ def task_request(spec: Spec, task: Task) -> str:
         if text:
             parts.append(f"[{spec.relative(file)}]\n{text}")
     return "\n\n".join(parts)
+
+
+# The map ------------------------------------------------------------------
+
+STATE = "state.json"
+REQUIREMENT_HEAD = re.compile(
+    r"^#{2,4}\s*Requirements?\s+(?P<number>\d+)\s*[:.)-]?\s*(?P<title>.*)$", re.IGNORECASE
+)
+HEADING = re.compile(r"^#{1,6}\s")
+STATES = ("proved", "done", "working", "open", "changed", "fails")
+TASK_STATES = ("done", "open", "working", "changed", "fails")
+
+
+def requirement_blocks(text: str) -> Dict[str, Tuple[str, str]]:
+    """Requirement number -> (title, body). A body runs to the next requirement or heading of level 1-2."""
+    blocks: Dict[str, Tuple[str, str]] = {}
+    number: Optional[str] = None
+    title, body = "", []
+    for line in text.splitlines():
+        head = REQUIREMENT_HEAD.match(line)
+        if head or (HEADING.match(line) and line.startswith(("# ", "## "))):
+            if number is not None:
+                blocks[number] = (title, "\n".join(body).strip())
+            number = head["number"] if head else None
+            title, body = (head["title"].strip() if head else ""), []
+        elif number is not None:
+            body.append(line)
+    if number is not None:
+        blocks[number] = (title, "\n".join(body).strip())
+    return blocks
+
+
+def requirement_text(title: str, body: str) -> str:
+    """The sentence a requirement is known by: its user story, or else its title."""
+    for line in body.splitlines():
+        if "user story" in line.lower():
+            return line.replace("**", "").split(":", 1)[-1].strip()
+    return title
+
+
+def requirement_wording(title: str, body: str) -> str:
+    """A fingerprint of a requirement's wording; it changes when any word of it does."""
+    return hashlib.sha256(f"{title}\n{body}".encode("utf-8")).hexdigest()
+
+
+def load_state(spec: Spec) -> Dict[str, Any]:
+    """What Anka recorded beside the spec; an empty record when there is none or it is unreadable."""
+    path = spec.path(STATE)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def spec_map(root: Path, spec: Spec) -> Dict[str, Any]:
+    """The spec as one map: requirements with their tasks, states and checks; tasks in waves.
+
+    The states come from the boxes, from what was recorded when a task was finished, and from
+    the last property check. Nothing is called proved that was not run.
+    """
+    from anka.agent import properties
+
+    if root != spec.root:
+        raise SpecError(UNKNOWN, name=spec.name)
+    blocks = requirement_blocks(spec.read(REQUIREMENTS))
+    try:
+        plan = spec.plan()
+    except SpecError:
+        plan = Plan()
+    state = load_state(spec)
+    records = {str(k): v for k, v in dict(state.get("tasks", {})).items() if isinstance(v, dict)}
+    stored = properties.load(spec)
+    fresh = stored is not None and not properties.out_of_date(spec, stored)
+    steps = [task for task in plan.tasks.values() if not task.parts]
+    wave_of = _waves(steps, plan)
+
+    tasks = []
+    for task in steps:
+        record = records.get(task.number, {})
+        changed = task.done and _is_changed(record, blocks)
+        if record.get("running"):
+            label = "working"
+        elif record.get("failed") and not task.done:
+            label = "fails"
+        elif changed:
+            label = "changed"
+        else:
+            label = "done" if task.done else "open"
+        tasks.append(
+            {
+                "n": task.number,
+                "text": task.title,
+                "requirement": task.requirements[0].split(".")[0] if task.requirements else None,
+                "needs": wave_of[task.number][1],
+                "wave": wave_of[task.number][0],
+                "state": label,
+                "files": list(record.get("files", [])),
+                "tests": list(record.get("tests", [])),
+                "checkpoint": record.get("checkpoint"),
+                "added": int(record.get("added", 0)),
+                "removed": int(record.get("removed", 0)),
+            }
+        )
+    by_number = {item["n"]: item for item in tasks}
+
+    requirements = []
+    for number in sorted(blocks, key=int):
+        title, body = blocks[number]
+        linked = [item for item in tasks if _serves(item, number, plan)]
+        requirements.append(
+            _requirement(number, title, body, linked, by_number, stored, fresh, state, records)
+        )
+    waves: List[List[str]] = []
+    for item in tasks:
+        while len(waves) <= item["wave"]:
+            waves.append([])
+        waves[item["wave"]].append(item["n"])
+    return {
+        "requirements": requirements,
+        "tasks": tasks,
+        "waves": waves,
+        "gaps": [dict(item) for item in state.get("gaps", []) if isinstance(item, dict)],
+        "comments": [dict(item) for item in state.get("comments", []) if isinstance(item, dict)],
+    }
+
+
+def _is_changed(record: Dict[str, Any], blocks: Dict[str, Tuple[str, str]]) -> bool:
+    """True when a requirement this task was finished with has other words now."""
+    for number, print_ in dict(record.get("requirements", {})).items():
+        if number not in blocks or requirement_wording(*blocks[number]) != print_:
+            return True
+    return False
+
+
+def _serves(item: Dict[str, Any], number: str, plan: Plan) -> bool:
+    task = plan.tasks.get(item["n"])
+    return task is not None and any(
+        criterion.split(".")[0] == number for criterion in task.requirements
+    )
+
+
+def _waves(steps: List[Task], plan: Plan) -> Dict[str, Tuple[int, List[str]]]:
+    """The wave of each step: after the steps it needs. Without ``needs`` a step follows the one
+    before it in the file; a task that names nothing is never taken for independent."""
+    numbers = [task.number for task in steps]
+    needs: Dict[str, List[str]] = {}
+    for index, task in enumerate(steps):
+        needs[task.number] = [numbers[index - 1]] if index else []
+    waves: Dict[str, Tuple[int, List[str]]] = {}
+    while len(waves) < len(steps):
+        ready = [n for n in numbers if n not in waves and all(d in waves for d in needs[n])]
+        if not ready:  # A cycle: the first open step waits for the rest, one at a time.
+            ready = [next(n for n in numbers if n not in waves)]
+        for number in ready:
+            level = max((waves[d][0] + 1 for d in needs[number]), default=0)
+            waves[number] = (level, needs[number])
+    return waves
+
+
+def _requirement(
+    number: str,
+    title: str,
+    body: str,
+    linked: List[Dict[str, Any]],
+    by_number: Dict[str, Dict[str, Any]],
+    stored: Any,
+    fresh: bool,
+    state: Dict[str, Any],
+    records: Dict[str, Dict[str, Any]],
+) -> Dict[str, Any]:
+    files: List[str] = []
+    tests: List[str] = []
+    for item in linked:
+        record = records.get(item["n"], {})
+        files.extend(name for name in record.get("files", []) if name not in files)
+        tests.extend(name for name in record.get("tests", []) if name not in tests)
+    result = None
+    if fresh and stored is not None:
+        for row in stored.results:
+            if str(row.get("number")) == number:
+                result = {"result": str(row.get("verdict", "")), "input": str(row.get("input", ""))}
+    labels = [by_number[item["n"]]["state"] for item in linked]
+    if result and result["result"] == "fails":
+        label, why = "fails", t("The property fails for: {input}", input=result["input"])
+    elif "changed" in labels:
+        count = labels.count("changed")
+        label = "changed"
+        why = t("{count} tasks were finished with the old text", count=count)
+    elif result and result["result"] == "holds":
+        label, why = "proved", t("The property check holds on the current text")
+    elif linked and all(item["state"] == "done" for item in linked):
+        label, why = "done", t("Its tasks are finished; no check proves it yet")
+    elif "working" in labels:
+        label, why = "working", t("A task for it is running")
+    elif "fails" in labels:
+        label, why = "open", t("A task for it failed; it stays open")
+    else:
+        label, why = "open", t("No task has finished for it yet")
+    return {
+        "n": number,
+        "text": requirement_text(title, body),
+        "state": label,
+        "why": why,
+        "tasks": [item["n"] for item in linked],
+        "files": files,
+        "tests": tests,
+        "check": result,
+    }

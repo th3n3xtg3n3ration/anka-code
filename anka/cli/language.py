@@ -1655,6 +1655,13 @@ TURKISH: Dict[str, str] = {
     "Remove": "Kaldır",
     "Keep": "Kalsın",
     "Brought in {count} copies. Undo takes them back.": "{count} kopya getirildi. Geri al ile geri alınır.",
+    "The property fails for: {input}": "Özellik şu girdide başarısız oluyor: {input}",
+    "{count} tasks were finished with the old text": "{count} görev eski metinle bitirildi",
+    "The property check holds on the current text": "Özellik denetimi bu metinde geçerli",
+    "Its tasks are finished; no check proves it yet": "Görevleri bitti; henüz bir denetim kanıtlamadı",
+    "A task for it is running": "Bunun için bir görev çalışıyor",
+    "A task for it failed; it stays open": "Bunun için bir görev başarısız oldu; açık kalıyor",
+    "No task has finished for it yet": "Bunun için henüz biten bir görev yok",
 }
 
 
