@@ -302,6 +302,29 @@ if HAS_TYPER:
             }
         )
 
+    @app.command("screen")
+    def screen_cmd(
+        port: int = typer.Option(0, "--port", "-p", help="Port on 127.0.0.1 (0 picks a free port)"),
+        root: Optional[Path] = typer.Option(
+            None,
+            "--root",
+            "-r",
+            help="Workspace to show (defaults to the current directory)",
+        ),
+    ) -> None:
+        """Start a read-only local screen showing plans, changes, specs and sessions."""
+        from anka.screen import run_screen
+
+        if port < 0 or port > 65535:
+            raise typer.BadParameter("Port must be between 0 and 65535")
+        workspace = (root or Path.cwd()).expanduser().resolve()
+        if not workspace.is_dir():
+            raise typer.BadParameter(f"Workspace does not exist: {workspace}")
+        try:
+            run_screen(workspace, port=port)
+        except OSError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+
     @app.command("run")
     def run_cmd(
         task: str = typer.Argument(
