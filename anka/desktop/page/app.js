@@ -149,6 +149,7 @@
       waiting: 'state_waiting',
       done: 'state_done',
       failed: 'state_failed',
+      earlier: 'earlier_conversation',
     }
     return t(names[conversation.state] || 'state_idle')
   }

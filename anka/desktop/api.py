@@ -1180,7 +1180,12 @@ class Api:
         with self._cond:
             open_now = set(project.conversations)
         return [
-            {"id": item["session_id"], "title": item["title"], "updated": item["updated_at"]}
+            {
+                "id": item["session_id"],
+                # Named by its first request when it has no title, as the search shows it.
+                "title": item["title"] or item.get("first_request", ""),
+                "updated": item["updated_at"],
+            }
             for item in found
             if item["session_id"] not in open_now
         ]
@@ -1792,7 +1797,11 @@ class Api:
                 raise Refused(t("This conversation is already open"))
         engine = self._engine(project)
         engine.call("session/load", {"sessionId": name, "cwd": str(project.root), "mcpServers": []})
-        record = {"id": name, "title": title, "state": "idle", "updated": _now()}
+        if not title:
+            info = SessionManager().info(name)
+            title = (info.title or info.first_request) if info else ""
+        # "earlier": opened and not run yet; a new job that is not started says "Not started".
+        record = {"id": name, "title": title, "state": "earlier", "updated": _now()}
         with self._cond:
             project.conversations[name] = record
         return {"conversation": dict(record)}

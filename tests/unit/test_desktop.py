@@ -1138,3 +1138,18 @@ def test_a_delete_removes_one_conversation_of_this_folder_for_good(project, desk
     assert not stored_file.exists()
     other = api.call("delete_conversation", {"root": str(project), "session": earlier["foreign"]})
     assert other["ok"] is False and "not in this project" in other["error"]
+
+
+def test_an_untitled_earlier_conversation_is_named_by_its_first_request_in_list_and_header(
+    project, desk, earlier
+):
+    api = desk(project)
+    listed = api.call("project", {"root": str(project)})
+    titles = {item["id"]: item["title"] for item in listed["stored"]}
+    assert titles[earlier["tax"]] == "Round the tax per line"
+    opened = api.call(
+        "open_conversation", {"root": str(project), "session": earlier["tax"], "title": ""}
+    )
+    assert opened["conversation"]["title"] == "Round the tax per line"
+    # Opened and not run yet: "Earlier conversation", not "Not started".
+    assert opened["conversation"]["state"] == "earlier"

@@ -260,6 +260,7 @@ class ScreenData:
                 {
                     "session_id": _shown(summary.session_id, 80),
                     "title": _shown(summary.title, 200),
+                    "first_request": _shown(summary.first_request, 200),
                     "model_name": _shown(session.model_name, 120),
                     "created_at": _shown(session.created_at, 40),
                     "updated_at": _iso(summary.updated),
