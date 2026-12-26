@@ -27,12 +27,15 @@ from anka.execution.isolation import run_command
 from anka.execution.process import shell_command, shell_name
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.execution.workspace_copy import IGNORED_DIRECTORIES
+from anka.gateway.router import FREE_MODEL
 
 HIDDEN_SECONDS = 60.0
 MAX_DIFF_BYTES = 200_000
 REQUEST = "{request}"
 # Only a name for the build cache; nothing is written there.
 BENCH_CACHE = Path("/anka-bench")
+# ``anka bench --model free``: the free models in turn; each task names the models that answered.
+FREE = "free"
 
 
 @dataclass
@@ -73,10 +76,11 @@ async def run_task(
             root_path=root,
             console=make_console(StringIO()),
             gateway=gateway,
-            model_name=model,
+            model_name=FREE_MODEL if model == FREE else model,
             live=False,
         )
-        if gateway is None:  # Another model must not answer for the measured one.
+        # Another model must not answer for the measured one; the free models are the chain.
+        if gateway is None and model != FREE:
             executor.gateway.gateway.fallback_models = []
         # Personal settings would make results of two people differ.
         executor.hooks = Hooks()
@@ -103,7 +107,7 @@ async def run_task(
         usage = outcome.usage
         return BenchResult(
             task=task.name,
-            model=model or ", ".join(usage.models),
+            model=_label(model, list(usage.models)),
             solved=not reason,
             reason=reason,
             seconds=round(seconds, 1),
@@ -114,6 +118,13 @@ async def run_task(
             tries=outcome.attempts,
             diff=outcome.diff,
         )
+
+
+def _label(model: Optional[str], answered: List[str]) -> str:
+    """The model of a result: the one asked for, or for the free models the ones that answered."""
+    if model == FREE:
+        return "free: " + (", ".join(answered) or "no model answered")
+    return model or ", ".join(answered)
 
 
 def _set_up(task: BenchTask, root: Path) -> None:

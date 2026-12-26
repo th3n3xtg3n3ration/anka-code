@@ -1142,7 +1142,13 @@ if HAS_TYPER:
 
     @app.command("bench")
     def bench_cmd(
-        model: List[str] = typer.Option([], "--model", "-m", help="Model ID; can be repeated"),
+        model: List[str] = typer.Option(
+            [],
+            "--model",
+            "-m",
+            help="Model ID; can be repeated. free: the free models one after another, "
+            "and each result names the model that answered",
+        ),
         task: List[str] = typer.Option([], "--task", "-t", help="Only this task; can be repeated"),
         agent: List[str] = typer.Option(
             [],

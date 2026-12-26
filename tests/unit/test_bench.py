@@ -6,7 +6,7 @@ import shutil
 import pytest
 
 from anka.agent.engine import _estimate, _plain
-from anka.bench import judge, run_bench, summary
+from anka.bench import BenchResult, _label, judge, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
 from anka.protocols.messages import AnkaMessage, MessageRole
 from tests.scripted import MODEL, ScriptedGateway, call
@@ -313,3 +313,41 @@ async def test_an_agent_that_hangs_is_stopped():
         [], [BY_NAME["fix-pages"]], agents=["sleep 60 # {request}"], timeout_seconds=0.5
     )
     assert "not finished" in result.reason and result.seconds < 10
+
+
+@needs_sandbox
+async def test_free_names_the_model_that_answered(tmp_path):
+    fix = call("write_file", path="config.py", content=SOLUTIONS["find-the-cause"]["config.py"])
+    gateway = ScriptedGateway([call("read_file", path="config.py"), fix], "Done.")
+    [result] = await run_bench(["free"], [BY_NAME["find-the-cause"]], gateway=gateway)
+    assert result.solved
+    assert result.model == f"free: {MODEL}"
+    assert {request.model_name for request in gateway.requests} == {"openrouter/free"}
+
+
+def test_a_free_result_names_each_model_that_answered():
+    assert _label("free", ["a/x", "b/y"]) == "free: a/x, b/y"
+    assert _label("free", []) == "free: no model answered"
+    assert _label("gpt-fixed", ["other"]) == "gpt-fixed"
+    assert _label(None, ["other"]) == "other"
+
+
+def test_free_results_that_answered_differently_are_not_mixed():
+    def result(model):
+        return BenchResult(
+            task="fix-pages",
+            model=model,
+            solved=True,
+            reason="",
+            seconds=1.0,
+            requests=1,
+            tokens=10,
+            cost_usd=0.0,
+            repairs=0,
+        )
+
+    lines = summary([result("free: a/x"), result("free: b/y"), result("free: a/x")])
+    assert [(line["model"], line["tasks"]) for line in lines] == [
+        ("free: a/x", 2),
+        ("free: b/y", 1),
+    ]
