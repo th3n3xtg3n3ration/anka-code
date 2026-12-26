@@ -195,7 +195,7 @@ code, pre { font-family: var(--mono); }
   width: 100%; min-height: 44px; max-height: 168px; resize: none; border: 0; box-sizing: border-box;
   background: transparent; font-size: 15px; line-height: 1.4; padding: 10px 0; outline: none;
 }
-.composer-row { display: flex; align-items: center; gap: 12px; }
+.composer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .composer-row .grow { flex: 1; }
 .composer textarea::placeholder { color: var(--sub); }
 .mode select {
@@ -492,7 +492,7 @@ code, pre { font-family: var(--mono); }
   margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.45 var(--mono);
 }
 .trust-off { margin: 0; font-size: 14px; color: var(--sub); }
-.model-button { font-size: 13px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-button { flex: none; font-size: 13px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .models { display: flex; flex-direction: column; gap: 6px; padding: 4px 0 6px; }
 .models input[type="search"] {
   border: 1px solid var(--card-line); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 14px;
