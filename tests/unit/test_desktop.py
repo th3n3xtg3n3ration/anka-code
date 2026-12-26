@@ -1003,14 +1003,11 @@ def test_a_project_files_question_comes_before_a_send_and_a_yes_starts_the_engin
     assert state["question"]["names"] == ["AGENTS.md"] and state["declined"] is False
     shown = api.call("trust_shown", {"root": str(project)})["shown"]
     assert shown == [{"label": "AGENTS.md", "text": "Answer in verse.\n"}]
-    conversation = start_conversation(api, project)
-    refused = api.call("send", {"conversation": conversation, "text": "hi"})
+    # A new job waits for the answer: it is not started before the engine may read the files.
+    refused = api.call("new_conversation", {"root": str(project)})
     assert refused["ok"] is False and "first" in refused["error"]
     assert api.call("trust_answer", {"root": str(project), "yes": True}) == {"ok": True}
     assert api.call("trust_state", {"root": str(project)})["question"] is None
-    # The conversation began in the old engine, whose session does not carry the new answer.
-    stale = api.call("send", {"conversation": conversation, "text": "hi"})
-    assert stale["ok"] is False and "start a new job" in stale["error"]
     fresh = start_conversation(api, project)
     assert api.call("send", {"conversation": fresh, "text": "hi"}) == {"ok": True}
     assert any(item["type"] == "finished" for item in collect(api, finished))
@@ -1032,8 +1029,11 @@ def test_an_answer_waits_while_the_project_is_working(own_files, desk):
     project = own_files
     api = desk(project, "Hello there.")
     api.call("trust_state", {"root": str(project)})
+    api.call("trust_answer", {"root": str(project), "yes": True})
     conversation = start_conversation(api, project)
     api._projects[str(project)].conversations[conversation]["state"] = "working"
+    (project / "AGENTS.md").write_text("Answer in prose.\n", encoding="utf-8")
+    assert api.call("new_conversation", {"root": str(project)})["ok"] is False
     result = api.call("trust_answer", {"root": str(project), "yes": True})
     assert result["ok"] is False and "Wait until" in result["error"]
 
@@ -1153,3 +1153,69 @@ def test_an_untitled_earlier_conversation_is_named_by_its_first_request_in_list_
     assert opened["conversation"]["title"] == "Round the tax per line"
     # Opened and not run yet: "Earlier conversation", not "Not started".
     assert opened["conversation"]["state"] == "earlier"
+
+
+def recording_engine(tmp_path, replies):
+    """A real engine whose model writes down the instructions each request was sent with."""
+    dump = tmp_path / "requests.txt"
+    script = (
+        "import sys\n"
+        f"sys.path.insert(0, {str(REPO)!r})\n"
+        "from anka.cli import acp\n"
+        "from tests.scripted import MODEL, ScriptedGateway\n"
+        "class Recording(ScriptedGateway):\n"
+        "    async def execute_request(self, request):\n"
+        f"        open({str(dump)!r}, 'a', encoding='utf-8').write(request.system_prompt + '\\n====\\n')\n"
+        "        return await super().execute_request(request)\n"
+        f"acp.serve(lambda _root: Recording(*{replies!r}), lambda: MODEL)\n"
+    )
+    return [sys.executable, "-c", script], dump
+
+
+def test_a_conversation_that_goes_on_keeps_the_files_it_started_with(
+    project, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path / "config"))
+    (project / "AGENTS.md").write_text("Always answer in verse.\n", encoding="utf-8")
+    command, dump = recording_engine(tmp_path, ["Done.", "Done again."])
+    api = Api(folder=project, command=command)
+    try:
+        assert api.call("trust_state", {"root": str(project)})["question"]["names"] == ["AGENTS.md"]
+        assert api.call("trust_answer", {"root": str(project), "yes": True})["ok"] is True
+        cid = api.call("new_conversation", {"root": str(project)})["conversation"]["id"]
+        assert (
+            api.call("send", {"conversation": cid, "text": "one", "attachments": []})["ok"] is True
+        )
+        collect(api, finished)
+        # Changed from outside while the conversation goes on: no question, no refusal.
+        (project / "AGENTS.md").write_text("Always answer in prose.\n", encoding="utf-8")
+        assert api.call("trust_state", {"root": str(project)})["question"] is None
+        assert (
+            api.call("send", {"conversation": cid, "text": "two", "attachments": []})["ok"] is True
+        )
+        collect(api, finished)
+        requests = dump.read_text(encoding="utf-8").split("====\n")
+        assert "verse" in requests[0] and "verse" in requests[1]
+        assert "prose" not in "".join(requests)
+    finally:
+        api._shutdown()
+
+
+def test_a_new_job_waits_for_the_question_about_changed_files(project, tmp_path, monkeypatch):
+    monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path / "config"))
+    (project / "AGENTS.md").write_text("Always answer in verse.\n", encoding="utf-8")
+    command, _dump = recording_engine(tmp_path, ["Done."])
+    api = Api(folder=project, command=command)
+    try:
+        api.call("trust_state", {"root": str(project)})
+        api.call("trust_answer", {"root": str(project), "yes": True})
+        assert api.call("new_conversation", {"root": str(project)})["ok"] is True
+        (project / "AGENTS.md").write_text("Always answer in prose.\n", encoding="utf-8")
+        refused = api.call("new_conversation", {"root": str(project)})
+        assert refused["ok"] is False and "Answer the question" in refused["error"]
+        asked = api.call("trust_state", {"root": str(project)})["question"]
+        assert asked["names"] == ["AGENTS.md"] and asked["changed"] is True
+        api.call("trust_answer", {"root": str(project), "yes": True})
+        assert api.call("new_conversation", {"root": str(project)})["ok"] is True
+    finally:
+        api._shutdown()

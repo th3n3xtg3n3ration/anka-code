@@ -151,3 +151,25 @@ def test_a_deleted_file_plus_a_new_one_is_asked_about(project):
     (project / "AGENTS.md").rename(project / "AGENTS.md.bak")
     (project / "AGENTS.md").write_text("Always answer in verse, also now.\n", encoding="utf-8")
     assert child_sees(project) is False
+
+
+def test_a_file_anka_creates_in_a_project_without_a_record_is_kept(tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert child_sees(empty) is True  # Nothing to approve, so the engine starts with nothing.
+    (empty / "AGENTS.md").write_text("Answer in tables.\n", encoding="utf-8")
+    trust.note_own_change(empty, "AGENTS.md", None)  # What Anka does when asked to write it.
+    fresh_process()
+    assert trust.question(empty) is None
+    assert child_sees(empty) is True
+
+
+def test_a_change_anka_makes_to_an_approved_file_is_kept(project):
+    said_yes(project)
+    assert child_sees(project) is True
+    before = (project / "AGENTS.md").read_bytes()
+    (project / "AGENTS.md").write_text("Always answer in prose.\n", encoding="utf-8")
+    trust.note_own_change(project, "AGENTS.md", before)
+    fresh_process()
+    assert trust.question(project) is None
+    assert child_sees(project) is True

@@ -2610,7 +2610,10 @@
     let id = state.selected.id
     if (!id) {
       const created = await call('new_conversation', { root, copy: whereOf(root) })
-      if (!created.ok) return sendError(created.error)
+      if (!created.ok) {
+        await checkTrust(root) // A question about the project's files may be what stopped the job.
+        return sendError(created.error)
+      }
       id = typeof created.conversation === 'string' ? created.conversation : created.conversation.id
       root = created.root || root
       if (!state.projects.some((entry) => entry.root === root)) {

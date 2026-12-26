@@ -160,6 +160,8 @@ class _Project:
         self.runs: Dict[str, _Run] = {}
         # The spec comments sent in a conversation, until the answer says which were answered.
         self.spec_sends: Dict[str, Dict[str, Any]] = {}
+        # Whether the engine has started in this window: from then on it reads the files as they were.
+        self.started = False
         # The requirements and gaps as they were before the last change of spec text, by spec name.
         self.spec_undo: Dict[str, Dict[str, Any]] = {}
         self.comments: Dict[str, Dict[str, Any]] = {}
@@ -756,7 +758,13 @@ class Api:
 
     def _trust_state(self, args: Dict[str, Any]) -> Dict[str, Any]:
         project = self._project(args)
-        found = trust.question(project.root, _main_root(project), trust.earlier_conversations)
+        if project.started and str(project.root) not in self._trust_seen:
+            # The engine has read the files when it started; a change since is no question
+            # in the middle of work. A new job asks before it starts (see _files_question).
+            return {"question": None, "declined": trust.declined(project.root)}
+        found = trust.question(
+            project.root, _main_root(project), trust.earlier_conversations, again=True
+        )
         if found is None:
             trust.adopt(project.root)  # A folder from before the question is taken as seen.
             return {"question": None, "declined": trust.declined(project.root)}
@@ -783,9 +791,22 @@ class Api:
         if yes and any(record["state"] in WORKING for record in project.conversations.values()):
             raise Refused(t("Wait until the work in this project ends, then answer again"))
         trust.answer(project.root, yes, found["seen"])
+        self._trust_seen.pop(str(project.root), None)
         if yes:
             self._restart_engine(project)
         return {}
+
+    def _files_question(self, project: _Project) -> None:
+        """Before a new job starts: the question about the project's own files, if one is open.
+
+        The engine reads the files when it starts, so a job that was started before the answer
+        would not see it. The question is kept, so the page can show it.
+        """
+        trust.adopt(project.root)
+        found = trust.question(project.root, _main_root(project), again=True)
+        if found is not None:
+            self._trust_seen[str(project.root)] = found
+            raise Refused(t("Answer the question about this project's files first"))
 
     def _find_conversations(self, args: Dict[str, Any]) -> Dict[str, Any]:
         """Earlier conversations of this folder whose titles, requests or answers match the search."""
@@ -858,13 +879,20 @@ class Api:
             project.engine.ready()
         except EngineError as exc:
             raise Refused(str(exc)) from exc
+        project.started = True
         return project.engine
+
+    @staticmethod
+    def _is_new_job(project: _Project, record: Dict[str, Any]) -> bool:
+        """A job nobody has sent a message to yet: not an earlier conversation, nor one that went on."""
+        return record["state"] == "idle" and "stored" not in project.evidence.get(record["id"], {})
 
     def _new_conversation(self, args: Dict[str, Any]) -> Dict[str, Any]:
         project = self._project(args)
         where = args.get("copy", "here")
         if where not in ("here", "own"):
             raise Refused(t("A job runs in this folder or in its own copy"))
+        self._files_question(project)
         if where == "own":
             project = self._copy_for_job(self._main_of(project))
         engine = self._engine(project)
@@ -905,9 +933,8 @@ class Api:
                     "This conversation started before the answer about the project's files; start a new job to go on"
                 )
             )
-        trust.adopt(project.root)
-        if trust.question(project.root, _main_root(project)) is not None:
-            raise Refused(t("Answer the question about this project's files first"))
+        if self._is_new_job(project, record):
+            self._files_question(project)
         text = self._text(args, "text")
         pictures, documents = _attachments(args.get("attachments"))
         request = "\n\n".join(part for part in (text, *documents) if part.strip())

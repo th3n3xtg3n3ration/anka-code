@@ -217,7 +217,8 @@ def note_own_change(root: Path, relative: str, before: Optional[bytes]) -> None:
     projects, since = _load()
     files = projects.get(_key(root))
     if files is None:
-        return
+        # A project without a record yet: a file Anka creates is the user's own request.
+        files = projects[_key(root)] = {}
     was = None if before is None else hashlib.sha256(before).hexdigest()
     if files.get(relative) != was:
         return
@@ -347,14 +348,17 @@ def question(
     root: Path,
     main: Optional[Path] = None,
     earlier: Callable[[Path, float], bool] = earlier_conversations,
+    again: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """What the user must answer before this project's own files count, or None when nothing is.
 
     The names are the steering files that are new or changed; ``seen`` is what was there, to pass
     to answer(). Writes nothing. A folder with conversations from before the question existed is
-    not asked (see adopt).
+    not asked (see adopt). A "no" is kept for the process; with ``again``, a "yes" is not, so a
+    change made since is asked about again (the window asks before each new job).
     """
-    if _key(root) in _decided:
+    decided = _decided.get(_key(root))
+    if decided is False or (decided is True and not again):
         return None
     current, _, fresh, changed, _, _ = _look(root, main, earlier)
     if not fresh:
