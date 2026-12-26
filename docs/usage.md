@@ -933,6 +933,20 @@ Pictures a tool returns (up to three per result) go to the model with the next s
 result that is too large or not a picture is left out and says so. Servers that
 send `notifications/tools/list_changed` get their tools listed again.
 
+A server that declares prompts shows each one as a console command, `/mcp:server:prompt`,
+listed in `/help` and in completion once the servers have started. Give its arguments as
+`name=value` pairs, with quotes for spaces (`/mcp:issues:triage topic="login bug"`), or as
+plain text when the prompt has one argument. Anka names the arguments that are missing. Before
+the text goes to the model, the first lines of it are shown, marked as the server's data.
+The text is sent as your request, but it cannot run another command, attach a file, or
+expand a resource: `@path`, `!command` and `/command` in it stay plain text.
+
+A server that declares resources lets you put one into a request as `@server:uri`, with
+completion for the listed ones. The text is labelled as the server's data and is cut at
+16,000 characters; a file of the project with that name wins. The model gets no tool to read
+resources. Prompts and resources are only for requests you type in the console, not for
+`anka run`, `anka work` or the API.
+
 With many servers, their tools would cost tokens in every request. When the tools of all
 servers together come to more than about 3,000 tokens, the model gets one tool, `find_tools`,
 instead of all of them. It names the servers and their tools, and the model searches by words

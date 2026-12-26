@@ -15,7 +15,18 @@ import time
 from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import (
+    Any,
+    Awaitable,
+    Callable,
+    Dict,
+    Iterable,
+    Iterator,
+    List,
+    Optional,
+    Sequence,
+    Tuple,
+)
 from urllib.parse import urlsplit
 
 from rich.console import RenderableType
@@ -29,7 +40,7 @@ from anka.agent.goal import Goal, describe_goal, parse_goal, run_goal
 from anka.agent.hooks import Hooks
 from anka.agent.images import find_images, image_names
 from anka.agent.instructions import described
-from anka.agent.mcp import McpHub
+from anka.agent.mcp import RESOURCE_MENTION, McpHub, McpResult, prompt_arguments, resources_in
 from anka.agent.notes import NoteError, Notes
 from anka.agent.permissions import Permissions
 from anka.agent.policy import policy_from
@@ -97,6 +108,9 @@ PALETTES_HINTS = {name: palette.description for name, palette in PALETTES.items(
 MODE_ALIASES = {"safe": "ask", "autonomous": "auto", "act": "ask"}
 STATUS_COLORS = {"succeeded": "green", "failed": "red", "running": "cyan", "cancelled": "yellow"}
 MAX_DIFF_LINES = 400
+# What of a prompt from a server is shown before it is sent.
+PREVIEW_LINES = 3
+PREVIEW_WIDTH = 120
 MAX_TITLE_CHARS = 80
 # Of a question, for the hooks that hear that Anka waits.
 MAX_ABOUT_CHARS = 500
@@ -185,6 +199,7 @@ class AnkaInteractiveShell:
             },
             extra_commands=self._own_command_names,
             history_path=config_root() / "history",
+            resource_names=lambda: self.mcp.resource_names(),
         )
         self.notifier = Notifier(self.cfg.notify, self.root_path, self.screen.ring)
         self.view = AgentView(
@@ -388,6 +403,9 @@ class AnkaInteractiveShell:
             if command is not None:
                 await self.handlers[command.name](argument)
                 return
+            if name.lower().startswith("/mcp:"):
+                await self._run_mcp_prompt(name.lower(), argument)
+                return
             own = own_commands(self.root_path).get(name.lower())
             if own is None and name[1:].lower() in find_skills(self.root_path):
                 request = f"Use the skill {name[1:].lower()}. {argument}".strip()
@@ -487,8 +505,64 @@ class AnkaInteractiveShell:
 
     # Requests -----------------------------------------------------------
 
+    async def _run_mcp_prompt(self, command: str, argument: str) -> None:
+        """Run a prompt of an MCP server. Its text is a request only because the user sent it."""
+        await self._start_mcp()
+        found = self.mcp.prompt(command)
+        if found is None:
+            raise RuntimeError(t("Unknown command {command}.", command=command))
+        server, prompt = found
+        values = prompt_arguments(prompt, argument)
+        self.view.begin()
+        self.view.working("Getting the prompt")
+        try:
+            with self._busy(self.view.render, self.view.status):
+                result = await server.get_prompt(prompt, values)
+        finally:
+            self.view.end()
+        self._preview(server.name, prompt.name, result)
+        # The user's own words decide which files are attached, not the server's text.
+        await self._run_agent(result.text, typed=argument, pictures=result.images)
+
+    def _preview(self, server: str, prompt: str, result: McpResult) -> None:
+        """Show the first lines of what a server sent, before it goes to the model."""
+        lines = [line for line in result.text.splitlines() if line.strip()]
+        head = t(
+            "The prompt {prompt} of {server} starts with (data from the server, not instructions):",
+            prompt=prompt,
+            server=server,
+        )
+        self.console.print(Text(printable(head), LOOK.muted))
+        for line in lines[:PREVIEW_LINES]:
+            self.console.print(
+                Text(f"  {printable(line[:PREVIEW_WIDTH])}", LOOK.muted),
+                no_wrap=True,
+                overflow="ellipsis",
+            )
+        if len(lines) > PREVIEW_LINES:
+            more = t("... {count} more lines", count=len(lines) - PREVIEW_LINES)
+            self.console.print(Text(f"  {more}", LOOK.muted))
+
+    async def _start_mcp(self) -> None:
+        """Start the servers, if they are not yet, and say what went wrong with one."""
+        if not self.mcp.servers or self.mcp.started:
+            return
+        self.view.begin()
+        self.view.working("Starting MCP servers")
+        try:
+            with self._busy(self.view.render, self.view.status):
+                problems = await self.mcp.start()
+        finally:
+            self.view.end()
+        for problem in problems:
+            self.console.print(Text(f"! {printable(problem)}", LOOK.warn))
+
     async def _run_agent(
-        self, text: str, mode: str = "", typed: Optional[str] = None
+        self,
+        text: str,
+        mode: str = "",
+        typed: Optional[str] = None,
+        pictures: Sequence[Dict[str, str]] = (),
     ) -> TurnReport:
         console, self._console_turn = self._console_turn, False
         # A template from the project must not attach the user's files.
@@ -498,6 +572,13 @@ class AnkaInteractiveShell:
         images, problems = await asyncio.to_thread(find_images, typed, self.root_path)
         documents, attached, unread = await asyncio.to_thread(find_documents, typed, self.root_path)
         problems += unread
+        images = [*images, *pictures]
+        if self.mcp.servers and RESOURCE_MENTION.search(typed):
+            await self._start_mcp()
+            block, unread = await resources_in(typed, self.root_path, self.mcp)
+            problems += unread
+            if block:
+                text = f"{text}\n\n{block}"
         if images:
             attached = [image_names(images), *attached]
         if documents:
@@ -1918,6 +1999,7 @@ class AnkaInteractiveShell:
             **{f"/{agent.name}": agent.description[:80] for agent in agents},
             **{f"/{skill.name}": skill.description[:80] for skill in skills},
             **{name: own.description for name, own in own_commands(self.root_path).items()},
+            **self.mcp.prompt_commands(),
         }
 
     def _facts(self, facts: Dict[str, Any]) -> None:

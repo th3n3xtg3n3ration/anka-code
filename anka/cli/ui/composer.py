@@ -117,10 +117,13 @@ class AnkaCompleter(Completer):
         file_paths: Iterable[str] = (),
         arguments: Optional[Dict[str, Callable[[], Iterable[str]]]] = None,
         extra_commands: Callable[[], Dict[str, str]] = dict,
+        resource_names: Callable[[], Iterable[str]] = tuple,
     ) -> None:
         self.set_files(file_paths)
         # The user's own commands: name -> description.
         self.extra_commands = extra_commands
+        # "server:uri" of the resources that a request may name as @server:uri.
+        self.resource_names = resource_names
         self.arguments = arguments or {}
 
     def set_files(self, file_paths: Iterable[str]) -> None:
@@ -158,6 +161,10 @@ class AnkaCompleter(Completer):
         if not token.startswith("@"):
             return
         prefix = token[1:].lower()
+        if ":" in prefix:
+            for name in self.resource_names():
+                if name.lower().startswith(prefix):
+                    yield Completion(name, start_position=-len(prefix), display=f"@{name}")
         # Prefer names that start with the text over paths that merely contain it.
         matches = [path for path in self.file_paths if prefix in path.lower()]
         matches.sort(
@@ -243,13 +250,16 @@ class TerminalComposer:
         extra_commands: Callable[[], Dict[str, str]] = dict,
         arguments: Optional[Dict[str, Callable[[], Iterable[str]]]] = None,
         history_path: Optional[Path] = None,
+        resource_names: Callable[[], Iterable[str]] = tuple,
         prompt_input: Any = None,
         prompt_output: Any = None,
     ) -> None:
         self.state = state
         self.root_path = root_path.resolve()
         self.console = console or Console()
-        self.completer = AnkaCompleter(arguments=arguments, extra_commands=extra_commands)
+        self.completer = AnkaCompleter(
+            arguments=arguments, extra_commands=extra_commands, resource_names=resource_names
+        )
         self.refresh_files()
         self._prompt_input = prompt_input
         self._prompt_output = prompt_output
