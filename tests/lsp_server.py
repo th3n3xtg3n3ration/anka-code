@@ -4,7 +4,8 @@ Run as ``python lsp_server.py MODE``. Lines with ``ERROR: text`` in a document g
 diagnostic. Hover answers with the position the server received, so a test can check columns.
 Modes: normal, hang (never answers), crash (exits on the first open), garbage (junk before every
 answer), applyedit (asks the client to edit a file, and reports the answer), bigresult (a very
-long list of locations), utf8 (says it counts columns in UTF-8).
+long list of locations), utf8 (says it counts columns in UTF-8), whole (a line "USES name" is an
+error unless an open document has "DEFINES name"). With --lsp it reports errors only when asked.
 """
 
 import json
@@ -41,16 +42,25 @@ def read():
     return json.loads(INPUT.read(length))
 
 
-def publish(uri, text):
+def problems(text):
     found = []
+    everything = "\n".join(DOCS.values())
     for number, line in enumerate(text.splitlines()):
-        if "ERROR:" in line:
-            message = line.partition("ERROR:")[2].strip()
+        used = line.partition("USES ")[2]
+        missing = MODE == "whole" and used and f"DEFINES {used}" not in everything
+        if "ERROR:" in line or missing:
+            message = line.partition("ERROR:")[2].strip() or f"no {used}"
             start = {"line": number, "character": 0}
             found.append(
                 {"range": {"start": start, "end": start}, "severity": 1, "message": message}
             )
-    params = {"uri": uri, "diagnostics": found}
+    return found
+
+
+def publish(uri, text):
+    if "--lsp" in sys.argv:
+        return
+    params = {"uri": uri, "diagnostics": problems(text)}
     send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": params})
 
 
@@ -94,7 +104,11 @@ def main():
         elif method == "textDocument/didChange":
             uri = params["textDocument"]["uri"]
             DOCS[uri] = params["contentChanges"][-1]["text"]
-            publish(uri, DOCS[uri])
+            for name in DOCS if MODE == "whole" else [uri]:
+                publish(name, DOCS[name])
+        elif method == "textDocument/diagnostic":
+            items = problems(DOCS[params["textDocument"]["uri"]])
+            send({"jsonrpc": "2.0", "id": number, "result": {"kind": "full", "items": items}})
         elif method == "textDocument/hover":
             line, character = position_of(params)
             value = f"line={line} character={character}"

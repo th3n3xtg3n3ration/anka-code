@@ -433,3 +433,25 @@ def test_typescript_is_started_the_way_its_version_needs(tmp_path, monkeypatch):
     # An older compiler alone is no server.
     (package / "package.json").write_text('{"version": "5.9.2"}', encoding="utf-8")
     assert lsp._typescript(None, root) == (None, "")
+
+
+@pytest.mark.parametrize("more", ["", " --lsp"])
+def test_a_file_that_the_change_broke_is_named(tmp_path, more):
+    (tmp_path / "lib.fake").write_text("DEFINES sum\n")
+    (tmp_path / "user.fake").write_text("USES total\n")
+    command = shlex.join([sys.executable, str(FAKE), "whole"]) + more
+    servers = LanguageServers(
+        tmp_path,
+        [].append,
+        settings={"fake": LspServerConfig(command=command, extensions=[".fake"])},
+        sandboxed=lambda: True,
+        launch=unsandboxed,
+        users=lambda relative: ["user.fake", "gone.fake"],
+    )
+
+    async def check():
+        result = await servers.problems({"lib.fake": b"DEFINES total\n"})
+        servers.close()
+        return result
+
+    assert asyncio.run(check())[1] == "user.fake:1: no total"
