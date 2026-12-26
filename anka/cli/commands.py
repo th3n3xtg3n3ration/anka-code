@@ -73,6 +73,18 @@ COMMAND_LIST = (
         "Project",
         "<page> <selector> [note] | again",
     ),
+    Command(
+        "/together",
+        "Try the copies of this project together; then ask whether to bring them in",
+        "Project",
+        "[name...]",
+    ),
+    Command(
+        "/race",
+        "Several models try one task, each in its own copy; the tests pick the try",
+        "Work",
+        "MODEL,MODEL task",
+    ),
     Command("/undo", "Revert everything the last request changed", "Project"),
     Command("/rewind", "Go back to before an earlier request", "Project"),
     Command("/test", "Run the project's tests in the sandbox", "Project"),

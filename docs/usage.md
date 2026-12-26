@@ -94,6 +94,8 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `/loop <5m> <request>` | Run a request again on a timer; `/loop` lists them, `/loop stop` ends it |
 | `/goal <command> [-- task]` | Keep working until a command of yours succeeds; `/goal` shows it, `/goal clear` drops it |
 | `/diff` | Show uncommitted changes |
+| `/together [name...]` | Try the copies of this project together, then ask whether to bring them in; see below |
+| `/race MODEL,MODEL task` | Several models try one task, each in its own copy; the tests pick the try. Asks first |
 | `/undo` | Revert everything the last request changed |
 | `/rewind` | Go back to before an earlier request |
 | `/test` | Run the project's tests in the sandbox |
@@ -324,6 +326,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka queue add\|list\|show\|cancel` | Manage queued tasks |
 | `anka --worktree [NAME]` | Start the console in its own Git worktree and branch, see below |
 | `anka worktree list\|remove NAME` | List the worktrees of consoles, or remove one that has nothing left in it |
+| `anka worktree together [NAME...] [--bring-in \| --remove]` | Try copies together on one result; bring them in as uncommitted changes, or remove brought copies |
 | `anka work` | Run queued tasks without questions |
 | `anka usage` | Requests, tokens, and cost per day and per model (`--days`, `--json`) |
 | `anka sessions` | The saved conversations of this project (`--search`, `--limit`) |
@@ -1239,6 +1242,36 @@ a worktree with a build folder or a local `.env` is kept; caches such as `__pyca
 - `anka worktree list` shows the worktrees made for this project. `anka worktree remove NAME`
   removes one only when it has no uncommitted or ignored files and its commits are merged
   into the main folder's branch. It asks first. It only touches worktrees Anka made.
+
+### Bringing copies together
+
+`anka worktree together [NAME...]` tries the copies that have changes, together, before anything
+goes into the main folder. Each copy's files are read from a snapshot commit that Anka makes
+beside it, so the copy itself, its index and its running work are not touched. The output says,
+per copy, whether it goes in cleanly, which files conflict, and which copies change the same
+file, the same lines or the same function. Then the copies that merge in order are tried on one
+result, and the project's tests run once on it, in the sandbox.
+
+- Tests that fail only together: each copy that brings the failure is named, found by leaving
+  one copy out at a time (at most five copies are tried that way).
+- `anka worktree together NAME... --bring-in` puts the result into the main folder as uncommitted
+  changes, and `anka undo` takes them back. It refuses when the tests fail (leave out the copy
+  that brings the failure), and when the main folder has uncommitted changes in the same files.
+  It never commits, pushes or deletes a branch.
+- Line endings are converted as Git does when it saves a file, so one changed line is one changed
+  file, and the main folder keeps its line endings.
+- A repository whose own config defines a filter or a merge driver is refused: Anka does not run
+  them, and it cannot switch them off reliably. Hooks, the file monitor and external diff tools
+  are switched off, so a repository's hooks and config run nothing here.
+- `anka worktree together NAME... --remove` removes copies whose files are all in the main
+  folder, after asking. Copies with commits, ignored files or other unsaved work are kept.
+- Symbolic links and ignored files are not brought in, and a file that the main folder has
+  untracked or ignored is never overwritten. Git LFS and other filters are not supported.
+- In the console: `/together` checks the copies and then asks "Bring them in?"; "bring my copies
+  together" starts the same. `/race MODEL,MODEL task` runs the race of `anka run --race` after
+  asking, since it costs as much as all the models together.
+- Anka Desktop's `together`, `bring_in` and `remove_copies` methods do the same; the window does
+  not yet show a card for them.
 
 ## Settings and files
 

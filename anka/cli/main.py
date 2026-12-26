@@ -36,7 +36,7 @@ from anka.agent.plugins import installed
 from anka.agent.policy import Policy, policy_from
 from anka.bench import BenchResult, as_dict, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
-from anka.cli import acp, language, plugins, update
+from anka.cli import acp, language, plugins, together, update
 from anka.cli import worktree as worktrees
 from anka.cli.comments import show_answers, show_found
 from anka.cli.config import ConfigManager
@@ -457,6 +457,44 @@ if HAS_TYPER:
             if removed
             else t("Kept the worktree {name}.", name=name)
         )
+
+    @worktree_app.command("together")
+    def worktree_together(
+        names: Optional[List[str]] = typer.Argument(
+            None, help="Copies to look at; default: every copy with changes, in name order"
+        ),
+        bring_in: bool = typer.Option(
+            False,
+            "--bring-in",
+            help="Put the copies that go in together into the main folder as uncommitted changes",
+        ),
+        remove: bool = typer.Option(
+            False,
+            "--remove",
+            help="Remove the named copies, whose files are all in the main folder; asks first",
+        ),
+    ) -> None:
+        """Try copies together on one result; bring them in when the tests pass."""
+        language.load()
+
+        def confirm(chosen: str) -> bool:
+            return typer.confirm(t("Remove the copy {name}?", name=chosen), default=False)
+
+        try:
+            if remove:
+                if not names:
+                    raise WorktreeError(t("Name the copies to remove"))
+                for name in together.remove_brought(Path.cwd(), names, confirm):
+                    typer.echo(t("Removed the copy {name}.", name=name))
+                return
+            if bring_in:
+                result = together.bring_in(Path.cwd(), names or [])
+            else:
+                result = together.check(Path.cwd(), names or [])
+        except WorktreeError as exc:
+            _worktree_failed(exc)
+        for line in together.describe(result):
+            typer.echo(line)
 
     @plugin_app.command("add")
     def plugin_add(

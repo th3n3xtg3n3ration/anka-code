@@ -160,8 +160,7 @@ PATH = _string("File path relative to the project folder")
 # Offered only in the interactive console, for requests in the user's own words.
 USE_CONSOLE_SPEC = _tool(
     "use_console",
-    "Carry out a console command the user asked for, after this reply; not coding. "
-    + actions.description(),
+    "Carry out a console command the user asked for, after this reply. " + actions.description(),
     ["action"],
     action=_string("Which action", enum=list(actions.ACTIONS)),
     argument=_string("One line of text, if the action takes it", maxLength=actions.MAX_ARGUMENT),

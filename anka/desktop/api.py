@@ -29,8 +29,9 @@ from anka.agent import point
 from anka.agent.pages import find_browser
 from anka.agent.point import Check, Mark, PointError
 from anka.agent.specs import SpecError, find_spec
-from anka.cli import language
+from anka.cli import language, together
 from anka.cli.language import t
+from anka.cli.worktree import WorktreeError
 from anka.desktop import review
 from anka.desktop.client import STOP_WAIT_SECONDS, AcpClient, EngineError, anka_command
 from anka.desktop.review import ReviewError
@@ -340,6 +341,9 @@ class Api:
             "take_back": self._take_back,
             "proof": self._proof,
             "open_conversation": self._open_conversation,
+            "together": self._together,
+            "bring_in": self._bring_in,
+            "remove_copies": self._remove_copies,
         }
         for path in _remembered():
             if os.path.isdir(path):
@@ -852,6 +856,49 @@ class Api:
             "undone": str(manifest.get("description", "")),
             "files": [f["path"] for f in manifest["files"]],
         }
+
+    def _copies(self, args: Dict[str, Any]) -> List[str]:
+        given = args.get("names", [])
+        if not isinstance(given, list) or len(given) > 40:
+            raise Refused(t("Name the copies one by one"))
+        if any(not isinstance(item, str) or len(item) > LIMIT_SHORT for item in given):
+            raise Refused(t("Name the copies one by one"))
+        return given
+
+    def _together(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        try:
+            result = together.check(project.root, self._copies(args))
+        except WorktreeError as exc:
+            raise Refused(str(exc)) from exc
+        return {"lines": together.describe(result), "included": result.included}
+
+    def _bring_in(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        with self._cond:
+            busy = any(item["state"] in WORKING for item in project.conversations.values())
+            if busy or project.runs:
+                raise Refused(t("Wait until the work stops, then bring the copies in"))
+        try:
+            result = together.bring_in(project.root, self._copies(args))
+        except WorktreeError as exc:
+            raise Refused(str(exc)) from exc
+        self._emit({"type": "changed", "conversation": "", "root": str(project.root)})
+        return {"lines": together.describe(result), "files": result.brought}
+
+    def _remove_copies(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        if args.get("confirmed") is not True:
+            raise Refused(t("Removing a copy needs your yes first"))
+        with self._cond:
+            busy = any(item["state"] in WORKING for item in project.conversations.values())
+            if busy or project.runs:
+                raise Refused(t("Wait until the work stops, then remove the copies"))
+        try:
+            removed = together.remove_brought(project.root, self._copies(args), lambda _: True)
+        except WorktreeError as exc:
+            raise Refused(str(exc)) from exc
+        return {"removed": removed}
 
     def _open_link(self, args: Dict[str, Any]) -> Dict[str, Any]:
         url = self._text(args, "url", LIMIT_URL)
