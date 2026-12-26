@@ -1365,5 +1365,15 @@
 "There is no gap like this one to leave": "没有可以保留的这类缺口",
 "{count} task redone.": "已重做 {count} 项任务。",
 "{count} tasks redone.": "已重做 {count} 项任务。",
-"Answered": "已回答"
+"Answered": "已回答",
+"Open the sentence": "打开这句话",
+"Suggestion: {text}": "建议：{text}",
+"Undo the last change to the spec text": "撤销对规格文本的最后一次修改",
+"Change": "修改",
+"Change criterion {n}": "修改条件 {n}",
+"Nothing to undo": "没有可撤销的内容",
+"There is no criterion {n}": "没有条件 {n}",
+"A criterion number looks like 2.3": "条件编号形如 2.3",
+"A requirement number looks like 2": "需求编号形如 2",
+"There is no requirement {n}": "没有需求 {n}"
 }

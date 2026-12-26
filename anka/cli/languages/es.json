@@ -1365,5 +1365,15 @@
 "There is no gap like this one to leave": "No hay ninguna laguna así que dejar",
 "{count} task redone.": "{count} tarea rehecha.",
 "{count} tasks redone.": "{count} tareas rehechas.",
-"Answered": "Respondido"
+"Answered": "Respondido",
+"Open the sentence": "Abrir la frase",
+"Suggestion: {text}": "Sugerencia: {text}",
+"Undo the last change to the spec text": "Deshacer el último cambio del texto de la especificación",
+"Change": "Cambiar",
+"Change criterion {n}": "Cambiar el criterio {n}",
+"Nothing to undo": "Nada que deshacer",
+"There is no criterion {n}": "No hay ningún criterio {n}",
+"A criterion number looks like 2.3": "Un número de criterio se parece a 2.3",
+"A requirement number looks like 2": "Un número de requisito se parece a 2",
+"There is no requirement {n}": "No hay ningún requisito {n}"
 }

@@ -1365,5 +1365,15 @@
 "There is no gap like this one to leave": "이런 공백은 남겨 둘 것이 없습니다",
 "{count} task redone.": "작업 {count}개를 다시 했습니다.",
 "{count} tasks redone.": "작업 {count}개를 다시 했습니다.",
-"Answered": "답변됨"
+"Answered": "답변됨",
+"Open the sentence": "문장 열기",
+"Suggestion: {text}": "제안: {text}",
+"Undo the last change to the spec text": "명세 글의 마지막 변경 되돌리기",
+"Change": "변경",
+"Change criterion {n}": "기준 {n} 변경",
+"Nothing to undo": "되돌릴 것이 없습니다",
+"There is no criterion {n}": "기준 {n}이(가) 없습니다",
+"A criterion number looks like 2.3": "기준 번호는 2.3 같은 형식입니다",
+"A requirement number looks like 2": "요구사항 번호는 2 같은 형식입니다",
+"There is no requirement {n}": "요구사항 {n}이(가) 없습니다"
 }

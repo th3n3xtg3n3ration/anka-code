@@ -126,7 +126,17 @@ def test_the_map_is_plain_data(tmp_path):
     assert json.loads(json.dumps(map_)) == map_
     assert map_["gaps"] == [] and map_["comments"] == []
     for item in map_["requirements"]:
-        assert set(item) == {"n", "text", "state", "why", "tasks", "files", "tests", "check", "criteria"}
+        assert set(item) == {
+            "n",
+            "text",
+            "state",
+            "why",
+            "tasks",
+            "files",
+            "tests",
+            "check",
+            "criteria",
+        }
     for item in map_["tasks"]:
         assert item["state"] in specs.TASK_STATES
         assert set(item) >= {"n", "text", "requirement", "needs", "wave", "state", "files"}

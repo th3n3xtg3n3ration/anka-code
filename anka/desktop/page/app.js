@@ -14,6 +14,7 @@
     task: null, // task number the requirement panel shows
     tab: 'map',
     openRequirements: new Set(), // requirement numbers whose details are open
+    editSuggestion: '', // the suggestion of a gap, shown beside the sentence it opens
     specFile: '', // a changed file of the spec, shown in the changes column
     editing: '', // "spec|n" of the requirement whose sentence is being changed
     editError: '',
@@ -838,6 +839,9 @@
         'div',
         { class: 'req-body', hidden: !open },
         item.why ? node('p', { class: 'muted', text: item.why }) : null,
+        (item.criteria || []).length
+          ? node('ul', { class: 'req-criteria' }, item.criteria.map((criterion) => criterionRow(root, spec, criterion)))
+          : null,
         tasks.length
           ? node(
               'ul',
@@ -885,8 +889,33 @@
     )
   }
 
+  // One acceptance criterion in the details: its number stays, its words change on their own line.
+  const criterionRow = (root, spec, criterion) => {
+    const key = `${spec.id}|${criterion.n}`
+    if (state.editing === key) {
+      return node('li', { class: 'criterion' }, node('span', { class: 'criterion-n', text: criterion.n }), sentenceForm(root, spec, criterion, key, true))
+    }
+    return node(
+      'li',
+      { class: 'criterion' },
+      node('span', { class: 'criterion-n', text: criterion.n }),
+      node('span', { class: 'criterion-text', text: criterion.text }),
+      node('button', {
+        type: 'button',
+        class: 'btn link',
+        text: t('criterion_change'),
+        'aria-label': t('criterion_change_label', { n: criterion.n }),
+        onclick: () => {
+          state.editing = key
+          state.editError = ''
+          render()
+        },
+      }),
+    )
+  }
+
   // The sentence as a form: saved to the requirements file; nothing else starts.
-  const sentenceForm = (root, spec, item, key) => {
+  const sentenceForm = (root, spec, item, key, criterion = false) => {
     const box = node('textarea', {
       rows: '2',
       id: 'sentence-box',
@@ -899,16 +928,21 @@
     const cancel = () => {
       state.editing = ''
       state.editError = ''
+      state.editSuggestion = ''
       render()
     }
     const save = async () => {
-      const answer = await call('spec_edit', { root, spec: spec.id, n: String(item.n), text: box.value.trim() })
+      const text = box.value.trim()
+      const answer = criterion
+        ? await call('spec_edit_criterion', { root, spec: spec.id, key: String(item.n), text })
+        : await call('spec_edit', { root, spec: spec.id, n: String(item.n), text })
       if (!answer.ok) {
         state.editError = answer.error
         return render()
       }
       state.editing = ''
       state.editError = ''
+      state.editSuggestion = ''
       await refresh(root)
       render()
     }
@@ -924,6 +958,7 @@
         },
       },
       box,
+      state.editSuggestion ? node('p', { class: 'muted gap-suggestion', text: t('gap_suggestion', { text: state.editSuggestion }) }) : null,
       state.editError ? node('p', { class: 'error', role: 'alert', text: state.editError }) : null,
       node(
         'div',
@@ -958,10 +993,21 @@
     // The core keeps the gaps left and the gaps of older words out; taking one changes the text.
     const gaps = (spec.map && spec.map.gaps) || []
     if (!gaps.length) return null
+    // A missing case becomes the next criterion of its requirement, or a new requirement. Nothing
+    // else changes. An unclear or contradicting sentence is not written: it opens for editing,
+    // with the suggestion beside it.
     const takeGap = async (gap) => {
       state.gapError = ''
+      if (gap.kind !== 'missing') {
+        const key = `${spec.id}|${gap.requirement}`
+        state.editing = key
+        state.editError = ''
+        state.editSuggestion = gap.text
+        state.openRequirements.add(key)
+        return render()
+      }
       const answer = gap.requirement
-        ? await call('spec_edit', { root, spec: spec.id, n: String(gap.requirement), text: gap.text })
+        ? await call('spec_add_criterion', { root, spec: spec.id, n: String(gap.requirement), text: gap.text, key: gap.key })
         : await call('spec_add', { root, spec: spec.id, text: gap.text })
       if (!answer.ok) state.gapError = answer.error
       await refresh(root)
@@ -997,7 +1043,14 @@
             node(
               'div',
               { class: 'buttons' },
-              node('button', { type: 'button', class: 'btn', text: t('gap_take'), onclick: () => takeGap(gap) }),
+              gap.kind === 'missing' || gap.requirement
+                ? node('button', {
+                    type: 'button',
+                    class: 'btn',
+                    text: t(gap.kind === 'missing' ? 'gap_take' : 'gap_open'),
+                    onclick: () => takeGap(gap),
+                  })
+                : null,
               node('button', {
                 type: 'button',
                 class: 'btn link',
@@ -1013,12 +1066,33 @@
     )
   }
 
+  const undoBar = (spec, root) => {
+    if (!spec.undo) return null
+    return node(
+      'p',
+      { class: 'undo-bar' },
+      node('button', {
+        type: 'button',
+        class: 'btn link',
+        text: t('undo_spec'),
+        onclick: async () => {
+          state.gapError = ''
+          const answer = await call('spec_undo', { root, spec: spec.id })
+          if (!answer.ok) state.gapError = answer.error
+          await refresh(root)
+          render()
+        },
+      }),
+    )
+  }
+
   const mapView = (spec, root) => {
     const items = requirementsOf(spec)
     return node(
       'div',
       { class: 'map' },
       gapsView(spec, root),
+      undoBar(spec, root),
       changedBar(spec, root),
       items.length
         ? node('ul', { class: 'reqs' }, items.map((item) => requirementRow(root, spec, item)))

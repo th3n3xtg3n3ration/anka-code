@@ -438,3 +438,9 @@ code, pre { font-family: var(--mono); }
   background: var(--bg); color: var(--ink); font: inherit; font-size: 15px;
 }
 .plan-card textarea { resize: vertical; }
+
+.req-criteria { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.req-criteria .criterion { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; font-size: 14px; }
+.req-criteria .criterion-n { color: var(--sub); min-width: 2.2em; }
+.gap-suggestion { margin: 4px 0 0; }
+.undo-bar { margin: 4px 0 8px; }

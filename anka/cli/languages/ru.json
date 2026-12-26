@@ -1365,5 +1365,15 @@
 "There is no gap like this one to leave": "Такого пробела нет, оставлять нечего",
 "{count} task redone.": "Переделана задач: {count}.",
 "{count} tasks redone.": "Переделано задач: {count}.",
-"Answered": "Отвечено"
+"Answered": "Отвечено",
+"Open the sentence": "Открыть фразу",
+"Suggestion: {text}": "Предложение: {text}",
+"Undo the last change to the spec text": "Отменить последнее изменение текста спецификации",
+"Change": "Изменить",
+"Change criterion {n}": "Изменить критерий {n}",
+"Nothing to undo": "Нечего отменять",
+"There is no criterion {n}": "Критерия {n} нет",
+"A criterion number looks like 2.3": "Номер критерия выглядит как 2.3",
+"A requirement number looks like 2": "Номер требования выглядит как 2",
+"There is no requirement {n}": "Требования {n} нет"
 }

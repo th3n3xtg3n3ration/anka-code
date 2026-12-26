@@ -204,4 +204,9 @@ TEXTS: Dict[str, str] = {
     "gap_new": "A new requirement",
     "gap_take": "Take this sentence",
     "gap_leave": "Leave it",
+    "gap_open": "Open the sentence",
+    "gap_suggestion": "Suggestion: {text}",
+    "undo_spec": "Undo the last change to the spec text",
+    "criterion_change": "Change",
+    "criterion_change_label": "Change criterion {n}",
 }

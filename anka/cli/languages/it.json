@@ -1365,5 +1365,15 @@
 "There is no gap like this one to leave": "Non c’è nessuna lacuna così da lasciare",
 "{count} task redone.": "{count} attività rifatta.",
 "{count} tasks redone.": "{count} attività rifatte.",
-"Answered": "Risposto"
+"Answered": "Risposto",
+"Open the sentence": "Apri la frase",
+"Suggestion: {text}": "Suggerimento: {text}",
+"Undo the last change to the spec text": "Annulla l'ultima modifica al testo della specifica",
+"Change": "Modifica",
+"Change criterion {n}": "Modifica il criterio {n}",
+"Nothing to undo": "Niente da annullare",
+"There is no criterion {n}": "Non c'è il criterio {n}",
+"A criterion number looks like 2.3": "Un numero di criterio è come 2.3",
+"A requirement number looks like 2": "Un numero di requisito è come 2",
+"There is no requirement {n}": "Non c'è il requisito {n}"
 }

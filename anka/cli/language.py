@@ -1750,6 +1750,16 @@ TURKISH: Dict[str, str] = {
     "{count} task redone.": "{count} görev yeniden yapıldı.",
     "{count} tasks redone.": "{count} görev yeniden yapıldı.",
     "Answered": "Yanıtlandı",
+    "Open the sentence": "Cümleyi aç",
+    "Suggestion: {text}": "Öneri: {text}",
+    "Undo the last change to the spec text": "Metindeki son değişikliği geri al",
+    "Change": "Değiştir",
+    "Change criterion {n}": "{n} ölçütünü değiştir",
+    "Nothing to undo": "Geri alınacak bir şey yok",
+    "There is no criterion {n}": "{n} numaralı ölçüt yok",
+    "A criterion number looks like 2.3": "Ölçüt numarası 2.3 gibi görünür",
+    "A requirement number looks like 2": "Gereksinim numarası 2 gibi görünür",
+    "There is no requirement {n}": "{n} numaralı gereksinim yok",
 }
 
 

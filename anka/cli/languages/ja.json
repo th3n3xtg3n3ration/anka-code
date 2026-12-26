@@ -1365,5 +1365,15 @@
 "There is no gap like this one to leave": "このような不足は残せません",
 "{count} task redone.": "{count} 件のタスクをやり直しました。",
 "{count} tasks redone.": "{count} 件のタスクをやり直しました。",
-"Answered": "回答済み"
+"Answered": "回答済み",
+"Open the sentence": "文を開く",
+"Suggestion: {text}": "提案: {text}",
+"Undo the last change to the spec text": "仕様文の最後の変更を元に戻す",
+"Change": "変更",
+"Change criterion {n}": "基準 {n} を変更",
+"Nothing to undo": "元に戻すものはありません",
+"There is no criterion {n}": "基準 {n} はありません",
+"A criterion number looks like 2.3": "基準番号は 2.3 のような形です",
+"A requirement number looks like 2": "要件番号は 2 のような形です",
+"There is no requirement {n}": "要件 {n} はありません"
 }
