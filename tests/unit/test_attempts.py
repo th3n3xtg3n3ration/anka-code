@@ -3,8 +3,6 @@
 import asyncio
 import re
 
-import pytest
-
 from anka.cli.ui.style import make_console
 from anka.cli.ui.task_view import SideBySide
 from anka.execution.lane import Lane
@@ -48,10 +46,11 @@ async def test_a_failed_attempt_is_followed_by_a_fresh_one(project):  # noqa: F8
     assert outcome.usage.requests == 4  # Every attempt counts against the budget.
 
 
-async def test_the_last_attempt_decides(project):  # noqa: F811
+async def test_when_every_try_fails_the_first_is_the_one_kept(project):  # noqa: F811
     executor, _gateway = retrying(project, *[BREAK, "Done."] * 3, statuses=FAILS * 3, attempts=3)
     assert not await executor.execute_autonomous_task("Implement add", "Autonomous")
     assert executor.last_outcome.attempts == 3 and "Tests failed" in executor.last_outcome.error
+    assert executor.last_outcome.taken == 1
     assert (project / "calc.py").read_text() == OLD
 
 
@@ -61,12 +60,12 @@ async def test_a_model_that_gives_up_or_does_nothing_gets_another_attempt(projec
         project, *[again] * 5, "Nothing to do.", FIX, "Done.", statuses=[PASSED], attempts=3
     )
     assert await executor.execute_autonomous_task("Implement add", "Autonomous")
-    assert executor.last_outcome.attempts == 3
+    # The first try stops, the second changes nothing; the third is the one kept.
+    assert (executor.last_outcome.attempts, executor.last_outcome.taken) == (3, 3)
 
 
-@pytest.mark.parametrize("status", [PASSED, NOT_RUN])
-async def test_a_good_or_untestable_change_needs_no_other_attempt(project, status):  # noqa: F811
-    executor, gateway = retrying(project, FIX, "Done.", statuses=[status], attempts=5)
+async def test_an_untestable_change_needs_no_other_try(project):  # noqa: F811
+    executor, gateway = retrying(project, FIX, "Done.", statuses=[NOT_RUN], attempts=2)
     assert await executor.execute_autonomous_task("Implement add", "Autonomous")
     assert executor.last_outcome.attempts == 1 and len(gateway.requests) == 2
 
