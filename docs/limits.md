@@ -1,6 +1,6 @@
 # Known limits
 
-What Anka Code cannot do yet, or where you should be careful. Version 0.30.
+What Anka Code cannot do yet, or where you should be careful. Version 0.31.
 
 | Area | Limit |
 | --- | --- |

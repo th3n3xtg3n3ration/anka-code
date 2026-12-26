@@ -3,6 +3,39 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.31.0 (2026-12-27)
+
+New for you:
+
+- **A plan that stays alive.** Anka Desktop shows each requirement of a spec with its proof: proved,
+  done, open, or finished with an old text. Change a sentence, and only the work that it touches is
+  done again. Anka also lists what the requirements forget or leave unclear; you take a sentence,
+  open it, or leave it, and can undo that. Comments go on any passage, tasks that do not need each
+  other run side by side, and a bug gets a spec of its own.
+- **Try it another way.** "Go back to my second request and try it with a table" opens a copy of the
+  project with the files as they were then, and the conversation up to there. "Compare the two ways"
+  shows lines, tests, cost and time next to each other. "Keep the second one" brings it in after you
+  saw the change, and undo takes it back.
+- **Uses the page it built.** Anka clicks, types and checks what your request describes, in an
+  installed browser, on pages of the project or addresses on this computer. "Keep this as a test"
+  saves the steps; they run again, without a model, whenever a page changes. `anka play` runs them.
+- **Long conversations lose nothing.** After a summary, "undo the summary" brings the whole
+  conversation back. Long output is kept, and the model is told how to read the rest.
+- **A sandbox on Windows** for the tests of Python projects, without administrator rights: no
+  network, no access to your files or keys. It tries to break out of itself each day; in doubt
+  nothing runs in it. Commands still ask first there, and other languages need WSL.
+- **Edits that forgive.** A change that is already in the file is recognized, and several edits of a
+  file go in one call, all or none.
+
+Repaired:
+
+- When Anka was killed, the hidden browser it had opened went on running on macOS and Linux.
+- A copy of a conversation (`/fork`) also takes the long results its text points to.
+- A link to a file that an editor sends on Windows is understood.
+
+Changed: `/fork` now asks which request to go back to and copies the files too. In a folder without
+Git it copies the conversation only, as before.
+
 ## 0.30.0 (2026-12-26)
 
 New for you:
