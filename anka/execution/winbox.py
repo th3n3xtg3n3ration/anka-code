@@ -29,9 +29,24 @@ class SandboxError(RuntimeError):
     """The sandbox could not be set up, so the command did not run."""
 
 
-def new_package() -> bytes:
-    """The identity of one container. Random, so that nothing on the disk names it yet."""
-    return struct.pack("<BB6s8I", 1, 8, b"\0\0\0\0\0\x0f", 2, *_words(7))
+def new_package(name: str) -> bytes:
+    """Register a container and return its identity; Windows starts none it does not know.
+
+    The name must be random, so that nothing on the disk names the container yet.
+    """
+    sid, library = ctypes.c_void_p(), _dll("userenv")
+    result = library.CreateAppContainerProfile(name, name, name, None, 0, ctypes.byref(sid))
+    if result < 0:
+        raise SandboxError(f"Windows made no container: {result & 0xFFFFFFFF:#x}")
+    try:
+        return ctypes.string_at(sid, 8 + 4 * ctypes.string_at(sid, 2)[1])
+    finally:
+        _dll("advapi32").FreeSid(sid)
+
+
+def forget_package(name: str) -> None:
+    """Remove the container's own folder and its keys in the registry."""
+    _dll("userenv").DeleteAppContainerProfile(name)
 
 
 def new_capability() -> bytes:
@@ -169,6 +184,15 @@ def _dll(name: str) -> Any:
             }
             if name == "kernel32"
             else {
+                "CreateAppContainerProfile": (
+                    ctypes.c_long,
+                    [ctypes.c_wchar_p] * 3 + [pointer, number, pointer],
+                ),
+                "DeleteAppContainerProfile": (ctypes.c_long, [ctypes.c_wchar_p]),
+            }
+            if name == "userenv"
+            else {
+                "FreeSid": (pointer, [pointer]),
                 "GetKernelObjectSecurity": (
                     ctypes.c_int,
                     [pointer, number, pointer, number, pointer],

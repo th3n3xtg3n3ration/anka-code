@@ -81,7 +81,10 @@ def say(question: str, answer: object) -> None:
 class Box:
     def __init__(self, python: Path, project: Path, scratch: Path) -> None:
         self.python, self.project, self.scratch = python, project, scratch
-        self.package, self.reader = winbox.new_package(), winbox.new_capability()
+        self.name = "anka-" + secrets.token_hex(8)
+        started = time.monotonic()
+        self.package, self.reader = winbox.new_package(self.name), winbox.new_capability()
+        say("making a profile", f"{time.monotonic() - started:.2f}s")
 
     def env(self) -> dict:
         home = self.scratch / "home"
@@ -267,6 +270,10 @@ def main() -> int:
     started = time.monotonic()
     ungrant(own, box.reader)
     say("taking python's grant back", f"{time.monotonic() - started:.1f}s")
+    packages = Path(os.environ["LOCALAPPDATA"]) / "Packages"
+    say("folder of the container", (packages / box.name).exists())
+    winbox.forget_package(box.name)
+    say("folder of the container after", (packages / box.name).exists())
     after = acls(work)
     say("acls of project as before", all(after.get(k) == v for k, v in before.items()))
     after = acls(own)
