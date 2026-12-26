@@ -56,8 +56,8 @@ async def test_a_summary_fits_the_window_beside_its_answer_and_prompt(project): 
     ]
     await agent.compact(LOCAL)
     summary = gateway.requests[0]
-    assert summary.max_tokens == engine.SUMMARY_TOKENS
-    assert len(summary.prompt) + len(summary.system_prompt) <= (8_000 - engine.SUMMARY_TOKENS) * 3
+    assert summary.max_tokens == engine.summary_tokens(8_000)
+    assert len(summary.prompt) + len(summary.system_prompt) <= (8_000 - summary.max_tokens) * 3
 
 
 async def test_the_system_prompt_and_the_tools_count_towards_the_window(project):  # noqa: F811

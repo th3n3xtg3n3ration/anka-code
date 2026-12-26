@@ -106,9 +106,16 @@ EMPTY_NOTE = (
 # busy minute does not throw away the work done so far.
 OUTAGE_WAITS = (5.0, 20.0, 60.0)
 COMPACT_AT = 0.7
-# What a summary may write, and the least room it is given however small the window is.
-SUMMARY_TOKENS = 4_096
+# What a summary may write: a share of the window, between these two.
+SUMMARY_SHARE = 8
+SUMMARY_LEAST, SUMMARY_MOST = 1_000, 8_192
+# The least room the transcript is given however small the window is.
 MIN_SUMMARY_TOKENS = 500
+# A summary shorter than this (or than a fiftieth of its transcript) counts as no summary.
+SUMMARY_CHARS_LEAST = 200
+# The shorter transcripts tried after an unusable summary, and the answers that the last one keeps.
+SUMMARY_LEVELS = ("whole", "short results", "words")
+WORDS_ANSWERS = 5
 REPEAT_WARNING = 3
 REPEAT_LIMIT = 5
 # Said once a request, when the model says it will change files but has changed none.
@@ -1260,37 +1267,12 @@ class Agent:
         if not self.messages:
             raise RuntimeError("There is no conversation to summarize")
         model = self.model_for("summary", model)
-        system = COMPACT_PROMPT
-        if keep:
-            # From the user, so it is an instruction, unlike the conversation that follows.
-            system += f"\n\nThe user asks you to keep this above all, in detail: {keep}"
-        transcript = "\n\n".join(
-            f"{message.role.value.upper()}: {message.content}" for message in _plain(self.messages)
-        )
-        # Three characters to a token, the safe side for most languages, and what is left of the
-        # window after the answer and the system prompt is the room for the transcript.
-        room = self.gateway.context_window(model) - SUMMARY_TOKENS - (len(system) + 2) // 3
-        limit = max(room, MIN_SUMMARY_TOKENS) * 3
-        if len(transcript) > limit:
-            head = limit // 4
-            tail = limit - head - len(CUT_MARK)
-            transcript = transcript[:head] + CUT_MARK + transcript[len(transcript) - tail :]
-        response = await self.gateway.execute_request(
-            GatewayRequest(
-                prompt=transcript,
-                system_prompt=system,
-                model_name=model,
-                max_tokens=SUMMARY_TOKENS,
-                timeout_seconds=120.0,
-                allow_fallbacks=model == FREE_MODEL,
-                on_stream=self._quiet,
-                effort=self.effort,
-            )
-        )
-        if usage is not None:
-            usage.record(response)
-        summary = THINKING.sub("", response.text).strip()
+        window = self.gateway.context_window(model)
+        summary = await self._summary(model, window, usage, keep)
+        requests = _requests_text(self.messages, window)
         text = f"[Summary of the conversation so far]\n{summary}"
+        if requests:
+            text = f"{requests}\n\n{text}"
         if self.turn is None or self.turn.mode not in {UNATTENDED, "research"}:
             told = await self.toolbox.hooks.summarized(self.root_path, bool(current_request))
             self._tell_failed(told.problems)
@@ -1307,6 +1289,42 @@ class Agent:
         self._left_out_before = 0
         self._write_system_prompt()
         self.context_tokens = _estimate(self.messages)
+
+    async def _summary(self, model: str, window: int, usage: Optional[TaskUsage], keep: str) -> str:
+        """A usable summary from the model, from ever shorter transcripts; else one made here."""
+        system = COMPACT_PROMPT
+        if keep:
+            # From the user, so it is an instruction, unlike the conversation that follows.
+            system += f"\n\nThe user asks you to keep this above all, in detail: {keep}"
+        answer = summary_tokens(window)
+        # Three characters to a token, the safe side for most languages, and what is left of the
+        # window after the answer and the system prompt is the room for the transcript.
+        room = window - answer - (len(system) + 2) // 3
+        limit = max(room, MIN_SUMMARY_TOKENS) * 3
+        for level in SUMMARY_LEVELS:
+            transcript = _transcript(self.messages, level, limit)
+            try:
+                response = await self.gateway.execute_request(
+                    GatewayRequest(
+                        prompt=transcript,
+                        system_prompt=system,
+                        model_name=model,
+                        max_tokens=answer,
+                        timeout_seconds=120.0,
+                        allow_fallbacks=model == FREE_MODEL,
+                        on_stream=self._quiet,
+                        effort=self.effort,
+                    )
+                )
+            except Exception as exc:  # The next, shorter transcript may still work.
+                logger.warning("summary failed (%s): %s", level, exc)
+                continue
+            if usage is not None:
+                usage.record(response)
+            summary = THINKING.sub("", response.text).strip()
+            if len(summary) >= min(SUMMARY_CHARS_LEAST, len(transcript) // 50):
+                return summary
+        return _plain_summary(self.messages, self.points, limit)
 
     async def aside(self, question: str, model: str, usage: TaskUsage) -> str:
         """Answer a side question with the conversation as context; nothing is stored.
@@ -1475,6 +1493,85 @@ def repair_request(failure: str) -> str:
         "[Automatic check: the project's tests fail after your change. Fix the cause in "
         f"the code, do not weaken the tests.]\n{failure}"
     )
+
+
+def summary_tokens(window: int) -> int:
+    """What a summary may write: a share of the window."""
+    return min(SUMMARY_MOST, max(SUMMARY_LEAST, window // SUMMARY_SHARE))
+
+
+def _transcript(messages: Sequence[AnkaMessage], level: str, limit: int) -> str:
+    """The conversation as text, shorter at each level; cut in the middle to ``limit`` characters."""
+    if level == "words":
+        answers = [
+            index
+            for index, item in enumerate(messages)
+            if item.role is MessageRole.ASSISTANT and item.content.strip()
+        ][-WORDS_ANSWERS:]
+        kept = [
+            AnkaMessage(item.role, item.content, {})
+            for index, item in enumerate(messages)
+            if item.role is MessageRole.USER or index in answers
+        ]
+    else:
+        kept = [
+            AnkaMessage(item.role, item.content[:KEPT_RESULT_CHARS] + " [...]", item.metadata)
+            if level == "short results" and item.role is MessageRole.TOOL
+            else item
+            for item in messages
+        ]
+    transcript = "\n\n".join(
+        f"{message.role.value.upper()}: {message.content}" for message in _plain(kept)
+    )
+    if len(transcript) > limit:
+        head = limit // 4
+        tail = limit - head - len(CUT_MARK)
+        transcript = transcript[:head] + CUT_MARK + transcript[len(transcript) - tail :]
+    return transcript
+
+
+def _requests_text(messages: Sequence[AnkaMessage], window: int) -> str:
+    """The user's requests, word for word; when they do not fit, each keeps its first part."""
+    asked = [
+        item.metadata.get("typed") or item.content
+        for item in messages
+        if item.role is MessageRole.USER and not item.content.startswith(("[Note:", "[Summary of"))
+    ]
+    budget = max(summary_tokens(window) * 2, SUMMARY_CHARS_LEAST) * 4
+    if sum(len(text) for text in asked) > budget:
+        share = max(budget // max(len(asked), 1), 120)
+        asked = [text if len(text) <= share else text[: share - 6] + " [...]" for text in asked]
+    listed = "\n".join(f"{number}. {text}" for number, text in enumerate(asked, start=1))
+    return f"[The user's requests, word for word]\n{listed}" if listed else ""
+
+
+def _plain_summary(
+    messages: Sequence[AnkaMessage], points: Sequence[RewindPoint], limit: int
+) -> str:
+    """What the conversation shows, without a model: the plan, the files, the last results."""
+    lines = ["[Made without a model: the conversation was too long to summarize otherwise.]"]
+    plan = next(
+        (
+            item.content
+            for item in reversed(messages)
+            if item.role is MessageRole.ASSISTANT
+            and item.metadata.get("tool_calls")
+            and item.content.strip()
+        ),
+        "",
+    )
+    if plan:
+        lines.append(f"The plan: {plan[:600]}")
+    changed = sorted({path for point in points for path in point.changed})
+    if changed:
+        lines.append("Files changed: " + ", ".join(changed))
+    tests = [item.content for item in messages if item.metadata.get("name") == "run_command"]
+    if tests:
+        lines.append(f"The last command's result: {tests[-1][-400:]}")
+    answers = [item.content for item in messages if item.role is MessageRole.ASSISTANT]
+    if answers:
+        lines.append(f"The last answer: {answers[-1][:600]}")
+    return "\n".join(lines)[:limit]
 
 
 def _can_be_left_out(message: AnkaMessage) -> bool:
