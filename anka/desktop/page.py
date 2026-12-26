@@ -18,7 +18,7 @@ PAGE_DIR = Path(__file__).parent / "page"
 # nothing to injected markup: a script without the nonce does not run, and app.js has no eval.
 POLICY = (
     "default-src 'none'; script-src 'nonce-{nonce}' 'unsafe-eval'; style-src 'nonce-{nonce}'; "
-    "img-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    "img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
 )
 
 

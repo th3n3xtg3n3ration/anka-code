@@ -25,6 +25,9 @@ from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from anka import __version__
+from anka.agent import point
+from anka.agent.pages import find_browser
+from anka.agent.point import Check, Mark, PointError
 from anka.agent.specs import SpecError, find_spec
 from anka.cli import language
 from anka.cli.language import t
@@ -71,6 +74,16 @@ class _Run:
     process: subprocess.Popen
     task: str
     lines: Deque[str] = field(default_factory=lambda: deque(maxlen=20))
+
+
+@dataclass
+class _Pointed:
+    """The element the user marked on a page, and whether the next message still carries it."""
+
+    mark: Mark
+    attach: bool = True
+    check: Optional[Check] = None  # The last look again, after a change.
+    serial: int = 0  # Counts the checks, so the page knows which one is new.
 
 
 class _Project:
@@ -219,6 +232,39 @@ def _question(content: Any) -> Dict[str, Any]:
     return asked
 
 
+def _check_view(mark: Mark, check: Check) -> Dict[str, Any]:
+    return {
+        "before": _picture_url(mark.picture),
+        "after": _picture_url(check.picture),
+        "element": check.element or {},
+        "moved": check.moved,
+        "new_problems": check.new_problems,
+        "lines": point.render_check(check),
+    }
+
+
+def _point_status(pointed: Optional[_Pointed]) -> Optional[Dict[str, Any]]:
+    """The last look again of a marked element, with its serial, for the page's view."""
+    if pointed is None or pointed.check is None:
+        return None
+    return {"serial": pointed.serial, "check": _check_view(pointed.mark, pointed.check)}
+
+
+def _changed_paths(root: Path) -> frozenset:
+    return frozenset(item["path"] for item in ScreenData(root).changes().get("files", []))
+
+
+def _point_view(mark: Mark, attach: bool) -> Dict[str, Any]:
+    return {
+        "url": mark.url,
+        "element": mark.element,
+        "sources": mark.sources,
+        "problems": mark.problems,
+        "picture": _picture_url(mark.picture),
+        "attach": attach,
+    }
+
+
 def _remembered() -> List[str]:
     try:
         data = json.loads((config_root() / REMEMBERED).read_text(encoding="utf-8"))
@@ -226,6 +272,23 @@ def _remembered() -> List[str]:
         return []
     folders = data.get("projects") if isinstance(data, dict) else None
     return [item for item in folders if isinstance(item, str)] if isinstance(folders, list) else []
+
+
+def _picture_url(picture: Optional[Dict[str, str]]) -> str:
+    """A picture of a page as an image address: the page allows data: pictures and nothing else."""
+    if not picture:
+        return ""
+    return f"data:{picture['media_type']};base64,{picture['data']}"
+
+
+def _point_blocks(pointed: Optional[_Pointed]) -> List[Dict[str, Any]]:
+    """The prompt blocks that carry a marked element: its description, and its picture."""
+    if pointed is None or not pointed.attach:
+        return []
+    text, images = point.attachment(pointed.mark)
+    blocks: List[Dict[str, Any]] = [{"type": "text", "text": text}]
+    blocks += [{"type": "image", "data": image["data"]} for image in images]
+    return blocks
 
 
 class Api:
@@ -242,6 +305,9 @@ class Api:
         self._cond = threading.Condition(threading.RLock())
         self._events: Deque[Dict[str, Any]] = deque()
         self._projects: Dict[str, _Project] = {}
+        self._pointed: Dict[str, _Pointed] = {}
+        # Turns sent with a marked element: the mark and the changed files when they were sent.
+        self._pointed_turns: Dict[str, Tuple[Mark, frozenset]] = {}
         self._asks: Dict[str, _Ask] = {}
         self._closed = False
         self._methods: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
@@ -259,6 +325,10 @@ class Api:
             "open_link": self._open_link,
             "run_task": self._run_task,
             "run_rest": self._run_rest,
+            "point_look": self._point_look,
+            "point_mark": self._point_mark,
+            "point_again": self._point_again,
+            "point_clear": self._point_clear,
         }
         for path in _remembered():
             if os.path.isdir(path):
@@ -443,7 +513,11 @@ class Api:
             if not record["title"]:
                 record["title"] = " ".join(text.split())[:60]
         identity = record["id"]
-        prompt = [{"type": "text", "text": text}]
+        pointed = self._pointing(project.root)
+        prompt = [{"type": "text", "text": text}, *_point_blocks(pointed)]
+        if pointed is not None:  # Registered first: the answer may come before the send returns.
+            with self._cond:
+                self._pointed_turns[identity] = (pointed.mark, _changed_paths(project.root))
         try:
             self._engine(project).send(
                 "session/prompt",
@@ -453,12 +527,16 @@ class Api:
         except (EngineError, Refused):
             with self._cond:
                 record["state"] = "idle"
+                self._pointed_turns.pop(identity, None)
             raise
+        if pointed is not None:
+            pointed.attach = False
         return {}
 
     def _finished(self, project: _Project, identity: str, message: Dict[str, Any]) -> None:
         """The answer to a message says how its work ended, or what went wrong."""
         with self._cond:
+            self._look_again_after(project, identity, message)
             record = project.conversations.get(identity)
             if record is not None:
                 state = "failed" if "error" in message else "done"
@@ -654,6 +732,7 @@ class Api:
             "running": running,
             "cost_today": cost_today,
             "conversations": conversations,
+            "point": _point_status(self._pointed.get(str(project.root))),
         }
 
     @staticmethod
@@ -800,6 +879,89 @@ class Api:
 
     def _run_rest(self, args: Dict[str, Any]) -> Dict[str, Any]:
         return self._spec_run(args, rest=True)
+
+    # Pointing at a page ----------------------------------------------------
+
+    def _pointing(self, root: Path) -> Optional[_Pointed]:
+        pointed = self._pointed.get(str(root))
+        return pointed if pointed is not None and pointed.attach else None
+
+    def _point_look(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        address = self._text(args, "address", LIMIT_URL).strip()
+        try:
+            url = point.address_of(project.root, address, point.project_inside(project.root))
+            found = point.look_page(find_browser(), project.root, url)
+        except PointError as exc:
+            raise Refused(str(exc)) from exc
+        return {
+            "page": {
+                "url": url,
+                "picture": _picture_url(found.picture),
+                "problems": found.problems,
+                "loaded": found.loaded,
+            }
+        }
+
+    def _point_mark(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        address = self._text(args, "address", LIMIT_URL).strip()
+        x, y = args.get("x"), args.get("y")
+        if not all(
+            isinstance(value, (int, float)) and not isinstance(value, bool) for value in (x, y)
+        ):
+            raise Refused(t("Mark a place of the picture"))
+        try:
+            url = point.address_of(project.root, address, point.project_inside(project.root))
+            mark = point.mark_at(find_browser(), project.root, url, point.DEFAULT_WIDTH, x, y)
+        except PointError as exc:
+            raise Refused(str(exc)) from exc
+        self._pointed[str(project.root)] = _Pointed(mark)
+        return {"point": _point_view(mark, attach=True)}
+
+    def _point_again(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        pointed = self._pointed.get(str(project.root))
+        if pointed is None:
+            raise Refused(t("Mark an element of the page first"))
+        try:
+            after = point.check(find_browser(), project.root, pointed.mark)
+        except PointError as exc:
+            raise Refused(str(exc)) from exc
+        with self._cond:
+            pointed.check, pointed.serial = after, pointed.serial + 1
+            serial = pointed.serial
+        return {**_check_view(pointed.mark, after), "serial": serial}
+
+    def _look_again_after(
+        self, project: _Project, identity: str, message: Dict[str, Any]
+    ) -> Optional[threading.Thread]:
+        """After a turn that carried a marked element and changed files, look at the page again."""
+        sent = self._pointed_turns.pop(identity, None)
+        if sent is None or "error" in message:
+            return None
+        mark, before = sent
+        if _changed_paths(project.root) == before:
+            return None
+        thread = threading.Thread(target=self._look_again, args=(project.root, mark), daemon=True)
+        thread.start()
+        return thread
+
+    def _look_again(self, root: Path, mark: Mark) -> None:
+        try:
+            after = point.check(find_browser(), root, mark)
+        except Exception:  # The page's own answer is not needed for the turn to be shown.
+            logger.debug("the page was not looked at again", exc_info=True)
+            return
+        with self._cond:
+            pointed = self._pointed.get(str(root))
+            if pointed is not None and pointed.mark is mark:
+                pointed.check, pointed.serial = after, pointed.serial + 1
+
+    def _point_clear(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        self._pointed.pop(str(project.root), None)
+        return {}
 
 
 __all__ = ["Api", "Refused"]

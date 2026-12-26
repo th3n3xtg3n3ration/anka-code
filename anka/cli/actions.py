@@ -34,6 +34,8 @@ ACTIONS: Dict[str, Action] = {
     "status": Action("/status", "", SHOW, "Anka's own model and safety settings, not git"),
     "usage": Action("/usage", "", SHOW, "tokens and cost so far"),
     "desktop": Action("/desktop", "", SHOW, "open the Anka Desktop window for this project"),
+    "point": Action("/point", "", ASK, "point at a page element: page selector note", True),
+    "point_again": Action("/point", "again", SHOW, "what changed since the point"),
     "context": Action("/context", "", SHOW, "what fills the next request"),
     "diff": Action("/diff", "", SHOW, "uncommitted changes"),
     "programs": Action("/programs", "", SHOW, "programs still running"),
@@ -98,6 +100,8 @@ def problem(name: str, argument: str) -> str:
             return f"loop needs the interval, then the request, such as 5m run the tests: {exc}"
         if not request.strip():
             return "loop needs the request after the interval, such as 5m run the tests"
+    if name == "point" and len(argument.split()) < 2:
+        return "point needs the page and a CSS selector, such as index.html button.save"
     if name == "comments" and argument and not argument.lstrip("#").isdigit():
         return "comments takes only the number of a pull request"  # Never those of strangers.
     if len(argument) > MAX_ARGUMENT:

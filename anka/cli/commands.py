@@ -67,6 +67,12 @@ COMMAND_LIST = (
     ),
     Command("/diff", "Show uncommitted changes", "Project", anytime=True),
     Command("/desktop", "Open Anka Desktop, a window for this project", "Project"),
+    Command(
+        "/point",
+        "Show Anka an element of a page; the next message carries it. again: what changed since",
+        "Project",
+        "<page> <selector> [note] | again",
+    ),
     Command("/undo", "Revert everything the last request changed", "Project"),
     Command("/rewind", "Go back to before an earlier request", "Project"),
     Command("/test", "Run the project's tests in the sandbox", "Project"),

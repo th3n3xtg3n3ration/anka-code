@@ -18,7 +18,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
@@ -84,6 +84,8 @@ class Look:
     layout: str = ""
     picture: Optional[Dict[str, str]] = None
     loaded: bool = False
+    # What an extra probe of the same page returned (see anka/agent/point.py).
+    extra: Any = None
 
 
 def find_browser(configured: Optional[str] = None) -> Optional[str]:
@@ -152,8 +154,12 @@ def look(
     width: int,
     inside: Callable[[Path], bool],
     stop: threading.Event,
+    extra: Optional[Callable[[DevTools], Any]] = None,
 ) -> Look:
-    """Open the page and collect what it shows; everything started is ended again."""
+    """Open the page and collect what it shows; everything started is ended again.
+
+    ``extra`` gets the open page after its picture was taken, and what it returns is ``extra``.
+    """
     deadline = time.monotonic() + TIME_LIMIT
     profile = tempfile.mkdtemp(prefix="anka-look-")
     height = 844 if width < 768 else 800
@@ -222,6 +228,8 @@ def look(
         )
         result.layout = str((layout.get("result") or {}).get("value") or "")
         result.picture = _picture(client)
+        if extra is not None:
+            result.extra = extra(client)
     except (RuntimeError, OSError, ValueError, KeyError) as exc:
         result.problems.append(f"The look ended early: {exc}")
     finally:

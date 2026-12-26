@@ -19,6 +19,7 @@
     sendError: '',
     specError: '',
     undoError: '',
+    points: {}, // project root -> the Page view: address, picture, marked element, check
   }
   const changed = new Set()
   const KINDS = {
@@ -725,6 +726,178 @@
     ]
   }
 
+  // The Page view in the changes column: a picture of a page; a click on it marks the element there.
+  const pointOf = (root) =>
+    state.points[root] || (state.points[root] = { address: '', page: null, mark: null, check: null, error: '' })
+  // A picture of the page. A click marks the place clicked; with the keys, the arrows move a
+  // crosshair (Shift for bigger steps) and Enter marks the place it stands on.
+  const pictureWith = (picture, box, onmark) => {
+    const img = node('img', { src: picture, alt: t('point_image_alt'), tabindex: 0 })
+    const outline = node('div', { class: 'point-box' })
+    const cross = node('div', { class: 'point-cross', 'aria-hidden': 'true', hidden: !onmark })
+    const frame = node('div', { class: 'point-frame' }, img, outline, cross)
+    const at = { x: 0, y: 0 }
+    const scale = () => img.clientWidth / (img.naturalWidth || 1)
+    const place = () => {
+      if (!img.naturalWidth) return
+      const k = scale()
+      if (box) Object.assign(outline.style, { left: `${box.x * k}px`, top: `${box.y * k}px`, width: `${box.width * k}px`, height: `${box.height * k}px` })
+      Object.assign(cross.style, { left: `${at.x * k}px`, top: `${at.y * k}px` })
+    }
+    img.addEventListener('load', () => {
+      at.x = Math.round(img.naturalWidth / 2)
+      at.y = Math.round(img.naturalHeight / 2)
+      place()
+    })
+    img.addEventListener('click', (event) => {
+      const k = img.naturalWidth / img.clientWidth
+      at.x = Math.round(event.offsetX * k)
+      at.y = Math.round(event.offsetY * k)
+      place()
+      if (onmark) onmark(at.x, at.y)
+    })
+    img.addEventListener('keydown', (event) => {
+      const step = event.shiftKey ? 16 : 4
+      const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }
+      if (moves[event.key]) {
+        event.preventDefault()
+        const [dx, dy] = moves[event.key]
+        at.x = Math.min(Math.max(at.x + dx, 0), img.naturalWidth)
+        at.y = Math.min(Math.max(at.y + dy, 0), img.naturalHeight)
+        place()
+      } else if (event.key === 'Enter' && onmark) {
+        event.preventDefault()
+        onmark(at.x, at.y)
+      }
+    })
+    return frame
+  }
+  const pointLook = async (root, address) => {
+    const point = pointOf(root)
+    point.address = address.trim()
+    point.error = ''
+    const answer = await call('point_look', { root, address: point.address })
+    point.page = answer.ok ? answer.page : null
+    point.mark = null
+    point.check = null
+    point.error = answer.ok ? '' : answer.error
+    render()
+  }
+  const pointMark = async (root, x, y) => {
+    const point = pointOf(root)
+    const answer = await call('point_mark', { root, address: point.address, x, y })
+    point.error = answer.ok ? '' : answer.error
+    point.mark = answer.ok ? answer.point : point.mark
+    point.check = null
+    render()
+  }
+  const pointAgain = async (root) => {
+    const point = pointOf(root)
+    const answer = await call('point_again', { root })
+    point.error = answer.ok ? '' : answer.error
+    point.check = answer.ok ? answer : null
+    if (answer.ok) point.serial = answer.serial
+    render()
+  }
+  const pointForget = async (root) => {
+    const point = pointOf(root)
+    await call('point_clear', { root })
+    point.mark = null
+    point.check = null
+    render()
+  }
+  const pointProblems = (problems = []) =>
+    problems.length
+      ? [
+          node('h4', { text: t('point_problems') }),
+          node('ul', { class: 'point-lines' }, ...problems.map((item) => node('li', { text: item }))),
+        ]
+      : []
+  const pointPage = (root, point) => [
+    node('p', { class: 'point-hint', text: `${t('point_hint')} ${t('point_keys')}` }),
+    point.page.picture
+      ? pictureWith(point.page.picture, null, (x, y) => pointMark(root, x, y))
+      : node('p', { class: 'empty-note', text: t('point_no_picture') }),
+    ...pointProblems(point.page.problems),
+  ]
+  const pointMarked = (root, point) => {
+    const mark = point.mark
+    const el = mark.element
+    const name = `${el.tag}${el.id ? `#${el.id}` : ''}${el.classes.map((item) => `.${item}`).join('')}`
+    const facts = [
+      [t('point_element'), name],
+      [t('point_text'), el.text || '-'],
+      [t('point_selector'), el.selector + (el.matches > 1 ? ` (${el.matches})` : '')],
+      [t('point_box'), `${el.box.x}, ${el.box.y}, ${el.box.width} x ${el.box.height}`],
+    ]
+    return [
+      pictureWith(mark.picture, el.box, (x, y) => pointMark(root, x, y)),
+      node('p', { class: 'point-announce', role: 'status', text: t('point_marked', { element: name }) }),
+      node('dl', { class: 'point-facts' }, ...facts.flatMap(([key, value]) => [node('dt', { text: key }), node('dd', { text: value })])),
+      mark.sources.length
+        ? node('div', {}, node('h4', { text: t('point_sources') }), node('ul', { class: 'point-lines' }, ...mark.sources.map((item) => node('li', { text: item }))))
+        : null,
+      mark.attach ? node('p', { class: 'point-attached', text: t('point_attached') }) : null,
+      node(
+        'div',
+        { class: 'point-actions' },
+        node('button', { type: 'button', class: 'btn primary', text: t('point_again'), onclick: () => pointAgain(root) }),
+        node('button', { type: 'button', class: 'btn', text: t('point_forget'), onclick: () => pointForget(root) }),
+      ),
+    ]
+  }
+  const pointCompare = (root, point) => {
+    const check = point.check
+    const after = check.element && check.element.box
+    return [
+      node(
+        'div',
+        { class: 'point-compare' },
+        node('figure', {}, node('figcaption', { text: t('point_before') }), pictureWith(check.before, point.mark.element.box)),
+        node(
+          'figure',
+          {},
+          node('figcaption', { text: t('point_after') }),
+          check.after ? pictureWith(check.after, after) : node('p', { class: 'empty-note', text: t('point_no_picture') }),
+        ),
+      ),
+      node('div', { class: 'point-lines' }, ...check.lines.map((item) => (item.startsWith('- ') ? node('p', { class: 'point-line', text: item.slice(2) }) : node('h4', { text: item })))),
+      node(
+        'div',
+        { class: 'point-actions' },
+        node('button', { type: 'button', class: 'btn', text: t('point_back'), onclick: () => { point.check = null; render() } }),
+        node('button', { type: 'button', class: 'btn', text: t('point_forget'), onclick: () => pointForget(root) }),
+      ),
+    ]
+  }
+  const pointSection = (root) => {
+    const point = pointOf(root)
+    const address = node('input', {
+      type: 'text',
+      class: 'point-address',
+      value: point.address,
+      placeholder: t('point_address_placeholder'),
+      'aria-label': t('point_address_label'),
+      oninput: (event) => { point.address = event.target.value },
+      onkeydown: (event) => { if (event.key === 'Enter') pointLook(root, address.value) },
+    })
+    const show = node('button', { type: 'button', class: 'btn', text: t('point_open'), onclick: () => pointLook(root, address.value) })
+    const server = project(root).point
+    if (server && server.serial !== point.serial) {
+      point.serial = server.serial
+      point.check = server.check
+    }
+    const body = point.check ? pointCompare(root, point) : point.mark ? pointMarked(root, point) : point.page ? pointPage(root, point) : []
+    return node(
+      'section',
+      { class: 'point', 'aria-label': t('point_title'), 'aria-live': 'polite' },
+      node('h3', { text: t('point_title') }),
+      node('div', { class: 'point-row' }, address, show),
+      point.error ? node('p', { class: 'error', role: 'alert', text: point.error }) : null,
+      ...body,
+    )
+  }
+
   const renderConversationAside = () => {
     const root = currentRoot()
     const data = project(root)
@@ -742,6 +915,7 @@
     $('undo').hidden = !files.length
     $('aside-error').textContent = state.undoError
     $('aside-body').replaceChildren(
+      pointSection(root),
       ...(files.length ? files.flatMap(diffFile) : [node('p', { class: 'empty-note', text: t('changes_none') })]),
     )
     $('aside-note').textContent = data.ok === false ? data.error : ''
@@ -850,6 +1024,7 @@
       input.value = text
       return sendError(answer.error)
     }
+    if (pointOf(currentRoot()).mark) pointOf(currentRoot()).mark.attach = false
     await refresh(root) // The first request names the conversation.
     render()
   }
