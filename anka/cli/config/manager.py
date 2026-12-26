@@ -92,6 +92,8 @@ class SandboxConfig(BaseModel):
 
     # Names such as pypi.org, or *.npmjs.org for every name below it. Port 443 only.
     allowed_hosts: List[str] = Field(default_factory=list)
+    # Whether unattended runs may use those hosts. Nobody is there to see what they reach.
+    unattended: bool = False
 
     @field_validator("allowed_hosts", mode="after")
     @classmethod

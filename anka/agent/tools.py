@@ -317,8 +317,10 @@ class Toolbox(WorkspaceTools):
         self.code_map = CodeMap(self.root_path)
         # What this folder is a copy of, if it is one.
         self.project: Optional[Path] = None
-        # Hosts for commands with network access; None reads the user's settings.
+        # Hosts for commands with network access, and whether unattended runs may use them;
+        # None reads the user's settings.
         self.allowed_hosts: Optional[List[str]] = None
+        self.unattended_network: Optional[bool] = None
         # Set by the agent, unless the user switched notes off.
         self.notes: Optional[Notes] = None
         self.hooks = Hooks()
@@ -1014,7 +1016,8 @@ class Toolbox(WorkspaceTools):
             access = "write"  # Files may be changed anyway; caches and builds just work.
         hosts: List[str] = []
         if access == "net":
-            hosts = self._net_hosts()  # Never falls back to "full" when the sandbox is missing.
+            # Never falls back to "full" when the sandbox is missing.
+            hosts = self._net_hosts(turn.mode)
         if not isolation_available():
             if access == "net":
                 raise ToolError("no sandbox is available, so network access cannot be given")
@@ -1211,7 +1214,7 @@ class Toolbox(WorkspaceTools):
             note=text,
         )
 
-    def _net_hosts(self) -> List[str]:
+    def _net_hosts(self, mode: str) -> List[str]:
         """The hosts of the user's settings. Without any, network access is refused."""
         reason = net_unavailable_reason()
         if reason is not None:
@@ -1222,8 +1225,15 @@ class Toolbox(WorkspaceTools):
             except ConfigError as exc:
                 raise ToolError(str(exc)) from exc
             hosts = list(config.sandbox.allowed_hosts)
+            unattended_ok = config.sandbox.unattended
         else:
             hosts = list(self.allowed_hosts)
+            unattended_ok = bool(self.unattended_network)
+        if mode == UNATTENDED and not unattended_ok:
+            raise ToolError(
+                "nobody is there to allow this. Network access stays off unattended unless "
+                "sandbox: unattended: true is set in your global settings"
+            )
         if not hosts:
             raise ToolError(
                 "no hosts are allowed for network access. Add them under sandbox: "

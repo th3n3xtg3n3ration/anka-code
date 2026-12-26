@@ -33,7 +33,9 @@ The following controls are enforced:
   Anka starts for that run on a random loopback port, with a password made for that run.
   The proxy takes only port 443 of the hosts in `sandbox.allowed_hosts` from your global
   settings, resolves each name itself, refuses any address that is not public, and connects
-  to the address it checked. Linux and Windows refuse `net`;
+  to the address it checked. Linux and Windows refuse `net`. Unattended runs get it only
+  with `sandbox: unattended: true` in the global settings. Rules without a word never grant
+  it, only `net:` or `full:` rules do;
 - a command that needs more than the sandbox is shown to you first, in the console;
 - without a working sandbox, changes are not tested and every command is asked about, or
   refused when nobody is there;

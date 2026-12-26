@@ -17,6 +17,7 @@ import secrets
 import socket
 import sys
 import threading
+import time
 from collections import deque
 from typing import Callable, Deque, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -24,6 +25,8 @@ PORT = 443
 MAX_CONNECTIONS = 16
 MAX_HEADER_BYTES = 8192
 HANDSHAKE_SECONDS = 15.0
+# How often a silent tunnel is checked for idleness; the idle limit itself is IDLE_SECONDS.
+POLL_SECONDS = 0.5
 IDLE_SECONDS = 60.0
 PROXY_USER = "anka"
 MAX_REFUSALS = 20
@@ -75,7 +78,17 @@ def public_address(text: str) -> bool:
     return _public(address)
 
 
+# Ranges refused by name, not left to this Python's tables: the site-local IPv6 range,
+# the 6to4 relay anycast, and both NAT64 prefixes, which embed an IPv4 address in an IPv6 one.
+REFUSED_NETWORKS = tuple(
+    ipaddress.ip_network(text)
+    for text in ("fec0::/10", "192.88.99.0/24", "64:ff9b::/96", "64:ff9b:1::/48")
+)
+
+
 def _public(address: ipaddress._BaseAddress) -> bool:
+    if any(address in network for network in REFUSED_NETWORKS):
+        return False
     if isinstance(address, ipaddress.IPv6Address):
         if address.ipv4_mapped is not None:
             return _public(address.ipv4_mapped)
@@ -208,7 +221,14 @@ class NetProxy:
                 _reply(client, "503 Too Many Connections")
                 _close(client)
                 continue
-            threading.Thread(target=self._serve, args=(client,), daemon=True).start()
+            try:
+                worker = threading.Thread(
+                    target=self._serve, args=(client,), name="anka-netproxy-serve", daemon=True
+                )
+                worker.start()
+            except RuntimeError:  # No thread to serve it: give the slot and the client back.
+                self._slots.release()
+                _close(client)
 
     def _serve(self, client: socket.socket) -> None:
         upstream: Optional[socket.socket] = None
@@ -287,7 +307,6 @@ class NetProxy:
         except OSError:
             _close(upstream)
             return None
-        client.settimeout(self._idle)
         return upstream
 
     def _authorized(self, value: str) -> bool:
@@ -323,10 +342,15 @@ class NetProxy:
         return None
 
     def _relay(self, client: socket.socket, upstream: socket.socket) -> None:
-        upstream.settimeout(self._idle)
-        other = threading.Thread(target=_pump, args=(upstream, client), daemon=True)
+        # One clock for both directions: a download with the client silent is not idle.
+        quiet = _Quiet()
+        for sock in (client, upstream):
+            sock.settimeout(POLL_SECONDS)
+        other = threading.Thread(
+            target=_pump, args=(upstream, client, quiet, self._idle), daemon=True
+        )
         other.start()
-        _pump(client, upstream)
+        _pump(client, upstream, quiet, self._idle)
         other.join()
 
     def _refuse(self, what: str) -> None:
@@ -356,13 +380,33 @@ def _read_head(client: socket.socket) -> Tuple[Optional[bytes], bytes]:
     return head, extra
 
 
-def _pump(source: socket.socket, target: socket.socket) -> None:
+class _Quiet:
+    """When data last passed in either direction of a tunnel."""
+
+    def __init__(self) -> None:
+        self.last = time.monotonic()
+
+    def touch(self) -> None:
+        self.last = time.monotonic()
+
+    def idle_for(self) -> float:
+        return time.monotonic() - self.last
+
+
+def _pump(source: socket.socket, target: socket.socket, quiet: _Quiet, idle: float) -> None:
+    """Copy one direction; the tunnel ends after ``idle`` seconds without data either way."""
     try:
         while True:
-            data = source.recv(65536)
+            try:
+                data = source.recv(65536)
+            except socket.timeout:
+                if quiet.idle_for() >= idle:
+                    break
+                continue
             if not data:
                 break
-            target.sendall(data)
+            quiet.touch()
+            _send_all(target, data, quiet, idle)
     except OSError:
         pass
     finally:
@@ -370,6 +414,19 @@ def _pump(source: socket.socket, target: socket.socket) -> None:
             target.shutdown(socket.SHUT_WR)
         except OSError:
             pass
+
+
+def _send_all(target: socket.socket, data: bytes, quiet: _Quiet, idle: float) -> None:
+    view = memoryview(data)
+    while view:
+        try:
+            sent = target.send(view)
+        except socket.timeout:
+            if quiet.idle_for() >= idle:
+                raise OSError("the tunnel went idle") from None
+            continue
+        view = view[sent:]
+        quiet.touch()
 
 
 def _reply(client: socket.socket, status: str, extra: str = "") -> None:

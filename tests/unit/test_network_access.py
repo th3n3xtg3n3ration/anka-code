@@ -118,15 +118,27 @@ def test_only_macos_gets_a_port_rule_and_no_other_platform_does(tmp_path, monkey
     assert isolation._wrapper(tmp_path, proxy_port=4321) is None
 
 
-async def test_unattended_runs_use_the_fixed_list_and_ask_nobody(project):
+async def test_unattended_runs_use_the_fixed_list_when_the_setting_allows_it(project):
     if not isolation_available():
         pytest.skip("no sandbox")
     agent, gateway, events = make(
         project, call("run_command", command="echo hi", access="net"), "Done.", hosts=("pypi.org",)
     )
+    agent.toolbox.unattended_network = True
     await agent.run("go", model=MODEL, mode="unattended")
     assert events.asked == []
     assert "hi" in refusals_in(gateway)
+
+
+@on_macos
+async def test_unattended_network_access_is_refused_without_the_setting(project):
+    agent, gateway, events = make(
+        project, call("run_command", command="echo hi", access="net"), "Done.", hosts=("pypi.org",)
+    )
+    await agent.run("go", model=MODEL, mode="unattended")
+    text = refusals_in(gateway)
+    assert "sandbox: unattended: true" in text and "nobody is there" in text
+    assert events.asked == []
 
 
 @needs_sandbox

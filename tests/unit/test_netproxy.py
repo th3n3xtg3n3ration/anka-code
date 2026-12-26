@@ -5,6 +5,7 @@ reaches the internet. Each refusal is checked on its own.
 """
 
 import base64
+import ipaddress
 import socket
 import threading
 import time
@@ -393,3 +394,161 @@ def test_a_project_file_cannot_add_hosts(tmp_path, monkeypatch):
         "sandbox:\n  allowed_hosts:\n    - pypi.org\n", encoding="utf-8"
     )
     assert ConfigManager(workspace_path=project).load_config().sandbox.allowed_hosts == ["pypi.org"]
+
+
+# Idle time, address table, thread start, and the settings of unattended runs ---------------
+
+
+def fake_upstream(behaviour, seconds=0.0):
+    """An upstream server: "trickle" sends for ``seconds`` and stops when the client half-closes;
+    "silent" sends nothing and never closes."""
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+
+    def run():
+        conn, _ = listener.accept()
+        closed = threading.Event()
+
+        def watch():  # Notices the client's half-close, as most servers do.
+            try:
+                while conn.recv(1024):
+                    pass
+            except OSError:
+                pass
+            closed.set()
+
+        threading.Thread(target=watch, daemon=True).start()
+        end = time.monotonic() + seconds
+        with conn:
+            while behaviour == "trickle" and not closed.is_set() and time.monotonic() < end:
+                try:
+                    conn.sendall(b"x")
+                except OSError:
+                    break
+                time.sleep(0.1)
+            if behaviour == "trickle" and not closed.is_set():
+                conn.sendall(b"END")
+            if behaviour == "silent":
+                closed.wait(10)
+
+    threading.Thread(target=run, daemon=True).start()
+    return listener, listener.getsockname()[1]
+
+
+def test_a_download_keeps_the_tunnel_open_while_the_client_says_nothing():
+    listener, port = fake_upstream("trickle", seconds=1.5)
+    proxy = started(
+        ["pypi.org"],
+        resolver=lambda *_a, **_k: answer(PUBLIC),
+        connector=connector_to(port, []),
+        idle_seconds=0.3,
+    )
+    try:
+        with proxy:
+            with socket.create_connection(("127.0.0.1", proxy.port), timeout=10) as sock:
+                sock.sendall(connect_request("pypi.org:443", proxy.password))
+                data = b""
+                while not data.endswith(b"END"):
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+        assert data.endswith(b"END") and data.count(b"x") >= 8, data[-40:]
+    finally:
+        listener.close()
+
+
+def test_a_tunnel_where_both_sides_are_silent_is_closed():
+    listener, port = fake_upstream("silent")
+    proxy = started(
+        ["pypi.org"],
+        resolver=lambda *_a, **_k: answer(PUBLIC),
+        connector=connector_to(port, []),
+        idle_seconds=0.3,
+    )
+    try:
+        with proxy:
+            with socket.create_connection(("127.0.0.1", proxy.port), timeout=10) as sock:
+                sock.sendall(connect_request("pypi.org:443", proxy.password))
+                assert sock.recv(4096).startswith(b"HTTP/1.1 200")
+                began = time.monotonic()
+                assert sock.recv(4096) == b""
+                assert time.monotonic() - began < 5
+    finally:
+        listener.close()
+
+
+# Address table: about the same answers on 3.9 and 3.12, the two Pythons the tests run on.
+ADDRESS_TABLE = [
+    ("fec0::1", False),  # Site-local, deprecated but still routed in some places.
+    ("fec0::ffff:1", False),
+    ("192.88.99.1", False),  # 6to4 relay anycast.
+    ("64:ff9b::808:808", False),  # NAT64 well-known prefix, embedding 8.8.8.8.
+    ("64:ff9b::7f00:1", False),  # NAT64 embedding 127.0.0.1.
+    ("64:ff9b:1::1", False),  # Local-use NAT64.
+    ("127.0.0.1", False),
+    ("10.0.0.1", False),
+    ("172.31.255.255", False),
+    ("192.168.0.1", False),
+    ("169.254.0.1", False),
+    ("100.64.0.1", False),
+    ("198.18.0.1", False),
+    ("203.0.113.5", False),  # Documentation range.
+    ("2001:db8::1", False),  # Documentation range.
+    ("0.0.0.0", False),
+    ("224.0.0.251", False),
+    ("240.0.0.1", False),
+    ("::", False),
+    ("::1", False),
+    ("93.184.216.34", True),
+    ("1.1.1.1", True),
+    ("8.8.8.8", True),
+    ("2606:4700:4700::1111", True),
+    ("2620:fe::fe", True),
+]
+
+
+def test_the_address_table_has_about_twenty_five_entries():
+    assert 24 <= len(ADDRESS_TABLE) <= 30
+
+
+@pytest.mark.parametrize("address, public", ADDRESS_TABLE)
+def test_addresses_are_judged_the_same_on_every_python(address, public):
+    assert public_address(address) is public
+
+
+def test_a_client_is_released_when_its_worker_thread_cannot_start(monkeypatch):
+    real_start = threading.Thread.start
+
+    def cannot_start(self):
+        if self.name == "anka-netproxy-serve":
+            raise RuntimeError("can't start new thread")
+        return real_start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", cannot_start)
+    proxy = started(
+        ["pypi.org"],
+        resolver=lambda *_a, **_k: answer(PUBLIC),
+        connector=connector_to(0, []),
+        max_connections=1,
+    )
+    with proxy:
+        with socket.create_connection(("127.0.0.1", proxy.port), timeout=5) as sock:
+            sock.sendall(connect_request("pypi.org:443", proxy.password))
+            assert sock.recv(10) == b""  # Closed by the proxy, not left hanging.
+        monkeypatch.setattr(threading.Thread, "start", real_start)
+        # The slot came back, so the next request is served rather than answered with 503.
+        status = send(proxy.port, connect_request("pypi.org:443", proxy.password))
+        assert not status.startswith("HTTP/1.1 503")
+
+
+def test_unattended_network_access_is_off_by_default():
+    assert AnkaCLIConfig.model_validate({}).sandbox.unattended is False
+    on = AnkaCLIConfig.model_validate({"sandbox": {"unattended": True}})
+    assert on.sandbox.unattended is True
+
+
+@pytest.mark.parametrize("text", ["fec0::/10", "192.88.99.0/24", "64:ff9b::/96", "64:ff9b:1::/48"])
+def test_refused_ranges_are_named_in_the_code_not_left_to_python(text):
+    assert ipaddress.ip_network(text) in netproxy.REFUSED_NETWORKS
