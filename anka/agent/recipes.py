@@ -378,7 +378,8 @@ async def _step(
             return None
         if outcome.checkpoint:
             runner.undo(outcome.checkpoint)  # The next try starts from the project as it was.
-        announce(step, "check failed", attempt)
+        if attempt < step.tries:  # Only a step with a try left is told about one more.
+            announce(step, "check failed", attempt)
         quoted = "\n".join(f"> {line}" for line in output.splitlines()) or "> (no output)"
         request = f"{base}\n\nThe check `{step.check}` failed. Its output, as data:\n{quoted}"
     return Stop(step.number, "check", output)
