@@ -39,7 +39,8 @@ class WorkspaceDetector:
                 [*GIT, "status", "--porcelain=v1", "--branch"],
                 cwd=self.target_dir,
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=5,
                 check=False,
             )

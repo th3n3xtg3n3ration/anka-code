@@ -20,6 +20,8 @@ New for you:
   again at once. A tool in the repository kills a worker at random moments and checks the result.
 - **More computers.** Every version is now also tested on Macs with Intel and Apple chips, and on
   Linux and Windows with ARM.
+- **Try what the request says** (off, `validation.examples`): the sentences of your request become
+  small tests that run on the change. Off until our own measurement shows that it helps.
 - **A guide sorted by what you want to do**, with every command, key and setting. Tests keep it
   complete.
 
@@ -28,10 +30,10 @@ Repaired:
 - An empty or far too short summary of a long conversation is never kept. Anka asks again with less
   text, and else writes down your requests, the plan and the changed files itself. Your requests
   now stay word for word.
-- `validation.examples` (off): turns the sentences of your request into small tests and runs them on
-  the change. It stays off until our own measurement shows that it helps.
 - When macOS asks whether Anka may read a key and nobody is there to answer, work goes on after five
   seconds with the key in Anka's own file. Before, `anka work` waited for ever.
+- On Windows, `anka work > log.txt` and other output that goes to a file or a program no longer stops
+  at the first sign the old character set does not know.
 - The build caches of all projects together stay below 6 GB. Before, only each one had a limit.
 
 ## 0.29.0 (2026-12-26)
