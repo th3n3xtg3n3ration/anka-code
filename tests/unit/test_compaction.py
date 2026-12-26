@@ -116,6 +116,7 @@ async def test_the_conversation_before_a_summary_is_kept_on_disk(tmp_path):
     session_id = agent.sessions.get_or_create_session().session_id
     kept = agent.sessions.load_compactions(session_id)
     assert kept[0]["messages"][0]["content"] == "Add a total to cart.py"
+    assert len(agent.sessions.get_or_create_session().messages) == 1
     resumed = Agent(ScriptedGateway(), tmp_path, Recorder(answers=[]))
     resumed.resume(session_id)
     assert len(resumed.compactions) == 1

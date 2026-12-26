@@ -1414,6 +1414,9 @@ class Agent:
         self.messages = [AnkaMessage(MessageRole.USER, text, kept)]
         self.points = []  # Kept in the compaction above, for /rewind.
         self._left_out_before = 0
+        session = self.sessions.get_or_create_session()
+        session.messages = [_stored(item) for item in self.messages]
+        self.sessions.save_session(session)  # A restart goes on from the summary.
         self._write_system_prompt()
         self.context_tokens = _estimate(self.messages)
 
