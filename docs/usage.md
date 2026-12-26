@@ -181,6 +181,7 @@ Each step appears above a prompt that stays open.
 | `/clear` | Clear the screen |
 | `/queue [add\|every\|cancel] …` | List tasks for later, or add, repeat or cancel one |
 | `/work [1-8]` | Work through the queue without questions |
+| `/away [since]` | What finished, was decided, or waits for you since your last request, or since `3h`, `2d`, `yesterday` |
 | `/mode [ask\|auto\|plan]` | Ask before edits, edit freely, or only plan |
 | `/model [model-id]` | Choose the model; the choice is remembered |
 | `/effort [low\|medium\|high\|off]` | How hard the model thinks, for this session |
@@ -466,6 +467,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka sessions` | The saved conversations of this project (`--search`, `--limit`, `--root`) |
 | `anka permissions list`, `anka permissions check <action>` | The rules of deny, ask and allow, and what they say about one action (`--access`, `--allow`, `--deny`, `--root`) |
 | `anka desktop [folder]` | Open Anka Desktop, see below |
+| `anka away [since]` | One short page: what waits for you first, then what was decided, then what finished. `--json`, `--root` |
 | `anka screen` | Start the read-only screen (`--port`, `--root`, `--open`), see below |
 | `anka inspect <file>` | Show what a run did, from a file that `anka run --trajectory` wrote (`--step`, `--json`) |
 | `anka plugin add\|list\|update\|remove` | Install a plugin, list them, look for newer commits, or remove one; see below |
@@ -809,6 +811,17 @@ worker, at once when the worker's process has gone; a task is interrupted at mos
 Before it runs again, whatever the killed run had already written is taken back, so a file
 is never left half written and the change is never applied twice. `anka undo` still goes
 back to the state before the task.
+
+### What happened while you were away
+
+`anka away` (or `/away` in the console) prints one short page about this project since your
+last request in the console: first what waits for you (failed or cancelled tasks with the
+reason, tasks waiting for a free model until a time, interrupted tasks, a question a running
+conversation is waiting on), then the choices Anka made without you, then what finished with
+its proof: which tests ran and passed or failed, the changed files, the cost. A test that
+did not run is said so. Give a time to look further back: `anka away 3h`, `anka away yesterday`.
+The page only reads; it changes nothing, except that a request in the console notes when you
+were last here. When the console opens and something finished or waits, it says so in one line.
 
 ### From a GitHub issue to a pull request
 
