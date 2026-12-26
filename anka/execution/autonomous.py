@@ -618,17 +618,21 @@ class AutonomousExecutor:
             await work
             return
         task = asyncio.ensure_future(work)
+        late = False
         try:
             await asyncio.wait({task}, timeout=self.timeout_seconds)
+            late = not task.done()
         finally:
             if not task.done():
                 # It stops its tests and removes its copy before it ends.
                 task.cancel()
                 await asyncio.wait({task})
-        if task.cancelled():
+        # Tidying up can fail too, such as at a file that is still open; the time is the cause.
+        problem = None if task.cancelled() else task.exception()
+        if task.cancelled() or (late and problem is not None):
             raise TimedOutError(
                 f"Timed out after {self.timeout_seconds:g} seconds, so nothing was applied"
-            )
+            ) from problem
         task.result()
 
     async def _structure(self, outcome: TaskOutcome, request: str) -> None:

@@ -1,12 +1,13 @@
 """A race: several models try the task at once; the tests of the others decide the winner."""
 
 import asyncio
-import os
+import subprocess
 import tempfile
 import time
 from io import StringIO
 
 import pytest
+from click import unstyle
 from rich.console import Console
 from typer.testing import CliRunner
 
@@ -84,11 +85,11 @@ def test_the_race_takes_two_or_three_models_from_the_command_line():
     runner = CliRunner()
     for models in ("alpha", "a,b,c,d"):
         result = runner.invoke(app, ["run", "task", "--race", models])
-        assert result.exit_code != 0 and "two or three models" in result.output
+        assert result.exit_code != 0 and "two or three models" in unstyle(result.output)
     result = runner.invoke(app, ["run", "task", "--race", "a,b", "--model", "x"])
-    assert result.exit_code != 0 and "cannot be combined with --model" in result.output
+    assert result.exit_code != 0 and "cannot be combined with --model" in unstyle(result.output)
     result = runner.invoke(app, ["run", "task", "--race", "a,b", "--attempts", "2"])
-    assert result.exit_code != 0 and "--attempts" in result.output
+    assert result.exit_code != 0 and "--attempts" in unstyle(result.output)
 
 
 def test_no_project_file_can_set_a_race(project):  # noqa: F811
@@ -226,12 +227,10 @@ async def test_a_proven_try_that_fails_a_finished_try_is_not_stopped_early(proje
     assert rows["beta"]["result"] != "stopped" and rows["gamma"]["result"] != "stopped"
 
 
-def _alive(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
+def _alive(mark):
+    """Whether a program with the mark in its command runs; a sandbox has process ids of its own."""
+    listed = subprocess.run(["ps", "-axww", "-o", "command="], capture_output=True, text=True)
+    return mark in listed.stdout
 
 
 @needs_sandbox
@@ -239,10 +238,11 @@ async def test_cancelling_the_race_leaves_no_process_or_copy_behind(project, tmp
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(scratch))
-    # The tests write their process id into their own copy: the sandbox keeps them there.
+    # The tests say in their own copy that they run: the sandbox keeps them there.
+    mark = f"anka-race-{time.time_ns()}"
     slow = (
-        "import os, time\n\n\ndef test_slow():\n"
-        '    open("pid.txt", "w").write(str(os.getpid()))\n    time.sleep(120)\n'
+        "import subprocess, sys\n\n\ndef test_slow():\n    open('started.txt', 'w').close()\n"
+        f"    subprocess.run([sys.executable, '-c', 'import time; time.sleep(120)', '{mark}'])\n"
     )
     gateway = ByModel(
         {"alpha": [[*FIX, write("test_slow.py", slow)], "Done."], "beta": [FIX, "Beta."]},
@@ -255,12 +255,14 @@ async def test_cancelling_the_race_leaves_no_process_or_copy_behind(project, tmp
     while not found:  # Wait until the tests of alpha are really running.
         assert time.monotonic() < deadline and not task.done(), repr(task)
         await asyncio.sleep(0.05)
-        found = list(scratch.rglob("pid.txt"))
-    pid = int(found[0].read_text())
+        found = list(scratch.rglob("started.txt"))
+    while not _alive(mark):
+        assert time.monotonic() < deadline
+        await asyncio.sleep(0.05)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert not _alive(pid)
+    assert not _alive(mark)
     assert list(scratch.iterdir()) == []
 
 

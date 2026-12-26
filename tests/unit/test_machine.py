@@ -154,6 +154,18 @@ def test_each_kind_of_end_has_its_exit_code(run, project, monkeypatch, options, 
     assert plain.exit_code == code and json.loads(plain.stdout)["failure"] == failure
 
 
+def test_a_failure_while_tidying_up_is_still_a_timeout(run):
+    class Clumsy(ScriptedGateway):
+        async def execute_request(self, request):
+            try:
+                await asyncio.sleep(30)
+            finally:
+                raise PermissionError("a file is still open")
+
+    result, lines, _model = run("Implement add", "--events", "--timeout", "0.3", gateway=Clumsy())
+    assert (result.exit_code, lines[-1]["failure"]) == (7, "timeout")
+
+
 @pytest.mark.parametrize(
     "options",
     [["--json", "--events"], ["--events", "--timeout", "0"], ["--events", "--output-schema", "no"]],
