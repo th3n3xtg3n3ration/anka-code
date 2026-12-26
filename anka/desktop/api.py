@@ -61,6 +61,7 @@ from anka.agent.specs import (
 )
 from anka.cli import language, together
 from anka.cli import worktree as worktrees
+from anka.cli.credentials import CredentialManager
 from anka.cli.language import t
 from anka.cli.worktree import WorktreeError
 from anka.desktop import copies as copy_view
@@ -68,6 +69,9 @@ from anka.desktop import review
 from anka.desktop.client import STOP_WAIT_SECONDS, AcpClient, EngineError, anka_command
 from anka.desktop.review import ReviewError
 from anka.execution.checkpoint import CheckpointStore
+from anka.gateway import AIGateway
+from anka.gateway.router import FREE_MODEL, endpoint_models
+from anka.models.adapters.local_ollama import list_local_models
 from anka.screen.data import ScreenData
 from anka.screen.privacy import redact
 from anka.workspace import atomic_write, config_root
@@ -436,6 +440,24 @@ def _attachments(given: Any) -> Tuple[List[Dict[str, Any]], List[str]]:
     return pictures, documents
 
 
+def _usable_models() -> List[Dict[str, str]]:
+    """The models the console offers, free ones first, then on this computer, your own servers and
+    the paid ones of the keys you gave. Names and groups only: no key is read or shown here."""
+    creds = CredentialManager()
+    gateway = AIGateway(credential_manager=creds)
+    configured = set(creds.list_configured_providers()) - {"ollama"}
+    items = [(model, "own") for model in endpoint_models(gateway.endpoints)]
+    for model, provider in gateway.SUPPORTED_MODELS.items():
+        if provider in configured:
+            items.append((model, "free" if model == FREE_MODEL else "paid"))
+    items += [(model, "local") for model in list_local_models(creds.load_credentials().ollama_host)]
+    order = {"free": 0, "local": 1, "own": 2, "paid": 3}
+    return [
+        {"id": model, "group": group}
+        for model, group in sorted(items, key=lambda item: order[item[1]])
+    ]
+
+
 def _main_root(project: _Project) -> Optional[Path]:
     """The folder that a copy was made from, so that what was approved there counts here."""
     return Path(project.copy_of) if project.copy_of else None
@@ -533,6 +555,8 @@ class Api:
             "trust_state": self._trust_state,
             "trust_shown": self._trust_shown,
             "trust_answer": self._trust_answer,
+            "models": self._models,
+            "set_model": self._set_model,
         }
         for path in _remembered():
             if os.path.isdir(path):
@@ -758,6 +782,18 @@ class Api:
             self._restart_engine(project)
         return {}
 
+    def _models(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        record = self._conversation(args)[1] if args.get("conversation") else {}
+        return {"models": _usable_models(), "current": record.get("model", "")}
+
+    def _set_model(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        _, record = self._conversation(args)
+        model = self._text(args, "model", LIMIT_SHORT)
+        if model and model not in {item["id"] for item in _usable_models()}:
+            raise Refused(t("{name} is not available: no key, or not installed", name=model))
+        record["model"] = model  # Empty: the default, as "auto" in the console.
+        return {}
+
     def _restart_engine(self, project: _Project) -> None:
         """A new engine for the project, so that its files count from now on. It starts at the
         next request. The old engine's end is not the project's end, so nothing is cleared.
@@ -853,7 +889,11 @@ class Api:
         try:
             self._engine(project).send(
                 "session/prompt",
-                {"sessionId": identity, "prompt": prompt},
+                {
+                    "sessionId": identity,
+                    "prompt": prompt,
+                    "_meta": {"model": record.get("model", "")},
+                },
                 lambda message: self._finished(project, identity, message),
             )
         except (EngineError, Refused):

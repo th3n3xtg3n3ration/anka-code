@@ -35,6 +35,15 @@ LANGUAGES = {
 FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
+    "Model in use: {model}": "Kullanılan model: {model}",
+    "auto": "otomatik",
+    "Search models": "Modellerde ara",
+    "free": "ücretsiz",
+    "on this computer": "bu bilgisayarda",
+    "your server": "kendi sunucun",
+    "paid": "ücretli",
+    "No model matches": "Hiçbir model eşleşmiyor",
+    "No model is usable yet. Add a key, or a server in the settings.": "Henüz kullanılabilir bir model yok. Bir anahtar ya da ayarlara bir sunucu ekle.",
     "This conversation started before the answer about the project's files; start a new job to go on": "Bu konuşma proje dosyaları hakkındaki yanıttan önce başladı; devam etmek için yeni bir iş başlat",
     "Anka does not use this project's own files in this window.": "Anka bu projenin kendi dosyalarını bu pencerede kullanmıyor.",
     "Use them": "Kullan",

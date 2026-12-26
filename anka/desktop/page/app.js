@@ -25,6 +25,12 @@
     modes: {}, // conversation id ('' for a new job) -> mode
     shownApproval: '',
     sendError: '',
+    models: {}, // conversation id -> { current }: the model its requests use; '' is a new job
+    modelList: [],
+    modelOpen: false,
+    modelOpenFor: '',
+    modelFilter: '',
+    draftModel: '', // the model picked for a new job, sent once its conversation exists
     trust: {}, // project root -> { question, declined, shown }: the question about its own files
     attachments: [], // pictures and PDF files for the next message: { name, data (base64) }
     specError: '',
@@ -608,6 +614,7 @@
     if (again) again.focus({ preventScroll: true })
 
     renderWhere(id ? null : root)
+    drawModels()
     $('detail').hidden = true
     // A question about the project's own files comes first, and nothing is sent before it is answered.
     const trust = root ? state.trust[root] : null
@@ -2536,6 +2543,11 @@
         state.projects.push({ root, name: created.name || root, ...(created.copy_of ? { copy_of: created.copy_of } : {}) })
       }
       state.selected = { kind: 'conversation', root, id }
+      if (state.draftModel) {
+        const picked = await call('set_model', { conversation: id, model: state.draftModel })
+        if (!picked.ok) return sendError(picked.error)
+        state.draftModel = ''
+      }
       await refresh(root)
       // The mode was chosen before there was a conversation; without it nothing may start.
       const mode = $('mode').value
@@ -2631,6 +2643,92 @@
       ' ',
       node('button', { type: 'button', class: 'btn link', text: t('trust_use'), onclick: () => answerTrust(root, true) }),
     )
+
+  // The model of this conversation, as /model chooses it. Names and groups only.
+  const modelKey = () => (state.selected && state.selected.id) || ''
+  const currentModel = () => {
+    const key = modelKey()
+    return key ? (state.models[key] || {}).current || '' : state.draftModel
+  }
+
+  const openModels = async () => {
+    const key = modelKey()
+    const answer = await call('models', key ? { conversation: key } : {})
+    if (!answer.ok) return sendError(answer.error)
+    if (key) state.models[key] = { current: answer.current }
+    state.modelList = answer.models
+    state.modelOpen = true
+    state.modelOpenFor = key
+    state.modelFilter = ''
+    render()
+    $('model-search').value = ''
+    $('model-search').focus()
+  }
+
+  const closeModels = () => {
+    state.modelOpen = false
+    render()
+    $('model-button').focus()
+  }
+
+  const chooseModel = async (model) => {
+    const key = modelKey()
+    if (key) {
+      const answer = await call('set_model', { conversation: key, model })
+      if (!answer.ok) return sendError(answer.error)
+      state.models[key] = { current: model }
+    } else {
+      state.draftModel = model
+    }
+    state.modelOpen = false
+    render()
+    $('ask').focus()
+  }
+
+  const shownModels = () => {
+    const filter = state.modelFilter.trim().toLowerCase()
+    return state.modelList.filter((item) => item.id.toLowerCase().includes(filter))
+  }
+
+  const groupLabel = (group) => {
+    if (group === 'free') return t('model_group_free')
+    if (group === 'local') return t('model_group_local')
+    if (group === 'own') return t('model_group_own')
+    return t('model_group_paid')
+  }
+
+  const drawModels = () => {
+    const current = currentModel()
+    const shown = shownModels()
+    $('model-items').replaceChildren(...shown.map((item) =>
+      node(
+        'li',
+        {},
+        node(
+          'button',
+          {
+            type: 'button',
+            class: 'model-item',
+            role: 'option',
+            'aria-selected': item.id === current ? 'true' : 'false',
+            onclick: () => chooseModel(item.id),
+          },
+          node('span', { text: item.id }),
+          node('span', { class: 'model-group', text: groupLabel(item.group) }),
+        ),
+      ),
+    ))
+    const empty = $('model-empty')
+    empty.hidden = shown.length > 0
+    empty.textContent = state.modelList.length ? t('model_none') : t('model_empty')
+    const button = $('model-button')
+    const name = current || t('model_auto')
+    button.textContent = name
+    button.setAttribute('aria-label', t('model_label', { model: name }))
+    button.setAttribute('aria-expanded', String(state.modelOpen))
+    if (state.modelOpen && state.modelOpenFor !== modelKey()) state.modelOpen = false
+    $('models').hidden = !state.modelOpen
+  }
 
   const stop = async () => {
     const id = state.selected && state.selected.id
@@ -2811,6 +2909,15 @@
   })
   $('open-folder').addEventListener('click', openFolder)
   $('composer').addEventListener('submit', submit)
+  $('model-button').addEventListener('click', () => (state.modelOpen ? closeModels() : openModels()))
+  $('model-search').addEventListener('input', (event) => {
+    state.modelFilter = event.target.value
+    drawModels()
+  })
+  $('model-search').addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeModels()
+    if (event.key === 'Enter' && shownModels().length) chooseModel(shownModels()[0].id)
+  })
   $('attach').addEventListener('click', () => $('attach-file').click())
   $('attach-file').addEventListener('change', (event) => {
     addFiles(event.target.files)

@@ -492,3 +492,16 @@ code, pre { font-family: var(--mono); }
   margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.45 var(--mono);
 }
 .trust-off { margin: 0; font-size: 14px; color: var(--sub); }
+.model-button { font-size: 13px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.models { display: flex; flex-direction: column; gap: 6px; padding: 4px 0 6px; }
+.models input[type="search"] {
+  border: 1px solid var(--card-line); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 14px;
+  background: transparent; color: inherit;
+}
+.model-items { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow: auto; }
+.model-item {
+  width: 100%; display: flex; justify-content: space-between; gap: 12px; border: 0; background: transparent;
+  color: inherit; font: inherit; font-size: 14px; text-align: left; padding: 6px 8px; border-radius: 6px; cursor: pointer;
+}
+.model-item:hover, .model-item[aria-selected="true"] { background: var(--card-line); }
+.model-group { color: var(--sub); font-size: 12px; white-space: nowrap; }

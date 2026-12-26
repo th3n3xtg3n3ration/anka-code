@@ -33,7 +33,13 @@
 <div class="attachments" id="attachments" hidden></div>
 <label class="sr" for="ask" data-t="composer_label"></label>
 <textarea id="ask" rows="1" data-tp="composer_placeholder"></textarea>
+<div class="models" id="models" hidden>
+<input type="search" id="model-search" data-tp="model_search" autocomplete="off">
+<ul class="model-items" id="model-items" role="listbox"></ul>
+<p class="trust-off" id="model-empty" hidden></p>
+</div>
 <div class="composer-row">
+<button type="button" class="btn link model-button" id="model-button" aria-haspopup="listbox" aria-expanded="false"></button>
 <button type="button" class="btn link" id="attach" data-t="attach"></button>
 <label class="mode"><span class="sr" data-t="mode_label"></span><select id="mode"></select></label>
 <span class="grow"></span>

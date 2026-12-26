@@ -1036,3 +1036,37 @@ def test_an_answer_waits_while_the_project_is_working(own_files, desk):
     api._projects[str(project)].conversations[conversation]["state"] = "working"
     result = api.call("trust_answer", {"root": str(project), "yes": True})
     assert result["ok"] is False and "Wait until" in result["error"]
+
+
+def test_the_model_chosen_for_a_conversation_goes_with_its_requests(project, desk, monkeypatch):
+    from anka.desktop import api as api_module
+
+    listed = [{"id": "anka-test/model-a", "group": "own"}]
+    monkeypatch.setattr(api_module, "_usable_models", lambda: listed)
+    api = desk(project, "Hello there.")
+    conversation = start_conversation(api, project)
+    assert api.call("models", {"conversation": conversation}) == {
+        "ok": True,
+        "models": listed,
+        "current": "",
+    }
+    refused = api.call("set_model", {"conversation": conversation, "model": "other/model"})
+    assert refused["ok"] is False and "not available" in refused["error"]
+    assert api.call("set_model", {"conversation": conversation, "model": "anka-test/model-a"}) == {
+        "ok": True
+    }
+    sent = []
+
+    class Record:
+        def send(self, method, params, done):
+            sent.append(params)
+
+    monkeypatch.setattr(api, "_engine", lambda _project: Record())
+    assert api.call("send", {"conversation": conversation, "text": "hi"}) == {"ok": True}
+    assert sent[0]["_meta"] == {"model": "anka-test/model-a"}
+    assert api.call("set_model", {"conversation": conversation, "model": ""}) == {"ok": True}
+    api._projects[str(project)].conversations[conversation]["state"] = (
+        "idle"  # The fake engine never ends a turn.
+    )
+    assert api.call("send", {"conversation": conversation, "text": "hi"}) == {"ok": True}
+    assert sent[1]["_meta"] == {"model": ""}  # Auto: the child keeps its default.

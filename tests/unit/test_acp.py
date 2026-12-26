@@ -480,3 +480,13 @@ async def test_the_choices_go_to_an_editor_that_asked_for_checks(project, editor
     silent.choose(await silent.permission(), "yes")
     assert "result" in await silent.answer(turn)
     assert not silent.updates("anka_check")
+
+
+def test_only_a_plain_model_name_from_the_window_is_taken_for_a_prompt():
+    from anka.cli.acp import _choice
+
+    assert _choice({"_meta": {"model": "anka-test/model-a:free"}}) == "anka-test/model-a:free"
+    assert _choice({"_meta": {"model": "x; rm -rf ~"}}) == ""
+    assert _choice({"_meta": {"model": 3}}) == ""
+    assert _choice({"_meta": "model-a"}) == ""
+    assert _choice({}) == ""
