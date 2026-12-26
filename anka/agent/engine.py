@@ -104,7 +104,7 @@ MAX_STEPS = 80
 logger = logging.getLogger("anka.agent.engine")
 
 MAX_OUTPUT_TOKENS = 8_192
-KEPT_MARK = re.compile(rf"{KEPT_PREFIX}([0-9a-f]{{16}})")
+KEPT_MARK = re.compile(rf"{KEPT_PREFIX}([0-9a-f]{{8}})")
 # How often a model that said nothing is asked again, in other words, before the turn ends.
 MAX_EMPTY_REPLIES = 3
 EMPTY_NOTE = (
@@ -1738,11 +1738,11 @@ def _is_local(model: str) -> bool:
 
 
 def _left_out_mark(message: AnkaMessage) -> str:
+    # As short as the plain mark was: every request sends all of them again.
     kept = message.metadata.get("saved")
-    again = f'Read them with read_file path "{KEPT_PREFIX}{kept}", or call the tool again.'
     if not kept:
-        again = "Call the tool again if you need them."
-    return f"[{len(message.content)} characters left out here to save room. {again}]"
+        return f"[{len(message.content)} characters left out here. Call the tool again.]"
+    return f'[{len(message.content)} characters left out here; read_file path "{KEPT_PREFIX}{kept}" gives them]'
 
 
 def _message(stored: Dict[str, Any]) -> AnkaMessage:

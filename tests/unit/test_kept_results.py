@@ -9,7 +9,7 @@ from anka.protocols.messages import MessageRole
 from tests.scripted import MODEL, call
 from tests.unit.test_agent import make, project  # noqa: F401  (the fixture)
 
-KEPT = re.compile(r"saved:([0-9a-f]{16})")
+KEPT = re.compile(r"saved:([0-9a-f]{8})")
 
 
 def kept_id(request):
@@ -70,13 +70,13 @@ def test_only_this_sessions_results_can_be_read(tmp_path):
     stored = manager.read_result(found)
     assert "abcdef123456" not in stored and "sk-ant-abcdefghijklmnop" not in stored
     assert manager.read_result("../" + found) is None
-    assert manager.read_result("0" * 16) is None
+    assert manager.read_result("0" * 8) is None
     manager.remove(manager.get_or_create_session().session_id)
     assert manager.read_result(found) is None
 
 
 async def test_an_unknown_kept_result_is_an_error_not_a_file(project):  # noqa: F811
-    replies = [call("read_file", path="saved:0123456789abcdef"), "Done."]
+    replies = [call("read_file", path="saved:01234567"), "Done."]
     agent, gateway, _events = make(project, *replies)
     await agent.run("look", model=MODEL)
     assert "no kept result" in gateway.results()[-1]

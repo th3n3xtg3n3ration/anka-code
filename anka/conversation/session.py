@@ -24,7 +24,7 @@ SESSION_ID = r"[A-Za-z0-9_.-]{1,128}"
 SHOWN_CHARS = 120
 # A result that is cut or left out is kept in full, up to this many characters.
 MAX_KEPT_CHARS = 2_000_000
-KEPT_ID = re.compile(r"[0-9a-f]{16}")
+KEPT_ID = re.compile(r"[0-9a-f]{8}")
 # İ, ı, the Kelvin sign, and the dot above, as they are and as JSON escapes them.
 FOLDED_TO_PLAIN = (
     "\u0130",
@@ -256,7 +256,9 @@ class SessionManager:
         """
         folder = self.session_folder(self.get_or_create_session().session_id) / "results"
         folder.mkdir(parents=True, exist_ok=True)
-        kept_id = uuid.uuid4().hex[:16]
+        kept_id = uuid.uuid4().hex[:8]
+        while (folder / f"{kept_id}.txt").exists():  # Short ids: a new one never takes an old one.
+            kept_id = uuid.uuid4().hex[:8]
         (folder / f"{kept_id}.txt").write_text(redact(text[:MAX_KEPT_CHARS]), encoding="utf-8")
         return kept_id
 
