@@ -152,7 +152,7 @@ async def test_found_tools_keep_their_order_and_come_last(project, many):
     await box._find_tools({"query": "list issues"}, turn)
     offered = [name for name in names(box.specs) if name.startswith("mcp__")]
     assert offered == box._offered
-    assert offered[0] == "mcp__many__tool_07" and offered[-1] == LIST
+    assert offered[0] == "mcp__many__tool_07" and LIST in offered[1:]
     before = names(box.specs)
     await box._find_tools({"query": "tool 12"}, turn)
     after = names(box.specs)

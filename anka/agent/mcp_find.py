@@ -95,11 +95,13 @@ def search(tools: Sequence[McpTool], query: str) -> List[McpTool]:
 
 
 def _hits(word: str, text: str) -> int:
-    """How many words of the text are the word, or begin alike when both are long enough."""
+    """Two for each word of the text that is the word, one for each that begins alike."""
     found = 0
     for item in WORD.findall(CAMEL.sub(" ", text).lower()):
         alike = item.startswith(word) or word.startswith(item)
-        if item == word or (alike and min(len(item), len(word)) >= 4):
+        if item == word:
+            found += 2
+        elif alike and min(len(item), len(word)) >= 4:
             found += 1
     return found
 
