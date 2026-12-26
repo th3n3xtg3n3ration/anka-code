@@ -77,6 +77,10 @@ Pencere mi istersin? `anka desktop` açar. Tarayıcıda bir sayfa değil, bir uy
 
 <p align="center"><sub>Örnek verilerle Anka Desktop.</sub></p>
 
+![Anka Desktop içinde bir plan: eksik bir durum, eski metinle bitmiş iki görev ve her gereksinimin durumu](docs/assets/spec.png)
+
+<p align="center"><sub>Söylemeyi unuttuğun durum ve değişen bir cümlenin hangi bitmiş işe dokunduğu. Örnek verilerle.</sub></p>
+
 ## Neler yapar
 
 **Sen konuşursun, o yapar**

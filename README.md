@@ -77,6 +77,10 @@ installs what it needs after asking.
 
 <p align="center"><sub>Anka Desktop with example data.</sub></p>
 
+![A plan in Anka Desktop: a missing case, two tasks finished with the old text, and each requirement with its state](docs/assets/spec.png)
+
+<p align="center"><sub>What you did not say, and which finished work a changed sentence touches. Example data.</sub></p>
+
 ## What it does
 
 **You talk, it works**
