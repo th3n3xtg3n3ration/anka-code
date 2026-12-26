@@ -1,15 +1,36 @@
-"""The console's language. English texts are the keys of the translations."""
+"""The console's language. English texts are the keys of the translations.
+
+Turkish is kept here; the other languages are in ``languages/<code>.json``. A text
+that a language does not have yet is shown in English.
+"""
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import subprocess
 import sys
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Dict
 
 from anka.workspace import atomic_write, config_root
 
-LANGUAGES = {"en": "English", "tr": "Türkçe"}
+LANGUAGES = {
+    "en": "English",
+    "tr": "Türkçe",
+    "de": "Deutsch",
+    "es": "Español",
+    "fr": "Français",
+    "it": "Italiano",
+    "pt": "Português",
+    "ru": "Русский",
+    "zh": "简体中文",
+    "ja": "日本語",
+    "ko": "한국어",
+}
+FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
     # The box
@@ -1057,9 +1078,22 @@ class _Current:
     code = "en"
 
 
+@lru_cache(maxsize=None)
+def texts(code: str) -> Dict[str, str]:
+    """The translations of one language, by their English text."""
+    if code == "tr":
+        return TURKISH
+    if code == "en" or code not in LANGUAGES:
+        return {}
+    try:
+        return json.loads((FOLDER / f"{code}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # English is better than no console.
+        return {}
+
+
 def t(english: str, /, **values: Any) -> str:
     """Return a text in the console's language, with its values filled in."""
-    shown = TURKISH.get(english, english) if _Current.code == "tr" else english
+    shown = texts(_Current.code).get(english, english)
     return shown.format(**values) if values else shown
 
 
@@ -1092,13 +1126,21 @@ def load() -> None:
     _Current.code = code if code in LANGUAGES else _system_language()
 
 
+def _known(name: str) -> str:
+    """The language of a name such as ``de_AT.UTF-8`` or ``zh-Hans-CN``, if Anka speaks it."""
+    code = re.split(r"[^a-z]", name.strip().lower(), maxsplit=1)[0]
+    return code if code in LANGUAGES else ""
+
+
 def _system_language() -> str:
-    chosen = os.environ.get("ANKA_LANG", "").lower()[:2]
-    if chosen in LANGUAGES:
+    chosen = _known(os.environ.get("ANKA_LANG", ""))
+    if chosen:
         return chosen
-    for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
-        if os.environ.get(name, "").lower().startswith("tr"):
-            return "tr"
+    # The first of these that is set decides, as in other programs.
+    names = (os.environ.get(name, "") for name in ("LC_ALL", "LC_MESSAGES", "LANG"))
+    code = _known(next((name for name in names if name), ""))
+    if code and code != "en":
+        return code
     if sys.platform == "darwin":  # Terminals often leave LANG at English there.
         try:
             languages = subprocess.run(
@@ -1110,6 +1152,5 @@ def _system_language() -> str:
             ).stdout
         except (OSError, subprocess.SubprocessError):
             return "en"
-        if languages.replace("(", "").strip().strip('"').lower().startswith("tr"):
-            return "tr"
+        return _known(languages.lstrip('( \n\t"')) or "en"
     return "en"

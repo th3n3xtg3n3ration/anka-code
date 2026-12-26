@@ -17,7 +17,6 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Sequence, Tuple
 
 from anka.agent.research import HELPER_TOOLS
-from anka.cli.ui.style import printable
 from anka.execution.changes import FileChange
 from anka.execution.isolation import isolation_available
 
@@ -106,7 +105,8 @@ def write_tools() -> Tuple[str, ...]:
 
 def clean(text: Any, limit: int) -> str:
     """One line of printable text, cut to a limit."""
-    return printable(" ".join(str(text or "").split()))[:limit]
+    line = " ".join(str(text or "").split())[:limit]
+    return "".join(char if char.isprintable() else "�" for char in line)
 
 
 @dataclass

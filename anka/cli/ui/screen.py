@@ -28,9 +28,10 @@ from rich.text import Text
 
 from anka.agent.images import clipboard_image
 from anka.cli.language import t
-from anka.cli.ui.composer import ComposerState, Status, TerminalComposer, _clip, rounded
+from anka.cli.ui.composer import ComposerState, Status, TerminalComposer, rounded
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.select import MenuView, Option
+from anka.cli.ui.style import clip
 
 FRAME_SECONDS = 0.1
 # Terminals that know this mode show a redraw at once instead of flickering.
@@ -166,7 +167,7 @@ class Screen(TerminalComposer):
         rows: StyleAndTextTuples = []
         for text in [*self.waiting, *self.later][-4:]:
             when = "next: {text}" if text in self.waiting else "then: {text}"
-            line = t(when, text=_clip(" ".join(text.split()), width))
+            line = t(when, text=clip(" ".join(text.split()), width))
             rows.append(("class:muted", f"  {line}\n"))
         style, last = rows[-1][:2]
         return [*rows[:-1], (style, last.rstrip("\n"))]
@@ -367,7 +368,7 @@ class Screen(TerminalComposer):
     async def _search_history(self) -> None:
         entries = list(dict.fromkeys(reversed(list(self.buffer.history.get_strings()))))[:500]
         options = [
-            Option(entry, _clip(" ".join(entry.split()), max(20, self._columns() - 8)))
+            Option(entry, clip(" ".join(entry.split()), max(20, self._columns() - 8)))
             for entry in entries
         ]
         choice = await self.choose_async(t("Earlier requests"), options)

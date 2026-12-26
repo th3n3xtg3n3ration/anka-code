@@ -1,4 +1,4 @@
-"""The console's two languages."""
+"""The console's languages."""
 
 import ast
 import re
@@ -12,8 +12,9 @@ from anka.cli.commands import COMMAND_LIST
 from anka.cli.ui.agent_view import BUSY_LABELS, EDITING
 from anka.cli.ui.composer import HINTS, MODES
 from anka.cli.ui.palette import MASCOTS, PALETTES
+from anka.cli.ui.style import clip, pad
 
-FIELD = re.compile(r"\{(\w+)\}")
+FIELD = re.compile(r"\{(\w+)")
 
 
 def shown_texts():
@@ -59,7 +60,7 @@ def test_the_language_is_found_and_remembered(monkeypatch):
     monkeypatch.setattr(language.sys, "platform", "linux")
     for name in ("LC_ALL", "LC_MESSAGES"):
         monkeypatch.delenv(name, raising=False)
-    for value, code in (("tr_TR.UTF-8", "tr"), ("de_DE.UTF-8", "en"), ("", "en")):
+    for value, code in (("tr_TR.UTF-8", "tr"), ("de_AT.UTF-8", "de"), ("kok_IN", "en"), ("", "en")):
         monkeypatch.setenv("LANG", value)
         language.load()
         assert language.current() == code
@@ -69,3 +70,42 @@ def test_the_language_is_found_and_remembered(monkeypatch):
     assert language.t("not a known text") == "not a known text"
     with pytest.raises(ValueError, match="en, tr"):
         language.use("xx")
+
+
+OTHERS = [code for code in language.LANGUAGES if code not in ("en", "tr")]
+
+
+@pytest.mark.parametrize("code", OTHERS)
+def test_every_language_is_complete_and_keeps_the_values(code):
+    texts = language.texts(code)
+    assert set(language.TURKISH) - set(texts) == set()
+    assert set(texts) - set(language.TURKISH) == set()  # Left over from a text that changed.
+    for english, shown in texts.items():
+        assert sorted(FIELD.findall(shown)) == sorted(FIELD.findall(english)), english
+        assert shown.strip(), english
+        for command in re.findall(r"(?<!\S)/[a-z]+|--[a-z][a-z-]+", english):
+            assert command in shown, english
+
+
+@pytest.mark.parametrize("code", OTHERS)
+def test_every_text_can_be_filled_in(monkeypatch, code):
+    monkeypatch.setattr(language._Current, "code", code)
+    for english in language.texts(code):
+        language.t(english, **{name: 1 for name in FIELD.findall(english)})
+
+
+def test_a_damaged_file_leaves_english(monkeypatch, tmp_path):
+    (tmp_path / "de.json").write_text("{", encoding="utf-8")
+    monkeypatch.setattr(language, "FOLDER", tmp_path)
+    monkeypatch.setattr(language._Current, "code", "de")
+    language.texts.cache_clear()
+    try:
+        assert language.t("Ready") == "Ready"
+    finally:
+        language.texts.cache_clear()
+
+
+def test_wide_letters_take_two_columns():
+    assert pad("完了", 6) == "完了  "
+    assert clip("変更を確認します", 7) == "変更を…"
+    assert clip("Ready", 5) == "Ready" and clip("Ready now", 5) == "Read…"

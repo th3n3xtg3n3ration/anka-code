@@ -10,6 +10,9 @@ New for you:
 - `anka screen [--open]` shows a project's work on a local, read-only page: the running plan, the
   task queue, specs, changes and sessions. It listens on this computer only, behind an address
   that is new each time, and never starts programs that a repository names in its Git settings.
+- The console and the screen speak nine more languages: German, Spanish, French, Italian,
+  Brazilian Portuguese, Russian, Simplified Chinese, Japanese and Korean, next to English and
+  Turkish. Anka starts in the language of your computer; `/language en` brings English back.
 - Sub-agents: the model can give up to four whole tasks to sub-agents that work at the same time
   and share one budget. Those that write work on a copy and can run tests in the sandbox. Nothing
   reaches your project before each file passes your usual approval. `/agents` lists them.

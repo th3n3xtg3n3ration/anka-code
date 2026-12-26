@@ -92,7 +92,7 @@ anka
 - **VS Code'da çalışır.** [Eklenti](editors/vscode), sorup sürdürmek için bir panel açar ve test
   edilen her değişikliği fark olarak gösterir.
 - **Betiklere uyar.** `anka run --json` yama ve test sonucuyla yanıt verir.
-- **Türkçe ve İngilizce konuşur.** `/language` ile değiştirirsin.
+- **Senin dilini konuşur.** Konsol on bir dilde; `/language` ile değiştirirsin.
 
 ![Anka farkı gösterip düzenlemeden önce soruyor](docs/assets/question.png)
 

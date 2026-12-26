@@ -64,6 +64,9 @@ version = { attr = "anka.__version__" }
 [tool.setuptools.packages.find]
 include = ["anka*"]
 
+[tool.setuptools.package-data]
+"anka.cli" = ["languages/*.json"]
+
 [tool.pytest.ini_options]
 addopts = "-ra"
 asyncio_mode = "auto"

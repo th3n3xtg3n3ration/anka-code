@@ -76,7 +76,7 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `/mode [ask\|auto\|plan]` | Ask before edits, edit freely, or only plan |
 | `/model [model-id]` | Choose the model; the choice is remembered |
 | `/theme [name]` | Colors and mascot, with a preview |
-| `/language [en\|tr]` | Language of the console |
+| `/language [code]` | Language of the console: `en`, `tr`, `de`, `es`, `fr`, `it`, `pt`, `ru`, `zh`, `ja`, `ko` |
 | `/login [provider]` | Save a provider API key |
 | `/mcp [restart]` | Tools from MCP servers, and starting them again |
 | `/permissions` | What you allowed for good, and taking it back |
@@ -85,9 +85,11 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `/help` | Show this help |
 | `/exit` | Leave Anka |
 
-The console starts in Turkish when the computer's language is Turkish, otherwise
-in English. `/language tr` and `/language en` switch, and the choice is
-remembered. Windows under 60 columns and terminals without colors show the
+The console starts in the language of the computer if it speaks it, otherwise in
+English: English, Turkish, German, Spanish, French, Italian, Brazilian Portuguese,
+Russian, Simplified Chinese, Japanese, and Korean. `/language de` switches, and the
+choice is remembered. Answers come in the language you write in, whatever the console
+speaks. Windows under 60 columns and terminals without colors show the
 console without the mascot.
 
 `/rewind` lists the requests of this session. Choosing one brings back the
@@ -851,7 +853,7 @@ or a signing program (`gpg.program`) is not committed to; the console says why. 
 that is not the top of a Git repository is skipped.
 
 Conversations, the queue, restore points, and history are kept in `~/.anka`.
-`ANKA_CONFIG_DIR` moves that folder, `ANKA_LANG=en|tr` sets the first language.
+`ANKA_CONFIG_DIR` moves that folder, `ANKA_LANG=de` sets the first language.
 
 ## REST API
 

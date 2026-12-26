@@ -115,7 +115,7 @@ COMMAND_LIST = (
         "[low|medium|high|off]",
     ),
     Command("/theme", "Colors and mascot, with a preview", "Settings", "[name]"),
-    Command("/language", "Language of the console", "Settings", "[en|tr]", anytime=True),
+    Command("/language", "Language of the console", "Settings", "[code]", anytime=True),
     Command("/login", "Save a provider API key", "Settings", "[provider]"),
     Command("/mcp", "Tools from MCP servers, and starting them again", "Settings", "[restart]"),
     Command(

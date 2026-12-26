@@ -19,6 +19,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.24.
 | `anka review` | Only committed changes, up to 150,000 characters of diff. Tried with stand-ins for GitHub, not yet on real pull requests. |
 | `anka acp` | Not tried in a real editor yet. |
 | Notes | Kept by the path of the project, so a moved project starts without them. |
+| Languages of the console | Translations other than Turkish and English were written by a model and not yet read by native speakers. Corrections are welcome in `anka/cli/languages`. Languages written from right to left are missing. |
 | PDF | Text only: no pictures, and tables lose their shape. |
 | Linters | Only new lines of a linter's output count as new problems, so an old problem can show up again when its text changes. |
 | Imports | After an edit, Anka names the files that import the changed one, for Python, JavaScript, and TypeScript only, judged by their import lines. |

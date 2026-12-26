@@ -13,9 +13,11 @@ from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import HSplit, Layout, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.styles import Style
+from rich.cells import cell_len
 
 from anka.cli.language import t
 from anka.cli.ui.palette import LOOK
+from anka.cli.ui.style import pad
 
 VISIBLE = 10
 
@@ -78,14 +80,14 @@ class MenuView:
         parts: StyleAndTextTuples = [("class:title", self.title)]
         parts.append(("class:hint", f"  {self.filter}\n" if self.filter else "\n"))
         first = min(max(0, self.index - VISIBLE // 2), max(0, len(options) - VISIBLE))
-        width = max((len(option.label) for option in options), default=0)
+        width = max((cell_len(option.label) for option in options), default=0)
         for position in range(first, min(first + VISIBLE, len(options))):
             option = options[position]
             current = position == self.index
             style = "class:band class:current" if current else "class:option"
-            label = f"{'❯' if current else ' '} {option.label.ljust(width)}"
+            label = f"{'❯' if current else ' '} {pad(option.label, width)}"
             hint = f"   {option.hint}" if option.hint else ""
-            gap = max(3, self.columns() - len(label) - len(hint) - len(option.key))
+            gap = max(3, self.columns() - cell_len(label) - cell_len(hint) - len(option.key))
             band = "class:band " if current and self.columns() else ""
             parts.append((style, label))
             parts.append((f"{band}class:hint", f"{hint}{' ' * gap}{option.key}\n"))

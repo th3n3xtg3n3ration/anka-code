@@ -154,6 +154,7 @@ must never be committed to a repository.
 
 ## Texts
 
-English texts are written in the code and are the keys of the Turkish ones in
-`anka/cli/language.py`. Pass every text the console shows through `t()`; a test
-fails when a translation is missing. Texts for the model stay English.
+English texts are written in the code and are the keys of the translations: Turkish in
+`anka/cli/language.py`, the others in `anka/cli/languages/<code>.json`. Pass every text
+the console shows through `t()`; a test fails when a translation is missing. Texts for
+the model stay English. For a new language, add its file and its name in `LANGUAGES`.

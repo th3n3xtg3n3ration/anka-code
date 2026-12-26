@@ -92,7 +92,7 @@ anka
 - **Works in VS Code.** [An extension](editors/vscode) has a panel to ask and go on, and
   shows each tested change as a diff.
 - **Fits into scripts.** `anka run --json` answers with a patch and a test result.
-- **Speaks English and Turkish.** `/language` switches.
+- **Speaks your language.** The console comes in eleven languages; `/language` switches.
 
 ![Anka shows a diff and asks before editing](docs/assets/question.png)
 

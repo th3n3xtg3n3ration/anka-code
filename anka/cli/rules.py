@@ -10,7 +10,7 @@ from rich.text import Text
 from anka.agent.policy import HIDDEN, NARROWED, UNCLEAR, Policy, Rule, Verdict, take_apart
 from anka.cli.language import t
 from anka.cli.ui.palette import LOOK
-from anka.cli.ui.style import printable
+from anka.cli.ui.style import pad, printable
 
 
 def _color(level: str) -> str:
@@ -28,9 +28,9 @@ def render_rules(console: Console, policy: Policy, settings: str) -> None:
         console.print(Text(text, LOOK.muted))
     for level in ("deny", "ask", "allow"):
         for rule in (rule for rule in policy.rules if rule.level == level):
-            console.print(Text.assemble((f"{t(level):<6} ", _color(level)), _named(rule)))
+            console.print(Text.assemble((f"{pad(t(level), 6)} ", _color(level)), _named(rule)))
     for rule in policy.only:
-        console.print(Text.assemble((f"{t('only'):<6} ", LOOK.warn), _named(rule)))
+        console.print(Text.assemble((f"{pad(t('only'), 6)} ", LOOK.warn), _named(rule)))
     if policy.ignored:
         names = printable(", ".join(policy.ignored))
         console.print(

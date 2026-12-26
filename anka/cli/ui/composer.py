@@ -34,6 +34,7 @@ from prompt_toolkit.layout.processors import (
 )
 from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.styles import DynamicStyle, Style
+from rich.cells import cell_len
 from rich.console import Console
 from rich.padding import Padding
 from rich.rule import Rule
@@ -44,7 +45,7 @@ from anka.cli.language import t
 from anka.cli.ui.mascot import HEIGHT, WIDTH, picture
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.select import Menu, Option, menu_style
-from anka.cli.ui.style import gutter, printable
+from anka.cli.ui.style import clip, gutter, pad, printable
 from anka.workspace_index import WorkspaceIndex
 
 # The box is drawn below the output and needs no cursor position. Asking for it
@@ -341,17 +342,19 @@ class TerminalComposer:
         if status.steps and room >= 50:
             cells = 10
             filled = round(cells * status.done / status.steps)
-            step = f"{_clip(status.step, room // 3)}  " if status.step and room >= 70 else ""
+            step = f"{clip(status.step, room // 3)}  " if status.step and room >= 70 else ""
             right = [
                 ("class:muted", step),
                 ("class:accent", "━" * filled),
                 ("class:faint", "━" * (cells - filled)),
                 ("class:muted", f" {min(status.done + 1, status.steps)}/{status.steps}"),
             ]
-        used = sum(len(part[1]) for part in right)
-        title = _clip(t(status.title), max(8, room - used - min(len(status.detail), room // 3) - 4))
-        detail = _clip(status.detail, max(0, room - used - len(title) - 4))
-        gap = max(0, room - used - len(title) - len(detail) - 2)
+        used = sum(cell_len(part[1]) for part in right)
+        title = clip(
+            t(status.title), max(8, room - used - min(cell_len(status.detail), room // 3) - 4)
+        )
+        detail = clip(status.detail, max(0, room - used - cell_len(title) - 4))
+        gap = max(0, room - used - cell_len(title) - cell_len(detail) - 2)
         style = {"happy": "class:good", "sad": "class:bad"}.get(status.mood, "class:title")
         return [(style, title), ("class:muted", f"  {detail}{' ' * gap}"), *right]
 
@@ -368,13 +371,13 @@ class TerminalComposer:
         index = (state.complete_index if state is not None else None) or 0
         first = min(max(0, index - self.MENU_ROWS // 2), max(0, len(completions) - self.MENU_ROWS))
         shown = completions[first : first + self.MENU_ROWS]
-        name_width = min(36, max(len(item.display_text) for item in completions) + 2)
+        name_width = min(36, max(cell_len(item.display_text) for item in completions) + 2)
         room = self._columns() - name_width - 4
         rows: StyleAndTextTuples = []
         for position, item in enumerate(shown, start=first):
             style = "class:entry.current" if position == index else "class:entry.name"
-            rows.append((style, f"  {_clip(item.display_text, name_width).ljust(name_width)}"))
-            rows.append(("class:muted", f"{_clip(item.display_meta_text, max(0, room))}\n"))
+            rows.append((style, f"  {pad(clip(item.display_text, name_width), name_width)}"))
+            rows.append(("class:muted", f"{clip(item.display_meta_text, max(0, room))}\n"))
         rows.append(
             (
                 "class:muted",
@@ -395,9 +398,9 @@ class TerminalComposer:
         hint = self.status().hint
         mode = t(MODES[state.mode])
         left = hint or mode + ("  ⇧Tab" if width >= 60 else "")
-        right_parts = [_clip(state.model_name, 32)]
+        right_parts = [clip(state.model_name, 32)]
         if width >= 90 and state.git_branch not in {"", "no git"}:
-            right_parts.insert(0, _clip(state.git_branch, 28))
+            right_parts.insert(0, clip(state.git_branch, 28))
         if state.queued:
             right_parts.insert(0, t("{count} queued", count=state.queued))
         if state.context >= 0.01 and width >= 60:
@@ -591,7 +594,3 @@ class TerminalComposer:
     async def _disarm_exit(self) -> None:
         await asyncio.sleep(2.05)
         self.app.invalidate()
-
-
-def _clip(text: str, width: int) -> str:
-    return text if len(text) <= width else text[: max(0, width - 1)] + "…"

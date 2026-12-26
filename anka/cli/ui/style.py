@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List
 
+from rich.cells import cell_len, set_cell_size
 from rich.console import Console, ConsoleOptions, RenderResult
 from rich.markdown import CodeBlock, Heading, Markdown
 from rich.segment import Segment
@@ -151,3 +152,15 @@ def split_complete_blocks(text: str) -> int:
         elif not fenced and not line.strip() and line.endswith("\n"):
             end = position
     return end
+
+
+def clip(text: str, width: int) -> str:
+    """Cut a text to ``width`` columns; Chinese, Japanese and Korean letters take two."""
+    if cell_len(text) <= width:
+        return text
+    return set_cell_size(text, max(0, width - 1)) + "…"
+
+
+def pad(text: str, width: int) -> str:
+    """Fill a text up to ``width`` columns."""
+    return text + " " * max(0, width - cell_len(text))
