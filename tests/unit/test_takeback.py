@@ -607,3 +607,13 @@ def test_a_take_back_is_known_to_why_and_redo_has_nothing_to_bring(tmp_path):
     assert files(root)["a.txt"] == b"one\na line that is long enough\n"
     with pytest.raises(RuntimeError, match="nothing to redo"):
         redo.redo()
+
+
+def test_requests_keep_their_order_while_the_clock_stands_still(tmp_path, monkeypatch):
+    root, store = workspace(tmp_path)
+    monkeypatch.setattr("anka.execution.checkpoint.time.time_ns", lambda: 1_000)
+    for number in range(12):
+        request(store, f"request {number}", {"a.txt": f"{number}\n".encode()})
+    for number in reversed(range(1, 12)):
+        store.undo()
+        assert (root / "a.txt").read_bytes() == f"{number - 1}\n".encode()

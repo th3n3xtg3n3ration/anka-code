@@ -325,6 +325,20 @@ class CheckpointStore:
         )
 
 
+_last_moment = 0
+
+
+def _moment() -> int:
+    """The time for a name, always later than the one before.
+
+    The clock of Windows stands still for some milliseconds, and two requests with the same time
+    would be sorted by chance: undo would then take back the wrong one first.
+    """
+    global _last_moment
+    _last_moment = max(time.time_ns(), _last_moment + 1)
+    return _last_moment
+
+
 def _state(path: Path) -> Optional[str]:
     """Return the hash of a file, or None when nothing is there."""
     if path.is_file():
@@ -361,7 +375,7 @@ class RollingCheckpoint:
         self.store = store
         self.description = description
         self.task = task
-        self.id = f"{time.time_ns():020d}-{uuid.uuid4().hex[:6]}"
+        self.id = f"{_moment():020d}-{uuid.uuid4().hex[:6]}"
         self.directory = store.directory / self.id
         # Without the content of large files, which only the disk holds.
         self.before: Dict[str, Optional[bytes]] = {}
