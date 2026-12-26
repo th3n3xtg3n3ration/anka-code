@@ -27,7 +27,7 @@ from rich.table import Table
 from rich.text import Text
 
 from anka import __version__
-from anka.agent import specs
+from anka.agent import properties, specs
 from anka.agent.documents import find_documents
 from anka.agent.images import load_image
 from anka.agent.mcp import McpError
@@ -55,7 +55,7 @@ from anka.cli.machine import (
 )
 from anka.cli.rules import explain, parts_of, render_rules
 from anka.cli.shell import AnkaInteractiveShell
-from anka.cli.specs import run_unattended, said, show_specs
+from anka.cli.specs import make_ask, run_unattended, said, show_checks, show_specs
 from anka.cli.ui.keys import Keys
 from anka.cli.ui.spending import render_overview, shares
 from anka.cli.ui.style import make_console, printable
@@ -74,7 +74,7 @@ from anka.execution.trajectory import check_path
 from anka.execution.untested import places
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.execution.worker import TaskWorker
-from anka.gateway import EFFORTS, ledger, resolve_default_model
+from anka.gateway import EFFORTS, AIGateway, ledger, resolve_default_model
 from anka.github import (
     GitHubError,
     comment,
@@ -1276,6 +1276,34 @@ if HAS_TYPER:
             console.print(f"[red]{escape(said(exc))}[/red]")
             raise typer.Exit(code=1) from exc
         if not done:
+            raise typer.Exit(code=1)
+
+    @spec_app.command("check")
+    def spec_check_cmd(
+        name: str = typer.Argument(..., help="Name of the spec"),
+        only: str = typer.Option(
+            "", "--requirement", "-r", help="Only this requirement, such as 2"
+        ),
+        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),
+        root: Optional[Path] = ROOT_OPTION,
+    ) -> None:
+        """Write one property test per requirement, run it, and keep the results beside the spec."""
+        console, workspace = make_console(), resolve_workspace(root)
+        gateway = AIGateway(credential_manager=CredentialManager())
+        try:
+            spec = specs.find_spec(workspace, name)
+            outcomes = asyncio.run(
+                properties.check(
+                    spec,
+                    make_ask(gateway, model or gateway.default_model()),
+                    only=only,
+                )
+            )
+        except specs.SpecError as exc:
+            console.print(f"[red]{escape(said(exc))}[/red]")
+            raise typer.Exit(code=1) from exc
+        show_checks(console, outcomes)
+        if any(item.verdict != properties.HOLDS for item in outcomes):
             raise typer.Exit(code=1)
 
     @app.command("work")

@@ -318,7 +318,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka watch` | Run the affected tests after each save, and offer to fix failures (`--fix`, `--budget`, `--model`, `--root`) |
 | `anka ci` | Fix what the failed GitHub checks of this branch complain about |
 | `anka comments [number]` | Work through the open review comments of this branch's pull request (`--everyone` also reads people outside the project) |
-| `anka spec list\|run` | List the specs, or carry out their open tasks unattended, on a copy |
+| `anka spec list\|run\|check` | List the specs, carry out their open tasks unattended on a copy, or check each requirement with generated inputs (`--requirement`, `--model`, `--root`) |
 | `anka review` | Review this branch against `--base`, or a pull request with `--pr`; reads only, `--comment` posts to GitHub, `--json` prints findings (`--budget`, `--model`, `--root`) |
 | `anka mcp login\|logout <server>` | Sign in to an MCP server on the network |
 | `anka queue add\|list\|show\|cancel` | Manage queued tasks |
@@ -398,6 +398,27 @@ window is closed or reloaded, and so do changes that you have not applied.
 change them like any file. `/spec run <name>` works on the next open task, on one you give by number,
 or with `--all` on all of them. `anka spec run <name>` does the same unattended, on a copy, and keeps
 only tested changes unless you add `--allow-untested`. Specs in `.kiro/specs` are read too.
+
+### Checking requirements with inputs nobody thought of
+
+`anka spec check <name>` (or `/spec check <name>` in the console) checks each requirement of
+`requirements.md` with a property test. The model writes one test per requirement in the project's
+own Python and pytest, using a small seeded generator that Anka writes into the test folder, so
+no dependency is added. The test runs on a copy of the project, in the sandbox. Each result is one
+of these:
+
+- **holds**: the property passes the code, and fails for at least one small change of the code
+  that the design names (for example `>=` changed to `>`). Only this result is called holds.
+- **fails for: ...**: the property failed; the input is made as small as it can be and shown.
+- **proves nothing**: the property passes changed copies of the code too. Anka asks once more for
+  a property that fails for one of them; if the second one proves nothing either, it is reported so.
+- **not checkable**: the requirement is about looks, speed or a choice a person makes, or the test
+  did not run; the reason is shown.
+- **timed out**: the test did not finish in two minutes. It is never called holds.
+
+The tests are kept in `specs/<name>/properties/`, and the results in `specs/<name>/properties.json`;
+`anka spec list` and the spec view of Anka Desktop show the last results. `--requirement 2` checks
+only the second requirement. Only Python projects are checked; other languages are not checkable yet.
 
 ## A screen of your work
 

@@ -34,7 +34,7 @@ from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
-from anka.agent import Agent, TurnReport, context_view, specs
+from anka.agent import Agent, TurnReport, context_view, properties, specs
 from anka.agent.documents import find_documents
 from anka.agent.goal import Goal, describe_goal, parse_goal, run_goal
 from anka.agent.hooks import Hooks
@@ -68,7 +68,15 @@ from anka.cli.language import counted, t
 from anka.cli.loop import REASON_BUDGET, TimedLoop, parse_interval, run_timer
 from anka.cli.notify import Notifier
 from anka.cli.rules import render_rules
-from anka.cli.specs import said, show_done, show_reopened, show_specs, show_task
+from anka.cli.specs import (
+    make_ask,
+    said,
+    show_checks,
+    show_done,
+    show_reopened,
+    show_specs,
+    show_task,
+)
 from anka.cli.ui import ComposerState
 from anka.cli.ui.agent_view import AgentView
 from anka.cli.ui.composer import MODES, Status
@@ -1436,6 +1444,8 @@ class AnkaInteractiveShell:
                 await self._spec_new(name, more.strip())
             elif action == "run":
                 await self._spec_run(name, more.strip())
+            elif action == "check":
+                await self._spec_check(name)
             elif action not in {"", "list"}:
                 raise RuntimeError(
                     t(
@@ -1498,6 +1508,16 @@ class AnkaInteractiveShell:
                 return
         ready = t("The spec is ready. /spec run {name} carries out its first task.", name=name)
         self.console.print(Text(ready, LOOK.muted))
+        offer = t(
+            "/spec check {name} writes one property test per requirement and runs it.", name=name
+        )
+        self.console.print(Text(offer, LOOK.muted))
+
+    async def _spec_check(self, name: str) -> None:
+        """Check each requirement with generated inputs; the results are kept beside the spec."""
+        spec = specs.find_spec(self.root_path, name)
+        ask = make_ask(self.gateway, self._model_name())
+        show_checks(self.console, await properties.check(spec, ask))
 
     def _spec_written(self, spec: Spec, file: str) -> None:
         text = spec.read(file)
