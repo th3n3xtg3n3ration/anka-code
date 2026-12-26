@@ -12,8 +12,8 @@ import json
 import logging
 import os
 import re
+import signal
 import subprocess
-import sys
 import threading
 import uuid
 import webbrowser
@@ -28,7 +28,7 @@ from anka import __version__
 from anka.agent.specs import SpecError, find_spec
 from anka.cli import language
 from anka.cli.language import t
-from anka.desktop.client import AcpClient, EngineError
+from anka.desktop.client import STOP_WAIT_SECONDS, AcpClient, EngineError, anka_command
 from anka.execution.checkpoint import CheckpointStore
 from anka.screen.data import ScreenData
 from anka.workspace import atomic_write, config_root
@@ -86,6 +86,27 @@ class _Project:
             on_exit=lambda: api._engine_exited(self),
             command=command,
         )
+
+
+def _end(process: subprocess.Popen) -> None:
+    """Stop a run as Ctrl+C does, so that it ends its own commands and copies first."""
+    try:
+        if os.name == "nt":
+            process.terminate()
+        else:
+            process.send_signal(signal.SIGINT)
+        process.wait(STOP_WAIT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired):
+        process.kill()
+        process.wait()
+
+
+def _is_today(stamp: Any) -> bool:
+    try:
+        moment = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return moment.astimezone().date() == datetime.now().date()
 
 
 def _now() -> str:
@@ -318,7 +339,7 @@ class Api:
             except EngineError:
                 pass  # The engine is gone; there is nothing left to refuse.
         for run in runs:
-            run.process.kill()
+            _end(run.process)
         project.engine.close()
 
     def _shutdown(self) -> None:
@@ -397,7 +418,7 @@ class Api:
                 {"sessionId": identity, "prompt": prompt},
                 lambda message: self._finished(project, identity, message),
             )
-        except EngineError:
+        except (EngineError, Refused):
             with self._cond:
                 record["state"] = "idle"
             raise
@@ -574,13 +595,12 @@ class Api:
     def _project_view(self, args: Dict[str, Any]) -> Dict[str, Any]:
         project = self._project(args)
         data = ScreenData(project.root)
-        today = datetime.now().date().isoformat()
         sessions = data.sessions()["sessions"]
         cost_today = sum(
             turn["cost_usd"]
             for item in sessions
             for turn in item["recent_turns"]
-            if str(turn["timestamp"])[:10] == today
+            if _is_today(turn["timestamp"])
         )
         queue = data.queue()
         queued = [
@@ -691,8 +711,7 @@ class Api:
         if not rest and not TASK_NUMBER.fullmatch(number):
             raise Refused(t("A task number looks like 3 or 3.1"))
         choice = ["--all"] if rest else ["--task", number]
-        command = [sys.executable, "-m", "anka.cli.main", "spec", "run", spec.name]
-        command += ["--root", str(project.root)]
+        command = anka_command("spec", "run", spec.name, "--root", str(project.root))
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         with self._cond:
             if spec.name in project.runs:

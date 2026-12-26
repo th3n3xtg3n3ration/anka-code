@@ -30,8 +30,18 @@ class EngineError(RuntimeError):
     """The engine could not start, did not answer, or answered with an error."""
 
 
-def engine_command() -> List[str]:
-    return [sys.executable, "-m", "anka.cli.main", "acp"]
+# "python -m" would look for modules in the folder it starts in, which is the project: a file
+# named yaml.py there would run. So that folder is taken off the path before anything else.
+LAUNCH = (
+    "import sys; home = sys.argv.pop(1); "
+    "sys.path[:] = [item for item in sys.path if item not in ('', '.')] + [home]; "
+    "from anka.cli.main import main; main()"
+)
+
+
+def anka_command(*arguments: str) -> List[str]:
+    """This same Anka as another process, safe to start inside any project."""
+    return [sys.executable, "-c", LAUNCH, str(Path(__file__).resolve().parents[2]), *arguments]
 
 
 class AcpClient:
@@ -47,7 +57,7 @@ class AcpClient:
         self.root = root
         self._on_message = on_message
         self._on_exit = on_exit
-        self._command = command or engine_command()
+        self._command = command or anka_command("acp")
         self._process: Optional[subprocess.Popen] = None
         self._lock = threading.Lock()
         self._next = 0

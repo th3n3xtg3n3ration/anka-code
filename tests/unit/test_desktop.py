@@ -14,6 +14,7 @@ import anka
 from anka.desktop import DesktopError, run
 from anka.desktop import api as api_module
 from anka.desktop.api import Api, _diff_lines
+from anka.desktop.client import anka_command
 from anka.workspace import config_root
 
 REPO = Path(__file__).resolve().parents[2]
@@ -279,3 +280,26 @@ def test_without_pywebview_the_window_says_how_to_install_it(monkeypatch):
     monkeypatch.setitem(sys.modules, "webview", None)
     with pytest.raises(DesktopError, match="anka-code\\[desktop\\]"):
         run(None)
+
+
+def test_a_project_cannot_put_its_own_modules_into_the_engine(project):
+    planted = "open('ran.txt', 'w').write(__name__)\n"
+    for name in ("yaml.py", "typer.py", "json.py"):
+        (project / name).write_text(planted, encoding="utf-8")
+    (project / "anka").mkdir()
+    (project / "anka" / "__init__.py").write_text(planted, encoding="utf-8")
+    result = subprocess.run(
+        anka_command("--version"), cwd=project, capture_output=True, text=True, timeout=60
+    )
+    assert anka.__version__ in result.stdout, result.stderr
+    assert not (project / "ran.txt").exists()
+
+
+def test_a_message_that_cannot_be_sent_leaves_the_conversation_free(desk, project):
+    api = desk(project, "Done.")
+    talk = api.call("new_conversation", {"root": str(project)})["conversation"]["id"]
+    api._projects[str(project)].engine._command = [str(project / "missing")]
+    api._projects[str(project)].engine.close()
+    api._projects[str(project)].conversations[talk] = {"id": talk, "title": "", "state": "idle"}
+    assert not api.call("send", {"conversation": talk, "text": "hi"})["ok"]
+    assert api._projects[str(project)].conversations[talk]["state"] == "idle"

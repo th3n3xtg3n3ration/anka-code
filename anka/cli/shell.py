@@ -11,7 +11,6 @@ import re
 import shutil
 import signal
 import subprocess
-import sys
 import time
 from contextlib import contextmanager
 from datetime import date, datetime
@@ -987,7 +986,9 @@ class AnkaInteractiveShell:
 
     async def _command_desktop(self, _argument: str) -> None:
         """Open the desktop window in its own process, so the console keeps working."""
-        command = [sys.executable, "-m", "anka.cli.main", "desktop", str(self.root_path)]
+        from anka.desktop.client import anka_command
+
+        command = anka_command("desktop", str(self.root_path))
         try:
             subprocess.Popen(
                 command,
