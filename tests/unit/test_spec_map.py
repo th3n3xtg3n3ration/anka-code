@@ -143,3 +143,79 @@ def test_a_spec_without_a_requirement_heading_has_no_requirements(tmp_path):
     map_ = specs.spec_map(tmp_path, spec)
     assert map_["requirements"] == []
     assert [item["n"] for item in map_["tasks"]] == ["1", "2", "3"]
+
+
+def finish(spec, number, **facts):
+    """Finish a task the way a run does: its box is ticked, and its record is kept."""
+    plan = spec.plan()
+    specs.record_task(spec, plan.tasks[number], True, **facts)
+    specs.settle(spec, plan.states(), number)
+
+
+def test_a_finished_task_is_recorded_beside_the_spec(tmp_path):
+    spec = make(tmp_path)
+    finish(spec, "1", files=["adder.py"], added=1, removed=1, tests=["pytest -q"])
+    assert spec.path(specs.STATE).is_file()
+    map_ = specs.spec_map(tmp_path, spec)
+    task = map_["tasks"][0]
+    assert (task["files"], task["tests"], task["added"], task["removed"]) == (
+        ["adder.py"],
+        ["pytest -q"],
+        1,
+        1,
+    )
+    assert task["state"] == "done"
+
+
+def test_a_check_is_not_the_only_way_to_proof(tmp_path):
+    spec = make(tmp_path)
+    finish(spec, "1", tests=["pytest -q"], proof={"tests_prove_change": True})
+    requirement = specs.spec_map(tmp_path, spec)["requirements"][0]
+    assert requirement["state"] == "open"  # Task 2 still waits for requirement 1.
+    finish(spec, "2", tests=["pytest -q"], proof={"tests_prove_change": True})
+    requirement = specs.spec_map(tmp_path, spec)["requirements"][0]
+    assert requirement["state"] == "proved"
+    assert requirement["files"] == [] and requirement["tests"] == ["pytest -q"]
+
+
+def test_a_task_finished_without_proof_is_only_done(tmp_path):
+    spec = make(tmp_path)
+    finish(spec, "1", tests=["pytest -q"], proof={"tests_prove_change": None})
+    finish(spec, "2", tests=["pytest -q"], proof={"tests_prove_change": None})
+    requirement = specs.spec_map(tmp_path, spec)["requirements"][0]
+    assert requirement["state"] == "done"
+
+
+def test_a_failed_try_marks_its_task_as_failed(tmp_path):
+    spec = make(tmp_path)
+    specs.record_task(spec, spec.plan().tasks["2"], False)
+    states = {item["n"]: item["state"] for item in specs.spec_map(tmp_path, spec)["tasks"]}
+    assert states["2"] == "fails"
+
+
+def test_a_record_keeps_no_secret(tmp_path):
+    spec = make(tmp_path)
+    finish(spec, "1", tests=["API_KEY=sk-live-abc123xyz pytest"])
+    text = spec.path(specs.STATE).read_text(encoding="utf-8")
+    assert "abc123xyz" not in text
+    assert "[redacted]" in text
+
+
+def test_a_changed_requirement_marks_the_tasks_finished_with_the_old_text(tmp_path):
+    spec = make(tmp_path)
+    finish(spec, "1", tests=["pytest -q"])
+    text = REQUIREMENTS.replace("return their sum", "return their total")
+    spec.path(specs.REQUIREMENTS).write_text(text, encoding="utf-8")
+    map_ = specs.spec_map(tmp_path, spec)
+    assert {item["n"]: item["state"] for item in map_["tasks"]}["1"] == "changed"
+    first = map_["requirements"][0]
+    assert first["state"] == "changed"
+    assert "1 tasks" in first["why"] or "1 task" in first["why"]
+    assert map_["requirements"][1]["state"] == "open"
+
+
+def test_a_spec_without_records_is_read_as_before(tmp_path):
+    spec = make(tmp_path)
+    assert not spec.path(specs.STATE).exists()
+    map_ = specs.spec_map(tmp_path, spec)
+    assert [item["state"] for item in map_["tasks"]] == ["done", "open", "open"]

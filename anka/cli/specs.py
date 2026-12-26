@@ -128,6 +128,20 @@ async def run_unattended(
         spent += outcome.usage.cost_usd
         applied = applied and outcome.status == "applied"
         reopened = specs.settle(spec, plan.states(), task.number if applied else "")
+        validation = outcome.validation
+        names = validation.commands if validation is not None else []
+        added, removed = specs.line_counts(outcome.diff, spec.relative() + "/")
+        specs.record_task(
+            spec,
+            task,
+            applied,
+            files=outcome.files,
+            added=added,
+            removed=removed,
+            tests=names,
+            proof={"tests_prove_change": outcome.tests_prove_change},
+            checkpoint=outcome.checkpoint_id,
+        )
         if not applied:
             show_reopened(console, reopened)
             stays = t("Task {number} stays open.", number=task.number)

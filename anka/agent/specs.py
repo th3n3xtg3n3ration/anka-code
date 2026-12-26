@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from anka.agent.prompts import safe_to_send
 from anka.cli.language import t
+from anka.screen.privacy import redact
 from anka.workspace import atomic_write, stays_inside
 
 # A plain folder: ".anka" is closed to the model's tools on purpose, because what lies there
@@ -403,6 +404,58 @@ def load_state(spec: Spec) -> Dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def line_counts(diff: str, inside: str = "") -> Tuple[int, int]:
+    """Lines added and removed in a patch, without the files under ``inside`` and the headers."""
+    added = removed = 0
+    skipping = False
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            path = line[4:].strip()
+            skipping = bool(inside) and path.removeprefix("b/").startswith(inside)
+        elif line.startswith("+") and not skipping:
+            added += 1
+        elif line.startswith("-") and not line.startswith("---") and not skipping:
+            removed += 1
+    return added, removed
+
+
+def record_task(spec: Spec, task: Task, finished: bool, **facts: Any) -> None:
+    """Keep what a task was finished with, beside the spec: the wording of its requirements as
+    they were, the files, the tests, the proof and the checkpoint. No secret is kept: names are
+    redacted. A failed try only marks the task, so that the window can say so."""
+    state = load_state(spec)
+    records = state.setdefault("tasks", {})
+    if not isinstance(records, dict):
+        records = state["tasks"] = {}
+    if not finished:
+        records[task.number] = {**records.get(task.number, {}), "failed": True}
+    else:
+        blocks = requirement_blocks(spec.read(REQUIREMENTS))
+        requirements: Dict[str, Dict[str, str]] = {}
+        for criterion in task.requirements:
+            number = criterion.split(".")[0]
+            if number in blocks and number not in requirements:
+                title, body = blocks[number]
+                text = f"{title}\n{body}".strip()
+                wording = requirement_wording(title, body)
+                requirements[number] = {"wording": wording, "text": redact(text)}
+        # The spec's own files are text, not code: only what the task changed elsewhere counts.
+        inside = spec.relative() + "/"
+        code = [name for name in facts.get("files", []) if not name.startswith(inside)]
+        records[task.number] = {
+            "requirements": requirements,
+            "files": sorted({redact(name) for name in code}),
+            "added": int(facts.get("added", 0)),
+            "removed": int(facts.get("removed", 0)),
+            "tests": [redact(name) for name in facts.get("tests", [])],
+            "proof": dict(facts.get("proof") or {}),
+            "checkpoint": facts.get("checkpoint"),
+        }
+    atomic_write(
+        spec.path(STATE), (json.dumps(state, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    )
+
+
 def spec_map(root: Path, spec: Spec) -> Dict[str, Any]:
     """The spec as one map: requirements with their tasks, states and checks; tasks in waves.
 
@@ -477,8 +530,9 @@ def spec_map(root: Path, spec: Spec) -> Dict[str, Any]:
 
 def _is_changed(record: Dict[str, Any], blocks: Dict[str, Tuple[str, str]]) -> bool:
     """True when a requirement this task was finished with has other words now."""
-    for number, print_ in dict(record.get("requirements", {})).items():
-        if number not in blocks or requirement_wording(*blocks[number]) != print_:
+    for number, kept in dict(record.get("requirements", {})).items():
+        wording = kept.get("wording") if isinstance(kept, dict) else None
+        if number not in blocks or requirement_wording(*blocks[number]) != wording:
             return True
     return False
 
@@ -539,6 +593,15 @@ def _requirement(
         why = t("{count} tasks were finished with the old text", count=count)
     elif result and result["result"] == "holds":
         label, why = "proved", t("The property check holds on the current text")
+    elif (
+        linked
+        and all(item["state"] == "done" for item in linked)
+        and any(
+            records.get(item["n"], {}).get("proof", {}).get("tests_prove_change") is True
+            for item in linked
+        )
+    ):
+        label, why = "proved", t("Its tests pass, and they fail without the change")
     elif linked and all(item["state"] == "done" for item in linked):
         label, why = "done", t("Its tasks are finished; no check proves it yet")
     elif "working" in labels:

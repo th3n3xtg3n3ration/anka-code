@@ -1662,6 +1662,7 @@ TURKISH: Dict[str, str] = {
     "A task for it is running": "Bunun için bir görev çalışıyor",
     "A task for it failed; it stays open": "Bunun için bir görev başarısız oldu; açık kalıyor",
     "No task has finished for it yet": "Bunun için henüz biten bir görev yok",
+    "Its tests pass, and they fail without the change": "Testleri geçiyor ve değişiklik olmadan başarısız oluyorlar",
 }
 
 

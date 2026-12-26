@@ -275,6 +275,7 @@ def test_spec_run_ticks_the_box_only_when_the_tests_pass(console_shell, monkeypa
     printed = run_task(console_shell, monkeypatch, FAILED, work, cheat, "Done.")
     assert "Task 1 stays open: the tests fail" in printed and "opened again: 1" in printed
     assert not spec.plan().tasks["1"].done
+    assert specs.load_state(spec)["tasks"]["1"]["failed"] is True
 
     # A turn that changes nothing proves nothing; the user is asked, and says no.
     choosing(monkeypatch, console_shell, "")
@@ -292,6 +293,7 @@ def test_spec_run_ticks_the_box_only_when_the_tests_pass(console_shell, monkeypa
     )
     assert "Task 1 is done and ticked" in printed and "2 of 3 tasks done" in printed
     assert spec.plan().tasks["1"].done
+    assert specs.load_state(spec)["tasks"]["1"]["files"] == ["b.py"]
     assert sent[0].startswith('Carry out task 1 of the spec "adder"')
     assert "[specs/adder/design.md]" in sent[0]
 
@@ -380,6 +382,9 @@ def test_unattended_tasks_run_one_at_a_time_and_stop_at_a_failure(project):
     assert "Task 1 is done and ticked" in printed and "opened again: 3" in printed
     assert spec.plan().states() == {"1": True, "2": False, "3": False}
     assert (project / "a.py").is_file() and not (project / "b.py").exists()
+    records = specs.load_state(spec)["tasks"]
+    assert records["1"]["files"] == ["a.py"] and records["1"]["added"] == 1
+    assert records["2"]["failed"] is True and "1" in records and "3" not in records
     first = gateway.requests[0].messages[-1].content
     assert "Nobody can answer questions" in first and 'task 1 of the spec "adder"' in first
 

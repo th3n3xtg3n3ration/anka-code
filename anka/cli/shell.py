@@ -1710,6 +1710,12 @@ class AnkaInteractiveShell:
             problem = await self._spec_problem(report, task)
             reopened = specs.settle(spec, before, "" if problem else task.number)
             if problem:
+                specs.record_task(spec, task, False)
+            else:
+                verdict = report.validation
+                names = verdict.commands if verdict is not None else []
+                specs.record_task(spec, task, True, files=report.changed, tests=names)
+            if problem:
                 show_reopened(self.console, reopened)
                 stays = t("Task {number} stays open: {reason}", number=task.number, reason=problem)
                 self.console.print(Text(f"! {stays}", LOOK.warn))
