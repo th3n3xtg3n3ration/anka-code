@@ -1158,7 +1158,9 @@ class Api:
             engine_id = params.get("sessionId")
             if engine_id in project.muted:
                 return  # The transcript a load sends again: the page has it already.
-            identity = project.alias.get(engine_id, engine_id) if isinstance(engine_id, str) else None
+            identity = (
+                project.alias.get(engine_id, engine_id) if isinstance(engine_id, str) else None
+            )
             if isinstance(identity, str) and isinstance(update, dict):
                 self._note(identity, update)
                 self._update(identity, update)

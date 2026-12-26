@@ -52,6 +52,7 @@ TEXTS: Dict[str, str] = {
     "trust_off": "Anka does not use this project's own files in this window.",
     "trust_use": "Use them",
     "model_label": "Model in use: {model}",
+    "model_button": "Model: {model}",
     "model_auto": "auto",
     "model_search": "Search models",
     "model_group_free": "free",

@@ -2136,6 +2136,7 @@
   const deleteFound = async (item) => {
     const answer = await call('delete_conversation', { root: state.find.root, session: item.id })
     if (!answer.ok) {
+      // A refusal is a sentence in the search, the conversation stays in the list.
       state.find.confirm = ''
       drawFind(answer.error)
       return
@@ -2798,7 +2799,7 @@
     empty.textContent = state.modelList.length ? t('model_none') : t('model_empty')
     const button = $('model-button')
     const name = current || t('model_auto')
-    button.textContent = name
+    button.textContent = t('model_button', { model: name })
     button.setAttribute('aria-label', t('model_label', { model: name }))
     button.setAttribute('aria-expanded', String(state.modelOpen))
     if (state.modelOpen && state.modelOpenFor !== modelKey()) state.modelOpen = false
