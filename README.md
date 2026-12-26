@@ -125,6 +125,7 @@ The small phoenix in the corner shows what Anka is doing.
 ## Documentation
 
 - [Usage guide](docs/usage.md): commands, keys, unattended work, settings, API
+- [Roadmap](ROADMAP.md): what comes next, and when a step counts as done
 - [Architecture](docs/architecture.md) and [known limits](docs/limits.md)
 - [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
