@@ -11,6 +11,11 @@ from __future__ import annotations
 import re
 from typing import Dict, List, Optional, Tuple
 
+from rich.cells import cell_len
+
+# Larger ones are easier to read as text.
+MAX_LINES, MAX_LINE = 60, 200
+
 NAME = r"[A-Za-z_][\w.]*"
 SHAPE = r"(?:\s*\[[^\]]*\]|\s*\([^)]*\)|\s*\{[^}]*\})?"
 NODE = re.compile(rf"^\s*({NAME})\s*(?:\[([^\]]*)\]|\(([^)]*)\)|\{{([^}}]*)\}})\s*;?\s*$")
@@ -31,7 +36,9 @@ def draw(source: str) -> Optional[str]:
     """Return the drawing of a Mermaid source, or None when it is not drawn."""
     lines = [line.strip() for line in source.splitlines()]
     lines = [line for line in lines if line and not line.startswith("%%")]
-    if not lines:
+    if not lines or len(lines) > MAX_LINES or max(map(len, lines)) > MAX_LINE:
+        return None
+    if any(cell_len(line) != len(line) for line in lines):  # Letters of two columns would shift the lines.
         return None
     head = lines[0]
     if re.match(r"^(flowchart|graph)\s+(TD|TB|LR)\s*;?$", head):
@@ -53,7 +60,7 @@ def _flow(lines: List[str]) -> Optional[str]:
     edges: List[Tuple[str, str, str]] = []
     for line in lines:
         for shape in SHAPED.finditer(line):
-            labels.setdefault(shape.group(1), _clean(next(g for g in shape.groups()[1:] if g)))
+            labels.setdefault(shape.group(1), _clean(next(filter(None, shape.groups()[1:]), "")))
         edge = EDGE.match(line)
         if edge is None:
             node = NODE.match(line)

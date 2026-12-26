@@ -3,6 +3,7 @@
 """The /when watches, checked with a fake clock, fake gh and fake commands: nothing waits."""
 
 import asyncio
+import itertools
 import json
 
 import pytest
@@ -146,12 +147,6 @@ def test_a_check_is_news_only_when_it_finishes():
     assert watch.observe(("none", "no result")) is None
 
 
-def test_a_check_that_was_already_finished_when_watched_is_no_news():
-    watch = Watch(Spec("checks", ""), clock=Clock())
-    watch.observe(("passed", "passed"))
-    assert watch.observe(("passed", "passed")) is None
-
-
 def test_pull_request_news_is_a_new_comment_or_a_merge():
     data = {"state": "OPEN", "comments": [{"id": "c1", "body": "fix line 3"}], "reviews": []}
     watch = Watch(Spec("pr", "12"), clock=Clock())
@@ -196,8 +191,13 @@ def test_command_news_is_a_changed_exit_code_or_output(tmp_path):
     assert "exits with 1" in news and "FAILED test_x" in news
 
 
+def seen(looks):
+    """The looks in turn; the last one stays."""
+    return itertools.chain(looks, itertools.repeat(looks[-1]))
+
+
 def test_drive_fires_the_request_only_on_news_and_gives_the_news_as_data():
-    looks = iter([("a", ""), ("a", ""), ("b", "a.txt changed."), ("b", "")])
+    looks = seen([("a", ""), ("a", ""), ("b", "a.txt changed."), ("b", "")])
     watch = Watch(Spec("file", "a.txt", "fix the file"), clock=Clock())
     told, fired, sleeps = [], [], []
 
@@ -219,7 +219,7 @@ def test_drive_fires_the_request_only_on_news_and_gives_the_news_as_data():
 
 
 def test_drive_only_tells_when_there_is_no_request():
-    looks = iter([("a", ""), ("b", "news")])
+    looks = seen([("a", ""), ("b", "news")])
     watch = Watch(Spec("file", "a.txt"), clock=Clock())
     told, fired, sleeps = [], [], []
 
@@ -267,9 +267,9 @@ def test_drive_counts_a_failed_look_as_no_news_and_tries_again():
 
 
 def test_drive_waits_while_the_console_is_busy():
-    looks = iter([("a", ""), ("b", "news")])
+    looks = seen([("a", ""), ("b", "news")])
     watch = Watch(Spec("file", "a.txt", "do it"), clock=Clock())
-    busy_answers = [True, True, False]
+    busy_answers = [True, True, False, False]
     fired, sleeps = [], []
 
     def busy():
@@ -339,3 +339,55 @@ def test_the_console_refuses_a_watch_it_cannot_make(console_shell):  # noqa: F81
     with pytest.raises(RuntimeError, match="Only files of this project"):
         console_shell.run("/when file ../outside.txt -> x")
     assert console_shell._watches == []
+
+
+def test_checks_that_are_done_already_are_told_at_once():
+    watch = Watch(Spec("checks", ""), clock=Clock())
+    assert watch.observe(("passed", "finished: passed")) == "finished: passed"
+    assert watch.observe(("passed", "finished: passed")) is None
+    running = Watch(Spec("checks", ""), clock=Clock())
+    assert running.observe(("running", "")) is None
+    assert running.observe(("failed:ci", "finished: failed")) == "finished: failed"
+
+
+def test_what_the_request_changed_does_not_start_it_again_and_starts_are_limited():
+    state, fired, sleeps = ["a"], [], []
+    watch = Watch(Spec("file", "a.txt", "fix it"), clock=Clock())
+
+    def fire(_text):
+        fired.append(1)
+        state[0] += "x"  # The request changes the watched file itself.
+
+    async def sleep(_seconds):
+        sleeps.append(1)
+        if len(sleeps) == 1:
+            state[0] = "b"
+        if len(sleeps) > 8:
+            watch.stop("done")
+
+    look = lambda: (state[0], "changed")  # noqa: E731
+    asyncio.run(drive(watch, look, lambda: False, lambda _n: None, fire, sleep=sleep))
+    assert fired == [1]
+
+    count, fired = [0], []
+    watch = Watch(Spec("pr", "1", "answer"), clock=Clock())
+
+    def always_new():
+        count[0] += 1
+        return (str(count[0]), "new")
+
+    async def quick(_seconds):
+        pass
+
+    asyncio.run(drive(watch, always_new, lambda: False, lambda _n: None, fired.append, sleep=quick))
+    assert len(fired) == 20 and watch.reason == "it started its request 20 times"
+
+
+def test_a_comment_of_the_own_account_is_no_news(tmp_path):
+    comments = [{"id": "1", "body": "please fix"}]
+    run = lambda _c, _r: json.dumps({"state": "OPEN", "comments": comments, "reviews": []})  # noqa: E731
+    before = when.pull_request_look(tmp_path, "3", run)[0]
+    comments.append({"id": "2", "body": "Fixed.", "viewerDidAuthor": True})
+    assert when.pull_request_look(tmp_path, "3", run)[0] == before
+    comments.append({"id": "3", "body": "thanks"})
+    assert when.pull_request_look(tmp_path, "3", run)[0] != before

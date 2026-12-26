@@ -358,11 +358,12 @@ you leave. Up in an empty box takes the last queued request back for editing.
 `/when <what> -> <request>` looks at one thing from time to time, without a model:
 `checks` (the CI checks of this branch have finished), `pr N` (a new comment, review,
 or merge), `file PATH` (changed, inside the project), or `command CMD` (its exit code or
-output changed; it runs in the sandbox, and you approve it once). The first look is the
-baseline and tells nothing. A change starts the request, with what was seen given as
+output changed; it runs in the sandbox, and you approve it once). The first look comes
+at once: checks that are already done are told then, all else is only remembered. A change starts the request, with what was seen given as
 data. Without `->` it only tells you. It looks every minute, slower while nothing changes
-(at most every five minutes), ends after 24 hours, and `/when stop` ends it. A failed look,
-such as no network, is no news. Watches last as long as the console runs.
+(at most every five minutes), ends after 24 hours or 20 starts, and `/when stop` ends it. A failed look,
+such as no network, is no news. What the request itself
+changed, and comments of your own account, start nothing. Watches last as long as the console runs.
 
 The sandbox is `sandbox-exec` on macOS and `bwrap` (bubblewrap) on Linux. Without
 either, every command needs your approval and changes are not tested. On Windows, the tests

@@ -72,3 +72,12 @@ def test_terminal_control_codes_in_answer_are_removed_before_drawing():
     text = rendered("```mermaid\nflowchart LR\n A[\x1b]2;x\x07] --> B[Done]\n```")
     assert "\x1b" not in text and "\x07" not in text
     assert "Done" in text
+
+
+def test_a_diagram_that_cannot_be_drawn_well_stays_text():
+    from anka.cli.ui.diagram import draw
+
+    assert "[]" in draw("graph TD\nA[] --> B")  # An empty label is no error.
+    assert draw("graph TD\nA[開始] --> B") is None
+    assert draw("graph TD\n" + "A --> B\n" * 100) is None
+    assert draw("graph TD\nA -- " + "x " * 5000) is None

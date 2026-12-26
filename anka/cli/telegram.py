@@ -42,7 +42,7 @@ from anka.workspace import atomic_write, config_root
 API = "https://api.telegram.org"
 SERVICE = "telegram"
 TOKEN_SHAPE = re.compile(r"[0-9]{5,15}:[A-Za-z0-9_-]{25,}")
-POLL_SECONDS = 50  # Telegram holds the request this long when nothing comes.
+POLL_SECONDS = 10  # Telegram holds the request this long; news waits for its end.
 SETUP_POLL_SECONDS = 20
 SETUP_RETRY_SECONDS = 5.0
 ANSWER_SECONDS = 15.0
@@ -360,6 +360,8 @@ class Desk:
 
     def answer(self, text: str) -> str:
         command = command_of(text)
+        if command != "yes":
+            self._confirm_until = 0.0  # Only a yes right after the question stops anything.
         try:
             if command == "status":
                 reply = status_text(self.workspace)
@@ -457,7 +459,10 @@ class News:
 
     def tick(self) -> Optional[str]:
         """The grouped news for one message, or None. The first call only takes the start."""
-        now = self._snapshot()
+        try:
+            now = self._snapshot()
+        except Exception:  # A busy or damaged store; the next look may work.
+            return None
         if self._seen is None:
             self._seen = now
             return None

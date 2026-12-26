@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """`/when <what> -> <request>`: look at one thing from time to time, without a model.
 
-The first look is the baseline: it tells nothing. A later look that differs is news, and only
-news starts the request. Looks cost no model call; a failed look is no news.
+The first look comes at once and is the baseline; only checks that are already done are told
+then. A later look that differs is news, and only news starts the request. Looks cost no model call; a failed look is no news.
 """
 
 from __future__ import annotations
@@ -29,6 +29,8 @@ EXCERPT_CHARS = 1500
 MAX_FILE_BYTES = 2_000_000
 USAGE = "Use checks, pr <number>, file <path> or command <command>, then -> <request>"
 END_OF_LIFE = "the 24 hours are over"
+MAX_FIRED = 20
+ENOUGH = "it started its request 20 times"
 # A look that fails (no network, no gh, a timeout) is no news; the next look tries again.
 LOOK_ERRORS = (OSError, GitHubError, RuntimeError, ValueError)
 
@@ -90,7 +92,7 @@ class Watch:
         self.clock = clock
         self.active = True
         self.reason = ""
-        self.announced = False
+        self.fired = 0
         self.base = max(MIN_SECONDS, base)
         self.interval = self.base
         self.key: Optional[str] = None
@@ -109,7 +111,9 @@ class Watch:
         key, text = look
         if self.key is None:  # The baseline: what was there before the watch began.
             self.key = key
-            return None
+            # Checks that are done already are the answer, not a state to compare with.
+            done = self.spec.kind == "checks" and key.startswith(("passed", "failed"))
+            return text if done else None
         if key == self.key:
             self.interval = min(MAX_SECONDS, self.interval * GROWTH)
             return None
@@ -155,9 +159,11 @@ def checks_look(root: Path, run: Run = _run) -> Look:
 def pull_request_look(root: Path, number: str, run: Run = _run) -> Look:
     """The state of a pull request, and its comments and reviews by id."""
     data = json.loads(run(["gh", "pr", "view", number, "--json", "state,comments,reviews"], root))
-    items = [str(item.get("id")) for item in data.get("comments", []) + data.get("reviews", [])]
+    # A comment by the user's own account may be Anka's answer; it must not start another one.
+    comments = [item for item in data.get("comments", []) if not item.get("viewerDidAuthor")]
+    items = [str(item.get("id")) for item in comments + data.get("reviews", [])]
     state = str(data.get("state", ""))
-    last = (data.get("comments") or data.get("reviews") or [{}])[-1]
+    last = (comments or data.get("reviews") or [{}])[-1]
     said = " ".join(str(last.get("body", "")).split())[:300]
     text = f"Pull request {number} is {state.lower()}, with {len(items)} comments and reviews."
     if said:
@@ -211,6 +217,8 @@ def sandbox_shell() -> Shell:
             result = run_isolated(shell_command(command), root, scratch, 120.0)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
+        if result.returncode is None or result.timed_out:
+            raise RuntimeError("the command did not end")  # No result is no news.
         return result.returncode, result.output
 
     return run_once
@@ -234,8 +242,11 @@ async def drive(
     poll: float = 1.0,
 ) -> None:
     """Look at the thing on its interval; tell the news, and start the request when idle."""
+    at_once = True  # The first look shows what was there when the user asked.
     while watch.active:
-        await sleep(watch.interval)
+        if not at_once:
+            await sleep(watch.interval)
+        at_once = False
         if not watch.active:
             break
         if watch.expired():
@@ -249,6 +260,19 @@ async def drive(
             continue
         while busy() and watch.active:
             await sleep(poll)
+        if not watch.active:
+            break
         tell(news)
-        if watch.spec.request:
-            fire(prompt_for(watch, news))
+        if not watch.spec.request:
+            continue
+        fire(prompt_for(watch, news))
+        watch.fired += 1
+        if watch.fired >= MAX_FIRED:
+            watch.stop(ENOUGH)
+            break
+        await sleep(poll)
+        while busy() and watch.active:
+            await sleep(poll)
+        if watch.spec.kind in {"file", "command"}:
+            # What the request itself changed is no news; else it would start itself again.
+            watch.key, at_once = None, True

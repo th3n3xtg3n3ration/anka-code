@@ -96,7 +96,7 @@ class _PlainCode(CodeBlock):
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         drawn = draw(str(self.text)) if self.lexer_name == "mermaid" else None
-        if drawn is not None:
+        if drawn is not None and max(map(len, drawn.split("\n"))) <= options.max_width:
             yield Text(drawn)
             return
         yield Syntax(

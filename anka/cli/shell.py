@@ -1574,16 +1574,12 @@ class AnkaInteractiveShell:
         def tell(news: str) -> None:
             self.console.print(Text(f"! {t('Watch')} {spec.label}: {printable(news)}", LOOK.warn))
 
-        task = asyncio.ensure_future(
-            when.drive(
-                watch,
-                look,
-                busy=self._timer_busy,
-                tell=tell,
-                fire=self._timer_fire,
-            )
-        )
-        self._watches.append((watch, task))
+        async def follow() -> None:
+            await when.drive(watch, look, self._timer_busy, tell, self._timer_fire)
+            self._watches = [pair for pair in self._watches if pair[0] is not watch]
+            self.console.print(Text(f"! {t('Watch')} {spec.label}: {t(watch.reason)}", LOOK.muted))
+
+        self._watches.append((watch, asyncio.ensure_future(follow())))
         started = t("Watching {what}", what=spec.label)
         self.console.print(f"[green]✓[/green] {started}")
 
