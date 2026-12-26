@@ -36,6 +36,7 @@ FIELD = re.compile(r"^([a-z_]+)\s*:\s*(.*)$")
 HEADING = re.compile(r"^##\s+(.*)$")
 NUMBERED = re.compile(r"^(\d{1,3})[.)]?\s+(\S.*)$")
 PLACE = re.compile(r"\{(result of (\d{1,3})|[A-Za-z0-9_-]{1,64})\}")
+RESULT = re.compile(r"\{result of (\d{1,3})\}")
 HEAD_KEYS = ("description", "inputs")
 STEP_KEYS = ("agent", "needs", "check", "tries")
 # Keys that would let a file choose the model, the server or the rights: refused everywhere.
@@ -64,6 +65,8 @@ BAD_NEEDS = "{label} line {line}: needs are step numbers, such as 1, 2"
 BAD_TRIES = "{label} line {line}: tries is a number from 1 to {most}"
 NO_CHECK = "{label} line {line}: check is a command, such as pytest -q tests"
 NEEDS_UNKNOWN = "{label}: step {number} needs step {other}, which is not in the recipe"
+RESULT_UNKNOWN = "{label} line {line}: the result of step {other} is not a step of the recipe"
+RESULT_LATER = "{label} line {line}: the result of step {other} is a later step; use one before it"
 NEEDS_LOOP = "{label}: step {number} waits for itself through other steps"
 NO_TEXT = "{label} line {line}: step {number} says nothing to do"
 MISSING_INPUT = "The recipe needs the input {name}: give it as --input {name}=..."
@@ -89,6 +92,8 @@ class Step:
     check: str = ""
     tries: int = DEFAULT_TRIES
     line: int = 0
+    # Where the text uses the result of a step: (line, number). Each one counts as a need.
+    refs: Tuple[Tuple[int, str], ...] = ()
 
     @property
     def reader(self) -> bool:
@@ -232,7 +237,7 @@ def _steps(lines: List[str], first: int, label: str) -> List[Step]:
             raise RecipeError(DUPLICATE, label=label, line=start + 1, number=number)
         step = Step(number, numbered.group(2).strip(), "", line=start + 1)
         # The lines right under the heading that are key: value are the step's settings.
-        leading, rest = True, []
+        leading, rest, refs = True, [], []
         for offset, line in enumerate(block[1:], start=1):
             stripped, found = line.strip(), FIELD.match(line.strip())
             if leading and not stripped:
@@ -245,7 +250,11 @@ def _steps(lines: List[str], first: int, label: str) -> List[Step]:
                 continue
             leading = False
             rest.append(line)
+            refs += [
+                (start + offset + 1, str(int(found.group(1)))) for found in RESULT.finditer(line)
+            ]
         step.task = "\n".join(rest).strip()
+        step.refs = tuple(refs)
         if not step.task:
             raise RecipeError(NO_TEXT, label=label, line=start + 1, number=number)
         steps.append(step)
@@ -275,6 +284,14 @@ def _set(step: Step, key: str, value: str, line: int, label: str) -> None:
 
 def _check_needs(steps: List[Step], label: str) -> None:
     numbers = {step.number for step in steps}
+    for step in steps:
+        for line, other in step.refs:
+            if other not in numbers:
+                raise RecipeError(RESULT_UNKNOWN, label=label, line=line, other=other)
+            if int(other) >= int(step.number):
+                raise RecipeError(RESULT_LATER, label=label, line=line, other=other)
+        # A step that uses the result of another waits for it, without a needs line.
+        step.needs = tuple(dict.fromkeys([*step.needs, *(other for _, other in step.refs)]))
     for step in steps:
         for other in step.needs:
             if other not in numbers:

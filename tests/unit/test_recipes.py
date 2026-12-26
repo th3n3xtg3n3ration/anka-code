@@ -21,7 +21,7 @@ READER = "## 1. Find the places\nagent: reader\n\nLook at {input}.\n"
 READER_2 = "## 2. Read the tests\nagent: reader\n\nRead the tests of {input}.\n"
 WRITER = "## 3. Change it\nneeds: 1, 2\ncheck: pytest -q tests\ntries: 2\n\nFix {input} with {result of 1}.\n"  # noqa: E501
 # The writer alone, and the writer after the first reader only: the steps it names must exist.
-WRITER_ALONE = WRITER.replace("needs: 1, 2\n", "")
+WRITER_ALONE = WRITER.replace("needs: 1, 2\n", "").replace(" with {result of 1}", "")
 WRITER_AFTER_READER = WRITER.replace("needs: 1, 2\n", "needs: 1\n")
 
 
@@ -303,3 +303,26 @@ def test_the_example_recipes_in_the_docs_are_valid():
         recipe = recipes.parse(path.read_text(encoding="utf-8"), name, path.name, own=True)
         assert 1 <= len(recipe.steps) <= recipes.MAX_STEPS
         assert all(step.task for step in recipe.steps)
+
+
+def test_a_result_of_an_earlier_step_is_a_need_by_itself():
+    recipe = recipes.parse(
+        "description: x\n\n## 1. Read\nagent: reader\nRead it.\n\n## 2. Use it\nUse this: {result of 1}\n",
+        "n",
+    )
+    assert recipe.step("2").needs == ("1",)
+    assert recipes.ready(recipe, {}) == [recipe.step("1")]
+
+
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        ("description: x\n\n## 1. A\nUse {result of 2}\n\n## 2. B\nDo\n", "a later step"),
+        ("description: x\n\n## 1. A\nUse {result of 1}\n", "a later step"),
+        ("description: x\n\n## 1. A\nDo\n\n## 2. B\nUse {result of 9}\n", "not a step"),
+    ],
+)
+def test_a_result_of_a_later_or_unknown_step_names_its_line(text, message):
+    with pytest.raises(RecipeError, match=message) as found:
+        recipes.parse(text, "r", "r.md")
+    assert "r.md line" in str(found.value)
