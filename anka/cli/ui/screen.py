@@ -145,7 +145,11 @@ class Screen(TerminalComposer):
     def status(self) -> Status:
         if self.menu is not None:
             return Status(self.asking_mood)
-        return self.progress() if self.busy else super().status()
+        if self.busy:
+            return self.progress()
+        status = super().status()
+        # Set while a side conversation is open, so that the box says where the user is.
+        return status._replace(title=t("Side conversation")) if self.in_side else status
 
     def _live_text(self) -> Any:
         renderable = self.live()

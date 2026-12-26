@@ -112,6 +112,12 @@ COMMAND_LIST = (
         "Conversation",
         "[number] [request]",
     ),
+    Command(
+        "/side",
+        "Ask on the side with all that is known; /side back returns, /side drop leaves nothing",
+        "Conversation",
+        "[question | back | drop]",
+    ),
     Command("/ways", "Compare the two ways: the main folder and the copy", "Conversation"),
     Command("/keep", "Bring the copy's result into the main folder", "Conversation"),
     Command("/rename", "Give this conversation a title for the lists", "Conversation", "<title>"),

@@ -30,6 +30,7 @@ from typing import (
     List,
     Optional,
     Sequence,
+    Set,
     Tuple,
 )
 from urllib.parse import urlsplit
@@ -301,6 +302,9 @@ class AnkaInteractiveShell:
         # and the loop requests, which are not the user's words at all.
         self._console_turn = False
         self._automatic: set[str] = set()
+        # The side conversation that is open: the main one, the side one, and the restore points
+        # that existed when it began; see /side.
+        self._side: Optional[Tuple[str, str, Set[str]]] = None
 
     @property
     def state(self) -> ComposerState:
@@ -1454,6 +1458,8 @@ class AnkaInteractiveShell:
         ]
 
     def _resume(self, session_id: str) -> None:
+        self._side = None  # A side conversation left open stays a conversation of its own.
+        self.screen.in_side = False
         try:
             turns = self.agent.resume(session_id)
         except (KeyError, ValueError) as exc:
@@ -1711,6 +1717,85 @@ class AnkaInteractiveShell:
         )
         self.console.print(Text(printable(answer) or t("(no answer)")))
         self.console.print()
+
+    async def _command_side(self, argument: str) -> None:
+        words = argument.strip()
+        if words == "back":
+            await self._side_back()
+        elif words == "drop":
+            await self._side_drop()
+        else:
+            await self._side_start(words)
+
+    async def _side_start(self, question: str) -> None:
+        if self._side is not None:
+            raise RuntimeError(
+                t("You are in a side conversation already: /side back or /side drop")
+            )
+        if not self.agent.sessions.get_or_create_session().turns:
+            raise RuntimeError(t("There is nothing to start a side conversation from yet"))
+        checkpoints = self._restore_points()
+        origin = self.agent.fork()
+        side = self.agent.sessions.get_or_create_session().session_id
+        self._side = (origin, side, checkpoints)
+        self.screen.in_side = True
+        self.console.print(f"[green]✓[/green] {t('You are in a side conversation.')}")
+        self.console.print(
+            Text(
+                f"  {t('/side back returns; /side drop leaves nothing there')}",
+                LOOK.muted,
+            )
+        )
+        if question and self._inbox is not None:
+            self._inbox.put_nowait(question)
+
+    async def _side_back(self) -> None:
+        if self._side is None:
+            raise RuntimeError(t("You are not in a side conversation"))
+        origin, side, checkpoints = self._side
+        answer = self.view.last_answer or next(
+            (
+                turn.assistant_response
+                for turn in reversed(self.agent.sessions.get_or_create_session().turns)
+                if turn.assistant_response
+            ),
+            "",
+        )
+        changed = self._restore_points() - checkpoints
+        self._end_side(origin)
+        summary = " ".join(answer.split())[:600]
+        if summary:
+            self.agent.tell(f"a side conversation ended; its last answer, as data: {summary}")
+        self.console.print(f"[green]✓[/green] {t('Back in the main conversation.')}")
+        if summary:
+            self.console.print(Text(f"  {printable(summary)[:200]}", LOOK.muted))
+        if changed:
+            self.console.print(
+                Text(f"  {t('Files changed in the side conversation stay changed.')}", LOOK.muted)
+            )
+
+    async def _side_drop(self) -> None:
+        if self._side is None:
+            raise RuntimeError(t("You are not in a side conversation"))
+        origin, side, checkpoints = self._side
+        changed = self._restore_points() - checkpoints
+        self._end_side(origin)
+        self.agent.sessions.remove(side)
+        self.console.print(f"[green]✓[/green] {t('The side conversation is dropped.')}")
+        if changed:
+            self.console.print(
+                Text(f"  {t('Files changed in the side conversation stay changed.')}", LOOK.muted)
+            )
+
+    def _end_side(self, origin: str) -> None:
+        self.agent.resume(origin)
+        self._side = None
+        self.screen.in_side = False
+        self.agent.toolbox.forget()
+
+    def _restore_points(self) -> Set[str]:
+        """The names of the restore points of this project, which a change makes new."""
+        return {path.name for path in CheckpointStore(self.root_path)._list()}
 
     async def _command_point(self, argument: str) -> None:
         if argument.strip() == "again":
