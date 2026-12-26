@@ -80,11 +80,24 @@ COMMAND_LIST = (
         "Conversation",
         "[what to keep]",
     ),
+    Command(
+        "/btw",
+        "A quick question about this conversation; no tools, and it is not kept",
+        "Conversation",
+        "<question>",
+        anytime=True,
+    ),
     Command("/copy", "Copy the last answer to the clipboard", "Conversation", anytime=True),
     Command("/export", "Save the conversation as a Markdown file", "Conversation", "[file]"),
     Command(
         "/usage",
         "Tokens, cost, and context of this session, and the month so far",
+        "Conversation",
+        anytime=True,
+    ),
+    Command(
+        "/context",
+        "Where the tokens of the next request go: prompt, instructions, tools, conversation",
         "Conversation",
         anytime=True,
     ),
@@ -132,7 +145,6 @@ ALIASES = {
     "/colors": "/theme",
     "/sessions": "/resume",
     "/tools": "/status",
-    "/context": "/usage",
 }
 
 

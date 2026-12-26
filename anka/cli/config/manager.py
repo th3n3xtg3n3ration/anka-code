@@ -47,6 +47,11 @@ class EndpointConfig(BaseModel):
     url: str = Field(pattern=r"^https?://")
     # The variable that holds the key, so that no key ends up in this file.
     api_key_env: str = ""
+    # Sent with every request, for gateways that want their own header (Azure's api-key, say).
+    # ${NAME} stands for a variable of the environment, so a secret need not be written here.
+    headers: Dict[str, str] = Field(default_factory=dict, repr=False)
+    # Added to the address, such as Azure's api-version. ${NAME} works here too.
+    query: Dict[str, str] = Field(default_factory=dict)
     # Empty: ask the server.
     models: List[str] = Field(default_factory=list)
     context_window: int = Field(default=32_000, ge=2_000)
@@ -137,6 +142,13 @@ class HooksConfig(BaseModel):
     compact: List[str] = Field(default_factory=list)
 
 
+class GitConfig(BaseModel):
+    """What Anka does with Git after a request in the console."""
+
+    # Commit exactly the files a request changed, once its tests passed. Off by default.
+    auto_commit: bool = False
+
+
 class UnattendedConfig(BaseModel):
     """How hard Anka tries when nobody watches."""
 
@@ -205,6 +217,7 @@ class AnkaCLIConfig(BaseModel):
     # How Anka asks for attention when it waits for the user or ends a long turn.
     notify: Literal["bell", "desktop", "off"] = "bell"
     unattended: UnattendedConfig = Field(default_factory=UnattendedConfig)
+    git: GitConfig = Field(default_factory=GitConfig)
     # How hard the model thinks. Empty sends nothing about it, and the model decides.
     effort: Literal["", "low", "medium", "high"] = ""
 
@@ -240,6 +253,7 @@ PERSONAL_SETTINGS = (
     "sandbox",
     "hooks",
     "unattended",
+    "git",
     "effort",
     "notify",
     "memory",

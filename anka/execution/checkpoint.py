@@ -193,6 +193,11 @@ class RollingCheckpoint:
         return [path for path, entry in self._entries.items() if entry["before"] != entry["after"]]
 
     @property
+    def mixed(self) -> List[str]:
+        """Paths that someone else saved in between, so that they hold more than the turn's work."""
+        return [path for path, entry in self._entries.items() if entry.get("mixed")]
+
+    @property
     def readable(self) -> List[str]:
         """Changed paths whose old and new content is at hand in ``before`` and ``after``."""
         return [path for path in self.changed if path in self.before and path in self.after]

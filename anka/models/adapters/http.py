@@ -11,6 +11,7 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 from typing import Any, Callable, Dict, Iterator, List, Optional
+from urllib.parse import urlsplit
 
 RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
 
@@ -49,6 +50,28 @@ def _retry_after(headers: Any) -> Optional[float]:
         return None
 
 
+class _KeepHeadersOnTheHost(urllib.request.HTTPRedirectHandler):
+    """Keys and custom headers are not sent on after a redirect that leaves the server."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None and not _same_server(req.full_url, newurl):
+            redirected.headers.clear()
+            redirected.unredirected_hdrs.clear()
+        return redirected
+
+
+def _same_server(original: str, target: str) -> bool:
+    """The same host, and no step down from https to http."""
+    before, after = urlsplit(original), urlsplit(target)
+    if before.netloc.lower() != after.netloc.lower():
+        return False
+    return not (before.scheme.lower() == "https" and after.scheme.lower() != "https")
+
+
+_OPENER = urllib.request.build_opener(_KeepHeadersOnTheHost)
+
+
 @contextmanager
 def _open(
     url: str,
@@ -64,7 +87,7 @@ def _open(
         method="GET" if payload is None else "POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _OPENER.open(request, timeout=timeout) as response:
             yield response
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""

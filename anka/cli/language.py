@@ -498,7 +498,6 @@ TURKISH: Dict[str, str] = {
     # Command list
     "Work": "Çalışma",
     "Project": "Proje",
-    "Conversation": "Konuşma",
     "Unattended": "Gözetimsiz",
     "Settings": "Ayarlar",
     "Keys": "Tuşlar",
@@ -554,6 +553,33 @@ TURKISH: Dict[str, str] = {
     "Tokens, cost, and context of this session, and the month so far": (
         "Bu oturumun token, ücret ve bağlam bilgisi, bir de bu ayın toplamı"
     ),
+    "Where the tokens of the next request go: prompt, instructions, tools, conversation": (
+        "Bir sonraki isteğin tokenları nereye gidiyor: istem, talimatlar, araçlar, konuşma"
+    ),
+    "System prompt": "Sistem istemi",
+    "Instruction file {name}": "Talimat dosyası {name}",
+    "Skills": "Beceriler",
+    "Tools": "Araçlar",
+    "MCP tools": "MCP araçları",
+    "Conversation": "Konuşma",
+    "Total (estimate)": "Toplam (tahmini)",
+    "Estimate: the parts are counted in characters, four to a token.": (
+        "Tahmin: parçalar karakterle sayılır, bir token dört karakterdir."
+    ),
+    "The model counted {used} tokens for the last request.": (
+        "Model son istek için {used} token saydı."
+    ),
+    "A quick question about this conversation; no tools, and it is not kept": (
+        "Bu konuşma hakkında hızlı bir soru; araç kullanılmaz, kaydedilmez"
+    ),
+    "A side question; it is not kept in the conversation": ("Yan soru; konuşmada saklanmaz"),
+    "(no answer)": "(yanıt yok)",
+    "Not committed: {why}": "Commit yapılmadı: {why}",
+    "Committed: {files}": "Commit edildi: {files}",
+    "Not committed: the repository's own Git settings would start programs ({keys})": (
+        "Commit yapılmadı: deponun kendi Git ayarları program başlatır ({keys})"
+    ),
+    "Left out, not committed: {files}": "Commit dışında bırakıldı: {files}",
     "Clear the screen": "Ekranı temizle",
     "Start a read-only local screen: running work, task queue, specs, changes, sessions": (
         "Salt okunur yerel ekran başlat: çalışanlar, görev kuyruğu, spesifikasyonlar, değişiklikler, oturumlar"

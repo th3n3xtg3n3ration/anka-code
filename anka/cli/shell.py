@@ -16,13 +16,14 @@ from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 from rich.console import RenderableType
 from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
-from anka.agent import Agent, TurnReport, specs
+from anka.agent import Agent, TurnReport, context_view, specs
 from anka.agent.documents import find_documents
 from anka.agent.goal import Goal, describe_goal, parse_goal, run_goal
 from anka.agent.hooks import Hooks
@@ -68,6 +69,7 @@ from anka.cli.ui.style import apply_look, duration, make_console, printable
 from anka.cli.ui.task_view import SideBySide
 from anka.conversation.export import as_markdown, export_name, write_new
 from anka.conversation.session import ConversationSession
+from anka.execution import autocommit
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import isolation_available
@@ -80,7 +82,7 @@ from anka.execution.validation import (
     WorkspaceValidator,
 )
 from anka.execution.worker import TaskWorker
-from anka.gateway import EFFORTS, AIGateway, ledger, resolve_default_model
+from anka.gateway import EFFORTS, AIGateway, TaskUsage, ledger, resolve_default_model
 from anka.gateway.router import FREE_MODEL, endpoint_models, save_model
 from anka.github import read_failed_checks
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
@@ -454,6 +456,10 @@ class AnkaInteractiveShell:
             self.console.print(Text(f"! {printable(problem)}\n", style=LOOK.warn))
         mode = mode or self.state.mode
         model = await asyncio.to_thread(self._model_name)
+        # What was dirty before is the user's own; it stays out of an automatic commit.
+        start = None
+        if self.cfg.git.auto_commit:
+            start = await asyncio.to_thread(autocommit.start, self.root_path)
         self.view.begin()
         self.watch.begin(typed, mode, model)
         try:
@@ -467,6 +473,8 @@ class AnkaInteractiveShell:
         self._count(report.usage.total_tokens, report.usage.cost_usd)
         if report.status == "declined":
             self._stop_timer("a permission was declined")
+        if start is not None and report.status == "done":
+            await self._auto_commit(report, start, text)
         if report.status == "refused":
             said = t("A hook of yours refused this request: {reason}", reason=report.text)
             self.console.print(Text(f"! {printable(said)}", style=LOOK.warn))
@@ -477,6 +485,52 @@ class AnkaInteractiveShell:
         if mode == "plan" and self.state.mode == "plan" and report.text:
             await self._offer_plan()
         return report
+
+    async def _auto_commit(self, report: TurnReport, start: autocommit.Start, request: str) -> None:
+        """Commit what the request changed, but only once its tests passed."""
+        validation = report.validation
+        if not report.changed or validation is None:
+            return
+        if validation.status is not ValidationStatus.PASSED:
+            return
+        if start.refused or start.dirty is None:
+            if start.refused:
+                keys = printable(", ".join(start.refused))
+                said = t(
+                    "Not committed: the repository's own Git settings would start programs ({keys})",
+                    keys=keys,
+                )
+                self.console.print(f"[yellow]{escape(said)}[/yellow]")
+            return
+        try:
+            result = await asyncio.to_thread(
+                autocommit.commit_turn,
+                self.root_path,
+                report.changed,
+                start.dirty,
+                report.mixed,
+                request,
+            )
+        except autocommit.Refused as exc:
+            keys = printable(", ".join(exc.keys))
+            said = t(
+                "Not committed: the repository's own Git settings would start programs ({keys})",
+                keys=keys,
+            )
+            self.console.print(f"[yellow]{escape(said)}[/yellow]")
+            return
+        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            said = t("Not committed: {why}", why=printable(str(exc)) or "git")
+            self.console.print(f"[yellow]{escape(said)}[/yellow]")
+            return
+        if result.committed:
+            said = t("Committed: {files}", files=printable(", ".join(result.committed)))
+            self.console.print(Text.assemble(("✓ ", LOOK.good), said))
+        if result.left_out:
+            said = t(
+                "Left out, not committed: {files}", files=printable(", ".join(result.left_out))
+            )
+            self.console.print(f"[dim]{escape(said)}[/dim]")
 
     def _footer(self, report: TurnReport) -> None:
         details = [duration(report.seconds)]
@@ -1072,6 +1126,20 @@ class AnkaInteractiveShell:
         )
         self.console.print(f"[green]✓[/green] {t('The conversation is now a short summary.')}")
 
+    async def _command_btw(self, argument: str) -> None:
+        self._require(argument, "/btw")
+        model = await asyncio.to_thread(self._model_name)
+        usage = TaskUsage()
+        try:
+            answer = await self.agent.aside(argument, model, usage)
+        finally:
+            self._count(usage.total_tokens, usage.cost_usd)
+        self.console.print(
+            Text(f"  {t('A side question; it is not kept in the conversation')}", LOOK.muted)
+        )
+        self.console.print(Text(printable(answer) or t("(no answer)")))
+        self.console.print()
+
     async def _command_copy(self, _argument: str) -> None:
         text = self.view.last_answer
         if not text:
@@ -1127,6 +1195,32 @@ class AnkaInteractiveShell:
                 "Limit per request": f"${self.cfg.budget.max_usd_per_task:.2f}",
             }
         )
+
+    async def _command_context(self, _argument: str) -> None:
+        parts = context_view.split(self.agent)
+        window = self.gateway.context_window(self._model_name())
+        rows = [
+            (t("System prompt"), parts.system),
+            *(
+                (t("Instruction file {name}", name=name), tokens)
+                for name, tokens in parts.instructions
+            ),
+            (t("Skills"), parts.skills),
+            (t("Tools"), parts.tools),
+            (t("MCP tools"), parts.mcp),
+            (t("Conversation"), parts.conversation),
+        ]
+        table = Table.grid(padding=(0, 2))
+        for label, tokens in rows:
+            table.add_row(f"  [dim]{escape(label)}[/dim]", f"{tokens:,}", f"{tokens / window:.1%}")
+        table.add_row(f"  [bold]{t('Total (estimate)')}[/bold]", f"{parts.total:,}")
+        self.console.print(t("Estimate: the parts are counted in characters, four to a token."))
+        self.console.print(table)
+        if self.agent.context_tokens:
+            used = self.agent.context_tokens
+            self.console.print(
+                t("The model counted {used} tokens for the last request.", used=f"{used:,}")
+            )
 
     async def _command_clear(self, _argument: str) -> None:
         self.screen.app.renderer.clear()
@@ -1515,7 +1609,8 @@ class AnkaInteractiveShell:
     def _model_hint(self, model: str) -> str:
         provider = self.gateway.resolve_provider_for_model(model)
         if provider in self.gateway.endpoints:
-            return self.gateway.endpoints[provider].url
+            # The address without its query: a query may carry a key.
+            return urlsplit(self.gateway.endpoints[provider].url)._replace(query="").geturl()
         if provider == "ollama":
             return t("on this computer, free")
         return t(

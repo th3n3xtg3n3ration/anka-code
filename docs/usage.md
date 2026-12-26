@@ -68,6 +68,8 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `/copy` | Copy the last answer to the clipboard |
 | `/export [file]` | Save the conversation as a Markdown file |
 | `/usage` | Tokens, cost, and context of this session, and the totals of today and this month |
+| `/btw <question>` | A quick question about this conversation, with no tools. The answer is printed and not kept; its tokens count in `/usage` |
+| `/context` | Where the tokens of the next request go: prompt, instruction files, skills, tools, MCP tools, conversation. The split is an estimate |
 | `/clear` | Clear the screen |
 | `/queue [add\|cancel] …` | List tasks for later, or add / cancel one |
 | `/work [1-8]` | Work through the queue without questions |
@@ -732,6 +734,21 @@ Its models appear in `/model` as `lmstudio/<model>`. If the server does not list
 them, name them with `models: [...]`. Another provider never takes over for such a
 server.
 
+Gateways that want their own header or query, such as Azure OpenAI, take
+`headers` and `query`. A value written as `${NAME}` is read from the environment,
+so the secret need not be in the file:
+
+```yaml
+endpoints:
+  azure:
+    url: https://myresource.openai.azure.com/openai/deployments/gpt
+    headers: {api-key: "${AZURE_OPENAI_KEY}"}
+    query: {api-version: "2024-06-01"}
+```
+
+These settings come from `~/.anka/anka.yaml` only. They are never shown in
+errors, and they are not sent on when a server redirects to another host.
+
 ## MCP servers
 
 MCP servers give Anka further tools, such as a database or an issue tracker. Add
@@ -809,8 +826,29 @@ validation:
 ```
 
 `endpoints`, `fallback_models`, `mcp_servers`, `search`, `hooks`, and `unattended` are
-ignored in a project, so that a repository cannot choose where your code and searches are sent, what you spend, or which programs start.
+ignored in a project, so that a repository cannot choose where your code and searches are sent, what you spend, or which programs start. `git` is ignored in a project too.
 A project can lower `max_usd_per_task`, but not raise it.
+
+### Committing after each request
+
+```yaml
+git:
+  auto_commit: true     # off by default; your file only
+```
+
+When a request in the console changed files and its tests passed, Anka commits
+exactly those files, with the request's first words as the message. It leaves out:
+
+- files that already had changes before the request, and anything you staged yourself;
+- files that you saved while the request ran;
+- files that Git ignores.
+
+Your own Git hooks, such as a pre-commit check, do not run for these commits: Anka
+turns hooks off, so checks they would run are skipped. Nothing is pushed.
+
+A repository whose own `.git/config` sets a filter (`filter.*.clean`, `filter.*.process`)
+or a signing program (`gpg.program`) is not committed to; the console says why. A folder
+that is not the top of a Git repository is skipped.
 
 Conversations, the queue, restore points, and history are kept in `~/.anka`.
 `ANKA_CONFIG_DIR` moves that folder, `ANKA_LANG=en|tr` sets the first language.
