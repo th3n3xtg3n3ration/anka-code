@@ -96,11 +96,15 @@
             { n: '5', text: 'Kullanılan kodları raporla', requirement: 6, needs: ['3', '4'], wave: 3, state: 'open', files: [], tests: [], checkpoint: null, added: 0, removed: 0 },
           ],
           edited: { '1': ['1'] },
+          paths: { 'requirements.md': 'specs/indirim-kodlari/requirements.md', 'design.md': 'specs/indirim-kodlari/design.md', 'tasks.md': 'specs/indirim-kodlari/tasks.md' },
           missing: [],
           error: '',
         },
       ],
       queue: [{ id: 'q1' }, { id: 'q2' }],
+      comments: [
+        { id: 'spec-c1', path: 'specs/indirim-kodlari/requirements.md', side: 'new', line: 3, text: '**User Story:** Kodlar ve süreleri tek bir yerde tanımlanır.', before: '', after: '', body: 'Süre neye göre bitiyor: tarihe mi, kullanım sayısına mı?', state: 'draft', conversation: '', spec: 'indirim-kodlari' },
+      ],
       cost_today: 0.42,
       conversations: [
         { id: 'indirim-kodu', title: 'İndirim kodu ekle', state: 'waiting', updated: '2026-12-26T10:00:00' },
@@ -312,6 +316,7 @@
       }
       if (name === 'run_task' || name === 'run_rest') return { ok: true }
       if (name === 'spec_update') return { ok: true, running: { spec: args.spec, task: 'changed' } }
+      if (name === 'spec_send_comments') return { ok: true, sent: 1, conversation: 'indirim-kodu' }
       if (name === 'spec_plan') return { ok: true, conversation: 'plan-1', spec: args.name, file: args.file || 'requirements.md' }
       if (name === 'spec_edit') {
         const spec = data[shop].specs[0]
@@ -409,6 +414,13 @@
   }
   if (location.hash.includes('newjob')) {
     later(1200, () => document.getElementById('new-job').click())
+  }
+  if (location.hash.includes('tab-')) {
+    later(1700, () => {
+      const word = location.hash.includes('tab-req') ? 'Gereksinimler' : location.hash.includes('tab-task') ? 'Görevler' : ''
+      const tab = [...document.querySelectorAll('.tab')].find((element) => element.textContent.includes(word))
+      if (tab) tab.click()
+    })
   }
   if (location.hash.includes('spec')) {
     later(1500, () => {

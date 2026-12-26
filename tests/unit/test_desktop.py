@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 import anka
-from anka.desktop import DesktopError, run
+from anka.desktop import DesktopError, review, run
 from anka.desktop import api as api_module
 from anka.desktop.api import Api, _diff_lines
 from anka.desktop.client import anka_command
@@ -511,6 +511,56 @@ def test_a_running_task_shows_the_last_line_its_run_printed_without_secrets(proj
     assert found["tasks"][1]["last_step"].startswith("token=")
     assert "abc123secretvalue" not in found["tasks"][1]["last_step"]
     assert found["tasks"][0]["last_step"] == ""
+
+
+def test_a_comment_on_a_passage_of_a_spec_is_for_that_spec_only(project, desk):
+    _shop_spec(project)
+    api = desk(project, "Requirement one now names the shopper.")
+    base = {
+        "root": str(project),
+        "spec": "shop",
+        "side": "new",
+        "line": 3,
+        "body": "Name the shopper",
+    }
+    path = "specs/shop/requirements.md"
+    assert api.call("comment", {**base, "path": "cart.py"})["ok"] is False
+    assert api.call("comment", {**base, "path": path, "side": "old", "text": "x"})["ok"] is False
+    comment = api.call("comment", {**base, "path": path})["comment"]
+    assert comment["spec"] == "shop"
+    assert api.call("send_comments", {"conversation": "none"})["ok"] is False
+    assert api.call("spec_send_comments", {"root": str(project), "spec": "shop"})["ok"] is True
+    [sent] = [item for item in api.call("project", {"root": str(project)})["comments"]]
+    assert sent["state"] == "open"
+    events = collect(api, finished)
+    assert "Requirement one now names the shopper." in "".join(
+        item["text"] for item in events if item["type"] == "said"
+    )
+
+
+def test_a_conversation_does_not_send_the_comments_of_a_spec(project, desk):
+    _shop_spec(project)
+    api = desk(project, "Hello.")
+    conversation = start_conversation(api, project)
+    api.call(
+        "comment",
+        {
+            "root": str(project),
+            "spec": "shop",
+            "path": "specs/shop/design.md",
+            "side": "new",
+            "line": 1,
+            "body": "x",
+        },
+    )
+    assert api.call("send_comments", {"conversation": conversation})["ok"] is False
+
+
+def test_a_comment_on_a_new_line_stays_open_while_the_line_is_there():
+    lines = ["a", "b", "c", "d"]
+    item = {"side": "new", "line": 2, "text": "b", "before": "a", "after": "c"}
+    assert review._still_there(lines, item) is True
+    assert review._still_there(["a", "x", "c", "d"], item) is False
 
 
 def test_a_marked_element_reaches_the_model_with_the_words_and_the_picture(

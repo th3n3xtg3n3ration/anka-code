@@ -21,7 +21,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
 from anka import __version__
@@ -30,6 +30,7 @@ from anka.agent.pages import find_browser
 from anka.agent.point import Check, Mark, PointError
 from anka.agent.specs import (
     DESIGN,
+    FILES,
     REQUIREMENTS,
     TASKS,
     Spec,
@@ -209,6 +210,20 @@ def _state_of(status: Any) -> str:
 
 def _items(content: Any) -> List[Dict[str, Any]]:
     return [item for item in content if isinstance(item, dict)] if isinstance(content, list) else []
+
+
+def spec_paths(spec: Spec) -> Set[str]:
+    """The project paths of a spec's three files, as the page and the comments name them."""
+    return {spec.relative(file) for file in FILES}
+
+
+def _paths_of(root: Path, name: str) -> Dict[str, str]:
+    """The project path of each of a spec's files, by its file name."""
+    try:
+        spec = find_spec(root, name)
+    except SpecError:
+        return {}
+    return {file: spec.relative(file) for file in FILES}
 
 
 def _map_of(root: Path, name: str) -> Dict[str, Any]:
@@ -414,6 +429,7 @@ class Api:
             "comment": self._comment,
             "drop_comment": self._drop_comment,
             "send_comments": self._send_comments,
+            "spec_send_comments": self._spec_send_comments,
             "take_back": self._take_back,
             "proof": self._proof,
             "open_conversation": self._open_conversation,
@@ -978,6 +994,7 @@ class Api:
                     "design": documents.get("design.md", ""),
                     "tasks": tasks,
                     "edited": edited,
+                    "paths": _paths_of(project.root, spec["name"]),
                     "map": {**mapped, "tasks": tasks},
                     "missing": spec["missing"],
                     "error": spec["error"],
@@ -1270,6 +1287,11 @@ class Api:
         around = {}
         if side == review.OLD:
             around = {key: self._optional(args, key) for key in ("text", "before", "after")}
+        spec = self._optional(args, "spec")
+        if spec is not None:
+            spec = self._spec_named(project, spec)
+            if side != review.NEW or path not in spec_paths(spec):
+                raise Refused(t("A comment on a spec is on one of its three files, on a new line"))
         with self._cond:
             if len(project.comments) >= review.MAX_COMMENTS:
                 raise Refused(t("There are too many comments; send them first"))
@@ -1277,6 +1299,8 @@ class Api:
             item = review.new_comment(project.root, path, side, line, body, **around)
         except ReviewError as exc:
             raise Refused(str(exc)) from exc
+        if spec is not None:
+            item["spec"] = spec.name
         with self._cond:
             project.comments[item["id"]] = item
         return {"comment": dict(item)}
@@ -1294,7 +1318,11 @@ class Api:
     def _send_comments(self, args: Dict[str, Any]) -> Dict[str, Any]:
         project, record = self._conversation(args)
         with self._cond:
-            drafts = [item for item in project.comments.values() if item["state"] == review.DRAFT]
+            drafts = [
+                item
+                for item in project.comments.values()
+                if item["state"] == review.DRAFT and not item.get("spec")
+            ]
         if not drafts:
             raise Refused(t("There are no comments to send"))
         self._send({"conversation": record["id"], "text": review.review_message(drafts)})
@@ -1302,6 +1330,32 @@ class Api:
             for item in drafts:
                 item["state"], item["conversation"] = review.OPEN, record["id"]
         return {"sent": len(drafts)}
+
+    def _spec_named(self, project: _Project, name: str) -> Spec:
+        """The spec a comment or a request names; the name is checked like the console checks it."""
+        return self._spec_of(project, {"spec": name})
+
+    def _spec_send_comments(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """The comments on a spec's passages go to a new conversation, which changes those files."""
+        project = self._project(args)
+        spec = self._spec_of(project, args)
+        with self._cond:
+            drafts = [
+                item
+                for item in project.comments.values()
+                if item["state"] == review.DRAFT and item.get("spec") == spec.name
+            ]
+        if not drafts:
+            raise Refused(t("There are no comments on this spec to send"))
+        created = self._new_conversation({"root": str(project.root)})
+        identity = created["conversation"]["id"]
+        with self._cond:
+            project.conversations[identity]["title"] = t("Comments on {name}", name=spec.name)
+        self._send({"conversation": identity, "text": review.spec_message(drafts, spec.name)})
+        with self._cond:
+            for item in drafts:
+                item["state"], item["conversation"] = review.OPEN, identity
+        return {"sent": len(drafts), "conversation": identity}
 
     def _take_back(self, args: Dict[str, Any]) -> Dict[str, Any]:
         project = self._project(args)

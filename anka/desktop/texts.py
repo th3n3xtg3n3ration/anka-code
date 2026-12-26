@@ -190,4 +190,7 @@ TEXTS: Dict[str, str] = {
     "wave_together": "Together",
     "wave_then": "Then",
     "tasks_none": "No tasks yet.",
+    "passage_comment": "Comment on this passage",
+    "spec_comments_one": "{count} comment on the spec is not sent yet.",
+    "spec_comments_many": "{count} comments on the spec are not sent yet.",
 }

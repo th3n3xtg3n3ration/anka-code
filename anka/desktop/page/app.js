@@ -745,8 +745,9 @@
     let panel
     if (state.tab === 'map') panel = mapView(spec, root)
     else if (state.tab === 'tasks') panel = taskList(spec, root)
+    else if (state.tab === 'design' || state.tab === 'requirements') panel = passages(spec, root, state.tab)
     else panel = content(spec[state.tab])
-    $('body').replaceChildren(tabs, panel)
+    $('body').replaceChildren(tabs, specCommentBar(spec, root) || '', panel)
 
     const current =
       tasks.find((task) => task.n === state.task) ||
@@ -1005,6 +1006,93 @@
     )
   }
 
+  // The text of a requirements or design file, passage by passage: each passage takes a comment.
+  const passagesOf = (text) => {
+    const found = []
+    let current = null
+    ;(text || '').split('\n').forEach((value, index) => {
+      if (!value.trim()) {
+        current = null
+        return
+      }
+      if (!current) {
+        current = { line: index + 1, lines: [] }
+        found.push(current)
+      }
+      current.lines.push(value)
+    })
+    return found
+  }
+
+  const passageView = (root, spec, file, passage) => {
+    const path = (spec.paths || {})[file] || ''
+    const key = commentKey(path, 'new', passage.line)
+    const text = node('div', { class: 'passage-text' })
+    renderMarkdown(text, passage.lines.join('\n'), openLink)
+    const found = (project(root).comments || []).filter(
+      (item) => item.spec === spec.id && item.path === path && item.line === passage.line,
+    )
+    const rows = found.map(commentNote)
+    if (state.commenting === key) rows.push(commentForm(root, path, 'new', passage.line, { spec: spec.id }))
+    return node(
+      'section',
+      { class: 'passage' },
+      text,
+      state.commenting === key
+        ? ''
+        : node('button', {
+            type: 'button',
+            class: 'btn link passage-comment',
+            text: t('passage_comment'),
+            'aria-label': t('comment_on_line', { line: passage.line }),
+            onclick: () => {
+              state.commenting = key
+              state.reviewError = ''
+              render()
+            },
+          }),
+      rows.map((row) => node('div', { class: 'comment-row' }, row)),
+    )
+  }
+
+  const passages = (spec, root, tab) => {
+    const file = tab === 'design' ? 'design.md' : 'requirements.md'
+    const found = passagesOf(spec[tab])
+    return node(
+      'div',
+      { class: 'passages' },
+      found.length
+        ? found.map((passage) => passageView(root, spec, file, passage))
+        : node('p', { class: 'empty-note', text: t('nothing_yet') }),
+    )
+  }
+
+  // The comments on a spec's passages wait here until they are sent; the answer changes the files.
+  const specCommentBar = (spec, root) => {
+    const drafts = (project(root).comments || []).filter((item) => item.spec === spec.id && item.state === 'draft')
+    if (!drafts.length) return null
+    return node(
+      'div',
+      { class: 'changed-bar', role: 'status' },
+      node('p', { text: counted(drafts.length, 'spec_comments_one', 'spec_comments_many') }),
+      node('button', {
+        type: 'button',
+        class: 'btn primary',
+        text: `${t('comments_send')} (${drafts.length})`,
+        onclick: async () => {
+          const answer = await call('spec_send_comments', { root, spec: spec.id })
+          if (answer.ok) {
+            state.selected = { kind: 'conversation', root, id: answer.conversation }
+            await refresh(root)
+          } else {
+            state.specError = answer.error
+          }
+          render()
+        },
+      }),
+    )
+  }
+
   const taskList = (spec, root) => {
     const tasks = spec.tasks || []
     const byNumber = new Map(tasks.map((task) => [task.n, task]))
@@ -1130,13 +1218,13 @@
         : '',
     )
 
-  const commentForm = (root, path, side, line) => {
+  const commentForm = (root, path, side, line, extra = {}) => {
     const around = state.commentAround || {}
     const box = node('textarea', { rows: '2', id: 'comment-box', 'aria-label': t('comment_label', { line }) })
     const save = async () => {
       const body = box.value.trim()
       if (!body) return
-      const args = { root, path, side, line, body }
+      const args = { root, path, side, line, body, ...extra }
       if (side === 'old') Object.assign(args, { text: around.text, before: around.before, after: around.after })
       const answer = await call('comment', args)
       if (answer.ok) state.commenting = ''
@@ -1460,7 +1548,7 @@
   }
   const reviewPanel = (data, conversation) => {
     const root = currentRoot()
-    const comments = data.comments || []
+    const comments = (data.comments || []).filter((item) => !item.spec)
     const drafts = comments.filter((item) => item.state === 'draft')
     if (!comments.length) return []
     return [

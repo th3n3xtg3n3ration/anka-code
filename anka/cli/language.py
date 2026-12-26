@@ -1732,6 +1732,9 @@ TURKISH: Dict[str, str] = {
     "Together": "Birlikte",
     "Then": "Sonra",
     "No tasks yet.": "Henüz görev yok.",
+    "Comment on this passage": "Bu bölüme yorum yaz",
+    "{count} comment on the spec is not sent yet.": "Belirtimde {count} yorum henüz gönderilmedi.",
+    "{count} comments on the spec are not sent yet.": "Belirtimde {count} yorum henüz gönderilmedi.",
 }
 
 
