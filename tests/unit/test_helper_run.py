@@ -178,8 +178,10 @@ def _specialist(root):
 class Screen:
     def __init__(self, choices=(), answers=()):
         self.choices, self.answers = list(choices), list(answers)
+        self.options = []
 
-    async def choose_async(self, _title, _options, _selected=None):
+    async def choose_async(self, _title, options, _selected=None):
+        self.options.append(list(options))
         return self.choices.pop(0) if self.choices else None
 
     async def ask_reason(self, _title):
@@ -435,3 +437,12 @@ def test_the_summary_shows_each_round_short_and_the_last_whole():
     assert len(lines[0]) < 130
     assert lines[1] == "Task 2 is done: the last answer, whole"
     assert lines[-1] == cli.GOAL_DONE
+
+
+def test_the_console_menu_names_each_helper_in_one_translated_line(root):
+    HelperStore(root, "reviewer").add_task("open one")
+    screen = Screen()
+    shell = console_shell(root, ScriptedGateway(), screen)
+    asyncio.run(helper_console.command(shell, ""))
+    labels = [option.label for option in screen.options[0]]
+    assert labels == ["reviewer: Reads the project and reports what it finds"]

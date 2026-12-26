@@ -22,6 +22,7 @@ from anka.cli.ui.style import printable
 
 USAGE = "Use /helper, /helper NAME, /helper NAME <task>, /helper NAME later <task>, /helper NAME work, /helper NAME goal <sentence> or goal clear"  # noqa: E501
 WHICH = "Which helper?"
+MENU_LINE = "{name}: {text}"
 ACTION = "What now?"
 GIVE = "Give a task"
 WORK = "Work on the open tasks"
@@ -81,8 +82,8 @@ async def _menu(shell: Any) -> None:
     choice = await shell.screen.choose_async(
         t(WHICH),
         [
-            Option(name, f"{name}: {open_count} open")
-            for name, _description, open_count, _last in rows
+            Option(name, t(MENU_LINE, name=name, text=last or description))
+            for name, description, _open_count, last in rows
         ],
     )
     if choice:

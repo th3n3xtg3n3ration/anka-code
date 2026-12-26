@@ -495,4 +495,4 @@ class HelperRun:
         if follow:
             added = self.store.add_task(follow)
             extra = f" Added the open task {added['id']}."
-        return f"Task {self.task_number} is {state}.{extra}"
+        return f"Task {self.task_number} {'is done' if state == 'done' else 'failed'}.{extra}"
