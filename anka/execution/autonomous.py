@@ -125,6 +125,25 @@ def condition_request(command: str, result: ConditionResult, tests: str = "") ->
     )
 
 
+def started_by_command(command: str, paths: Sequence[str]) -> List[str]:
+    """Return changed files that the user's command line starts, such as `sh check.sh`.
+
+    A model can make a command succeed by rewriting what it runs. Only a script that
+    the command line itself starts is noticed; what that reads in turn is not known,
+    and a file the command merely looks at, as in `grep x app.py`, is the work itself.
+    """
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        words = command.split()
+    started = {
+        Path(word).as_posix()
+        for before, word in zip(["", *words], words)
+        if not before or Path(before).name in RUNNERS
+    }
+    return [path for path in paths if path in started]
+
+
 @dataclass
 class TaskOutcome:
     """Structured result of one task, for callers that cannot read the console."""
@@ -510,22 +529,7 @@ class AutonomousExecutor:
         return changes
 
     def _started_by_the_condition(self, changes: List[FileChange]) -> List[str]:
-        """Return changed files that the user's command line starts, such as `sh check.sh`.
-
-        A model can make a command succeed by rewriting what it runs. Only a script that
-        the command line itself starts is noticed; what that reads in turn is not known,
-        and a file the command merely looks at, as in `grep x app.py`, is the work itself.
-        """
-        try:
-            words = shlex.split(self.until)
-        except ValueError:
-            words = self.until.split()
-        started = {
-            Path(word).as_posix()
-            for before, word in zip(["", *words], words)
-            if not before or Path(before).name in RUNNERS
-        }
-        return [change.path for change in changes if change.path in started]
+        return started_by_command(self.until, [change.path for change in changes])
 
     async def _work_until_good(
         self, outcome: TaskOutcome, user_prompt: str, unattended: bool

@@ -81,6 +81,8 @@ class TaskRecord:
     result: Dict[str, Any]
     # Whether a schedule queued it.
     repeated: bool = False
+    # A command that must succeed before the task counts as done; empty when none.
+    until: str = ""
 
 
 @dataclass
@@ -120,8 +122,21 @@ class TaskStore:
         connection = self._connect()
         try:
             connection.executescript(SCHEMA)
+            self._add_until_column(connection)
         finally:
             connection.close()
+
+    @staticmethod
+    def _add_until_column(connection: sqlite3.Connection) -> None:
+        """Give databases made before --until a column for it; old rows keep NULL."""
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(tasks)")}
+        if "until_command" in columns:
+            return
+        try:
+            connection.execute("ALTER TABLE tasks ADD COLUMN until_command TEXT")
+        except sqlite3.OperationalError as exc:
+            if "duplicate column" not in str(exc):  # Another process added it first.
+                raise
 
     def submit(
         self,
@@ -130,6 +145,7 @@ class TaskStore:
         budget_usd: float = 5.0,
         approval_mode: str = "Autonomous",
         idempotency_key: Optional[str] = None,
+        until: str = "",
     ) -> TaskRecord:
         """Queue a task; repeating an idempotency key returns the original task."""
         if not description.strip():
@@ -148,7 +164,8 @@ class TaskStore:
             task_id = f"task-{uuid.uuid4().hex[:10]}"
             db.execute(
                 "INSERT INTO tasks (id, workspace, description, budget_usd, approval_mode,"
-                " status, idempotency_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                " status, idempotency_key, created_at, until_command)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     task_id,
                     root,
@@ -158,6 +175,7 @@ class TaskStore:
                     QUEUED,
                     idempotency_key,
                     time.time(),
+                    until.strip() or None,
                 ),
             )
             return self._fetch(db, task_id)
@@ -398,4 +416,5 @@ class TaskStore:
             error=row["error"],
             result=json.loads(row["result"] or "{}"),
             repeated=(row["idempotency_key"] or "").startswith("every-"),
+            until=row["until_command"] or "",
         )

@@ -24,6 +24,7 @@ from rich.text import Text
 
 from anka.agent import Agent, TurnReport, specs
 from anka.agent.documents import find_documents
+from anka.agent.goal import Goal, describe_goal, parse_goal, run_goal
 from anka.agent.hooks import Hooks
 from anka.agent.images import find_images, image_names
 from anka.agent.instructions import described
@@ -72,7 +73,12 @@ from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import isolation_available
 from anka.execution.lane import Lane
 from anka.execution.process import GIT
-from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
+from anka.execution.validation import (
+    ConditionResult,
+    ValidationReport,
+    ValidationStatus,
+    WorkspaceValidator,
+)
 from anka.execution.worker import TaskWorker
 from anka.gateway import EFFORTS, AIGateway, ledger, resolve_default_model
 from anka.gateway.router import FREE_MODEL, endpoint_models, save_model
@@ -172,6 +178,7 @@ class AnkaInteractiveShell:
                 "/comments": lambda: ("everyone",),
                 "/memory": lambda: ("add", "remove", "edit"),
                 "/spec": lambda: ("new", "list", "run"),
+                "/goal": lambda: ("clear",),
             },
             extra_commands=self._own_command_names,
             history_path=config_root() / "history",
@@ -220,6 +227,8 @@ class AnkaInteractiveShell:
         # The /loop timer, and the task that hands its request to the console.
         self._timer: Optional[TimedLoop] = None
         self._timer_task: Optional[asyncio.Future[None]] = None
+        # The goal of /goal, kept after it ends so that /goal can show how it went.
+        self.goal: Optional[Goal] = None
 
     @property
     def state(self) -> ComposerState:
@@ -701,6 +710,31 @@ class AnkaInteractiveShell:
         if known:
             hint = t("/memory remove <number> · /memory edit <number> <note> · /memory add <note>")
             self.console.print(Text(hint, LOOK.muted))
+
+    async def _command_goal(self, argument: str) -> None:
+        if not argument:
+            for line in describe_goal(self.goal):
+                self.console.print(escape(printable(line)), highlight=False)
+            return
+        if argument == "clear":
+            self.goal = None
+            self.console.print(t("Goal cleared."))
+            return
+        command, task = parse_goal(argument)
+        self._require(command, "/goal")
+        goal = self.goal = Goal(command, task, budget_usd=self.cfg.budget.max_usd_per_task)
+        self.console.print(escape(printable(t("Goal set: {command}", command=command))))
+
+        def say(text: str) -> None:
+            self.console.print(escape(printable(text)), style=LOOK.muted, highlight=False)
+
+        async def work(request: str, typed: str) -> TurnReport:
+            return await self._run_agent(request, typed=typed)
+
+        async def check(command: str) -> ConditionResult:
+            return await self.validator.condition_async(command, [])
+
+        await run_goal(goal, work, check, say)
 
     async def _command_retry(self, _argument: str) -> None:
         if not self.last_request[0]:

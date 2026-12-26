@@ -55,6 +55,7 @@ results, and corrects itself. Each step appears above a prompt that stays open.
 | `/remember <note>` | Note something for all later conversations |
 | `/retry` | Send the last request again |
 | `/loop <5m> <request>` | Run a request again on a timer; `/loop` lists them, `/loop stop` ends it |
+| `/goal <command> [-- task]` | Keep working until a command of yours succeeds; `/goal` shows it, `/goal clear` drops it |
 | `/diff` | Show uncommitted changes |
 | `/undo` | Revert everything the last request changed |
 | `/rewind` | Go back to before an earlier request |
@@ -298,6 +299,28 @@ A task that has to change existing tests, such as renaming a function, needs
 `--allow-test-changes`. Look at its diff afterwards: nothing else then notices weaker tests.
 
 Tasks survive restarts. If a worker crashes, its task is retried once.
+
+`anka queue add "..." --until "pytest tests/test_parser.py"` queues a task that
+counts as done only when that command succeeds in the sandbox, as `anka run --until`
+does. It cannot be combined with `--every`.
+
+### Goal: work until a command succeeds
+
+In the console, `/goal <command> [-- task]` sends requests until the command exits
+with 0. After each turn the command runs on a copy of the project; otherwise its
+last output becomes the next request. You type the goal yourself: the model cannot
+set or change it.
+
+The goal stops early when:
+
+- the budget (`budget.max_usd_per_task`) is used up over the whole goal;
+- ten turns have passed (the round limit);
+- two turns in a row changed no file;
+- you decline an approval, a hook refuses, or you press Esc.
+
+If the work rewrote the script that the command runs (such as `sh check.sh`), a pass
+does not count. `/goal` shows the state of the last goal, and `/goal clear` drops it.
+A goal lasts for this console session only.
 
 ### Again and again
 
