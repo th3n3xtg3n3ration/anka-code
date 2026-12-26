@@ -632,8 +632,8 @@ if HAS_TYPER:
                 console.print(t("No page tests are kept in this project"))
                 return
             browser = pages.find_browser(ConfigManager().load_config().browser)
-            # Typed by the user here: the kept tests of this project run in turns from now on.
-            play.agree(root)
+            # Typed by the user here: these tests, as they are now, run in turns from now on.
+            play.agree(root, names)
             failed = False
             for name in names:
                 report = play.run_saved(

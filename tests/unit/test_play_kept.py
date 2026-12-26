@@ -43,8 +43,12 @@ def _turn(root, mode="auto"):
 
 def _from_another_copy(root, name):
     """A test as another copy of the project would have it: the file is there, not saved here."""
-    play.save(root, name, "form.html", 800, play.parse(CLICK_SAVE))
-    play._trust_change(lambda body: body.get("made", {}).pop(play._key(root), None))
+    body = {
+        "page": "form.html",
+        "width": 800,
+        "steps": [play._record(x) for x in play.parse(CLICK_SAVE)],
+    }
+    play._write(root / ".anka" / "plays" / f"{name}.json", body)
 
 
 def test_a_test_from_another_copy_waits_until_the_user_runs_it_by_hand(project):
@@ -52,7 +56,7 @@ def test_a_test_from_another_copy_waits_until_the_user_runs_it_by_hand(project):
     saved = play.load(project, "from-elsewhere")
     why = play.not_run(project, saved, server=True)
     assert "another copy" in why and "anka play" in why
-    play.agree(project)
+    play.agree(project, ["from-elsewhere"])
     assert play.not_run(project, saved, server=True) == ""
 
 

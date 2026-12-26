@@ -23,7 +23,11 @@ FIELD_ONLY = re.compile(r"\{\w+\}")  # A text that is only a value, such as {rea
 def shown_texts():
     """Every text the source passes to ``t`` or ``counted``."""
     package = Path(anka.__file__).parent
-    paths = [*(package / "cli").rglob("*.py"), package / "pull_comments.py", package / "agent/play.py"]
+    paths = [
+        *(package / "cli").rglob("*.py"),
+        package / "pull_comments.py",
+        package / "agent/play.py",
+    ]
     for path in paths:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):

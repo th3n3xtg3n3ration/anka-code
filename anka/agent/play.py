@@ -13,6 +13,7 @@ import base64
 import difflib
 import hashlib
 import json
+import os
 import re
 import threading
 import time
@@ -24,7 +25,7 @@ from urllib.parse import urlsplit
 from anka.agent import pages, point
 from anka.agent.devtools import DevTools
 from anka.cli.language import t
-from anka.workspace import config_root
+from anka.workspace import atomic_write, config_root, stays_inside
 
 ACTIONS = ("open", "click", "type", "choose", "press", "wait_for", "expect", "picture")
 ACTING = ("click", "type", "choose", "press")
@@ -290,6 +291,7 @@ def parse(raw: Any) -> List[Step]:
             nth=_number(item.get("nth"), 0, number, "nth"),
             count=_number(item.get("count"), -1, number, "count"),
         )
+        step.secret = item.get("secret") is True
         _check(step, number)
         steps.append(step)
     return steps
@@ -672,11 +674,13 @@ def render(report: Report, width: int) -> Tuple[str, List[Dict[str, str]]]:
     return "\n".join(lines), images
 
 
-# Kept tests live in the project, in .anka/plays; the last page run is kept beside them.
+# Kept tests live in the project, in .anka/plays. Where the last page run is kept, and which
+# tests this computer made or ran by hand, is in the user's own folder: a project cannot change it.
 PLAYS = Path(".anka") / "plays"
-LAST = Path(".anka") / "last_play.json"
 DEFAULT_WIDTH = 1280
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
+# A kept password is typed from this variable; the file keeps no value.
+PASSWORD_ENV = "ANKA_PLAY_PASSWORD"
 
 
 @dataclass
@@ -696,11 +700,14 @@ def check_name(name: str) -> str:
 
 
 def _record(step: Step) -> Dict[str, Any]:
-    """A step as it is written down: only what it says, so that a person can read it."""
+    """A step as it is written down: what it says, and never a value typed into a password field."""
     record: Dict[str, Any] = {"action": step.action}
     for key in ("target", "text", "expect", "role", "selector"):
-        if getattr(step, key):
+        if getattr(step, key) and not (key == "text" and step.secret):
             record[key] = getattr(step, key)
+    if step.secret:
+        record["secret"] = True
+        record["env"] = PASSWORD_ENV
     if step.action == "expect" and step.count >= 0:
         record["count"] = step.count
     if step.nth:
@@ -708,16 +715,71 @@ def _record(step: Step) -> Dict[str, Any]:
     return record
 
 
+def _safe(root: Path, path: Path) -> Path:
+    """The path itself, when it stays in the project and no part of it is a link."""
+    current = root
+    for part in path.relative_to(root).parts:
+        current = current / part
+        if current.is_symlink():
+            raise PlayError(
+                Say("{name} is a link; kept tests are not read through links", name=part)
+            )
+    if not stays_inside(root, path):
+        raise PlayError(Say("{name} leads out of the project", name=path.name))
+    return path
+
+
 def _write(path: Path, body: Dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(body, ensure_ascii=False, indent=2) + "\n"
-    path.write_text(text, encoding="utf-8")
+    atomic_write(path, (json.dumps(body, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+
+
+def _private(path: Path, body: Dict[str, Any]) -> None:
+    """A file of the user's own folder: written whole, readable by the user only."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(path, (json.dumps(body, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def _key(root: Path) -> str:
+    return hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:24]
+
+
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _user_file(*parts: str) -> Path:
+    return config_root().joinpath("plays", *parts)
+
+
+def _trust_read() -> Dict[str, Dict[str, str]]:
+    try:
+        body = json.loads(_user_file("trust.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def _trust_set(root: Path, names: Sequence[str]) -> None:
+    """Remember the digest of each named test as it is now: a later change of it is not trusted."""
+    body = _trust_read()
+    mine = {}
+    for name in names:
+        path = root / PLAYS / f"{name}.json"
+        if path.is_file() and not path.is_symlink():
+            mine[name] = _digest(path)
+    body[_key(root)] = {**body.get(_key(root), {}), **mine}
+    _private(_user_file("trust.json"), body)
 
 
 def save(root: Path, name: str, page_value: str, width: int, steps: List[Step]) -> Path:
     """Keep the steps of a page run as a test that can be run again without a model."""
     check_name(name)
-    path = root / PLAYS / f"{name}.json"
+    path = _safe(root, root / PLAYS / f"{name}.json")
     body = {
         "name": name,
         "page": page_value,
@@ -725,83 +787,27 @@ def save(root: Path, name: str, page_value: str, width: int, steps: List[Step]) 
         "steps": [_record(step) for step in steps],
     }
     _write(path, body)
-    _trust_change(
-        lambda body: (
-            body.setdefault("made", {}).setdefault(_key(root), {}).update({name: _digest(path)})
-        )
-    )
+    _trust_set(root, [name])
     return path
 
 
-# Which kept tests this computer made, and which projects the user ran by hand. The record is in
-# the user's own folder, so a project cannot put itself on the list.
-def _trust_file() -> Path:
-    return config_root() / "plays" / "trust.json"
-
-
-def _trust_read() -> Dict[str, Any]:
-    try:
-        body = json.loads(_trust_file().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return body if isinstance(body, dict) else {}
-
-
-def _trust_change(change: Callable[[Dict[str, Any]], None]) -> None:
-    body = _trust_read()
-    change(body)
-    _trust_file().parent.mkdir(parents=True, exist_ok=True)
-    _trust_file().write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
-
-
-def _key(root: Path) -> str:
-    return str(root.resolve())
-
-
-def _digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def agree(root: Path) -> None:
-    """The user ran this project's kept tests by hand: they run again in turns without asking."""
-
-    def change(body: Dict[str, Any]) -> None:
-        agreed = body.setdefault("agreed", [])
-        if _key(root) not in agreed:
-            agreed.append(_key(root))
-
-    _trust_change(change)
-
-
-def failures(report: "Report") -> Say:
-    """Each step that did not pass, with what it said: for the model and for the person."""
-    told = [
-        Say(
-            "step {number}: {said}: {text}",
-            number=number,
-            said=outcome.step.said(),
-            text=outcome.text,
-        )
-        for number, outcome in enumerate(report.outcomes, 1)
-        if not outcome.done
-    ]
-    if told:
-        return Say("{steps}", steps=told)
-    return Say("{reason}", reason=report.failed or Say("no step ran"))
+def agree(root: Path, names: Sequence[str]) -> None:
+    """The user ran these kept tests by hand: they run in turns from now on, while unchanged."""
+    _trust_set(root, names)
 
 
 def not_run(root: Path, saved: "Saved", server: bool) -> Say | str:
     """Why a kept test does not run in a turn of the agent; "" when it runs.
 
-    A test that came from another copy of the project runs only after the user ran it by hand.
-    A page on this computer needs the project's own server, when one runs in this conversation.
+    A test that came from another copy of the project runs only after the user ran it by hand, as
+    it was then. A page on this computer needs the project's own server, when one runs here.
     """
-    body = _trust_read()
-    agreed = _key(root) in body.get("agreed", [])
-    made = body.get("made", {}).get(_key(root), {})
     path = root / PLAYS / f"{saved.name}.json"
-    if not agreed and not (path.is_file() and made.get(saved.name) == _digest(path)):
+    trusted = _trust_read().get(_key(root), {})
+    if not path.is_file() or trusted.get(saved.name) != _digest(path):
         return Say("came from another copy of this project; run `anka play` to run it")
+    if any(step.secret for step in saved.steps) and not os.environ.get(PASSWORD_ENV):
+        return Say("needs a password")
     if saved.page.lower().startswith(("http://", "https://")):
         if not pages.is_local(urlsplit(saved.page).hostname):
             return Say("not on this computer")
@@ -810,10 +816,14 @@ def not_run(root: Path, saved: "Saved", server: bool) -> Say | str:
     return ""
 
 
+def _last_file(root: Path) -> Path:
+    return _user_file("last", f"{_key(root)}.json")
+
+
 def keep_last(root: Path, page_value: str, width: int, steps: List[Step]) -> None:
     """Remember the last page run of this project, so that `anka play save` can keep it."""
     body = {"page": page_value, "width": width, "steps": [_record(step) for step in steps]}
-    _write(root / LAST, body)
+    _private(_last_file(root), body)
 
 
 def read(path: Path, name: str) -> Saved:
@@ -832,21 +842,25 @@ def read(path: Path, name: str) -> Saved:
 
 def names(root: Path) -> List[str]:
     folder = root / PLAYS
-    if not folder.is_dir():
+    if not folder.is_dir() or folder.is_symlink():
         return []
-    return sorted(path.stem for path in folder.glob("*.json") if NAME.fullmatch(path.stem))
+    return sorted(
+        path.stem
+        for path in folder.glob("*.json")
+        if NAME.fullmatch(path.stem) and not path.is_symlink()
+    )
 
 
 def load(root: Path, name: str) -> Saved:
     check_name(name)
-    path = root / PLAYS / f"{name}.json"
+    path = _safe(root, root / PLAYS / f"{name}.json")
     if not path.is_file():
         raise PlayError(Say("there is no test named {name}", name=name))
     return read(path, name)
 
 
 def last(root: Path) -> Saved:
-    path = root / LAST
+    path = _last_file(root)
     if not path.is_file():
         raise PlayError(Say("no page was played in this project yet; use_page runs it first"))
     return read(path, "the last page run")
@@ -865,6 +879,23 @@ class Kept:
 
     def shown(self) -> str:
         return show(self.text)
+
+
+def failures(report: "Report") -> Say:
+    """Each step that did not pass, with what it said: for the model and for the person."""
+    told = [
+        Say(
+            "step {number}: {said}: {text}",
+            number=number,
+            said=outcome.step.said(),
+            text=outcome.text,
+        )
+        for number, outcome in enumerate(report.outcomes, 1)
+        if not outcome.done
+    ]
+    if told:
+        return Say("{steps}", steps=told)
+    return Say("{reason}", reason=report.failed or Say("no step ran"))
 
 
 def run_saved(
