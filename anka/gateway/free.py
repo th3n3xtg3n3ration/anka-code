@@ -102,6 +102,8 @@ READY, RESTING, NO_KEY, NOT_AGREED, NOT_AVAILABLE = (
 # Why a free source gave way, as sent with FREE_MOVED.
 WHYS = ("day", "minute", "size", "refused")
 FREE_MOVED = "free_moved"
+# Prefix of the state file's keys for models a provider refused today.
+REFUSED = "refused "
 
 
 @dataclass(frozen=True)
@@ -207,6 +209,8 @@ def _state(
         return at(NO_KEY)
     if source.provider != "openrouter" and source.provider not in agreed:
         return at(NOT_AGREED)
+    if rests.get(REFUSED + item.id, 0.0) > now:
+        return at(NOT_AVAILABLE)
     until = max(rests.get(source.provider, 0.0), rests.get(item.id, 0.0))
     if until > now:
         return at(RESTING, until)

@@ -460,3 +460,48 @@ def test_the_compaction_window_is_the_largest_ready_source(monkeypatch):
     assert gateway.context_window(router.FREE_MODEL) == 32_000
     gateway._slow_until["free/gemini/g"] = time.time() + 600
     assert gateway.context_window(router.FREE_MODEL) == 8_000
+
+
+async def test_a_refused_model_is_replaced_by_the_next_model_of_its_source(monkeypatch):
+    first, second = "free/gemini/gemini-3.8-flash", "free/gemini/gemini-3.6-flash"
+    plan = {first: [ProviderError("model not found", status=404, retryable=False)]}
+    gateway, seen, events = scripted_gateway(monkeypatch, plan, gemini_api_key="g")
+    response = await gateway.execute_request(free_request(on_stream=recording(events)))
+    assert response.model_name == second
+    assert seen == [first, second]
+    assert events == []  # The same provider: nothing has changed for the user.
+    by_model = {item.model: item.state for item in free.states(gateway.cred_mgr.load_credentials())}
+    assert by_model[first] == free.NOT_AVAILABLE and by_model[second] == free.READY
+
+
+async def test_a_400_that_names_the_model_is_a_refusal_too(monkeypatch):
+    first = "free/gemini/gemini-3.8-flash"
+    plan = {
+        first: [ProviderError("gemini-3.8-flash is not supported", status=400, retryable=False)]
+    }
+    gateway, seen, _events = scripted_gateway(monkeypatch, plan, gemini_api_key="g")
+    response = await gateway.execute_request(free_request())
+    assert response.model_name == "free/gemini/gemini-3.6-flash"
+    assert seen[0] == first
+
+
+async def test_a_refused_source_is_remembered_for_the_day(monkeypatch):
+    first = "free/gemini/gemini-3.8-flash"
+    plan = {first: [ProviderError("model not found", status=404, retryable=False)]}
+    gateway, _seen, _events = scripted_gateway(monkeypatch, plan, gemini_api_key="g")
+    await gateway.execute_request(free_request())
+    assert free.load_rests(free.rests_path())[free.REFUSED + first] > time.time()
+    later, seen, _events = scripted_gateway(monkeypatch, {}, gemini_api_key="g")
+    await later.execute_request(free_request())
+    assert seen == ["free/gemini/gemini-3.6-flash"]
+
+
+async def test_a_refusal_moves_to_the_next_source_with_its_reason(monkeypatch):
+    plan = {router.FREE_MODEL: [ProviderError("model not found", status=404, retryable=False)]}
+    gateway, _seen, events = scripted_gateway(
+        monkeypatch, plan, openrouter_api_key="o", gemini_api_key="g"
+    )
+    await gateway.execute_request(free_request(on_stream=recording(events)))
+    moved = json.loads(events[0][1])
+    assert moved["why"] == "refused" and moved["to"] == "Google Gemini"
+    assert moved["back_at"] == pytest.approx(free.next_reset("utc", time.time()), abs=5)

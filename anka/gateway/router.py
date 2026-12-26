@@ -75,6 +75,23 @@ def is_used_up(error: Exception) -> bool:
     return bool(unclear) and error.retry_after is None and not SOON.search(str(error))
 
 
+def _refuses_model(error: Exception, model: str) -> bool:
+    """Whether a provider does not know the model: 404, or a 400 that names it."""
+    if not isinstance(error, ProviderError):
+        return False
+    item = free.model_of(model)
+    named = item is not None and item.api in str(error)
+    return error.status == 404 or (error.status == 400 and named)
+
+
+def _changes_source(leaving: Optional[Tuple[str, str]], model: str) -> bool:
+    """Whether a move from the free source given up goes to another provider."""
+    if leaving is None:
+        return False
+    before, after = free.source_of(leaving[0]), free.source_of(model)
+    return before is not None and after is not None and before.provider != after.provider
+
+
 def _request_tokens(request: GatewayRequest) -> int:
     """Estimate the tokens a request sends, as the conversation's compaction does: a quarter each."""
     messages = request.messages or [AnkaMessage(role=MessageRole.USER, content=request.prompt)]
@@ -241,6 +258,10 @@ class AIGateway:
             until = self._free_rests.get(source.provider, 0.0)
             if until > now:
                 self._slow_until.update({item.id: until for item in source.models})
+            for item in source.models:
+                refused = self._free_rests.get(free.REFUSED + item.id, 0.0)
+                if refused > now:
+                    self._slow_until[item.id] = refused
 
     def list_available_models(self) -> List[str]:
         """Return list of supported models across configured and default providers."""
@@ -393,7 +414,7 @@ class AIGateway:
             tried.append(model)
             if in_chain:
                 self._free_current = model
-                if leaving is not None and leaving[0] != model and request.on_stream is not None:
+                if _changes_source(leaving, model) and request.on_stream is not None:
                     request.on_stream(free.FREE_MOVED, self._moved(leaving, model))
                 leaving = None
             elif model != request.model_name and request.on_stream is not None:
@@ -422,6 +443,10 @@ class AIGateway:
                         used_up = True
                         if in_chain:
                             leaving = (model, "day")
+                        break
+                    if in_chain and _refuses_model(e, model):
+                        self._refuse_model(model)
+                        leaving = (model, "refused")
                         break
                     if in_chain and isinstance(e, ProviderError) and e.status == 413:
                         leaving = (model, "size")
@@ -532,13 +557,21 @@ class AIGateway:
         from_model, why = leaving
         source_from = free.source_of(from_model)
         source_to = free.source_of(to_model)
-        back_at = self._slow_until.get(from_model) if why in ("day", "minute") else None
+        back_at = self._slow_until.get(from_model) if why != "size" else None
         return free.moved_event(
             source_from.label if source_from else from_model,
             source_to.label if source_to else to_model,
             why,
             back_at,
         )
+
+    def _refuse_model(self, model: str) -> None:
+        """Keep a free model its provider refused out of use for the day, and remember that."""
+        until = free.next_reset("utc", time.time())
+        self._slow_until[model] = until
+        self._free_rests[free.REFUSED + model] = until
+        free.save_rests(self._free_rests, free.rests_path())
+        logger.info("Free model %s is not available until %s", model, until)
 
     def _rest_used_up(self, model: str, error: ProviderError) -> None:
         """Keep a used-up model out of use until its limit comes back; free sources rest together."""
