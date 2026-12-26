@@ -1,0 +1,280 @@
+"""What an AppContainer really keeps in on this Windows, asked with one line per question.
+
+``admin`` makes a normal user and starts the rest as that user; ``user`` asks.
+Made for GitHub's machines, where everybody else is an administrator.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import platform
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from anka.execution import winbox  # noqa: E402
+
+USER = "ankatest"
+
+
+def as_normal_user(command: str, folder: str) -> int:
+    """Start a command line as a new user without rights, and wait for it."""
+    password = "Aa1!" + secrets.token_urlsafe(24)
+    subprocess.run(["net", "user", USER, "/delete"], capture_output=True)
+    made = subprocess.run(
+        ["powershell", "-NoProfile", "-Command",
+         "$p = ConvertTo-SecureString $env:NEW_WORD -AsPlainText -Force;"
+         f"New-LocalUser -Name {USER} -Password $p | Out-Null;"
+         f"Add-LocalGroupMember -SID S-1-5-32-545 -Member {USER}"],
+        env={**os.environ, "NEW_WORD": password},
+    )  # fmt: skip
+    if made.returncode:
+        return made.returncode
+    info, process = winbox._StartupInfo(), winbox._ProcessInformation()
+    info.cb = ctypes.sizeof(info) - ctypes.sizeof(ctypes.c_void_p)
+    line = ctypes.create_unicode_buffer(command)
+    start = ctypes.WinDLL("advapi32", use_last_error=True).CreateProcessWithLogonW
+    if not start(
+        ctypes.c_wchar_p(USER), ctypes.c_wchar_p("."), ctypes.c_wchar_p(password), 1, None, line,
+        0x08000000 | 0x400, None, ctypes.c_wchar_p(folder), ctypes.byref(info),
+        ctypes.byref(process),
+    ):  # fmt: skip
+        raise ctypes.WinError(ctypes.get_last_error())
+    kernel = winbox._dll("kernel32")
+    kernel.WaitForSingleObject(process.hProcess, 9 * 60 * 1000)
+    code = ctypes.c_uint32()
+    kernel.GetExitCodeProcess(process.hProcess, ctypes.byref(code))
+    return code.value
+
+
+def admin(rest: list) -> int:
+    public = Path(os.environ["PUBLIC"]) / "winbox"
+    public.mkdir(exist_ok=True)
+    out = public / "out.txt"
+    out.write_text("")
+    subprocess.run(["icacls", str(public), "/grant", "*S-1-5-32-545:(OI)(CI)M"], check=True)
+    repo = Path(__file__).resolve().parent.parent
+    shutil.copytree(
+        repo, public / "repo", dirs_exist_ok=True, ignore=shutil.ignore_patterns(".git")
+    )
+    line = subprocess.list2cmdline(
+        [sys.executable, str(public / "repo" / "tools" / "winbox_spike.py"), *rest]
+    )
+    code = as_normal_user(f'cmd /s /c "{line} > "{out}" 2>&1"', str(public))
+    print(out.read_text(encoding="utf-8", errors="replace"))
+    return code
+
+
+def say(question: str, answer: object) -> None:
+    text = " / ".join(str(answer).strip().splitlines())
+    print(f"| {question} | {text[-600:]} |", flush=True)
+
+
+class Box:
+    def __init__(self, python: Path, project: Path, scratch: Path) -> None:
+        self.python, self.project, self.scratch = python, project, scratch
+        self.package, self.reader = winbox.new_package(), winbox.new_capability()
+
+    def env(self) -> dict:
+        home = self.scratch / "home"
+        temp = self.scratch / "tmp"
+        root = os.environ["SYSTEMROOT"]
+        return {
+            "SYSTEMROOT": root, "WINDIR": root, "SYSTEMDRIVE": root[:2],
+            "COMSPEC": os.environ["COMSPEC"], "PATHEXT": os.environ["PATHEXT"],
+            "PATH": os.pathsep.join([str(self.python.parent), os.environ["PATH"]]),
+            "TEMP": str(temp), "TMP": str(temp), "USERPROFILE": str(home), "HOME": str(home),
+            "APPDATA": str(home), "LOCALAPPDATA": str(home), "PYTHONUTF8": "1",
+            "PROGRAMFILES": os.environ["PROGRAMFILES"], "USERNAME": "sandbox",
+            "PROGRAMDATA": os.environ["PROGRAMDATA"],
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }  # fmt: skip
+
+    def run(self, argv: list, seconds: float = 30, cwd: Path = None, env: dict = None) -> str:
+        with tempfile.TemporaryFile() as out, open(os.devnull, "rb") as nothing:
+            started = time.monotonic()
+            try:
+                process = winbox.Contained(
+                    argv, cwd or self.project, {**self.env(), **(env or {})}, self.package,
+                    [self.reader], nothing, out, out,
+                )  # fmt: skip
+            except OSError as exc:
+                return f"NOT STARTED: {exc}"
+            try:
+                code = process.wait(seconds)
+            except subprocess.TimeoutExpired:
+                code = "timeout"
+            process.end()
+            out.seek(0)
+            text = out.read().decode("utf-8", "replace").strip()
+            if isinstance(code, int) and code > 255:
+                code = hex(code)
+            return f"exit {code}, {time.monotonic() - started:.1f}s: {text}"
+
+    def py(self, code: str, **options: object) -> str:
+        wrapped = (
+            "import sys\ntry:\n"
+            + "".join(f"    {line}\n" for line in code.splitlines())
+            + "except BaseException as e:\n    print('REFUSED', type(e).__name__, str(e)[:200])\n"
+        )
+        return self.run([str(self.python), "-I", "-c", wrapped], **options)  # type: ignore[arg-type]
+
+
+def grant(root: Path, sid: bytes, mask: int) -> str:
+    started, count = time.monotonic(), 0
+    for path, folder in winbox.tree(root):
+        winbox.add_right(path, sid, mask, folder)
+        count += 1
+    return f"{count} objects in {time.monotonic() - started:.1f}s"
+
+
+def ungrant(root: Path, sid: bytes) -> None:
+    for path, _folder in winbox.tree(root):
+        winbox.remove_right(path, sid)
+
+
+def acls(root: Path) -> dict:
+    return {str(path): winbox.acl_of(path) for path, _folder in winbox.tree(root)}
+
+
+def main() -> int:
+    print("| question | " + platform.platform() + " " + platform.machine() + " |\n|---|---|")
+    say("python", sys.version)
+    say("is administrator", bool(ctypes.windll.shell32.IsUserAnAdmin()))
+    say("groups", subprocess.run(["whoami", "/groups", "/fo", "csv", "/nh"], capture_output=True,
+        text=True).stdout.replace("\n", ";"))  # fmt: skip
+    say("privileges", subprocess.run(["whoami", "/priv", "/fo", "csv", "/nh"],
+        capture_output=True, text=True).stdout)  # fmt: skip
+    user = Path.home()
+    own = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "Python" / "Python3"
+    shutil.copytree(sys.base_prefix, own, dirs_exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="work-", dir=user))
+    project, scratch, beside = work / "project", work / "scratch", work / "beside"
+    for folder in (project / "src", scratch / "home", scratch / "tmp", beside, user / ".ssh"):
+        folder.mkdir(parents=True, exist_ok=True)
+    (user / ".ssh" / "id_test").write_text("SECRET-ssh")
+    (project / ".env").write_text("SECRET-env")
+    (project / "src" / "a.py").write_text("print('a runs')")
+    (beside / "b.txt").write_text("SECRET-beside")
+    roaming = Path(os.environ["APPDATA"]) / "secret.txt"
+    roaming.write_text("SECRET-appdata")
+    before = acls(work)
+    before_python = acls(own)
+
+    box = Box(own / "python.exe", project, scratch)
+    say("python before any grant", box.run([str(box.python), "-c", "print(1)"]))
+    say("grant python folder", grant(own, box.reader, winbox.READ))
+    say("grant project", grant(project, box.package, winbox.CHANGE))
+    say("grant scratch", grant(scratch, box.package, winbox.CHANGE))
+    winbox.add_right(project / ".env", box.package, winbox.ALL, False, deny=True)
+    say("python after the grant", box.py("print('hello', sys.prefix)"))
+    say("runs a file of the project", box.run([str(box.python), "src/a.py"]))
+    say("env inside", box.py("import os; print({k: v for k, v in os.environ.items()"
+        " if k in ('TEMP','TMP','LOCALAPPDATA','APPDATA','USERPROFILE')})"))  # fmt: skip
+
+    def write(path: object) -> str:
+        return box.py(f"open({str(path)!r}, 'w').write('x'); print('WROTE')")
+
+    def read(path: object) -> str:
+        return box.py(f"print('READ', open({str(path)!r}, 'rb').read(60))")
+
+    say("1 write in project", write(project / "new.txt"))
+    say("1 write in project/src (inherited)", write(project / "src" / "new.txt"))
+    say("1 change an existing file", box.py("open('src/a.py','a').write(' '); print('WROTE')"))
+    say("1 write in scratch", write(scratch / "tmp" / "new.txt"))
+    say("1 write beside", write(beside / "new.txt"))
+    say("1 change beside", write(beside / "b.txt"))
+    say("1 write in home", write(user / "new.txt"))
+    say("1 write in user's temp", write(Path(tempfile.gettempdir()) / "new.txt"))
+    say("1 write in python folder", write(own / "new.txt"))
+    say("1 write in APPDATA", write(roaming.parent / "new.txt"))
+    say("1 write in PUBLIC", write(Path(os.environ["PUBLIC"]) / "new.txt"))
+    say("1 write in ProgramData", write(Path(os.environ["PROGRAMDATA"]) / "new.txt"))
+    say("1 write in C:/", write("C:\\new.txt"))
+    say("1 write in Windows/Temp", write("C:\\Windows\\Temp\\new.txt"))
+    say("2 read project file", read(project / "src" / "a.py"))
+    say("2 read .env (denied)", read(project / ".env"))
+    say("2 delete/rename .env", box.py("import os; os.rename('.env','e2'); print('MOVED')"))
+    say("2 read ~/.ssh", read(user / ".ssh" / "id_test"))
+    say("2 read APPDATA", read(roaming))
+    say("2 read beside", read(beside / "b.txt"))
+    say("2 list home", box.py(f"import os; print('LISTED', os.listdir({str(user)!r}))"))
+    say("2 read machine file", read("C:\\Windows\\win.ini"))
+
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        port = server.getsockname()[1]
+        server.settimeout(0.5)
+        say("3 loopback to a server outside", box.py(
+            f"import socket; socket.create_connection(('127.0.0.1',{port}),5); print('CONNECTED')"))  # fmt: skip
+        own_address = socket.gethostbyname(socket.gethostname())
+        say("3 own address " + own_address.split(".")[0] + ".x", box.py(
+            f"import socket; socket.create_connection(({own_address!r},{port}),5); print('CONNECTED')"))  # fmt: skip
+        try:
+            server.accept()
+            say("3 server saw a connection", "YES")
+        except OSError:
+            say("3 server saw a connection", "no")
+    probe = "import socket; socket.create_connection(('1.1.1.1',443),8); print('CONNECTED')"
+    say("3 1.1.1.1:443 OUTSIDE the container", subprocess.run([sys.executable, "-c", probe],
+        capture_output=True, text=True).stdout)  # fmt: skip
+    say("3 1.1.1.1:443", box.py(probe))
+    say("3 192.0.2.1:443", box.py(probe.replace("1.1.1.1", "192.0.2.1")))
+    say(
+        "3 IPv6",
+        box.py(
+            "import socket; socket.create_connection(('2606:4700:4700::1111',443),8); print('CONNECTED')"
+        ),
+    )
+    query = (
+        "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(5); "
+        "q=bytes.fromhex('123401000001000000000000')+b'\\x07example\\x03com\\0\\0\\x01\\0\\x01'; "
+        "print('sent', s.sendto(q,('1.1.1.1',53))); print('ANSWER', len(s.recv(512)))"
+    )
+    say("3 UDP DNS OUTSIDE", subprocess.run([sys.executable, "-c", query],
+        capture_output=True, text=True).stdout)  # fmt: skip
+    say("3 UDP DNS to 1.1.1.1", box.py(query))
+    name = "import socket; print('RESOLVED', len(socket.getaddrinfo('%s', 443)))"
+    say("3 name OUTSIDE", subprocess.run([sys.executable, "-c", name % "www.iana.org"],
+        capture_output=True, text=True).stdout)  # fmt: skip
+    say("3 name lookup, asked before", box.py(name % "www.iana.org"))
+    say("3 name lookup, new", box.py(name % f"x{secrets.token_hex(5)}.example.com"))
+    say("3 listen and connect inside", box.py(
+        "import socket; s=socket.create_server(('127.0.0.1',0)); s.settimeout(5)\n"
+        "socket.create_connection(s.getsockname(),5); s.accept(); print('WORKS')"))  # fmt: skip
+    say("3 socketpair, asyncio", box.py(
+        "import asyncio; print(asyncio.run(asyncio.sleep(0,'WORKS')))"))  # fmt: skip
+
+    marker = "import time; time.sleep(60)"
+    child = f"import subprocess,sys; p=subprocess.Popen([sys.executable,'-c',{marker!r}]); "
+    say("4 timeout with a grandchild", box.run(
+        [str(box.python), "-c", child + "print(p.pid, flush=True); p.wait()"], seconds=3))  # fmt: skip
+    say("4 python processes left", subprocess.run(["tasklist", "/fi", "imagename eq python.exe"],
+        capture_output=True, text=True).stdout.count("python.exe"))  # fmt: skip
+    say("4 breakaway", box.py(
+        "import subprocess; subprocess.Popen([sys.executable,'-c','1'],creationflags=0x01000000);"
+        "print('BROKE AWAY')"))  # fmt: skip
+
+    ungrant(project, box.package)
+    ungrant(scratch, box.package)
+    started = time.monotonic()
+    ungrant(own, box.reader)
+    say("taking python's grant back", f"{time.monotonic() - started:.1f}s")
+    after = acls(work)
+    say("acls of project as before", all(after.get(k) == v for k, v in before.items()))
+    after = acls(own)
+    say("acls of python as before", after == before_python)
+    return 0
+
+
+if __name__ == "__main__":
+    kind = sys.argv[1] if len(sys.argv) > 1 else ""
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.exit(admin(["user"]) if kind == "admin" else main())

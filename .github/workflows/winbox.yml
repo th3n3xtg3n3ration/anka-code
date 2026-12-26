@@ -1,0 +1,39 @@
+name: Windows sandbox
+
+on:
+  push:
+    branches:
+      - try-winbox
+
+concurrency:
+  group: winbox
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  spike:
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows-2025, windows-11-arm]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install -q pytest
+
+      - name: Ask what holds
+        run: python tools/winbox_spike.py admin
