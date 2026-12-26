@@ -137,6 +137,9 @@ def test_devtools_frames_are_masked_and_answers_are_read(tmp_path):
         conn.sendall(bytes([0x81, 126]) + len(answer).to_bytes(2, "big") + answer)
         head = read(conn, 2)
         seen["pong"] = head[0] & 0x0F
+        # Windows resets a connection that is closed with something unread, and the answer is lost.
+        while conn.recv(1024):
+            pass
         conn.close()
 
     thread = threading.Thread(target=serve, daemon=True)
