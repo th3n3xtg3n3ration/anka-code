@@ -35,6 +35,8 @@ LANGUAGES = {
 FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
+    "This recipe stopped with {done} steps done. Start again, or go on from the first step not done? Type s to start again, anything else goes on: ": "Bu tarif {done} adım bitmiş durdu. Baştan mı başlasın, yoksa bitmeyen ilk adımdan mı devam etsin? Baştan için b yaz, başka bir şey devam ettirir: ",
+    "Run it? Type y to go on: ": "Çalıştırayım mı? Devam için y yaz: ",
     "Step {number}: its change could not be taken back, because the files changed meanwhile; it stays.": "{number}. adımın değişikliği geri alınamadı, çünkü dosyalar bu arada değişti; yerinde kalıyor.",
     "A recipe name has only the letters a-z, digits, - and _, at most 64 characters": "Bir tarif adı yalnız a-z harfleri, rakamlar, - ve _ içerir, en çok 64 karakter",
     "There is no recipe named {name}": "{name} adında bir tarif yok",

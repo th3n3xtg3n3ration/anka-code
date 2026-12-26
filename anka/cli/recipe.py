@@ -1,6 +1,6 @@
 # Copyright 2026 The Anka Code Authors
 # SPDX-License-Identifier: MIT
-"""Recipes at the command line: list them, show the plan, run them, and go on after a stop."""
+"""Recipes at the command line and in the console: list them, show the plan, run them, go on."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import asyncio
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional
 
 import typer
 from rich.console import Console
@@ -16,8 +16,9 @@ from rich.markup import escape
 from rich.text import Text
 
 from anka.agent import Agent, recipes
-from anka.agent.recipes import Outcome, Recipe, RecipeError, Report, Runner, Step
-from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists
+from anka.agent.recipes import Outcome, Progress, Recipe, RecipeError, Report, Runner, Step
+from anka.agent.specialists import SPECIALIST_TOOLS, Specialist
+from anka.cli.config import ConfigManager
 from anka.cli.credentials import CredentialManager
 from anka.cli.language import t
 from anka.cli.ui.palette import LOOK
@@ -25,16 +26,19 @@ from anka.cli.ui.style import printable
 from anka.conversation.session import SessionManager
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
-from anka.execution.validation import WorkspaceValidator
+from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
 from anka.gateway import AIGateway, TaskUsage
+from anka.gateway import free as free_models
+from anka.gateway.router import FREE_MODEL
 
-NO_SUCH_AGENT = "Step {number} names an agent that is not set up: {agent}"
 NOTHING_TO_CONTINUE = "Nothing was run of {name} in this folder: run it first"
 CHANGED = (
     "The recipe's text or its files changed since the last run; the steps done keep their results."  # noqa: E501
 )
 ASK = "Run it? A paid model may be used, up to {budget} USD in all. Type y to go on: "
+ASK_FREE = "Run it? Type y to go on: "
 REFUSED = "Nothing runs without a yes: answer in a terminal, or pass --yes."
+AGAIN = "This recipe stopped with {done} steps done. Start again, or go on from the first step not done? Type s to start again, anything else goes on: "  # noqa: E501
 STOPPED = "! Step {number} stopped: {why}. {done} of {total} steps are done; anka recipe continue {name} goes on."  # noqa: E501
 WHY = {
     "budget": "the budget is used up",
@@ -45,7 +49,7 @@ DONE = "Recipe {name} is done: {total} steps."
 DONE_OF = "{done} of {total} done"
 START = "Step {number} {title}, try {attempt}"
 RETRY = "Step {number}: the check failed; one more try."
-KEPT = "Step {number}: its change could not be taken back, because the files changed meanwhile; it stays."
+KEPT = "Step {number}: its change could not be taken back, because the files changed meanwhile; it stays."  # noqa: E501
 PLAN = "Recipe {name}: {description}"
 LINE = "  {number}. {title}{kind}"
 READER = " (agent: {agent})"
@@ -67,7 +71,24 @@ def _reason(text: str) -> str:
     return first.rstrip(".")
 
 
-def show_plan(console: Console, recipe: Recipe, progress: Optional[recipes.Progress]) -> None:
+def make_gateway() -> AIGateway:
+    """The gateway to the user's models; a function, so that a test can give a scripted one."""
+    return AIGateway(credential_manager=CredentialManager())
+
+
+def budget_of(workspace: Path) -> float:
+    """The most a whole run may spend, as the configuration says."""
+    return ConfigManager(workspace).load_config().budget.max_usd_per_task
+
+
+def money_matters(gateway: Any, model: str) -> bool:
+    """Free and local models cost no money, so the question does not mention it."""
+    if model == FREE_MODEL or free_models.source_of(model) is not None:
+        return False
+    return gateway.resolve_provider_for_model(model) != "ollama"
+
+
+def show_plan(console: Console, recipe: Recipe, progress: Optional[Progress]) -> None:
     done = len(progress.done) if progress is not None else 0
     console.print(
         Text(t(PLAN, name=recipe.name, description=_plain(recipe.description)), LOOK.muted)
@@ -83,12 +104,22 @@ def show_plan(console: Console, recipe: Recipe, progress: Optional[recipes.Progr
         console.print(Text(t(DONE_OF, done=done, total=len(recipe.steps)), LOOK.muted))
 
 
-def _check_agents(recipe: Recipe, workspace: Path) -> Dict[str, Specialist]:
-    specialists = find_specialists(workspace)
+def check_agents(recipe: Recipe, workspace: Path) -> Dict[str, Specialist]:
+    agents = recipes.agents_for(workspace)
     for step in recipe.steps:
-        if step.reader and step.agent not in specialists:
+        if step.reader and step.agent not in agents:
             raise RecipeError(NO_SUCH_AGENT, number=step.number, agent=step.agent)
-    return specialists
+    return agents
+
+
+NO_SUCH_AGENT = "Step {number} names an agent that is not set up: {agent}"
+
+
+class CheckGate(WorkspaceValidator):
+    """The recipe's own check judges a writer step, so the project's test run does not gate it."""
+
+    async def validate_async(self, changes, **_options):
+        return ValidationReport(ValidationStatus.NOT_RUN, "the recipe's check judges this step")
 
 
 def make_runner(
@@ -96,18 +127,22 @@ def make_runner(
     console: Console,
     model: Optional[str],
     require_tests: bool,
-    specialists: Dict[str, Specialist],
+    agents: Dict[str, Specialist],
+    gateway: Any = None,
 ) -> Runner:
     """Steps on the real engine: writers as an autonomous task on a copy, readers as a helper."""
 
-    async def do(request: str, agent: str, budget: float) -> Outcome:
+    async def do(request: str, agent: str, budget: float, check: str) -> Outcome:
         if agent:
-            return await _reader(workspace, model, specialists[agent], request, budget)
+            return await _reader(workspace, model, gateway, agents[agent], request, budget)
+        # A step with a check is judged by that check, which runs in the project after the change.
         executor = AutonomousExecutor(
             root_path=workspace,
             console=console,
+            gateway=gateway,
             model_name=model,
-            require_tests=require_tests,
+            require_tests=require_tests and not check,
+            validator=CheckGate(workspace) if check else None,
         )
         done = await executor.execute_autonomous_task(
             request, approval_mode="Autonomous", max_budget_usd=budget
@@ -120,9 +155,10 @@ def make_runner(
             cost=outcome.usage.cost_usd,
             checkpoint=outcome.checkpoint_id or "",
             reason=outcome.error or "not applied",
+            files={path: recipes.hash_of(workspace, path) for path in outcome.files},
         )
 
-    async def check(command: str) -> Tuple[bool, str]:
+    async def check(command: str) -> tuple:
         result = await WorkspaceValidator(workspace).condition_async(command, [])
         return result.met, result.output or result.reason
 
@@ -133,9 +169,14 @@ def make_runner(
 
 
 async def _reader(
-    workspace: Path, model: Optional[str], specialist: Specialist, request: str, budget: float
+    workspace: Path,
+    model: Optional[str],
+    gateway: Any,
+    specialist: Specialist,
+    request: str,
+    budget: float,
 ) -> Outcome:
-    gateway = AIGateway(credential_manager=CredentialManager())
+    gateway = gateway or make_gateway()
     usage = TaskUsage()
     with tempfile.TemporaryDirectory(prefix="anka-recipe-") as folder:
         helper = Agent(
@@ -162,17 +203,22 @@ async def _reader(
     return Outcome(ok=True, text=found.text or "(no answer)", cost=usage.cost_usd)
 
 
-async def _go(
+async def carry_out(
     console: Console,
     workspace: Path,
     recipe: Recipe,
-    progress: recipes.Progress,
-    runner: Runner,
+    progress: Progress,
     budget: float,
+    model: Optional[str] = None,
+    require_tests: bool = True,
+    gateway: Any = None,
 ) -> Report:
+    """Run the steps that are not done; the console and the command line both come here."""
+    agents = check_agents(recipe, workspace)
+    runner = make_runner(workspace, console, model, require_tests, agents, gateway)
     total = len(recipe.steps)
 
-    def save(current: recipes.Progress) -> None:
+    def save(current: Progress) -> None:
         recipes.save_progress(workspace, current)
         console.print(Text(f"  ✓ {len(current.done)}/{total}", LOOK.good))
 
@@ -189,12 +235,77 @@ async def _go(
     return await recipes.run(recipe, progress, runner, budget, save, announce)
 
 
-def _confirm(console: Console, budget: float) -> bool:
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+def report_outcome(console: Console, recipe: Recipe, progress: Progress, report: Report) -> None:
+    if report.finished:
+        console.print(Text(t(DONE, name=recipe.name, total=len(recipe.steps)), LOOK.good))
+        return
+    stop = report.stop
+    assert stop is not None
+    tries = next((item.tries for item in recipe.steps if item.number == stop.number), 0)
+    why = t(WHY.get(stop.reason, "{why}"), tries=tries, why=_reason(stop.reason))
+    console.print(
+        Text(
+            t(
+                STOPPED,
+                number=stop.number,
+                why=why,
+                done=len(progress.done),
+                total=len(recipe.steps),
+                name=recipe.name,
+            ),
+            LOOK.warn,
+        )
+    )
+    if stop.output:
+        console.print(escape(_plain(stop.output)[-1500:]))
+
+
+def _terminal() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _confirm(console: Console, budget: float, money: bool) -> bool:
+    if not _terminal():
         console.print(Text(t(REFUSED), LOOK.warn))
         return False
-    answer = input(t(ASK, budget=f"{budget:.2f}")).strip().lower()
-    return answer in ("y", "yes", "e", "evet")
+    question = t(ASK, budget=f"{budget:.2f}") if money else t(ASK_FREE)
+    return input(question).strip().lower() in ("y", "yes", "e", "evet")
+
+
+def _start_again(console: Console, done: int, yes: bool) -> bool:
+    """A stopped run with finished steps: start again, or go on. With --yes it starts again."""
+    if yes:
+        return True
+    if not _terminal():
+        console.print(Text(t(REFUSED), LOOK.warn))
+        raise typer.Exit(code=1)
+    return input(t(AGAIN, done=done)).strip().lower() in ("s", "b", "start", "baştan")
+
+
+def prepare(
+    console: Console,
+    workspace: Path,
+    name: str,
+    given: List[str],
+    resume: bool,
+    yes: bool,
+) -> tuple:
+    """The recipe and the progress to carry out: a fresh one, or the one kept on this computer."""
+    recipe = recipes.load(workspace, name)
+    stored = recipes.load_progress(workspace, name)
+    if resume:
+        if stored is None:
+            raise RecipeError(NOTHING_TO_CONTINUE, name=name)
+        if stored.digest != recipe.digest or recipes.files_changed(workspace, stored):
+            console.print(Text(t(CHANGED), LOOK.warn))
+            stored.digest = recipe.digest
+        return recipe, stored
+    if stored is not None and stored.done and not _start_again(console, len(stored.done), yes):
+        if stored.digest != recipe.digest or recipes.files_changed(workspace, stored):
+            console.print(Text(t(CHANGED), LOOK.warn))
+            stored.digest = recipe.digest
+        return recipe, stored
+    return recipe, recipes.new_progress(recipe, recipes.inputs_of(recipe, given))
 
 
 def add_commands(
@@ -215,7 +326,8 @@ def add_commands(
         if not found and not broken:
             console.print(
                 Text(
-                    t("No recipes yet: put a file in .anka/recipes or your own folder."), LOOK.muted
+                    t("No recipes yet: put a file in .anka/recipes or your own folder."),
+                    LOOK.muted,
                 )
             )
 
@@ -225,7 +337,7 @@ def add_commands(
         console, workspace = Console(), resolve_workspace(root)
         try:
             recipe = recipes.load(workspace, name)
-            _check_agents(recipe, workspace)
+            check_agents(recipe, workspace)
         except RecipeError as exc:
             console.print(Text(said(exc), LOOK.warn))
             raise typer.Exit(code=1) from exc
@@ -239,25 +351,29 @@ def add_commands(
             [], "--input", "-i", help="An input as name=value; repeatable"
         ),
         yes: bool = typer.Option(False, "--yes", help="Go on without asking"),
-        budget: float = typer.Option(5.0, "--budget", "-b", help="Max budget in USD for the run"),
-        allow_untested: bool = typer.Option(
+        budget: Optional[float] = typer.Option(  # noqa: B008
+            None, "--budget", "-b", help="Max budget in USD for the run"
+        ),
+        allow_untested: bool = typer.Option(  # noqa: B008
             False, "--allow-untested", help="Apply what no test checks"
         ),
-        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),
+        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),  # noqa: B008
         root: Optional[Path] = root_option,
     ) -> None:
-        """Carry out a recipe's steps from the start, after you say yes to the plan."""
+        """Carry out a recipe's steps after you say yes to the plan; a stopped run may go on."""
         _run(name, given, yes, budget, model, allow_untested, root, resume=False)
 
     @recipe_app.command("continue")
     def recipe_continue_cmd(
         name: str,
-        yes: bool = typer.Option(False, "--yes", help="Go on without asking"),
-        budget: float = typer.Option(5.0, "--budget", "-b", help="Max budget in USD for the run"),
-        allow_untested: bool = typer.Option(
+        yes: bool = typer.Option(False, "--yes", help="Go on without asking"),  # noqa: B008
+        budget: Optional[float] = typer.Option(  # noqa: B008
+            None, "--budget", "-b", help="Max budget in USD for the run"
+        ),
+        allow_untested: bool = typer.Option(  # noqa: B008
             False, "--allow-untested", help="Apply what no test checks"
         ),
-        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),
+        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),  # noqa: B008
         root: Optional[Path] = root_option,
     ) -> None:
         """Go on from the first step that is not done yet, after a stop or a restart."""
@@ -267,58 +383,39 @@ def add_commands(
         name: str,
         given: List[str],
         yes: bool,
-        budget: float,
+        budget: Optional[float],
         model: Optional[str],
         allow_untested: bool,
         root: Optional[Path],
         resume: bool,
     ) -> None:
-        if budget <= 0:
-            raise typer.BadParameter(t("Budget must be greater than zero"))
         console, workspace = Console(), resolve_workspace(root)
         try:
-            recipe = recipes.load(workspace, name)
-            if resume:
-                progress = recipes.load_progress(workspace, name)
-                if progress is None:
-                    raise RecipeError(NOTHING_TO_CONTINUE, name=name)
-                if progress.digest != recipe.digest:
-                    console.print(Text(t(CHANGED), LOOK.warn))
-                    progress.digest = recipe.digest
-            else:
-                progress = recipes.new_progress(recipe, recipes.inputs_of(recipe, given))
-            specialists = _check_agents(recipe, workspace)
+            limit = budget if budget is not None else budget_of(workspace)
+            if limit <= 0:
+                raise typer.BadParameter(t("Budget must be greater than zero"))
+            recipe, progress = prepare(console, workspace, name, given, resume, yes)
+            check_agents(recipe, workspace)
             show_plan(console, recipe, progress)
-            if not yes and not _confirm(console, budget):
+            gateway = make_gateway()
+            shown = model or gateway.default_model()
+            if not yes and not _confirm(console, limit, money_matters(gateway, shown)):
                 raise typer.Exit(code=1)
-            runner = make_runner(workspace, console, model, not allow_untested, specialists)
-            report = asyncio.run(_go(console, workspace, recipe, progress, runner, budget))
+            report = asyncio.run(
+                carry_out(
+                    console,
+                    workspace,
+                    recipe,
+                    progress,
+                    limit,
+                    model=model,
+                    require_tests=not allow_untested,
+                    gateway=gateway,
+                )
+            )
         except RecipeError as exc:
             console.print(Text(said(exc), LOOK.warn))
             raise typer.Exit(code=1) from exc
-        if report.finished:
-            console.print(Text(t(DONE, name=recipe.name, total=len(recipe.steps)), LOOK.good))
-            return
-        stop = report.stop
-        assert stop is not None
-        why = t(
-            WHY.get(stop.reason, "{why}"),
-            tries=next((item.tries for item in recipe.steps if item.number == stop.number), 0),
-            why=_reason(stop.reason),
-        )
-        console.print(
-            Text(
-                t(
-                    STOPPED,
-                    number=stop.number,
-                    why=why,
-                    done=len(progress.done),
-                    total=len(recipe.steps),
-                    name=name,
-                ),
-                LOOK.warn,
-            )
-        )
-        if stop.output:
-            console.print(escape(_plain(stop.output)[-1500:]))
-        raise typer.Exit(code=1)
+        report_outcome(console, recipe, progress, report)
+        if not report.finished:
+            raise typer.Exit(code=1)
