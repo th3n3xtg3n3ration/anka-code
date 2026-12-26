@@ -176,13 +176,20 @@ def _ask_account_id() -> str:
     raise typer.Abort()
 
 
-def run_interactive_shell(resume: bool = False) -> None:
-    """Launch interactive Anka REPL shell."""
+def run_interactive_shell(
+    resume: bool = False, session_id: str = "", opening: str = "", send: bool = False
+) -> None:
+    """Launch interactive Anka REPL shell; a copy made by /fork opens in a console of its own."""
     shell = AnkaInteractiveShell()
-    shell.start(resume=resume)
+    shell.start(resume=resume, session_id=session_id, opening=opening, send=send)
+    if shell.handoff is not None:
+        name, copy_session, request, sent = shell.handoff
+        run_in_worktree(name, session_id=copy_session, opening=request, send=sent)
 
 
-def run_in_worktree(name: str, resume: bool = False) -> None:
+def run_in_worktree(
+    name: str, resume: bool = False, session_id: str = "", opening: str = "", send: bool = False
+) -> None:
     """Run the console in its own worktree, and say what became of that worktree afterwards."""
     language.load()
     try:
@@ -203,7 +210,7 @@ def run_in_worktree(name: str, resume: bool = False) -> None:
     )
     os.chdir(session.folder)
     try:
-        run_interactive_shell(resume)
+        run_interactive_shell(resume, session_id, opening, send)
     finally:
         # Leave the worktree first: Windows does not remove a folder that is some program's
         # current folder.

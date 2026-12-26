@@ -166,7 +166,9 @@ Each step appears above a prompt that stays open.
 | `/status` | Project, model, and safety at a glance |
 | `/new` | Start a new conversation |
 | `/resume [session-id]` | Continue an earlier conversation |
-| `/fork` | Go on in a copy; the conversation so far stays as it is |
+| `/fork` | Try again from an earlier request in a copy of the files; `/fork 3 new request` |
+| `/ways` | Compare the two ways: the main folder and the copy |
+| `/keep` | Bring the copy's result into the main folder; Undo takes it back |
 | `/rename <title>` | Give this conversation a title for the lists |
 | `/compact` | Summarize the conversation to free up context |
 | `/unsummarize` | Bring back the conversation as it was before the last summary; "undo the summary" works too |
@@ -205,6 +207,17 @@ console without the mascot.
 `/rewind` lists the requests of this session, also those from before a summary. Choosing
 one brings back the conversation as it was before it and, if you want, the files. It
 refuses if you have edited one of those files since.
+
+`/fork 3 new request` tries request 3 another way. The new conversation holds what came before
+request 3, and it works in a copy of the project (a Git worktree in Anka's data folder) whose
+files are as they were just before request 3: the last commit and the uncommitted state then.
+The main folder is not changed. The copy's console opens by itself. `/fork` alone lists the
+requests. Files that were changed by hand or by a command since that request cannot be put
+back; Anka names them and asks whether to go on with their present content. A copy needs Git.
+`/ways` compares the two ways side by side (files, lines, tests, cost, requests, time, choices)
+without a verdict. `/keep` brings the copy's result into the main folder after a diff and one
+approval; the first way's changes there are replaced, other work in the main folder is kept,
+and a file that changed meanwhile stops it with nothing written. Undo takes it back.
 
 A summary, whether made by `/compact` or when the conversation fills the window, keeps the
 whole conversation before it in the session's folder, next to the saved conversation. The
