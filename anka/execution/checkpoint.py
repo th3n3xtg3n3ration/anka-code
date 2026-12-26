@@ -135,7 +135,9 @@ class CheckpointStore:
                         path=entry["path"],
                     )
                 )
-            if current == _before(entry, directory):
+            if current == _before(entry, directory) and (
+                entry["blob"] is None or _mode_now(path) == entry["mode"]
+            ):
                 continue  # Never written, or put back by an undo that was interrupted.
             if current != entry["after"]:
                 raise RuntimeError(
@@ -309,6 +311,15 @@ def _state(path: Path) -> Optional[str]:
     return "a folder" if path.exists() else None
 
 
+def _mode_now(path: Path) -> int:
+    return path.stat().st_mode & 0o777 if path.is_file() else 0
+
+
+def _mode_moved(entry: Dict[str, Any]) -> bool:
+    """Whether the permission of a file changed in the turn, which its content does not show."""
+    return "after_mode" in entry and entry["after_mode"] != entry.get("mode")
+
+
 def _before(entry: Dict[str, Any], directory: Path) -> Optional[str]:
     """Return the hash of the old content, which older versions did not write down."""
     if entry["blob"] is None:
@@ -340,7 +351,11 @@ class RollingCheckpoint:
     @property
     def changed(self) -> List[str]:
         """Paths whose content differs from the start of the turn."""
-        return [path for path, entry in self._entries.items() if entry["before"] != entry["after"]]
+        return [
+            path
+            for path, entry in self._entries.items()
+            if entry["before"] != entry["after"] or _mode_moved(entry)
+        ]
 
     @property
     def mixed(self) -> List[str]:
@@ -400,6 +415,18 @@ class RollingCheckpoint:
         except OSError:
             blob.unlink(missing_ok=True)
             raise
+
+    def set_mode(self, relative: str, mode: int) -> None:
+        """Change only the permission of a file, the executable bit included, after recording it."""
+        path = resolve_workspace_path(self.store.root_path, relative)
+        current = path.stat().st_mode & 0o777
+        if current == mode:
+            return
+        content = path.read_bytes()
+        self.record(relative, content, content, current)
+        self._entries[relative]["after_mode"] = mode
+        self.save()
+        path.chmod(mode)
 
     def write(self, relative: str, content: Optional[bytes], new_mode: int = 0o644) -> None:
         """Change one file (None deletes it) after recording what it held."""

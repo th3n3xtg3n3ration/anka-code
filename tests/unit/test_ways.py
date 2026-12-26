@@ -549,3 +549,27 @@ def test_a_tracked_link_that_the_main_folder_also_has_stays_a_link_in_the_copy(t
     assert (way.path / "link.txt").is_symlink()
     assert os.readlink(way.path / "link.txt") == "a.txt"
     assert (project / "link.txt").is_symlink()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the executable bit is not kept on Windows")
+def test_a_change_of_the_executable_bit_alone_is_a_change_of_the_copy(tmp_path):
+    project = repo(tmp_path)
+    two = request(project, [("b.txt", b"two\n")])
+    way, _unknown = make_copy(project, two)
+    (way.path / "run.sh").chmod(0o644)
+    way = _as_ready(way)
+    assert "run.sh" in ways.copy_changes(way)
+    assert "run.sh" in [item[0] for item in ways.plan_keep(way).writes]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the executable bit is not kept on Windows")
+def test_keeping_a_change_of_the_executable_bit_is_undone_with_it(tmp_path):
+    project = repo(tmp_path)
+    two = request(project, [("b.txt", b"two\n")])
+    way, _unknown = make_copy(project, two)
+    (way.path / "run.sh").chmod(0o644)
+    way = _as_ready(way)
+    ways.apply_keep(way, ways.plan_keep(way))
+    assert not (project / "run.sh").stat().st_mode & 0o111
+    CheckpointStore(project).undo()
+    assert (project / "run.sh").stat().st_mode & 0o777 == 0o755

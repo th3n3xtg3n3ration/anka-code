@@ -277,6 +277,11 @@ def _mode(path: Path) -> int:
     return path.stat().st_mode & 0o777 if os.name != "nt" else 0o644
 
 
+def _entry(root: Path, relative: str) -> Optional[Tuple[bytes, int]]:
+    path = resolve_workspace_path(root, relative)
+    return (path.read_bytes(), _mode(path)) if path.is_file() else None
+
+
 def _current(root: Path, relative: str) -> Optional[bytes]:
     path = resolve_workspace_path(root, relative)
     return path.read_bytes() if path.is_file() else None
@@ -291,7 +296,7 @@ def copy_changes(way: Way) -> Dict[str, Tuple[Optional[bytes], int]]:
         was = start[relative][0] if relative in start else None
         if relative in now:
             data, mode = now[relative]
-            if digest(data) != was:
+            if [digest(data), mode] != start.get(relative, [None, None]):
                 changed[relative] = (data, mode)
         elif was is not None:
             changed[relative] = (None, 0)
@@ -394,11 +399,11 @@ def plan_keep(way: Way) -> Keep:
                 continue
         else:
             data, mode = before[relative]
-        now = _current(way.main, relative)
-        if now == data:
+        now = _entry(way.main, relative)
+        if now == (None if data is None else (data, mode)):
             continue
         writes.append((relative, data, mode))
-        lines += _diff_lines(relative, now, data)
+        lines += _diff_lines(relative, None if now is None else now[0], data)
     return Keep(sorted(set(conflicts)), writes, lines)
 
 
@@ -466,6 +471,8 @@ def apply_keep(way: Way, keep: Keep) -> List[str]:
     try:
         for relative, data, mode in keep.writes:
             restore.write(relative, data, mode)
+            if data is not None and _mode(resolve_workspace_path(way.main, relative)) != mode:
+                restore.set_mode(relative, mode)  # Only the permission changed, or it changed too.
     except (OSError, RuntimeError) as exc:
         restore.roll_back()
         raise WorktreeError(str(exc)) from exc
