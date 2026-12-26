@@ -1308,6 +1308,8 @@ TURKISH: Dict[str, str] = {
     "Every model works on its own copy, so it costs as much as all of them together.": "Her model kendi kopyasında çalışır; bu yüzden hepsi birlikte kadar para harcar.",
     "Bring them in?": "Ana klasöre alayım mı?",
     "--race cannot be combined with --attempts or --retry-model": "--race, --attempts ya da --retry-model ile birlikte kullanılamaz",
+    "Try the copies of this project together; then ask whether to bring them in": "Bu projenin kopyalarını birlikte dener, sonra ana klasöre almayı sorar",
+    "Several models try one task, each in its own copy; the tests pick the try": "Birkaç model aynı işi kendi kopyasında dener; hangisinin kalacağını testler seçer",
     "Leaving one of these out makes them pass: {names}": "Bunlardan biri çıkınca geçiyor: {names}",
     "Leaving {name} out makes them pass": "{name} dışarıda bırakılınca testler geçiyor",
     "Removing a copy needs your yes first": "Bir kopyayı kaldırmak için önce senin onayın gerekir",

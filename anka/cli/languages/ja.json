@@ -929,6 +929,8 @@
 "Every model works on its own copy, so it costs as much as all of them together.": "各モデルは自分のコピーで作業するため、全部合わせたのと同じ費用がかかります。",
 "Bring them in?": "メインフォルダーに取り込みますか？",
 "--race cannot be combined with --attempts or --retry-model": "--race は --attempts または --retry-model と併用できません",
+"Try the copies of this project together; then ask whether to bring them in": "このプロジェクトのコピーをまとめて試し、取り込むかどうかを確認します",
+"Several models try one task, each in its own copy; the tests pick the try": "複数のモデルがそれぞれのコピーで同じタスクを試し、テストが結果を選びます",
 "Leaving one of these out makes them pass: {names}": "これらのうち 1 つを外すと通ります: {names}",
 "Leaving {name} out makes them pass": "{name} を外すとテストが通ります",
 "Removing a copy needs your yes first": "コピーを削除するには、先にあなたの許可が必要です",

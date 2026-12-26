@@ -929,6 +929,8 @@
 "Every model works on its own copy, so it costs as much as all of them together.": "Cada modelo trabaja en su propia copia, así que cuesta lo mismo que todos juntos.",
 "Bring them in?": "¿Los traigo a la carpeta principal?",
 "--race cannot be combined with --attempts or --retry-model": "--race no se puede combinar con --attempts ni con --retry-model",
+"Try the copies of this project together; then ask whether to bring them in": "Probar juntas las copias de este proyecto y preguntar luego si traerlas",
+"Several models try one task, each in its own copy; the tests pick the try": "Varios modelos intentan una tarea, cada uno en su copia; las pruebas eligen el intento",
 "Leaving one of these out makes them pass: {names}": "Si se deja fuera una de estas, pasan las pruebas: {names}",
 "Leaving {name} out makes them pass": "Al dejar fuera {name}, las pruebas pasan",
 "Removing a copy needs your yes first": "Para quitar una copia necesito antes tu sí",

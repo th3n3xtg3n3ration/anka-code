@@ -929,6 +929,8 @@
 "Every model works on its own copy, so it costs as much as all of them together.": "每个模型都在自己的副本中工作，因此费用与所有副本加起来一样多。",
 "Bring them in?": "要把它们合并到主文件夹吗？",
 "--race cannot be combined with --attempts or --retry-model": "--race 不能与 --attempts 或 --retry-model 同时使用",
+"Try the copies of this project together; then ask whether to bring them in": "一起试验此项目的副本，然后询问是否合并",
+"Several models try one task, each in its own copy; the tests pick the try": "多个模型各自在副本中尝试同一任务，由测试选出结果",
 "Leaving one of these out makes them pass: {names}": "排除其中一个即可通过：{names}",
 "Leaving {name} out makes them pass": "排除 {name} 后测试即可通过",
 "Removing a copy needs your yes first": "删除副本前需要你先同意",

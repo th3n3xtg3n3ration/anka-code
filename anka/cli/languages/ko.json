@@ -929,6 +929,8 @@
 "Every model works on its own copy, so it costs as much as all of them together.": "각 모델은 자기 사본에서 작업하므로, 모두 합친 만큼 비용이 듭니다.",
 "Bring them in?": "메인 폴더로 가져올까요?",
 "--race cannot be combined with --attempts or --retry-model": "--race는 --attempts 또는 --retry-model과 함께 쓸 수 없습니다",
+"Try the copies of this project together; then ask whether to bring them in": "이 프로젝트의 사본들을 함께 시험한 뒤 가져올지 묻습니다",
+"Several models try one task, each in its own copy; the tests pick the try": "여러 모델이 각자의 사본에서 같은 작업을 시도하고, 테스트가 결과를 고릅니다",
 "Leaving one of these out makes them pass: {names}": "이 중 하나를 빼면 통과합니다: {names}",
 "Leaving {name} out makes them pass": "{name}을(를) 빼면 테스트가 통과합니다",
 "Removing a copy needs your yes first": "사본을 제거하려면 먼저 승인이 필요합니다",
