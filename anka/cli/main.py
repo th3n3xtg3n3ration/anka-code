@@ -55,7 +55,7 @@ from anka.cli.machine import (
 )
 from anka.cli.rules import explain, parts_of, render_rules
 from anka.cli.shell import AnkaInteractiveShell
-from anka.cli.specs import make_ask, run_unattended, said, show_checks, show_specs
+from anka.cli.specs import make_ask, run_unattended, said, show_checks, show_specs, show_spent
 from anka.cli.ui.keys import Keys
 from anka.cli.ui.spending import render_overview, shares
 from anka.cli.ui.style import make_console, printable
@@ -1284,26 +1284,33 @@ if HAS_TYPER:
         only: str = typer.Option(
             "", "--requirement", "-r", help="Only this requirement, such as 2"
         ),
+        budget: float = typer.Option(
+            properties.DEFAULT_BUDGET, "--budget", "-b", help="Max budget in USD for the whole run"
+        ),
         model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),
         root: Optional[Path] = ROOT_OPTION,
     ) -> None:
         """Write one property test per requirement, run it, and keep the results beside the spec."""
+        if budget <= 0:
+            raise typer.BadParameter("Budget must be greater than zero")
         console, workspace = make_console(), resolve_workspace(root)
         gateway = AIGateway(credential_manager=CredentialManager())
         try:
             spec = specs.find_spec(workspace, name)
-            outcomes = asyncio.run(
+            report = asyncio.run(
                 properties.check(
                     spec,
                     make_ask(gateway, model or gateway.default_model()),
                     only=only,
+                    budget_usd=budget,
                 )
             )
         except specs.SpecError as exc:
             console.print(f"[red]{escape(said(exc))}[/red]")
             raise typer.Exit(code=1) from exc
-        show_checks(console, outcomes)
-        if any(item.verdict != properties.HOLDS for item in outcomes):
+        show_checks(console, report.outcomes)
+        show_spent(console, report.spent, budget)
+        if any(item.verdict != properties.HOLDS for item in report.outcomes):
             raise typer.Exit(code=1)
 
     @app.command("work")

@@ -75,6 +75,7 @@ from anka.cli.specs import (
     show_done,
     show_reopened,
     show_specs,
+    show_spent,
     show_task,
 )
 from anka.cli.ui import ComposerState
@@ -1517,7 +1518,9 @@ class AnkaInteractiveShell:
         """Check each requirement with generated inputs; the results are kept beside the spec."""
         spec = specs.find_spec(self.root_path, name)
         ask = make_ask(self.gateway, self._model_name())
-        show_checks(self.console, await properties.check(spec, ask))
+        report = await properties.check(spec, ask)
+        show_checks(self.console, report.outcomes)
+        show_spent(self.console, report.spent, properties.DEFAULT_BUDGET)
 
     def _spec_written(self, spec: Spec, file: str) -> None:
         text = spec.read(file)

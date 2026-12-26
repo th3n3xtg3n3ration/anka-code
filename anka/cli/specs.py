@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any, Callable, List, Sequence
+from typing import Any, Callable, List, Sequence, Tuple
 
 from rich.console import Console
 from rich.markup import escape
@@ -48,11 +48,14 @@ def progress(spec: Spec) -> str:
 
 def checks_summary(spec: Spec) -> str:
     """How the last property check of a spec came out, in a few words; nothing if never run."""
-    counts = Counter(str(item.get("verdict", "")) for item in properties.stored(spec))
-    if not counts:
+    stored = properties.load(spec)
+    if stored is None:
         return ""
+    if properties.out_of_date(spec, stored):
+        return t("requirements: out of date, checked {time}", time=stored.checked_at)
+    counts = Counter(str(item.get("verdict", "")) for item in stored.results)
     parts = [f"{count} {t(verdict)}" for verdict, count in counts.items()]
-    return t("requirements: {summary}", summary=", ".join(parts))
+    return t("requirements: {summary}", summary=", ".join(parts)) if parts else ""
 
 
 def show_specs(console: Console, found: List[Spec]) -> None:
@@ -135,9 +138,9 @@ async def run_unattended(
 
 
 def make_ask(gateway: Any, model: str) -> Callable[[str, str], Any]:
-    """One question to the model, as the property check asks it."""
+    """One question to the model, as the property check asks it; the answer comes with its cost."""
 
-    async def ask(system: str, text: str) -> str:
+    async def ask(system: str, text: str) -> Tuple[str, float]:
         response = await gateway.execute_request(
             GatewayRequest(
                 prompt=text,
@@ -147,7 +150,7 @@ def make_ask(gateway: Any, model: str) -> Callable[[str, str], Any]:
                 timeout_seconds=120.0,
             )
         )
-        return response.text
+        return response.text, float(response.cost_usd or 0.0)
 
     return ask
 
@@ -176,3 +179,8 @@ def show_checks(console: Console, outcomes: Sequence[properties.Outcome]) -> Non
             head = t("Requirement {number}: {verdict}", number=number, verdict=t(item.verdict))
             detail = printable(t(item.why)) if item.why else ""
             console.print(Text(f"! {head}" + (f": {detail}" if detail else ""), LOOK.warn))
+
+
+def show_spent(console: Console, spent: float, budget: float) -> None:
+    line = t("Spent ${spent} of the ${budget} budget", spent=f"{spent:.4f}", budget=f"{budget:g}")
+    console.print(Text(line, LOOK.muted))

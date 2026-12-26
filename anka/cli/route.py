@@ -13,6 +13,7 @@ import re
 from typing import Callable, Collection, Optional, Tuple
 
 from anka.agent.engine import THINKING
+from anka.agent.specs import NAME as SPEC_NAME
 from anka.cli import actions, language
 from anka.gateway.base import GatewayRequest
 from anka.gateway.metering import TaskUsage
@@ -69,6 +70,7 @@ effort - think more or less; add low, medium, high or off: effort high
 model - use another model
 init - write AGENTS.md, the project's instructions
 spec - work with spec files
+spec_check - check each requirement of a spec with generated inputs; add its name: spec_check login
 
 Examples:
 how much did I spend? -> usage
@@ -117,7 +119,7 @@ WORDS = re.compile(r"[-/:_\s]|\.(?=\D)|(?<=\D)\.")
 QUOTES = " \t\"'`*"
 EFFORTS = ("low", "medium", "high", "off")
 # The actions whose argument the model chooses; the others take none, or the user's words.
-MODEL_ARGUMENT = frozenset({"loop", "language", "effort", "queue_cancel", "comments"})
+MODEL_ARGUMENT = frozenset({"loop", "language", "effort", "queue_cancel", "comments", "spec_check"})
 USER_WORDS = frozenset({"plan", "queue_add", "remember"})
 # Asked about although a strong model's choice would run: a wrong undo or new loses work, and
 # the others are named like things people have built ("rename cart.py", "add a dark theme").
@@ -221,6 +223,9 @@ def build(
         argument = argument if argument.lstrip("#").isdigit() else ""
     elif name == "queue_cancel" and not argument.isdigit():
         return None
+    elif name == "spec_check":  # Only a name that a spec can have; anything else is a normal turn.
+        if not SPEC_NAME.fullmatch(argument):
+            return None
     elif name not in MODEL_ARGUMENT:  # The others take none from the model.
         argument = ""
     if actions.problem(name, argument):
