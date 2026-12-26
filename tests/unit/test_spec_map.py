@@ -219,3 +219,65 @@ def test_a_spec_without_records_is_read_as_before(tmp_path):
     assert not spec.path(specs.STATE).exists()
     map_ = specs.spec_map(tmp_path, spec)
     assert [item["state"] for item in map_["tasks"]] == ["done", "open", "open"]
+
+
+def reword(spec, old, new):
+    text = spec.read(specs.REQUIREMENTS).replace(old, new)
+    spec.path(specs.REQUIREMENTS).write_text(text, encoding="utf-8")
+
+
+def test_a_change_of_requirement_one_moves_its_tasks_and_what_needs_them(tmp_path):
+    spec = make(tmp_path)
+    finish(spec, "1", tests=["pytest -q"])
+    finish(spec, "2", tests=["pytest -q"])
+    finish(spec, "3", tests=["pytest -q"])
+    reword(spec, "return their sum", "return their total")
+    map_ = specs.spec_map(tmp_path, spec)
+    states = {item["n"]: item["state"] for item in map_["tasks"]}
+    # Task 3 follows task 2 in the file, so it rests on the old text too.
+    assert states == {"1": "changed", "2": "changed", "3": "changed"}
+    first, second = map_["requirements"]
+    assert first["state"] == "changed" and "2 tasks" in first["why"]
+    assert second["state"] == "changed" and "depends" in second["why"]
+
+
+def test_a_change_of_requirement_two_leaves_requirement_one_alone(tmp_path):
+    spec = make(tmp_path)
+    finish(spec, "1", tests=["pytest -q"])
+    finish(spec, "2", tests=["pytest -q"])
+    finish(spec, "3", tests=["pytest -q"])
+    reword(spec, "SHALL show it", "SHALL show it twice")
+    map_ = specs.spec_map(tmp_path, spec)
+    assert [item["state"] for item in map_["requirements"]] == ["done", "changed"]
+    assert {item["n"]: item["state"] for item in map_["tasks"]}["2"] == "done"
+
+
+def test_the_redo_list_names_the_tasks_and_the_wording_before_and_after(tmp_path):
+    spec = make(tmp_path)
+    finish(spec, "1", tests=["pytest -q"])
+    finish(spec, "2", tests=["pytest -q"])
+    finish(spec, "3", tests=["pytest -q"])
+    assert specs.redo_list(spec) == ([], [])
+    reword(spec, "return their sum", "return their total")
+    tasks, changes = specs.redo_list(spec)
+    assert [task.number for task in tasks] == ["1", "2", "3"]
+    assert [item["n"] for item in changes] == ["1"]
+    assert "return their sum" in changes[0]["said"]
+    assert "return their total" in changes[0]["says"]
+    request = specs.update_request(spec, tasks[0], changes)
+    assert "It said:" in request and "It says now:" in request
+    assert "return their total" in request and request.endswith(specs.task_request(spec, tasks[0]))
+
+
+def test_a_task_that_only_depends_on_a_change_is_asked_to_check_its_fit(tmp_path):
+    spec = make(tmp_path)
+    finish(spec, "1", tests=["pytest -q"])
+    finish(spec, "2", tests=["pytest -q"])
+    finish(spec, "3", tests=["pytest -q"])
+    reword(spec, "return their sum", "return their total")
+    tasks, changes = specs.redo_list(spec)
+    # Task 3 serves requirement 2, whose words did not change; it follows task 2 in the file.
+    assert [task.number for task in tasks] == ["1", "2", "3"]
+    request = specs.update_request(spec, tasks[2], changes)
+    assert "A task that this one needs" in request
+    assert "It said:" not in request

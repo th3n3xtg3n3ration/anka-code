@@ -52,7 +52,7 @@ from anka.agent.programs import Programs
 from anka.agent.prompts import INSTRUCTION_FILES, project_instructions, remember, safe_to_send
 from anka.agent.skills import find_skills
 from anka.agent.specialists import find_specialists
-from anka.agent.specs import Spec, SpecError, Task
+from anka.agent.specs import Plan, Spec, SpecError, Task
 from anka.agent.websearch import WebSearch
 from anka.cli import actions, free_notes, language, route, update
 from anka.cli import together as copies
@@ -76,6 +76,7 @@ from anka.cli.rules import render_rules
 from anka.cli.specs import (
     make_ask,
     said,
+    show_changes,
     show_checks,
     show_done,
     show_reopened,
@@ -210,7 +211,7 @@ class AnkaInteractiveShell:
                 "/mcp": lambda: ("restart",),
                 "/comments": lambda: ("everyone",),
                 "/memory": lambda: ("add", "remove", "edit"),
-                "/spec": lambda: ("new", "list", "run"),
+                "/spec": lambda: ("new", "list", "run", "update", "check"),
                 "/goal": lambda: ("clear",),
             },
             extra_commands=self._own_command_names,
@@ -1597,6 +1598,8 @@ class AnkaInteractiveShell:
                 await self._spec_run(name, more.strip())
             elif action == "check":
                 await self._spec_check(name)
+            elif action == "update":
+                await self._spec_update(name)
             elif action not in {"", "list"}:
                 raise RuntimeError(
                     t(
@@ -1696,33 +1699,75 @@ class AnkaInteractiveShell:
             if task is None:
                 self.console.print(Text(t("Every task of {name} is done.", name=name), LOOK.muted))
                 return
-            show_task(self.console, spec, task)
-            before = plan.states()
+            # Without "typed": text from a file must not attach files of the user.
+            request = specs.task_request(spec, task)
+            if not await self._spec_step(spec, plan, task, request) or not everything:
+                return
+
+    async def _spec_update(self, name: str) -> None:
+        """Redo the tasks that were finished with the old wording of a requirement that changed."""
+        spec = specs.find_spec(self.root_path, name)
+        if self.state.mode == "plan":
+            raise RuntimeError(t("Plan mode changes nothing. Leave it with ⇧Tab to run a task"))
+        tasks, changes = specs.redo_list(spec)
+        if not tasks:
+            nothing = t("Nothing changed since the tasks were finished.")
+            self.console.print(Text(nothing, LOOK.muted))
+            return
+        show_changes(self.console, changes, [task.number for task in tasks])
+        choice = await self.screen.choose_async(
+            t("Redo {count} tasks of {name}?", count=len(tasks), name=name),
+            [
+                Option("yes", t("Yes, redo them"), key="y"),
+                Option("", t("No, leave them as they are"), key="n"),
+            ],
+        )
+        if not choice:
+            return
+        for task in tasks:
+            plan = spec.plan()
+            if not await self._spec_step(spec, plan, plan.tasks[task.number], None, changes):
+                return
+        verdict = await self._run_tests()
+        line = t("The tests of the whole project: {result}", result=t(verdict.status.value))
+        self.console.print(
+            Text(line, LOOK.good if verdict.status is ValidationStatus.PASSED else LOOK.warn)
+        )
+
+    async def _spec_step(
+        self,
+        spec: Spec,
+        plan: Plan,
+        task: Task,
+        request: Optional[str],
+        changes: Optional[List[Dict[str, str]]] = None,
+    ) -> bool:
+        """One task as a normal turn: its box is ticked only when the work is tested."""
+        show_task(self.console, spec, task)
+        before = plan.states()
+        text = specs.update_request(spec, task, changes or []) if request is None else request
+        try:
+            # Without "typed": text from a file must not attach files of the user.
+            report = await self._run_agent(text, typed="")
+        except BaseException:  # Stopped with Esc as well: such a turn ticks nothing.
             try:
-                # Without "typed": text from a file must not attach files of the user.
-                report = await self._run_agent(specs.task_request(spec, task), typed="")
-            except BaseException:  # Stopped with Esc as well: such a turn ticks nothing.
-                try:
-                    specs.settle(spec, before)
-                except (SpecError, OSError):
-                    pass
-                raise
-            problem = await self._spec_problem(report, task)
-            reopened = specs.settle(spec, before, "" if problem else task.number)
-            if problem:
-                specs.record_task(spec, task, False)
-            else:
-                verdict = report.validation
-                names = verdict.commands if verdict is not None else []
-                specs.record_task(spec, task, True, files=report.changed, tests=names)
-            if problem:
-                show_reopened(self.console, reopened)
-                stays = t("Task {number} stays open: {reason}", number=task.number, reason=problem)
-                self.console.print(Text(f"! {stays}", LOOK.warn))
-                return
-            show_done(self.console, spec, task, reopened)
-            if not everything:
-                return
+                specs.settle(spec, before)
+            except (SpecError, OSError):
+                pass
+            raise
+        problem = await self._spec_problem(report, task)
+        reopened = specs.settle(spec, before, "" if problem else task.number)
+        if problem:
+            specs.record_task(spec, task, False)
+            show_reopened(self.console, reopened)
+            stays = t("Task {number} stays open: {reason}", number=task.number, reason=problem)
+            self.console.print(Text(f"! {stays}", LOOK.warn))
+            return False
+        verdict = report.validation
+        names = verdict.commands if verdict is not None else []
+        specs.record_task(spec, task, True, files=report.changed, tests=names)
+        show_done(self.console, spec, task, reopened)
+        return True
 
     async def _spec_problem(self, report: TurnReport, task: Task) -> str:
         """Why the box of a task stays open; nothing when the work is done and tested."""

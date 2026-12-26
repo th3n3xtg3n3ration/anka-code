@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any, Callable, List, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Sequence, Tuple
 
 from rich.console import Console
 from rich.markup import escape
@@ -82,6 +82,19 @@ def show_done(console: Console, spec: Spec, task: Task, reopened: List[str]) -> 
     ticked = t("Task {number} is done and ticked", number=task.number)
     console.print(Text.assemble(("✓ ", LOOK.good), ticked, (f"  {state}", LOOK.muted)))
     show_reopened(console, reopened)
+
+
+def show_changes(console: Console, changes: List[Dict[str, str]], numbers: List[str]) -> None:
+    """What the requirements said and say now, one line each, then the tasks that are redone."""
+    for item in changes:
+        head = t("Requirement {number} changed", number=item["n"])
+        console.print(Text(f"! {head}", LOOK.warn))
+        for label, text in (("It said", item["said"]), ("It says now", item["says"])):
+            first = next((line for line in text.splitlines() if line.strip()), "")
+            line = f"{t(label)}: {printable(first[:200])}"
+            console.print(Text(f"  {line}", LOOK.muted))
+    tasks = t("Tasks finished with the old text: {numbers}", numbers=", ".join(numbers))
+    console.print(Text(tasks, LOOK.muted))
 
 
 def show_reopened(console: Console, reopened: List[str]) -> None:

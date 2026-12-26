@@ -419,6 +419,65 @@ def line_counts(diff: str, inside: str = "") -> Tuple[int, int]:
     return added, removed
 
 
+UPDATE_REQUEST = """\
+The requirements this task serves have changed since the task was finished. The work that was
+done answers the old wording; it must now answer the new one. Here is what they said and what
+they say now, from the spec:
+
+{changes}
+
+Change the code and the tests that this task owns so that they match the new wording, and change
+nothing else. Then run the tests, as for any task."""
+
+
+def redo_list(spec: Spec) -> Tuple[List[Task], List[Dict[str, str]]]:
+    """The tasks to redo after a change of requirements, in file order, and the changed wording.
+
+    Only tasks whose requirement words differ from the ones they were finished with are listed,
+    and tasks that need them; nothing else is touched.
+    """
+    state = load_state(spec)
+    blocks = requirement_blocks(spec.read(REQUIREMENTS))
+    plan = spec.plan()
+    changed: Dict[str, Dict[str, str]] = {}
+    for record in dict(state.get("tasks", {})).values():
+        if not isinstance(record, dict):
+            continue
+        for number, kept in dict(record.get("requirements", {})).items():
+            if number not in blocks or not isinstance(kept, dict):
+                continue
+            title, body = blocks[number]
+            if requirement_wording(title, body) != kept.get("wording"):
+                said = str(kept.get("text", ""))
+                changed.setdefault(number, {"n": number, "said": said, "says": f"{title}\n{body}"})
+    if not changed:
+        return [], []
+    listed = [
+        item["n"] for item in spec_map(spec.root, spec)["tasks"] if item["state"] == "changed"
+    ]
+    redo = [plan.tasks[number] for number in listed if number in plan.tasks]
+    return redo, list(changed.values())
+
+
+DEPENDS_REQUEST = """\
+A task that this one needs was finished with other words than it has now, so this task rests on
+the old work. Check whether this task still fits what is built, and change only what it needs.
+Then run the tests, as for any task."""
+
+
+def update_request(spec: Spec, task: Task, changes: List[Dict[str, str]]) -> str:
+    """One task to redo, with the wording that changed in front of its own spec text."""
+    numbers = {criterion.split(".")[0] for criterion in task.requirements}
+    shown = [
+        f"Requirement {item['n']}. It said:\n{item['said']}\nIt says now:\n{item['says']}"
+        for item in changes
+        if item["n"] in numbers
+    ]
+    if not shown:
+        return DEPENDS_REQUEST + "\n\n" + task_request(spec, task)
+    return UPDATE_REQUEST.format(changes="\n\n".join(shown)) + "\n\n" + task_request(spec, task)
+
+
 def record_task(spec: Spec, task: Task, finished: bool, **facts: Any) -> None:
     """Keep what a task was finished with, beside the spec: the wording of its requirements as
     they were, the files, the tests, the proof and the checkpoint. No secret is kept: names are
@@ -505,6 +564,7 @@ def spec_map(root: Path, spec: Spec) -> Dict[str, Any]:
                 "removed": int(record.get("removed", 0)),
             }
         )
+    _follow_changes(tasks, [item["n"] for item in tasks if item["state"] == "changed"])
     by_number = {item["n"]: item for item in tasks}
 
     requirements = []
@@ -526,6 +586,19 @@ def spec_map(root: Path, spec: Spec) -> Dict[str, Any]:
         "gaps": [dict(item) for item in state.get("gaps", []) if isinstance(item, dict)],
         "comments": [dict(item) for item in state.get("comments", []) if isinstance(item, dict)],
     }
+
+
+def _follow_changes(tasks: List[Dict[str, Any]], changed: List[str]) -> None:
+    """A finished task that needs a changed one is changed too: its work rests on the old text."""
+    marked = set(changed)
+    grew = True
+    while grew:
+        grew = False
+        for item in tasks:
+            if item["state"] == "done" and marked.intersection(item["needs"]):
+                item["state"] = "changed"
+                marked.add(item["n"])
+                grew = True
 
 
 def _is_changed(record: Dict[str, Any], blocks: Dict[str, Tuple[str, str]]) -> bool:
@@ -585,12 +658,21 @@ def _requirement(
             if str(row.get("number")) == number:
                 result = {"result": str(row.get("verdict", "")), "input": str(row.get("input", ""))}
     labels = [by_number[item["n"]]["state"] for item in linked]
+    wording = requirement_wording(title, body)
+    own = any(
+        records.get(item["n"], {}).get("requirements", {}).get(number, {}).get("wording", wording)
+        != wording
+        for item in linked
+    )
     if result and result["result"] == "fails":
         label, why = "fails", t("The property fails for: {input}", input=result["input"])
-    elif "changed" in labels:
+    elif own:
         count = labels.count("changed")
         label = "changed"
         why = t("{count} tasks were finished with the old text", count=count)
+    elif "changed" in labels:
+        label = "changed"
+        why = t("A task it depends on was finished with the old text")
     elif result and result["result"] == "holds":
         label, why = "proved", t("The property check holds on the current text")
     elif (

@@ -435,3 +435,47 @@ def test_a_stopped_task_ticks_nothing(console_shell, monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         console_shell.run("/spec run adder --all")
     assert spec.plan().states() == {"1": False, "2": False}
+
+
+def test_spec_update_redoes_only_the_tasks_of_the_changed_requirement(console_shell, monkeypatch):
+    spec = make_spec(
+        Path.cwd(),
+        # Task 1 serves requirement 2, which does not change; task 2 follows nothing changed.
+        plan="- [x] 1. Show it\n  - _Requirements: 2.1_\n- [x] 2. Add the function\n  - _Requirements: 1.1_\n",
+    )
+    two = REQUIREMENTS + (
+        "\n### Requirement 2: Showing\n\n**User Story:** As a user, I want to see it.\n\n"
+        "#### Acceptance Criteria\n\n1. WHEN asked THE SYSTEM SHALL show it\n"
+    )
+    spec.path(specs.REQUIREMENTS).write_text(two, encoding="utf-8")
+    write("calc.py", "def add(a, b):\n    return a + b\n")
+    plan = spec.plan()
+    for number in ("1", "2"):
+        specs.record_task(spec, plan.tasks[number], True, files=["calc.py"], tests=["pytest"])
+    kept = specs.load_state(spec)["tasks"]["1"]
+    # Nothing changed yet: there is nothing to redo.
+    assert "Nothing changed" in console_shell.run("/spec update adder")
+
+    spec.path(specs.REQUIREMENTS).write_text(
+        two.replace("return their sum", "return their total"), encoding="utf-8"
+    )
+    choosing(monkeypatch, console_shell, "")
+    run_task(console_shell, monkeypatch, PASSED, command="/spec update adder")
+    assert "return their sum" in specs.load_state(spec)["tasks"]["2"]["requirements"]["1"]["text"]
+
+    sent = []
+    choosing(monkeypatch, console_shell, "yes")
+    printed = run_task(
+        console_shell,
+        monkeypatch,
+        PASSED,
+        lambda request: sent.append(request.messages[-1].content) or write("calc.py", "T = 1\n"),
+        "Done.",
+        command="/spec update adder",
+    )
+    assert "Requirement 1 changed" in printed and "Task 2 is done and ticked" in printed
+    assert "return their total" in sent[0] and "It said:" in sent[0]
+    assert "Task 1 is done" not in printed
+    records = specs.load_state(spec)["tasks"]
+    assert records["1"] == kept  # The task that did not change is not touched.
+    assert "return their total" in records["2"]["requirements"]["1"]["text"]
