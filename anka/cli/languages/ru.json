@@ -1329,5 +1329,10 @@
 "No page tests are kept in this project": "В этом проекте не сохранено тестов страниц",
 "Say a name: anka play save NAME": "Укажите имя: anka play save NAME",
 "Test {name}:": "Тест {name}:",
-"  A picture of the failure: {path}": "  Снимок ошибки: {path}"
+"  A picture of the failure: {path}": "  Снимок ошибки: {path}",
+"{name} is a link; kept tests are not read through links": "{name} — ссылка; сохранённые тесты не читаются через ссылки",
+"{name} leads out of the project": "{name} ведёт за пределы проекта",
+"not tried": "не выполнялось",
+"needs a password": "нужен пароль",
+"expect {kind} needs the text to look for": "expect {kind} нужен текст для поиска"
 }

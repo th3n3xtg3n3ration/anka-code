@@ -1329,5 +1329,10 @@
 "No page tests are kept in this project": "このプロジェクトには保存されたページテストがありません",
 "Say a name: anka play save NAME": "名前を指定: anka play save NAME",
 "Test {name}:": "テスト {name}:",
-"  A picture of the failure: {path}": "  失敗時の画像: {path}"
+"  A picture of the failure: {path}": "  失敗時の画像: {path}",
+"{name} is a link; kept tests are not read through links": "{name} はリンクです。保存したテストはリンク経由では読みません",
+"{name} leads out of the project": "{name} はプロジェクトの外に出ます",
+"not tried": "試していません",
+"needs a password": "パスワードが必要です",
+"expect {kind} needs the text to look for": "expect {kind} には探すテキストが必要です"
 }

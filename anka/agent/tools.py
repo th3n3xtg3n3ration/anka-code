@@ -1152,6 +1152,7 @@ class Toolbox(WorkspaceTools):
         text: Optional[str],
         turn: TurnContext,
         check: bool = True,
+        kept_test: bool = False,
     ) -> ToolOutcome:
         after = None if text is None else text.encode("utf-8")
         if after == before:
@@ -1177,7 +1178,7 @@ class Toolbox(WorkspaceTools):
             target = self.root_path / relative
             if (target.read_bytes() if target.is_file() else None) != before:
                 raise ToolError(f"{relative} changed while the user was deciding; read it again")
-        turn.checkpoint.write(relative, after)
+        turn.checkpoint.write(relative, after, kept_test=kept_test)
         turn.leftovers.discard(relative)
         turn.revision += 1
         if after is None:
@@ -1834,13 +1835,35 @@ class Toolbox(WorkspaceTools):
         text, images = play.render(report, width)
         play.keep_last(self.root_path, value, width, steps)
         if keep and report.passed:
-            path = play.save(self.root_path, keep, value, width, steps)
-            text += f"\nKept as {path.relative_to(self.root_path).as_posix()}; `anka play` runs it again."
+            text += await self._keep_test(keep, value, width, steps, turn)
         elif keep:
             text += (
                 "\nNot kept as a test: a step failed. Fix the page or the steps, then try again."
             )
         return ToolOutcome(text, failed=not report.passed, note=f"{width} px", images=images)
+
+    async def _keep_test(
+        self, name: str, page_value: str, width: int, steps: List[play.Step], turn: TurnContext
+    ) -> str:
+        """Keep the steps as a test: a change of the turn, approved and undone like any file's."""
+        relative = play.relative(name)
+        target = self.root_path / relative
+        before = target.read_bytes() if target.is_file() and not target.is_symlink() else None
+        try:
+            change = await self._change(
+                relative,
+                before,
+                play.kept_text(name, page_value, width, steps),
+                turn,
+                check=False,
+                kept_test=True,
+            )
+        except ToolError as exc:
+            return f"\nNot kept as a test: {exc}"
+        if change.declined:
+            return "\nNot kept as a test: the user declined to keep it."
+        play.trust(self.root_path, name)
+        return f"\nKept as {relative}; `anka play` runs it again."
 
     async def run_kept_tests(self) -> List[play.Kept]:
         """Run the kept page tests of this project again, once a turn ends; what came of each.
@@ -1862,10 +1885,19 @@ class Toolbox(WorkspaceTools):
             if why:
                 results.append(play.Kept(name, "not run", why))
                 continue
+            stop = threading.Event()
             try:
                 report = await asyncio.to_thread(
-                    play.run_saved, self.root_path, saved, self.browser, config_root() / "plays"
+                    play.run_saved,
+                    self.root_path,
+                    saved,
+                    self.browser,
+                    config_root() / "plays",
+                    stop,
                 )
+            except asyncio.CancelledError:
+                stop.set()  # The browser ends with the turn, not after the page's limit.
+                raise
             except play.PlayError as exc:
                 results.append(play.Kept(name, "failed", exc.args[0]))
                 continue

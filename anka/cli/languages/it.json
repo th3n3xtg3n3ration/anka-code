@@ -1329,5 +1329,10 @@
 "No page tests are kept in this project": "In questo progetto non ci sono test di pagine salvati",
 "Say a name: anka play save NAME": "Dai un nome: anka play save NAME",
 "Test {name}:": "Test {name}:",
-"  A picture of the failure: {path}": "  Immagine dell'errore: {path}"
+"  A picture of the failure: {path}": "  Immagine dell'errore: {path}",
+"{name} is a link; kept tests are not read through links": "{name} è un collegamento; i test salvati non si leggono tramite collegamenti",
+"{name} leads out of the project": "{name} esce dal progetto",
+"not tried": "non tentato",
+"needs a password": "richiede una password",
+"expect {kind} needs the text to look for": "expect {kind} richiede il testo da cercare"
 }

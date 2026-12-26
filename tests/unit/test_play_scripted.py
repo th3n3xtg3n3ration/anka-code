@@ -182,7 +182,7 @@ def test_a_count_and_a_value_are_checked_against_the_listing():
         {"action": "expect", "expect": "value", "target": "Qty", "text": "3"},
     )
     assert report.outcomes[0].text == "2 found, not 3" and not report.outcomes[0].done
-    assert report.outcomes[1].done
+    assert report.outcomes[1].tried is False and not report.passed
 
 
 def test_waiting_for_text_stops_when_it_is_there_and_says_what_the_page_has():
@@ -223,9 +223,8 @@ def test_the_report_says_what_is_new_per_step_and_keeps_the_page_text_labelled()
 
 
 def test_a_kept_test_with_a_wrong_step_is_said_plainly(tmp_path):
-    (tmp_path / ".anka").mkdir()
-    (tmp_path / ".anka" / "last_play.json").write_text(
-        '{"page": "a.html", "steps": [{"action": "fly"}]}', encoding="utf-8"
-    )
+    path = play._last_file(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"page": "a.html", "steps": [{"action": "fly"}]}', encoding="utf-8")
     with pytest.raises(play.PlayError, match="action must be"):
         play.last(tmp_path)

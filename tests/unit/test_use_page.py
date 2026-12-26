@@ -145,13 +145,15 @@ async def test_a_real_page_is_played_and_twins_are_refused(form):
     assert "2. click Save: done" in text
     assert "3. expect text Saved Ada: done" in text
     assert "4. click Save: failed" in text and "3 elements are named Save" in text
-    assert "5. expect value Name: done" in text
+    assert "5. expect value Name: not tried" in text
+    assert outcome.failed is True
+    assert "Texts of the page" in text and "Form" in text
     assert "Texts of the page" in text and "Form" in text
     assert outcome.failed is True
 
 
 @pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
-async def test_a_step_that_fails_does_not_stop_the_rest(form):
+async def test_a_step_that_fails_leaves_the_rest_not_tried(form):
     box = Toolbox(form, AgentEvents())
     box.browser = BROWSER
     outcome = await box._use_page(
@@ -166,7 +168,8 @@ async def test_a_step_that_fails_does_not_stop_the_rest(form):
     )
     assert "1. click Nothing here: failed" in outcome.content
     assert "What is there instead" in outcome.content
-    assert "2. expect text Name: done" in outcome.content
+    assert "2. expect text Name: not tried" in outcome.content
+    assert outcome.failed is True
 
 
 async def test_the_tool_needs_a_browser_and_a_valid_plan(form):
@@ -395,17 +398,27 @@ async def test_a_password_is_typed_only_on_this_computer_and_its_value_is_never_
     outcome = await box._use_page(
         {
             "path": "login.html",
-            "steps": [
-                {"action": "expect", "expect": "value", "target": "Secret", "text": "x"},
-                {"action": "type", "target": "Secret", "text": "made-up-1"},
-                {"action": "click", "target": "Upload"},
-            ],
+            "steps": [{"action": "type", "target": "Secret", "text": "made-up-1"}],
         },
         _mode(form, "auto"),
     )
     text = outcome.content
-    assert "the value of a password field is not read" in text
     assert "a password is not typed on a page that is not on this computer" in text
+    assert "made-up-1" not in text
+    # A step that fails stops the rest: each check runs in a run of its own here.
+    outcome = await box._use_page(
+        {
+            "path": "login.html",
+            "steps": [{"action": "expect", "expect": "value", "target": "Secret", "text": "x"}],
+        },
+        _mode(form, "auto"),
+    )
+    assert "the value of a password field is not read" in outcome.content
+    outcome = await box._use_page(
+        {"path": "login.html", "steps": [{"action": "click", "target": "Upload"}]},
+        _mode(form, "auto"),
+    )
+    text = outcome.content
     assert "uploads are not done" in text
     assert "alert answered with OK: Heads up" in text
     assert "typed-earlier" not in text

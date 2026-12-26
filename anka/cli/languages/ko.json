@@ -1329,5 +1329,10 @@
 "No page tests are kept in this project": "이 프로젝트에는 저장된 페이지 테스트가 없습니다",
 "Say a name: anka play save NAME": "이름을 지정하세요: anka play save NAME",
 "Test {name}:": "테스트 {name}:",
-"  A picture of the failure: {path}": "  실패 화면 그림: {path}"
+"  A picture of the failure: {path}": "  실패 화면 그림: {path}",
+"{name} is a link; kept tests are not read through links": "{name}은(는) 링크입니다. 저장된 테스트는 링크를 통해 읽지 않습니다",
+"{name} leads out of the project": "{name}이(가) 프로젝트 밖을 가리킵니다",
+"not tried": "시도하지 않음",
+"needs a password": "비밀번호가 필요합니다",
+"expect {kind} needs the text to look for": "expect {kind}에는 찾을 텍스트가 필요합니다"
 }

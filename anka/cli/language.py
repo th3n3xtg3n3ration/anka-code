@@ -1714,6 +1714,11 @@ TURKISH: Dict[str, str] = {
     "{text} is not on the page": "{text} sayfada yok",
     "{text} is on the page": "{text} sayfada",
     "{text} is still on the page": "{text} hâlâ sayfada",
+    "{name} is a link; kept tests are not read through links": "{name} bir bağlantı; saklı testler bağlantılar üzerinden okunmaz",
+    "{name} leads out of the project": "{name} projenin dışına çıkıyor",
+    "not tried": "denenmedi",
+    "needs a password": "parola gerekiyor",
+    "expect {kind} needs the text to look for": "expect {kind} aranacak metni ister",
 }
 
 

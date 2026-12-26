@@ -29,14 +29,18 @@ def stays_inside(root: Path, path: Path) -> bool:
     return resolved_root in path.resolve().parents
 
 
-def resolve_workspace_path(root: Path, relative_path: str) -> Path:
-    """Resolve a model-supplied path, rejecting escapes and protected files."""
+def resolve_workspace_path(root: Path, relative_path: str, kept_test: bool = False) -> Path:
+    """Resolve a model-supplied path, rejecting escapes and protected files.
+
+    ``kept_test`` allows one protected place: a kept page test, .anka/plays/NAME.json. It is set
+    only by the page tool that the user approved, and by undo of that change.
+    """
     value = str(relative_path)
     # As it is: "notes.txt " with a space at the end is another file than "notes.txt".
     path = Path(value)
     if not value.strip() or path.is_absolute() or ".." in path.parts:
         raise RuntimeError(f"Unsafe patch path: {relative_path!r}")
-    if is_protected(path):
+    if is_protected(path) and not (kept_test and _kept_test(path)):
         raise RuntimeError(f"Protected patch path: {relative_path!r}")
 
     resolved_root = root.resolve()
@@ -45,9 +49,13 @@ def resolve_workspace_path(root: Path, relative_path: str) -> Path:
         resolved_relative = target.relative_to(resolved_root)
     except ValueError as exc:
         raise RuntimeError(f"Patch path escapes workspace: {relative_path!r}") from exc
-    if is_protected(resolved_relative):
+    if is_protected(resolved_relative) and not (kept_test and _kept_test(resolved_relative)):
         raise RuntimeError(f"Protected patch path: {relative_path!r}")
     return target
+
+
+def _kept_test(path: Path) -> bool:
+    return len(path.parts) == 3 and path.parts[:2] == (".anka", "plays") and path.suffix == ".json"
 
 
 def atomic_write(target: Path, data: bytes) -> None:
