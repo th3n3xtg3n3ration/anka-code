@@ -422,6 +422,7 @@ class Api:
             "spec_plan": self._spec_plan,
             "spec_edit": self._spec_edit,
             "spec_update": self._spec_update,
+            "spec_add": self._spec_add,
             "point_look": self._point_look,
             "point_mark": self._point_mark,
             "point_again": self._point_again,
@@ -1240,6 +1241,29 @@ class Api:
                 else:
                     edits.pop(number, None)
         return {"affected": affected}
+
+    def _spec_add(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """A new requirement at the end of requirements.md, with the next number."""
+        project = self._project(args)
+        spec = self._spec_of(project, args)
+        sentence = self._text(args, "text").strip()
+        if not sentence or "\n" in sentence or len(sentence) > LIMIT_SENTENCE:
+            raise Refused(
+                t(
+                    "A requirement is one sentence of at most {limit} characters",
+                    limit=LIMIT_SENTENCE,
+                )
+            )
+        if not spec.path(REQUIREMENTS).is_file():
+            raise Refused(t("Write the requirements first"))
+        document = spec.read(REQUIREMENTS)
+        numbers = [
+            int(number) for number in re.findall(r"^#+ *Requirement +(\d+)\b", document, re.M)
+        ]
+        number = max(numbers, default=0) + 1
+        text = document.rstrip("\n") + f"\n\n### Requirement {number}: {sentence}\n"
+        atomic_write(spec.path(REQUIREMENTS), text.encode("utf-8"))
+        return {"requirement": number}
 
     def _spec_update(self, args: Dict[str, Any]) -> Dict[str, Any]:
         """Redo the tasks that were finished with an old requirement text, and only those."""

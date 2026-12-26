@@ -45,6 +45,7 @@ APP_CALLS = {
     "fit",
     "spec_plan",
     "spec_edit",
+    "spec_add",
     "spec_send_comments",
     "spec_update",
 }
@@ -112,7 +113,7 @@ def test_every_text_key_is_defined_and_translated():
     used = set(re.findall(r'data-t[lp]?="([a-z_]+)"', html))
     used |= set(re.findall(r"\bt\('([a-z_]+)'", script))
     used |= set(
-        re.findall(r"'((?:state|step|comment_state|take_back|plan|req|wave)_[a-z_]+)'", script)
+        re.findall(r"'((?:state|step|comment_state|take_back|plan|req|wave|gap)_[a-z_]+)'", script)
     )
     for pair in re.findall(r"counted\([^,]+, '([a-z_]+)', '([a-z_]+)'\)", script):
         used |= set(pair)

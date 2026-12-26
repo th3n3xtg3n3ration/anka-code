@@ -460,6 +460,20 @@ def test_a_sentence_of_one_line_for_a_requirement_that_exists(project, desk):
     assert (spec / "requirements.md").read_text(encoding="utf-8") == before
 
 
+def test_a_gap_taken_as_a_new_requirement_gets_the_next_number(project, desk):
+    spec = _shop_spec(project)
+    api = desk(project)
+    base = {"root": str(project), "spec": "shop"}
+    assert api.call("spec_add", {**base, "text": ""})["ok"] is False
+    assert api.call("spec_add", {**base, "text": "Two codes\nin one order"})["ok"] is False
+    assert api.call("spec_add", {**base, "text": "Codes stack"}) == {"ok": True, "requirement": 3}
+    document = (spec / "requirements.md").read_text(encoding="utf-8")
+    assert document.endswith("### Requirement 3: Codes stack\n")
+    assert "### Requirement 2: Totals" in document
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    assert [item["n"] for item in found["map"]["requirements"]] == [1, 2, 3]
+
+
 def test_redo_starts_only_the_update_of_a_changed_spec(project, desk, monkeypatch):
     _shop_spec(project)
     api = desk(project)

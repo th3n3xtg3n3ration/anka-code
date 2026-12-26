@@ -17,6 +17,8 @@
     specFile: '', // a changed file of the spec, shown in the changes column
     editing: '', // "spec|n" of the requirement whose sentence is being changed
     editError: '',
+    settledGaps: new Set(), // "spec|index" of the gaps taken or left in this window
+    gapError: '',
     open: new Set(), // step ids whose output is open
     modes: {}, // conversation id ('' for a new job) -> mode
     shownApproval: '',
@@ -747,7 +749,8 @@
     else if (state.tab === 'tasks') panel = taskList(spec, root)
     else if (state.tab === 'design' || state.tab === 'requirements') panel = passages(spec, root, state.tab)
     else panel = content(spec[state.tab])
-    $('body').replaceChildren(tabs, specCommentBar(spec, root) || '', panel)
+    const commenting = state.tab === 'requirements' || state.tab === 'design'
+    $('body').replaceChildren(tabs, (commenting && specCommentBar(spec, root)) || '', panel)
 
     const current =
       tasks.find((task) => task.n === state.task) ||
@@ -945,11 +948,72 @@
     )
   }
 
+  const GAP_WORDS = { contradiction: 'gap_contradiction', unclear: 'gap_unclear', missing: 'gap_missing' }
+
+  // The gaps the check found before any work: a sentence to take, or to leave. Nothing changes until taken.
+  const gapsView = (spec, root) => {
+    const gaps = ((spec.map && spec.map.gaps) || [])
+      .map((gap, index) => ({ gap, key: `${spec.id}|${index}` }))
+      .filter(({ key }) => !state.settledGaps.has(key))
+    if (!gaps.length) return null
+    const takeGap = async (gap, key) => {
+      state.gapError = ''
+      const answer = gap.requirement
+        ? await call('spec_edit', { root, spec: spec.id, n: String(gap.requirement), text: gap.text })
+        : await call('spec_add', { root, spec: spec.id, text: gap.text })
+      if (!answer.ok) state.gapError = answer.error
+      else {
+        state.settledGaps.add(key)
+        await refresh(root)
+      }
+      render()
+    }
+    return node(
+      'section',
+      { class: 'gaps', 'aria-label': t('gaps_title') },
+      node('h3', { text: t('gaps_title') }),
+      node('p', { class: 'muted', text: t('gaps_sub') }),
+      state.gapError ? node('p', { class: 'error', role: 'alert', text: state.gapError }) : null,
+      node(
+        'ul',
+        { class: 'gap-list' },
+        gaps.map(({ gap, key }) =>
+          node(
+            'li',
+            { class: 'gap' },
+            node(
+              'p',
+              {},
+              node('span', { class: 'gap-kind', text: t(GAP_WORDS[gap.kind] || 'gap_unclear') }),
+              node('span', { class: 'gap-where', text: gap.requirement ? t('gap_for', { n: gap.requirement }) : t('gap_new') }),
+              node('span', { class: 'gap-text', text: gap.text }),
+            ),
+            node(
+              'div',
+              { class: 'buttons' },
+              node('button', { type: 'button', class: 'btn', text: t('gap_take'), onclick: () => takeGap(gap, key) }),
+              node('button', {
+                type: 'button',
+                class: 'btn link',
+                text: t('gap_leave'),
+                onclick: () => {
+                  state.settledGaps.add(key)
+                  render()
+                },
+              }),
+            ),
+          ),
+        ),
+      ),
+    )
+  }
+
   const mapView = (spec, root) => {
     const items = requirementsOf(spec)
     return node(
       'div',
       { class: 'map' },
+      gapsView(spec, root),
       changedBar(spec, root),
       items.length
         ? node('ul', { class: 'reqs' }, items.map((item) => requirementRow(root, spec, item)))

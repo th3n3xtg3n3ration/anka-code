@@ -1735,6 +1735,16 @@ TURKISH: Dict[str, str] = {
     "Comment on this passage": "Bu bölüme yorum yaz",
     "{count} comment on the spec is not sent yet.": "Belirtimde {count} yorum henüz gönderilmedi.",
     "{count} comments on the spec are not sent yet.": "Belirtimde {count} yorum henüz gönderilmedi.",
+    "Gaps before the work starts": "Başlamadan önce boşluklar",
+    "Anka found these in the requirements. Take a sentence to write it in; leave it to skip it.": "Anka gereksinimlerde bunları buldu. Bir cümleyi alırsan yazılır; bırakırsan atlanır.",
+    "Contradiction": "Çelişki",
+    "Unclear": "Belirsiz",
+    "Missing": "Eksik",
+    "For requirement {n}": "{n}. gereksinim için",
+    "A new requirement": "Yeni gereksinim",
+    "Take this sentence": "Bu cümleyi al",
+    "Leave it": "Bırak",
+    "Text changed": "Metin değişti",
 }
 
 

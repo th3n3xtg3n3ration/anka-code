@@ -316,6 +316,7 @@
       }
       if (name === 'run_task' || name === 'run_rest') return { ok: true }
       if (name === 'spec_update') return { ok: true, running: { spec: args.spec, task: 'changed' } }
+      if (name === 'spec_add') return { ok: true, requirement: 7 }
       if (name === 'spec_send_comments') return { ok: true, sent: 1, conversation: 'indirim-kodu' }
       if (name === 'spec_plan') return { ok: true, conversation: 'plan-1', spec: args.name, file: args.file || 'requirements.md' }
       if (name === 'spec_edit') {
