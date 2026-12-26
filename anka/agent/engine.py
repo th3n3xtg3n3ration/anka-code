@@ -22,6 +22,7 @@ from anka.agent.checks import (
     unnoticed_request,
     untested_request,
 )
+from anka.agent.delegation import PooledUsage, SharedBudget, run_batch
 from anka.agent.events import AgentEvents
 from anka.agent.hooks import MAX_GO_ON, Hooks
 from anka.agent.images import find_images, image_names
@@ -41,14 +42,26 @@ from anka.agent.research import (
 )
 from anka.agent.skills import find_skills
 from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists
+from anka.agent.subagents import (
+    MAX_PARALLEL,
+    MAX_SUBAGENT_STEPS,
+    MAX_SUBAGENTS_PER_TURN,
+    READ_TOOLS,
+    SUBAGENT_SECONDS,
+    SubAgent,
+    SubAgentLedger,
+    write_tools,
+)
 from anka.agent.tools import READ_ONLY_MODES, UNATTENDED, Toolbox, ToolOutcome, TurnContext
 from anka.agent.websearch import WebSearch
 from anka.cli.language import t
 from anka.conversation.session import ConversationTurn, SessionManager
+from anka.conversation.tools import ToolError
 from anka.execution.changes import FileChange, decides_tests
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.untested import places
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
+from anka.execution.workspace_copy import WorkspaceCopy
 from anka.gateway import BudgetExceededError, GatewayRequest, GatewayResponse, TaskUsage
 from anka.gateway.router import FREE_MODEL
 from anka.models.adapters.chat_format import CUT_OFF, tool_call
@@ -175,12 +188,16 @@ class Agent:
         self._tell = self.events.notice
         # Whether the hooks heard of this conversation, and what they added for its start.
         self._started, self._start_context = False, ""
+        # 0 for the agent the user talks to; sub-agents have 1 and cannot start more.
+        self.depth = 0
+        self.subagents = SubAgentLedger()
 
     # Conversation -------------------------------------------------------
 
     def new_conversation(self) -> None:
         """Forget everything said so far."""
         self.sessions.start_new()
+        self.subagents.clear()
         self._reset()
 
     def _reset(self) -> None:
@@ -276,6 +293,9 @@ class Agent:
         )
         self.points.append(point)
         if self.toolbox.only is None:
+            self.subagents.begin_request()
+            self.toolbox.subagents = self.subagents
+            self.toolbox.delegate = lambda tasks: self._delegate_batch(tasks, model, report)
             self.toolbox.research = lambda questions: self._research(questions, model, report)
             self.toolbox.ask_specialist = lambda agent, task: self._ask_specialist(
                 agent, task, model, report
@@ -415,6 +435,98 @@ class Agent:
                 report.usage.add(usage)
                 helper.toolbox.close()
         return answer
+
+    async def _delegate(self, task: str, mode: str, model: str, report: TurnReport) -> str:
+        """Run one sub-agent; the same as a batch of one."""
+        return await self._delegate_batch([{"task": task, "mode": mode}], model, report)
+
+    async def _delegate_batch(
+        self, tasks: List[Dict[str, Any]], model: str, report: TurnReport
+    ) -> str:
+        """Run the sub-agents of one call at the same time, within one shared budget."""
+        if self.depth:
+            raise ToolError("a sub-agent cannot start another sub-agent; do the task yourself")
+        if not self.subagents.has_room(len(tasks)):
+            raise ToolError(
+                f"the limit is {MAX_SUBAGENTS_PER_TURN} sub-agents per request, "
+                f"and {self.subagents.left_this_request()} can still start"
+            )
+        left = None
+        if self.max_budget_usd is not None:
+            left = max(0.0, self.max_budget_usd - report.usage.cost_usd)
+        shared = SharedBudget(left)
+        # A local server answers one after the other; waiting there would time out.
+        limit = 1 if _is_local(model) else MAX_PARALLEL
+
+        async def runner(item, task, pool, events):
+            usage = PooledUsage(pool)
+            try:
+                return await self._run_subagent(item, task, model, usage, events)
+            finally:
+                report.usage.add(usage)
+
+        texts = await run_batch(
+            self.subagents, tasks, runner, self.events, shared, limit, SUBAGENT_SECONDS
+        )
+        return "\n\n".join(texts)
+
+    async def _run_subagent(
+        self,
+        item: SubAgent,
+        task: Dict[str, Any],
+        model: str,
+        usage: PooledUsage,
+        events: AgentEvents,
+    ) -> Tuple[str, str, List[FileChange]]:
+        """Return its status, its answer and, for write mode, its changes to the copy."""
+        mode, specialist = item.mode, task.get("specialist")
+        with tempfile.TemporaryDirectory(prefix="anka-subagent-") as folder:
+            scratch = Path(folder)
+            copy: Optional[WorkspaceCopy] = None
+            root = self.root_path
+            if mode == "write":
+                copy = await asyncio.to_thread(WorkspaceCopy, self.root_path, scratch / "work")
+                root = copy.root
+            sub = Agent(
+                self.gateway,
+                root,
+                events,
+                session_manager=SessionManager(scratch / "sessions"),
+                checkpoints=CheckpointStore(root, scratch / "checkpoints"),
+                # The parent's rules: a sub-agent is never allowed more than the parent.
+                permissions=self.toolbox.permissions,
+                hooks=self.toolbox.hooks,
+                notes=self.toolbox.notes.reader() if self.toolbox.notes is not None else None,
+                policy=self.toolbox.policy,
+                other_rules=self.other_rules,
+            )
+            sub.depth = 1
+            sub.toolbox.only = READ_TOOLS if mode == "read" else write_tools()
+            sub.toolbox.project = self.toolbox.project
+            sub.max_steps = MAX_SUBAGENT_STEPS
+            # A specialist adds its instructions; it gets no tool or right of its own.
+            sub.instructions = specialist.instructions if specialist is not None else ""
+            sub.effort = (specialist.effort if specialist is not None else "") or self.effort
+            sub_model = (specialist.model if specialist is not None else "") or model
+            sub._tell = self._tell
+            sub._text_models = self._text_models
+            try:
+                found = await sub.run(
+                    task["task"],
+                    model=sub_model,
+                    # Nobody can be asked there: "research" never changes files, and a
+                    # write sub-agent may only change its copy.
+                    mode="research" if copy is None else UNATTENDED,
+                    into=usage,
+                )
+                status = "done" if found.status == "done" else "stopped"
+                answer = found.text or "(no answer)"
+                if status == "stopped":
+                    answer = f"(unfinished) {answer}"
+                changes = copy.changes(found.changed) if copy is not None else []
+            finally:
+                sub.toolbox.close()
+        return status, answer, changes
 
     async def _start_mcp(self) -> None:
         """Start the user's tool servers with the first request that could need them."""
@@ -718,6 +830,7 @@ class Agent:
             self._stream(kind, fragment)
 
     async def _request(self, model: str, report: TurnReport) -> GatewayResponse:
+        report.usage.check_budget()
         if self.max_budget_usd is not None and report.usage.cost_usd >= self.max_budget_usd:
             raise RuntimeError(
                 f"This request has used its budget of ${self.max_budget_usd:.2f} "
@@ -970,7 +1083,8 @@ def _can_be_left_out(message: AnkaMessage) -> bool:
     return (
         message.role is MessageRole.TOOL
         and len(message.content) > KEPT_RESULT_CHARS
-        and message.metadata.get("name") not in {"ask_user", "use_skill", "research", "ask_agent"}
+        and message.metadata.get("name")
+        not in {"ask_user", "use_skill", "research", "ask_agent", "delegate"}
     )
 
 

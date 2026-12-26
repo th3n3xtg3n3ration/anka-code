@@ -1478,6 +1478,26 @@ class AnkaInteractiveShell:
             line = Text.assemble((f"/{agent.name}", "bold"), "  ")
             line.append(printable(agent.description), LOOK.muted)
             self.console.print(line, no_wrap=True, overflow="ellipsis")
+        self._show_subagents()
+
+    def _show_subagents(self) -> None:
+        items = self.agent.subagents.items
+        self.console.print()
+        if not items:
+            text = "No sub-agents in this session yet. The model starts one with delegate"
+            self.console.print(Text(t(text), LOOK.muted))
+            return
+        self.console.print(Text(t("Sub-agents of this session"), "bold"))
+        for item in items:
+            line = Text.assemble((f"#{item.number}", "bold"), "  ")
+            line.append(f"{t(item.mode)}  {t(item.status)}  ", LOOK.muted)
+            if item.name or item.agent:
+                line.append(f"{printable(item.name or item.agent)}  ", "bold")
+            line.append(printable(item.task))
+            if item.changed:
+                names = ", ".join(printable(name) for name in item.changed)
+                line.append(f"  [{names}]", LOOK.muted)
+            self.console.print(line, no_wrap=True, overflow="ellipsis")
 
     async def _command_permissions(self, _argument: str) -> None:
         render_rules(self.console, self.policy, str(self.config_mgr.global_config_path))
