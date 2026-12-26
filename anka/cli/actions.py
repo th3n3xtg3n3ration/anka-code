@@ -85,6 +85,8 @@ def problem(name: str, argument: str) -> str:
         return f"unknown action {name!r}; choose one of the listed actions"
     if "\n" in argument or "\r" in argument:
         return "the argument must be one line"
+    if name == "comments" and argument and not argument.lstrip("#").isdigit():
+        return "comments takes only the number of a pull request"  # Never those of strangers.
     if len(argument) > MAX_ARGUMENT:
         return f"the argument is longer than {MAX_ARGUMENT} characters; make it shorter"
     return ""

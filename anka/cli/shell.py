@@ -222,6 +222,7 @@ class AnkaInteractiveShell:
             notes=self.notes,
         )
         self.agent.effort = self.effort
+        self.agent.toolbox.offer_console = True
         self.handlers: Dict[str, Callable[[str], Awaitable[None]]] = {
             name: getattr(self, f"_command_{name[1:]}") for name in COMMANDS
         }
@@ -451,6 +452,7 @@ class AnkaInteractiveShell:
         console, self._console_turn = self._console_turn, False
         # A template from the project must not attach the user's files.
         typed = text if typed is None else typed
+        before = (self.last_request, self.view.last_answer)
         self.last_request = (text, typed)
         images, problems = await asyncio.to_thread(find_images, typed, self.root_path)
         documents, attached, unread = await asyncio.to_thread(find_documents, typed, self.root_path)
@@ -497,6 +499,10 @@ class AnkaInteractiveShell:
         if mode == "plan" and self.state.mode == "plan" and report.text:
             await self._offer_plan()
         if report.console is not None and report.status == "done":
+            # "Try again" and "copy that" are about what came before this request.
+            self.last_request, self.view.last_answer = before
+            if self.agent.points and not report.changed:
+                self.agent.points.pop()
             await self._console_action(*report.console)
         return report
 

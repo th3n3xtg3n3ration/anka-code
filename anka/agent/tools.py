@@ -303,6 +303,8 @@ class TurnContext:
     # Tool calls so far, and the console action asked for: (action, argument, first call).
     calls: int = 0
     action: Optional[Tuple[str, str, bool]] = None
+    # Whether the user typed this request in their own words, so that it may ask for an action.
+    console: bool = False
 
 
 class Toolbox(WorkspaceTools):
@@ -337,7 +339,8 @@ class Toolbox(WorkspaceTools):
         self.ask_specialist: Optional[Callable[[Specialist, str], Awaitable[str]]] = None
         # Starts a sub-agent and returns its report; only the top-level agent has one.
         self.delegate: Optional[Callable[[List[Dict[str, Any]]], Awaitable[str]]] = None
-        # Set for the request of the interactive console, which may carry out an action.
+        # Set by the interactive console. The tool stays in every request, so that the provider's
+        # cache of the conversation holds; whether it may be used is decided per request.
         self.offer_console = False
         # What the sub-agents of this session changed in their copies, for apply_delegated.
         self.subagents: Optional[SubAgentLedger] = None
@@ -1706,6 +1709,8 @@ class Toolbox(WorkspaceTools):
         return outcome.content, 1
 
     async def _use_console(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
+        if not turn.console:
+            return ToolOutcome("Refused: only a request the user typed can do this.", failed=True)
         if turn.action is not None:
             return ToolOutcome("Refused: one console action per request.", failed=True)
         name, argument = str(args.get("action", "")), str(args.get("argument", "")).strip()

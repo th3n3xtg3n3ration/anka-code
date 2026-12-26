@@ -31,7 +31,7 @@ languages of the console, and Anka does what the matching command would do:
 
 - "how much did I spend?" shows the usage, like `/usage`
 - "plan it first, do not touch anything" plans, like `/plan`
-- "take back what you just did" asks first, then runs `/undo`
+- "take back what you just did" runs `/undo`
 - "keep at it until the tests pass" asks first, then runs `/goal pytest -q`
 - "run the tests every 5 minutes" asks first, then runs `/loop 5m ...`
 - "look my changes over for bugs" runs `/review`

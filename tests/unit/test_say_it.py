@@ -173,14 +173,46 @@ def test_unknown_action_and_bad_arguments_are_refused(shell):
     assert shell.ran == []
 
 
-def test_a_normal_typed_request_is_not_offered_loop_requests_either(shell):
-    asks(["Done.", "Done."], shell)
+def test_only_the_users_own_words_can_ask_for_an_action(shell):
+    wanted = [call("use_console", action="usage")]
+    asks(["Done.", wanted, "Done.", wanted, "Done."], shell)
     shell.run("write a test")
-    assert "use_console" in {spec["name"] for spec in shell.agent.gateway.requests[0].tools}
     shell._automatic.add("keep the timer going")
-    shell.run("keep the timer going")
-    names = {spec["name"] for spec in shell.agent.gateway.requests[1].tools}
-    assert "use_console" not in names
+    shell.run("keep the timer going")  # Sent by /loop.
+    asyncio.run(shell._run_agent("work on the goal"))  # Sent by a command.
+    assert shell.ran == []
+    text = "\n".join(shell.agent.gateway.results())
+    assert text.count("only a request the user typed") == 2
+    # The tools and the prompt stay the same, or the provider's cache would be lost each time.
+    requests = shell.agent.gateway.requests
+    assert len({json.dumps(item.tools, sort_keys=True) for item in requests}) == 1
+    assert len({item.system_prompt for item in requests}) == 1
+
+
+def test_try_again_and_copy_are_about_what_came_before(shell):
+    asks(["The first answer.", [call("use_console", action="retry")], "Again."], shell)
+    shell.run("explain the cart")
+    shell.run("try that again")
+    asked = shell.agent.gateway.requests[-1].messages
+    assert "explain the cart" in json.dumps(asked, default=str)
+    assert shell.last_request[0] == "explain the cart"
+    assert [point.request for point in shell.agent.points] == ["explain the cart"] * 2
+
+
+def test_undo_in_plain_words_takes_the_last_change_back(shell, monkeypatch):
+    monkeypatch.setitem(shell.handlers, "/undo", shell._command_undo)
+    shell.state.mode = "auto"
+    write = [call("write_file", path="new.txt", content="hello\n")]
+    asks([write, "Done.", [call("use_console", action="undo")]], shell)
+    shell.run("make new.txt")
+    assert (shell.root_path / "new.txt").exists()
+    shell.run("take back what you just did")
+    assert not (shell.root_path / "new.txt").exists() and shell.questions == []
+
+
+def test_comments_of_strangers_are_not_the_models_choice():
+    assert actions.problem("comments", "7 everyone") and actions.problem("comments", "everyone")
+    assert not actions.problem("comments", "#7") and not actions.problem("comments", "")
 
 
 def test_asked_and_declined_runs_nothing(shell):
@@ -227,6 +259,7 @@ def test_offered_only_to_the_console_and_never_to_helpers(project):  # noqa: F81
 
     plain = asyncio.run(go())
     assert "use_console" not in {spec["name"] for spec in plain.tools}
+    agent.toolbox.offer_console = True
     assert CONSOLE_NOTE not in plain.system_prompt
     console = asyncio.run(go(console=True))
     assert "use_console" in {spec["name"] for spec in console.tools}

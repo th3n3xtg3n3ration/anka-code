@@ -299,8 +299,7 @@ class Agent:
                 return report
         await self._start_mcp()
         checkpoint = self.checkpoints.begin(" ".join(request.split())[:200])
-        turn = self.turn = TurnContext(mode=mode, checkpoint=checkpoint)
-        self.toolbox.offer_console = console and self.toolbox.only is None
+        turn = self.turn = TurnContext(mode=mode, checkpoint=checkpoint, console=console)
         if not self.system_prompt:
             self._write_system_prompt()
         point = RewindPoint(
@@ -334,7 +333,6 @@ class Agent:
                 await self._loop(request, model, turn, report)
         finally:
             self.turn = None
-            self.toolbox.offer_console = False
             report.console = turn.action
             self._answer_open_calls()
             checkpoint.finish()
