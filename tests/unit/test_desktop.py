@@ -803,3 +803,41 @@ def test_a_criterion_is_worded_again_under_its_number(project, desk):
     assert "1. Codes are kept\n2. Codes end in a day\n" in document
     assert api.call("spec_edit_criterion", {**base, "key": "1.7", "text": "x"})["ok"] is False
     assert api.call("spec_edit_criterion", {**base, "key": "one", "text": "x"})["ok"] is False
+
+
+def test_a_comment_that_was_sent_is_answered_once_its_file_has_changed(project, desk):
+    spec = _shop_spec(project)
+    api = desk(project, "Done.")
+    base = {
+        "root": str(project),
+        "spec": "shop",
+        "side": "new",
+        "line": 3,
+        "body": "Name the shopper",
+    }
+    comment = api.call("comment", {**base, "path": "specs/shop/requirements.md"})["comment"]
+    before = (spec / "requirements.md").read_text(encoding="utf-8")
+    state = api._project({"root": str(project)})
+    specs.mark_comments(find_spec(project, "shop"), [comment["id"]], "sent")
+    state.spec_sends["conversation-1"] = {
+        "spec": "shop",
+        "file": "requirements.md",
+        "ids": [comment["id"]],
+        "before": before,
+    }
+    api._spec_sent_done(state, "conversation-1")  # The file did not change: it waits again.
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    assert [item["state"] for item in found["map"]["comments"]] == ["open"]
+    specs.mark_comments(find_spec(project, "shop"), [comment["id"]], "sent")
+    state.spec_sends["conversation-2"] = {
+        "spec": "shop",
+        "file": "requirements.md",
+        "ids": [comment["id"]],
+        "before": before,
+    }
+    (spec / "requirements.md").write_text(
+        before.replace("I want a code.", "I want a code, once."), encoding="utf-8"
+    )
+    api._spec_sent_done(state, "conversation-2")
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    assert [item["state"] for item in found["map"]["comments"]] == ["answered"]
