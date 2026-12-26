@@ -100,6 +100,8 @@ class Screen(TerminalComposer):
         self.asking_mood = "reading"
         self.on_submit: Callable[[str], None] = lambda _text: None
         self.on_interrupt: Callable[[], bool] = lambda: False
+        # Ctrl+B with an empty box: the command that runs goes on in the background.
+        self.on_background: Callable[[], bool] = lambda: False
         self.on_mode: Callable[[], None] = lambda: None
         self.on_details: Callable[[], None] = lambda: None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -405,6 +407,10 @@ class Screen(TerminalComposer):
         @bindings.add("c-c", filter=Condition(lambda: self.busy and not self.buffer.text))
         def _interrupt(_event) -> None:
             self.on_interrupt()
+
+        @bindings.add("c-b", filter=Condition(lambda: self.busy and not self.buffer.text))
+        def _background(_event) -> None:
+            self.on_background()
 
         @bindings.add(
             "up",

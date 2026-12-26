@@ -710,7 +710,7 @@ def test_running_programs_can_be_stopped(console_shell, monkeypatch):
     monkeypatch.setattr(console_shell.screen, "choose_async", first)
     asyncio.run(console_shell.programs.start("sleep 300"))
     assert "Stopped" in console_shell.run("/programs")
-    assert console_shell.programs.running == []
+    assert console_shell.programs.running() == []
 
 
 def test_the_latest_conversation_is_continued(console_shell, monkeypatch):

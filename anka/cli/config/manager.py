@@ -258,6 +258,8 @@ class AnkaCLIConfig(BaseModel):
     # Hosts that commands with network access may reach; from the global file alone.
     sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
     hooks: HooksConfig = Field(default_factory=HooksConfig)
+    # Keep the computer awake while Anka works; it lets go on a low battery. Global file only.
+    stay_awake: bool = True
     # How Anka asks for attention when it waits for the user or ends a long turn.
     notify: Literal["bell", "desktop", "off"] = "bell"
     # A sound with the desktop notice; where the system has none, the bell rings instead.
@@ -326,6 +328,7 @@ PERSONAL_SETTINGS = (
     "notify",
     "notify_sound",
     "editing",
+    "stay_awake",
     "memory",
     "instructions",
     "update_check",

@@ -650,7 +650,9 @@ class Agent:
                 went_on += 1
                 self._add(MessageRole.USER, go_on_request(reason))
                 await self._loop(request, model, turn, report)
+            await self._settle_background()
         finally:
+            await self.toolbox.stop_background()  # Stopped or failed: nothing goes on writing.
             self.turn = None
             report.console = turn.action
             self._answer_open_calls()
@@ -662,6 +664,12 @@ class Agent:
             self._save(request, model, report)
             self._keep_why(request, model, report, checkpoint)
         return report
+
+    async def _settle_background(self) -> None:
+        """Tests and commands that may change files belong to the request: it waits for them."""
+        if self.toolbox.has_background():
+            self.events.working("Waiting for a background command")
+            await self.toolbox.settle_background()
 
     def _keep_why(self, request: str, model: str, report: TurnReport, checkpoint: Any) -> None:
         """Keep which request wrote the changed lines; a failure here never fails the turn."""
@@ -1367,6 +1375,7 @@ class Agent:
         checkpoint = turn.checkpoint
         if self.validator is None or not self._has_work_to_check(turn):
             return None
+        await self._settle_background()  # A test run in the background counts for this turn.
         if turn.tested_revision == turn.revision:
             return None  # The model has just run them itself.
         self.events.working("Testing the change")

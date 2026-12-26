@@ -118,6 +118,7 @@ from anka.conversation.export import as_markdown, export_name, write_new
 from anka.conversation.session import ConversationSession
 from anka.execution import autocommit, takeback
 from anka.execution.autonomous import AutonomousExecutor
+from anka.execution.awake import KeepAwake
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.isolation import commands_isolated, isolation_available
 from anka.execution.lane import Lane
@@ -273,7 +274,7 @@ class AnkaInteractiveShell:
         self.programs.is_busy = lambda: self._work is not None
         self.programs.notice = self._program_notice
         self.view.activity.read_programs = lambda: [
-            (program.command, program.started) for program in self.programs.running
+            (program.command, program.started) for program in self.programs.running()
         ]
         # Read-only, so that looking never holds the queue up while a worker writes.
         queue = TaskStore.open_read_only(self.store.path)
@@ -363,6 +364,7 @@ class AnkaInteractiveShell:
                 self.console.print(Text(missing, LOOK.muted))
         self.screen.on_submit = self._submitted
         self.screen.on_interrupt = self._interrupt
+        self.screen.on_background = self.agent.toolbox.background_now
         self.screen.on_details = self.view.show_details
         self.screen.on_mode = self._mode_changed
         self.screen.set_title(f"Anka · {self.root_path.name}")
@@ -505,7 +507,9 @@ class AnkaInteractiveShell:
     async def handle(self, text: str) -> None:
         """Dispatch one line of input."""
         if text.lower() in {"exit", "quit", ":q"}:
-            raise ExitConsole
+            if await self._may_leave():
+                raise ExitConsole
+            return
         if text.startswith("!"):
             await self._run_shell(text[1:].strip())
             return
@@ -610,9 +614,12 @@ class AnkaInteractiveShell:
         """Show progress above and in the box; Escape and Ctrl+C stop the work."""
         self.screen.live, self.screen.progress, self.screen.busy = live, progress, True
         self.screen.set_title(t("Anka is working"))
+        awake = KeepAwake(self.cfg.stay_awake)
+        awake.start()
         try:
             yield
         finally:
+            awake.stop()
             self.screen.busy = False
             self.screen.live = lambda: None
             self.screen.set_title(f"Anka · {self.root_path.name}")
@@ -868,9 +875,21 @@ class AnkaInteractiveShell:
         if self.agent.turn is not None:
             self.agent.turn.mode = self.state.mode
 
+    async def _may_leave(self) -> bool:
+        """Leaving ends the programs and background commands; ask once when some still run."""
+        running = self.programs.running()
+        if not running:
+            return True
+        question = t("Programs still run and will stop. Leave?")
+        options = [Option("yes", t("Leave")), Option("no", t("Stay"))]
+        return await self.screen.choose_async(question, options) == "yes"
+
     async def _run_shell(self, command: str) -> None:
         if not command:
             self.console.print(f"[dim]{t('Usage: {usage}', usage='!ls')}[/dim]")
+            return
+        if command.endswith("&"):  # "!npm run dev &" goes on in the background, as a program.
+            await self._start_user_program(command[:-1].strip())
             return
 
         def run() -> int:
@@ -880,6 +899,17 @@ class AnkaInteractiveShell:
         if code:
             self.console.print(f"[yellow]{t('exit code {code}', code=code)}[/yellow]")
         self.agent.tell(f"the user ran `{command}` themselves (exit code {code})")
+
+    async def _start_user_program(self, command: str) -> None:
+        """A command of the user that keeps running; it has the user's own rights, as ! has."""
+        if not command:
+            self.console.print(f"[dim]{t('Usage: {usage}', usage='!npm run dev &')}[/dim]")
+            return
+        program = await self.programs.start(command)
+        self.console.print(
+            f"[green]✓[/green] {t('Started in the background as program {number}', number=program.number)}"
+        )
+        self.agent.tell(f"the user started program {program.number} in the background: `{command}`")
 
     def _count(self, tokens: int, cost_usd: float) -> None:
         self.state.tokens += tokens
@@ -1353,7 +1383,7 @@ class AnkaInteractiveShell:
     async def _command_programs(self, _argument: str) -> None:
         if self._timer_active():
             self.console.print(Text(self._loop_text(self._timer), LOOK.muted))
-        running = self.programs.running
+        running = self.programs.running()
         if not running:
             self.console.print(Text(t("No program is running."), LOOK.muted))
             return
@@ -2181,6 +2211,16 @@ class AnkaInteractiveShell:
         table.add_row(f"  [bold]{t('Total (estimate)')}[/bold]", f"{parts.total:,}")
         self.console.print(t("Estimate: the parts are counted in characters, four to a token."))
         self.console.print(table)
+        instructions = [item for item in parts.instructions if item[1] > 0]
+        if instructions and sum(tokens for _name, tokens in instructions) > window / 10:
+            name = max(instructions, key=lambda item: item[1])[0]
+            share = sum(tokens for _name, tokens in instructions) / window
+            warning = t(
+                "The instruction files take {share} of the window; the largest is {name}.",
+                share=f"{share:.0%}",
+                name=name,
+            )
+            self.console.print(Text(warning, LOOK.warn))
         if self.agent.context_tokens:
             used = self.agent.context_tokens
             self.console.print(
@@ -3020,7 +3060,8 @@ class AnkaInteractiveShell:
             )
 
     async def _command_exit(self, _argument: str) -> None:
-        raise ExitConsole
+        if await self._may_leave():
+            raise ExitConsole
 
     # Helpers ------------------------------------------------------------
 

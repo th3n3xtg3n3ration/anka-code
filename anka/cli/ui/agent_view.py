@@ -105,6 +105,9 @@ class AgentView(AgentEvents):
     STOP_HINT = "esc stops"
     SWITCH_HINT = "/model switches"
     DETAILS_HINT = "Ctrl+O shows all"
+    # After a command has run this long, the one line that says it can go on in the background.
+    BACKGROUND_HINT = "ctrl+b runs it in the background"
+    BACKGROUND_HINT_SECONDS = 10.0
 
     def __init__(
         self,
@@ -768,6 +771,8 @@ class AgentView(AgentEvents):
         elif self.tool in EDITING and self.tool_input:
             count = self.tool_input.count("\\n") + 1
             details.append(counted(count, "{count} line", "{count} lines"))
+        if self.label == "Running" and now - self.step_started >= self.BACKGROUND_HINT_SECONDS:
+            details.append(t(self.BACKGROUND_HINT))
         subject = self.subject
         if self.tool and (path := re.search(r'"path"\s*:\s*"([^"]+)"', self.tool_input)):
             subject = path.group(1)

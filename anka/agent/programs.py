@@ -8,14 +8,17 @@ import asyncio
 import json
 import re
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from anka.execution.isolation import user_environment
+from anka.execution.isolation import CommandResult, user_environment
 from anka.execution.process import NEW_GROUP, OutputFile, end_group, shell_command, watch_group
 
 MAX_RUNNING = 5
+# A command that goes to the background may run this long, the most a command may take.
+BACKGROUND_SECONDS = 1800.0
 MAX_FRESH_BYTES = 16_000
 # How long a start is watched: most mistakes show at once.
 START_SECONDS = 3.0
@@ -33,6 +36,14 @@ _ESCAPES = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\-_]")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
+def on_loop(loop: asyncio.AbstractEventLoop, function: Callable[..., Any], *args: Any) -> None:
+    """Run a function in the loop from another thread; nothing happens if the loop has ended."""
+    try:
+        loop.call_soon_threadsafe(function, *args)
+    except RuntimeError:
+        pass
+
+
 def clean(text: str) -> str:
     """Remove escape sequences and control characters from program output."""
     return _CONTROL.sub("", _ESCAPES.sub("", text))
@@ -41,7 +52,7 @@ def clean(text: str) -> str:
 class Watch:
     """A plain-text pattern that the output of one program is checked for."""
 
-    def __init__(self, program: "Program", pattern: str, clock: Callable[[], float]) -> None:
+    def __init__(self, program: "Stream", pattern: str, clock: Callable[[], float]) -> None:
         self.program = program
         self.pattern = pattern
         self.clock = clock
@@ -50,10 +61,10 @@ class Watch:
         self.last_note = float("-inf")
 
 
-class Program:
-    """One process with everything it started, and what it has printed."""
+class Stream:
+    """What a program or command prints: read by the model, or passed on by a watch."""
 
-    def __init__(self, number: int, command: str, root_path: Path) -> None:
+    def __init__(self, number: int, command: str) -> None:
         self.number = number
         self.command = command
         self.started = time.monotonic()
@@ -63,24 +74,10 @@ class Program:
         self._partial = ""
         # Closed only with the program, so that late output can still be read.
         self._output = OutputFile()
-        self._process = subprocess.Popen(
-            shell_command(command),
-            cwd=root_path,
-            env=user_environment(),
-            stdin=subprocess.DEVNULL,
-            stdout=self._output.target,
-            stderr=subprocess.STDOUT,
-            **NEW_GROUP,
-        )
-        watch_group(self._process.pid)
 
     @property
     def running(self) -> bool:
-        return self._process.poll() is None
-
-    @property
-    def state(self) -> str:
-        return "running" if self.running else f"ended with exit code {self._process.returncode}"
+        raise NotImplementedError
 
     def has_news(self) -> bool:
         return self._output.size > self._read
@@ -108,6 +105,31 @@ class Program:
         self._read = size
         return f"[... {skipped} bytes left out ...]\n{text}" if skipped else text
 
+
+class Program(Stream):
+    """One process with everything it started, and what it has printed."""
+
+    def __init__(self, number: int, command: str, root_path: Path) -> None:
+        super().__init__(number, command)
+        self._process = subprocess.Popen(
+            shell_command(command),
+            cwd=root_path,
+            env=user_environment(),
+            stdin=subprocess.DEVNULL,
+            stdout=self._output.target,
+            stderr=subprocess.STDOUT,
+            **NEW_GROUP,
+        )
+        watch_group(self._process.pid)
+
+    @property
+    def running(self) -> bool:
+        return self._process.poll() is None
+
+    @property
+    def state(self) -> str:
+        return "running" if self.running else f"ended with exit code {self._process.returncode}"
+
     async def stop(self) -> None:
         """Ask it to end, then make sure."""
         if self.running:
@@ -123,12 +145,107 @@ class Program:
         self._process.wait()
 
 
+# How a command in the sandbox runs: (write, cancelled, limit) -> its result.
+Work = Callable[[Callable[[str], None], threading.Event, Callable[[], float]], CommandResult]
+
+
+class Background(Stream):
+    """A command the sandbox runs in a thread of its own, while the agent works on.
+
+    It has the rights and the sandbox of a command in the foreground; only its waiting differs.
+    """
+
+    def __init__(self, command: str, work: Work, limit: float) -> None:
+        super().__init__(0, command)  # The number comes when a program takes it.
+        self.limit = limit
+        self.result: Optional[CommandResult] = None
+        self.failure = ""
+        # Set once the model or the user sent it to the background: then nobody waits for it.
+        self.detached = False
+        # Shows the output while the command is waited for in the foreground.
+        self.show: Optional[Callable[[str], None]] = None
+        self._work = work
+        self._cancelled = threading.Event()
+        self._done = threading.Event()
+        self._lock = threading.Lock()
+        self._callbacks: List[Callable[["Background"], None]] = []
+        self._thread = threading.Thread(target=self._main, name="anka-command", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    @property
+    def running(self) -> bool:
+        return not self._done.is_set()
+
+    @property
+    def state(self) -> str:
+        if self.running:
+            return "running"
+        if self._cancelled.is_set():
+            return "stopped"
+        if self.result is None:
+            return f"could not run: {self.failure}"
+        if self.result.timed_out:
+            return "stopped after its time limit"
+        return f"ended with exit code {self.result.returncode}"
+
+    def watch_end(self, callback: Callable[["Background"], None]) -> None:
+        """Call this once it has ended; from its own thread, unless it has ended already."""
+        with self._lock:
+            if self.running:
+                self._callbacks.append(callback)
+                return
+        callback(self)
+
+    async def ended(self) -> None:
+        loop = asyncio.get_running_loop()
+        arrived: asyncio.Future = loop.create_future()
+
+        def arrive(_job: "Background") -> None:
+            loop.call_soon_threadsafe(lambda: arrived.done() or arrived.set_result(None))
+
+        self.watch_end(arrive)
+        await arrived
+
+    def _main(self) -> None:
+        try:
+            self.result = self._work(self._write, self._cancelled, lambda: self.limit)
+        except Exception as exc:  # Reported to the model as a result, not raised in the thread.
+            self.failure = str(exc) or type(exc).__name__
+        with self._lock:
+            self._done.set()
+            callbacks, self._callbacks = self._callbacks, []
+        for callback in callbacks:
+            callback(self)
+
+    def _write(self, text: str) -> None:
+        self._output.target.write(text.encode("utf-8", "replace"))
+        self._output.target.flush()
+        if self.show is not None:
+            self.show(text)
+
+    async def stop(self) -> None:
+        """Stop it with everything it started, and wait a little for that."""
+        self.cancel()
+        deadline = time.monotonic() + STOP_SECONDS
+        while self.running and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    def kill(self) -> None:
+        self._cancelled.set()
+        self._done.wait(STOP_SECONDS)
+
+
 class Programs:
     """The programs of one console; they end with it."""
 
     def __init__(self, root_path: Path, clock: Callable[[], float] = time.monotonic) -> None:
         self.root_path = root_path
-        self.all: List[Program] = []
+        self.all: List[Any] = []
         self.clock = clock
         self.watches: List[Watch] = []
         # Notes for the running turn, and how a note reaches the user when no turn runs.
@@ -137,19 +254,29 @@ class Programs:
         self.notice: Callable[[str, Dict[str, Any]], None] = lambda _template, _fields: None
         self._watcher: Optional[asyncio.Future] = None
 
-    @property
-    def running(self) -> List[Program]:
+    def running(self) -> List[Any]:
+        """Programs and background commands that still run."""
         return [program for program in self.all if program.running]
 
-    def find(self, number: Any) -> Program:
+    def find(self, number: Any) -> Any:
         for program in self.all:
             if str(program.number) == str(number).strip():
                 return program
         known = ", ".join(f"{item.number} ({item.command})" for item in self.all) or "none"
         raise RuntimeError(f"there is no program {number}. Known: {known}")
 
+    def full(self) -> bool:
+        return len(self.running()) >= MAX_RUNNING
+
+    def adopt(self, job: Background) -> None:
+        """Give a command that runs now a number, so that the model and the user can reach it."""
+        job.number = len(self.all) + 1
+        self.all.append(job)
+        loop = asyncio.get_running_loop()
+        job.watch_end(lambda item: on_loop(loop, self._ended, item))
+
     async def start(self, command: str) -> Program:
-        if len(self.running) >= MAX_RUNNING:
+        if self.full():
             raise RuntimeError(f"{MAX_RUNNING} programs are running already; stop one first")
         program = Program(len(self.all) + 1, command, self.root_path)
         self.all.append(program)
@@ -158,7 +285,13 @@ class Programs:
             await asyncio.sleep(0.05)
         return program
 
-    async def wait(self, program: Program, seconds: float) -> None:
+    def _ended(self, job: Background) -> None:
+        """A background command ended: the model hears it at its next step, or the user now."""
+        self._deliver(
+            "Background command {number} ended: {state}", number=job.number, state=job.state
+        )
+
+    async def wait(self, program: Any, seconds: float) -> None:
         """Wait until the program prints something, ends, or the time is over."""
         deadline = time.monotonic() + min(MAX_WAIT_SECONDS, max(0.0, seconds))
         while program.running and not program.has_news() and time.monotonic() < deadline:
@@ -179,7 +312,7 @@ class Programs:
 
     def check_watches(self) -> None:
         """Look at what the programs printed since the last check; one call is one look."""
-        programs: List[Program] = []
+        programs: List[Any] = []
         for watch in self.watches:
             if all(watch.program is not known for known in programs):
                 programs.append(watch.program)
@@ -195,6 +328,8 @@ class Programs:
                         break
             if ended:
                 self.watches = [item for item in self.watches if item.program is not program]
+                if isinstance(program, Background):  # Its end is told by _ended.
+                    continue
                 self._deliver(
                     "Program {number} ended: {state}",
                     number=program.number,

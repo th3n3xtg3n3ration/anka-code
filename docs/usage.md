@@ -330,6 +330,20 @@ actions and how long they took, and the last sentence Anka said during a step.
 Up and Down choose a row, Enter opens it, Esc or `Ctrl+T` closes the panel. A
 click works too; while the panel is open the mouse is not used for selecting text.
 
+A command that takes long, such as a test suite or a build, can go on in the
+background while Anka works on. Press Ctrl+B while it runs (with an empty box), or
+Anka starts it that way itself. It keeps the sandbox and the rights it had in the
+foreground, and may run 30 minutes. Its result reaches Anka at its next step, or
+you get one line when the turn is over. A request does not end while tests, or a
+command that may change files, still run: so `/undo` covers what they did, and Esc
+stops them too. `/programs` lists it. Ending Anka asks once
+when such a command still runs, and ends it. A `!` command with `&` at the end, such
+as `!npm run dev &`, runs in the background as a program with your own rights.
+
+The computer does not fall asleep while Anka works. The display may still sleep.
+On battery below 20 percent it lets go. Set `stay_awake: false` in your global
+settings to turn this off.
+
 Anka can also watch a program for a line, such as "ready" or "error", and pass
 that line on while it works. The text is matched as plain text, at most one
 note every ten seconds. When Anka is idle, the line is shown to you instead.
