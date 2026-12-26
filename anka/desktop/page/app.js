@@ -2137,9 +2137,7 @@
     const answer = await call('delete_conversation', { root: state.find.root, session: item.id })
     if (!answer.ok) {
       state.find.confirm = ''
-      state.sendError = answer.error
-      drawFind()
-      render()
+      drawFind(answer.error)
       return
     }
     await runFind()

@@ -1270,3 +1270,24 @@ def test_a_stale_conversation_that_has_nothing_stored_says_to_start_a_new_job(ow
     api._projects[str(project)].conversations[cid]["stale"] = True
     result = api.call("send", {"conversation": cid, "text": "hi"})
     assert result["ok"] is False and "start a new job" in result["error"]
+
+
+def test_a_conversation_open_in_another_console_is_refused_with_a_sentence(project, desk, earlier):
+    import subprocess
+
+    from anka.conversation.session import SessionManager
+
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        mark = SessionManager().storage_dir / f"{earlier['cart']}.open"
+        mark.write_text(str(other.pid), encoding="utf-8")
+        api = desk(project)
+        refused = api.call(
+            "delete_conversation", {"root": str(project), "session": earlier["cart"]}
+        )
+        assert refused["ok"] is False
+        assert "open in another Anka console or window" in refused["error"]
+        assert "Traceback" not in refused["error"]
+    finally:
+        other.kill()
+        other.wait()

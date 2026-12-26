@@ -6,6 +6,7 @@ Anka Conversation Engine - Session & History Management
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import re
@@ -146,6 +147,15 @@ def _write_text(path: Path, text: str) -> None:
 def _make_folder(path: Path) -> None:
     """Make one folder of a conversation, for its owner only where the system has modes."""
     path.mkdir(mode=0o700, exist_ok=True)
+
+
+def _unmark(path: Path) -> None:
+    """At exit: take away a mark that names this process."""
+    try:
+        if path.read_text(encoding="utf-8") == str(os.getpid()):
+            path.unlink()
+    except OSError:
+        pass
 
 
 class SessionManager:
@@ -327,6 +337,7 @@ class SessionManager:
         """
         self._validate_session_id(session_id)
         (self.storage_dir / f"{session_id}.json").unlink(missing_ok=True)
+        (self.storage_dir / f"{session_id}.open").unlink(missing_ok=True)
         folder = self.session_folder(session_id)
         if folder.is_symlink():
             folder.unlink()
@@ -336,6 +347,40 @@ class SessionManager:
         from anka.execution import why  # Imported here: the why record is not needed otherwise.
 
         why.forget_session(session_id)
+
+    def mark_open(self, session_id: str) -> None:
+        """Say that this process has the conversation open: another console or window does not delete it.
+
+        The mark names the process. It is taken away when the process ends normally; one left by a
+        process that ended otherwise counts only where the system cannot tell (see open_elsewhere).
+        """
+        self._validate_session_id(session_id)
+        path = self.storage_dir / f"{session_id}.open"
+        path.write_text(str(os.getpid()), encoding="utf-8")
+        atexit.register(_unmark, path)
+
+    def open_elsewhere(self, session_id: str) -> bool:
+        """Whether another process that is still running has the conversation open.
+
+        A mark that cannot be read, or whose process has ended, does not count. Where the system
+        cannot tell whether a process runs, a mark counts: a conversation is kept rather than lost.
+        """
+        self._validate_session_id(session_id)
+        try:
+            pid = int((self.storage_dir / f"{session_id}.open").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if pid == os.getpid():
+            return False
+        if os.name == "nt":
+            return True
+        try:
+            os.kill(pid, 0)  # Signal 0 only asks whether the process is there.
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
 
     def info(self, session_id: str) -> Optional[SessionSummary]:
         """What a stored conversation is called and when it was used; None if it cannot be read."""

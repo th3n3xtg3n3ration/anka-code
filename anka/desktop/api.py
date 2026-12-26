@@ -64,7 +64,7 @@ from anka.cli import worktree as worktrees
 from anka.cli.credentials import CredentialManager
 from anka.cli.language import t
 from anka.cli.worktree import WorktreeError
-from anka.conversation.forget import forget
+from anka.conversation.forget import Open, forget
 from anka.conversation.session import SessionManager
 from anka.desktop import copies as copy_view
 from anka.desktop import review
@@ -851,7 +851,7 @@ class Api:
         project = self._project(args)
         name = self._text(args, "session", LIMIT_SHORT)
         with self._cond:
-            if name in project.conversations:
+            if name in _known_ids(project):
                 raise Refused(
                     t("This conversation is open here; it cannot be deleted while it is open")
                 )
@@ -859,7 +859,14 @@ class Api:
         info = manager.info(name)
         if info is None or info.workspace != str(project.root):
             raise Refused(t("That conversation is not in this project"))
-        forget(manager, name)
+        try:
+            forget(manager, name)
+        except Open:
+            raise Refused(
+                t(
+                    "This conversation is open in another Anka console or window; close it there first"
+                )
+            ) from None
         return {}
 
     def _models(self, args: Dict[str, Any]) -> Dict[str, Any]:

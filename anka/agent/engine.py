@@ -563,6 +563,7 @@ class Agent:
     def resume(self, session_id: str) -> int:
         """Continue a stored conversation; return its number of turns."""
         session = self.sessions.resume(session_id)
+        self.sessions.mark_open(session_id)
         self._reset()
         for stored in session.messages:
             self.messages.append(_message(stored))

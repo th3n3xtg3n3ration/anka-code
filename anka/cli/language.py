@@ -43,6 +43,7 @@ TURKISH: Dict[str, str] = {
     "Keep it": "Kalsın",
     "This conversation is open here; it cannot be deleted while it is open": "Bu konuşma burada açık; açıkken silinemez",
     "That conversation is not in this project": "Bu konuşma bu projede değil",
+    "This conversation is open in another Anka console or window; close it there first": "Bu konuşma başka bir Anka konsolunda ya da penceresinde açık; önce orada kapatın",
     "Model in use: {model}": "Kullanılan model: {model}",
     "auto": "otomatik",
     "Search models": "Modellerde ara",
