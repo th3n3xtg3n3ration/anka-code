@@ -743,6 +743,29 @@ it and copy the cookie. Use it at home only, never on public or shared Wi-Fi. Th
 QR code: the address is typed on the phone. A project's own settings cannot start it or choose
 its address or port.
 
+## News and stop on Telegram
+
+`anka telegram setup` makes your work reachable from a Telegram chat of yours. It explains the
+steps in four lines (make a bot with BotFather), asks for the token hidden, and shows a code. Send
+the code to your new bot: the terminal shows the name and the number of the account and asks
+*Let this account in?*. Only that one account, in a private chat, is ever answered; everybody
+else gets no answer at all. The token is kept by Anka's credential store, never in a project file.
+
+```bash
+anka telegram setup    # the token, then the code; Ctrl+C ends it
+anka telegram          # runs again after setup (also: anka telegram off)
+anka telegram off      # deletes the token and the pairing
+```
+
+From the chat, write `status` (what runs and waits), `away` (since your last visit, the same page
+as `anka away`), or `stop` and then `yes` within a minute (stops the queued and running tasks of
+the project). Anka sends news by itself: a task ended with its test result, something waits for
+you, a task was stopped. At most one message every 5 seconds. Anka takes no new tasks, answers no
+approval, writes no file and shows no code, diff, path or cost here. Other text gets a short help.
+
+Telegram itself can read these messages: its chats are not end-to-end encrypted. Messages sent
+while Anka is not running are not answered. Groups, forwarded and edited messages get no answer.
+
 ## Anka Desktop
 
 `anka desktop` opens a window with your projects, their conversations, the changes, the specs

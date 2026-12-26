@@ -45,6 +45,8 @@ SUPPORTED_PROVIDERS = {
 }
 # Not for models: their keys are only used for web searches.
 SEARCH_SERVICES = ("brave", "tavily")
+# Stored by `anka telegram setup` only; not offered as a key to set by hand.
+BOT_SERVICES = ("telegram",)
 # The system may ask in a window whether this program may read a key. A person needs time to
 # answer; with nobody there, the window would hold the work for ever.
 KEYRING_SECONDS = 60.0
@@ -167,7 +169,7 @@ class CredentialManager:
     def set_key(self, provider: str, api_key: str) -> None:
         """Store API key for a provider in OS Keyring or File Storage."""
         p = provider.lower()
-        if p not in SUPPORTED_PROVIDERS and p not in SEARCH_SERVICES:
+        if p not in SUPPORTED_PROVIDERS and p not in SEARCH_SERVICES and p not in BOT_SERVICES:
             raise ValueError(f"Unsupported provider '{provider}'. Supported: {SUPPORTED_PROVIDERS}")
 
         if HAS_KEYRING and p != "ollama":
