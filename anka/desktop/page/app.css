@@ -112,21 +112,48 @@ code, pre { font-family: var(--mono); }
 .thought { max-width: 560px; margin: 0; color: var(--sub); font-size: 14px; }
 .thought summary { cursor: pointer; }
 .thought p { margin: 6px 0 0; white-space: pre-wrap; }
-.steps { display: flex; flex-direction: column; gap: 5px; }
-.step summary {
-  display: flex; align-items: baseline; gap: 12px; font-size: 14px; line-height: 1.5;
-  cursor: pointer; list-style: none;
+.activity, .worked { max-width: 760px; display: flex; flex-direction: column; gap: 8px; }
+.activity-line, .worked-line {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; font: inherit;
+  font-size: 14px; color: var(--ink); background: var(--side); border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px 12px; cursor: pointer;
 }
-.step summary::-webkit-details-marker { display: none; }
-.step .what { width: 76px; flex: none; color: var(--sub); }
-.step code { font-size: 13px; line-height: 21px; min-width: 0; overflow-wrap: anywhere; }
-.step .amount { margin-left: auto; color: var(--sub); white-space: nowrap; }
-.step .amount .add { color: var(--add); }
-.step .amount .del { color: var(--del); margin-left: 6px; }
-.step.failed .amount { color: var(--bad); }
-.step pre {
-  margin: 6px 0 0 88px; background: var(--code); padding: 10px 12px; border-radius: 8px;
-  font-size: 12.5px; white-space: pre-wrap; overflow-x: auto;
+.worked-line { color: var(--sub); }
+.activity-line .parts { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.activity-line .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--yellow); flex: none; }
+.activity-line .parts, .worked-line .parts { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.activity-line .hint, .worked-line .hint, .time, .result, .gword { color: var(--sub); font-size: 13px; white-space: nowrap; }
+.time { font-variant-numeric: tabular-nums; }
+.groups { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.activity .groups { position: relative; max-height: 50vh; overflow: auto; padding: 2px 4px 2px 0; }
+.groups .row { display: flex; flex-direction: column; gap: 2px; }
+.group, .action-head {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; width: 100%;
+  font: inherit; font-size: 14px; line-height: 1.45; color: var(--ink); background: none;
+  border: 0; border-radius: 6px; padding: 3px 4px; text-align: left; cursor: pointer;
+}
+.group .gmark { width: 14px; flex: none; color: var(--sub); }
+.group .gtitle { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.group .time { margin-left: auto; }
+.row.running .gmark, .row.unfinished .gmark { color: var(--warn); }
+.row.done .gmark { color: var(--good); }
+.row.failed .gmark, .row.failed .gword { color: var(--bad); }
+.actions { list-style: none; margin: 0 0 4px 24px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.action { display: flex; flex-direction: column; }
+.action-head .what { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
+.action-head .amount { white-space: nowrap; }
+.action-head .amount .add { color: var(--add); }
+.action-head .amount .del { color: var(--del); margin-left: 6px; }
+.action.failed .result { color: var(--bad); }
+.detail-of { margin: 4px 4px 8px; display: flex; flex-direction: column; gap: 6px; }
+.detail-of pre {
+  margin: 0; background: var(--code); padding: 10px 12px; border-radius: 8px;
+  font-size: 12.5px; white-space: pre-wrap; overflow-x: auto; max-height: 40vh;
+}
+.detail-of .muted { margin: 0; color: var(--sub); font-size: 13px; }
+.groups button:focus-visible, .activity-line:focus-visible, .worked-line:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 480px) {
+  .actions { margin-left: 12px; }
 }
 .end { color: var(--sub); font-size: 14px; }
 .thinking { color: var(--sub); font-size: 14px; }

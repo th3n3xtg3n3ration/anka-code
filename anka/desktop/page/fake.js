@@ -425,6 +425,25 @@
       if (tab) tab.click()
     })
   }
+  if (location.hash.includes('activity')) {
+    later(1000, () => {
+      const line = document.querySelector('.activity-line')
+      if (line) line.click()
+    })
+  }
+  if (location.hash.includes('action')) {
+    later(1200, () => {
+      const row = [...document.querySelectorAll('.action-head')].find((element) => element.textContent.includes('pytest'))
+      if (row) row.click()
+    })
+  }
+  if (location.hash.includes('worked')) {
+    later(3600, () => {
+      const line = document.querySelector('.worked-line')
+      if (line) line.click()
+      document.getElementById('body').scrollTop = 0
+    })
+  }
   if (location.hash.includes('spec')) {
     later(1500, () => {
       const item = [...document.querySelectorAll('.item')].find((element) => element.textContent.includes('İndirim kodları'))

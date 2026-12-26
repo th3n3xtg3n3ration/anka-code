@@ -33,17 +33,10 @@
     jobWhere: {}, // main folder -> where its next job runs: 'here' or 'own' (its own copy)
     together: {}, // main folder -> the bring-together card (see cardOf)
     plan: { name: '', idea: '', error: '' }, // the Plan it first card of a new job
+    toggled: new Map(), // key -> open or closed, once someone opened or closed a row of an answer
+    activityScroll: {}, // conversation -> scroll place of the open list of steps, kept while updates arrive
   }
   const changed = new Set()
-  const KINDS = {
-    read: 'step_read',
-    search: 'step_search',
-    edit: 'step_edit',
-    delete: 'step_delete',
-    execute: 'step_run',
-    fetch: 'step_fetch',
-    think: 'step_think',
-  }
   const MODES = ['ask', 'auto', 'plan']
   const TABS = [
     ['map', 'tab_map'],
@@ -187,10 +180,28 @@
     if (/^https?:\/\//i.test(url)) call('open_link', { url })
   }
 
+  // A step keeps when it began and ended, as this window saw it, and the plan step it was done for.
   const upsertStep = (log, event) => {
-    const found = log.items.find((item) => item.type === 'step' && item.id === event.id)
-    if (found) Object.assign(found, event)
-    else log.items.push({ ...event, type: 'step' })
+    const now = Date.now()
+    let step = log.items.find((item) => item.type === 'step' && item.id === event.id)
+    if (step) {
+      Object.assign(step, event)
+    } else {
+      step = { ...event, type: 'step', startedAt: now }
+      const plan = log.plan || []
+      const at = plan.findIndex((item) => item.state === 'running')
+      const pick = at >= 0 ? at : plan.findIndex((item) => item.state !== 'done')
+      if (pick >= 0) step.planText = plan[pick].text
+      // A sentence the model wrote just before this action tells what the action is for.
+      if (log.saidItem && log.saidItem.type === 'said') {
+        step.note = log.saidItem.text
+        log.saidItem.intermediate = true
+      }
+      log.saidItem = null
+      log.items.push(step)
+      if (!log.turnStarted) log.turnStarted = now
+    }
+    if (step.state !== 'running' && !step.endedAt) step.endedAt = now
   }
 
   // Texts arrive in pieces; the pieces of one text belong together.
@@ -220,6 +231,7 @@
         break
       case 'said':
         addText(log, 'said', event.text)
+        log.saidItem = log.items[log.items.length - 1]
         break
       case 'thought':
         addText(log, 'thought', event.text)
@@ -390,20 +402,6 @@
       ),
     )
 
-  const sideText = (item) => {
-    if (item.state === 'running') return t('step_running')
-    if (item.state === 'failed') return t('step_failed')
-    if (item.diff && typeof item.diff === 'object') {
-      return node(
-        'span',
-        {},
-        node('span', { class: 'add', text: `+${item.diff.added || 0}` }),
-        node('span', { class: 'del', text: `−${item.diff.removed || 0}` }),
-      )
-    }
-    return ''
-  }
-
   // What someone opened stays open when the page is drawn again.
   const remembered = (key) => ({
     open: state.open.has(key),
@@ -426,22 +424,6 @@
         { class: 'thought', ...remembered(`thought-${item.text.slice(0, 40)}`) },
         node('summary', { text: t('thought') }),
         node('p', { text: item.text }),
-      )
-    }
-    if (item.type === 'step') {
-      const key = item.id
-      return node(
-        'details',
-        { class: `step ${item.state || ''}`, ...remembered(key) },
-        node(
-          'summary',
-          {},
-          node('span', { class: 'what', text: t(KINDS[item.kind] || 'step_other') }),
-          node('code', { text: item.subject || item.title }),
-          node('span', { class: 'amount' }, sideText(item)),
-        ),
-        item.output ? node('pre', { text: item.output }) : null,
-        item.diff ? node('div', { class: 'diff' }, diffLines(item.diff.lines)) : null,
       )
     }
     if (item.type === 'end') {
@@ -587,7 +569,12 @@
     )
     const body = $('body')
     const atBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 24
-    const items = log ? groupItems(log.items) : []
+    const keep = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : ''
+    const items = log ? groupItems(log.items, log) : []
+    if (log && log.running && id) {
+      const from = log.items.map((item) => item.type).lastIndexOf('user')
+      items.splice(from < 0 ? 0 : groupItems(log.items.slice(0, from + 1), log).length, 0, activityBlock(log, id))
+    }
     if (!items.length) {
       body.replaceChildren(
         node(
@@ -606,6 +593,16 @@
     if (log && log.proof && !log.running) body.append(proofCard(log.proof))
     ensureProof(id, log)
     if (atBottom) body.scrollTop = body.scrollHeight
+    const list = body.querySelector('.activity .groups')
+    if (list) {
+      if (id in state.activityScroll) list.scrollTop = state.activityScroll[id]
+      else {
+        const running = list.querySelector('.row.running')
+        if (running) list.scrollTop = running.offsetTop
+      }
+    }
+    const again = keep ? [...body.querySelectorAll('[data-key]')].find((item) => item.dataset.key === keep) : null
+    if (again) again.focus({ preventScroll: true })
 
     renderWhere(id ? null : root)
     $('detail').hidden = true
@@ -620,20 +617,310 @@
     focusNewApproval(log)
   }
 
-  // Steps that follow each other form one list, so they sit close together.
-  const groupItems = (entries) => {
-    const out = []
-    let steps = null
-    for (const entry of entries) {
-      if (entry.type === 'step') {
-        if (!steps) {
-          steps = node('div', { class: 'steps' })
-          out.push(steps)
+  // ---- The steps of an answer. While it runs: one line, and the list when someone opens it.
+  // When it is done: one line for the whole turn, the list on demand. Words come from what happened.
+  const TEST_RUN = /pytest|unittest|\bnpm (run )?test\b|\byarn test\b|\bgo test\b|\bcargo test\b|jest|vitest|mocha|rspec|\bctest\b/i
+  const GROUP_MARK = { done: '✓', running: '▶', open: '○', failed: '✕', unfinished: '!' }
+
+  const isOpen = (key, byDefault) => (state.toggled.has(key) ? state.toggled.get(key) : byDefault)
+  const toggle = (key, byDefault) => {
+    state.toggled.set(key, !isOpen(key, byDefault))
+    render()
+  }
+
+  const pad = (number) => String(number).padStart(2, '0')
+  const clockOf = (ms) => {
+    const seconds = Math.max(0, Math.floor(ms / 1000))
+    const hours = Math.floor(seconds / 3600)
+    const minutes = Math.floor((seconds % 3600) / 60)
+    return hours ? `${hours}:${pad(minutes)}:${pad(seconds % 60)}` : `${minutes}:${pad(seconds % 60)}`
+  }
+
+  const isTestRun = (step) => step.kind === 'execute' && TEST_RUN.test(`${step.subject || ''} ${step.title || ''}`)
+
+  // Without a plan, actions are grouped by what they are; the model's claim is not used here.
+  const ruleOf = (step) => {
+    if (step.kind === 'edit' || step.kind === 'delete') return 'change'
+    if (isTestRun(step)) return 'tests'
+    if (step.kind === 'read' || step.kind === 'search' || step.kind === 'fetch') return 'look'
+    return 'check'
+  }
+  const ruleName = (rule) => {
+    if (rule === 'look') return t('group_look')
+    if (rule === 'change') return t('group_change')
+    if (rule === 'tests') return t('group_tests')
+    return t('group_check')
+  }
+
+  const actionWords = (step) => {
+    const what = step.subject || step.title || ''
+    if (!what) return t('step_other')
+    if (isTestRun(step)) return t('act_tests', { what })
+    if (step.kind === 'read') return t('act_read', { what })
+    if (step.kind === 'search') return t('act_search', { what })
+    if (step.kind === 'edit') return t('act_edit', { what })
+    if (step.kind === 'delete') return t('act_delete', { what })
+    if (step.kind === 'execute') return t('act_run', { what })
+    if (step.kind === 'fetch') return t('act_fetch', { what })
+    if (step.kind === 'think') return t('act_think', { what })
+    return t('act_other', { what })
+  }
+
+  const countIn = (text, word) => {
+    const found = [...String(text || '').matchAll(new RegExp(`(\\d+) ${word}\\b`, 'g'))]
+    return found.length ? Number(found[found.length - 1][1]) : null
+  }
+  // What a test run said at its end. Only a number the output shows is counted.
+  const testCounts = (step) => {
+    const text = step.result || step.output || ''
+    const passed = countIn(text, 'passed')
+    const failed = countIn(text, 'failed')
+    return { passed: passed || 0, failed: failed || 0, known: passed !== null || failed !== null }
+  }
+
+  const stepWord = (step, live) => {
+    if (step.state === 'failed') return t('step_failed')
+    if (step.state === 'running') return live ? t('step_running') : t('step_unfinished')
+    return t('state_done')
+  }
+  const resultOf = (step, live) => {
+    if (isTestRun(step) && step.state !== 'running') {
+      const counts = testCounts(step)
+      if (counts.known && counts.failed) return counted(counts.failed, 'test_failed_one', 'test_failed_many')
+      if (counts.known) return counted(counts.passed, 'test_passed_one', 'test_passed_many')
+    }
+    return stepWord(step, live)
+  }
+
+  // The time from the first start to the last end; running time is counted up from the start.
+  const spanOf = (steps, live) => {
+    const started = steps.map((step) => step.startedAt).filter(Boolean)
+    if (!started.length) return null
+    const running = live && steps.some((step) => step.state === 'running')
+    const ended = steps.map((step) => step.endedAt).filter(Boolean)
+    return {
+      since: Math.min(...started),
+      until: running || !ended.length ? null : Math.max(...ended),
+      running,
+    }
+  }
+  const timeNode = (span) => {
+    if (!span) return ''
+    if (span.running) return node('span', { class: 'time', 'data-since': String(span.since), text: clockOf(Date.now() - span.since) })
+    if (!span.until) return ''
+    return node('span', { class: 'time', text: clockOf(span.until - span.since) })
+  }
+
+  // Steps under the plan step they were done for, in the plan's order while it runs. The rest are
+  // formed by rule, one group after another. A group's key stays the same while updates arrive.
+  const groupSteps = (steps, plan, live, of = '') => {
+    const groups = []
+    const byText = new Map()
+    const add = (title, item, key) => {
+      const group = { title, item, key, steps: [], note: '', planned: false }
+      groups.push(group)
+      return group
+    }
+    if (live) {
+      for (const item of plan) {
+        const group = add(item.text, item, `p:${of}:${item.text}`)
+        if (!byText.has(item.text)) byText.set(item.text, group)
+      }
+    }
+    let open = null
+    let openRule = ''
+    for (const step of steps) {
+      if (step.planText) {
+        let group = byText.get(step.planText)
+        if (!group) {
+          group = add(step.planText, null, `p:${of}:${step.planText}`)
+          byText.set(step.planText, group)
         }
-        steps.append(renderItem(entry))
+        group.steps.push(step)
+        group.planned = true
+        if (step.note) group.note = step.note
+        open = null
         continue
       }
-      steps = null
+      const rule = ruleOf(step)
+      if (!open || openRule !== rule || step.note) {
+        open = add(step.note || ruleName(rule), null, `r:${rule}:${step.id}`)
+        openRule = rule
+      }
+      open.steps.push(step)
+    }
+    return groups
+  }
+
+  const stateOf = (group, live) => {
+    if (group.item && live) return group.item.state || 'open'
+    if (group.steps.some((step) => step.state === 'running')) return live ? 'running' : 'unfinished'
+    if (group.steps.some((step) => step.state === 'failed')) return 'failed'
+    return group.steps.length ? 'done' : 'open'
+  }
+  const stateLabel = (state) => {
+    if (state === 'running') return t('state_running')
+    if (state === 'done') return t('state_done')
+    if (state === 'failed') return t('step_failed')
+    if (state === 'unfinished') return t('step_unfinished')
+    return t('state_idle')
+  }
+
+  const detailOf = (step) => {
+    const parts = []
+    if (step.diff && typeof step.diff === 'object') parts.push(node('div', { class: 'diff' }, diffLines(step.diff.lines)))
+    if (step.output) parts.push(node('pre', { text: step.output }))
+    return node('div', { class: 'detail-of' }, parts.length ? parts : node('p', { class: 'muted', text: t('step_nothing') }))
+  }
+
+  const actionRow = (step, live) => {
+    const key = `a-${step.id}`
+    const open = isOpen(key, false)
+    const amount = step.diff && typeof step.diff === 'object'
+      ? node('span', { class: 'amount' }, node('span', { class: 'add', text: `+${step.diff.added || 0}` }), node('span', { class: 'del', text: `-${step.diff.removed || 0}` }))
+      : ''
+    return node(
+      'li',
+      { class: `action ${step.state || ''}` },
+      node(
+        'button',
+        { type: 'button', class: 'action-head', 'aria-expanded': String(open), 'data-key': key, onclick: () => toggle(key, false) },
+        node('span', { class: 'what', text: actionWords(step) }),
+        amount,
+        timeNode(spanOf([step], live)),
+        node('span', { class: 'result', text: resultOf(step, live) }),
+      ),
+      open ? detailOf(step) : '',
+    )
+  }
+
+  // One group: its state word and time always; its actions only while it is open.
+  const groupRow = (group, live) => {
+    const state = stateOf(group, live)
+    const byDefault = live && state === 'running'
+    const open = isOpen(group.key, byDefault)
+    const head = node(
+      'button',
+      { type: 'button', class: `group ${state}`, 'aria-expanded': String(open), 'data-key': group.key, onclick: () => toggle(group.key, byDefault) },
+      node('span', { class: 'gmark', 'aria-hidden': 'true', text: GROUP_MARK[state] || '○' }),
+      node('span', { class: 'gtitle', text: group.title }),
+      node('span', { class: 'gword', text: stateLabel(state) }),
+      timeNode(spanOf(group.steps, live)),
+    )
+    const note = group.planned && group.note && state === 'running' && live
+      ? node('p', { class: 'note', text: group.note })
+      : ''
+    const rows = open && group.steps.length ? node('ol', { class: 'actions' }, group.steps.map((step) => actionRow(step, live))) : ''
+    return node('li', { class: `row ${state}` }, head, note, rows)
+  }
+
+  const activityBlock = (log, id) => {
+    const key = `activity-${id}`
+    const open = isOpen(key, false)
+    const from = log.items.map((item) => item.type).lastIndexOf('user')
+    const steps = log.items.slice(from + 1).filter((item) => item.type === 'step')
+    const now = steps.filter((step) => step.state === 'running').pop()
+    const parts = [t('activity_task', { count: 1 })]
+    if (now) parts.push(actionWords(now))
+    const since = log.turnStarted
+    const line = node(
+      'button',
+      { type: 'button', class: 'activity-line', 'aria-expanded': String(open), 'data-key': key, onclick: () => toggle(key, false) },
+      node('span', { class: 'dot', 'aria-hidden': 'true' }),
+      node('span', { class: 'parts', text: parts.join(' · ') }),
+      since ? timeNode({ since, until: null, running: true }) : '',
+      node('span', { class: 'hint', text: (open ? t('activity_hide') : t('activity_details')) }),
+    )
+    if (!open) return node('div', { class: 'activity' }, line)
+    const groups = groupSteps(steps, log.plan || [], true, `${id}:${from}`)
+    return node(
+      'div',
+      { class: 'activity open' },
+      line,
+      node(
+        'ol',
+        { class: 'groups', 'aria-label': t('plan'), onscroll: (event) => { state.activityScroll[id] = event.currentTarget.scrollTop } },
+        groups.map((group) => groupRow(group, true)),
+      ),
+    )
+  }
+
+  // What a finished turn did, in one line: time, steps, files, tests.
+  const testsWords = (steps) => {
+    const runs = steps.filter((step) => isTestRun(step) && step.state !== 'running').map(testCounts)
+    if (!runs.length) return t('fold_no_test')
+    // The last run says how it ended; adding up repeated runs would count tests twice.
+    const { passed, failed } = runs[runs.length - 1]
+    const words = []
+    if (passed) words.push(counted(passed, 'test_passed_one', 'test_passed_many'))
+    if (failed) words.push(counted(failed, 'test_failed_one', 'test_failed_many'))
+    return words.length ? words.join(' · ') : t('fold_tests_unknown')
+  }
+  const foldLine = (turn) => {
+    const parts = []
+    const span = spanOf(turn.steps, false)
+    if (span && span.until) parts.push(t('fold_worked', { time: clockOf(span.until - span.since) }))
+    // What is counted is what the opened list shows.
+    const steps = groupSteps(turn.steps, [], false).length
+    parts.push(counted(steps, 'fold_step_one', 'fold_step_many'))
+    const files = new Set(
+      turn.steps
+        .filter((step) => (step.kind === 'edit' || step.kind === 'delete') && step.state === 'done')
+        .map((step) => (step.diff && step.diff.path) || step.subject || step.title)
+        .filter(Boolean),
+    )
+    if (files.size) parts.push(counted(files.size, 'fold_file_one', 'fold_file_many'))
+    parts.push(testsWords(turn.steps))
+    return parts.join(' · ')
+  }
+  const foldBlock = (turn) => {
+    const key = `fold-${turn.steps[0].id}`
+    const open = isOpen(key, false)
+    const line = node(
+      'button',
+      { type: 'button', class: 'worked-line', 'aria-expanded': String(open), 'data-key': key, onclick: () => toggle(key, false) },
+      node('span', { class: 'parts', text: foldLine(turn) }),
+      node('span', { class: 'hint', text: (open ? t('activity_hide') : t('activity_details')) }),
+    )
+    if (!open) return node('div', { class: 'worked' }, line)
+    const groups = groupSteps(turn.steps, [], false, turn.steps[0].id)
+    return node('div', { class: 'worked' }, line, node('ol', { class: 'groups' }, groups.map((group) => groupRow(group, false))))
+  }
+
+  // Steps that follow each other form one turn. A turn that is still running is shown by the
+  // activity line at the top; a finished one is folded into one line where its steps began.
+  const groupItems = (entries, log) => {
+    const turns = []
+    const turnOf = new Map()
+    let turn = null
+    for (const entry of entries) {
+      if (entry.type === 'step') {
+        if (!turn) {
+          turn = { steps: [], emitted: false }
+          turns.push(turn)
+        }
+        turn.steps.push(entry)
+        turnOf.set(entry, turn)
+      } else if (['user', 'end', 'failed'].includes(entry.type)) {
+        if (turn) turn.closed = true
+        turn = null
+      }
+    }
+    const last = turns[turns.length - 1]
+    if (last) last.live = Boolean(log && log.running) && !last.closed
+    const live = Boolean(log && log.running)
+    const lastUser = entries.map((entry) => entry.type).lastIndexOf('user')
+    const out = []
+    for (const entry of entries) {
+      if (entry.type === 'step') {
+        const owner = turnOf.get(entry)
+        if (owner.emitted) continue
+        owner.emitted = true
+        if (!owner.live) out.push(foldBlock(owner))
+        continue
+      }
+      // While it works, what Anka tells stays readable; afterwards it folds with the actions.
+      if (entry.type === 'said' && entry.intermediate && !(live && entries.indexOf(entry) > lastUser)) continue
       const rendered = renderItem(entry)
       if (rendered) out.push(rendered)
     }
@@ -2185,6 +2472,7 @@
     const message = { type: 'user', text }
     log.items.push(message)
     log.running = true
+    log.turnStarted = Date.now()
     if (input.value.trim() === text) input.value = ''
     render()
     const answer = await call('send', { conversation: id, text })
@@ -2362,6 +2650,11 @@
     $('body').replaceChildren()
     render()
     pump()
+    setInterval(() => {
+      for (const element of document.querySelectorAll('[data-since]')) {
+        element.textContent = clockOf(Date.now() - Number(element.dataset.since))
+      }
+    }, 1000)
   }
 
   $('new-job').addEventListener('click', () => {

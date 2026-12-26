@@ -286,6 +286,17 @@ def _output(content: Any) -> str:
     return "\n".join(texts)[:DETAIL_CHARS]
 
 
+def _result_of(content: Any) -> str:
+    """The end of a tool's text: the summary line of a test run is there, where the output is cut."""
+    texts = [
+        str(item["content"].get("text", ""))
+        for item in _items(content)
+        if item.get("type") == "content" and isinstance(item.get("content"), dict)
+    ]
+    lines = [line for line in "\n".join(texts).splitlines() if line.strip()]
+    return "\n".join(lines[-5:])[-LIMIT_SENTENCE:]
+
+
 def _diff_of(content: Any, limit: Optional[int] = 400) -> Optional[Dict[str, Any]]:
     for item in _items(content):
         if item.get("type") == "diff":
@@ -876,6 +887,7 @@ class Api:
                 step["subject"] = subject
             if "content" in update:
                 step["output"] = _output(update["content"])
+                step["result"] = _result_of(update["content"])
                 step["diff"] = _diff_of(update["content"])
             self._emit(step)
         elif kind == "plan":

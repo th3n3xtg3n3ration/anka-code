@@ -689,6 +689,16 @@ the budget and the hiding of secrets work as in the console. Undo is the console
 Spec runs are `anka spec run`. The folders you open are remembered in the Anka folder; a
 folder that no longer exists is dropped. In the console, `/desktop` opens the window too.
 
+### What the answer is doing
+
+While an answer runs, a line above it says what is going on, for example "1 task running ·
+1 program running · 0:42". Click it to see the plan's steps, each with what was done under it:
+the files with their added and removed lines, the time, the result. Click an action to see its
+output or its diff. The running step is open by itself until you close it. When the turn is
+done, its work folds into one line, for example "Worked for 2:14 · 5 steps · 2 files · 12 tests
+passed". "No test ran" is written when no test ran. Without a plan, the steps are formed from
+what happened: looking around, changing files, running tests, checking.
+
 ### Reviewing a change in the window
 
 Click a line number of a change, a new line or a removed one, and write what you want changed
