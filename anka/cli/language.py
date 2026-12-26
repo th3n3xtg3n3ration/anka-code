@@ -1804,6 +1804,11 @@ TURKISH: Dict[str, str] = {
     "Bring the copy's result into the main folder": "Kopyanın sonucunu ana klasöre al",
     "Go on in a copy from before a request, with its files": "Bir isteğin öncesinden, dosyalarıyla birlikte bir kopyada devam et",
     "Compare the two ways: the main folder and the copy": "İki yolu karşılaştır: ana klasör ve kopya",
+    "Tests in the main folder: {result}": "Ana klasördeki testler: {result}",
+    "The second way was kept in the main folder: the table compares what came after that.": "İkinci yol ana klasörde tutuldu: tablo bundan sonra gelenleri karşılaştırır.",
+    "The tests fail in the main folder now. Undo takes the kept result back.": "Testler şimdi ana klasörde başarısız. Geri al, tutulan sonucu geri alır.",
+    "You are already in the main folder: there is no other way to go back to.": "Zaten ana klasördesin: dönülecek başka bir yol yok.",
+    "You are back in the main folder. Undo there takes a kept result back.": "Ana klasöre geri döndün. Orada Geri al, tutulan sonucu geri alır.",
 }
 
 
