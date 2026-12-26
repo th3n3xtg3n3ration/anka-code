@@ -15,7 +15,6 @@ is true and a test or a measurement shows it. Work goes from the top down; the f
 | ✅ | **Plain words** | Say what you want in any language; no command to learn, with small models too. |
 | ✅ | **Screen** | `anka screen` shows the work in the browser. |
 | ✅ | **Side by side** | `anka --worktree`, and MCP prompts and resources. |
-| ✅ | **Plugins** | `anka plugin add owner/repo` brings commands, skills and agents, and installing runs nothing. |
 
 ## The road to 1.0
 
@@ -23,7 +22,7 @@ is true and a test or a measurement shows it. Work goes from the top down; the f
 | --- | --- | --- | --- |
 | | **1. Anka Desktop** | An app with its own window for macOS, Windows and Linux: projects and conversations, the plan, the changes as diffs, allow and deny, specs and the queue. | A task goes from the request to an approved change without a terminal, on macOS and on Windows. |
 | | **2. Language servers** | Errors in other files are seen right after an edit; definitions and uses by type, not by name. | Tried with a real Python and a real TypeScript server; a hanging server delays no turn. |
-| | **3. Plugins** | `anka plugin add owner/repo` brings commands, skills and agents. | A public plugin made for another agent installs and works; installing runs nothing. |
+| ✅ | **3. Plugins** | `anka plugin add owner/repo` brings commands, skills and agents. | A public plugin made for another agent installs and works; installing runs nothing. |
 | | **4. Measured against others** | The same model and tasks in Anka and in other agents, with the numbers in `docs/comparison.md`. | At least two other agents, three rounds each, repeatable with one command. |
 | | **5. Ahead with small models** | What the measurement shows Anka loses is repaired, one cause at a time. Ideas and their numbers: [research](docs/research.md). | Anka solves more tasks than each measured agent with the same free model, over three rounds. |
 | | **6. A harder measure** | Thirty tasks from real repositories in five languages, in place of small ones. | Runs with `anka bench --level real`, and the numbers of step 5 are taken again. |
