@@ -62,6 +62,7 @@ resume - continue an earlier conversation, such as yesterday's
 fork - try again from an earlier request, in a copy of the files: number, request
 ways - compare the two ways, the copy and the main folder
 keep - bring the copy's result into the main folder
+keep_first - go back to the first way, the copy stays
 compact - summarize the conversation to make room
 rename - give this conversation a title; never for code or files
 copy - copy the last answer

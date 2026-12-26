@@ -279,7 +279,7 @@ class AnkaInteractiveShell:
         # The request that opens a copy, and whether it is sent at once; see start().
         self._opening: Optional[Tuple[str, bool]] = None
         # Set by /fork: the copy to open in a console of its own, when this one ends.
-        self.handoff: Optional[Tuple[str, str, str, bool]] = None
+        self.handoff: Optional[Tuple[str, str, str, bool, str]] = None
         # The element pointed at on a page, and its note; it goes with the next request once.
         self._pointed: Optional[Tuple[point.Mark, str]] = None
         self._point_waiting = False
@@ -1440,6 +1440,7 @@ class AnkaInteractiveShell:
             way.record["session"],
             new_request or point.request,
             bool(new_request),
+            "",
         )
         self.console.print(
             f"[green]✓[/green] {t('You go on in a copy of the project.')} "
@@ -1495,7 +1496,14 @@ class AnkaInteractiveShell:
         for line in ways.describe(way.name, first, other):
             self.console.print(escape(printable(line)), highlight=False)
 
-    async def _command_keep(self, _argument: str) -> None:
+    async def _command_keep(self, argument: str) -> None:
+        if argument.strip() == "first":
+            way = ways.way_of(self.root_path)
+            if way is None:
+                raise RuntimeError(
+                    t("You are already in the main folder: there is no other way to go back to.")
+                )
+            self._hand_over_to_main(way)
         way = self._way_here()
         keep = await asyncio.to_thread(ways.plan_keep, way)
         if keep.conflicts:
@@ -1530,6 +1538,16 @@ class AnkaInteractiveShell:
         )
         self.agent.tell(f"the user brought the second way in: {', '.join(written)}")
         self.agent.toolbox.forget()
+        if ways.way_of(self.root_path) is not None:
+            self._hand_over_to_main(way)
+
+    def _hand_over_to_main(self, way: "ways.Way") -> None:
+        """End this console and open the main folder's conversation, where Undo takes a keep back."""
+        self.handoff = ("", way.record["origin"], "", False, str(way.main))
+        self.console.print(
+            Text(t("You are back in the main folder. Undo there takes a kept result back."), LOOK.muted)
+        )
+        raise ExitConsole
 
     async def _command_rename(self, argument: str) -> None:
         title = " ".join(printable(argument).split())[:MAX_TITLE_CHARS]

@@ -183,8 +183,12 @@ def run_interactive_shell(
     shell = AnkaInteractiveShell()
     shell.start(resume=resume, session_id=session_id, opening=opening, send=send)
     if shell.handoff is not None:
-        name, copy_session, request, sent = shell.handoff
-        run_in_worktree(name, session_id=copy_session, opening=request, send=sent)
+        name, next_session, request, sent, folder = shell.handoff
+        if name:
+            run_in_worktree(name, session_id=next_session, opening=request, send=sent)
+        else:  # Back to the main folder: its conversation, where Undo sees the checkpoints.
+            os.chdir(folder)
+            run_interactive_shell(session_id=next_session)
 
 
 def run_in_worktree(

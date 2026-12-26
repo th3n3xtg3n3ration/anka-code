@@ -807,7 +807,7 @@ def test_a_copy_from_a_request_opens_in_a_console_of_its_own(console_shell, monk
     sessions.get_or_create_session().turns.append(ConversationTurn("t1", "first", "One."))
     with pytest.raises(ExitConsole):
         console_shell.run("/fork 1 second try")
-    name, session, request, send = console_shell.handoff
+    name, session, request, send, _folder = console_shell.handoff
     assert request == "second try" and send is True and session
     assert (project / "a.txt").read_text(
         encoding="utf-8"
@@ -951,3 +951,67 @@ def test_effort_starts_from_the_users_settings(console_shell, monkeypatch):
     (config_root() / "anka.yaml").write_text("effort: medium\n", encoding="utf-8")
     again = AnkaInteractiveShell()
     assert (again.effort, again.agent.effort) == ("medium", "medium")
+
+
+def test_keep_from_the_copy_hands_over_to_the_main_conversation_where_undo_takes_it_back(
+    console_shell, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    project = Path.cwd()
+    git = ["git", "-c", "user.name=Test", "-c", "user.email=test@localhost"]
+    subprocess.run(["git", "init", "-q"], check=True)
+    (project / "a.txt").write_text("base\n", encoding="utf-8")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "base"], check=True)
+    checkpoint = console_shell.agent.checkpoints.begin("first")
+    checkpoint.write("a.txt", b"one\n")
+    checkpoint.finish()
+    console_shell.agent.points = [RewindPoint("first", 0, 0, checkpoint.id)]
+    origin = console_shell.agent.sessions.get_or_create_session()
+    origin.turns.append(ConversationTurn("t1", "first", "One."))
+    state, _unknown = ways.start_state(project, checkpoint.id)
+    way = ways.finish(ways.make(project, checkpoint.id, state), console_shell.agent, 0, "first")
+    (way.path / "a.txt").write_bytes(b"second\n")
+
+    async def yes(_title, _options, _selected=None):
+        return "yes"
+
+    monkeypatch.setattr(console_shell.screen, "choose_async", yes)
+    console_shell.root_path = way.path  # The console of the copy.
+    with pytest.raises(ExitConsole):
+        console_shell.run("/keep")
+    name, session, _request, _sent, folder = console_shell.handoff
+    assert (name, session, folder) == ("", origin.session_id, str(project))
+    assert (project / "a.txt").read_text(encoding="utf-8") == "second\n"
+
+    console_shell.root_path = project  # The main folder's conversation, as the handover opens it.
+    console_shell.run("/undo")
+    assert (project / "a.txt").read_text(encoding="utf-8") == "one\n"
+
+
+def test_keep_first_goes_back_to_the_first_way_and_the_copy_stays(
+    console_shell, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    project = Path.cwd()
+    git = ["git", "-c", "user.name=Test", "-c", "user.email=test@localhost"]
+    subprocess.run(["git", "init", "-q"], check=True)
+    (project / "a.txt").write_text("base\n", encoding="utf-8")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "base"], check=True)
+    checkpoint = console_shell.agent.checkpoints.begin("first")
+    checkpoint.write("a.txt", b"one\n")
+    checkpoint.finish()
+    console_shell.agent.points = [RewindPoint("first", 0, 0, checkpoint.id)]
+    console_shell.agent.sessions.get_or_create_session().turns.append(
+        ConversationTurn("t1", "first", "One.")
+    )
+    state, _unknown = ways.start_state(project, checkpoint.id)
+    way = ways.finish(ways.make(project, checkpoint.id, state), console_shell.agent, 0, "first")
+    (way.path / "a.txt").write_bytes(b"second\n")
+    console_shell.root_path = way.path
+    with pytest.raises(ExitConsole):
+        console_shell.run("/keep first")
+    assert console_shell.handoff[0] == "" and way.path.is_dir()
+    assert (project / "a.txt").read_text(encoding="utf-8") == "one\n"
+    assert (way.path / "a.txt").read_text(encoding="utf-8") == "second\n"
