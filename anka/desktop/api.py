@@ -28,7 +28,7 @@ from anka import __version__
 from anka.agent import point
 from anka.agent.pages import find_browser
 from anka.agent.point import Check, Mark, PointError
-from anka.agent.specs import SpecError, find_spec
+from anka.agent.specs import SpecError, find_spec, spec_map
 from anka.cli import language, together
 from anka.cli import worktree as worktrees
 from anka.cli.language import t
@@ -50,7 +50,6 @@ LIMIT_SHORT = 200
 LIMIT_URL = 2_000
 MODES = ("ask", "auto", "plan")
 WORKING = ("working", "waiting")
-REQUIREMENT = re.compile(r"^#+ *Requirement +(\d+)\b[: ]*(.*)$", re.MULTILINE)
 HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 TASK_NUMBER = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,3}){0,3}")
 REMEMBERED = "desktop.json"
@@ -192,16 +191,12 @@ def _items(content: Any) -> List[Dict[str, Any]]:
     return [item for item in content if isinstance(item, dict)] if isinstance(content, list) else []
 
 
-def _needs(document: str) -> List[Dict[str, str]]:
-    """The numbered requirements of a requirements.md, each with its title and first lines."""
-    found = list(REQUIREMENT.finditer(document))
-    needs = []
-    for index, match in enumerate(found):
-        end = found[index + 1].start() if index + 1 < len(found) else len(document)
-        body = [line for line in document[match.end() : end].splitlines() if line.strip()]
-        story = "\n".join(line for line in body[:6] if not line.startswith("#"))
-        needs.append({"n": match.group(1), "title": match.group(2).strip(), "text": story[:600]})
-    return needs
+def _map_of(root: Path, name: str) -> Dict[str, Any]:
+    """The spec map of a spec; a spec that cannot be read has an empty one."""
+    try:
+        return spec_map(root, find_spec(root, name))
+    except SpecError:
+        return {"requirements": [], "tasks": [], "waves": [], "gaps": [], "comments": []}
 
 
 def _subject(given: Any) -> str:
@@ -903,25 +898,14 @@ class Api:
         raw: Dict[str, Any], project: _Project, running: List[Dict[str, str]]
     ) -> List[Dict[str, Any]]:
         items = []
+        busy = {item["spec"]: item["task"] for item in running}
         for spec in raw.get("specs", []):
             documents = {item["file"]: item["content"] for item in spec["documents"]}
-            busy = {item["spec"]: item["task"] for item in running}
+            mapped = _map_of(project.root, spec["name"])
             tasks = []
-            needs = _needs(documents.get("requirements.md", ""))
-            for task in spec["tasks"]:
-                state = "done" if task["done"] else "open"
-                if busy.get(spec["name"]) == task["number"]:
-                    state = "running"
-                # "2.3" is the third criterion of requirement 2.
-                serves = [number.partition(".")[0] for number in task["requirements"]]
-                tasks.append(
-                    {
-                        "n": task["number"],
-                        "text": task["title"],
-                        "requirement": serves[0] if serves else "",
-                        "state": state,
-                    }
-                )
+            for task in mapped["tasks"]:
+                state = "running" if busy.get(spec["name"]) == task["n"] else task["state"]
+                tasks.append({**task, "state": state})
             items.append(
                 {
                     "id": spec["name"],
@@ -929,9 +913,9 @@ class Api:
                     "done": spec["done"],
                     "total": spec["total"],
                     "requirements": documents.get("requirements.md", ""),
-                    "needs": needs,
                     "design": documents.get("design.md", ""),
                     "tasks": tasks,
+                    "map": {**mapped, "tasks": tasks},
                     "missing": spec["missing"],
                     "error": spec["error"],
                 }

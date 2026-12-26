@@ -638,7 +638,7 @@
       TABS.map(([name, key]) => {
         const sub =
           name === 'requirements'
-            ? counted((spec.needs || []).length, 'count_item', 'count_items')
+            ? counted(((spec.map && spec.map.requirements) || []).length, 'count_item', 'count_items')
             : name === 'tasks'
               ? `${spec.done || 0} / ${tasks.length}`
               : ''
@@ -668,7 +668,7 @@
       tasks.find((task) => task.state === 'running') ||
       tasks.find((task) => task.state === 'open') ||
       tasks[0]
-    const requirement = current && (spec.needs || []).find((item) => item.n === current.requirement)
+    const requirement = current && ((spec.map && spec.map.requirements) || []).find((item) => item.n === current.requirement)
     $('approvals').replaceChildren()
     $('composer').hidden = true
     $('send-error').textContent = ''

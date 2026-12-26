@@ -338,12 +338,31 @@ def test_a_question_shows_all_that_a_yes_covers():
     assert asked["diff"]["lines"][-1]["text"] == "line 2999"
 
 
-def test_requirements_are_read_with_their_numbers():
-    text = "# Doc\n### Requirement 1: Codes\nAs a user\n#### Acceptance Criteria\n1. WHEN x\n"
-    text += "### Requirement 2\nMore\n"
-    first, second = api_module._needs(text)
-    assert first == {"n": "1", "title": "Codes", "text": "As a user\n1. WHEN x"}
-    assert second == {"n": "2", "title": "", "text": "More"}
+def test_a_spec_shows_its_requirements_and_tasks_from_the_files(project, desk):
+    spec = project / "specs" / "shop"
+    spec.mkdir(parents=True)
+    (spec / "requirements.md").write_text(
+        "# Requirements\n\n### Requirement 1: Codes\n\n**User Story:** As a shopper, I want a code.\n\n"
+        "### Requirement 2: Totals\n\nThe total is summed.\n",
+        encoding="utf-8",
+    )
+    (spec / "tasks.md").write_text(
+        "# Plan\n\n- [x] 1. Add the code\n  - _Requirements: 1.1_\n- [ ] 2. Sum the total\n"
+        "  - _Requirements: 2.1, 1.2_\n",
+        encoding="utf-8",
+    )
+    api = desk(project)
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    requirements = found["map"]["requirements"]
+    assert [(item["n"], item["text"], item["state"]) for item in requirements] == [
+        (1, "As a shopper, I want a code.", "open"),
+        (2, "Totals", "open"),
+    ]
+    assert [(item["n"], item["state"], item["requirement"]) for item in found["tasks"]] == [
+        ("1", "done", 1),
+        ("2", "open", 2),
+    ]
+    assert requirements[0]["tasks"] == ["1", "2"]
 
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
