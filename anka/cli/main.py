@@ -448,10 +448,10 @@ def _config_set_cli(words: List[str]) -> None:
     key, text = words[0], " ".join(words[1:])
     manager = ConfigManager()
     try:
-        change, _before, updated = file_settings.plan(manager.global_config_path, key, text)
+        change, _before, after = file_settings.plan(manager.global_config_path, key, text)
         if change.question and not typer.confirm(change.question, default=False):
             raise typer.Exit(1)
-        file_settings.write(manager.global_config_path, updated)
+        file_settings.write_text(manager.global_config_path, after)
     except (file_settings.SettingsError, ConfigError) as exc:
         make_console().print(Text(str(exc), style="red"))
         raise typer.Exit(1) from exc

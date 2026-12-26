@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import copy
 import dataclasses
 import getpass
 import logging
@@ -337,7 +338,7 @@ class AnkaInteractiveShell:
         self.agent.toolbox.offer_console = True
         self.agent.toolbox.browser = find_browser(self.cfg.browser)
         # The file of /config as it was before the last change, for /config undo.
-        self._config_undo: Optional[Tuple[Path, Dict[str, Any]]] = None
+        self._config_undo: Optional[Tuple[Path, Optional[str], str, str]] = None
         self.handlers: Dict[str, Callable[[str], Awaitable[None]]] = {
             name: getattr(self, f"_command_{name[1:]}") for name in COMMANDS
         }
@@ -3444,24 +3445,53 @@ class AnkaInteractiveShell:
 
     async def _config_set(self, key: str, text: str) -> None:
         path = self.config_mgr.global_config_path
-        change, before, updated = file_settings.plan(path, key, text)
-        if change.question and not await self._confirmed(change.question):
-            return
-        file_settings.write(path, updated)
-        self._config_undo = (path, before)
+        change, before, after = file_settings.plan(path, key, text)
+        if change.question:
+            choice = await self.screen.choose_async(
+                change.question,
+                [Option("", t("No"), key="n"), Option("yes", t("Yes"), key="y")],
+                "",
+            )
+            if choice != "yes":
+                self.console.print(Text(t("Nothing was changed."), LOOK.muted))
+                return
+        file_settings.write_text(path, after)
+        self._config_undo = (path, before, after, key)
+        live = self._reload_settings(key)
         self.console.print(
             Text.assemble(
                 ("✓ ", LOOK.good),
                 printable(f"{key}: {change.old} → {change.new}"),
+                (
+                    "  " + (t("Used now.") if live else t("Takes effect from the next start.")),
+                    LOOK.muted,
+                ),
             )
         )
+
+    def _reload_settings(self, key: str) -> bool:
+        """Read the file again; True when the running console uses the new value at once."""
+        reloaded = copy.copy(self.config_mgr)
+        reloaded._config = None
+        self.cfg = reloaded.load_config()
+        self.config_mgr = reloaded
+        if key == "budget.max_usd_per_task":
+            self.agent.max_budget_usd = self.cfg.budget.max_usd_per_task
+        if key == "effort":
+            self.effort = self.agent.effort = self.cfg.effort
+        return key in file_settings.LIVE_SETTINGS
 
     async def _config_undo_now(self) -> None:
         if self._config_undo is None:
             raise RuntimeError(t("Nothing to undo: no setting was changed in this console"))
-        path, before = self._config_undo
-        file_settings.write(path, before)
+        path, before, after, key = self._config_undo
+        if file_settings.read_text(path) != after:
+            raise RuntimeError(
+                t("The file changed since the last /config change, so nothing was taken back")
+            )
+        file_settings.write_text(path, before)
         self._config_undo = None
+        self._reload_settings(key)
         self.console.print(Text(t("The setting is back as it was"), LOOK.muted))
 
     async def _command_doctor(self, _argument: str) -> None:
