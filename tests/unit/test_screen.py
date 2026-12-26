@@ -609,3 +609,117 @@ def test_live_text_is_cleaned_before_it_is_shown(tmp_path, config_home):
     run = ScreenData(project).live()["runs"][0]
     assert "\x1b" not in run["title"] and "\x07" not in run["title"]
     assert "<img src=x onerror=alert(1)>" in run["title"]  # shown as data; the page escapes it
+
+
+# ----- changes: a fixed number of programs, Git's own ids, no false changes ----
+
+
+def _count_programs(monkeypatch) -> list:
+    """Record every program the screen starts; nothing else is changed."""
+    calls: list = []
+    real_run = subprocess.run
+
+    def counting(*args, **kwargs):
+        calls.append(args[0][:3])
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", counting)
+    return calls
+
+
+def _commit_all(repo: Path, message: str = "commit") -> None:
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", message)
+
+
+def test_unchanged_repository_starts_a_fixed_number_of_programs(tmp_path, monkeypatch):
+    from anka.screen import changes as changes_module
+
+    repo = tmp_path / "many"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    for number in range(300):
+        (repo / f"f{number:03}.txt").write_text(f"file {number}\n", encoding="utf-8")
+    _commit_all(repo)
+    hashed = []
+    real_measure = changes_module._measure
+    monkeypatch.setattr(
+        changes_module, "_measure", lambda *a: hashed.append(a[0]) or real_measure(*a)
+    )
+    calls = _count_programs(monkeypatch)
+    first = ScreenData(repo).changes()
+    first_count = len(calls)
+    calls.clear()
+    second = ScreenData(repo).changes()
+    second_count = len(calls)
+    assert first["files"] == [] and second["files"] == []
+    assert first_count == second_count
+    assert first_count <= 4  # repository, index, last commit, untracked files
+    assert len(hashed) == 300  # the first refresh hashed every file once
+    hashed.clear()
+    ScreenData(repo).changes()
+    assert hashed == []  # the second one takes the hashes from the cache
+
+
+def test_overview_asks_only_whether_this_is_a_repository(tmp_path, monkeypatch):
+    repo = tmp_path / "plain"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "a.txt").write_text("a\n", encoding="utf-8")
+    _commit_all(repo)
+    calls = _count_programs(monkeypatch)
+    overview = ScreenData(repo).overview()
+    assert overview["is_git_repository"] is True
+    assert len(calls) == 1
+
+
+def test_crlf_checkout_is_not_a_change(tmp_path):
+    repo = tmp_path / "crlf"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "a.txt").write_bytes(b"one\ntwo\n")
+    _commit_all(repo)
+    (repo / "a.txt").write_bytes(b"one\r\ntwo\r\n")  # the same text, other line ends
+    assert ScreenData(repo).changes()["files"] == []
+    (repo / "a.txt").write_bytes(b"one\r\nTWO\r\n")  # a real change is still shown
+    shown = ScreenData(repo).changes()["files"]
+    assert [item["path"] for item in shown] == ["a.txt"]
+    assert shown[0]["additions"] == 1 and shown[0]["deletions"] == 1
+
+
+def test_large_unchanged_file_and_link_are_not_changes(tmp_path):
+    repo = tmp_path / "big"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    big = b"0123456789abcdef" * (2_500_000 // 16)  # over the 2 MB a diff may show
+    (repo / "big.dat").write_bytes(big)
+    outside = tmp_path / "outside-target.txt"
+    outside.write_text("OUTSIDE-TARGET\n", encoding="utf-8")
+    os.symlink(outside, repo / "link.txt")
+    _commit_all(repo)
+    assert ScreenData(repo).changes()["files"] == []  # neither is a change
+    (repo / "big.dat").write_bytes(big + b"!")
+    shown = {item["path"]: item for item in ScreenData(repo).changes()["files"]}
+    assert shown["big.dat"]["status"] == "modified"
+    assert "too large" in shown["big.dat"]["diff_omitted"]
+    assert "OUTSIDE-TARGET" not in json.dumps(shown)
+
+
+def test_git_lfs_file_with_the_pointed_content_is_not_a_change(tmp_path):
+    import hashlib
+
+    repo = tmp_path / "lfs"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    content = b"real model weights\n"
+    digest = hashlib.sha256(content).hexdigest()
+    pointer = (
+        f"version https://git-lfs.github.com/spec/v1\noid sha256:{digest}\nsize {len(content)}\n"
+    )
+    (repo / "model.bin").write_text(pointer, encoding="utf-8")
+    _commit_all(repo)
+    (repo / "model.bin").write_bytes(content)  # what the checkout holds after git lfs pull
+    assert ScreenData(repo).changes()["files"] == []
+    (repo / "model.bin").write_bytes(content + b"changed\n")
+    shown = ScreenData(repo).changes()["files"]
+    assert [item["path"] for item in shown] == ["model.bin"]

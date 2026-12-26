@@ -23,6 +23,7 @@ from anka.execution.followup import kept as kept_tasks
 from anka.execution.followup import recall
 from anka.kernel.store import TaskStore
 from anka.screen.changes import collect as collect_changes
+from anka.screen.changes import is_repository
 from anka.screen.live import LIVE_FOLDER
 from anka.screen.privacy import clean_text, redact
 from anka.workspace import config_root
@@ -118,7 +119,7 @@ class ScreenData:
             "language": current_language(),
             "workspace_name": _shown(self.workspace.name or str(self.workspace), 120),
             "workspace": _shown(str(self.workspace), 500),
-            "is_git_repository": self.changes()["is_git_repository"],
+            "is_git_repository": is_repository(self.workspace),
             "last_task": self._last_task(),
         }
 
