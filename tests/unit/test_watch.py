@@ -26,6 +26,7 @@ from anka.execution.validation import ValidationReport, ValidationStatus, Worksp
 from anka.execution.watching import ProjectFiles
 from tests.scripted import ScriptedGateway
 from tests.unit.test_affected_first import root as shop  # noqa: F401
+from tests.unit.test_agent import needs_commands
 from tests.unit.test_unattended import (  # noqa: F401
     FIX,
     FIXED,
@@ -506,14 +507,12 @@ def test_the_request_names_the_files_and_marks_the_output_as_data():
 # The command ------------------------------------------------------------
 
 
-@pytest.mark.parametrize("windows, word", [(True, "Windows"), (False, "anka doctor")])
-def test_without_a_sandbox_nothing_runs(project, monkeypatch, windows, word):  # noqa: F811
+def test_without_a_sandbox_nothing_runs(project, monkeypatch):  # noqa: F811
     monkeypatch.setattr(main, "isolation_available", lambda: False)
-    monkeypatch.setattr(watch, "WINDOWS", windows)
     monkeypatch.setattr(main, "Watcher", None)
     result = CliRunner().invoke(main.app, ["watch", "--root", str(project)])
     assert result.exit_code == 1
-    assert word in result.output and "Nothing was run" in " ".join(result.output.split())
+    assert "anka doctor" in result.output and "Nothing was run" in " ".join(result.output.split())
 
 
 def test_fixes_need_somebody_who_can_accept_them(project, monkeypatch):  # noqa: F811
@@ -533,7 +532,7 @@ def test_what_happens_at_the_moment_is_translated():
     assert len(shown) >= 3 and set(shown) <= set(language.TURKISH)
 
 
-@needs_sandbox
+@needs_commands
 @pytest.mark.parametrize("name", ["SIGINT", "SIGTERM"])
 def test_a_signal_ends_the_command_and_its_tests(tmp_path, name):
     seconds = f"{time.time_ns() % 10**7 + 10**6}"  # To recognize the process.

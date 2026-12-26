@@ -15,6 +15,7 @@ from anka.cli.main import app
 from anka.execution.autonomous import AutonomousExecutor, Try
 from anka.execution.changes import FileChange
 from tests.scripted import ScriptedGateway, call
+from tests.unit.test_agent import needs_commands
 from tests.unit.test_unattended import (  # noqa: F401
     FIX,
     content,
@@ -233,7 +234,7 @@ def _alive(mark):
     return mark in listed.stdout
 
 
-@needs_sandbox
+@needs_commands
 async def test_cancelling_the_race_leaves_no_process_or_copy_behind(project, tmp_path, monkeypatch):  # noqa: F811
     scratch = tmp_path / "scratch"
     scratch.mkdir()

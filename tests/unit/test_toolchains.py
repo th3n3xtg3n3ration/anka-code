@@ -11,7 +11,7 @@ from anka.execution import toolchains
 from anka.execution.changes import FileChange
 from anka.execution.toolchains import build_environment, find_test_commands, make_test_command
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
-from tests.unit.test_agent import needs_sandbox
+from tests.unit.test_agent import needs_commands
 
 GO = {
     "go.mod": "module x\n\ngo 1.21\n",
@@ -40,7 +40,7 @@ def build(folder, files):
     return folder
 
 
-@needs_sandbox
+@needs_commands
 @pytest.mark.parametrize(
     "tool, files, source",
     [("go", GO, "a.go"), ("cargo", RUST, "src/lib.rs"), ("make", MAKE, "a.txt")],
@@ -59,7 +59,7 @@ def test_right_and_wrong_changes_are_told_apart(tool, files, source, tmp_path, c
     assert {path.name for path in root.rglob("*")} <= {"src", *(n.split("/")[-1] for n in files)}
 
 
-@needs_sandbox
+@needs_commands
 def test_packages_that_were_never_downloaded_do_not_blame_the_change(tmp_path, cache):
     if shutil.which("cargo") is None:
         pytest.skip("cargo is not installed")

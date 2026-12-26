@@ -13,12 +13,14 @@ from anka.agent.choices import Choice, from_dicts
 from anka.agent.permissions import Permissions, command_rule
 from anka.conversation.session import SessionManager
 from anka.execution.checkpoint import CheckpointStore
-from anka.execution.isolation import isolation_available
+from anka.execution.isolation import commands_isolated, isolation_available
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.protocols.messages import MessageRole
 from tests.scripted import MODEL, ScriptedGateway, call
 
 needs_sandbox = pytest.mark.skipif(not isolation_available(), reason="no sandbox")
+# On Windows, only Python tests run in the sandbox.
+needs_commands = pytest.mark.skipif(not commands_isolated(), reason="no sandbox for commands")
 
 
 @dataclass
@@ -109,7 +111,7 @@ async def test_plan_mode_never_changes_anything(project):
     assert not report.changed and not events.asked
     assert not (project / "made.txt").exists() and not (project / "new.py").exists()
     # Without a sandbox, even the harmless command is refused.
-    refused = 3 if isolation_available() else 4
+    refused = 3 if commands_isolated() else 4
     assert sum("plan mode" in item for item in gateway.results()) == refused
 
 
@@ -143,7 +145,7 @@ async def test_failures_from_before_are_not_blamed_on_the_change(project):
     assert "before this change" in events.reports[0].reason
 
 
-@needs_sandbox
+@needs_commands
 async def test_commands_are_sandboxed_and_their_changes_can_be_undone(project, tmp_path):
     (project / ".env").write_text("SECRET=hunter2", encoding="utf-8")
     outside = tmp_path / "outside.txt"

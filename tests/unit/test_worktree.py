@@ -9,8 +9,9 @@ from typer.testing import CliRunner
 from anka.cli import language, worktree
 from anka.cli.main import _worktree_names, app
 from anka.cli.worktree import WorktreeError
-from anka.execution.isolation import isolation_available, run_isolated
+from anka.execution.isolation import run_isolated
 from anka.workspace import config_root
+from tests.unit.test_agent import needs_commands
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 
@@ -371,7 +372,7 @@ def test_worktree_remove_command_refuses_a_name_it_did_not_make(project, monkeyp
     assert "was made by Anka" in result.output
 
 
-@pytest.mark.skipif(not isolation_available(), reason="needs the sandbox of this system")
+@needs_commands
 def test_sandboxed_commands_can_read_a_worktree(project, tmp_path):
     session = worktree.start(project, "readable")
     scratch = tmp_path / "scratch"

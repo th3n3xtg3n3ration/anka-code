@@ -101,7 +101,7 @@ async def test_network_access_is_refused_where_it_cannot_be_contained(
 
 @on_macos
 async def test_missing_sandbox_is_refused_and_not_widened_to_full(project, monkeypatch):
-    monkeypatch.setattr("anka.agent.tools.isolation_available", lambda: False)
+    monkeypatch.setattr("anka.agent.tools.commands_isolated", lambda: False)
     agent, gateway, events = make(
         project, call("run_command", command="echo hi", access="net"), "Done.", answers=[YES]
     )

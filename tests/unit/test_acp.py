@@ -16,6 +16,7 @@ from anka.agent.permissions import Permissions
 from anka.cli import acp
 from anka.workspace import config_root
 from tests.scripted import MODEL, ScriptedGateway, call
+from tests.unit.test_agent import needs_sandbox
 
 EDIT = call("edit_file", path="cart.py", old_text="return 0", new_text="return sum(items)")
 PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * 16).decode("ascii")
@@ -122,7 +123,7 @@ async def editors():
         await editor.close()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="needs a sandbox, and Windows has none yet")
+@needs_sandbox
 async def test_a_whole_turn_with_an_approval_and_a_cancel(project, editors):
     again = call("write_file", path="new.py", content="x = 1")
     editor = editors(call("read_file", path="cart.py"), EDIT, "Fixed.", again, "Still here.")
@@ -226,7 +227,7 @@ async def test_always_is_remembered_outside_the_project_and_modes_apply(project,
     assert editor.updates("tool_call_update")[-1]["status"] == "failed"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="needs a sandbox, and Windows has none yet")
+@needs_sandbox
 async def test_a_declined_edit_and_a_plan_and_a_picture(project, editors):
     steps = [{"step": "Read", "status": "done"}, {"step": "Edit", "status": "in_progress"}]
     editor = editors(call("update_plan", steps=steps), EDIT, "never sent")
@@ -393,7 +394,7 @@ async def test_a_question_between_two_steps_gets_a_step_of_its_own():
     assert sent[-1]["status"] == "failed"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="needs a sandbox, and Windows has none yet")
+@needs_sandbox
 def test_nothing_but_the_protocol_reaches_stdout(project, tmp_path):
     """The real program: what prints meanwhile, also from a child, lands on stderr."""
     script = (
@@ -427,7 +428,7 @@ def test_nothing_but_the_protocol_reaches_stdout(project, tmp_path):
             process.stdin.flush()
             while True:
                 line = process.stdout.readline()
-                if line == b"before\n":  # Printed before the server took over.
+                if line.strip() == b"before":  # Printed before the server took over.
                     continue
                 seen.append(json.loads(line))
                 if seen[-1].get("id") == message["id"]:

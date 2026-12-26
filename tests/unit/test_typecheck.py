@@ -10,7 +10,7 @@ from anka.agent import typecheck
 from anka.agent.typecheck import Checker, detect
 from anka.cli.config.manager import ConfigManager
 from tests.scripted import MODEL, call
-from tests.unit.test_agent import make, needs_sandbox
+from tests.unit.test_agent import make, needs_commands, needs_sandbox
 
 # A fake mypy: it reports every line with BAD in any Python file of the copy.
 GREP_MYPY = "#!/bin/sh\ngrep -n BAD *.py /dev/null && exit 1 || exit 0\n"
@@ -92,7 +92,7 @@ def test_lint_is_unset_by_default_and_can_be_turned_off(tmp_path, monkeypatch):
 # Behaviour -----------------------------------------------------------------
 
 
-@needs_sandbox
+@needs_commands
 async def test_a_new_problem_goes_back_to_the_model(root):
     tool(root, "mypy", GREP_MYPY)
     agent, gateway, _events = make(root, WRITE_BAD, "Done.", "It must be.")
@@ -113,7 +113,7 @@ async def test_problems_that_were_already_there_are_not_reported(root):
 async def test_a_project_checker_never_runs_without_a_sandbox(root, monkeypatch, tmp_path):
     marker = tmp_path / "ran"
     tool(root, "mypy", f"#!/bin/sh\ntouch {marker}\nexit 1\n")
-    monkeypatch.setattr(tools_module, "isolation_available", lambda: False)
+    monkeypatch.setattr(tools_module, "commands_isolated", lambda: False)
     agent, gateway, _events = make(root, WRITE_BAD, "Done.")
     await agent.run("go", model=MODEL, mode="auto")
     assert not marker.exists() and len(gateway.requests) == 2
@@ -127,7 +127,7 @@ async def test_lint_false_turns_the_checkers_off(root, tmp_path):
     assert not marker.exists() and len(gateway.requests) == 2
 
 
-@needs_sandbox
+@needs_commands
 async def test_a_checker_too_slow_is_switched_off_for_the_session(root, monkeypatch):
     monkeypatch.setattr(tools_module, "CHECK_SECONDS", 1)
     tool(root, "mypy", "#!/bin/sh\nsleep 30\n")

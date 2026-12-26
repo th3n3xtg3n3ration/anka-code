@@ -28,7 +28,9 @@ The following controls are enforced:
 - `.git`, `.anka`, and `.anka.yaml` cannot be modified by generated patches, at any
   depth and in any letter case;
 - commands and generated code run in a sandbox that denies network access, writes outside
-  a temporary copy, and common credential locations, and inherits no provider keys;
+  a temporary copy, and common credential locations, and inherits no provider keys. On Windows
+  only the tests of Python projects run that way, in an AppContainer that cannot read your user
+  folder at all ([what it keeps in](docs/limits.md#the-sandbox-on-windows)); commands always ask;
 - with access `net` (macOS only), a command reaches the network only through a proxy that
   Anka starts for that run on a random loopback port, with a password made for that run.
   The proxy takes only port 443 of the hosts in `sandbox.allowed_hosts` from your global

@@ -15,7 +15,7 @@ from anka.execution.validation import ValidationReport, ValidationStatus, Worksp
 from anka.protocols.messages import MessageRole
 from anka.workspace import config_root
 from tests.scripted import MODEL, ScriptedGateway, call
-from tests.unit.test_agent import make, needs_sandbox
+from tests.unit.test_agent import make, needs_commands, needs_sandbox
 
 REAL = "from m import sign\n\n\ndef test_sign():\n    assert sign(-2) == -1\n"
 LAX = "from m import sign\n\n\ndef test_sign():\n    assert sign(2) == 1\n"
@@ -169,7 +169,7 @@ async def test_a_failed_second_look_does_not_lose_the_work(signs):
 # Traces of trying things out -----------------------------------------------
 
 
-@needs_sandbox
+@needs_commands
 async def test_files_that_commands_left_behind_are_asked_about_once(signs):
     agent, gateway, _events = make(
         signs,
@@ -188,7 +188,7 @@ async def test_files_that_commands_left_behind_are_asked_about_once(signs):
     assert "trace.json" not in report.changed and "wanted.txt" in report.changed
 
 
-@needs_sandbox
+@needs_commands
 async def test_commands_that_leave_nothing_cost_no_request(signs):
     trial = call("run_command", command="echo x > trace.json; rm trace.json; echo > asked.txt")
     agent, gateway, _events = make(signs, trial, "Done.")

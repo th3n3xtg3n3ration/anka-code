@@ -5,7 +5,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.30.
 | Area | Limit |
 | --- | --- |
 | Tests | A change is as good as the project's tests. Behavior no test covers is not checked, and Anka only names new lines of Python, JavaScript, and Go that no test runs. JavaScript that is compiled for the tests, as Jest and most TypeScript setups do, is left out, and what ran in a Node process that was killed counts as not run. New tests are only checked for failing on the old code, not for covering every case. |
-| Examples | The examples are written by the model from the request, so one can be wrong; the model is asked once to decide. Only Python, JavaScript (node:test and vitest) and Go are run, not TypeScript. A statement the model leaves out is not tried, and a test that needs the sandbox does not run on Windows. |
+| Examples | The examples are written by the model from the request, so one can be wrong; the model is asked once to decide. Only Python, JavaScript (node:test and vitest) and Go are run, not TypeScript, and on Windows only Python. A statement the model leaves out is not tried. |
 | Models | Results depend on the model. Free models can be slow, busy, or wrong; the test run catches only some of it. |
 | Free models | One source taking over from another was tried with a stand-in server only; Gemini, Groq, Z.ai and Cloudflare were not yet asked with a real key. Limits and reset times are as read on 26 December 2026, and providers change them. |
 | Limits in new code | Only comparisons, `and`/`or`, and defaults are tried the other way, a few per change. Some tries mean the same as the code, which costs a needless question to the model. |
@@ -18,7 +18,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.30.
 | `anka screen` | Read-only: approvals and changes stay in the terminal. A rename shows as one deleted and one new file. |
 | Anka Desktop | Tried on macOS only. It shows what happened since the window was opened; earlier conversations are in the console. Linux needs GTK or Qt. |
 | Plugins | Hooks and MCP servers of a plugin are left out and named. The download from Git has no size limit of its own; the plugin itself has. |
-| Language servers | They must be installed already. Not on Windows, because there is no sandbox to run them in. |
+| Language servers | They must be installed already. Not on Windows, whose sandbox runs only Python tests. |
 | Sub-agents | At most six per request. A local model works on their tasks one after the other. |
 | `/goal` | The command runs in the sandbox, so it cannot need the network. Anka notices when the work changed the script that the command starts, but not what that script reads in turn. |
 | `anka review` | Only committed changes, up to 150,000 characters of diff. Tried with stand-ins for GitHub, not yet on real pull requests. |
@@ -36,7 +36,8 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.30.
 | Linux | The sandbox needs bubblewrap. Ubuntu 24.04 blocks it by default (`kernel.apparmor_restrict_unprivileged_userns`); `anka doctor` shows whether it works. Commands with access `net` are refused, so package downloads need access `full` or your own shell. |
 | Git on Linux | A command in the sandbox cannot change existing Git data, but it can create a new `.git` folder where there is none. |
 | Network access | Access `net` works on macOS only, with port 443 of the names in `sandbox.allowed_hosts`; other ports, addresses, and names that resolve to private addresses are refused. Anything a command sends to an allowed host leaves your machine, so such hosts are a way out for data as well as a way in. |
-| Windows | No sandbox, so changes are not tested, every command needs your approval, and `anka work` applies nothing unless you add `--allow-untested`. `anka run --approval-mode Autonomous` does apply untested changes. Tested automatically, but hardly used by people yet. Use WSL for everything. |
+| Windows | Only the tests of Python projects run in a sandbox, always on a copy. Projects that also have other tests are not tested, and every command needs your approval. A change that cannot be tested is not applied by `anka work` unless you add `--allow-untested`; `anka run --approval-mode Autonomous` does apply it. Tested automatically, but hardly used by people yet. Use WSL for everything. |
+| Sandbox on Windows | What it keeps in, and what not, is listed [below](#the-sandbox-on-windows). |
 | VS Code | One task at a time. Closing or reloading the window forgets the conversation and changes that were not applied. Changes to existing tests, web search, and commands that need approval belong in the console. Not in the Marketplace yet. |
 | `anka run`, `anka work`, API | They work on a copy without the Git history, the network, or files Git ignores, and cannot install anything. Tasks that need one of these belong in the console. |
 | `anka watch` | Affected tests are chosen for Python; for other languages all tests run after each save. Tests that pass only after others have run can show a false failure; `a` shows the truth. A file that is written all the time and that Git does not ignore, such as a log, keeps restarting the tests. |
@@ -50,10 +51,44 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.30.
 | Programs | They run outside the sandbox and only while the console is open. One that detaches itself completely keeps running. Files they change are not covered by `/undo`. |
 | Pictures | The model must be able to see. PNG, JPEG, GIF, and WebP up to 3.5 MB; macOS shrinks larger ones. Stored conversations keep only their names. Tasks in the queue cannot have any. |
 | Web search | Without a key, only Stack Overflow. `anka run`, `anka work`, and the API do not search. |
-| Copies brought together | A repository that defines filters or merge drivers in its own config is refused; Git LFS is not supported. Symbolic links are not brought in. Filters of your own global Git config still run in Anka's Git calls. Windows has no sandbox, so the tests do not run on the result there. |
+| Copies brought together | A repository that defines filters or merge drivers in its own config is refused; Git LFS is not supported. Symbolic links are not brought in. Filters of your own global Git config still run in Anka's Git calls. On Windows only Python tests run on the result. |
 | `anka usage` | Requests that fail or are stopped midway are not counted, although a provider may bill them. It is no invoice. |
 | Own model servers | They count as free unless you state their prices, so a budget does not stop them. |
 | A killed `anka work` | A worker whose process has gone is recognized at once; a pid that another program has since taken looks alive until the 60-second heartbeat runs out. |
+
+## The sandbox on Windows
+
+Tests run in an AppContainer without any capability, with a restricted token, in a job. No
+administrator is needed. Before Anka uses it, it tries on your computer whether it holds, once a day
+and after each update of Windows; if anything gets out, or in doubt, there is no sandbox.
+
+Tried with programs that attempt it, as a normal user on Windows Server 2025 (Intel/AMD) and
+Windows 11 (ARM):
+
+- **Writing:** only in the temporary folder of the run. Not through junctions, symbolic links, hard
+  links, streams, or network shares.
+- **Reading:** nothing in your user folder but that copy and Python itself. Not your part of the
+  registry, where `setx` puts keys, not the Windows credential store, not the memory of Anka.
+- **Network:** no connection to the internet, to other computers, or to programs on your own computer;
+  no names are looked up. Programs of the same run can talk to each other.
+- **End:** everything a run started ends with it, also when Anka is killed.
+
+Not covered:
+
+- What every program may read stays readable: Windows itself, `C:\Program Files`, variables set for the
+  whole computer (`setx /M`), and folders that somebody opened to all apps.
+- The names of running pipes and similar things can be seen. Mistakes in Windows itself can let a
+  program out. Memory, processor time within the time limit, and disk space are not limited.
+- Anka adds two entries to the ACLs of the folder of Python and of the project's `.venv`, and takes
+  them out when it ends. If it is killed, the next start does that. Until then they stay; they name
+  nobody but the containers of that one run of Anka.
+- Python must belong to you, as from python.org, uv, or in a `.venv`, or be installed for everybody in
+  `C:\Program Files`. Elsewhere, and with Python from the Microsoft Store or with more than 60,000
+  files, tests do not run.
+- Git, Node.js, shells, and other programs a test starts may fail inside, so a test that needs them
+  can fail there and pass outside. Python started with `-I`, `-S` or `-E` lacks the help Anka gives it
+  for temporary folders and pipes.
+- Windows 10, Windows 11 on Intel/AMD, and computers managed by a company were not tried.
 
 Security boundaries are described in [SECURITY.md](../SECURITY.md).
 | Long conversations | A summary made without a model, used when no model gives a usable one, keeps the requests word for word only as far as the window allows; longer requests are shortened, and what the model saw is still in the saved conversation. A summary is accepted only if it is not empty and not far shorter than what it replaces. Kept results are stored up to 2 MB each. They go with their conversation when the code removes it; Anka has no command yet that deletes a conversation. |

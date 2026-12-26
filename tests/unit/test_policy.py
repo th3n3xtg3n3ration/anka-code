@@ -1,7 +1,5 @@
 """Rules of deny, ask and allow, and the ways around them that must not work."""
 
-import sys
-
 import pytest
 
 from anka.agent import Decision
@@ -10,7 +8,7 @@ from anka.cli.config import ConfigManager
 from anka.cli.config.manager import ConfigError
 from anka.execution.isolation import isolation_available
 from tests.scripted import MODEL, call
-from tests.unit.test_agent import make, project  # noqa: F401
+from tests.unit.test_agent import make, needs_commands, project  # noqa: F401
 
 needs_sandbox = pytest.mark.skipif(not isolation_available(), reason="no sandbox")
 
@@ -303,8 +301,16 @@ POLICY = rules(
 )
 
 
-@pytest.mark.parametrize("mode", ["ask", "auto", "plan", "unattended"])
-@pytest.mark.skipif(sys.platform == "win32", reason="needs a sandbox, and Windows has none yet")
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "ask",
+        "auto",
+        # Where commands have no sandbox, these refuse every command before a rule is asked.
+        pytest.param("plan", marks=needs_commands),
+        pytest.param("unattended", marks=needs_commands),
+    ],
+)
 async def test_deny_holds_in_every_mode_and_names_the_rule(project, mode):  # noqa: F811
     (project / "migrations").mkdir()
     (project / "migrations" / "1.sql").write_text("a\n", encoding="utf-8")
@@ -360,7 +366,7 @@ async def test_allow_rules_spare_the_question_in_ask_mode_only_for_what_they_nam
     assert (project / "docs" / "a.md").exists() and not (project / "b.md").exists()
 
 
-@needs_sandbox
+@needs_commands
 @pytest.mark.parametrize("mode", ["auto", "unattended"])
 async def test_a_command_cannot_edit_what_the_editing_tools_may_not(project, mode):  # noqa: F811
     (project / "migrations").mkdir()

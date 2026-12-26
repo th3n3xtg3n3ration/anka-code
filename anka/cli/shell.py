@@ -101,7 +101,7 @@ from anka.conversation.session import ConversationSession
 from anka.execution import autocommit
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
-from anka.execution.isolation import isolation_available
+from anka.execution.isolation import commands_isolated, isolation_available
 from anka.execution.lane import Lane
 from anka.execution.process import GIT
 from anka.execution.validation import (
@@ -1284,6 +1284,10 @@ class AnkaInteractiveShell:
         git = workspace.git_branch
         sandbox = (
             t("commands and tests run without network, secrets, or access outside the project")
+            if commands_isolated()
+            else t(
+                "Python tests run without network and secrets; every command needs your approval"
+            )
             if isolation_available()
             else t("unavailable here: every command needs your approval")
         )

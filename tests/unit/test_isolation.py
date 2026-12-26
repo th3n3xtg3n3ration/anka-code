@@ -9,6 +9,7 @@ import time
 import pytest
 
 from anka.execution.isolation import isolation_available, run_isolated
+from anka.execution.process import WINDOWS
 
 pytestmark = pytest.mark.skipif(
     not isolation_available(), reason="no sandbox mechanism on this system"
@@ -58,6 +59,7 @@ def test_network_is_blocked(scratch):
     assert result.returncode != 0
 
 
+@pytest.mark.skipif(WINDOWS, reason="test_winbox.py asks this for Windows")
 def test_cannot_signal_other_processes(scratch):
     assert run(scratch, f"import os; os.kill({os.getpid()}, 0)").returncode != 0
 

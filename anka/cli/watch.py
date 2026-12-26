@@ -22,7 +22,6 @@ from anka.cli.ui.style import duration, printable
 from anka.cli.ui.task_view import FRAMES
 from anka.execution.affected import SLOW_SECONDS
 from anka.execution.checkpoint import CheckpointStore, sha256
-from anka.execution.process import WINDOWS
 from anka.execution.threads import in_thread
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
 from anka.execution.watching import ProjectFiles
@@ -46,11 +45,6 @@ T = TypeVar("T")
 
 def why_impossible() -> str:
     """Explain why nothing can be watched on a system without a sandbox."""
-    if WINDOWS:
-        return t(
-            "anka watch runs your tests only in a sandbox, and there is none on Windows. "
-            "Nothing was run. Inside WSL it works."
-        )
     return t(
         "anka watch runs your tests only in a sandbox, and none works on this system. "
         "Nothing was run. `anka doctor` says more."

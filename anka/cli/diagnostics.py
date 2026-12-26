@@ -28,6 +28,9 @@ UNTESTED = "Unavailable: changes cannot be tested before applying" + (
 )
 
 
+ONLY_TESTS = "Available for Python tests; commands and other tests run only with your approval"
+
+
 def run_checks(workspace: Path, credentials: CredentialManager) -> List[Check]:
     """Return (healthy, title, detail) for everything Anka depends on."""
     checks: List[Check] = [
@@ -58,7 +61,7 @@ def run_checks(workspace: Path, credentials: CredentialManager) -> List[Check]:
         (
             sandbox,
             "Test sandbox",
-            "Available" if sandbox else UNTESTED,
+            (ONLY_TESTS if WINDOWS else "Available") if sandbox else UNTESTED,
         )
     )
     providers = credentials.list_configured_providers()

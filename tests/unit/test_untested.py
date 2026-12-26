@@ -13,7 +13,7 @@ from anka.execution.changes import FileChange
 from anka.execution.untested import LineTrace, new_lines, new_statements, not_run, places
 from anka.execution.untested_ranges import lines_not_run
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
-from tests.unit.test_agent import needs_sandbox
+from tests.unit.test_agent import needs_commands, needs_sandbox
 
 NEW = '''"""Doc."""
 import sys
@@ -163,7 +163,7 @@ def javascript(root, test, command="node --test"):
     (root / "a.test.js").write_text(test, encoding="utf-8")
 
 
-@needs_sandbox
+@needs_commands
 @needs_node
 async def test_javascript_is_followed_by_node(root):
     javascript(
@@ -181,7 +181,7 @@ async def test_javascript_is_followed_by_node(root):
     assert await untested(root, [change(SCRIPT, path="a.js")]) == {}
 
 
-@needs_sandbox
+@needs_commands
 @needs_node
 async def test_compiled_or_unused_javascript_is_not_judged(root):
     compiled = (
@@ -213,7 +213,7 @@ func Size(x int) string {
 """
 
 
-@needs_sandbox
+@needs_commands
 @needs_go
 async def test_go_is_followed_across_packages(root):
     (root / "go.mod").write_text("module example.com/x\n\ngo 1.21\n", encoding="utf-8")

@@ -22,6 +22,7 @@ from anka.desktop import api as api_module
 from anka.desktop.api import Api, _diff_lines
 from anka.desktop.client import anka_command
 from anka.workspace import config_root
+from tests.unit.test_agent import needs_sandbox
 
 REPO = Path(__file__).resolve().parents[2]
 EDIT = ("edit_file", {"path": "cart.py", "old_text": "return 0", "new_text": "return sum(items)"})
@@ -123,7 +124,7 @@ def test_a_message_comes_back_as_events(project, desk):
     assert api.call("send", {"conversation": conversation, "text": ""})["ok"] is False
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="needs a sandbox, and Windows has none yet")
+@needs_sandbox
 def test_an_approved_edit_is_made_and_can_be_undone(project, desk):
     api = desk(project, [EDIT], "Done.")
     conversation = start_conversation(api, project)
@@ -142,7 +143,7 @@ def test_an_approved_edit_is_made_and_can_be_undone(project, desk):
     assert "return 0" in (project / "cart.py").read_text(encoding="utf-8")
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="needs a sandbox, and Windows has none yet")
+@needs_sandbox
 def test_a_refused_edit_changes_nothing(project, desk):
     api = desk(project, [EDIT], "Not changed.")
     conversation = start_conversation(api, project)
@@ -153,7 +154,7 @@ def test_a_refused_edit_changes_nothing(project, desk):
     assert "return 0" in (project / "cart.py").read_text(encoding="utf-8")
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="needs a sandbox, and Windows has none yet")
+@needs_sandbox
 def test_an_answer_that_was_not_offered_is_refused_and_keeps_the_question(project, desk):
     api = desk(project, [EDIT], "Done.")
     conversation = start_conversation(api, project)
@@ -166,7 +167,7 @@ def test_an_answer_that_was_not_offered_is_refused_and_keeps_the_question(projec
     collect(api, finished)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="needs a sandbox, and Windows has none yet")
+@needs_sandbox
 def test_stop_ends_a_turn_that_waits_for_approval_and_clears_the_question(project, desk):
     api = desk(project, [EDIT], "Never.")
     conversation = start_conversation(api, project)

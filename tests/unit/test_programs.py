@@ -14,7 +14,7 @@ from anka.agent.permissions import Permissions
 from anka.agent.programs import MAX_RUNNING, Programs
 from anka.execution.isolation import isolation_available
 from tests.scripted import MODEL, call
-from tests.unit.test_agent import make
+from tests.unit.test_agent import make, needs_commands
 
 YES, NO = Decision(True), Decision(False)
 PYTHON = Path(sys.executable).as_posix()
@@ -150,7 +150,7 @@ WRITE = [
 ]
 
 
-@needs_sandbox
+@needs_commands
 async def test_changed_files_are_formatted_and_undone_as_one(tmp_path):
     (tmp_path / "old.txt").write_text("abc\n", encoding="utf-8")
     agent, _gateway, events = make(tmp_path, WRITE, "Done.", formatters={"*.txt, *.rst": UPPER})
@@ -163,7 +163,7 @@ async def test_changed_files_are_formatted_and_undone_as_one(tmp_path):
     assert not (tmp_path / "a b.txt").exists()
 
 
-@needs_sandbox
+@needs_commands
 async def test_a_formatter_is_asked_for_and_a_no_does_not_stop_the_work(tmp_path):
     agent, _gateway, events = make(
         tmp_path,
@@ -180,7 +180,7 @@ async def test_a_formatter_is_asked_for_and_a_no_does_not_stop_the_work(tmp_path
     assert (tmp_path / "a b.txt").read_text(encoding="utf-8") == "abc\n"
 
 
-@needs_sandbox
+@needs_commands
 async def test_always_covers_the_formatter_for_all_files(tmp_path):
     agent, _gateway, events = make(
         tmp_path,
@@ -197,7 +197,7 @@ async def test_always_covers_the_formatter_for_all_files(tmp_path):
     assert Permissions(tmp_path).allows(f"format:{UPPER}")
 
 
-@needs_sandbox
+@needs_commands
 async def test_a_broken_formatter_is_named(tmp_path):
     agent, _gateway, events = make(
         tmp_path, WRITE[0], "Done.", formatters={"*.txt": "no-such-formatter"}

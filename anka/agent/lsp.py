@@ -26,7 +26,7 @@ from urllib.parse import unquote, urlsplit
 
 from anka.cli.config.manager import ConfigManager
 from anka.cli.language import t
-from anka.execution.isolation import SandboxedProcess, isolation_available, start_isolated
+from anka.execution.isolation import SandboxedProcess, commands_isolated, start_isolated
 from anka.execution.validation import split_command
 
 START_SECONDS = 20.0
@@ -719,7 +719,7 @@ class LanguageServers:
         settings: Optional[Mapping[str, Any]] = None,
         hidden: Callable[[], List[Path]] = lambda: [],
         readable: Callable[[str], bool] = lambda _relative: True,
-        sandboxed: Callable[[], bool] = isolation_available,
+        sandboxed: Callable[[], bool] = commands_isolated,
         launch: Callable[[List[str], Path, List[Path], Path], SandboxedProcess] = _sandboxed_launch,
         users: Callable[[str], List[str]] = lambda _relative: [],
         naming: Callable[[str], List[str]] = lambda _symbol: [],

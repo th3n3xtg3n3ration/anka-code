@@ -12,7 +12,7 @@ from anka.agent.lint import only_new
 from anka.cli.config.manager import ConfigError, ConfigManager
 from anka.execution.autonomous import AutonomousExecutor
 from tests.scripted import MODEL, ScriptedGateway, call
-from tests.unit.test_agent import make, needs_sandbox
+from tests.unit.test_agent import make, needs_commands, needs_sandbox
 
 WRITE = call("write_file", path="new.txt", content="x")
 NO_RM = "grep -q 'rm -rf' && { echo 'never delete'; exit 2; } || exit 0"
@@ -30,7 +30,7 @@ def root(tmp_path):
 # Hooks ---------------------------------------------------------------------
 
 
-@needs_sandbox
+@needs_commands
 async def test_a_hook_can_stop_a_call_and_say_why(root):
     calls = [call("run_command", command="rm -rf x"), call("run_command", command="echo hello")]
     hooks = Hooks(before_tool={"run_*, fetch_url": NO_RM})
@@ -124,7 +124,7 @@ def edit(old, new):
     return call("edit_file", path="old.txt", old_text=old, new_text=new)
 
 
-@needs_sandbox
+@needs_commands
 async def test_only_new_problems_go_to_the_model(root):
     agent, gateway, events = make(
         root,
@@ -141,7 +141,7 @@ async def test_only_new_problems_go_to_the_model(root):
     assert len([note for note in events.notes if "found problems" in note]) == 1
 
 
-@needs_sandbox
+@needs_commands
 async def test_full_paths_of_the_copy_do_not_make_old_problems_new(root):
     linter = {"*.txt": 'grep -n BAD "$PWD/old.txt" /dev/null; exit 1 #'}
     agent, gateway, _events = make(
@@ -160,7 +160,7 @@ async def test_full_paths_of_the_copy_do_not_make_old_problems_new(root):
     assert "\nold.txt:2:BAD first" in told and "anka-validate" not in told
 
 
-@needs_sandbox
+@needs_commands
 async def test_a_model_that_insists_is_not_asked_forever(root):
     bad = call("write_file", path="new.txt", content="BAD")
     agent, gateway, _events = make(root, bad, "Done.", "It must be.", linters=LINT)
@@ -174,7 +174,7 @@ async def test_a_model_that_insists_is_not_asked_forever(root):
     assert any("still reports problems" in note for note in events.notes)
 
 
-@needs_sandbox
+@needs_commands
 async def test_a_missing_linter_is_named_and_does_not_stop_the_work(root):
     agent, gateway, events = make(root, WRITE, "Done.", linters={"*.txt": "no-such-linter"})
     report = await agent.run("go", model=MODEL, mode="auto")

@@ -23,6 +23,7 @@ from anka.execution.validation import ValidationReport, ValidationStatus, Worksp
 from anka.execution.workspace_copy import WorkspaceCopy
 from anka.workspace import config_root
 from tests.scripted import ScriptedGateway, call
+from tests.unit.test_agent import needs_commands
 
 PASSED, FAILED, NOT_RUN = (
     ValidationStatus.PASSED,
@@ -148,7 +149,7 @@ async def test_change_that_never_passes_is_not_applied(project):
     assert content(project) == before
 
 
-@needs_sandbox
+@needs_commands
 async def test_commands_run_in_the_copy_and_their_files_arrive(project):
     seen = {}
 

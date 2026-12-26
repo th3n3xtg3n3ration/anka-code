@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Sequence, Tuple
 
 from anka.agent.research import HELPER_TOOLS
 from anka.execution.changes import FileChange
-from anka.execution.isolation import isolation_available
+from anka.execution.isolation import commands_isolated
 
 MAX_SUBAGENTS_PER_TURN = 6
 # How many tasks one call to delegate may start; they run at the same time.
@@ -100,7 +100,7 @@ APPLY_SPEC: Dict[str, Any] = {
 
 def write_tools() -> Tuple[str, ...]:
     """Commands are offered only where a sandbox keeps them from the network."""
-    return (*WRITE_TOOLS, COMMAND_TOOL) if isolation_available() else WRITE_TOOLS
+    return (*WRITE_TOOLS, COMMAND_TOOL) if commands_isolated() else WRITE_TOOLS
 
 
 def clean(text: Any, limit: int) -> str:

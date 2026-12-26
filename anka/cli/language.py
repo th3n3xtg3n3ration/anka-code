@@ -880,6 +880,12 @@ TURKISH: Dict[str, str] = {
     "commands and tests run without network, secrets, or access outside the project": (
         "komutlar ve testler internetsiz, şifrelere ve proje dışına erişmeden çalışır"
     ),
+    "Python tests run without network and secrets; every command needs your approval": (
+        "Python testleri internetsiz ve şifrelere erişmeden çalışır; her komut onayını ister"
+    ),
+    "Available for Python tests; commands and other tests run only with your approval": (
+        "Python testleri için var; komutlar ve diğer testler yalnızca senin onayınla çalışır"
+    ),
     "unavailable here: every command needs your approval": (
         "burada yok: her komut için onayın gerekir"
     ),
@@ -1061,11 +1067,6 @@ TURKISH: Dict[str, str] = {
     "The budget for fixes is used up": "Düzeltmeler için ayrılan bütçe bitti",
     "--fix needs you at a terminal, because it asks before applying": (
         "--fix için terminal başında olman gerekir, çünkü uygulamadan önce sorar"
-    ),
-    "anka watch runs your tests only in a sandbox, and there is none on Windows. "
-    "Nothing was run. Inside WSL it works.": (
-        "anka watch testlerini yalnızca korumalı alanda çalıştırır; Windows'ta ise böyle bir alan "
-        "yok. Hiçbir şey çalıştırılmadı. WSL içinde çalışır."
     ),
     "anka watch runs your tests only in a sandbox, and none works on this system. "
     "Nothing was run. `anka doctor` says more.": (

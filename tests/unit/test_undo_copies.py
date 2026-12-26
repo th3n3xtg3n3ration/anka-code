@@ -23,8 +23,8 @@ from anka.cli import language
 from anka.execution import checkpoint as checkpoints
 from anka.execution import copies
 from anka.execution.checkpoint import CheckpointStore
-from anka.execution.isolation import isolation_available
 from anka.models.adapters.chat_format import tool_call
+from tests.unit.test_agent import needs_commands
 
 LARGE = 3_000_000
 POSIX = os.name != "nt"
@@ -235,7 +235,7 @@ def test_undo_changes_nothing_when_an_old_file_is_gone(session):
     assert (session.root / "a.txt").read_bytes() == b"first\nmore"
 
 
-@pytest.mark.skipif(not isolation_available(), reason="needs a sandbox")
+@needs_commands
 async def test_a_command_the_user_stopped_can_be_undone(session):
     arguments = {"command": "echo more >> a.txt; echo x > ready; sleep 30", "access": "write"}
     call = session.box.call(tool_call("run_command", arguments), session.turn)
