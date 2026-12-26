@@ -1719,6 +1719,15 @@ TURKISH: Dict[str, str] = {
     "No requirements yet. Write them in the Requirements tab, or plan it first.": "Henüz gereksinim yok. Gereksinimler sekmesinde yaz ya da önce planla.",
     "Back to what runs now": "Şu an çalışanlara dön",
     "This change is no longer in the project's changes.": "Bu değişiklik artık projenin değişikliklerinde yok.",
+    "Hide": "Gizle",
+    "Details": "Ayrıntı",
+    "Change requirement {n}": "Gereksinim {n} değiştir",
+    "Click to change the sentence": "Cümleyi değiştirmek için tıkla",
+    "Save the sentence": "Cümleyi kaydet",
+    "{count} task was finished with the old text.": "{count} görev eski metinle bitmişti.",
+    "{count} tasks were finished with the old text.": "{count} görev eski metinle bitmişti.",
+    "Redo this task": "Bu görevi yeniden yap",
+    "Redo these {count}": "Bu {count} görevi yeniden yap",
 }
 
 

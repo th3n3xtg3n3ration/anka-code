@@ -44,6 +44,8 @@ APP_CALLS = {
     "remove_copies",
     "fit",
     "spec_plan",
+    "spec_edit",
+    "spec_update",
 }
 TABS = ("tab_map", "tab_requirements", "tab_design", "tab_tasks")
 MODES = ("mode_ask", "mode_auto", "mode_plan")

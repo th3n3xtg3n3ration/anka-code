@@ -4,6 +4,7 @@ No window is opened here: pywebview is kept out, and the page is not needed.
 """
 
 import importlib
+import io
 import json
 import subprocess
 import sys
@@ -397,6 +398,97 @@ def test_plan_it_first_keeps_the_order_and_the_names(project, desk):
     )
     assert api.call("spec_plan", {**plan, "file": "design.md", "idea": ""})["ok"] is True
     assert api.call("spec_plan", {**plan, "file": "tasks.md"})["ok"] is False
+
+
+def _shop_spec(project):
+    spec = project / "specs" / "shop"
+    spec.mkdir(parents=True)
+    (spec / "requirements.md").write_text(
+        "# Requirements\n\n### Requirement 1: Codes\n\n**User Story:** As a shopper, I want a code.\n\n"
+        "### Requirement 2: Totals\n\nThe total is summed.\n",
+        encoding="utf-8",
+    )
+    (spec / "tasks.md").write_text(
+        "- [x] 1. Add the code\n  - _Requirements: 1.1_\n- [ ] 2. Sum the total\n  - _Requirements: 2.1_\n",
+        encoding="utf-8",
+    )
+    return spec
+
+
+def test_a_changed_requirement_marks_the_tasks_finished_with_the_old_text(project, desk):
+    spec = _shop_spec(project)
+    api = desk(project)
+    edit = {"root": str(project), "spec": "shop", "n": "1"}
+    assert api.call("spec_edit", {**edit, "text": "As a shopper, I want two codes."}) == {
+        "ok": True,
+        "affected": ["1"],
+    }
+    assert "As a shopper, I want two codes." in (spec / "requirements.md").read_text(
+        encoding="utf-8"
+    )
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    assert found["edited"] == {"1": ["1"]}
+    assert found["map"]["requirements"][0]["state"] == "changed"
+    assert [item["state"] for item in found["tasks"]] == ["changed", "open"]
+
+
+def test_a_requirement_without_a_user_story_changes_its_title(project, desk):
+    spec = _shop_spec(project)
+    api = desk(project)
+    result = api.call(
+        "spec_edit",
+        {"root": str(project), "spec": "shop", "n": "2", "text": "Totals of the basket"},
+    )
+    assert result == {"ok": True, "affected": []}
+    assert "### Requirement 2: Totals of the basket\n" in (spec / "requirements.md").read_text(
+        encoding="utf-8"
+    )
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    assert found["edited"] == {}
+
+
+def test_a_sentence_of_one_line_for_a_requirement_that_exists(project, desk):
+    spec = _shop_spec(project)
+    before = (spec / "requirements.md").read_text(encoding="utf-8")
+    api = desk(project)
+    base = {"root": str(project), "spec": "shop"}
+    assert api.call("spec_edit", {**base, "n": "1", "text": ""})["ok"] is False
+    assert api.call("spec_edit", {**base, "n": "1", "text": "two\nlines"})["ok"] is False
+    assert api.call("spec_edit", {**base, "n": "9", "text": "a code"})["ok"] is False
+    assert api.call("spec_edit", {**base, "n": "x", "text": "a code"})["ok"] is False
+    assert (spec / "requirements.md").read_text(encoding="utf-8") == before
+
+
+def test_redo_starts_only_the_update_of_a_changed_spec(project, desk, monkeypatch):
+    _shop_spec(project)
+    api = desk(project)
+    base = {"root": str(project), "spec": "shop"}
+    assert api.call("spec_update", base)["ok"] is False  # Nothing changed, nothing starts.
+    api.call("spec_edit", {**base, "n": "1", "text": "As a shopper, I want two codes."})
+    started = []
+    real = api_module.subprocess.Popen
+
+    class Finished:
+        stdout = io.BytesIO(b"")
+
+        def wait(self):
+            return 0
+
+    def popen(command, **options):
+        if "spec" not in command:
+            return real(command, **options)
+        started.append(command)
+        return Finished()
+
+    monkeypatch.setattr(api_module.subprocess, "Popen", popen)
+    assert api.call("spec_update", base) == {
+        "ok": True,
+        "running": {"spec": "shop", "task": "changed"},
+    }
+    assert started and "update" in started[0] and "--task" not in started[0]
+    collect(api, lambda events: any(item["type"] == "changed" for item in events))
+    [found] = api.call("project", {"root": str(project)})["specs"]
+    assert found["edited"] == {}
 
 
 def test_a_marked_element_reaches_the_model_with_the_words_and_the_picture(

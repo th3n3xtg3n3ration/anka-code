@@ -15,6 +15,8 @@
     tab: 'map',
     openRequirements: new Set(), // requirement numbers whose details are open
     specFile: '', // a changed file of the spec, shown in the changes column
+    editing: '', // "spec|n" of the requirement whose sentence is being changed
+    editError: '',
     open: new Set(), // step ids whose output is open
     modes: {}, // conversation id ('' for a new job) -> mode
     shownApproval: '',
@@ -781,81 +783,164 @@
   }
   const TASK_WORDS = { done: 'state_done', running: 'state_running', open: 'req_open', changed: 'req_changed' }
 
-  // One row per requirement: its state in words and a mark, its sentence, and what stands behind it.
+  // One row per requirement: its state in words and a mark, its sentence (a click changes it),
+  // and, when opened, what stands behind it.
   const requirementRow = (root, spec, item) => {
     const tasks = (spec.tasks || []).filter((task) => (item.tasks || []).includes(task.n))
     const files = item.files || []
     const check = item.check
-    const open = state.openRequirements.has(item.n)
+    const key = `${spec.id}|${item.n}`
+    const open = state.openRequirements.has(key)
+    const editing = state.editing === key
+    const toggle = node('button', {
+      type: 'button',
+      class: 'btn link req-toggle',
+      'aria-expanded': String(open),
+      text: t(open ? 'req_hide' : 'req_details'),
+      onclick: () => {
+        if (open) state.openRequirements.delete(key)
+        else state.openRequirements.add(key)
+        render()
+      },
+    })
+    const sentence = node('button', {
+      type: 'button',
+      class: 'req-text',
+      'aria-label': t('req_change_label', { n: item.n }),
+      title: t('req_change'),
+      text: `${item.n}. ${item.text}`,
+      onclick: () => {
+        state.editing = key
+        state.editError = ''
+        render()
+      },
+    })
     return node(
       'li',
       { class: `req ${item.state}` },
       node(
-        'details',
-        {
-          class: 'req-details',
-          open,
-          ontoggle: (event) => {
-            if (event.target.open) state.openRequirements.add(item.n)
-            else state.openRequirements.delete(item.n)
-          },
-        },
-        node(
-          'summary',
-          {},
-          node('span', { class: 'req-mark', 'aria-hidden': 'true', text: STATE_MARKS[item.state] || '' }),
-          node('span', { class: 'req-state', text: t(REQUIREMENT_WORDS[item.state] || 'req_open') }),
-          node('span', { class: 'req-text', text: `${item.n}. ${item.text}` }),
-        ),
-        node(
-          'div',
-          { class: 'req-body' },
-          item.why ? node('p', { class: 'muted', text: item.why }) : null,
-          tasks.length
-            ? node(
-                'ul',
-                { class: 'req-tasks' },
-                tasks.map((task) =>
-                  node(
-                    'li',
-                    {},
-                    node('strong', { text: `${task.n}. ${task.text}` }),
-                    node('span', { class: 'sub', text: t(TASK_WORDS[task.state] || 'req_open') }),
-                  ),
-                ),
-              )
-            : node('p', { class: 'muted', text: t('req_no_tasks') }),
-          files.length
-            ? node(
-                'ul',
-                { class: 'req-files' },
-                files.map((file) =>
-                  node(
-                    'li',
-                    {},
-                    node('button', {
-                      type: 'button',
-                      class: 'btn link',
-                      text: file.path,
-                      onclick: () => showSpecFile(root, file.path),
-                    }),
-                    node('span', { class: 'add', text: `+${file.added || 0}` }),
-                    node('span', { class: 'del', text: `\u2212${file.removed || 0}` }),
-                  ),
-                ),
-              )
-            : null,
-          item.tests && item.tests.length
-            ? node('ul', { class: 'req-tests' }, item.tests.map((name) => node('li', {}, node('code', { text: name }))))
-            : node('p', { class: 'muted', text: t('req_no_tests') }),
-          check
-            ? node('p', {
-                class: `req-check ${check.result}`,
-                text: t(check.result === 'holds' ? 'req_check_holds' : 'req_check_fails', { input: check.input || '' }),
-              })
-            : null,
-        ),
+        'div',
+        { class: 'req-row' },
+        node('span', { class: 'req-mark', 'aria-hidden': 'true', text: STATE_MARKS[item.state] || '' }),
+        node('span', { class: 'req-state', text: t(REQUIREMENT_WORDS[item.state] || 'req_open') }),
+        editing ? node('span', { class: 'req-text-slot' }) : sentence,
+        toggle,
       ),
+      editing ? sentenceForm(root, spec, item, key) : null,
+      node(
+        'div',
+        { class: 'req-body', hidden: !open },
+        item.why ? node('p', { class: 'muted', text: item.why }) : null,
+        tasks.length
+          ? node(
+              'ul',
+              { class: 'req-tasks' },
+              tasks.map((task) =>
+                node(
+                  'li',
+                  {},
+                  node('strong', { text: `${task.n}. ${task.text}` }),
+                  node('span', { class: 'sub', text: t(TASK_WORDS[task.state] || 'req_open') }),
+                ),
+              ),
+            )
+          : node('p', { class: 'muted', text: t('req_no_tasks') }),
+        files.length
+          ? node(
+              'ul',
+              { class: 'req-files' },
+              files.map((file) =>
+                node(
+                  'li',
+                  {},
+                  node('button', {
+                    type: 'button',
+                    class: 'btn link',
+                    text: file.path,
+                    onclick: () => showSpecFile(root, file.path),
+                  }),
+                  node('span', { class: 'add', text: `+${file.added || 0}` }),
+                  node('span', { class: 'del', text: `\u2212${file.removed || 0}` }),
+                ),
+              ),
+            )
+          : null,
+        item.tests && item.tests.length
+          ? node('ul', { class: 'req-tests' }, item.tests.map((name) => node('li', {}, node('code', { text: name }))))
+          : node('p', { class: 'muted', text: t('req_no_tests') }),
+        check
+          ? node('p', {
+              class: `req-check ${check.result}`,
+              text: t(check.result === 'holds' ? 'req_check_holds' : 'req_check_fails', { input: check.input || '' }),
+            })
+          : null,
+      ),
+    )
+  }
+
+  // The sentence as a form: saved to the requirements file; nothing else starts.
+  const sentenceForm = (root, spec, item, key) => {
+    const box = node('textarea', {
+      rows: '2',
+      id: 'sentence-box',
+      'aria-label': t('req_change_label', { n: item.n }),
+      text: item.text,
+      onkeydown: (event) => {
+        if (event.key === 'Escape') cancel()
+      },
+    })
+    const cancel = () => {
+      state.editing = ''
+      state.editError = ''
+      render()
+    }
+    const save = async () => {
+      const answer = await call('spec_edit', { root, spec: spec.id, n: String(item.n), text: box.value.trim() })
+      if (!answer.ok) {
+        state.editError = answer.error
+        return render()
+      }
+      state.editing = ''
+      state.editError = ''
+      await refresh(root)
+      render()
+    }
+    queueMicrotask(() => box.focus())
+    return node(
+      'form',
+      {
+        class: 'sentence-form',
+        'aria-label': t('req_change_label', { n: item.n }),
+        onsubmit: (event) => {
+          event.preventDefault()
+          save()
+        },
+      },
+      box,
+      state.editError ? node('p', { class: 'error', role: 'alert', text: state.editError }) : null,
+      node(
+        'div',
+        { class: 'buttons' },
+        node('button', { type: 'submit', class: 'btn primary', text: t('req_save') }),
+        node('button', { type: 'button', class: 'btn', text: t('req_cancel'), onclick: cancel }),
+      ),
+    )
+  }
+
+  // The bar of the requirements whose tasks were finished with the old text. Nothing starts by itself.
+  const changedBar = (spec, root) => {
+    const count = Object.values(spec.edited || {}).flat().length
+    if (!count) return null
+    return node(
+      'div',
+      { class: 'changed-bar', role: 'status' },
+      node('p', { text: counted(count, 'changed_one', 'changed_many') }),
+      node('button', {
+        type: 'button',
+        class: 'btn primary',
+        text: counted(count, 'redo_one', 'redo_many'),
+        onclick: () => startSpec(root, spec.id, 'spec_update', {}),
+      }),
     )
   }
 
@@ -864,6 +949,7 @@
     return node(
       'div',
       { class: 'map' },
+      changedBar(spec, root),
       items.length
         ? node('ul', { class: 'reqs' }, items.map((item) => requirementRow(root, spec, item)))
         : node('p', { class: 'empty-note', text: t('map_empty') }),

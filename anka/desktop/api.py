@@ -32,6 +32,7 @@ from anka.agent.specs import (
     DESIGN,
     REQUIREMENTS,
     TASKS,
+    Spec,
     SpecError,
     find_spec,
     open_spec,
@@ -57,11 +58,15 @@ EVENT_LIMIT = 2_000
 LIMIT_TEXT = 20_000
 LIMIT_SHORT = 200
 LIMIT_URL = 2_000
+LIMIT_SENTENCE = 600
+FINISHED = ("done", "proved")
 MODES = ("ask", "auto", "plan")
 WORKING = ("working", "waiting")
 HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 # Each file of a spec is written after the one before it.
 PLAN_ORDER = {REQUIREMENTS: "", DESIGN: REQUIREMENTS, TASKS: DESIGN}
+STORY_LINE = re.compile(r"^(\*\*User Story:\*\*\s*)(.*?)\s*$")
+HEADING = re.compile(r"^(#+ *Requirement +(\d+)\b[: ]*)(.*?)\s*$")
 TASK_NUMBER = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,3}){0,3}")
 REMEMBERED = "desktop.json"
 DETAIL_CHARS = 4_000
@@ -89,6 +94,7 @@ class _Run:
     process: subprocess.Popen
     task: str
     lines: Deque[str] = field(default_factory=lambda: deque(maxlen=20))
+    redo: bool = False  # `anka spec update`: a success clears what was changed
 
 
 @dataclass
@@ -121,6 +127,8 @@ class _Project:
         self.name = copy_name or root.name or str(root)
         self.conversations: Dict[str, Dict[str, str]] = {}
         self.runs: Dict[str, _Run] = {}
+        # Spec -> requirement -> the tasks finished with its old text, until they are redone.
+        self.edited: Dict[str, Dict[str, List[str]]] = {}
         self.comments: Dict[str, Dict[str, Any]] = {}
         # What each conversation did, as the engine reported it: steps and checks.
         self.evidence: Dict[str, Dict[str, Any]] = {}
@@ -208,6 +216,26 @@ def _map_of(root: Path, name: str) -> Dict[str, Any]:
         return spec_map(root, find_spec(root, name))
     except SpecError:
         return {"requirements": [], "tasks": [], "waves": [], "gaps": [], "comments": []}
+
+
+def _write_requirement(spec: Spec, number: str, sentence: str) -> None:
+    """Put a new sentence in place of requirement ``number``: its user story, or its title."""
+    lines = spec.read(REQUIREMENTS).splitlines(keepends=True)
+    starts = [i for i, line in enumerate(lines) if HEADING.match(line.rstrip())]
+    start = next((i for i in starts if HEADING.match(lines[i].rstrip()).group(2) == number), None)
+    if start is None:
+        raise Refused(t("There is no requirement {n}", n=number))
+    ends = [i for i in starts if i > start]
+    end = ends[0] if ends else len(lines)
+    for index in range(start + 1, end):
+        story = STORY_LINE.match(lines[index].rstrip())
+        if story:
+            lines[index] = story.group(1) + sentence + "\n"
+            break
+    else:
+        title = HEADING.match(lines[start].rstrip())
+        lines[start] = title.group(1) + sentence + "\n"
+    atomic_write(spec.path(REQUIREMENTS), "".join(lines).encode("utf-8"))
 
 
 def _subject(given: Any) -> str:
@@ -370,6 +398,8 @@ class Api:
             "run_task": self._run_task,
             "run_rest": self._run_rest,
             "spec_plan": self._spec_plan,
+            "spec_edit": self._spec_edit,
+            "spec_update": self._spec_update,
             "point_look": self._point_look,
             "point_mark": self._point_mark,
             "point_again": self._point_again,
@@ -914,10 +944,20 @@ class Api:
         for spec in raw.get("specs", []):
             documents = {item["file"]: item["content"] for item in spec["documents"]}
             mapped = _map_of(project.root, spec["name"])
+            edited = project.edited.get(spec["name"], {})
+            redo = {task for tasks_of in edited.values() for task in tasks_of}
+            for item in mapped["requirements"]:
+                if str(item["n"]) in edited:
+                    item["state"] = "changed"
             tasks = []
             for task in mapped["tasks"]:
                 state = "running" if busy.get(spec["name"]) == task["n"] else task["state"]
-                tasks.append({**task, "state": state})
+                tasks.append(
+                    {
+                        **task,
+                        "state": "changed" if task["n"] in redo and state != "running" else state,
+                    }
+                )
             items.append(
                 {
                     "id": spec["name"],
@@ -927,6 +967,7 @@ class Api:
                     "requirements": documents.get("requirements.md", ""),
                     "design": documents.get("design.md", ""),
                     "tasks": tasks,
+                    "edited": edited,
                     "map": {**mapped, "tasks": tasks},
                     "missing": spec["missing"],
                     "error": spec["error"],
@@ -1100,16 +1141,26 @@ class Api:
 
     def _spec_run(self, args: Dict[str, Any], rest: bool) -> Dict[str, Any]:
         project = self._project(args)
-        name = self._text(args, "spec", LIMIT_SHORT)
-        try:
-            spec = find_spec(project.root, name)
-        except SpecError as exc:
-            raise Refused(t(exc.text, **exc.values)) from exc
+        spec = self._spec_of(project, args)
         number = "" if rest else self._text(args, "n", LIMIT_SHORT)
         if not rest and not TASK_NUMBER.fullmatch(number):
             raise Refused(t("A task number looks like 3 or 3.1"))
         choice = ["--all"] if rest else ["--task", number]
-        command = anka_command("spec", "run", spec.name, "--root", str(project.root))
+        return {"running": self._start_run(project, spec, choice, number or "all")}
+
+    def _spec_of(self, project: _Project, args: Dict[str, Any]) -> Spec:
+        name = self._text(args, "spec", LIMIT_SHORT)
+        try:
+            return find_spec(project.root, name)
+        except SpecError as exc:
+            raise Refused(t(exc.text, **exc.values)) from exc
+
+    def _start_run(
+        self, project: _Project, spec: Spec, choice: List[str], label: str, redo: bool = False
+    ) -> Dict[str, str]:
+        command = anka_command(
+            "spec", *(["update"] if redo else ["run"]), spec.name, "--root", str(project.root)
+        )
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         with self._cond:
             if spec.name in project.runs:
@@ -1122,12 +1173,54 @@ class Api:
                 stderr=subprocess.STDOUT,
                 creationflags=flags,
             )
-            run = _Run(process, number or "all")
+            run = _Run(process, label, redo=redo)
             project.runs[spec.name] = run
         threading.Thread(
             target=self._watch_run, args=(project, spec.name, run), daemon=True
         ).start()
-        return {"running": {"spec": spec.name, "task": run.task}}
+        return {"spec": spec.name, "task": run.task}
+
+    def _spec_edit(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Change one requirement's sentence; the tasks finished with the old one wait for a yes."""
+        project = self._project(args)
+        spec = self._spec_of(project, args)
+        number = self._text(args, "n", LIMIT_SHORT).strip()
+        if not number.isdigit():
+            raise Refused(t("A requirement number looks like 2"))
+        sentence = self._text(args, "text").strip()
+        if not sentence or "\n" in sentence or len(sentence) > LIMIT_SENTENCE:
+            raise Refused(
+                t(
+                    "A requirement is one sentence of at most {limit} characters",
+                    limit=LIMIT_SENTENCE,
+                )
+            )
+        mapped = _map_of(project.root, spec.name)
+        found = next((item for item in mapped["requirements"] if str(item["n"]) == number), None)
+        if found is None:
+            raise Refused(t("There is no requirement {n}", n=number))
+        affected = [
+            task["n"]
+            for task in mapped["tasks"]
+            if task["requirement"] == int(number) and task["state"] in FINISHED
+        ]
+        if sentence != found["text"]:
+            _write_requirement(spec, number, sentence)
+            with self._cond:
+                edits = project.edited.setdefault(spec.name, {})
+                if affected:
+                    edits[number] = affected
+                else:
+                    edits.pop(number, None)
+        return {"affected": affected}
+
+    def _spec_update(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Redo the tasks that were finished with an old requirement text, and only those."""
+        project = self._project(args)
+        spec = self._spec_of(project, args)
+        if not project.edited.get(spec.name):
+            raise Refused(t("No requirement was changed since its tasks were finished"))
+        return {"running": self._start_run(project, spec, [], "changed", redo=True)}
 
     def _watch_run(self, project: _Project, name: str, run: _Run) -> None:
         assert run.process.stdout is not None
@@ -1141,6 +1234,8 @@ class Api:
                 return  # Stopped on purpose when the project was closed.
             if project.runs.get(name) is run:
                 del project.runs[name]
+            if not code and run.redo:
+                project.edited.pop(name, None)
             if code:
                 last = (
                     run.lines[-1]

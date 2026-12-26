@@ -95,6 +95,7 @@
             { n: '4', text: 'Kod kutusunu sepete ekle', requirement: 5, needs: ['2'], wave: 2, state: 'running', files: [], tests: [], checkpoint: null, added: 0, removed: 0 },
             { n: '5', text: 'Kullanılan kodları raporla', requirement: 6, needs: ['3', '4'], wave: 3, state: 'open', files: [], tests: [], checkpoint: null, added: 0, removed: 0 },
           ],
+          edited: { '1': ['1'] },
           missing: [],
           error: '',
         },
@@ -310,6 +311,17 @@
         return { ok: true }
       }
       if (name === 'run_task' || name === 'run_rest') return { ok: true }
+      if (name === 'spec_update') return { ok: true, running: { spec: args.spec, task: 'changed' } }
+      if (name === 'spec_plan') return { ok: true, conversation: 'plan-1', spec: args.name, file: args.file || 'requirements.md' }
+      if (name === 'spec_edit') {
+        const spec = data[shop].specs[0]
+        const row = spec.map.requirements.find((item) => String(item.n) === args.n)
+        if (!row || !args.text) return { ok: false, error: 'Bu cümle boş olamaz.' }
+        row.text = args.text
+        row.state = 'changed'
+        spec.edited = { ...spec.edited, [args.n]: row.tasks }
+        return { ok: true, affected: row.tasks }
+      }
       if (name === 'open_project') return { ok: true, project: null }
       if (name === 'comment') {
         const found = data[args.root]
