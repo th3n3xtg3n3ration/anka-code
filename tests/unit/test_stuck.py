@@ -101,23 +101,51 @@ def test_the_same_test_run_after_each_edit_is_not_repetition():
     assert not any(failing(watch, tests, "1 failed", revision) for revision in range(6))
 
 
-async def test_the_loop_stops_at_the_third_failure_of_one_call(tmp_path):
+async def test_the_third_failure_gets_a_note_and_the_next_one_stops(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
-    agent, _gateway, events = make(project, *[MISSING_REPLY] * 3)
+    agent, gateway, events = make(project, *[MISSING_REPLY] * 4, "never reached")
     report = await agent.run("read it", model="scripted")
     assert report.status == "stopped"
-    assert any("keeps making the same call" in note for note in events.notes)
+    assert len(gateway.requests) == 4  # The note came after the third; the fourth stops.
+    note = gateway.requests[3].messages[-1].content
+    assert "read_file" in note and "missing.txt" in note and "3 times" in note
+    assert "read_file" in note and "search" in note and "write_file" in note
+    assert any("keeps making the same call" in text for text in events.notes)
+
+
+async def test_a_different_call_that_works_clears_the_stuck_state(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    replies = [MISSING_REPLY] * 3 + [LIST_REPLY, MISSING_REPLY, "Done."]
+    agent, gateway, _events = make(project, *replies)
+    report = await agent.run("read it", model="scripted", mode="auto")
+    assert (report.status, report.text) == ("done", "Done.")
+    # The fourth failure is a new stuck state after the working call: a note, not a stop.
+    assert "failed the same way 4 times" in gateway.requests[-1].messages[-1].content
+    assert len(gateway.requests) == 6
+
+
+async def test_repeating_the_same_working_call_gets_a_note_then_a_stop(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    agent, gateway, _events = make(project, *[LIST_REPLY] * 7, "never reached")
+    report = await agent.run("look", model="scripted", mode="auto")
+    assert report.status == "stopped"
+    assert len(gateway.requests) == 6  # The fifth same result gets the note, the sixth stops.
+    assert "gave the same result 5 times" in gateway.requests[5].messages[-1].content
 
 
 async def test_the_loop_stops_when_two_calls_take_turns(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
     (project / "cart.py").write_text("x = 1\n", encoding="utf-8")
-    agent, gateway, events = make(project, *[LIST_REPLY, READ_REPLY] * 3, "never reached")
+    replies = [LIST_REPLY, READ_REPLY] * 3 + [LIST_REPLY, "never reached"]
+    agent, gateway, events = make(project, *replies)
     report = await agent.run("look", model="scripted", mode="auto")
     assert report.status == "stopped"
-    assert len(gateway.requests) == 6  # The seventh request, after six calls, is never sent.
+    assert len(gateway.requests) == 7  # The sixth call gets a note; the seventh stops.
+    assert "took turns" in gateway.requests[6].messages[-1].content
     assert any("keeps making the same call" in note for note in events.notes)
 
 

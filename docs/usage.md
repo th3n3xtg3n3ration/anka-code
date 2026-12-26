@@ -452,6 +452,11 @@ error, and two calls taking turns, A, B, A, B, A, B, with the same results each
 time, all with nothing changed in between. A change made by a command, such as
 `sed`, counts as a change. Program tools (`start_program`, `read_program`,
 `stop_program`) never count by themselves, so waiting for a server is not stopped.
+The first sign only gets a note that names the call and another way to go on, such as
+reading the file again; a different call that works clears it. A request that stops
+still gets the checks of a normal end once, so you see what state the files are in. A
+reply that says it will change files, with nothing changed and no question asked, gets
+one reminder, and a reply cut off at the length limit is continued up to three times.
 
 ### Again and again
 
