@@ -423,7 +423,7 @@ class Agent:
         # Reading helpers that work while the agent goes on; see ask_agent's wait.
         self.background = Background()
         # What the user asked in this request, and where its messages begin: see _pointless.
-        self._asked, self._asked_from = "", 0
+        self._request_text, self._request_from = "", 0
         self._said_missing: set = set()
         self._request_tasks: set = set()
         self.at_once = MAX_PARALLEL  # Sub-agents running side by side; see agents.at_once.
@@ -698,7 +698,7 @@ class Agent:
             self.toolbox.ask_specialist = lambda agent, task, wait=True: self._ask_specialist(
                 agent, task, model, report, wait
             )
-        self._asked, self._asked_from = request, len(self.messages)
+        self._request_text, self._request_from = request, len(self.messages)
         self._request_tasks = set()
         note = MODE_NOTES.get(mode)
         content = f"{note}\n\n{request}" if note else request
@@ -1019,9 +1019,9 @@ class Agent:
                 "Use its answer, or give a different task"
             )
         nothing_done = not any(
-            message.role is MessageRole.TOOL for message in self.messages[self._asked_from :]
+            message.role is MessageRole.TOOL for message in self.messages[self._request_from :]
         )
-        if nothing_done and same_task(text) == same_task(self._asked):
+        if nothing_done and same_task(text) == same_task(self._request_text):
             return (
                 "This task is the whole request, and you have not looked at anything yet. "
                 "Do the first look yourself, then give a sub-agent one part of the work"

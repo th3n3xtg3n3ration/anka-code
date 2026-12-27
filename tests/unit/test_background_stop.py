@@ -93,3 +93,14 @@ async def test_the_same_task_in_another_request_is_allowed_for_ask_agent(project
     await agent.run(PARENT, model=MODEL)
     report = await agent.run(PARENT, model=MODEL)
     assert report.text == "second done"
+
+
+async def test_a_budget_does_not_break_ask_agent(project):  # noqa: F811
+    scripts = {
+        PARENT: [[call("ask_agent", agent="reviewer", task="one part")], "final"],
+        "one part": ["BANANA"],
+    }
+    agent, gateway = make(project, scripts)
+    agent.max_budget_usd = 5.0  # The budget is split over the agents that are asked.
+    report = await agent.run(PARENT, model=MODEL)
+    assert report.text == "final"
