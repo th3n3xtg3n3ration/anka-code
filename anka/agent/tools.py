@@ -2547,13 +2547,13 @@ class Toolbox(WorkspaceTools):
             raise ToolError(
                 f"{turn.mode} mode: pages are only looked at here, not clicked or typed in"
             )
-        if turn.mode == UNATTENDED:
-            raise ToolError("nobody is there to allow this. Look at the page instead")
         if action != "click":
             return
         item = session.target(number)
         if not browse.risky(item):
             return
+        if turn.mode == UNATTENDED:
+            raise ToolError("nobody is there to allow this: the click may send, buy or delete")
         name = str(item.get("name") or item.get("tag") or "")
         question = Approval(
             "fetch",

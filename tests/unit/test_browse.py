@@ -163,6 +163,12 @@ async def test_plan_mode_looks_and_unattended_runs_never_send(shop):
                 {"action": "click", "number": _number(opened.content, "Place order")},
                 _turn(shop, "unattended"),
             )
+        # Nobody to ask: a click that cannot send, buy or delete still goes on.
+        added = await box._browse(
+            {"action": "click", "number": _number(opened.content, "Add to cart")},
+            _turn(shop, "unattended"),
+        )
+        assert 'Clicked "Add to cart".' in added.content
     finally:
         await box._browse({"action": "close"}, _turn(shop))
 
