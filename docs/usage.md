@@ -1306,6 +1306,13 @@ branch with the GitHub CLI, looks for the cause in your project, and shows you a
 change like `anka run` does. Nothing is pushed. If the project is not to blame, for example
 because a download failed, Anka is told to change nothing and say so.
 
+### Code hosts
+
+`anka review --pr N` reads the pull request from the host of the project's `origin` remote.
+GitHub uses the GitHub CLI, as before. A GitLab project (gitlab.com) reads and reviews its merge
+request through the GitLab API, with the token in `GITLAB_TOKEN`; the token is sent only to that
+host, and a redirect is refused. Bitbucket and Azure are not yet supported.
+
 ### Reviewing a branch or a pull request
 
 `anka review` reads the change and prints its findings: the file, the line, how severe it is,

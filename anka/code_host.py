@@ -67,4 +67,9 @@ def origin_host(root: Path) -> str:
 
 def for_root(root: Path) -> CodeHost:
     """The host of this project. Unknown hosts are GitHub, as they always were."""
+    from anka import host_gitlab  # Imported here: those modules import this one.
+
+    host = origin_host(root)
+    if host == "gitlab.com" or host.startswith("gitlab."):
+        return host_gitlab.GitLabHost.for_origin(root)
     return GitHubHost()
