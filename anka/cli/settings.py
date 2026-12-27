@@ -27,7 +27,8 @@ from anka.cli.language import t
 SECRET_WORDS = ("key", "token", "password", "secret")
 BY_HAND = ("endpoints", "mcp_servers")
 # Certainly harmless: nothing starts, sends, spends or lets anything through.
-HARMLESS = frozenset({"effort", "notify", "notify_sound", "editing"})
+# private_files only hides files from the model, so it lets nothing through either.
+HARMLESS = frozenset({"effort", "notify", "notify_sound", "editing", "private_files"})
 # Settings that the running console reads again at once; the others take effect at the next start.
 LIVE_SETTINGS = frozenset({"budget.max_usd_per_task", "effort", "git.auto_commit", "stay_awake"})
 # Numbers that only limit: a change asks when it raises the limit, and not when it lowers it.

@@ -13,9 +13,10 @@ import fnmatch
 import os
 import re
 from pathlib import Path
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from anka.execution.workspace_copy import IGNORED_DIRECTORIES
+from anka.private_files import is_private, pathspecs, patterns_for
 from anka.tools.builtin.git import GitTool
 from anka.workspace import resolve_workspace_path
 from anka.workspace_index import MAX_INDEXED_FILES, WorkspaceIndex
@@ -39,9 +40,13 @@ SENSITIVE_PATHSPECS = [
 TOOL_CALL = re.compile(r"^\s*(?:```\w*\s*)?TOOL\s*:?\s*(?=\{)")
 
 
-def secret_files(*roots: Path) -> List[Path]:
-    """Return the files of projects that commands must not read, in whatever folder."""
+def secret_files(*roots: Path, private: Optional[Sequence[str]] = None) -> List[Path]:
+    """Return the files of projects that commands must not read, in whatever folder.
+
+    ``private`` are the user's ``private_files`` globs; by default those of the first project.
+    """
     found, visited = set(), 0
+    globs = patterns_for(roots[0]) if private is None else list(private)
     for root in roots:
         places = [*root.glob("*"), *root.glob("[!.]*/*")]  # Also behind links to folders.
         found.update(path for path in places if SENSITIVE_NAMES.search(path.name))
@@ -60,6 +65,10 @@ def secret_files(*roots: Path) -> List[Path]:
                 for entry in entries:
                     if SENSITIVE_NAMES.search(entry.name):
                         found.add(folder / entry.name)
+                    elif is_private(_under(folder / entry.name, root), globs):
+                        found.add(folder / entry.name)
+                        if entry.is_dir(follow_symlinks=False):
+                            found.update(_files_below(folder / entry.name))
                     elif entry.is_dir(follow_symlinks=False):
                         if entry.name not in IGNORED_DIRECTORIES:
                             deeper.append(folder / entry.name)
@@ -67,6 +76,23 @@ def secret_files(*roots: Path) -> List[Path]:
     # A command line has a limit. Passwords are in .env files more often than elsewhere.
     files = sorted(found, key=lambda path: (not path.name.startswith(".env"), len(path.parts)))
     return [path for path in files if path.is_file()][:MAX_SECRET_FILES]
+
+
+def _under(path: Path, root: Path) -> str:
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return path.name
+
+
+def _files_below(folder: Path) -> List[Path]:
+    """Every file in a folder that is private as a whole, up to the limit of secret files."""
+    below: List[Path] = []
+    for dirpath, _dirnames, filenames in os.walk(folder):
+        below.extend(Path(dirpath) / name for name in filenames)
+        if len(below) >= MAX_SECRET_FILES:
+            break
+    return below[:MAX_SECRET_FILES]
 
 
 class ToolError(ValueError):
@@ -85,8 +111,12 @@ class WorkspaceTools:
         "git_log": ("{}", "Show recent commits"),
     }
 
-    def __init__(self, root_path: Path) -> None:
+    def __init__(self, root_path: Path, private_files: Optional[Sequence[str]] = None) -> None:
         self.root_path = root_path.resolve()
+        # The user's private_files globs; the project's own are added through the settings.
+        self.private = list(
+            patterns_for(self.root_path) if private_files is None else private_files
+        )
         self.index = WorkspaceIndex(self.root_path)
         self.git = GitTool(root_path=self.root_path)
         self._handlers: Dict[str, Callable[[Dict[str, Any]], Any]] = {
@@ -140,9 +170,14 @@ class WorkspaceTools:
             ]
         return files
 
-    @staticmethod
-    def _is_sensitive(path: str) -> bool:
-        return SENSITIVE_NAMES.search(os.path.basename(path.rstrip("/"))) is not None
+    def _is_sensitive(self, path: str) -> bool:
+        if SENSITIVE_NAMES.search(os.path.basename(path.rstrip("/"))) is not None:
+            return True
+        return is_private(path, self.private)
+
+    def _excludes(self) -> List[str]:
+        """Git pathspecs that keep secrets and private files out of diffs and listings."""
+        return [*SENSITIVE_PATHSPECS, *pathspecs(self.private)]
 
     def _list_files(self, args: Dict[str, Any]) -> str:
         return "\n".join(self._files(args.get("pattern")))
@@ -207,7 +242,7 @@ class WorkspaceTools:
                     raise ToolError(f"{args['path']} is not a readable project file")
                 result = await self.git.run("diff", ["HEAD", "--", *paths])
             else:
-                result = await self.git.run("diff", ["HEAD", "--", ".", *SENSITIVE_PATHSPECS])
+                result = await self.git.run("diff", ["HEAD", "--", ".", *self._excludes()])
         if not result.success:
             raise ToolError((result.error or "git failed").strip())
         return result.output

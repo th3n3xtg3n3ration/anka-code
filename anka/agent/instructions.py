@@ -20,6 +20,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from anka.agent import trust
 from anka.conversation.tools import SENSITIVE_NAMES
+from anka.private_files import is_private, patterns_for
 from anka.workspace import config_root, stays_inside
 
 INSTRUCTION_FILES = ("AGENTS.md", "ANKA.md", "CLAUDE.md")
@@ -64,9 +65,16 @@ class Source:
         return any(matches(pattern, relative) for pattern in self.patterns)
 
 
-def safe_to_send(root_path: Path, path: Path) -> bool:
-    """Whether a text of the project is its own, and no link to a secret."""
-    return stays_inside(root_path, path) and not SENSITIVE_NAMES.search(path.resolve().name)
+def safe_to_send(root_path: Path, path: Path, private: Optional[Sequence[str]] = None) -> bool:
+    """Whether a text of the project is its own, and no link to a secret or a private file."""
+    if not stays_inside(root_path, path) or SENSITIVE_NAMES.search(path.resolve().name):
+        return False
+    globs = patterns_for(root_path) if private is None else private
+    try:
+        relative = path.resolve().relative_to(root_path.resolve()).as_posix()
+    except ValueError:
+        return False
+    return not is_private(relative, globs)
 
 
 def repository_root(root_path: Path) -> Optional[Path]:

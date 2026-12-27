@@ -106,3 +106,19 @@ Security boundaries are described in [SECURITY.md](../SECURITY.md).
 | Notices | On Windows a notice is only the bell: no desktop notice is sent there yet. The result text counts tests only from the summary lines of pytest and jest, so a runner with another format says "tests passed" without a number. A sound on Linux needs a `notify-send` whose help names `--hint`; without one the bell rings. |
 | Helpers | The goal has no command: it ends when no follow-up is left, a round fails, or 5 rounds are done. Two windows at once are kept apart by a lock file; a task "doing" whose process has ended is open again at the next run of that helper. Secrets are caught by pattern, so a word with a colon can be refused by mistake. `/helper new` writes the file from the model's words: read it before you say yes. The notes of a helper are shown to `ask_agent` only, not to other runs. |
 | Recipes | A step without `agent` changes files: it runs alone, even when it does not need the others. The project's tests judge it as they judge any task, and its `check` comes on top of them; a step with a `check` may also run in a project without tests. On Windows a `check` has to be a Python command, such as `python -m pytest -q`, because only those run in the sandbox there. A failure gives the next try its output, as often as `tries` says; a step that still fails is taken back newest change first. A change that cannot be taken back (the files changed meanwhile) is kept and said so. In the console each writing step is one turn of the chat: `/undo` takes back the latest turn only, so a step that needed several tries has several checkpoints, and undoing an older one is by hand. `/recipe new` and `anka recipe new` write a recipe from words; the model may write a file that does not do what was asked, so read the plan before you say yes. |
+
+## Private files
+
+`private_files` in your settings (globs such as `*.csv`, `secrets` or `clients/*`) hides files from
+the model: reading, search, the file list, the code map, `@file` attachments, pages, instruction
+files, and the output of `git_diff`. A project's `.anka.yaml` can only add to the list, and only
+after you said yes to that file. Where it cannot hide them:
+
+- Without a sandbox, a command runs with full access and can read any file. The sandbox is
+  missing when `commands_isolated()` is false; then nothing hides private files from commands.
+- With private files set, `run_command` refuses `git show`, `git cat-file`, `git blame`,
+  `git grep`, `git diff`, `git stash` and `git log -p`, because git reads committed files from its
+  own store, which the sandbox does not hide. Use `git_diff` or `read_file` instead.
+- An unattended task works in a copy of the project. Only the private globs of your own settings
+  are carried into that copy; globs that only the project's `.anka.yaml` adds are not.
+- The screen (`anka screen`) and Anka Desktop show the diffs of changed files to you, as before.

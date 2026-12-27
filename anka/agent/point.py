@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 from anka.agent import pages
 from anka.agent.devtools import DevTools
 from anka.cli.language import t
+from anka.private_files import is_private, patterns_for
 from anka.screen.privacy import is_sensitive_name, redact
 from anka.workspace_index import WorkspaceIndex
 
@@ -162,6 +163,7 @@ class Check:
 def project_inside(root: Path) -> Callable[[Path], bool]:
     """Whether a page may read this file: a file of the project that is not secret or hidden."""
     base = root.resolve()
+    private = patterns_for(root)
 
     def inside(path: Path) -> bool:
         try:
@@ -170,6 +172,8 @@ def project_inside(root: Path) -> Callable[[Path], bool]:
             return False
         parts = relative.parts
         if any(part.startswith(".") or is_sensitive_name(part) for part in parts):
+            return False
+        if is_private(relative.as_posix(), private):
             return False
         return not path.is_dir()
 
