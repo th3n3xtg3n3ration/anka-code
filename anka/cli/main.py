@@ -80,6 +80,7 @@ from anka.cli.ui.spending import render_overview, shares
 from anka.cli.ui.style import make_console, printable
 from anka.cli.ui.task_view import SideBySide
 from anka.cli.watch import Watcher, why_impossible
+from anka.cli.watch_comments import CommentWatch, NoKeys
 from anka.cli.worktree import WorktreeError
 from anka.conversation.forget import forget
 from anka.conversation.session import SessionManager
@@ -1878,11 +1879,19 @@ if HAS_TYPER:
             5.0, "--budget", "-b", help="Max budget in USD for all fixes together"
         ),
         model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID for fixes"),
+        comments: bool = typer.Option(
+            False,
+            "--comments",
+            help="Start a request for each comment ending in AI! or AI? that you save",
+        ),
         root: Optional[Path] = ROOT_OPTION,
     ) -> None:
         """Run the affected tests whenever you save, and offer to fix what fails."""
         if budget <= 0:
             raise typer.BadParameter(t("Budget must be greater than zero"))
+        if comments and fix:
+            # Keys are off with --comments, so there is no Enter to start a fix.
+            raise typer.BadParameter(t("--comments cannot be used with --fix"))
         workspace, console = resolve_workspace(root), make_console()
         if not isolation_available():
             console.print(f"[red]{escape(why_impossible())}[/red]")
@@ -1903,7 +1912,15 @@ if HAS_TYPER:
             return executor
 
         async def watch() -> None:
-            await Watcher(workspace, console, validator, make_executor, Keys(), fix, budget).run()
+            if not comments:
+                await Watcher(
+                    workspace, console, validator, make_executor, Keys(), fix, budget
+                ).run()
+                return
+            # With --comments no key is read, so an approval prompt can own the terminal.
+            watcher = Watcher(workspace, console, validator, make_executor, NoKeys(), False, budget)
+            requests = CommentWatch(workspace, console, make_executor, budget, _at_terminal())
+            await asyncio.gather(watcher.run(), requests.run())
 
         try:
             asyncio.run(watch())

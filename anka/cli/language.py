@@ -2681,6 +2681,15 @@ TURKISH: Dict[str, str] = {
     "too large: {name}": "çok büyük: {name}",
     "{path} exists: a backup is never written over a file": "{path} zaten var: yedek hiçbir zaman var olan bir dosyanın üstüne yazılmaz",
     "{path} is not an Anka backup": "{path} bir Anka yedeği değil",
+    "Anka did not say.": "Anka bir şey söylemedi.",
+    "Comments on save: a line ending in AI! asks for a change, AI? asks a question": "Kayıtta yorumlar: AI! ile biten satır bir değişiklik ister, AI? ile biten soru sorar",
+    "Not started: Git changed since the last look": "Başlatılmadı: son bakıştan beri Git değişti",
+    "Not started: a change needs a terminal to approve it": "Başlatılmadı: bir değişikliği onaylamak için terminal gerekir",
+    "Not started: the line is in the Git history of the file": "Başlatılmadı: satır dosyanın Git geçmişinde var",
+    "Result: {status}": "Sonuç: {status}",
+    "The comment is still in the file. It is not started a second time.": "Yorum hâlâ dosyada. İkinci kez başlatılmaz.",
+    "The request failed: {error}": "İstek başarısız oldu: {error}",
+    "--comments cannot be used with --fix": "--comments, --fix ile birlikte kullanılamaz",
 }
 
 
