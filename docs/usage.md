@@ -2134,12 +2134,18 @@ step shows the page again, with new numbers.
   model is told which address it was. It must ask for that address with `open`, and you are asked.
 - A page of the project, or of this computer, needs no question to look at, as before.
 - A click that may send, buy, pay, delete, upload, download or sign in is asked about every time,
-  also in the freest mode. So is a click on something without a name. Plan and review modes only
-  read; unattended runs do not click or type at all.
+  also in the freest mode, in English and in the eleven languages Anka speaks. So is a button of a
+  form on a site, and a click on something without a name. Plan and review modes only read.
+  Unattended runs click only what cannot send, buy or delete, and never type into a site.
+- Text typed into a site must be words you wrote in this conversation. Any other text is asked
+  about with the site's name and the whole text. A saved secret, or something shaped like a key,
+  is never typed into a site.
 - Anka never types a password, a code or a card number, and does not upload files. A page that
   wants a sign-in is left to you: sign in yourself in your own browser.
-- The browser is Anka's own, headless and new: no cookies, passwords or history of yours. It is
-  closed after two minutes without a step, when the task ends, and when you stop the work.
+- The browser is Anka's own, headless and new: no cookies, passwords or history of yours. It stays
+  open between the requests of one conversation, so "now open the second one" works. It is closed
+  after fifteen minutes without a step, by Esc, by `/clear`, and when the console ends. After an
+  idle close, the next step opens the last address again and says so.
 - The browser tool is offered only for a request that asks for it, and then the older page tools
   (`look_at_page`, `use_page`) are left out of the model's list.
 
