@@ -39,9 +39,9 @@ ASKS = {
         r"|sayfa\w*|belge\w*|dokümantasyon\w*|site\w*)\b",
         re.IGNORECASE,
     ),
-    # Anka itself: its name, a slash command at the start of a word, or its settings.
+    # Anka itself: its name, or a slash command that stands alone; not a path such as /usr/lib.
     "anka_help": re.compile(
-        r"\banka\b|(?:^|\s)/[a-z]|\b(?:settings?|config\w*|ayar\w*)\b", re.IGNORECASE
+        r"\banka\b(?![/.\\])|(?:^|\s)/[a-z][a-z-]*(?=$|[\s.,;:!?)])", re.IGNORECASE
     ),
     "ask_user": re.compile(r"\?|\b(?:which|choose|ask|hangi\w*|sor\w*|seç\w*)\b", re.IGNORECASE),
 }

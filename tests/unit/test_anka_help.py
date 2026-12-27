@@ -96,3 +96,15 @@ def test_an_installed_copy_reads_the_guide_beside_the_package(tmp_path):
     spec.loader.exec_module(module)
     assert module.guide_folder() == tree / "guide"
     assert guide_module.guide_folder() == Path(guide_module.__file__).resolve().parents[2] / "docs"
+
+
+def test_only_anka_or_a_standing_slash_command_offers_the_guide(shell):
+    for request in ("how do I use /resume", "what does Anka do with secrets", "run /config now"):
+        assert "anka_help" in wanted_tools(request, "auto"), request
+    for request in (
+        "fix the config parser in lexer.py",
+        "the error is in /usr/lib/python3 again",
+        "open anka/cli/main.py and read it",
+        "rename the anka/ folder to nka",
+    ):
+        assert "anka_help" not in wanted_tools(request, "auto"), request
