@@ -95,3 +95,12 @@ def test_the_accept_question_shows_the_size_before_the_yes(console_shell, monkey
     console_shell.run("/guidance accept 1")
     title, hints = seen[0]
     assert URL in title and "characters, about" in hints[0]
+
+
+def test_init_offers_the_overview_in_one_line_at_its_end(console_shell, monkeypatch):  # noqa: F811
+    async def no_agent(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(console_shell, "_run_agent", no_agent)
+    shown = console_shell.run("/init")
+    assert shown.count("/overview") == 1 and "standing overview" in shown
