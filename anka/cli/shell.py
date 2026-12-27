@@ -3202,9 +3202,20 @@ class AnkaInteractiveShell:
             self.console.print(
                 f"{task.id}: {t('stopping' if task.cancel_requested else task.status)}"
             )
+        elif action in ("pause", "resume"):
+            self._require(value, f"/queue {action}")
+            try:
+                task = self.store.pause(value) if action == "pause" else self.store.resume(value)
+            except KeyError as exc:
+                raise RuntimeError(t("Unknown task: {name}", name=value)) from exc
+            state = "pausing" if task.pause_requested else task.status
+            self.console.print(f"{task.id}: {t(state)}")
         elif action:
             raise RuntimeError(
-                t("Use /queue, /queue add <task>, /queue every 1d <task>, or /queue cancel <id>")
+                t(
+                    "Use /queue, /queue add <task>, /queue every 1d <task>, /queue cancel <id>, "
+                    "/queue pause <id> or /queue resume <id>"
+                )
             )
         else:
             self._show_queue()

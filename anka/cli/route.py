@@ -77,6 +77,8 @@ help - what the console can do
 queue_add - do this task later, put it in the queue
 queue_list - show the queued tasks
 queue_cancel - cancel a queued task; add its number: queue_cancel 3
+queue_pause - hold a queued task, or stop a running one until it is resumed; add its number: queue_pause 3
+queue_resume - put a paused task back in the queue; add its number: queue_resume 3
 work - run the queued tasks now
 remember - keep this in mind for all later conversations
 memory_list - show what is remembered
@@ -156,6 +158,9 @@ back to the main talk -> side_back
 copy your reply -> copy
 pick up my Codex session -> resume_from codex
 what is waiting in the queue? -> queue_list
+hold task 3 for now -> queue_pause 3
+pause the task number 4 -> queue_pause 4
+start task 3 again -> queue_resume 3
 tell me when the checks are through -> watch
 12 numaralı PR'a yorum gelince haber ver -> watch
 when schema.sql changes, update the docs -> watch_do
@@ -381,6 +386,8 @@ MODEL_ARGUMENT = frozenset(
         "language",
         "effort",
         "queue_cancel",
+        "queue_pause",
+        "queue_resume",
         "comments",
         "point",
         "spec_check",
@@ -613,7 +620,7 @@ def build(
             return None
     elif name == "comments":
         argument = argument if argument.lstrip("#").isdigit() else ""
-    elif name == "queue_cancel" and not argument.isdigit():
+    elif name in ("queue_cancel", "queue_pause", "queue_resume") and not argument.isdigit():
         return None
     elif name == "spec_check":  # Only a name that a spec can have; anything else is a normal turn.
         if not SPEC_NAME.fullmatch(argument):

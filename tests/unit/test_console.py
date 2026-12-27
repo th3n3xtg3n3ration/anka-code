@@ -234,6 +234,21 @@ def test_queue_round_trip(console_shell):
         console_shell.run("/queue cancel nope")
 
 
+def test_queue_pause_and_resume(console_shell):
+    console_shell.run("/queue add [bold]later[/bold] it")
+    task = console_shell.store.list(Path.cwd())[0]
+    assert "paused" in console_shell.run(f"/queue pause {task.id}")
+    assert console_shell.store.get(task.id).status == "paused"
+    assert "queued" in console_shell.run(f"/queue resume {task.id}")
+    assert console_shell.store.get(task.id).status == "queued"
+    with pytest.raises(RuntimeError, match="Unknown task"):
+        console_shell.run("/queue pause nope")
+    with pytest.raises(RuntimeError, match="Unknown task"):
+        console_shell.run("/queue resume nope")
+    with pytest.raises(RuntimeError, match="needs a value|value"):
+        console_shell.run("/queue pause")
+
+
 def test_unavailable_model_is_refused(console_shell):
     with pytest.raises(RuntimeError, match="not available"):
         console_shell.run("/model gpt-4o")

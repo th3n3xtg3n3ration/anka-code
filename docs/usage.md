@@ -198,7 +198,7 @@ Each step appears above a prompt that stays open.
 | `/btw <question>` | A quick question about this conversation, with no tools. The answer is printed and not kept; its tokens count in `/usage` |
 | `/context` | Where the tokens of the next request go: prompt, instruction files, skills, tools, MCP tools, conversation. The split is an estimate |
 | `/clear` | Clear the screen |
-| `/queue [add\|every\|cancel] …` | List tasks for later, or add, repeat or cancel one |
+| `/queue [add\|every\|cancel\|pause\|resume] …` | List tasks for later, or add, repeat or cancel one; `pause` holds a queued task or stops a running one until `resume` puts it back, with nothing written |
 | `/work [1-8]` | Work through the queue without questions |
 | `/away [since]` | What finished, was decided, or waits for you since your last request, or since `3h`, `2d`, `yesterday` |
 | `/all` | Every conversation and task on this computer: what runs, what waits (first), what ended in the last 24 hours. Enter on a finished conversation of this project goes on with it |
@@ -686,6 +686,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka mcp login <server>`, `anka mcp logout <server>` | Sign in to an MCP server on the network, or forget the sign-in |
 | `anka queue add "<task>"` | Queue a task for `anka work`. Options: `--budget`, `--every`, `--until`, `--root` |
 | `anka queue list`, `anka queue show <id>`, `anka queue cancel <id>` | List recent tasks, show one task as JSON, or cancel it. `list` takes `--root` |
+| `anka queue pause <id>`, `anka queue resume <id>` | Hold a task, or stop a running one before it writes anything, and put it back in the queue later. Its attempt does not count; the steps it finished are not kept, so it starts again from the beginning |
 | `anka --worktree [NAME]` | Start the console in its own Git worktree and branch, see below |
 | `anka worktree list`, `anka worktree remove NAME` | List the worktrees of consoles, or remove one that has nothing left in it |
 | `anka worktree together [NAME...] [--bring-in \| --remove]` | Try copies together on one result; bring them in as uncommitted changes, or remove brought copies |

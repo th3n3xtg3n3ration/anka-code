@@ -109,6 +109,8 @@ def test_the_prompt_is_the_measured_one():
         ("effort turbo", "think harder", ("effort", "")),
         ("language German", "speak German", ("language", "")),
         ("queue_cancel three", "drop it", None),
+        ("queue_pause three", "hold it", None),
+        ("queue_resume three", "start it again", None),
         ("comments everyone", "see comments", ("comments", "")),
     ],
 )
@@ -127,6 +129,8 @@ def test_parse_gives_the_arguments_the_model_or_the_user_chooses():
     assert route.parse("effort high", "think harder") == ("effort", "high")
     assert route.parse("language de", "write German") == ("language", "de")
     assert route.parse("queue_cancel 3", "drop the third") == ("queue_cancel", "3")
+    assert route.parse("queue_pause 3", "hold the third") == ("queue_pause", "3")
+    assert route.parse("queue_resume 3", "start the third again") == ("queue_resume", "3")
     assert route.parse("comments 42", "look at 42") == ("comments", "42")
     # The user's own words are the argument, whatever the model added.
     assert route.parse("plan", "fix the parser") == ("plan", "fix the parser")

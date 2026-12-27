@@ -1587,13 +1587,17 @@ TURKISH: Dict[str, str] = {
     "Queued": "Sıraya eklendi",
     "/work runs it": "/work başlatır",
     "Unknown task: {name}": "Böyle bir iş yok: {name}",
-    "Use /queue, /queue add <task>, /queue every 1d <task>, or /queue cancel <id>": (
-        "/queue, /queue add <iş>, /queue every 1d <iş> ya da /queue cancel <no> yaz"
+    (
+        "Use /queue, /queue add <task>, /queue every 1d <task>, /queue cancel <id>, "
+        "/queue pause <id> or /queue resume <id>"
+    ): (
+        "/queue, /queue add <iş>, /queue every 1d <iş>, /queue cancel <no>, /queue pause <no> ya da /queue resume <no> yaz"
     ),
     "Nothing queued. /queue add <task>": "Sırada iş yok. /queue add <iş>",
     "The queue is empty. /queue add <task>": "Sıra boş. /queue add <iş>",
     "{done} succeeded, {failed} failed": "{done} başarılı, {failed} başarısız",
     "stopping": "durduruluyor",
+    "pausing": "duraklatılıyor",
     "queued": "sırada",
     "running": "çalışıyor",
     "succeeded": "başarılı",
