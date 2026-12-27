@@ -140,6 +140,11 @@ class McpServer:
         self._relisting: Optional[asyncio.Future[Any]] = None
         # Called after the server changed its tools; the hub lists them again.
         self.on_change: Optional[Callable[[], None]] = None
+        # Asked when the server wants an answer from the user; None means nobody can answer.
+        self.on_elicit: Optional[Callable[..., Awaitable[Any]]] = None
+        # Seconds spent waiting for the user; a call's time limit does not run meanwhile.
+        self._asking = 0
+        self._asked = 0.0
 
     @property
     def running(self) -> bool:
@@ -190,7 +195,8 @@ class McpServer:
             {
                 "protocolVersion": PROTOCOL_VERSION,
                 # Roots: the server may ask which folder it works on.
-                "capabilities": {"roots": {}},
+                # Roots: the server may ask which folder it works on. Elicitation: it may ask the user.
+                "capabilities": {"roots": {}, "elicitation": {"form": {}}},
                 "clientInfo": {"name": "anka-code", "version": __version__},
             },
         )
@@ -358,9 +364,8 @@ class McpServer:
             raise McpError(f"the server {self.name} is not running")
         seconds = self.config.call_seconds
         try:
-            result = await asyncio.wait_for(
-                self._request("tools/call", {"name": tool.name, "arguments": arguments}),
-                seconds,
+            result = await self._bounded(
+                self._request("tools/call", {"name": tool.name, "arguments": arguments}), seconds
             )
         except asyncio.TimeoutError as exc:
             raise McpError(f"{self.name} did not answer within {seconds:g}s") from exc
@@ -368,6 +373,26 @@ class McpServer:
         if not parts and result.get("structuredContent") is not None:
             parts = [json.dumps(result["structuredContent"], ensure_ascii=False)]
         return McpResult("\n".join(parts), failed=result.get("isError") is True, images=pictures)
+
+    async def _bounded(self, awaiting: Awaitable[Any], seconds: float) -> Any:
+        """Wait for an answer, but not for the time the user takes to answer a question first."""
+        loop = asyncio.get_running_loop()
+        task = asyncio.ensure_future(awaiting)
+        ends = loop.time() + seconds
+        try:
+            while not task.done():
+                if self._asking:
+                    await asyncio.wait({task}, timeout=0.2)
+                    continue
+                left = ends + self._asked - loop.time()
+                if left <= 0:
+                    raise asyncio.TimeoutError()
+                await asyncio.wait({task}, timeout=left)
+            return task.result()
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.wait({task})  # The cancel notice goes to the server first.
 
     def _content(self, items: Any) -> Tuple[List[str], List[Dict[str, str]]]:
         """The text and the pictures of what a server sent, as far as the console takes them."""
@@ -483,6 +508,9 @@ class McpServer:
                 return  # Other notifications need no answer.
             if message["method"] == "ping":
                 await self._send({"id": message["id"], "result": {}})
+            elif message["method"] == "elicitation/create":
+                # The user may take long to answer: the reading of other messages goes on.
+                self._track(self._elicit(message))
             elif message["method"] == "roots/list":
                 roots = [{"uri": self.root_path.as_uri(), "name": self.root_path.name}]
                 await self._send({"id": message["id"], "result": {"roots": roots}})
@@ -499,6 +527,38 @@ class McpServer:
             answer.set_exception(McpError(str(text)))
         else:
             answer.set_result(message.get("result"))
+
+    def _track(self, awaiting: Awaitable[Any]) -> None:
+        task = asyncio.ensure_future(awaiting)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _elicit(self, message: Dict[str, Any]) -> None:
+        """Ask the user the fields a server wants, and send back what the user answered."""
+        params = message.get("params") if isinstance(message.get("params"), dict) else {}
+        fields, problem = elicitation_fields(params.get("requestedSchema"))
+        ask = self.on_elicit
+        if ask is None or problem or params.get("mode", "form") != "form":
+            answer: Any = "decline"
+            if problem and ask is not None:
+                await ask(self.name, problem, [])  # Shows why nothing was asked.
+        else:
+            loop = asyncio.get_running_loop()
+            started = loop.time()
+            self._asking += 1
+            try:
+                answer = await ask(self.name, str(params.get("message") or ""), fields)
+            finally:
+                self._asking -= 1
+                self._asked += loop.time() - started
+        if answer in ("decline", "cancel"):
+            result: Dict[str, Any] = {"action": answer}
+        else:
+            result = {"action": "accept", "content": answer}
+        try:
+            await self._send({"id": message["id"], "result": result})
+        except McpError:
+            pass  # The server has ended meanwhile; nobody waits for the answer.
 
     def _with_log(self, error: str) -> str:
         """Add the last thing the program complained about."""
@@ -532,6 +592,44 @@ class McpServer:
             self._log.close()
             self._log = None
         self.tools = []
+
+
+# Fields a server may ask the user for; the specification forbids asking for secrets.
+ELICIT_TYPES = {"string", "number", "integer", "boolean"}
+ELICIT_SECRET = re.compile(r"pass|secret|token|key|credential|\bpin\b|\botp\b", re.IGNORECASE)
+MAX_FIELDS = 12
+
+
+def elicitation_fields(schema: Any) -> Tuple[List[Dict[str, Any]], str]:
+    """The fields of a flat form, or why none is asked; the text of a problem is for the user."""
+    if not isinstance(schema, dict) or not isinstance(schema.get("properties"), dict):
+        return [], t("The server asked a question Anka cannot show.")
+    if not schema["properties"] or len(schema["properties"]) > MAX_FIELDS:
+        return [], t("The server asked a question with too many or no fields.")
+    required = set(schema.get("required") or [])
+    fields: List[Dict[str, Any]] = []
+    for name, given in schema["properties"].items():
+        if not isinstance(given, dict) or not isinstance(name, str):
+            return [], t("The server asked a question Anka cannot show.")
+        if ELICIT_SECRET.search(name):
+            return [], t("The server asked for {name}, which Anka does not ask for.", name=name)
+        options = given.get("enum")
+        if isinstance(options, list) and options and all(isinstance(item, str) for item in options):
+            kind, choices = "enum", [str(item) for item in options]
+        elif given.get("type") in ELICIT_TYPES:
+            kind, choices = given["type"], []
+        else:
+            return [], t("The server asked for {name} in a form Anka cannot show.", name=name)
+        fields.append(
+            {
+                "name": name,
+                "kind": kind,
+                "choices": choices,
+                "required": name in required,
+                "description": _short(given.get("description") or given.get("title")),
+            }
+        )
+    return fields, ""
 
 
 def command_name(server: str, prompt: str) -> str:
@@ -669,32 +767,74 @@ class McpHub:
         root_path: Path,
         unattended: Iterable[str] = (),
     ) -> None:
-        from anka.agent.mcp_http import HttpMcpServer
-
-        self.servers = [
-            (HttpMcpServer if config.url else McpServer)(name, config, root_path)
-            for name, config in servers.items()
-            if config.enabled
-        ]
         self.root_path = root_path
+        self.servers = [
+            self._make(name, config) for name, config in servers.items() if config.enabled
+        ]
         # Servers the user named for unattended runs; nobody else's may run there.
         self.unattended = frozenset(unattended)
         # Whether the user already allowed a rule for this project; set by the caller.
         self.granted: Callable[[str], bool] = lambda rule: False
+        # Asks the user the fields of a server's question; None when nobody can answer.
+        self.ask: Optional[Callable[..., Awaitable[Any]]] = None
         self.started = False
         self.problems: List[str] = []
         self._tools: Dict[str, Tuple[McpServer, McpTool]] = {}
         self._prompts: Dict[str, Tuple[McpServer, McpPrompt]] = {}
         self._servers = {server.name: server for server in self.servers}
 
+    def _make(self, name: str, config: McpServerConfig) -> McpServer:
+        from anka.agent.mcp_http import HttpMcpServer
+
+        server = (HttpMcpServer if config.url else McpServer)(name, config, self.root_path)
+        server.on_change = self._index
+        server.on_elicit = self._elicit
+        return server
+
+    async def _elicit(self, server: str, text: str, fields: List[Dict[str, Any]]) -> Any:
+        if self.ask is None:
+            return "decline"
+        return await self.ask(server, text, fields)
+
+    def server(self, name: str) -> Optional[McpServer]:
+        return self._servers.get(name)
+
+    async def add(self, name: str, config: McpServerConfig) -> McpServer:
+        """Start one more server, and only that one; the others keep running."""
+        server = self._make(name, config)
+        self.servers.append(server)
+        self._servers[name] = server
+        await self._start_one(server)
+        return server
+
+    async def restart(self, name: str) -> McpServer:
+        """Start one server again; the others are not touched."""
+        server = self._servers[name]
+        await server.close()
+        await self._start_one(server)
+        return server
+
+    async def drop(self, name: str) -> None:
+        """Stop one server and forget it."""
+        server = self._servers.pop(name, None)
+        if server is None:
+            return
+        self.servers = [item for item in self.servers if item is not server]
+        await server.close()
+        self._index()
+
+    async def _start_one(self, server: McpServer) -> None:
+        await server.start()
+        self._index()
+
     async def start(self) -> List[str]:
-        """Start everything once; return what went wrong."""
+        """Start everything not running yet; return what went wrong."""
         if self.started:
             return []
         for server in self.servers:
             server.on_change = self._index
         try:
-            await asyncio.gather(*(server.start() for server in self.servers))
+            await asyncio.gather(*(server.start() for server in self.servers if not server.running))
         except asyncio.CancelledError:
             await self.close()
             raise

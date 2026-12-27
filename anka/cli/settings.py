@@ -251,6 +251,48 @@ def plan(path: Path, key: str, text: str) -> Tuple[Change, Optional[str], str]:
     return Change(key, old, new, question), before, after
 
 
+def plan_server(
+    path: Path, name: str, server: Optional[Dict[str, Any]]
+) -> Tuple[Optional[str], str]:
+    """The file's text before, and after one MCP server is added (a dict) or removed (None).
+
+    Only whole lines are added, or only removed: a file that would be written differently
+    is not changed by this, and the user changes it by hand. Nothing is written here.
+    """
+    raw = _read(path)
+    if raw is None:
+        raise SettingsError(
+            t(
+                "{file} has comments: /config would write it again without them. Change it by hand.",
+                file=str(path),
+            )
+        )
+    servers = raw.get("mcp_servers")
+    servers = dict(servers) if isinstance(servers, dict) else {}
+    if server is None:
+        servers.pop(name, None)
+    else:
+        servers[name] = server
+    # The last server leaves no empty block behind: the removal is then only whole lines.
+    if servers:
+        updated = _with(raw, ["mcp_servers"], servers)
+    else:
+        updated = {key: value for key, value in raw.items() if key != "mcp_servers"}
+    try:
+        AnkaCLIConfig.model_validate(updated)
+    except ValidationError as exc:
+        problem = "; ".join(str(error["msg"]) for error in exc.errors())
+        raise SettingsError(t("The server is not valid: {problem}", problem=problem)) from exc
+    before = read_text(path)
+    after = yaml.safe_dump(updated, sort_keys=False, allow_unicode=True) if updated else ""
+    if before is not None:
+        opcodes = difflib.SequenceMatcher(None, before.splitlines(), after.splitlines())
+        tags = {tag for tag, *_ in opcodes.get_opcodes()}
+        if not (tags <= {"equal", "insert"} or tags <= {"equal", "delete"}):
+            raise SettingsError(t("The file would change other lines too: change it by hand."))
+    return before, after
+
+
 def read_text(path: Path) -> Optional[str]:
     """The file's exact text, or None when there is no file."""
     return path.read_text(encoding="utf-8") if path.exists() else None
