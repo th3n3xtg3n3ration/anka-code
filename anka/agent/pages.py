@@ -348,7 +348,7 @@ def open_page(
             stop,
             lambda name, data: _collect(result, names, client, name, data, inside, home, web),
         )
-        _setup(client, width, height)
+        _setup(client, width, height, one_tab=web)
         local = url.startswith(("http://", "https://")) and is_local(urlsplit(url).hostname)
         page = Page(client, result, width, home, inside, stop, local)
         page.navigate(url)
@@ -379,11 +379,13 @@ def _port(log: str, deadline: float, stop: threading.Event) -> Optional[int]:
     return None
 
 
-def _setup(client: DevTools, width: int, height: int) -> None:
+def _setup(client: DevTools, width: int, height: int, one_tab: bool = False) -> None:
     for name in ("Page", "Runtime", "Log", "Network"):
         client.call(f"{name}.enable")
     # When the page last changed; a step waits until it has been still for a moment.
     client.call("Page.addScriptToEvaluateOnNewDocument", {"source": WATCH})
+    if one_tab:
+        client.call("Page.addScriptToEvaluateOnNewDocument", {"source": ONE_TAB})
     client.call(
         "Emulation.setDeviceMetricsOverride",
         {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 768},
@@ -401,6 +403,16 @@ def _setup(client: DevTools, width: int, height: int) -> None:
 WATCH = """window.__ankaMoved = performance.now();
 new MutationObserver(() => { window.__ankaMoved = performance.now(); })
   .observe(document, { subtree: true, childList: true, attributes: true, characterData: true });"""
+
+
+# A site's link or form for a new tab opens in this one: a second tab would not be seen or checked.
+ONE_TAB = """window.open = (url) => { if (url) location.href = url; return null; };
+for (const kind of ['click', 'submit']) document.addEventListener(kind, (event) => {
+  const from = event.target instanceof Element ? event.target.closest('a[target], form[target]') : null;
+  if (from) from.removeAttribute('target');
+  const button = event.submitter || (event.target instanceof Element && event.target.closest('[formtarget]'));
+  if (button && button.removeAttribute) button.removeAttribute('formtarget');
+}, true);"""
 
 
 def _settle(client: DevTools, result: Look, document: str = "") -> None:

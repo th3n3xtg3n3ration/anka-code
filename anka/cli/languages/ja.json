@@ -1273,7 +1273,6 @@
 "Typing": "入力",
 "Typing into item {obj}": "要素 {obj} に入力",
 "Reading the page": "ページを読んでいます",
-"Anka opened the page this request names, before your first step:": "この依頼で指定されたページを、最初の手順の前に Anka が開きました：",
 "Open {host}?": "{host} を開きますか？",
 "Click \"{name}\"?": "「{name}」をクリックしますか？",
 "Browsing {host}": "{host} を閲覧中",

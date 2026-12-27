@@ -1526,7 +1526,6 @@ TURKISH: Dict[str, str] = {
     "Typing": "Yazılıyor",
     "Typing into item {obj}": "Yazıyor: öğe {obj}",
     "Reading the page": "Sayfa okunuyor",
-    "Anka opened the page this request names, before your first step:": "İsteğin adını verdiği sayfayı Anka ilk adımdan önce açtı:",
     "Kept as {path}": "{path} olarak kaydedildi",
     "No page tests are kept in this project": "Bu projede saklanmış sayfa testi yok",
     "Say a name: anka play save NAME": "Bir ad ver: anka play save NAME",

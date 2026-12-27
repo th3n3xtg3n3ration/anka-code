@@ -124,10 +124,10 @@ now lead to Grok Build, Devin or Antigravity.
 
 | | Meaning | Features |
 | --- | --- | --- |
-| ✅ | Anka has it. | 242 |
+| ✅ | Anka has it. | 243 |
 | 🔧 | Anka has it, theirs is better: improve. | 40 |
 | 🔨 | Being written. | 2 |
-| ⬜ | Open: to be built, and one step further than theirs. | 87 |
+| ⬜ | Open: to be built, and one step further than theirs. | 86 |
 
 Nothing of theirs is left out. What could do harm or crowd the screen comes in a safe form: off until you
 switch it on, shown while it runs, and stopped with one key. What needs an account or money waits for
@@ -536,7 +536,7 @@ What comes first, by its worth for one developer:
 </details>
 
 <details>
-<summary><b>Browser and computer use</b> · ✅ 4, 🔧 2, ⬜ 5</summary>
+<summary><b>Browser and computer use</b> · ✅ 5, 🔧 2, ⬜ 4</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
@@ -544,12 +544,12 @@ What comes first, by its worth for one developer:
 | ⬜ | Runs and shows an iPhone app in a simulator | Claude Code | Will run and show an iPhone app in a simulator; Swift tests stay on macOS. |
 | 🔧 | Shows the page live, and lets you take over | Kiro Crew | Shows pictures and steps after the run; will show the page live and let you take over. |
 | 🔧 | Replays each browsing turn at chosen speed | Kiro Crew | Keeps browser steps as a test that `anka play` replays; will add a recording to watch. |
-| ✅ | Drives a browser for test sites and web tasks | Kilo Code, Kiro Crew, OpenCode | Looks at and uses pages of the project and of this computer only. |
+| ✅ | Drives a browser for test sites and web tasks | Kilo Code, Kiro Crew, OpenCode | Pages of the project, of this computer, and of sites you allow; other sites a page leads to are held and named. |
 | ✅ | Opens only the sites and ports that are listed | Kiro Crew | Other hosts and ports are blocked; only the listed ones open. |
 | ✅ | Lets you choose which browser the agent uses | Kiro Crew | Browser choice is kept in your own settings file. |
 | ✅ | Shows the preview of a local dev server | Kiro Crew | Opens a preview tab for a local dev server the agent started, in the window. |
 | ⬜ | Signs in to other sites on your behalf | Kiro Crew | You will sign in by yourself in a window of Anka; Anka keeps the session, never the password. |
-| ⬜ | Drives a browser to click and type on websites | Claude Code, Codex, Kiro Crew | Anka will click and type on sites you name, each step shown; sending, buying and deleting ask every time. |
+| ✅ | Drives a browser to click and type on websites | Claude Code, Codex, Kiro Crew | "Open the site and look for X": Anka clicks and types by number on sites you allow; sending, buying and deleting ask every time. |
 | ⬜ | Controls the whole desktop with mouse and keys | Claude Code, Codex, Goose and 1 more | Anka will use programs you name with mouse and keys, only while you watch, and any key of yours stops it. |
 
 </details>

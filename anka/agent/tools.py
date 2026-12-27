@@ -2788,8 +2788,11 @@ class Toolbox(WorkspaceTools):
             ):
                 if urlsplit(value).username:
                     raise ToolError("addresses with a user name are not opened")
-                url = value
-                places = [pages._place(value)]
+                # The proxy carries secure connections only; nearly every site answers there too.
+                url = re.sub(r"^http://", "https://", value, flags=re.IGNORECASE)
+                if urlsplit(url).port not in {None, 443}:
+                    raise ToolError("a site on the internet is opened on its usual port only")
+                places = [pages._place(url)]
                 await self._allow_site(url, session, turn)
             else:
                 url = await self._page_url(value, turn)
@@ -3596,11 +3599,11 @@ class _NotPublic(OSError):
     """A name whose address is not on the internet; the connection is not made."""
 
 
-def _dial_address(host: str, port: int) -> Tuple[int, Tuple[Any, ...]]:
-    """The address to connect to for this host: a name must resolve to public addresses only.
+def _dial(host: str, port: int, timeout: Any) -> socket.socket:
+    """Connect to this host: a name must resolve to public addresses only.
 
     An address written as a number, or localhost, is one the user named, so it is taken as it is.
-    The address returned is the one connected to, so a second lookup cannot point elsewhere.
+    What was checked is what is connected to, so a second lookup cannot point elsewhere.
     """
     try:
         ipaddress.ip_address(host)
@@ -3608,40 +3611,45 @@ def _dial_address(host: str, port: int) -> Tuple[int, Tuple[Any, ...]]:
     except ValueError:
         named = host.lower() == "localhost"
     answers = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    if not answers:
-        raise OSError(f"{host} has no address")
     if not named and not all(public_address(str(item[4][0])) for item in answers):
         raise _NotPublic(f"{host} is not an address on the internet")
-    family, _type, _proto, _name, sockaddr = answers[0]
-    return family, sockaddr
+    failure = OSError(f"{host} has no address")
+    for family, _type, _proto, _name, address in answers:  # The next one if IPv6 leads nowhere.
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(timeout)
+            sock.connect(address)
+            return sock
+        except OSError as exc:
+            sock.close()
+            failure = exc
+    raise failure
 
 
 class _PinnedHTTPConnection(http.client.HTTPConnection):
     def connect(self) -> None:
-        family, sockaddr = _dial_address(self.host, self.port)
-        sock = socket.socket(family, socket.SOCK_STREAM)
-        sock.settimeout(self.timeout)
-        sock.connect(sockaddr)
-        self.sock = sock
+        self.sock = _dial(self.host, self.port, self.timeout)
 
 
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     def connect(self) -> None:
-        family, sockaddr = _dial_address(self.host, self.port)
-        sock = socket.socket(family, socket.SOCK_STREAM)
-        sock.settimeout(self.timeout)
-        sock.connect(sockaddr)
+        sock = _dial(self.host, self.port, self.timeout)
         # The certificate is checked for the name asked for, not for the number connected to.
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
+# Behind a proxy of the user's system the proxy looks names up, so the usual way is taken.
 class _PinnedHTTPHandler(urllib.request.HTTPHandler):
     def http_open(self, req):  # type: ignore[no-untyped-def]
+        if req.has_proxy():
+            return super().http_open(req)
         return self.do_open(_PinnedHTTPConnection, req)
 
 
 class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
     def https_open(self, req):  # type: ignore[no-untyped-def]
+        if req.has_proxy() or getattr(req, "_tunnel_host", None):
+            return super().https_open(req)
         return self.do_open(_PinnedHTTPSConnection, req)
 
 

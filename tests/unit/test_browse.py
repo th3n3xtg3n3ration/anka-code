@@ -431,3 +431,60 @@ def test_enter_in_a_search_box_or_a_get_form_with_the_users_words_needs_no_quest
     post_form = {"name": "Email", "type": "text", "form": True, "form_method": "post"}
     assert browse.enter_asked(post_form, "shoes", ["find shoes"])
     assert not browse.enter_asked({"name": "Q", "type": "text", "form": False}, "x", [])
+
+
+def test_only_whole_words_of_the_user_count_as_asked():
+    asked = ["Search the site for Ankara castle", "サイトで京都駅を検索して"]
+    assert browse.known_words("ankara castle", asked)
+    assert browse.known_words("京都駅", asked)
+    assert not browse.known_words("a", asked)
+    assert not browse.known_words("anka", asked)
+
+
+def test_a_page_of_this_computer_gets_no_way_to_a_site_allowed_before(monkeypatch):
+    given = []
+
+    def refuse(_browser, _url, _width, _inside, _stop, _result, places):
+        given.append(set(places))
+        raise RuntimeError("not started in this test")
+
+    monkeypatch.setattr(pages, "open_page", refuse)
+    session = browse.Browsing("browser", lambda _path: True)
+    session.places = {"shop.example.com:443", "localhost:8000"}
+    for url in ("http://localhost:8000/", "https://shop.example.com/"):
+        with pytest.raises(RuntimeError):
+            session.open(url)
+    assert given == [{"localhost:8000"}, {"shop.example.com:443", "localhost:8000"}]
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
+def test_a_link_and_a_script_for_a_new_tab_stay_in_the_tab_that_is_seen(tmp_path, monkeypatch):
+    (tmp_path / "next.html").write_text("<title>Next</title><p>arrived</p>", encoding="utf-8")
+    (tmp_path / "links.html").write_text(
+        '<a href="next.html" target="_blank">Read on</a>'
+        '<a href="#" onclick="window.open(\'next.html\')">Open more</a>',
+        encoding="utf-8",
+    )
+    setup = pages._setup
+    monkeypatch.setattr(pages, "_setup", lambda *args, **_k: setup(*args, one_tab=True))
+    for name in ("Read on", "Open more"):
+        session = browse.Browsing(BROWSER, lambda _path: True)
+        try:
+            session.open((tmp_path / "links.html").as_uri())
+            said, _picture = session.perform("click", session.number_named(name, fields=False))
+        finally:
+            session.close()
+        assert "arrived" in said, name
+
+
+async def test_a_plain_address_is_opened_and_asked_about_as_a_secure_one(tmp_path):
+    events = Answer(False)
+    box = Toolbox(tmp_path, events)
+    box.browser = "browser"
+    await box._browse({"action": "open", "url": "http://shop.example.com/a"}, _turn(tmp_path))
+    assert [question.detail for question in events.asked] == ["https://shop.example.com/a"]
+    with pytest.raises(ToolError, match="usual port"):
+        await box._browse(
+            {"action": "open", "url": "http://shop.example.com:8080/"}, _turn(tmp_path)
+        )
+    assert len(events.asked) == 1

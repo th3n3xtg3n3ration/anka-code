@@ -1437,7 +1437,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       # Install what your tests need here.
-      - uses: th3n3xtg3n3ration/anka-code@v0.38.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.39.0
         with:
           model: openrouter/free
         env:
@@ -1572,7 +1572,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
-      - uses: th3n3xtg3n3ration/anka-code@v0.38.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.39.0
         with:
           pull-request: ${{ github.event.pull_request.number }}
           model: openrouter/free
@@ -1622,7 +1622,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
-      - uses: th3n3xtg3n3ration/anka-code@v0.38.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.39.0
         with:
           pull-request: ${{ github.event.pull_request.number }}
           model: openrouter/free
@@ -2133,7 +2133,7 @@ step shows the page again, with new numbers.
   Only a site you allowed is loaded; a link or redirect to another site is not loaded, and the
   model is told which address it was. It must ask for that address with `open`, and you are asked.
 - A page of the project, or of this computer, needs no question to look at, as before.
-- Plain `http://` addresses do not load yet; `https://` addresses do.
+- A plain `http://` address of a site is opened as `https://`.
 - A click that may send, buy, pay, delete, upload, download or sign in is asked about every time,
   also in the freest mode, in English and in the eleven languages Anka speaks. So is a button of a
   form on a site, and a click on something without a name. Plan and review modes only read.
@@ -2601,7 +2601,7 @@ scripts. With no model at all it says so and exits with 1. Only a local Ollama s
 `anka experiments` lists the parts still being tried and whether each is on. A part is off until you turn it on
 with `/config experiments.NAME on`; a name that is not listed is refused. Today there are none.
 
-`anka changes [VERSION]` prints the notes of one release, `0.38.0` or `v0.38.0`, or of the newest one
+`anka changes [VERSION]` prints the notes of one release, `0.39.0` or `v0.39.0`, or of the newest one
 when no version is given. It exits with 1 for an unknown version and lists the known ones. The notes come
 from `CHANGELOG.md` of the repository; an installed copy without it names the web page instead.
 

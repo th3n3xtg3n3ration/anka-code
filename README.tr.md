@@ -32,7 +32,7 @@ fazlasını sorar:
 | **İki iş birbirine uyuyor mu?** | Her iş kendi kopyasında yürür. Anka aynı koda dokunanları söyler, birlikte test eder, sonra projeye alır. |
 | **Hangi model daha iyi yaptı?** | `anka run --race A,B "görev"` modelleri yarıştırır. Her deneme diğerlerinin testlerinden de geçmelidir. |
 | **Tek başına neye karar verdi?** | Her istek bir şeyleri açık bırakır. Anka neye karar verdiğini ve öbür seçeneği listeler; "birinciyi değiştir" dersen yalnızca o değişir. |
-| **Sayfa gerçekten çalışıyor mu?** | Anka istediğin şeyi gerçek bir tarayıcıda tıklayıp yazarak dener, adımları da modelsiz yeniden koşan bir test olarak saklar. |
+| **Sayfa gerçekten çalışıyor mu?** | Anka istediğin şeyi gerçek bir tarayıcıda tıklayıp yazarak dener, adımları da modelsiz yeniden koşan bir test olarak saklar. İzin verdiğin siteleri de kullanır, göndermeden ve satın almadan önce sorar. |
 | **Başka bir yol daha mı iyi?** | "İkinci isteğime dön, tabloyla dene." Dosyalar da o ana döner, ayrı bir kopyada; iki yolu karşılaştırır, birini alırsın. |
 | **Ücretsiz hak biterse?** | Sıradaki ücretsiz kaynak aynı sohbette sürdürür, asla ücretli bir model değil. Hepsi dinleniyorsa Anka bekler ve kendiliğinden devam eder. |
 | **Ya yanlışsa?** | "Bunu geri al" son isteği geri alır. Pencerede tek dosyayı ya da tek parçayı da alabilirsin. |

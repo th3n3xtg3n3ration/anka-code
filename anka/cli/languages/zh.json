@@ -1273,7 +1273,6 @@
 "Typing": "输入",
 "Typing into item {obj}": "输入到元素 {obj}",
 "Reading the page": "正在阅读页面",
-"Anka opened the page this request names, before your first step:": "Anka 在第一步之前打开了此请求提到的页面：",
 "Open {host}?": "打开 {host}？",
 "Click \"{name}\"?": "点击“{name}”？",
 "Browsing {host}": "正在浏览 {host}",

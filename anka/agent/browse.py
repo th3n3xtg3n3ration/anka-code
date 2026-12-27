@@ -70,9 +70,16 @@ def is_remote(url: str) -> bool:
 
 
 def known_words(text: str, asked: Iterable[str]) -> bool:
-    """Whether the text to type stands in one of the user's own requests of this conversation."""
+    """Whether the text to type stands, as whole words, in one of the user's own requests."""
     wanted = " ".join(text.split()).lower()
-    return bool(wanted) and any(wanted in " ".join(request.split()).lower() for request in asked)
+    if not wanted:
+        return False
+    # Whole words: a single letter of a word is not something the user asked to type.
+    # Chinese, Japanese and Korean write without spaces, so there two letters or more are enough.
+    if len(wanted) > 1 and min(wanted[0], wanted[-1]) >= "\u2e80":
+        return any(wanted in " ".join(request.split()).lower() for request in asked)
+    whole = re.compile(rf"(?<!\w){re.escape(wanted)}(?!\w)")
+    return any(whole.search(" ".join(request.split()).lower()) for request in asked)
 
 
 # Names of fields that take a code, a card or an account number: not typed by Anka either.
@@ -163,12 +170,16 @@ class Browsing:
             self._close()
             self.stop = threading.Event()
             self.places |= set(places)
+            # A page of this computer gets no way to a site allowed earlier: that way would go
+            # around the proxy, which is what checks a site's address.
+            near = {p for p in self.places if pages.is_local(p.rpartition(":")[0].strip("[]"))}
+            allowed = self.places if is_remote(url) else near
             self.result = pages.Look()
             self._stack = ExitStack()
             try:
                 self.page = self._stack.enter_context(
                     pages.open_page(
-                        self.browser, url, WIDTH, self.inside, self.stop, self.result, self.places
+                        self.browser, url, WIDTH, self.inside, self.stop, self.result, allowed
                     )
                 )
             except BaseException:

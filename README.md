@@ -31,7 +31,7 @@ Most agents stop when the tests are green. Weak models write tests that prove no
 | **Do two jobs fit together?** | Each works in its own copy. Anka names the ones that touch the same code, tests them together, and only then brings them in. |
 | **Which model did it best?** | `anka run --race A,B "task"` lets models compete. Every try must also pass the tests of the others. |
 | **What did it decide alone?** | A request always leaves something open. Anka lists what it decided and the other option; say "change the first one" and only that changes. |
-| **Does the page really work?** | Anka clicks and types through what you asked for, in a real browser, and keeps the steps as a test that runs again without a model. |
+| **Does the page really work?** | Anka clicks and types through what you asked for, in a real browser, and keeps the steps as a test that runs again without a model. It also uses the websites you allow, and asks before it sends or buys. |
 | **Would another way be better?** | "Go back to my second request and try it with a table." The files go back too, in a copy; compare both ways and keep one. |
 | **What if the free limit is used up?** | The next free source goes on in the same conversation, never a paid model. If all rest, Anka waits and goes on by itself. |
 | **What if it is wrong?** | "Take that back" undoes the last request. In the window, also one file or one part of it. |

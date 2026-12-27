@@ -739,7 +739,7 @@ class Agent:
         # A page the request names is opened now, so the first answer starts from what it shows.
         shown = await self.toolbox.open_for_request(request, turn)
         if shown:
-            content = f"{content}\n\nAnka opened the page this request names, before your first step:\n{shown}"
+            content = f"{content}\n\nAnka went to the page this request names before your first step. What came of it:\n{shown}"
         self._add(
             MessageRole.USER,
             f"{content}\n\n{hook_note(added)}" if added else content,
@@ -747,9 +747,8 @@ class Agent:
             **({"images": list(images)} if images else {}),
             **({} if own else {"unattended": True}),  # Not the user's own words: no decisions.
         )
-        if own or mode == UNATTENDED:
+        if own:  # The words of an issue or of another agent are not the user's.
             self.toolbox.note_user_words(request)
-        if own:
             self._offer_remember(request)
         try:
             await self._watched(request, model, turn, report)

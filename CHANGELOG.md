@@ -3,10 +3,13 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
-## Next (not released yet)
+## 0.39.0 (2026-12-27)
 
 New for you:
 
+- **It uses websites.** "Open python.org and find the newest version": Anka opens the site after your yes, reads it,
+  clicks and types by number. Sending, buying, deleting and words you did not write are asked every time; passwords,
+  codes and cards are never typed. With a small local model 7 of 12 such tasks were solved, none before.
 - **A calm screen.** The console has one line of head and one line about the work; steps that went well fold away
   and `Ctrl+O` brings them back. The desktop window is one column, with the permission mode and the
   answering model under the text.
@@ -41,6 +44,9 @@ New for you:
 
 Better:
 
+- The window ends a job with one line and a quiet "Proof"; a warning stands there instead when there is one.
+- The language server starts while a change is still being asked about, so its errors come sooner.
+- `fetch_url` connects only to the address it checked, so a site cannot lead it into your own network.
 - A task given to helpers twice, or the whole request handed over unread, is refused.
 - Your own decisions ("never", "from now on") stay word for word when a long conversation is shortened.
 - The list of console actions that goes with each request is half as long and no longer grows.
