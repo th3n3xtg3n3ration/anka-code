@@ -218,39 +218,6 @@ RECENT_STEPS = 10
 LEAVE_OUT_CHARS = 80_000
 CUT_MARK = "\n[...]\n"
 KEPT_RESULT_CHARS = 600
-# A message typed while Anka works is read with what a short one points to: the last answer and
-# the open request, each cut, so that a small model with a shorter history still knows them.
-POINTS_BACK_WORDS = 12
-POINTS_BACK_CHARS = 300
-POINTING_START = frozenset(
-    (
-        "no not why but then and also so yes ok okay that those this it again show add remove "
-        "hayır hayir evet neden niye ama peki bunu onu şunu bunları onları hepsini hepsi bir "
-        "ayrıca yani o bu şu göster ekle çıkar tamam"
-    ).split()
-)
-MID_WORK_NOTE = (
-    "[Note: the user wrote this while you were working. Answer it in one or two sentences "
-    "first, then go on with the open work. If it changes the work, say so and change the plan, "
-    "unless the user said to stop or leave it; then stop and say what is left.]"
-)
-# Which of the three parts of a talk while working are on; a measurement turns them off one by one.
-TALK_SWITCHES = {"note": True, "pointer": True, "reminder": True}
-# Words that end or change the work: the open request is not pushed on after them.
-STOP_WORDS = re.compile(
-    r"\b(stop|enough|leave it|never mind|cancel|forget it|drop it|that's all|"
-    r"dur|yeter|bırak|bırakın|boşver|vazgeç|iptal)\b",
-    re.IGNORECASE,
-)
-POINTS_BACK_NOTE = (
-    "[Note: a short message may point back to these. Your last answer: {answer}\n"
-    "The open request: {request}]"
-)
-# Once, when the model ends without the work done: the request may still be open.
-OPEN_REMINDER = (
-    "[Note: the user's earlier request may still be open: {request}\n"
-    "If it is done, say so in one line. If not, go on with it now.]"
-)
 # The user's words that decide or forbid something are kept word for word in a summary, up to a
 # share of the window (in characters: a token is about three).
 DECIDED_SHARE = 8
@@ -466,8 +433,6 @@ class Agent:
         # Per request: how often the reply was cut off, and whether the intent note was given.
         self._cut_offs = 0
         self._intent_noted = False
-        self._typed_now = False  # Whether the last take of messages had some.
-        self._stop_now = False  # Whether the last take of messages said to stop or leave it.
         self._offered: Set[str] = set()  # Decisions already offered as a note to remember.
 
     # Conversation -------------------------------------------------------
@@ -1096,14 +1061,10 @@ class Agent:
         lints, linted_revision = 0, -1
         plays_at_start, played_asked, kept_at = self.toolbox.page_plays, False, -1
         kept_sent: Set[str] = set()
-        # A message typed meanwhile was answered, but the work may still be open.
-        answered_meanwhile = reminded_open = stopped_meanwhile = False
         for step in range(self.max_steps):
             if step == self.max_steps - 1:
                 self._add(MessageRole.USER, LAST_STEP_NOTE)
-            self._take_messages(request)
-            answered_meanwhile = answered_meanwhile or self._typed_now
-            stopped_meanwhile = stopped_meanwhile or self._stop_now
+            self._take_messages()
             self._take_helpers()
             await self._compact_if_needed(model, request, report)
             response = await self._request(model, report)
@@ -1126,7 +1087,6 @@ class Agent:
                 self.events.message(text)
 
             if calls:
-                answered_meanwhile = False
                 early = await self._ask_together(calls, turn, model)
                 pictures: List[Dict[str, str]] = []
                 stuck = False
@@ -1186,20 +1146,7 @@ class Agent:
                     )
                 continue
 
-            if self._take_messages(request):
-                answered_meanwhile = answered_meanwhile or self._typed_now
-                stopped_meanwhile = stopped_meanwhile or self._stop_now
-                continue
-            if (
-                TALK_SWITCHES["reminder"]
-                and answered_meanwhile
-                and not reminded_open
-                and not stopped_meanwhile
-            ):
-                reminded_open = True
-                self._add(
-                    MessageRole.USER, OPEN_REMINDER.format(request=request[:POINTS_BACK_CHARS])
-                )
+            if self._take_messages():
                 continue
             if not text and not nudged:
                 nudged = True
@@ -1983,41 +1930,15 @@ class Agent:
             is_error=failed,
         )
 
-    def _take_messages(self, request: str = "") -> bool:
+    def _take_messages(self) -> bool:
         """Add what the user typed meanwhile; return whether there was anything."""
         typed = self.events.take_messages()
-        self._typed_now = bool(typed)
-        self._stop_now = any(STOP_WORDS.search(text) for text in typed)
         for text in typed:
             images, problems = find_images(text, self.root_path)
-            self._add(
-                MessageRole.USER,
-                text,
-                typed=text,
-                **({"images": images} if images else {}),
-            )
+            self._add(MessageRole.USER, text, typed=text, **({"images": images} if images else {}))
             for problem in problems:
                 self.events.notice(problem)
             self._offer_remember(text)
-        if typed and TALK_SWITCHES["note"]:
-            self._add(MessageRole.USER, MID_WORK_NOTE)
-        if typed and request and TALK_SWITCHES["pointer"]:
-            if any(points_back(text) for text in typed):
-                answer = next(
-                    (
-                        item.content.strip()
-                        for item in reversed(self.messages)
-                        if item.role is MessageRole.ASSISTANT and item.content.strip()
-                    ),
-                    "",
-                )
-                self._add(
-                    MessageRole.USER,
-                    POINTS_BACK_NOTE.format(
-                        answer=answer[:POINTS_BACK_CHARS],
-                        request=request[:POINTS_BACK_CHARS],
-                    ),
-                )
         # Program notes carry the program's text, so they never attach images.
         notes = self.toolbox.programs.take_notes() if self.toolbox.programs is not None else []
         for note in notes:
@@ -2122,13 +2043,6 @@ def _transcript(messages: Sequence[AnkaMessage], level: str, limit: int) -> str:
         tail = limit - head - len(CUT_MARK)
         transcript = transcript[:head] + CUT_MARK + transcript[len(transcript) - tail :]
     return transcript
-
-
-def points_back(text: str) -> bool:
-    """Whether a message typed during work is short, or begins like an answer to the last one."""
-    words = text.split()
-    first = words[0].lower().strip(".,!?:;") if words else ""
-    return len(words) < POINTS_BACK_WORDS or first in POINTING_START
 
 
 def _decided(messages: Sequence[AnkaMessage], window: int) -> List[str]:

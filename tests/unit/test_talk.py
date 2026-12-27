@@ -48,13 +48,6 @@ def texts(request):
     return [item.content for item in request.messages]
 
 
-def test_points_back_only_for_short_or_answer_like_messages():
-    assert engine.points_back("why?")
-    assert engine.points_back("but we added them all, right? I think so and more")
-    assert not engine.points_back("please add a new screen that shows every open job and its state")
-    assert engine.points_back("Ama hepsini eklediğimizi sanıyordum, değil mi? Bir de şunu da ekle")
-
-
 async def test_a_turn_without_messages_sends_what_it_did_before(project):
     agent, gateway, _events = make(project, call("list_files"), "Done.")
     await agent.run("go", model=MODEL)
@@ -62,54 +55,6 @@ async def test_a_turn_without_messages_sends_what_it_did_before(project):
     assert all("[Note" not in text for request in gateway.requests for text in texts(request))
     roles = [item.role.value for item in gateway.requests[1].messages]
     assert roles == ["user", "assistant", "tool"]  # The request, the call, its result: no notes.
-
-
-async def test_a_message_during_work_is_answered_then_work_goes_on(project):
-    agent, gateway, events = make(
-        project,
-        call("list_files"),
-        "Those were left out on purpose.",
-        call("read_file", path="cart.py"),
-        "Done.",
-        batches=[[], ["why did you leave those out?"]],
-    )
-    await agent.run("list the files and read cart.py", model=MODEL)
-    sent = texts(gateway.requests[1])
-    assert "why did you leave those out?" in sent
-    assert any(text.startswith(engine.MID_WORK_NOTE[:40]) for text in sent)
-    pointed = [text for text in sent if text.startswith("[Note: a short message")]
-    assert pointed and "list the files and read cart.py" in pointed[0]
-    assert "[Note:" not in " ".join(events.notes)
-
-
-async def test_the_open_work_is_reminded_once_when_the_answer_ends_the_turn(project):
-    agent, gateway, _events = make(
-        project,
-        call("list_files"),
-        "Those were left out on purpose.",
-        "Still on it, I think.",
-        call("read_file", path="cart.py"),
-        "Done.",
-        batches=[[], ["why did you leave those out?"]],
-    )
-    await agent.run("list the files and read cart.py", model=MODEL)
-    reminders = [
-        text
-        for request in gateway.requests
-        for text in texts(request)
-        if text.startswith("[Note: the user's earlier request may still be open")
-    ]
-    assert len(reminders) == 1
-    assert "read cart.py" in reminders[0]
-
-
-async def test_a_long_message_during_work_gets_no_pointer_note(project):
-    long = "please also add a screen that shows every open job and its current state today"
-    agent, gateway, _events = make(
-        project, call("list_files"), "Fine.", "Done.", batches=[[], [long]]
-    )
-    await agent.run("go", model=MODEL)
-    assert not any(text.startswith("[Note: a short message") for text in texts(gateway.requests[1]))
 
 
 async def test_the_users_decisions_survive_a_summary_word_for_word(project):
@@ -165,49 +110,3 @@ def test_the_decisions_stay_within_their_share_of_the_window():
     messages = [engine.AnkaMessage(MessageRole.USER, words, {"typed": words})] * 3
     kept = engine._decided(messages, window=8_000)
     assert sum(len(text) for text in kept) <= 8_000 // engine.DECIDED_SHARE * 3
-
-
-@pytest.mark.parametrize(
-    "words",
-    ["stop", "enough for now", "leave it", "dur", "yeter artık", "bunu bırak", "boşver"],
-)
-async def test_a_message_that_stops_the_work_gets_no_reminder(project, words):
-    agent, gateway, _events = make(
-        project,
-        call("list_files"),
-        "Here is the answer.",
-        "Okay.",
-        batches=[[], [words]],
-    )
-    await agent.run("list the files and read cart.py", model=MODEL)
-    sent = [text for request in gateway.requests for text in texts(request)]
-    assert not any(text.startswith("[Note: the user's earlier request") for text in sent)
-    assert any(text.startswith("[Note: the user wrote this") for text in sent)
-    assert "unless the user said to stop or leave it" in engine.MID_WORK_NOTE
-
-
-@pytest.mark.parametrize("words", ["why did you leave those out?", "bunu da ekle"])
-async def test_a_question_or_addition_still_gets_the_reminder(project, words):
-    agent, gateway, _events = make(
-        project,
-        call("list_files"),
-        "Those were left out on purpose.",
-        "Still on it.",
-        batches=[[], [words]],
-    )
-    await agent.run("list the files and read cart.py", model=MODEL)
-    sent = [text for request in gateway.requests for text in texts(request)]
-    assert any(text.startswith("[Note: the user's earlier request") for text in sent)
-
-
-async def test_each_part_of_a_talk_can_be_switched_off(project, monkeypatch):
-    monkeypatch.setitem(engine.TALK_SWITCHES, "note", False)
-    monkeypatch.setitem(engine.TALK_SWITCHES, "pointer", False)
-    monkeypatch.setitem(engine.TALK_SWITCHES, "reminder", False)
-    agent, gateway, _events = make(
-        project, call("list_files"), "Those were left out.", "Done.", batches=[[], ["why?"]]
-    )
-    await agent.run("list the files", model=MODEL)
-    sent = [text for request in gateway.requests for text in texts(request)]
-    assert "why?" in sent
-    assert not any(text.startswith("[Note:") for text in sent)

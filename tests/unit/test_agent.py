@@ -260,9 +260,7 @@ async def test_messages_typed_meanwhile_reach_the_model(project):
     agent, gateway, events = make(project, call("list_files"), "Done.", "Also done.")
     events.typed = ["use tabs"]
     await agent.run("go", model=MODEL)
-    sent = [item.content for item in gateway.requests[0].messages]
-    assert sent[:2] == ["go", "use tabs"]
-    assert sent[2].startswith("[Note: the user wrote this while you were working.")
+    assert [item.content for item in gateway.requests[0].messages] == ["go", "use tabs"]
 
 
 async def test_interruption_keeps_a_valid_conversation(project):
