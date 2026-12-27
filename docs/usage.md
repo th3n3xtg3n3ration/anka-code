@@ -571,10 +571,14 @@ anka helper goal reviewer "Document calc.py" [--clear] [--yes] [--model MODEL]
 anka helper forget reviewer
 anka helper clear reviewer [--yes]
 anka helper new "a reviewer of docs" [--yes] [--model MODEL]
+anka helper export reviewer reviewer.json
+anka helper import reviewer.json [--yes]
 ```
 
 A run asks first, and a paid model may use up to the project's
 budget for the task. Esc stops a run; its task waits as open for the next start.
+
+`anka helper export` writes a helper's file, notes, goal and open tasks to one new file, after a check for keys; `anka helper import` shows that file in full with its counts, and keeps it only after a yes. A name already taken gets a number, and the notes go to this project only.
 
 A goal is a sentence on what the helper is for. Round 1 works on it, and the helper may name
 the next step as a follow-up; each later round works on a follow-up added since the goal

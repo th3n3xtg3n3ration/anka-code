@@ -23,6 +23,18 @@ from rich.markup import escape
 from rich.text import Text
 
 from anka.agent import Agent, specialists
+from anka.agent.helper_bundle import (
+    MAX_BUNDLE_BYTES,
+    NOT_A_FILE,
+    TOO_BIG,
+    Bundle,
+    export_text,
+    free_name,
+    install,
+    place_new,
+    read_bundle,
+    write_new,
+)
 from anka.agent.helpers import (
     HelperError,
     HelperRun,
@@ -78,6 +90,14 @@ TASK_FAILED_LINE = "Task {number} failed: {result}"
 SHORT_CHARS = 100
 NOT_STARTED = "Task {number} was not started: the budget is used up."
 NO_GOAL = "There is no goal to work toward. Set one with goal <sentence>."
+EXPORTED = "Written {path}: {name} with its file, notes, goal and open tasks. Move that file, nothing else."
+IMPORT_HEAD = "A helper moved here: {name}. Its file, shown in full:"
+IMPORT_COUNT = "It keeps {notes} notes and {tasks} open tasks for this project."
+ASK_TAKE = (
+    "Take in {name}? It keeps {notes} notes and {tasks} open tasks here. Type y to take it in: "
+)
+NOT_TAKEN = "Nothing was taken in."
+TAKEN = "Taken in as {name}. Its file is {path}; /helper {name} shows its page."
 
 
 @dataclass
@@ -227,16 +247,10 @@ def save_new(name: str, text: str) -> Path:
     A name already taken gets a number, in the file's name and in its head, so that it is found.
     """
     folder = config_root() / "agents"
-    folder.mkdir(parents=True, exist_ok=True)
-    unique, number = name, 2
-    while (folder / f"{unique}.md").exists():
-        unique, number = f"{name}-{number}", number + 1
-    path = folder / f"{unique}.md"
+    unique = free_name(folder, name)
     if unique != name:
         text = text.replace(f"name: {name}\n", f"name: {unique}\n", 1)
-    with path.open("x", encoding="utf-8") as handle:
-        handle.write(text)
-    return path
+    return place_new(folder, unique, text)
 
 
 def _file_only(text: str) -> str:
@@ -667,6 +681,73 @@ def add_commands(
                 return
         store.remove_all()
         console.print(Text(t(CLEARED, name=name), LOOK.good))
+
+    @helper_app.command("export")
+    def helper_export_cmd(
+        name: str,
+        file: Path = typer.Argument(..., help="A new file to write"),  # noqa: B008
+        root: Optional[Path] = root_option,
+    ) -> None:
+        """Write a helper with its notes, goal and open tasks to one file, to move it elsewhere."""
+        console, workspace = Console(), resolve_workspace(root)
+        try:
+            write_new(file, export_text(workspace, name))
+        except HelperError as exc:
+            console.print(Text(t(exc.template, **exc.values), LOOK.warn))
+            raise typer.Exit(code=1) from exc
+        console.print(Text(t(EXPORTED, name=name, path=str(file)), LOOK.good))
+
+    @helper_app.command("import")
+    def helper_import_cmd(
+        file: Path = typer.Argument(..., help="A file that helper export wrote"),  # noqa: B008
+        yes: bool = typer.Option(False, "--yes", help="Take it in without asking"),  # noqa: B008
+        root: Optional[Path] = root_option,
+    ) -> None:
+        """Take in a helper that was moved here. Its file is shown first; nothing runs."""
+        console, workspace = Console(), resolve_workspace(root)
+        try:
+            bundle = read_bundle(_read_bundle_file(file))
+        except HelperError as exc:
+            console.print(Text(t(exc.template, **exc.values), LOOK.warn))
+            raise typer.Exit(code=1) from exc
+        _show_bundle(console, bundle)
+        if not yes:
+            if not recipe_cli._terminal():
+                console.print(Text(t(REFUSED), LOOK.warn))
+                raise typer.Exit(code=1)
+            asked = t(ASK_TAKE, name=bundle.name, notes=len(bundle.notes), tasks=len(bundle.tasks))
+            if input(asked).strip().lower() not in ("y", "yes", "e", "evet"):
+                console.print(Text(t(NOT_TAKEN), LOOK.muted))
+                return
+        try:
+            unique, path = install(workspace, bundle)
+        except HelperError as exc:
+            console.print(Text(t(exc.template, **exc.values), LOOK.warn))
+            raise typer.Exit(code=1) from exc
+        console.print(Text(t(TAKEN, name=unique, path=str(path)), LOOK.good))
+
+
+def _read_bundle_file(file: Path) -> str:
+    """The text of a moved helper; a link or an oversized file is refused before it is read."""
+    if file.is_symlink() or not file.is_file():
+        raise HelperError(NOT_A_FILE)
+    if file.stat().st_size > MAX_BUNDLE_BYTES:
+        raise HelperError(TOO_BIG, limit=MAX_BUNDLE_BYTES)
+    try:
+        return file.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise HelperError(NOT_A_FILE) from exc
+
+
+def _show_bundle(console: Console, bundle: Bundle) -> None:
+    """What the file holds, before anything is kept: the agent file in full, then its parts."""
+    console.print(Text(t(IMPORT_HEAD, name=bundle.name), LOOK.muted))
+    console.print(Text(printable(bundle.agent), LOOK.muted))
+    if bundle.goal:
+        console.print(escape(printable(t(PAGE_GOAL, text=bundle.goal))))
+    console.print(
+        escape(printable(t(IMPORT_COUNT, notes=len(bundle.notes), tasks=len(bundle.tasks))))
+    )
 
 
 def _ask(console: Console, name: str, root: Path, gateway: Any, model: str) -> None:
