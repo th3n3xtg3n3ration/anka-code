@@ -42,6 +42,8 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.36.
 | Pictures | A model that cannot see pictures gets the page's text only, after one refused request. |
 | Browsers | Tried with Google Chrome on macOS only. Chromium, Edge, and the Linux and Windows paths are found but not yet tried. |
 | PDF | Text only: no pictures, and tables lose their shape. |
+| Word, Excel, PowerPoint | Text only, read with the standard library: no pictures, charts, comments, headers or footers, and no macros. Office files are never changed. |
+| Notebooks | Cells are read and one cell at a time is edited; inserting and deleting cells is not done yet. Outputs are shown short. |
 | Linters | Only new lines of a linter's output count as new problems, so an old problem can show up again when its text changes. |
 | Imports | After an edit, Anka names the files that import the changed one, for Python, JavaScript, and TypeScript only, judged by their import lines. |
 | Linux | The sandbox needs bubblewrap. Ubuntu 24.04 blocks it by default (`kernel.apparmor_restrict_unprivileged_userns`); `anka doctor` shows whether it works. Commands with access `net` are refused, so package downloads need access `full` or your own shell. |

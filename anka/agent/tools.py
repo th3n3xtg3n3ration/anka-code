@@ -58,6 +58,7 @@ from anka.agent.mcp_find import (
     search,
     shortened,
 )
+from anka.agent.notebooks import NotebookError, edit_cell, read_notebook
 from anka.agent.notes import (
     MAX_NOTES_PER_REQUEST,
     MAX_RECALL,
@@ -69,6 +70,7 @@ from anka.agent.notes import (
     cleaned,
     today_text,
 )
+from anka.agent.office import is_office, read_office
 from anka.agent.pages import PAGE_SUFFIXES, is_local, look, render
 from anka.agent.permissions import Permissions, command_rule, fetch_rule
 from anka.agent.policy import Policy, Verdict
@@ -181,6 +183,12 @@ HIDDEN_NOTE = (
     "[Hidden characters are shown as marks such as <U+202E>. Tell the user that they are there. "
     "In an edit, write a mark as it is shown to keep the character, or leave it out to remove it.]\n"
 )
+# Office files are read only: the model is told so, and what to do instead.
+_OFFICE_READ_ONLY = (
+    "{name} is a Word, Excel or PowerPoint file and is read only; Anka cannot change it. "
+    "Say what to change, or write the text into a new file"
+)
+
 # Their file may be in a folder, or of a kind, that has instructions of its own.
 WITH_INSTRUCTIONS = {"read_file", "edit_file", "write_file", "delete_file"}
 
@@ -223,7 +231,8 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     _tool(
         "read_file",
         f"Read a file with line numbers, up to {MAX_READ_LINES} lines per call. "
-        "PDF files come as text, and start is a page.",
+        "PDF files come as text, and start is a page. Word, Excel and PowerPoint files come as "
+        "text too; a notebook comes as its cells.",
         ["path"],
         path=PATH,
         start={"type": "integer", "description": "First line, counted from 1"},
@@ -231,9 +240,11 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     ),
     _tool(
         "edit_file",
-        "Replace one exact piece of text in a file. Preferred for changing existing files.",
+        "Replace one exact piece of text in a file. Preferred for changing existing files. "
+        "In a notebook, cell is the cell number that read_file shows.",
         ["path", "line"],
         path=PATH,
+        cell={"type": "integer", "description": "Notebook cell to change, as read_file numbers it"},
         line={
             "type": "integer",
             "description": "Number of the line where old_text begins, as read_file shows it; "
@@ -919,7 +930,19 @@ class Toolbox(WorkspaceTools):
             if last < count:
                 text += f"\n\n[{count - last} more pages; continue with start={last + 1}]"
             return ToolOutcome(text, note=_count(last - first + 1, "page"))
+        if is_office(target):
+            text = await asyncio.to_thread(read_office, target)
+            shown = trust.show(text)
+            result = _numbered(shown, relative, args)
+            if shown != text:
+                result.outcome.content = HIDDEN_NOTE + result.outcome.content
+            return result.outcome
         text = self._read_text(target)
+        if target.suffix.lower() == ".ipynb":
+            try:
+                text = read_notebook(text)
+            except NotebookError:
+                pass  # Not a notebook after all: its text is shown as it is.
         text = text[1:] if text.startswith("\ufeff") else text  # The mark of many Windows files.
         shown = trust.show(text)
         result = _numbered(shown, relative, args)
@@ -1087,10 +1110,16 @@ class Toolbox(WorkspaceTools):
 
     async def _tool_edit_file(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         key = str(args.get("path", ""))
+        if is_office(self._relative(args.get("path", ""))[1]):
+            raise ToolError(_OFFICE_READ_ONLY.format(name=key))
         try:
             relative, target = self._readable(args["path"])
             key = relative
             before = target.read_bytes()
+            if target.suffix.lower() == ".ipynb":
+                outcome = await self._notebook_edit(relative, before, args, turn)
+                self._edit_failures.pop(key, None)
+                return outcome
             self._read_text(target)  # Refuses what is no text.
             if args.get("edits"):
                 text = before.decode("utf-8")
@@ -1127,7 +1156,35 @@ class Toolbox(WorkspaceTools):
         self._edit_failures.pop(key, None)
         return outcome
 
+    async def _notebook_edit(
+        self, relative: str, before: bytes, args: Dict[str, Any], turn: TurnContext
+    ) -> ToolOutcome:
+        """Change the source of one notebook cell; the diff shows the source, not the JSON."""
+        if args.get("edits"):
+            raise ToolError("a notebook takes old_text and new_text for one cell, not edits")
+        missing = [name for name in ("old_text", "new_text") if name not in args]
+        if missing:
+            raise ToolError(f"missing argument {', '.join(missing)}; send old_text and new_text")
+        try:
+            raw = before.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ToolError("Not a text file") from exc
+        try:
+            cell = int(args["cell"]) if args.get("cell") is not None else None
+        except (TypeError, ValueError) as exc:
+            raise ToolError("cell must be a cell number") from exc
+        old, new = (
+            trust.unshow(str(args["old_text"]), raw),
+            trust.unshow(str(args["new_text"]), raw),
+        )
+        after, shown_before, shown_after = edit_cell(raw, old, new, cell, _every(args))
+        return await self._change(
+            relative, before, after, turn, readable=(shown_before, shown_after)
+        )
+
     async def _tool_write_file(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
+        if is_office(self._relative(args.get("path", ""))[1]):
+            raise ToolError(_OFFICE_READ_ONLY.format(name=str(args.get("path", ""))))
         relative, target = self._relative(args["path"])
         content = str(args["content"])
         before: Optional[bytes] = None
@@ -1294,11 +1351,12 @@ class Toolbox(WorkspaceTools):
         turn: TurnContext,
         check: bool = True,
         kept_test: bool = False,
+        readable: Optional[Tuple[str, str]] = None,
     ) -> ToolOutcome:
         after = None if text is None else text.encode("utf-8")
         if after == before:
             return ToolOutcome("The file already has this content.", note="no change")
-        change = FileChange(relative, before, after)
+        change = FileChange(relative, before, after, readable=readable)
         verdict = self.policy.edit(relative)
         self._refuse_denied(verdict)
         if turn.mode in READ_ONLY_MODES:
