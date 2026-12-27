@@ -54,3 +54,11 @@ def test_a_go_holds_only_for_the_plan_it_was_given_for(tmp_path):
 def test_a_damaged_go_file_is_no_go(tmp_path):
     (tmp_path / plan_comments.GO).write_text("{not json", encoding="utf-8")
     assert may_run(tmp_path, PLAN) is False
+
+
+def test_a_plan_splits_into_its_steps_at_each_stage_heading():
+    plan = "## Stage 1: parse\nread the file\n## Stage 2: store\nwrite it\n"
+    stages = plan_comments.parse_stages(plan)
+    assert [item.splitlines()[0] for item in stages] == ["## Stage 1: parse", "## Stage 2: store"]
+    assert stages[0] == "## Stage 1: parse\nread the file\n"
+    assert plan_comments.parse_stages("no heading here\n") == []

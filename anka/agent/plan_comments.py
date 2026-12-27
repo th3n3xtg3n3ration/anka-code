@@ -14,13 +14,23 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from anka.cli.language import t
-from anka.execution.stages import parse_stages
 from anka.workspace import atomic_write
 
 COMMENTS = "comments.json"
 GO = "go.json"
 MAX_COMMENTS = 50
 MAX_TEXT = 500
+
+
+def parse_stages(plan: str) -> List[str]:
+    """The steps of a plan: each `## Stage` heading starts one, with its text under it."""
+    stages: List[str] = []
+    for line in (plan or "").splitlines():
+        if line.startswith("## Stage"):
+            stages.append(line + "\n")
+        elif stages:
+            stages[-1] += line + "\n"
+    return stages
 
 
 def _digest(plan: str) -> str:
