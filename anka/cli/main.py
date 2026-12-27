@@ -50,6 +50,7 @@ from anka.cli import (
     copy_cmd,
     experiments,
     feedback,
+    kiro_import,
     language,
     log_cmd,
     outdated,
@@ -80,6 +81,7 @@ from anka.cli.machine import (
     known_secrets,
     stdout_for_events,
 )
+from anka.cli.mcp_console import _shown as mcp_console_shown
 from anka.cli.notify import Notifier
 from anka.cli.rules import explain, parts_of, render_rules
 from anka.cli.shell import AnkaInteractiveShell
@@ -2293,6 +2295,45 @@ if HAS_TYPER:
             typer.echo(printable(str(exc)), err=True)
             raise typer.Exit(1) from None
         typer.echo(t("Report written: {path}", path=target))
+
+    @app.command("import")
+    def import_cmd(
+        source: str = typer.Argument(..., help="What to import: kiro"),
+        from_folder: Optional[Path] = typer.Option(
+            None, "--from", help="The home folder to read; your own home folder by default"
+        ),
+        yes: bool = typer.Option(False, "--yes", help="Do not ask before the settings change"),
+    ) -> None:
+        """Bring the tool servers of Kiro over into Anka's settings, after showing each one."""
+        if source != "kiro":
+            raise typer.BadParameter(t("Only kiro can be imported for now."))
+        home = from_folder or Path.home()
+        manager = ConfigManager()
+        plan = kiro_import.read(home, Path.cwd())
+        for problem in plan.skipped:
+            typer.echo(printable(t("Left out: {problem}", problem=problem)))
+        if not plan.drafts:
+            typer.echo(t("Nothing to import from Kiro in {folder}", folder=printable(str(home))))
+            return
+        for draft in plan.drafts:
+            typer.echo(
+                printable(f"{draft.name}: {'; '.join(mcp_console_shown(draft, Path.cwd()))}")
+            )
+        key = (
+            "Import one server into {file}?"
+            if len(plan.drafts) == 1
+            else "Import {count} servers into {file}?"
+        )
+        question = t(key, count=len(plan.drafts), file=str(manager.global_config_path))
+        if not yes and not typer.confirm(question, default=False):
+            typer.echo(t("Nothing was imported."))
+            return
+        existing = list(manager.load_config().mcp_servers)
+        added, left = kiro_import.take(plan, manager.global_config_path, existing)
+        for name in added:
+            typer.echo(t("Imported {name}.", name=printable(name)))
+        for line in left:
+            typer.echo(printable(t("Left out: {problem}", problem=line)), err=True)
 
     @app.command("feedback")
     def feedback_cmd(
