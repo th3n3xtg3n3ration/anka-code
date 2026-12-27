@@ -73,6 +73,7 @@ from anka.cli import (
     keys_console,
     language,
     log_cmd,
+    mcp_console,
     packages_cmd,
     parts_console,
     recipe_console,
@@ -282,7 +283,7 @@ class AnkaInteractiveShell:
                 "/language": lambda: language.LANGUAGES,
                 "/login": self._login_providers,
                 "/queue": lambda: ("add", "cancel"),
-                "/mcp": lambda: ("restart",),
+                "/mcp": lambda: ("add", "list", "remove", "restart"),
                 "/comments": lambda: ("everyone",),
                 "/memory": lambda: ("add", "remove", "edit", "check", "history", "restore"),
                 "/spec": lambda: (
@@ -331,6 +332,7 @@ class AnkaInteractiveShell:
         queue = TaskStore.open_read_only(self.store.path)
         self.view.activity.read_queue = lambda: queue.counts(self.root_path).get(RUNNING, 0)
         self.mcp = McpHub(self.cfg.mcp_servers, self.root_path)
+        self.mcp.ask = mcp_console.answerer(self)
         # What Anka noted about this project; None when the user switched that off.
         self.notes = Notes(self.root_path) if self.cfg.memory else None
         self.agent = Agent(
@@ -3535,8 +3537,10 @@ class AnkaInteractiveShell:
             free.record_consent(provider, answer == "yes")
 
     async def _command_mcp(self, argument: str) -> None:
+        if await mcp_console.command(self, argument):
+            return
         if argument not in {"", "restart"}:
-            raise RuntimeError(t("Usage: {usage}", usage="/mcp [restart]"))
+            raise RuntimeError(t("Usage: {usage}", usage="/mcp [add|list|remove|restart]"))
         if not self.mcp.servers:
             where = self.config_mgr.global_config_path
             self.console.print(

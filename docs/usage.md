@@ -208,7 +208,7 @@ Each step appears above a prompt that stays open.
 | `/language [code]` | Language of the console: `en`, `tr`, `de`, `es`, `fr`, `it`, `pt`, `ru`, `zh`, `ja`, `ko` |
 | `/login [provider]` | Save a provider API key |
 | `/logout provider` | Remove a saved API key from this computer, after a yes. An environment variable with the key is only named: remove it in your shell |
-| `/mcp [restart]` | Tools from MCP servers, and starting them again |
+| `/mcp [add\|list\|remove\|restart]` | Tools from MCP servers. `/mcp add` adds one from a pasted command, an address or a JSON block, after a yes; `/mcp list` shows well-known servers made by others; `/mcp remove NAME` and `/mcp restart NAME` touch only that server; `/mcp` and `/mcp restart` work as before |
 | `/skills` | The skills Anka can use |
 | `/agents` | Your own agents, and the sub-agents of this session |
 | `/permissions` | What you allowed for good, and taking it back |
@@ -1952,8 +1952,31 @@ are taken for the tool that does the same, when that tool is on offer.
 
 ## MCP servers
 
-MCP servers give Anka further tools, such as a database or an issue tracker. Add
-them to `~/.anka/anka.yaml`:
+MCP servers give Anka further tools, such as a database or an issue tracker.
+
+In the console, a plain sentence or a pasted line adds one. `/mcp add` reads a command
+(`npx -y @modelcontextprotocol/server-filesystem ~/docs`), an address
+(`https://mcp.example.com/mcp`), the JSON block a server's guide prints, or a
+`claude mcp add` or `codex mcp add` line. Anka shows what it will keep and that the
+program starts with your rights, with the look-alike warnings for packages, and asks
+before it writes anything. After a yes it adds only the server's own lines to
+`~/.anka/anka.yaml` and starts only that server. The name comes from the command, or
+`--as NAME` sets it: `/mcp add --as docs https://example.com/mcp`.
+
+A value that looks like a key is never written into the file. Put the key in your
+environment and write the name of the variable: `--env TOKEN=${DOCS_TOKEN}`. A key in the
+pasted text is refused, and the text is not sent to the model.
+
+`/mcp list` shows well-known servers, made by others, with what each one needs, such as
+`filesystem` (the folders after its name), `fetch`, `git`, `playwright`, `context7`, or
+`github` (a sign-in). `/mcp remove NAME` asks first and then stops the server's tools.
+
+A server can ask you something during a call, such as your name or a choice. Anka shows
+who asks and the text the server sends, then the fields one after the other. You can say
+no or cancel. A server asking for a password or a token is refused without a question. In
+an unattended run nobody answers, so the question is declined.
+
+Servers are written by hand in `~/.anka/anka.yaml` as well:
 
 ```yaml
 mcp_servers:

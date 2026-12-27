@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import difflib
 import os
+import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -254,6 +255,87 @@ def plan(path: Path, key: str, text: str) -> Tuple[Change, Optional[str], str]:
     after = yaml.safe_dump(updated, sort_keys=False, allow_unicode=True)
     before = path.read_text(encoding="utf-8") if path.exists() else None
     return Change(key, old, new, question), before, after
+
+
+def plan_server(
+    path: Path, name: str, server: Optional[Dict[str, Any]]
+) -> Tuple[Optional[str], str]:
+    """The file's text before, and after one MCP server is added (a dict) or removed (None).
+
+    Only the server's own lines are inserted or deleted; every other line stays as the user wrote
+    it. A block that is not in the usual form is refused, and the user changes it by hand.
+    Nothing is written here.
+    """
+    if _read(path) is None:
+        raise SettingsError(
+            t(
+                "{file} has comments: /config would write it again without them. Change it by hand.",
+                file=str(path),
+            )
+        )
+    before = read_text(path)
+    lines = (before or "").splitlines(keepends=True)
+    if server is None:
+        lines = _without_server(lines, name)
+    else:
+        lines = _with_server(lines, name, server)
+    after = "".join(lines)
+    try:
+        AnkaCLIConfig.model_validate(yaml.safe_load(after) or {})
+    except (ValidationError, yaml.YAMLError) as exc:
+        problem = " ".join(str(exc).split())[:300]
+        raise SettingsError(t("The server is not valid: {problem}", problem=problem)) from exc
+    return before, after
+
+
+SERVERS_LINE = re.compile(r"^mcp_servers:[ \t]*$")
+EMPTY_SERVERS_LINE = re.compile(r"^mcp_servers:[ \t]*\{[ \t]*\}[ \t]*$")
+
+
+def _block_end(lines: List[str], start: int) -> int:
+    """The first line after ``start`` that is not indented: the end of the block that starts there."""
+    end = start + 1
+    while end < len(lines) and (lines[end].strip() == "" or lines[end].startswith(" ")):
+        end += 1
+    while end > start + 1 and lines[end - 1].strip() == "":
+        end -= 1
+    return end
+
+
+def _with_server(lines: List[str], name: str, server: Dict[str, Any]) -> List[str]:
+    dumped = yaml.safe_dump({name: server}, sort_keys=False, allow_unicode=True)
+    block = ["  " + line + "\n" for line in dumped.splitlines()]
+    if lines and not lines[-1].endswith("\n"):
+        lines = [*lines[:-1], lines[-1] + "\n"]
+    for index, line in enumerate(lines):
+        if SERVERS_LINE.match(line.rstrip("\n")):
+            end = _block_end(lines, index)
+            return [*lines[:end], *block, *lines[end:]]
+        if EMPTY_SERVERS_LINE.match(line.rstrip("\n")):
+            return [*lines[:index], "mcp_servers:\n", *block, *lines[index + 1 :]]
+        if line.startswith("mcp_servers:"):
+            raise SettingsError(
+                t("The servers are written in a form Anka does not change: change it by hand.")
+            )
+    return [*lines, "mcp_servers:\n", *block]
+
+
+def _without_server(lines: List[str], name: str) -> List[str]:
+    """The lines without one server; the block itself goes when no other server is left in it."""
+    index = next((i for i, line in enumerate(lines) if SERVERS_LINE.match(line.rstrip("\n"))), None)
+    if index is None:
+        return lines
+    end = _block_end(lines, index)
+    keys = [i for i in range(index + 1, end) if re.match(r"^ {2}\S", lines[i])]
+    starts = [i for i in keys if re.match(rf"^ {{2}}{re.escape(name)}:", lines[i])]
+    if not starts:
+        return lines
+    first = starts[0]
+    stop = next((i for i in keys if i > first), end)
+    kept = lines[:first] + lines[stop:]
+    if any(i not in range(first, stop) for i in keys):
+        return kept
+    return kept[:index] + kept[index + 1 :]  # No server is left: the empty block goes too.
 
 
 def read_text(path: Path) -> Optional[str]:
