@@ -292,3 +292,58 @@ after you said yes to that file. Where it cannot hide them:
 - A value is read from the key store once per session, at the first tool result. A value saved
   while the session runs is added when it is used. Without a key store nothing is read, and the
   calls go on.
+## Notes about you
+
+- Notes about you (all your projects) are listed, changed and removed in `/memory`, but `/memory check` does not look at them: nothing in a project shows that one is gone or doubled.
+- `/memory history` and `/memory restore` cover the project's notes only.
+- They are not searched by meaning; the whole list is in the model's instructions, up to 20 notes.
+- Pointing back finds words by shared word beginnings, not by meaning: "the price" does not find "cost". Only the newest 200 conversations of the folder are searched, and a conversation over 20 MB is skipped. Turkish endings are cut by the first five letters, so a short word can match a different one.
+
+## Folders outside the project
+
+- `/folder` searches text only, and only the folders you add. Office files, PDFs and documents are not read yet.
+- The model searches these folders only with the search tool's `where: added`, as plain words that must all be on one line; a search with no `where` never reads them. Office files and PDFs are not read.
+- Up to 2,000 files and 300 KB a file are read per search; `find` shows at most 50 lines.
+- `/sources` lists folders first and pages after them, and numbers them in that order; the old `/source` and `/folder` keep their own numbers.
+- The plain sentences (`/sources`, `/forget`, `/memory about`, `/memory personal`, `/rule`, `/skill`, `/overview`, `/guidance`) are matched by fixed patterns in English and Turkish only, and not in the other languages. Other wordings go to the model, which cannot run these commands: it is not told about them.
+- `/forget` matches words against each note's text; when several notes hold the words, it asks which one. A note can be taken back with `/memory history`.
+- Guidance is fitted to a quarter of the model's window, in characters at four to a token; the window of a model that does not report one is taken as 32,000 tokens. The instruction files keep their own fixed limit of 60,000 characters, which does not depend on the window.
+
+## Web pages as sources
+
+- A page is read as text only (scripts and styles are left out); pictures, tables and logins are not. Redirects to another address are not followed.
+- Pages are not read again on their own; `/source update` needs your yes.
+- The model searches kept pages only through the same `where: added` search, in the text kept when you added them; it never fetches a page while searching.
+
+## Finding memories by meaning
+
+- Only with an embedding model that Ollama on this computer has installed; without one, `/memory find` is word search only.
+- The vectors are made again on every search (no cache). The score cut-off is set by hand and not measured yet.
+- Only the notes are searched, not conversations or files.
+
+## Rules loaded by name
+
+- `/rule` loads a rule into the conversation as reference text, not as project instructions. It is a message in this conversation, so it is saved with it and can be shortened by a summary; it is not part of the instructions the model gets at the start.
+- A rule that fits the request is not loaded by itself yet; only the name starts it.
+
+## Adding one skill
+
+- `/skill add` takes a local folder only. Adding a skill from a repository address is not done yet; `anka plugin add` still takes a whole repository.
+- The skill's scripts run only as the agent's own commands run, under the same permissions. Adding a skill does not run anything.
+
+## A skill's own server
+
+- The server is asked for with `/skill server` only; nothing starts when a skill is loaded or added.
+- A skill of a plugin takes the plugin's name with a colon, which a server name cannot have; such a skill is refused for a server.
+
+## Guidance from web addresses
+
+- Only the accepted text is given to the model, under its own heading; a proposal never is.
+- A page that is fetched is read as text only, the same as a web source; redirects to another address are not followed.
+- Nothing is fetched again on its own; `refresh` needs your yes.
+
+## Standing overview
+
+- The overview names files and commands only; it does not describe code, and `/init` does not write it yet.
+- It is not rewritten on its own; `/overview` needs your yes each time.
+- Only the first 5,000 files count, and only the first 40 top-level names are listed.

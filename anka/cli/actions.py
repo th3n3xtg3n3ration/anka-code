@@ -172,6 +172,18 @@ ACTIONS: Dict[str, Action] = {
     "mode_ask": Action("/mode", "ask", ASK, "ask before edits"),
     "mode_plan": Action("/mode", "plan", ASK, ""),
     "mode_auto": Action("/mode", "auto", ASK, "auto edits"),
+    # Plain sentences only (anka/cli/plain_words.py): none of these is named to the model.
+    "sources_add": Action("/sources", "add ", SHOW, "", True, small_only=True),
+    "sources_find": Action("/sources", "find ", SHOW, "", True, small_only=True),
+    "sources_list": Action("/sources", "", SHOW, "", small_only=True),
+    "memory_about": Action("/memory", "about", SHOW, "", small_only=True),
+    # Asks which note when the words do not name one; it removes only what the user chose.
+    "memory_forget": Action("/forget", "", SHOW, "", True, small_only=True),
+    "remember_all": Action("/memory", "personal ", ASK, "", True, small_only=True),
+    "rule": Action("/rule", "", SHOW, "", True, small_only=True),
+    "skill_add": Action("/skill", "add ", SHOW, "", True, small_only=True),
+    "overview": Action("/overview", "", SHOW, "", small_only=True),
+    "guidance_add": Action("/guidance", "add ", SHOW, "", True, small_only=True),
 }
 
 # Asked for nothing when this is the first tool call of a request the user typed.

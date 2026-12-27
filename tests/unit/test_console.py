@@ -20,6 +20,7 @@ from prompt_toolkit.output import DummyOutput
 from rich.console import Console
 
 from anka.agent.engine import RewindPoint
+from anka.agent.notes import Notes
 from anka.agent.tools import ToolOutcome
 from anka.cli import shell as shell_module
 from anka.cli import ways, worktree
@@ -84,7 +85,8 @@ def test_every_command_has_a_handler_and_help(console_shell):
     for command in COMMAND_LIST:
         assert callable(console_shell.handlers[command.name])
         assert command.name in help_text
-    assert len(COMMANDS) == len(COMMAND_LIST)
+    # The old names /source and /folder are typed still, and not listed.
+    assert set(COMMANDS) - {command.name for command in COMMAND_LIST} == {"/source", "/folder"}
 
 
 def test_short_help_lists_the_common_commands_and_says_how_many_more(console_shell):
@@ -777,7 +779,8 @@ def test_notes_go_into_the_file_the_project_has(console_shell, monkeypatch):
     text = Path("CLAUDE.md").read_text(encoding="utf-8")
     assert text == "# Rules\n\nBe kind.\n\n## Notes\n\n- use tabs\n- run make check\n"
     console_shell.run("/remember answer briefly")
-    assert "- answer briefly" in (config_root() / "AGENTS.md").read_text(encoding="utf-8")
+    assert "answer briefly" in Notes.about_user().all()
+    assert not (config_root() / "AGENTS.md").exists()
     assert not Path("AGENTS.md").exists()
     with pytest.raises(RuntimeError, match="Usage"):
         console_shell.run("/remember")

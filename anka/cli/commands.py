@@ -86,10 +86,40 @@ COMMAND_LIST = (
     Command("/init", "Write AGENTS.md: what Anka should know about this project", "Work"),
     Command("/remember", "Note something for all later conversations", "Work", "<note>"),
     Command(
+        "/overview",
+        "A standing overview of the project, made without a model; check says when it is old",
+        "Work",
+        "[check]",
+    ),
+    Command(
+        "/guidance",
+        "Project guidance from web addresses: fetched once; a text counts only after your yes",
+        "Work",
+        "[add <address>|accept <number>|refresh <number>|remove <number>]",
+    ),
+    Command(
+        "/rule",
+        "Rule files kept for you to name: list them, or load one into this conversation",
+        "Work",
+        "[number|name]",
+    ),
+    Command(
+        "/sources",
+        "Your sources: folders outside the project and web pages you added; list, add a path or an address, find, update, remove",
+        "Work",
+        "[add <path or address>|find <words>|update <number>|remove <number>]",
+    ),
+    Command(
+        "/forget",
+        "Remove a note that these words name, or ask which one; the history can take it back",
+        "Work",
+        "[words]",
+    ),
+    Command(
         "/memory",
         "Notes Anka wrote about this project, and removing or changing them",
         "Work",
-        "[add|remove|edit] …",
+        "[add|remove|edit|find] …",
     ),
     Command("/retry", "Send the last request again", "Work"),
     Command(
@@ -341,7 +371,12 @@ COMMAND_LIST = (
     ),
 )
 
-COMMANDS: Dict[str, Command] = {command.name: command for command in COMMAND_LIST}
+# Older names that still work when typed, and are not listed: /sources replaces both.
+OLD_NAMES = (
+    Command("/source", "Same as /sources, for web pages", "Work"),
+    Command("/folder", "Same as /sources, for folders", "Work"),
+)
+COMMANDS: Dict[str, Command] = {command.name: command for command in (*COMMAND_LIST, *OLD_NAMES)}
 # The keys of the console, for /help and for "?" in the empty box.
 KEYS = (
     ("Enter while Anka works", "Add to the request; Anka reads it at the next step"),

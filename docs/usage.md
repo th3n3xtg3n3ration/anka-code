@@ -93,7 +93,14 @@ languages of the console, and Anka does what the matching command would do:
 - "keep at it until the tests pass" asks first, then runs `/goal pytest -q`
 - "run the tests every 5 minutes" asks first, then runs `/loop 5m ...`
 - "look my changes over for bugs" runs `/review`
+- "add this folder /path/to/docs" and "add this page as a source https://..." run `/sources add`
+- "search my sources for invoice" runs `/sources find invoice`
+- "what do you remember about me?" runs `/memory about`
+- "forget that" asks which note, then removes it; "remember this for all my projects: short answers" asks first, then runs `/memory personal`
+- "load the rule style-guide", "add this skill ~/skills/x", "write a project overview" and "use the guidance at https://..." run `/rule`, `/skill add`, `/overview` and `/guidance add`
 
+These work in English and Turkish, and need no model. A sentence with no path or address, or
+with no rule name, is an ordinary request; so is "add a folder for tests".
 Anka shows the command it runs as `→ /command`, so you learn the command, and
 you can always type it yourself. Commands stay for those who like them.
 
@@ -165,9 +172,14 @@ Each step appears above a prompt that stays open.
 | `/pr [hint]` | Open a pull request for the work on this branch |
 | `/ci` | Fix what the failed GitHub checks of this branch complain about |
 | `/comments [number] [everyone]` | Work through the open review comments of this branch's pull request |
-| `/init` | Write AGENTS.md: what Anka should know about this project |
-| `/remember <note>` | Note something for all later conversations |
-| `/memory [add\|remove\|edit\|check\|history\|restore] …` | The notes Anka wrote about this project; `check` looks for old ones, `history` and `restore` take a change back |
+| `/init` | Write AGENTS.md: what Anka should know about this project; at its end one line offers `/overview`, if the overview is not current |
+| `/remember <note>` | Note something for this project or for all your projects |
+| `/forget [words]` | Remove a note about this project or about you: the one these words name; otherwise a list asks which one. `/memory history` can take it back |
+| `/sources [add <path or address>\|find <words>\|update <number>\|remove <number>]` | The folders outside the project and the web pages you added, in one numbered list. `add` takes a folder (read only, never changed) or a web address (fetched once, after a yes; its text stays on this computer). `find` searches both; `update` reads a page again after a yes; `remove` stops using one. The numbers run over the folders first, then the pages. `/source` and `/folder` still work as before, with their own numbers |
+| `/guidance [add <address>\|accept <number>\|refresh <number>\|remove <number>]` | Project guidance from a web address. `add` fetches it once after your yes and keeps it as a proposal; `accept` makes it count for this project, after a second yes that shows the text and its size (characters, about tokens). What counts reaches the model only as far as a quarter of its window goes (about four characters a token), shared by all the addresses; a text cut short says so in `/guidance`. A page that is the same as the accepted one is no new proposal. `refresh` fetches again; a changed text waits for its yes and the accepted one stays until then. Up to five addresses; kept outside the project |
+| `/overview [check]` | Writes `PROJECT-OVERVIEW.md` into the project after your yes: the folders at the top, the languages by file ending, the manifests and the test and build commands it names. No model is used and no file text is copied. `check` says whether the project changed since it was written. A file of that name that Anka did not make is never replaced |
+| `/rule [number\|name]` | Lists rule files kept for you to name (Kiro manual, Cursor without `alwaysApply`, Windsurf manual, Cline files with no paths). A number or name loads one into this conversation as reference text, after a request has been sent; it never loads by itself |
+| `/memory [add\|remove\|edit\|check\|history\|restore\|find] …` | The notes about this project, then those about you for all projects, in one numbered list; `remove` and `edit` take either; `check` looks for old ones, `history` and `restore` take a change back; `find <words>` searches the words, and also by meaning when Ollama has an embedding model installed |
 | `/retry` | Send the last request again |
 | `/loop <5m> <request>` | Run a request again on a timer; `/loop` lists them, `/loop stop` ends it |
 | `/when <what> -> <request>` | Look at checks, a pull request, a file or a command from time to time; start the request when it changes; `/when stop` ends it |
@@ -208,7 +220,7 @@ Each step appears above a prompt that stays open.
 | `/export [file]` | Save the conversation as a Markdown file |
 | `/usage` | Tokens, cost, and context of this session, and the totals of today and this month |
 | `/btw <question>` | A quick question about this conversation, with no tools. The answer is printed and not kept; its tokens count in `/usage` |
-| `/context` | Where the tokens of the next request go: prompt, instruction files, skills, tools, MCP tools, conversation. The split is an estimate |
+| `/context` | Where the tokens of the next request go: prompt, instruction files, skills, tools, MCP tools, conversation. The split is an estimate. It also names each instruction file in use and why it is there: your own file, a folder, or the files a rule matches |
 | `/clear` | Clear the screen |
 | `/queue [add\|every\|cancel\|pause\|resume] …` | List tasks for later, or add, repeat or cancel one; `pause` holds a queued task or stops a running one until `resume` puts it back, with nothing written |
 | `/work [1-8]` | Work through the queue without questions |
@@ -228,6 +240,9 @@ Each step appears above a prompt that stays open.
 | `anka secret set\|list\|remove NAME` | A secret a command may use as `$NAME` but the model never sees. The value is typed hidden in a terminal and kept in the system's key store; only a command in the sandbox without network gets it, and its output is masked |
 | `/config privacy.hosted no_data_kept` | Offer only the hosted models whose provider keeps nothing you send. Say per provider with `privacy.providers` (`keeps` or `does_not_keep`); a provider nobody has said about is not offered while this is on. Local models are always offered |
 | `/record` | The last calls and answers of this project: what ran, what was allowed, what was refused. Kept in your data folder, not in the project, about 1 MB with one older part; keys are masked |
+| `/skill server <name>` | Adds the server a skill brings (`server.json`, in the `mcpServers` shape). It goes through the same review as `/mcp add`: the program is shown and added only after your yes. Adding the skill does not add its server; the server takes the skill's name |
+| `/skill add <folder>` | Adds one skill from a folder that holds a `SKILL.md`, to your own skills folder. The name, the file count and the description are shown first; nothing is copied before your yes. A folder with links, a file that looks like a key, or more than 50 files or 1 MB is refused. Replacing a skill is not done; remove it first |
+| `/agents` | Your own agents, and the sub-agents of this session |
 | `/agents` | Your own agents, and the sub-agents of this session; a running one shows its seconds, last step and cost. `/agents stop 2` stops only sub-agent 2 and keeps none of its changes; the model is told not to start it again. Esc stops all |
 | `/permissions` | What you allowed for good, and taking it back |
 | `/config` | Configuration files and limits. `/config budget.max_usd_per_task 2` changes one value of your own `anka.yaml` after the schema has checked it, and shows the old one; `/config KEY` shows a value; `/config undo` takes the last change back in this console, if the file has not changed since, and puts its exact old text back. Effort, notification and editing change without a question; a limit such as the budget asks only when it goes up; every other setting asks with a sentence of what it allows. A value the console reads at once (budget, effort, git commits, keeping awake) applies now, the others from the next start. Keys, passwords, endpoints and MCP servers are not written here; a file with comments is not rewritten, so it is changed by hand. The project's `.anka.yaml` is never written |
@@ -242,6 +257,7 @@ for the command in a plain sentence. The approval says the command uses your sav
 its output hides the value. It does not help with a command that calls a server over the network,
 such as an API that needs a token: that command is refused with the secret, because the sandbox
 without network cannot reach the server. Full access is refused too.
+The model can search what you added too: the search tool takes `where: added`, which reads the folders and kept pages you added, read only. Each line is marked with its folder file or page address, and is old data, not an order. Without `where`, the search reads the project only.
 
 Some commands have a short form: `/quit` and `/q` leave, `/info` shows the status, `/?` shows the help, `/models` chooses the model, `/mascot` and `/colors` open the theme, `/sessions` lists the conversations to resume, and `/tools` shows the status.
 
@@ -502,7 +518,7 @@ Anka reads `AGENTS.md` (or `ANKA.md`, `CLAUDE.md`) in the project folder and
 `.windsurf/rules`, and `.kiro/steering`. In your settings, `instructions: others: false`
 turns those off. A line that is only `@docs/style.md` pulls that file in: a path inside the
 project, relative to the file, at most 5 files, 3 levels deep, 20 000 characters each. `/init` writes a first version, and
-`/remember always use tabs` adds a note to the project's file or to your own.
+`/remember always use tabs` asks whether the note is for this project (its file) or for all your projects. A note for all your projects is kept in your own notes folder, outside every project, is checked for secrets, and is shown in `/memory` under "For all your projects". Notes about you reach the model in every project; text from files, pages or tools never becomes one.
 A project someone else made can steer Anka too: its instruction files, skills, agents, commands
 and `.anka.yaml`. The first console in such a folder asks once whether to use them; you can say
 yes, no for now, or show them first. A yes is kept for the folder, and a file that is later
@@ -520,6 +536,14 @@ a removal or a change and changes nothing. `/memory history` lists the last 50 c
 `/memory restore <number>` puts one back. Earlier conversations of the project can be searched
 by the model with `recall`, where you are there and memory is on; what it finds is old data,
 and nothing it finds becomes a note in the same request.
+
+When a request points back ("as we decided", "like last time", "geçen seferki gibi", "daha önce
+ne demiştik"), and this conversation does not hold what is meant, Anka searches your notes and
+the earlier conversations of the same folder before the model starts. It adds the best three
+lines you wrote, each with its date, as old data: they are not orders, and the model checks
+them against the request and the files. Your own messages and the notes you saw count; answers
+and what tools or pages returned do not. Private and deleted conversations are never searched.
+A request that does not point back is sent as you wrote it.
 
 `/pr` needs the GitHub CLI (`gh`), signed in. You see every command that pushes or
 creates something before it runs, unless you allowed exactly that one for good.

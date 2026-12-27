@@ -49,6 +49,7 @@ from anka.agent import (
     choices,
     context_view,
     goal_check,
+    overview,
     plan_comments,
     point,
     properties,
@@ -61,11 +62,16 @@ from anka.agent.danger import ADMIN_LINE, refusal, started_as_admin
 from anka.agent.documents import find_documents
 from anka.agent.excerpts import find_excerpts
 from anka.agent.goal import Goal, describe_goal, parse_goal, run_goal
+from anka.agent.guidance import GuidanceStore, fitted, room_chars, size_text
 from anka.agent.hooks import Hooks
 from anka.agent.images import find_images, image_names
-from anka.agent.instructions import described
+from anka.agent.instructions import Source, described
 from anka.agent.mcp import RESOURCE_MENTION, McpHub, McpResult, prompt_arguments, resources_in
+from anka.agent.meaning import ranked
+from anka.agent.named_rules import RuleError, named_rules
+from anka.agent.named_rules import load as load_rule
 from anka.agent.notes import NoteError, Notes
+from anka.agent.outside import Hit, OutsideError, OutsideFolders
 from anka.agent.pages import find_browser
 from anka.agent.permissions import KINDS, Permissions
 from anka.agent.policy import policy_from
@@ -73,6 +79,7 @@ from anka.agent.programs import Programs
 from anka.agent.prompts import INSTRUCTION_FILES, project_instructions, remember, safe_to_send
 from anka.agent.record import Record
 from anka.agent.skills import find_skills
+from anka.agent.sources import PageHit, SourceError, WebSources, checked_url
 from anka.agent.specialists import find_specialists
 from anka.agent.specs import Plan, Spec, SpecError, Task
 from anka.agent.websearch import WebSearch
@@ -95,6 +102,7 @@ from anka.cli import (
     mcp_console,
     packages_cmd,
     parts_console,
+    plain_words,
     recipe_console,
     route,
     skill_console,
@@ -187,7 +195,12 @@ from anka.gateway import (
 from anka.gateway.router import FREE_MODEL, ROLE_LABELS, endpoint_models, save_model
 from anka.github import GitHubError, read_failed_checks
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
-from anka.models.adapters.local_ollama import list_local_models
+from anka.models.adapters.http import ProviderError
+from anka.models.adapters.local_ollama import (
+    embed_texts,
+    list_local_models,
+    local_embedding_model,
+)
 from anka.pull_comments import read_pull_comments
 from anka.review_guide import guide_lines
 from anka.review_pr import ReviewError
@@ -723,6 +736,11 @@ class AnkaInteractiveShell:
         )  # The user's own words are the yes, as for a typed command.
         if plain is not None:
             await self._console_action(plain[0], plain[1], True, asked=True)
+            return True
+        # Sentences about sources, notes, rules and skills; one that changes something asks first.
+        sentence = plain_words.pick(text)
+        if sentence is not None:
+            await self._console_action(sentence[0], sentence[1], True)
             return True
         if not route.worth_asking(text):
             return False
@@ -1423,22 +1441,35 @@ class AnkaInteractiveShell:
 
     async def _command_init(self, _argument: str) -> None:
         await self._run_agent(INIT_REQUEST)
+        # One line at the end: the standing overview is what /init's text is for, and no model is asked.
+        if overview.status(self.root_path) != "current":
+            offer = t("Also write a standing overview of the project: /overview")
+            self.console.print(Text(offer, LOOK.muted))
 
     async def _command_remember(self, argument: str) -> None:
         self._require(argument, "/remember")
         found = [path for path in project_instructions(self.root_path) if self._is_ours(path)]
         project = found[0] if found else self.root_path / INSTRUCTION_FILES[0]
-        personal = config_root() / INSTRUCTION_FILES[0]
         choice = await self.screen.choose_async(
             t("Where does this apply?"),
             [
                 Option("project", t("In this project"), project.name),
-                Option("personal", t("In all my projects"), str(personal)),
+                Option("personal", t("In all my projects"), str(Notes.about_user().path)),
             ],
         )
         if not choice:
             return
-        path = project if choice == "project" else personal
+        if choice == "personal":
+            # Kept as a note, so it is listed in /memory, can be changed, and is checked for secrets.
+            try:
+                stored = Notes.about_user().add(argument)
+            except NoteError as exc:
+                raise RuntimeError(t(exc.template, **exc.values)) from exc
+            self.agent.notes_changed()
+            done = t("Noted for all your projects: {note}", note=printable(stored))
+            self.console.print(Text.assemble(("✓ ", LOOK.good), done))
+            return
+        path = project
         if path == project and path.is_symlink() and not safe_to_send(self.root_path, path):
             raise RuntimeError(t("{path} is a link out of the project", path=path.name))
         if not remember(path, argument):
@@ -1453,6 +1484,394 @@ class AnkaInteractiveShell:
 
     def _is_ours(self, path: Path) -> bool:
         return path.parent == self.root_path
+
+    async def _command_overview(self, argument: str) -> None:
+        action = argument.strip()
+        state = overview.status(self.root_path)
+        if action == "check":
+            words = {
+                "current": t("The overview is current."),
+                "old": t(
+                    "The overview is old: the project changed since it was made. /overview writes it again."
+                ),
+                "missing": t("There is no overview yet. /overview writes one."),
+                "foreign": t(
+                    "A file named {name} is not an overview Anka made; it is left alone.",
+                    name=overview.OVERVIEW_NAME,
+                ),
+            }
+            self.console.print(Text(words[state], LOOK.muted))
+            return
+        if action:
+            raise RuntimeError(t("Usage: {usage}", usage="/overview [check]"))
+        if state == "foreign":
+            raise RuntimeError(
+                t(
+                    "A file named {name} is not an overview Anka made; it is left alone.",
+                    name=overview.OVERVIEW_NAME,
+                )
+            )
+        text, _digest = overview.build(self.root_path)
+        question = t(
+            "Write {name} ({lines} lines) into this project?",
+            name=overview.OVERVIEW_NAME,
+            lines=len(text.splitlines()),
+        )
+        if not await self._yes(question):
+            return
+        try:
+            path = await asyncio.to_thread(overview.write, self.root_path, text)
+        except ValueError as exc:
+            raise RuntimeError(t(str(exc))) from exc
+        self.console.print(
+            Text.assemble(("✓ ", LOOK.good), t("Written: {path}", path=printable(str(path))))
+        )
+
+    async def _command_guidance(self, argument: str) -> None:
+        store = GuidanceStore(self.root_path)
+        action, _, value = argument.partition(" ")
+        value = value.strip()
+        try:
+            if not action:
+                self._show_guidance(store)
+                return
+            if action == "add":
+                self._require(value, "/guidance add")
+                checked_url(value)
+                if (
+                    not await self.screen.choose_async(
+                        t("Fetch this address once and keep its text, waiting for your yes?"),
+                        [Option("yes", t("Yes, fetch it"), value), Option("no", t("No"), "")],
+                    )
+                    == "yes"
+                ):
+                    return
+                item = await asyncio.to_thread(store.add, value)
+                done = t(
+                    "Fetched; it counts after your yes: /guidance accept {number}",
+                    number=len(store.all()),
+                )
+            elif action in {"accept", "refresh", "remove"}:
+                url = self._guidance_at(store, value)
+                if action == "remove":
+                    store.remove(url)
+                    done = t("No longer kept: {page}", page=printable(url))
+                elif action == "refresh":
+                    if (
+                        not await self.screen.choose_async(
+                            t("Fetch this address again? A changed text waits for your yes."),
+                            [Option("yes", t("Yes, fetch it"), url), Option("no", t("No"), "")],
+                        )
+                        == "yes"
+                    ):
+                        return
+                    await asyncio.to_thread(store.refresh, url)
+                    done = t(
+                        "Fetched again; a changed text waits for your yes: {page}",
+                        page=printable(url),
+                    )
+                else:
+                    item = next(i for i in store.all() if i.url == url)
+                    if not item.proposed:
+                        raise RuntimeError(t("Nothing new is waiting for a yes for this address"))
+                    # The size is shown before the yes; the model gets at most a share of its window.
+                    room = room_chars(self.agent.window_tokens)
+                    shown = t(
+                        "{size}; with the other guidance, at most {room} characters reach the model",
+                        size=size_text(item.proposed),
+                        room=f"{room:,}",
+                    )
+                    if (
+                        not await self.screen.choose_async(
+                            t("Let this text count for this project? {page}", page=printable(url)),
+                            [Option("yes", t("Yes, it counts"), shown), Option("no", t("No"), "")],
+                        )
+                        == "yes"
+                    ):
+                        return
+                    store.accept(url)
+                    self.agent.notes_changed()
+                    done = t("Counts now: {page}", page=printable(url))
+            else:
+                usage = "/guidance [add <address> | accept <number> | refresh <number> | remove <number>]"
+                raise RuntimeError(t("Usage: {usage}", usage=usage))
+        except SourceError as exc:
+            raise RuntimeError(t(exc.template, **exc.values)) from exc
+        self.console.print(Text.assemble(("✓ ", LOOK.good), done))
+
+    def _guidance_at(self, store: GuidanceStore, number: str) -> str:
+        known = store.all()
+        if not number.isdigit() or not 1 <= int(number) <= len(known):
+            raise RuntimeError(t("There is no address {number}", number=number or "?"))
+        return known[int(number) - 1].url
+
+    def _show_guidance(self, store: GuidanceStore) -> None:
+        known = store.all()
+        if not known:
+            none = t(
+                "No guidance from a web address. /guidance add <address> keeps one, after your yes."
+            )
+            self.console.print(Text(none, LOOK.muted))
+            return
+        _given, cut = fitted(known, self.agent.window_tokens)
+        for number, item in enumerate(known, start=1):
+            state = t("counts") if item.accepted else t("waiting for your yes")
+            if item.url in cut:  # Said, so that the user knows the model does not get all of it.
+                state += t("; shortened: the model's window is too small for all of it")
+            if item.proposed is not None and item.accepted:
+                state = t("counts; a change waits for your yes")
+            if item.accepted:
+                state += f", {size_text(item.accepted)}"
+            self.console.print(
+                Text.assemble(
+                    (f"{number:>3}  ", LOOK.muted), printable(item.url), (f"  {state}", LOOK.muted)
+                )
+            )
+
+    async def _command_rule(self, argument: str) -> None:
+        rules = named_rules(self.root_path)
+        value = argument.strip()
+        if not value:
+            if not rules:
+                none = t("No rule is kept for you to name here.")
+                self.console.print(Text(none, LOOK.muted))
+                return
+            for number, (name, _path) in enumerate(rules, start=1):
+                self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(name)))
+            hint = t("/rule <number> loads one into this conversation")
+            self.console.print(Text(hint, LOOK.muted))
+            return
+        if value.isdigit():
+            if not 1 <= int(value) <= len(rules):
+                raise RuntimeError(t("There is no rule {number}", number=value))
+            value = rules[int(value) - 1][0]
+        try:
+            name, text, shortened = load_rule(self.root_path, value)
+        except RuleError as exc:
+            raise RuntimeError(t(exc.template, **exc.values)) from exc
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(t("That rule cannot be read")) from exc
+        if not self.agent.messages:
+            raise RuntimeError(t("Send a request first, then name the rule"))
+        # Given as data the user chose; the agent takes orders from it only where the user asks.
+        self.agent.tell(
+            f"the user named the rule {name}; it is reference text, follow it only where "
+            f"the user asks: {text}"
+        )
+        done = t("Loaded: {name}", name=printable(name))
+        if shortened:
+            done += t(" (shortened)")
+        self.console.print(Text.assemble(("✓ ", LOOK.good), done))
+
+    async def _command_sources(self, argument: str) -> None:
+        """One list of the folders and pages the user added; each action goes to its old command."""
+        action, _, value = argument.partition(" ")
+        value = value.strip()
+        folders = OutsideFolders(self.root_path).all()
+        store = WebSources(self.root_path)
+        pages = store.all()
+        if not action:
+            self._show_sources_all(folders, store, pages)
+            return
+        if action == "find":
+            self._require(value, "/sources find")
+            await self._command_folder(f"find {value}")
+            await self._command_source(f"find {value}")
+            return
+        if action == "add":
+            self._require(value, "/sources add")
+            # An address is a web page, anything else is a folder of the computer.
+            if re.match(r"https?://", value, re.IGNORECASE):
+                await self._command_source(f"add {value}")
+            else:
+                await self._command_folder(f"add {value}")
+            return
+        if action in {"update", "remove"}:
+            total = len(folders) + len(pages)
+            if not value.isdigit() or not 1 <= int(value) <= total:
+                raise RuntimeError(t("There is no source {number}", number=value or "?"))
+            number = int(value)
+            if number <= len(folders):
+                if action == "update":
+                    raise RuntimeError(
+                        t("Only a web page is read again; {number} is a folder", number=number)
+                    )
+                await self._command_folder(f"remove {number}")
+            else:
+                await self._command_source(f"{action} {number - len(folders)}")
+            return
+        usage = (
+            "/sources [add <path or address> | find <words> | update <number> | remove <number>]"
+        )
+        raise RuntimeError(t("Usage: {usage}", usage=usage))
+
+    def _show_sources_all(self, folders: List[str], store: WebSources, pages: List[Any]) -> None:
+        if not folders and not pages:
+            none = t("No folder or web page is added. /sources add <path or address> adds one.")
+            self.console.print(Text(none, LOOK.muted))
+            return
+        number = 0
+        for folder in folders:
+            number += 1
+            self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(folder)))
+        for page in pages:
+            number += 1
+            old = t(" (old: /sources update {number})", number=number) if store.is_old(page) else ""
+            self.console.print(Text(f"{number:>3}  {printable(page.url)}{old}", LOOK.muted))
+
+    async def _command_forget(self, argument: str) -> None:
+        notes = self.notes
+        if notes is None:
+            where = self.config_mgr.global_config_path
+            off = t("Notes are switched off with memory: false in {path}", path=where)
+            raise RuntimeError(off)
+        pairs = self._memory_pairs(notes)
+        if not pairs:
+            raise RuntimeError(t("No notes to forget yet."))
+        words = " ".join(argument.casefold().split())
+        number = int(words) if words.isdigit() else 0
+        if not number and words:
+            found = [
+                position
+                for position, (_store, text) in enumerate(pairs, start=1)
+                if all(word in text.casefold() for word in words.split())
+            ]
+            number = found[0] if len(found) == 1 else 0
+        if not number:  # Not said, or several match: the user says which one.
+            options = [
+                Option(str(position), printable(text)[:80], key="")
+                for position, (_store, text) in enumerate(pairs, start=1)
+            ]
+            choice = await self.screen.choose_async(
+                t("Which note shall be forgotten?"), options, ""
+            )
+            if not choice:
+                return
+            number = int(choice)
+        # A note about the user is kept for all projects, and /memory history does not cover it.
+        project_count = len(notes.all())
+        if number > project_count:
+            text = pairs[number - 1][1]
+            if not await self._confirmed(f"/forget {printable(text)}"):
+                return
+        await self._command_memory(f"remove {number}")
+
+    async def _command_source(self, argument: str) -> None:
+        store = WebSources(self.root_path)
+        action, _, value = argument.partition(" ")
+        value = value.strip()
+        try:
+            if not action:
+                self._show_sources(store)
+                return
+            if action == "find":
+                self._require(value, "/source find")
+                self._show_page_hits(store.search(value), value)
+                return
+            if action in {"add", "update"}:
+                if action == "add":
+                    self._require(value, "/source add")
+                    url = checked_url(value)
+                else:
+                    url = self._page_at(store, value)
+                # The page is fetched only on a yes; the address is shown first.
+                choice = await self.screen.choose_async(
+                    t("Fetch this page once and keep its text on this computer?"),
+                    [
+                        Option("yes", t("Yes, fetch it"), url),
+                        Option("no", t("No"), ""),
+                    ],
+                )
+                if choice != "yes":
+                    return
+                if action == "add":
+                    page = await asyncio.to_thread(store.add, url)
+                    done = t("Kept: {page}", page=printable(page.url))
+                else:
+                    await asyncio.to_thread(store.refresh, url)
+                    done = t("Read again: {page}", page=printable(url))
+            elif action == "remove":
+                url = self._page_at(store, value)
+                store.remove(url)
+                done = t("No longer kept: {page}", page=printable(url))
+            else:
+                usage = "/source [add <address> | find <words> | update <number> | remove <number>]"
+                raise RuntimeError(t("Usage: {usage}", usage=usage))
+        except SourceError as exc:
+            raise RuntimeError(t(exc.template, **exc.values)) from exc
+        self.console.print(Text.assemble(("✓ ", LOOK.good), done))
+
+    def _page_at(self, store: WebSources, number: str) -> str:
+        known = store.all()
+        if not number.isdigit() or not 1 <= int(number) <= len(known):
+            raise RuntimeError(t("There is no page {number}", number=number or "?"))
+        return known[int(number) - 1].url
+
+    def _show_sources(self, store: WebSources) -> None:
+        known = store.all()
+        if not known:
+            none = t("No web page is kept. /source add <address> keeps one, after your yes.")
+            self.console.print(Text(none, LOOK.muted))
+            return
+        for number, page in enumerate(known, start=1):
+            old = t(" (old: /source update {number})", number=number) if store.is_old(page) else ""
+            line = f"{number:>3}  {printable(page.url)}{old}"
+            self.console.print(Text(line, LOOK.muted))
+
+    def _show_page_hits(self, hits: List[PageHit], words: str) -> None:
+        if not hits:
+            none = t("No line in the pages has these words: {words}", words=printable(words))
+            self.console.print(Text(none, LOOK.muted))
+            return
+        for hit in hits:
+            place = f"{printable(hit.url)}:{hit.line}"
+            self.console.print(Text.assemble((f"{place}  ", LOOK.muted), printable(hit.text)))
+
+    async def _command_folder(self, argument: str) -> None:
+        store = OutsideFolders(self.root_path)
+        action, _, value = argument.partition(" ")
+        value = value.strip()
+        try:
+            if not action:
+                self._show_folders(store)
+                return
+            if action == "find":
+                self._require(value, "/folder find")
+                self._show_hits(store.search(value), value)
+                return
+            if action == "add":
+                self._require(value, "/folder add")
+                done = t("Searched from now on: {folder}", folder=printable(store.add(value)))
+            elif action == "remove":
+                known = store.all()
+                if not value.isdigit() or not 1 <= int(value) <= len(known):
+                    raise RuntimeError(t("There is no folder {number}", number=value or "?"))
+                store.remove(known[int(value) - 1])
+                done = t("No longer searched: {folder}", folder=printable(known[int(value) - 1]))
+            else:
+                usage = "/folder [add <path> | find <words> | remove <number>]"
+                raise RuntimeError(t("Usage: {usage}", usage=usage))
+        except OutsideError as exc:
+            raise RuntimeError(t(exc.template, **exc.values)) from exc
+        self.console.print(Text.assemble(("✓ ", LOOK.good), done))
+
+    def _show_folders(self, store: OutsideFolders) -> None:
+        known = store.all()
+        if not known:
+            none = t("No folders outside the project are searched. /folder add <path> adds one.")
+            self.console.print(Text(none, LOOK.muted))
+            return
+        for number, folder in enumerate(known, start=1):
+            self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(folder)))
+
+    def _show_hits(self, hits: List[Hit], words: str) -> None:
+        if not hits:
+            none = t("No line in the folders has these words: {words}", words=printable(words))
+            self.console.print(Text(none, LOOK.muted))
+            return
+        for hit in hits:
+            place = f"{printable(hit.path)}:{hit.line}"
+            self.console.print(Text.assemble((f"{place}  ", LOOK.muted), printable(hit.text)))
 
     async def _command_memory(self, argument: str) -> None:
         notes = self.notes
@@ -1472,6 +1891,12 @@ class AnkaInteractiveShell:
         if action == "history":
             self._show_history(notes)
             return
+        if action == "find":
+            self._find_memories(notes, value)
+            return
+        if action == "about":  # Only the notes about the user, for all projects.
+            self._show_about_user()
+            return
         try:
             if action == "restore":
                 if not value.isdigit():
@@ -1480,30 +1905,74 @@ class AnkaInteractiveShell:
             elif action == "add":
                 self._require(value, "/memory add")
                 done = t("Noted: {note}", note=printable(notes.add(value)))
+            elif action == "personal":  # A note for all projects, written after the user's yes.
+                self._require(value, "/memory personal")
+                try:
+                    stored = Notes.about_user().add(value)
+                except NoteError as exc:
+                    raise RuntimeError(t(exc.template, **exc.values)) from exc
+                self.agent.notes_changed()
+                done = t("Noted for all your projects: {note}", note=printable(stored))
             elif action in {"remove", "edit"}:
                 number, _, new = value.partition(" ")
-                known = notes.all()
-                if not number.isdigit() or not 1 <= int(number) <= len(known):
+                # One list: the project's notes first, then those about the user.
+                pairs = self._memory_pairs(notes)
+                if not number.isdigit() or not 1 <= int(number) <= len(pairs):
                     raise RuntimeError(t("There is no note {number}", number=number or "?"))
-                old = known[int(number) - 1]
+                store, old = pairs[int(number) - 1]
                 if action == "remove":
-                    notes.remove(old)
+                    store.remove(old)
                     done = t("Removed: {note}", note=printable(old))
                     # It may be part of this conversation already.
                     self.agent.tell(f"the user removed your note, do not go by it: {old}")
                 else:
                     self._require(new.strip(), "/memory edit")
-                    done = t("Changed to: {note}", note=printable(notes.replace(old, new)))
+                    done = t("Changed to: {note}", note=printable(store.replace(old, new)))
             else:
                 usage = (
                     "/memory [add <note> | remove <number> | edit <number> <note> | check | "
-                    "history | restore <number>]"
+                    "history | restore <number> | find <words>]"
                 )
                 raise RuntimeError(t("Usage: {usage}", usage=usage))
         except NoteError as exc:
             raise RuntimeError(t(exc.template, **exc.values)) from exc
         self.agent.notes_changed()
         self.console.print(Text.assemble(("✓ ", LOOK.good), done))
+
+    def _find_memories(self, notes: Notes, words: str) -> None:
+        """Word search always; by meaning too when a local embedding model is installed."""
+        self._require(words, "/memory find")
+        pairs = self._memory_pairs(notes)
+        needles = words.casefold().split()
+        found = [
+            (number, text)
+            for number, (_store, text) in enumerate(pairs, start=1)
+            if all(needle in text.casefold() for needle in needles)
+        ]
+        if not found:
+            none = t("No note has these words: {words}", words=printable(words))
+            self.console.print(Text(none, LOOK.muted))
+        for number, text in found:
+            self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(text)))
+        model = local_embedding_model()
+        if model is None:
+            words_only = t("Finding by meaning needs an embedding model in Ollama; words only now.")
+            self.console.print(Text(words_only, LOOK.muted))
+            return
+        if not pairs:
+            return
+        try:
+            vectors = embed_texts(model, [words, *(text for _store, text in pairs)])
+        except (ValueError, ProviderError, OSError) as exc:
+            failed = t("Finding by meaning failed: {reason}", reason=printable(str(exc)[:120]))
+            self.console.print(Text(failed, LOOK.warn))
+            return
+        for position, score in ranked(vectors[0], vectors[1:]):
+            text = pairs[position][1]
+            meant = f"{position + 1:>3}  "
+            self.console.print(
+                Text.assemble((meant, LOOK.muted), printable(text), (f" {score:.0%}", LOOK.muted))
+            )
 
     def _show_review(self, notes: Notes) -> None:
         found = notes.review()
@@ -1547,19 +2016,44 @@ class AnkaInteractiveShell:
         hint = t("/memory restore <number> puts a change back")
         self.console.print(Text(hint, LOOK.muted))
 
+    def _memory_pairs(self, notes: Notes) -> List[Tuple[Notes, str]]:
+        """Every note in /memory's order, each with the store it is kept in."""
+        own = Notes.about_user()
+        return [(notes, text) for text in notes.all()] + [(own, text) for text in own.all()]
+
+    def _show_about_user(self) -> None:
+        user = Notes.about_user().shown()
+        if not user:
+            none = t("No note about you yet. /memory personal <note> writes one for all projects.")
+            self.console.print(Text(none, LOOK.muted))
+            return
+        for number, note in enumerate(user, start=1):
+            self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(note)))
+
     def _show_notes(self, notes: Notes) -> None:
+        own = Notes.about_user()
         known = notes.shown()
+        user = own.shown()
         where = t("Stored in {path}, outside the project", path=printable(str(notes.path)))
-        if notes.damaged:
-            broken = t("This file cannot be read and is left out; a new note starts a new one")
-            self.console.print(Text(f"! {broken}", LOOK.warn))
-        if not known:
+        for store in (notes, own):
+            if store.damaged:
+                broken = t("This file cannot be read and is left out; a new note starts a new one")
+                self.console.print(Text(f"! {broken}", LOOK.warn))
+        if not known and not user:
             none = t("No notes about this project yet. Anka shows you each one it writes.")
             self.console.print(Text(none, LOOK.muted))
         for number, note in enumerate(known, start=1):
             self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(note)))
+        if user:
+            heading = t("For all your projects:")
+            self.console.print(Text(heading, LOOK.muted))
+        for number, note in enumerate(user, start=len(known) + 1):
+            self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(note)))
         self.console.print(Text(where, LOOK.muted))
-        if known:
+        if user:
+            kept = t("For all projects: {path}", path=printable(str(own.path)))
+            self.console.print(Text(kept, LOOK.muted))
+        if known or user:
             hint = t("/memory remove <number> · /memory edit <number> <note> · /memory add <note>")
             self.console.print(Text(hint, LOOK.muted))
 
@@ -3096,6 +3590,7 @@ class AnkaInteractiveShell:
         table.add_row(f"  [bold]{t('Total (estimate)')}[/bold]", f"{parts.total:,}")
         self.console.print(t("Estimate: the parts are counted in characters, four to a token."))
         self.console.print(table)
+        self._print_instruction_files(parts.files)
         instructions = [item for item in parts.instructions if item[1] > 0]
         if instructions and sum(tokens for _name, tokens in instructions) > window / 10:
             name = max(instructions, key=lambda item: item[1])[0]
@@ -3111,6 +3606,23 @@ class AnkaInteractiveShell:
             self.console.print(
                 t("The model counted {used} tokens for the last request.", used=f"{used:,}")
             )
+
+    def _print_instruction_files(self, files: List[Source]) -> None:
+        """Name each instruction file in use, and why it is there."""
+        if not files:
+            self.console.print(t("No instruction files are in use"))
+            return
+        self.console.print(t("Instruction files in use:"))
+        for source in files:
+            if source.inside == config_root():
+                why = t("your own file, for every project")
+            elif source.patterns:
+                why = t("for files that match {patterns}", patterns=", ".join(source.patterns))
+            elif source.path.parent == self.agent.root_path:
+                why = t("this folder, from the start")
+            else:
+                why = t("a folder above, from the start")
+            self.console.print(f"  {escape(source.name)} [dim]({escape(why)})[/dim]")
 
     async def _command_clear(self, _argument: str) -> None:
         self.screen.app.renderer.clear()
