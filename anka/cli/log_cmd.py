@@ -43,6 +43,9 @@ class _Private(RotatingFileHandler):
             pass
         return handle
 
+    def handleError(self, record: logging.LogRecord) -> None:
+        """Say nothing: on Windows another Anka that has the file open stops its renaming."""
+
 
 class _Terse(logging.Formatter):
     """Time, level and the message only: no traceback, no record of the arguments."""
@@ -74,6 +77,8 @@ def install() -> None:
     handler.setFormatter(_Terse())
     logger = logging.getLogger(LOGGER)
     logger.addHandler(handler)
+    if logging.lastResort is not None:  # With a handler of ours Python would show them no more.
+        logger.addHandler(logging.lastResort)
     logger.setLevel(min(logger.level or logging.WARNING, logging.WARNING))
     _HANDLER = handler
 
@@ -83,6 +88,7 @@ def uninstall() -> None:
     global _HANDLER
     if _HANDLER is not None:
         logging.getLogger(LOGGER).removeHandler(_HANDLER)
+        logging.getLogger(LOGGER).removeHandler(logging.lastResort)
         _HANDLER.close()
         _HANDLER = None
 

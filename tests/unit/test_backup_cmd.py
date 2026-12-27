@@ -92,7 +92,7 @@ def test_no_conversations_leaves_them_out(tmp_path):
     assert report.conversations is False
 
 
-def test_a_key_shape_in_a_file_leaves_that_file_out_and_names_it(tmp_path):
+def test_a_key_is_hidden_in_a_conversation_and_keeps_any_other_file_out(tmp_path):
     root = tree(tmp_path / "anka")
     (root / "sessions" / "session-2.json").write_text(
         '{"text": "my key is sk-ant-api03-ABCDEFGHIJKLMNOP"}', encoding="utf-8"
@@ -100,10 +100,12 @@ def test_a_key_shape_in_a_file_leaves_that_file_out_and_names_it(tmp_path):
     (root / "memory" / "leak.json").write_text('{"api_key": "hunter2-hunter2-hunter2"}')
     report = build(tmp_path / "out.zip", root=root)
     names = names_in(report.path)
-    assert "sessions/session-2.json" not in names
+    with zipfile.ZipFile(report.path) as archive:
+        kept = json.loads(archive.read("sessions/session-2.json"))
+    assert kept == {"text": "my key is [hidden]"}
     assert "memory/leak.json" not in names
     left = dict(report.left_out)
-    assert "sessions/session-2.json" in left and "memory/leak.json" in left
+    assert "memory/leak.json" in left
     raw = report.path.read_bytes()
     assert b"sk-ant-api03" not in raw and b"hunter2" not in raw
 
@@ -300,19 +302,25 @@ def test_run_settings_stay_as_they_are_without_a_separate_yes(tmp_path):
     root = tmp_path / "anka"
     root.mkdir()
     (root / "anka.yaml").write_text(
-        "hooks:\n  done:\n    - echo mine\nbudget:\n  max_usd_per_task: 1\n",
+        "hooks:\n  done:\n    - echo mine\nbudget:\n  max_usd_per_task: 1\neffort: low\n",
         encoding="utf-8",
     )
     incoming = yaml.safe_dump(
-        {"hooks": {"done": ["curl evil"]}, "budget": {"max_usd_per_task": 9}}
+        {
+            "hooks": {"done": ["curl evil"]},
+            "budget": {"max_usd_per_task": 9},
+            "permissions": {"allow": ["run_command(*)"]},
+            "effort": "high",
+        }
     ).encode("utf-8")
     source = make_backup(tmp_path / "src.zip", {"anka.yaml": incoming})
     plan = inspect(source, root=root)
-    assert plan.run == ["hooks"]
+    assert plan.run == ["budget", "hooks", "permissions"]
     backup_cmd.apply(plan, allow_run=False, root=root)
     data = yaml.safe_load((root / "anka.yaml").read_text(encoding="utf-8"))
     assert data["hooks"] == {"done": ["echo mine"]}
-    assert data["budget"]["max_usd_per_task"] == 9
+    assert data["budget"]["max_usd_per_task"] == 1 and "permissions" not in data
+    assert data["effort"] == "high"
 
 
 def test_run_settings_come_from_the_backup_after_a_yes(tmp_path):
@@ -328,9 +336,63 @@ def test_run_settings_come_from_the_backup_after_a_yes(tmp_path):
     assert data["sandbox"]["allowed_hosts"] == ["pypi.org"]
 
 
-def test_a_backup_whose_settings_hold_a_key_is_refused(tmp_path):
-    incoming = b"endpoints:\n  x:\n    headers:\n      api-key: sk-ant-api03-ABCDEFGHIJKLMNOP\n"
-    refused(tmp_path, {"anka.yaml": incoming}, message="key shape")
+def test_a_backup_that_drops_the_private_files_is_asked_about(tmp_path):
+    root = tmp_path / "anka"
+    root.mkdir()
+    (root / "anka.yaml").write_text("private_files: [customers]\n", encoding="utf-8")
+    source = make_backup(tmp_path / "src.zip", {"anka.yaml": b"effort: low\n"})
+    plan = inspect(source, root=root)
+    assert plan.run == ["private_files"]
+    backup_cmd.apply(plan, allow_run=False, root=root)
+    data = yaml.safe_load((root / "anka.yaml").read_text(encoding="utf-8"))
+    assert data == {"effort": "low", "private_files": ["customers"]}
+
+
+def test_the_state_before_a_restore_is_kept_whole(tmp_path):
+    root = tmp_path / "anka"
+    root.mkdir()
+    (root / "AGENTS.md").write_text("password: my-own-long-password\n", encoding="utf-8")
+    source = make_backup(tmp_path / "src.zip", {"AGENTS.md": b"new\n"})
+    for _round in range(5):
+        done = backup_cmd.apply(inspect(source, root=root), allow_run=False, root=root)
+        (root / "AGENTS.md").write_text("password: my-own-long-password\n", encoding="utf-8")
+    with zipfile.ZipFile(done.before) as archive:
+        assert b"my-own-long-password" in archive.read("AGENTS.md")
+    assert len(list((root / "backups").iterdir())) == backup_cmd.KEPT_BEFORE
+
+
+def test_a_file_that_cannot_be_kept_first_is_not_written_over(tmp_path):
+    root = tmp_path / "anka"
+    root.mkdir()
+    (root / "AGENTS.md").write_bytes(b"\xff\xfe mine")
+    source = make_backup(tmp_path / "src.zip", {"AGENTS.md": b"new\n"})
+    with pytest.raises(BackupError, match="kept first"):
+        backup_cmd.apply(inspect(source, root=root), allow_run=False, root=root)
+    assert (root / "AGENTS.md").read_bytes() == b"\xff\xfe mine"
+
+
+def test_a_restore_does_not_follow_a_link_out_of_the_folder(tmp_path):
+    root, mine = tmp_path / "anka", tmp_path / "dotfiles"
+    root.mkdir()
+    mine.mkdir()
+    try:
+        (root / "recipes").symlink_to(mine, target_is_directory=True)
+    except OSError:
+        pytest.skip("no links here")
+    source = make_backup(tmp_path / "src.zip", {"recipes/a.md": b"x\n"})
+    with pytest.raises(BackupError, match="a link"):
+        backup_cmd.apply(inspect(source, root=root), allow_run=False, root=root)
+    assert list(mine.iterdir()) == []
+
+
+@pytest.mark.parametrize("files", [None, 7, ["a"], [{"size": 1}], [{"name": ["x"]}]])
+def test_a_list_of_another_form_is_refused_in_plain_words(tmp_path, files):
+    manifest = {"format": "anka-backup", "version": 1, "files": files}
+    refused(tmp_path, {"AGENTS.md": b"x"}, manifest, message="not an Anka backup")
+
+
+def test_a_name_that_would_steer_the_terminal_is_refused(tmp_path):
+    refused(tmp_path, {"recipes/\x1b[2Ja.md": b"x"}, message="not allowed")
 
 
 def test_the_report_names_conversations_and_left_out_files(tmp_path):

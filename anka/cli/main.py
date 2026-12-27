@@ -2192,7 +2192,7 @@ if HAS_TYPER:
                 return
             report = run_backup(file, no_conversations)
         except BackupError as exc:
-            typer.echo(str(exc), err=True)
+            typer.echo(printable(str(exc)), err=True)
             raise typer.Exit(1) from None
         for line in backup_lines(report):
             typer.echo(line)

@@ -10,7 +10,6 @@ is written, and settings that make Anka run something are restored only after a 
 
 from __future__ import annotations
 
-import copy
 import datetime as dt
 import hashlib
 import json
@@ -19,6 +18,7 @@ import re
 import stat
 import tempfile
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -28,6 +28,8 @@ from pydantic import ValidationError
 
 from anka.cli.config.manager import AnkaCLIConfig
 from anka.cli.language import counted, t
+from anka.cli.settings import HARMLESS
+from anka.cli.ui.style import printable
 from anka.workspace import atomic_write, config_root
 
 FORMAT = "anka-backup"
@@ -52,26 +54,14 @@ FOLDERS: Dict[str, Optional[Tuple[str, ...]]] = {
     "sessions": (".json",),
 }
 SKILL_DEPTH = 6
-# Settings that make Anka run something, or send code and words somewhere: listed by name on a
-# restore and set only after a separate yes.
-RUN_KEYS = (
-    "hooks",
-    "mcp_servers",
-    "sandbox",
-    "lsp",
-    "format",
-    "lint",
-    "validation.commands",
-    "copy",
-    "endpoints",
-    "search",
-    "browser",
-    "unattended",
-    "fallback_models",
-    "models",
-)
+# Settings that only please the eye or the ear. Every other one that differs may make Anka run, send,
+# allow or spend something: it is listed by name on a restore and set only after a separate yes.
+QUIET_KEYS = HARMLESS - {"private_files"}
+# A state before a restore can be large and private: only the last few are kept.
+KEPT_BEFORE = 3
+HIDDEN = "[hidden]"
 SECRET_NAME = re.compile(
-    r"(?i)credential|keyring|secret|token|password|pairing|lock|\.env|\.tmp$|\.(pem|key|p12|pfx)$"
+    r"(?i)credential|keyring|secret|token|password|pairing|^lock$|\.lock$|\.env|\.tmp$|\.(pem|key|p12|pfx)$"
 )
 # Shapes of keys and secrets in text. A value written as ${NAME} or as a variable name is a
 # reference, not a secret, and is let through.
@@ -144,7 +134,7 @@ def _allowed_name(name: str) -> bool:
         return False
     if any(part in ("", ".", "..") or part.startswith(".") for part in parts):
         return False
-    if any(_secret_name(part) for part in parts):
+    if any(_secret_name(part) for part in parts) or not name.isprintable():
         return False
     if len(parts) == 1:
         return parts[0] in TOP_FILES
@@ -158,19 +148,44 @@ def _allowed_name(name: str) -> bool:
     return parts[1].endswith(FOLDERS[folder] or ())
 
 
-def leak(text: str) -> Optional[str]:
-    """The kind of key found in the text, or None. Known keys of this computer count too."""
+def _known_keys() -> List[str]:
+    """The keys in this computer's environment."""
+    ends = ("_API_KEY", "_TOKEN", "_SECRET", "_PASSWORD")
+    return [value for name, value in os.environ.items() if name.endswith(ends) and len(value) >= 8]
+
+
+def masked(text: str) -> str:
+    """The text with everything that looks like a key hidden; the same text when nothing does."""
     for shape in KEY_SHAPES:
-        if shape.search(text):
-            return "key"
-    for match in KEY_VALUE.finditer(text):
-        if not ENV_NAMED.match(match.group(1)):
-            return "secret"
-    for name, value in os.environ.items():
-        if name.endswith(("_API_KEY", "_TOKEN", "_SECRET", "_PASSWORD")) and len(value) >= 8:
-            if value in text:
-                return "key"
-    return None
+        text = shape.sub(HIDDEN, text)
+    for value in _known_keys():
+        text = text.replace(value, HIDDEN)
+
+    def hide(match: "re.Match[str]") -> str:
+        value = match.group(1)
+        if ENV_NAMED.match(value):
+            return match.group(0)
+        return match.group(0)[: match.start(1) - match.start(0)] + HIDDEN
+
+    return KEY_VALUE.sub(hide, text)
+
+
+def _without_keys(name: str, text: str) -> Optional[bytes]:
+    """What of a file may go into a backup; None when it must stay out.
+
+    A conversation often shows a line of code that looks like a password: that line is hidden and
+    the rest kept. Any other file would no longer mean the same, so it stays out as a whole.
+    """
+    clean = masked(text)
+    if clean == text:
+        return text.encode("utf-8")
+    if not name.startswith("sessions/"):
+        return None
+    try:
+        json.loads(clean)
+    except ValueError:
+        return None
+    return clean.encode("utf-8")
 
 
 def _candidates(base: Path, conversations: bool) -> List[Tuple[str, Optional[str]]]:
@@ -220,8 +235,14 @@ def _inside(path: Path, base: Path) -> bool:
     return True
 
 
-def build(target: Path, conversations: bool = True, root: Optional[Path] = None) -> Report:
-    """Write the backup to ``target``; an existing file is never written over."""
+def build(
+    target: Path, conversations: bool = True, root: Optional[Path] = None, whole: bool = False
+) -> Report:
+    """Write the backup to ``target``; an existing file is never written over.
+
+    ``whole`` keeps keys that stand in the files: for the state before a restore, which stays in
+    the same private folder as those files.
+    """
     base = (root or config_root()).resolve()
     if target.exists() or target.is_symlink():
         raise BackupError(t("{path} exists: a backup is never written over a file", path=target))
@@ -247,10 +268,12 @@ def build(target: Path, conversations: bool = True, root: Optional[Path] = None)
         if text is None and not name.startswith("skills/"):
             left.append((name, t("not text")))
             continue
-        kind = leak(text) if text is not None else None
-        if kind:
-            left.append((name, t("holds a key shape, so it is not kept")))
-            continue
+        if text is not None and not whole:
+            clean = _without_keys(name, text)
+            if clean is None:
+                left.append((name, t("holds a key shape, so it is not kept")))
+                continue
+            data = clean if clean != text.encode("utf-8") else data
         files.append((name, data))
     now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     manifest = {
@@ -311,6 +334,18 @@ def _publish(temp: Path, target: Path) -> None:
 
 def inspect(source: Path, root: Optional[Path] = None) -> Plan:
     """Check a backup from elsewhere and say what restoring it would change; nothing is written."""
+    try:
+        return _inspect(source, root)
+    except BackupError:
+        raise
+    # A made or broken zip fails in many ways: packed oddly, encrypted, a list of another form.
+    except (RuntimeError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise BackupError(t("{path} is not an Anka backup", path=source)) from exc
+    except (zipfile.BadZipFile, zlib.error, EOFError, OSError) as exc:
+        raise BackupError(t("{path} is not an Anka backup", path=source)) from exc
+
+
+def _inspect(source: Path, root: Optional[Path]) -> Plan:
     base = (root or config_root()).resolve()
     if not source.is_file() or not zipfile.is_zipfile(source):
         raise BackupError(t("{path} is not an Anka backup", path=source))
@@ -352,12 +387,6 @@ def inspect(source: Path, root: Optional[Path] = None) -> Plan:
             data = _read_bounded(archive, name)
             if hashlib.sha256(data).hexdigest() != entry.get("sha256"):
                 raise BackupError(t("the checksum of {name} is wrong", name=name))
-            try:
-                text = data.decode("utf-8")
-            except UnicodeDecodeError:
-                text = None
-            if text is not None and leak(text):
-                raise BackupError(t("it holds a key shape: {name}", name=name))
             contents[name] = data
     run: List[str] = []
     other_same = False
@@ -376,8 +405,12 @@ def inspect(source: Path, root: Optional[Path] = None) -> Plan:
                 )
             ) from None
         current = _settings_file(base / "anka.yaml")
-        run = [key for key in RUN_KEYS if _set_value(incoming, key) != _set_value(current, key)]
-        other_same = _without_run(incoming) == _without_run(current)
+        run = [
+            key
+            for key in sorted({*incoming, *current} - QUIET_KEYS, key=str)
+            if _counts(incoming.get(key)) != _counts(current.get(key))
+        ]
+        other_same = _quiet(incoming) == _quiet(current)
     changes = []
     for name, data in sorted(contents.items()):
         path = base / name
@@ -390,7 +423,7 @@ def inspect(source: Path, root: Optional[Path] = None) -> Plan:
             changes.append(Change(name, "changed"))
     return Plan(
         source=source,
-        created=str(manifest.get("created", "")),
+        created=printable(str(manifest.get("created", "")))[:40],
         changes=changes,
         run=run,
         contents=contents,
@@ -423,37 +456,13 @@ def _settings_file(path: Path) -> Dict[str, Any]:
         return {}
 
 
-def _dotted(data: Dict[str, Any], key: str) -> Any:
-    value: Any = data
-    for part in key.split("."):
-        if not isinstance(value, dict):
-            return None
-        value = value.get(part)
-    return value
+def _counts(value: Any) -> Any:
+    """A setting as it counts for a comparison: an empty one is the same as none, off is not."""
+    return None if value in ({}, [], "") else value
 
 
-def _set_value(data: Dict[str, Any], key: str) -> Any:
-    """A setting as it counts for a comparison: an empty or off value is the same as none."""
-    value = _dotted(data, key)
-    return None if value in (None, {}, [], "", False) else value
-
-
-def _without_run(data: Dict[str, Any]) -> Dict[str, Any]:
-    out = copy.deepcopy(data)
-    for key in RUN_KEYS:
-        _set_dotted(out, key, None)
-    return out
-
-
-def _set_dotted(data: Dict[str, Any], key: str, value: Any) -> None:
-    parts = key.split(".")
-    node = data
-    for part in parts[:-1]:
-        node = node.setdefault(part, {})
-    if value is None:
-        node.pop(parts[-1], None)
-    else:
-        node[parts[-1]] = value
+def _quiet(data: Dict[str, Any]) -> Dict[str, Any]:
+    return {key: value for key, value in data.items() if key in QUIET_KEYS}
 
 
 def apply(plan: Plan, allow_run: bool, root: Optional[Path] = None) -> Restored:
@@ -471,7 +480,19 @@ def apply(plan: Plan, allow_run: bool, root: Optional[Path] = None) -> Restored:
     if not todo:
         return Restored(before=None, written=[], run_kept=[] if allow_run else list(plan.run))
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    before = build(base / "backups" / f"before-restore-{stamp}.zip", root=base).path
+    for name in todo:  # A linked folder leads elsewhere: a backup changes nothing there.
+        if not _inside(base / name, base):
+            raise BackupError(t("a link: {name} was not restored, and nothing else", name=name))
+    folder = base / "backups"
+    saved = build(folder / f"before-restore-{stamp}.zip", root=base, whole=True)
+    lost = [name for name in todo if (base / name).exists() and name not in saved.files]
+    if lost:
+        raise BackupError(
+            t("{name} could not be kept first, so nothing was restored", name=lost[0])
+        )
+    before = saved.path
+    for old in sorted(folder.glob("before-restore-*.zip"))[:-KEPT_BEFORE]:
+        old.unlink()
     kept: List[str] = []
     written: List[str] = []
     for name in todo:
@@ -479,9 +500,8 @@ def apply(plan: Plan, allow_run: bool, root: Optional[Path] = None) -> Restored:
         if name == "anka.yaml" and plan.run and not allow_run:
             incoming = _settings(data)
             current = _settings_file(base / "anka.yaml")
-            merged = copy.deepcopy(incoming)
-            for key in plan.run:
-                _set_dotted(merged, key, _dotted(current, key))
+            merged = {key: value for key, value in incoming.items() if key not in plan.run}
+            merged.update({key: current[key] for key in plan.run if key in current})
             kept = list(plan.run)
             data = yaml.safe_dump(merged, sort_keys=False, allow_unicode=True).encode("utf-8")
         target = base / name
@@ -538,6 +558,12 @@ def _size(size: int) -> str:
 
 def restore_lines(plan: Plan) -> List[str]:
     lines = [t("Backup of {when}:", when=plan.created or "?")]
+    if any(change.status != "same" for change in plan.changes):
+        lines.append(
+            t(
+                "What it holds will guide Anka from then on: restore only a backup you made yourself."
+            )
+        )
     for change in plan.changes:
         if change.status == "same":
             continue
@@ -580,7 +606,7 @@ def run_restore(
     if plan.run:
         say(
             t(
-                "These settings make Anka run something or send data, and differ: {names}",
+                "These settings make Anka run, send, allow or spend something, and differ: {names}",
                 names=", ".join(plan.run),
             )
         )
