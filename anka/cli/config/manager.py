@@ -303,6 +303,8 @@ class AnkaCLIConfig(BaseModel):
     desktop_close: Literal["ask", "keep", "stop"] = "ask"
     # The look of Anka Desktop: the computer's own, or dark or light whatever the computer says.
     appearance: Literal["system", "dark", "light"] = "system"
+    # How much Anka writes to anka.log: errors, warnings (the default) or info; read at each start.
+    log_detail: Literal["errors", "warnings", "info"] = "warnings"
     # How the input box edits: as usual, or with vim keys (the box then says INSERT or NORMAL).
     editing: Literal["normal", "vim"] = "normal"
     unattended: UnattendedConfig = Field(default_factory=UnattendedConfig)
@@ -387,6 +389,7 @@ class AnkaCLIConfig(BaseModel):
 # whether Anka asks for news about itself.
 PERSONAL_SETTINGS = (
     "endpoints",
+    "log_detail",
     "fallback_models",
     "models",
     "mcp_servers",

@@ -2300,7 +2300,10 @@ before a restore are kept. `--yes` skips the question about files only.
 
 `anka log [--errors] [--lines N]` shows what Anka recorded about its runs: when each run started and
 ended with its exit code, and the warnings and errors of its own parts. It holds no requests, answers,
-file contents, command arguments or keys, and no tracebacks. The file is `anka.log` in your Anka
+file contents, command arguments or keys, and no tracebacks. Set `log_detail` in your settings
+(`/config log_detail info`, or `errors` or `warnings`) to choose how much it writes: `warnings` is the
+default, `errors` leaves warnings out, `info` adds the routine steps of Anka's own parts. The start and
+the end of each run are always written. A change takes effect at the next start. The file is `anka.log` in your Anka
 folder, kept at 1 MB with one older part. Read it before you send it with a bug report:
 a warning may name a file. In the console `/backup` and `/log` do the same; `/backup` writes into your
 home folder unless you name a file.

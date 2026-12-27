@@ -42,6 +42,7 @@ HARMLESS = frozenset(
         "private_files",
         "never_write",
         "keys",
+        "log_detail",
         "status_line",
         "style",
     }
