@@ -208,6 +208,7 @@ Each step appears above a prompt that stays open.
 | `/theme [name]` | Colors, mascot and look (`system`, `dark` or `light`), with a preview. `system` follows the terminal's background when the terminal says it, else it uses colors that read on white and on black. `/theme light` or "make it light" changes the look only; a look that this version cannot save lasts for the console's session |
 | `/language [code]` | Language of the console: `en`, `tr`, `de`, `es`, `fr`, `it`, `pt`, `ru`, `zh`, `ja`, `ko` |
 | `/login [provider]` | Save a provider API key |
+| `/bugreport [FILE]` | A redacted report to attach to a bug: shown first, written to a file, nothing sent |
 | `/logout provider` | Remove a saved API key from this computer, after a yes. An environment variable with the key is only named: remove it in your shell |
 | `/mcp [add\|list\|remove\|restart]` | Tools from MCP servers. `/mcp add` adds one from a pasted command, an address or a JSON block, after a yes; `/mcp list` shows well-known servers made by others; `/mcp remove NAME` and `/mcp restart NAME` touch only that server; `/mcp` and `/mcp restart` work as before |
 | `/skills` | The skills Anka can use |
@@ -2301,6 +2302,11 @@ file contents, command arguments or keys, and no tracebacks. The file is `anka.l
 folder, kept at 1 MB with one older part. Read it before you send it with a bug report:
 a warning may name a file. In the console `/backup` and `/log` do the same; `/backup` writes into your
 home folder unless you name a file.
+
+`anka bug-report [--file FILE]` (`/bugreport [FILE]` in the console) makes one report to attach to a
+bug: the version, the system, whether git is found, and the last lines of `anka.log`. Keys are masked
+and your home folder shows as `~`. The text is shown in full first, then written to a file in your
+Anka folder, or to FILE. Nothing is sent: you attach the file to the bug report yourself.
 
 ## REST API
 

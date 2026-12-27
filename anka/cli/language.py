@@ -2817,6 +2817,11 @@ TURKISH: Dict[str, str] = {
     "the settings in the backup are not valid: {problem}": "yedekteki ayarlar geçerli değil: {problem}",
     "No error is recorded in {path}": "Şurada kayıtlı bir hata yok: {path}",
     "Anka has recorded nothing yet in {path}": "Anka {path} içine henüz hiçbir şey kaydetmedi",
+    "Report written: {path}": "Rapor yazıldı: {path}",
+    "A redacted report to attach to a bug; shown first, written to a file, nothing sent": (
+        "Bir hataya eklenecek, gizlenmiş rapor; önce gösterilir, dosyaya yazılır, hiçbir şey gönderilmez"
+    ),
+    "report for a bug": "hata için rapor",
     "Backup of {when}:": "{when} tarihli yedek:",
     "Backup written: {path}": "Yedek yazıldı: {path}",
     "{count} in it, about {size}.": "İçinde {count}, yaklaşık {size}.",

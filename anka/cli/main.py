@@ -45,6 +45,7 @@ from anka.cli import (
     acp,
     always_cmd,
     board,
+    bug_report,
     copy_cmd,
     language,
     log_cmd,
@@ -2258,6 +2259,22 @@ if HAS_TYPER:
             typer.echo(log_cmd.empty_text(errors))
         for line in found:
             typer.echo(line)
+
+    @app.command("bug-report")
+    def bug_report_cmd(
+        file: Optional[Path] = typer.Option(
+            None, "--file", help="Where to write it; by default in the Anka folder"
+        ),
+    ) -> None:
+        """Make one redacted report to attach to a bug. It is shown first and written to a file; nothing is sent."""
+        text = bug_report.build()
+        typer.echo(text, nl=False)
+        try:
+            target = bug_report.write(text, file or bug_report.default_path())
+        except OSError as exc:
+            typer.echo(printable(str(exc)), err=True)
+            raise typer.Exit(1) from None
+        typer.echo(t("Report written: {path}", path=target))
 
     @app.command("acp")
     def acp_cmd() -> None:

@@ -296,6 +296,12 @@ COMMAND_LIST = (
     Command("/backup", "Your settings, notes and conversations in one file", "Settings", "[FILE]"),
     Command("/log", "What Anka wrote down about its last runs and errors", "Settings"),
     Command(
+        "/bugreport",
+        "A redacted report to attach to a bug; shown first, written to a file, nothing sent",
+        "Settings",
+        "[FILE]",
+    ),
+    Command(
         "/keys", "The keys of the console, and whether each is yours or the default", "Settings"
     ),
     Command(

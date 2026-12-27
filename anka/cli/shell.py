@@ -68,6 +68,7 @@ from anka.cli import (
     away,
     backup_cmd,
     board,
+    bug_report,
     free_notes,
     helper_console,
     hooks_console,
@@ -1122,6 +1123,17 @@ class AnkaInteractiveShell:
             raise RuntimeError(str(exc)) from exc
         for line in backup_cmd.backup_lines(report):
             self.console.print(Text(printable(line)))
+
+    async def _command_bugreport(self, argument: str) -> None:
+        # Shown first, then written; nothing leaves the computer.
+        text = await asyncio.to_thread(bug_report.build)
+        self.console.print(Text(printable(text)))
+        target = Path(argument) if argument else bug_report.default_path()
+        try:
+            written = await asyncio.to_thread(bug_report.write, text, target)
+        except OSError as exc:
+            raise RuntimeError(str(exc)) from exc
+        self.console.print(Text(printable(t("Report written: {path}", path=written))))
 
     async def _command_log(self, _argument: str) -> None:
         for line in log_cmd.lines(30) or [log_cmd.empty_text()]:
