@@ -210,10 +210,10 @@ def notice(setting: bool) -> str:
     return _news(_remembered()[1]) if wanted(setting) else ""
 
 
-def look_in_background(setting: bool) -> Optional[threading.Thread]:
+def look_in_background(setting: bool, window: bool = False) -> Optional[threading.Thread]:
     """Ask the list of releases at most once a day, without making anyone wait."""
-    # Without a terminal nobody would read the notice.
-    if not wanted(setting) or not _at_terminal():
+    # Without a terminal nobody would read the notice; the desktop window is where it is read.
+    if not wanted(setting) or not (window or _at_terminal()):
         return None
     thread = threading.Thread(target=_look, name="anka-update-check", daemon=True)
     thread.start()

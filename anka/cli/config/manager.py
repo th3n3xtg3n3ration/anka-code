@@ -281,6 +281,8 @@ class AnkaCLIConfig(BaseModel):
     notify: Literal["bell", "desktop", "off"] = "bell"
     # A sound with the desktop notice; where the system has none, the bell rings instead.
     notify_sound: bool = False
+    # Closing Anka Desktop while work runs: ask, keep the work going in the background, or stop.
+    desktop_close: Literal["ask", "keep", "stop"] = "ask"
     # How the input box edits: as usual, or with vim keys (the box then says INSERT or NORMAL).
     editing: Literal["normal", "vim"] = "normal"
     unattended: UnattendedConfig = Field(default_factory=UnattendedConfig)
@@ -354,6 +356,7 @@ PERSONAL_SETTINGS = (
     "browser",
     "notify",
     "notify_sound",
+    "desktop_close",
     "editing",
     "stay_awake",
     "memory",
