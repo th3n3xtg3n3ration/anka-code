@@ -220,9 +220,7 @@ def changed_texts(root: Path, base: str, head: str = "HEAD") -> Dict[str, str]:
 
 def guide(root: Path, base: Optional[str] = None) -> List[tuple]:
     """(path, seen) for each changed file, in reading order, against the given or default base."""
-    from anka.review_pr import _default_branch
-
-    texts = changed_texts(root, base or _default_branch(root))
+    texts = changed_texts(root, base or _default_base(root))
     seen = load_seen(root)
     return [(path, is_seen(seen, path, texts[path])) for path in reading_order(texts)]
 
@@ -246,6 +244,16 @@ def guide_lines(root: Path, words: List[str], base: Optional[str] = None) -> Lis
 
 
 def _default_base(root: Path) -> str:
-    from anka.review_pr import _default_branch
+    """The remote's default branch; without a remote, a local main or master."""
+    from anka.review_pr import ReviewError, _default_branch
 
-    return _default_branch(root)
+    try:
+        return _default_branch(root)
+    except ReviewError:
+        for name in ("main", "master"):
+            try:
+                _run(["git", "rev-parse", "--verify", "--quiet", name], root)
+                return name
+            except GitHubError:
+                continue
+        raise

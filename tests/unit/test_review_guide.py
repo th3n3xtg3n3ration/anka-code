@@ -303,3 +303,9 @@ def test_two_processes_marking_at_once_keep_both_marks(tmp_path):
         holder.communicate(timeout=30)
     review_guide.mark_seen(tmp_path, {"a.py": "one\n"})
     assert set(load_seen(tmp_path)) == {"b.py", "a.py"}
+
+
+def test_without_a_remote_the_local_main_is_the_base(tmp_path):
+    make_repository(tmp_path)
+    assert review_guide._default_base(tmp_path) == "main"
+    assert [path for path, _ in review_guide.guide(tmp_path)] == ["core.py", "top.py"]
