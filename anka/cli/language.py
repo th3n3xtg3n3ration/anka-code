@@ -35,6 +35,18 @@ LANGUAGES = {
 FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
+    "{name} looks like {known}: check the name before it is installed": "{name} şuna benziyor: {known}; kurmadan önce adına bak",
+    "Known hole in {package}: {ident} ({severity}). Fixed in: {fixed}. {short}": "{package} içinde bilinen açık: {ident} ({severity}). Şu sürümde düzeltildi: {fixed}. {short}",
+    "Not checked: {what}": "Denetlenmedi: {what}",
+    "some names of this command cannot be read": "bu komutun bazı adları okunamadı",
+    "No lock file or pinned requirements with package names were found here.": "Burada paket adları olan bir kilit dosyası ya da sabitlenmiş gereksinim bulunamadı.",
+    "No name in the lock files looks like a well-known one.": "Kilit dosyalarındaki hiçbir ad iyi bilinen bir adın yerine geçmiyor.",
+    "To check {count} packages, the name and version of each one are sent to api.osv.dev, one request each, with a 10 second limit. Nothing else is sent.": "{count} paketi denetlemek için her birinin adı ve sürümü api.osv.dev'e gönderilir; her biri için ayrı istek, 10 saniye sınırıyla. Başka bir şey gönderilmez.",
+    "Send them now?": "Şimdi gönderilsin mi?",
+    "Nothing was sent.": "Hiçbir şey gönderilmedi.",
+    "osv.dev lists no known holes for these packages. That does not mean they are safe.": "osv.dev bu paketler için bilinen bir açık listelemiyor. Bu, güvenli oldukları anlamına gelmez.",
+    "nobody is there to check {path}. It adds a name that looks like a well-known one: {names}": "kontrol edecek kimse yok: {path} tanınmış bir ada benzeyen bir ad ekliyor: {names}",
+    "nobody is there to check this. A package name looks like a well-known one: {names}. Check the names, or say what is missing": "kontrol edecek kimse yok. Bir paket adı tanınmış bir adın yerine geçiyor: {names}. Adları kontrol et ya da eksik olanı söyle",
     "Use /hooks, /hooks off NUMBER, /hooks on NUMBER, or /hooks new WHAT IT SHOULD DO": "Kullan: /hooks, /hooks off NUMARA, /hooks on NUMARA ya da /hooks new NE YAPMALI",
     "No hooks yet. Make one with: /hooks new what it should do": "Henüz kanca yok. Bir tane yapmak için: /hooks new ne yapmalı",
     "Your hooks, from your own settings. A project cannot add one.": "Senin kancaların, kendi ayarlarından. Bir proje kanca ekleyemez.",
