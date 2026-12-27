@@ -2318,6 +2318,10 @@ still hold a default an earlier version had. Only an exact match counts, so `tru
 The list is empty today: no default of a current setting has changed yet. It lists nothing else and changes
 nothing; a broken settings file is named and the command exits with 1.
 
+`anka models` lists the models `/model` offers: those of providers with a saved key, of the servers in your
+settings, and of Ollama. `anka models --json` prints one object `{"models": [{id, provider, source}]}` for
+scripts. With no model at all it says so and exits with 1. Only a local Ollama server is asked.
+
 `anka experiments` lists the parts still being tried and whether each is on. A part is off until you turn it on
 with `/config experiments.NAME on`; a name that is not listed is refused. Today no part is in progress.
 

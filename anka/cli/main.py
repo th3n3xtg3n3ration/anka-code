@@ -59,6 +59,7 @@ from anka.cli import (
     update,
 )
 from anka.cli import helper as helper_cli
+from anka.cli import models_cmd as models_cmd_lib
 from anka.cli import settings as file_settings
 from anka.cli import worktree as worktrees
 from anka.cli.backup_cmd import BackupError, backup_lines, run_backup, run_restore
@@ -2291,6 +2292,22 @@ if HAS_TYPER:
             typer.echo(printable(str(exc)), err=True)
             raise typer.Exit(1) from None
         typer.echo(t("Report written: {path}", path=target))
+
+    @app.command("models")
+    def models_cmd(
+        as_json: bool = typer.Option(False, "--json", help="One JSON object for scripts"),
+    ) -> None:
+        """The models you can choose from, as /model lists them. Exits with 1 when there is none."""
+        found = models_cmd_lib.entries(CredentialManager())
+        if as_json:
+            typer.echo(models_cmd_lib.as_json(found))
+        elif found:
+            for line in models_cmd_lib.as_lines(found):
+                typer.echo(line)
+        else:
+            typer.echo(t("No model is available: run `anka login` or add a server"))
+        if not found:
+            raise typer.Exit(code=1)
 
     @app.command("experiments")
     def experiments_cmd() -> None:
