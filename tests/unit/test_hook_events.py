@@ -278,7 +278,7 @@ class Asking:
     def set_title(self, text):
         self.titles.append(text)
 
-    async def choose_async(self, _title, _options):
+    async def choose_async(self, _title, _options, **_how):
         self.answer = asyncio.get_running_loop().create_future()
         return await self.answer
 

@@ -5,7 +5,8 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, replace
 from typing import Dict, Tuple
 
 from anka.cli.language import t
@@ -92,30 +93,128 @@ MASCOTS: Dict[str, str] = {
 }
 
 
+# The look: "system" follows the terminal's background, else uses colors that read on both.
+APPEARANCES = ("system", "dark", "light")
+# The colors of text and of the bands behind it; the mascot's own colors stay as they are.
+TEXT_FIELDS = ("accent", "good", "bad", "warn", "code", "muted", "faint", "white", "band")
+FLAT_TEXT = {
+    "light": {
+        "muted": "#5b6068",
+        "faint": "#8a8f97",
+        "white": "#1d1b19",
+        "band": "#1d1b19 on #ebe4da",
+    },
+    "neutral": {
+        "muted": "#8a8f98",
+        "faint": "#7a7f88",
+        "white": "#5f5f5f",
+        "band": "#1a1a1a on #b8b8b8",
+    },
+}
+
+
+# What the terminal said when the console asked it once at the start; "" when it did not.
+_ASKED: Dict[str, str] = {"background": ""}
+
+
+def remember_background(value: str) -> None:
+    _ASKED["background"] = value if value in ("dark", "light") else ""
+
+
+def background() -> str:
+    """ "dark" or "light" when the terminal says so; else "". COLORFGBG is read before any question."""
+    last = os.environ.get("COLORFGBG", "").rsplit(";", 1)[-1].strip()
+    if last.isdigit():
+        return "light" if int(last) in (7, 15) else "dark"
+    return _ASKED["background"]
+
+
+def variant_of(appearance: str) -> str:
+    """The look in force: "dark", "light", or "neutral" when system cannot tell the background."""
+    if appearance == "system":
+        return background() or "neutral"
+    return appearance if appearance in APPEARANCES else "dark"
+
+
+def _mixed(color: str, other: str, share: float) -> str:
+    """A color part way to another, both as #rrggbb."""
+    first = [int(color[i : i + 2], 16) for i in (1, 3, 5)]
+    second = [int(other[i : i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(a + (b - a) * share):02x}" for a, b in zip(first, second))
+
+
+def luminance(color: str) -> float:
+    """Relative brightness of a #rrggbb color, from 0 (black) to 1 (white)."""
+
+    def channel(index: int) -> float:
+        value = int(color[index : index + 2], 16) / 255
+        return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
+
+
+def _at_luminance(color: str, target: float) -> str:
+    """The same hue, darker or lighter, until its brightness is the target."""
+    low, high = 0.0, 1.0
+    for _ in range(30):
+        middle = (low + high) / 2
+        if luminance(_mixed(color, "#000000", 1 - middle)) > target:
+            high = middle
+        else:
+            low = middle
+    return _mixed(color, "#000000", 1 - low)
+
+
+def _overrides(palette: Palette, variant: str) -> Dict[str, str]:
+    if variant == "dark":
+        return {}
+    names = ("accent", "good", "bad", "warn", "code")
+    if variant == "light":  # Half as bright: over 5:1 on white, same hue.
+        values = {name: _mixed(getattr(palette, name), "#000000", 0.5) for name in names}
+    else:  # Mid-dark: about 4:1 on white and 5:1 on black, so it reads on both.
+        values = {name: _at_luminance(getattr(palette, name), 0.2) for name in names}
+    return {**values, **FLAT_TEXT[variant]}
+
+
+_ADAPTED: Dict[Tuple[str, str], Palette] = {}
+
+
 class Look:
-    """The palette and mascot in use. Read it when drawing, do not copy its colors."""
+    """The palette, mascot and look in use. Read it when drawing, do not copy its colors."""
 
     def __init__(self) -> None:
         self.reset()
 
     def reset(self) -> None:
-        self.theme, self.mascot = "kor", "yavru"
+        self.theme, self.mascot, self.appearance = "kor", "yavru", "system"
+
+    @property
+    def look_variant(self) -> str:
+        return variant_of(self.appearance)
 
     def __getattr__(self, name: str) -> str:
-        return getattr(PALETTES[self.__dict__["theme"]], name)
+        theme, variant = self.__dict__["theme"], variant_of(self.__dict__["appearance"])
+        key = (theme, variant)
+        if key not in _ADAPTED:
+            palette = PALETTES[theme]
+            _ADAPTED[key] = replace(palette, **_overrides(palette, variant))
+        return getattr(_ADAPTED[key], name)
 
     @property
     def palette(self) -> Palette:
         return PALETTES[self.theme]
 
     def choose(self, name: str) -> None:
-        """Switch to a palette or a mascot by its name."""
+        """Switch to a palette, a mascot or a look by its name."""
         if name in PALETTES:
             self.theme = name
         elif name in MASCOTS:
             self.mascot = name
+        elif name in APPEARANCES:
+            self.appearance = name
         else:
-            raise ValueError(t("Choose one of: {names}", names=", ".join([*PALETTES, *MASCOTS])))
+            names = [*PALETTES, *MASCOTS, *APPEARANCES]
+            raise ValueError(t("Choose one of: {names}", names=", ".join(names)))
 
     def load(self) -> None:
         """Restore the saved choice; a damaged file means the defaults."""
