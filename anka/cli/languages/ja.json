@@ -2869,5 +2869,7 @@
 "Type into {host}?": "{host} に入力しますか？",
 "The browser was closed, so Anka opened {url} again.": "ブラウザが閉じていたので、Anka は {url} を開き直しました。",
 "nobody is there to allow this: the text is not one the user asked for": "許可できる人がいません: そのテキストは利用者が頼んだものではありません",
-"Anka does not type a saved secret or a key into a site": "Anka は保存された秘密や鍵をサイトに入力しません"
+"Anka does not type a saved secret or a key into a site": "Anka は保存された秘密や鍵をサイトに入力しません",
+"Send the form on {host}?": "{host} のフォームを送信しますか？",
+"nobody is there to allow this: the form may be sent": "許可できる人がいません: フォームが送信されるかもしれません"
 }

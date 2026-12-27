@@ -2869,5 +2869,7 @@
 "Type into {host}?": "Saisir sur {host} ?",
 "The browser was closed, so Anka opened {url} again.": "Le navigateur était fermé ; Anka a rouvert {url}.",
 "nobody is there to allow this: the text is not one the user asked for": "Personne ne peut l'autoriser : ce texte n'est pas celui demandé par l'utilisateur",
-"Anka does not type a saved secret or a key into a site": "Anka n'écrit pas un secret enregistré ni une clé sur un site"
+"Anka does not type a saved secret or a key into a site": "Anka n'écrit pas un secret enregistré ni une clé sur un site",
+"Send the form on {host}?": "Envoyer le formulaire sur {host} ?",
+"nobody is there to allow this: the form may be sent": "Personne ne peut l'autoriser : le formulaire peut être envoyé"
 }

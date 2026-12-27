@@ -2869,5 +2869,7 @@
 "Type into {host}?": "Ввести на {host}?",
 "The browser was closed, so Anka opened {url} again.": "Браузер был закрыт, и Anka снова открыла {url}.",
 "nobody is there to allow this: the text is not one the user asked for": "Некому разрешить: текст не тот, о котором просил пользователь",
-"Anka does not type a saved secret or a key into a site": "Anka не вводит сохранённый секрет или ключ на сайт"
+"Anka does not type a saved secret or a key into a site": "Anka не вводит сохранённый секрет или ключ на сайт",
+"Send the form on {host}?": "Отправить форму на {host}?",
+"nobody is there to allow this: the form may be sent": "Некому разрешить: форма может быть отправлена"
 }

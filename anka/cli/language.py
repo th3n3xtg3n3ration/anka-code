@@ -1512,6 +1512,8 @@ TURKISH: Dict[str, str] = {
     "Open {host}?": "{host} açılsın mı?",
     'Click "{name}"?': '"{name}" tıklansın mı?',
     "Browsing {host}": "{host} geziliyor",
+    "Send the form on {host}?": "{host} üzerindeki form gönderilsin mi?",
+    "nobody is there to allow this: the form may be sent": "Kimse buna izin veremez: form gönderilebilir",
     "Type into {host}?": "{host} sitesine yazılsın mı?",
     "The browser was closed, so Anka opened {url} again.": "Tarayıcı kapanmıştı; Anka {url} adresini yeniden açtı.",
     "nobody is there to allow this: the text is not one the user asked for": "Kimse buna izin veremez: metin kullanıcının istediği bir metin değil",

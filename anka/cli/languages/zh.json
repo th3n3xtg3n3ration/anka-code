@@ -2869,5 +2869,7 @@
 "Type into {host}?": "在 {host} 上输入？",
 "The browser was closed, so Anka opened {url} again.": "浏览器已关闭，因此 Anka 重新打开了 {url}。",
 "nobody is there to allow this: the text is not one the user asked for": "无人可以允许：这段文字不是用户要求的",
-"Anka does not type a saved secret or a key into a site": "Anka 不会把已保存的机密或密钥输入网站"
+"Anka does not type a saved secret or a key into a site": "Anka 不会把已保存的机密或密钥输入网站",
+"Send the form on {host}?": "在 {host} 上提交表单？",
+"nobody is there to allow this: the form may be sent": "无人可以允许：表单可能会被提交"
 }
