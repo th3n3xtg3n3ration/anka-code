@@ -282,7 +282,11 @@ COMMAND_LIST = (
         "Settings",
         anytime=True,
     ),
-    Command("/permissions", "What you allowed for good, and taking it back", "Settings"),
+    Command(
+        "/permissions",
+        "What you allowed for good, taking one back, or trying a rule for a week first",
+        "Settings",
+    ),
     Command(
         "/config",
         "Configuration files and limits; a setting changes with its new value, undo takes it back",

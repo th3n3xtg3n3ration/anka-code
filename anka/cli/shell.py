@@ -54,7 +54,7 @@ from anka.agent.instructions import described
 from anka.agent.mcp import RESOURCE_MENTION, McpHub, McpResult, prompt_arguments, resources_in
 from anka.agent.notes import NoteError, Notes
 from anka.agent.pages import find_browser
-from anka.agent.permissions import Permissions
+from anka.agent.permissions import KINDS, Permissions
 from anka.agent.policy import policy_from
 from anka.agent.programs import Programs
 from anka.agent.prompts import INSTRUCTION_FILES, project_instructions, remember, safe_to_send
@@ -3663,7 +3663,11 @@ class AnkaInteractiveShell:
                 line.append(f"  [{names}]", LOOK.muted)
             self.console.print(line, no_wrap=True, overflow="ellipsis")
 
-    async def _command_permissions(self, _argument: str) -> None:
+    async def _command_permissions(self, argument: str) -> None:
+        verb, _, rest = argument.strip().partition(" ")
+        if verb == "try":
+            self._try_rule(rest.strip())
+            return
         render_rules(self.console, self.policy, str(self.config_mgr.global_config_path))
         self.console.print()
         if not self.permissions.rules:
@@ -3697,6 +3701,37 @@ class AnkaInteractiveShell:
         if rule:
             self.permissions.revoke(rule)
             self.console.print(f"[green]✓[/green] {t('Anka will ask again.')}")
+
+    def _try_rule(self, rule: str) -> None:
+        """Note a rule for a week before it counts: Anka still asks, and a yes after the week counts."""
+        if not rule:
+            self.console.print(
+                Text(
+                    t("Write the rule after it, for example: /permissions try write:pytest -q"),
+                    LOOK.muted,
+                )
+            )
+            return
+        if rule.partition(":")[0] not in KINDS or ":" not in rule:
+            self.console.print(
+                Text(t("Anka does not know a rule called {rule}.", rule=rule), LOOK.warn)
+            )
+            return
+        if self.permissions.for_good(rule):
+            self.console.print(
+                Text(
+                    t(
+                        "{rule} is already allowed for good; take it back first, then try it.",
+                        rule=rule,
+                    ),
+                    LOOK.warn,
+                )
+            )
+            return
+        self.permissions.try_rule(rule)
+        self.console.print(
+            f"[green]✓[/green] {t('Try this rule for a week first: Anka notes it and still asks. After the week, one yes makes it count.')}"
+        )
 
     def _rule_hint(self, rule: str, meanings: Dict[str, str]) -> str:
         """What a kept rule allows, and how long it has left if it is not for good."""

@@ -219,6 +219,9 @@ class Permissions:
             return  # Already for good.
         self.until.pop(rule, None)
 
+    def for_good(self, rule: str) -> bool:
+        return rule in self.rules and rule not in self.until and rule not in self.trial
+
     def try_rule(self, rule: str) -> None:
         """The user chooses to try a rule for a week first: it is noted, asked about, and counts after a yes."""
         if not rule or rule.partition(":")[0] not in KINDS or ":" not in rule:
