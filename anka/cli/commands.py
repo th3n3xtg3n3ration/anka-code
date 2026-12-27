@@ -202,6 +202,12 @@ COMMAND_LIST = (
         "Conversation",
         "[question | back | drop]",
     ),
+    Command(
+        "/ask-me",
+        "Ask one question at a time until the task is clear; enough ends it, then the task goes on",
+        "Work",
+        "[task]",
+    ),
     Command("/ways", "Compare the two ways: the main folder and the copy", "Conversation"),
     Command("/keep", "Bring the copy's result into the main folder", "Conversation"),
     Command("/rename", "Give this conversation a title for the lists", "Conversation", "<title>"),

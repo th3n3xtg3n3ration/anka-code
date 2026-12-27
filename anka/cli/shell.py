@@ -50,6 +50,7 @@ from anka.agent import (
     context_view,
     point,
     properties,
+    questions,
     quick_spec,
     specs,
     trust,
@@ -389,7 +390,7 @@ class AnkaInteractiveShell:
         # The file of /config as it was before the last change, for /config undo.
         self._config_undo: Optional[Tuple[Path, Optional[str], str, str]] = None
         self.handlers: Dict[str, Callable[[str], Awaitable[None]]] = {
-            name: getattr(self, f"_command_{name[1:]}") for name in COMMANDS
+            name: getattr(self, f"_command_{name[1:].replace('-', '_')}") for name in COMMANDS
         }
         # Requests as the user typed them, unlike those that commands write.
         self._plain: set[str] = set()
@@ -2539,6 +2540,44 @@ class AnkaInteractiveShell:
         )
         self.console.print(Text(printable(answer) or t("(no answer)")))
         self.console.print()
+
+    async def _command_ask_me(self, argument: str) -> None:
+        await self._ask_me(argument.strip())
+
+    async def _ask_me(self, aim: str) -> None:
+        """One question per turn in the box, until "enough" or the limit; then the task goes on
+        with the answers. The rules in anka.agent.questions decide what is asked."""
+        if not aim:
+            raise RuntimeError(t("Usage: {usage}", usage="/ask-me <task>"))
+        rounds = questions.Round()
+        ask = make_ask(self.gateway, self._model_name())
+        for _attempt in range(questions.MAX_QUESTIONS + 2):
+            if rounds.done:
+                break
+            reply, _cost = await ask(questions.SYSTEM, questions.request(aim, rounds.brief()))
+            question = rounds.offer(questions.parse_question(reply))
+            if question is None:
+                break  # The model has no more question the rules let us ask.
+            options = [
+                Option(str(number), printable(text), key="")
+                for number, text in enumerate(question.options, 1)
+            ]
+            options.append(Option("enough", t("Enough, go on"), key=""))
+            picked = await self.screen.choose_async(
+                printable(question.text),
+                options,
+                selected=str(question.advice + 1),
+            )
+            if picked is None or picked == "enough":
+                rounds.answer("enough")
+            else:
+                rounds.answer(picked)
+        told = rounds.brief()
+        request = (
+            f"{aim}\n\nAnswers to the questions asked before the work:\n{told}" if told else aim
+        )
+        mode = "ask" if self.state.mode == "plan" else self.state.mode
+        await self._run_agent(request, mode=mode, typed=aim)
 
     async def _command_side(self, argument: str) -> None:
         words = argument.strip()

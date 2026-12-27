@@ -1601,6 +1601,7 @@ TURKISH: Dict[str, str] = {
     "{done} succeeded, {failed} failed": "{done} başarılı, {failed} başarısız",
     "stopping": "durduruluyor",
     "pausing": "duraklatılıyor",
+    "Enough, go on": "Yeter, devam et",
     "Write these three files for {name}?": "{name} için bu üç dosya yazılsın mı?",
     "Yes, write them": "Evet, yaz",
     "No, leave them": "Hayır, bırak",
