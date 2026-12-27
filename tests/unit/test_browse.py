@@ -372,3 +372,18 @@ async def test_a_turn_keeps_the_browser_and_a_closed_one_opens_the_last_address_
         assert "Things to use, by number" in again.content
     finally:
         await box._browse({"action": "close"}, turn)
+
+
+def test_an_address_on_this_computer_or_the_local_network_is_not_public():
+    from anka.execution.netproxy import public_address
+
+    for address in [
+        "10.1.2.3",
+        "192.168.0.10",
+        "169.254.169.254",
+        "::1",
+        "127.0.0.1",
+        "::ffff:10.0.0.1",
+    ]:
+        assert not public_address(address), address
+    assert public_address("93.184.216.34")
