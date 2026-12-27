@@ -28,7 +28,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.38.
 | `/goal` | The command runs in the sandbox, so it cannot need the network. Anka notices when the work changed the script that the command starts, but not what that script reads in turn. |
 | `anka review` | Only committed changes, up to 150,000 characters of diff. Tried with stand-ins for GitHub, not yet on real pull requests. |
 | `anka review-guide` | Orders Python files by their imports, and JavaScript or TypeScript by relative imports found with a pattern (a comment can match); other languages keep path order. Not tried on a real pull request. |
-| Proof of a security finding (`anka/review_proof.py`) | Not yet wired into `anka review`: the module judges a finding only when a proof test is written and run by a caller. Needs the sandbox; without it nothing runs and the finding stays unproven. |
+| Proof of a security finding (`anka/review_proof.py`) | Wired into `anka review` and `/review`: a finding is `proven` or `guess`. Only for a branch review; a pull request from others is never run. Not tried with a real model yet. |
 | Label review | The label workflow is written and tested as a file; it has not run on GitHub yet. |
 | `anka merge` | Only GitHub, through the GitHub CLI; not yet tried on a real pull request. A branch GitHub does not call clean is never merged, UNSTABLE included. |
 | `anka scan` | Rules only: no model reads the places found yet, so no finding is proven, and the console has no `/scan` or sentence yet. Patterns on one line; a finding can be a false alarm. Not tried against a large real project. |

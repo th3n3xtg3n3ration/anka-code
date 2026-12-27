@@ -1366,6 +1366,12 @@ kept in the git directory of the project (`git rev-parse --git-path`, so a workt
 not in the files, and a file that changes
 after it was marked shows as `New` again. Outside a git repository the command says so and stops.
 
+Each security finding (a check named `security`) is labelled `proven` or `guess`. The model
+writes one test for it; the test runs in the sandbox on a copy of the project, and only a failing
+assertion with the finding's marker proves it. A test that does not reach its assertion is retried
+once with its error, then the finding stays a guess. Pull requests from others, and machines without
+a sandbox, get guesses only: nothing is run. A guess never blocks anything.
+
 ### Reviewing pull requests in GitHub Actions
 
 To have every pull request reviewed by itself, add `.github/workflows/anka-review.yml` to your

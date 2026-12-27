@@ -110,6 +110,8 @@ class Finding:
     anchor: str = ""
     # Whether --fix repaired it and the repaired change no longer has it.
     fixed: bool = False
+    # For a security finding only: "proven" when a test fails on the code, else "guess".
+    proof: str = ""
 
     @property
     def key(self) -> str:
@@ -518,6 +520,92 @@ async def _every_check(
     return list(await asyncio.gather(*(one(check) for check in checks)))
 
 
+PROOF_REQUEST = (
+    "A reviewer found a security problem in this change. Write ONE Python test function named "
+    "test_proof, in a ```python block, that imports the code under test from the project and "
+    "fails only if the problem is real. Its assertion must carry this exact message, "
+    "{marker}, so that a failure for another reason is not counted. The test must not run "
+    "commands, open the network, or read credentials. The finding: {scenario} "
+    "(in {path}, line {line})."
+)
+PROOF_RETRY = (
+    "Your test did not work: {why}. Write the corrected test_proof, in one ```python block."
+)
+# A test that never reached its assertion is a bad test: one retry with the error, then a guess.
+BAD_TEST = ("did not reach its assertion", "not an assertion", "missing or too long")
+
+
+def _proof_code(text: str) -> str:
+    match = re.search(r"```python\n(.*?)```", text, re.S)
+    return match.group(1) if match else ""
+
+
+async def _write_test(
+    gateway: Any,
+    model: str,
+    checkout: Path,
+    finding: Finding,
+    budget: float,
+    rules: Rules,
+    pinned: bool,
+    why: str = "",
+) -> str:
+    marker = f"anka-proof-{finding.key[:8]}"
+    request = PROOF_REQUEST.format(
+        marker=marker, scenario=_neutral(finding.scenario), path=finding.path, line=finding.line
+    )
+    if why:
+        request += "\n\n" + PROOF_RETRY.format(why=why)
+    text = await _ask_reviewer(gateway, model, checkout, GUARD, request, budget, rules, pinned)
+    return _proof_code(text)
+
+
+def _prove_security(
+    gateway: Any,
+    model: str,
+    checkout: Path,
+    outcome: ReviewOutcome,
+    budget: float,
+    rules: Rules,
+    pinned: bool,
+    trusted: bool,
+) -> None:
+    """Label each security finding: proven by a failing test, otherwise a guess. A guess blocks
+    nothing; a bad test is retried once with its error, and nothing runs without a sandbox."""
+    from anka.execution.isolation import isolation_available
+    from anka.review_proof import prove
+
+    for result in outcome.results:
+        if "secur" not in result.name:
+            continue
+        labelled = []
+        for finding in result.findings:
+            proof = "guess"
+            if trusted and isolation_available():
+                why = ""
+                for _attempt in range(2):
+                    code = asyncio.run(
+                        _write_test(
+                            gateway, model, checkout, finding, budget / 4, rules, pinned, why
+                        )
+                    )
+                    verdict = (
+                        prove(
+                            checkout, code, trusted=True, must_show=f"anka-proof-{finding.key[:8]}"
+                        )
+                        if code
+                        else None
+                    )
+                    if verdict is not None and verdict.proven:
+                        proof = "proven"
+                        break
+                    if verdict is None or not any(bad in verdict.reason for bad in BAD_TEST):
+                        break  # Ran and did not prove it: a guess, no retry.
+                    why = verdict.reason
+            labelled.append(replace(finding, proof=proof))
+        result.findings = labelled
+
+
 def _review(
     root: Path,
     checkout: Path,
@@ -532,6 +620,7 @@ def _review(
     rules: Rules,
     pinned: bool,
     continued: bool = False,
+    trusted: bool = False,
 ) -> ReviewOutcome:
     outcome = ReviewOutcome(label, head, base=base)
     _clean(checkout)
@@ -561,6 +650,7 @@ def _review(
             replace(finding, anchor=lines.get((finding.path, finding.line), ""))
             for finding in result.findings
         ]
+    _prove_security(gateway, model, checkout, outcome, budget, rules, pinned, trusted)
     return outcome
 
 
@@ -606,6 +696,7 @@ def run_review(
             budget=budget,
             rules=rules,
             pinned=pinned,
+            trusted=False,
         )
     if comment:
         outcome.posted = _post(root, info.number, outcome)
@@ -641,6 +732,7 @@ def _branch_review(
             budget=budget,
             rules=rules,
             pinned=pinned,
+            trusted=True,
         )
 
 
@@ -954,7 +1046,8 @@ def _post(root: Path, number: int, outcome: ReviewOutcome) -> Dict[str, int]:
 
 
 def _inline_body(finding: Finding) -> str:
-    text = f"**{finding.severity}**: {_quiet(finding.scenario)}"
+    label = f" ({finding.proof})" if finding.proof else ""
+    text = f"**{finding.severity}**{label}: {_quiet(finding.scenario)}"
     if finding.suggestion:
         # Code in a fence does not notify anybody, so it is kept as it is.
         text += f"\n\n```suggestion\n{finding.suggestion}\n```"
@@ -990,6 +1083,10 @@ def show_review(console: Console, outcome: ReviewOutcome) -> None:
                 (f"[{finding.severity}] ", LOOK.warn if finding.severity == "important" else ""),
                 (f"{printable(finding.path)}:{finding.line}", "bold"),
                 (f"  ({printable(finding.check)})", LOOK.muted),
+                (
+                    f"  {finding.proof}" if finding.proof else "",
+                    LOOK.warn if finding.proof == "proven" else LOOK.muted,
+                ),
             )
         )
         console.print(Text(f"    {printable(finding.scenario)}"))
