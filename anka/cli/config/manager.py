@@ -165,6 +165,13 @@ class HooksConfig(BaseModel):
     compact: List[str] = Field(default_factory=list)
     # Asked about each question of the user; a hook may allow only what the user need not answer.
     permission: List[str] = Field(default_factory=list)
+    # When the console closes, and when a helper starts or ends a task, and when a file changed.
+    session_end: List[str] = Field(default_factory=list)
+    helper_start: List[str] = Field(default_factory=list)
+    helper_end: List[str] = Field(default_factory=list)
+    file_changed: List[str] = Field(default_factory=list)
+    # Hooks switched off with /hooks off, each named as anka.agent.hooks.hook_id names it.
+    disabled: List[str] = Field(default_factory=list)
 
 
 class GitConfig(BaseModel):
