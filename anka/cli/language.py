@@ -2994,8 +2994,9 @@ TURKISH: Dict[str, str] = {
     "Add to the message": "Mesaja ekle",
     "Add a file": "Dosya ekle",
     "Add a picture": "Resim ekle",
+    "Open this file yourself: {path}": "Bu dosyayı kendin aç: {path}",
     "This model cannot see pictures": "Bu model resim göremez",
-    "Name a project file (@)": "Proje dosyasını adıyla anacak (@)",
+    "Name a project file (@)": "Proje dosyası göster (@)",
     "Commands (/)": "Komutlar (/)",
     "automatic": "otomatik",
 }

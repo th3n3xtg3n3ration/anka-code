@@ -673,3 +673,10 @@ code, pre { font-family: var(--mono); }
 .find-confirm { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .find-confirm p { margin: 0; }
 .find-none { margin: 0; }
+
+/* The permission mode by its full name where there is room, else by its short one. */
+.row-btn.mode .narrow { display: none; }
+@media (max-width: 560px) {
+  .row-btn.mode .wide { display: none; }
+  .row-btn.mode .narrow { display: inline; }
+}

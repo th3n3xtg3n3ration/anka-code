@@ -859,17 +859,21 @@ class Api:
         except ConfigError as exc:
             raise Refused(str(exc)) from exc
         if os.name == "nt":
-            os.startfile(str(path))  # Windows: the program the file is linked to.
+            # Notepad is always there; a .yaml file often has no program of its own.
+            command = ["notepad", str(path)]
         else:
             command = (
                 ["open", "-t", str(path)] if sys.platform == "darwin" else ["xdg-open", str(path)]
             )
+        try:
             subprocess.Popen(
                 command,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
+        except OSError as exc:  # No editor to open it with, as on a bare Linux.
+            raise Refused(t("Open this file yourself: {path}", path=path)) from exc
         return {}
 
     def _set_appearance(self, args: Dict[str, Any]) -> Dict[str, Any]:

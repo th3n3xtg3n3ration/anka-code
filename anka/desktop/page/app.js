@@ -634,7 +634,8 @@
     const items = log ? groupItems(log.items, log) : []
     if (log && log.running && id) {
       const from = log.items.map((item) => item.type).lastIndexOf('user')
-      items.push(activityBlock(log, id))
+      const block = activityBlock(log, id)
+      if (block) items.push(block)
     }
     if (!items.length) {
       // A new job says what it is for and nothing more; planning is one click away.
@@ -951,6 +952,8 @@
       node('span', { class: 'dot', 'aria-hidden': 'true' }),
       node('span', { class: 'parts', text: log.pending.length ? t('state_waiting') : now ? actionWords(now) : t('thinking') }),
     )
+    // A question in the input box already says what is waited for.
+    if (!open && log.pending.length) return ''
     if (!open) return node('div', { class: 'activity' }, line)
     const groups = groupSteps(steps, log.plan || [], true, `${id}:${from}`)
     return node(
@@ -2615,7 +2618,11 @@
     const mode = modeNow()
     const { chosen, answering, info } = modelFor()
     const name = shortModel(answering || chosen || info.default) || t('model_auto')
-    $('mode-button').textContent = MODE_WORDS[mode]().short
+    const words = MODE_WORDS[mode]()
+    $('mode-button').replaceChildren(
+      node('span', { class: 'wide', text: words.name }),
+      node('span', { class: 'narrow', text: words.short }),
+    )
     $('mode-button').setAttribute('aria-label', `${t('mode_label')}: ${MODE_WORDS[mode]().name}`)
     const model = $('model-button')
     model.replaceChildren(
