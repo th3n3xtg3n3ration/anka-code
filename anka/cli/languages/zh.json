@@ -2389,6 +2389,8 @@
 "Nothing in the guide matches these words. In the console, say what you want in plain words: Anka then does what the matching command would do.": "指南中没有与这些词匹配的内容。在控制台中用简单的话说出你想要什么：Anka 将执行匹配命令会做的事。",
 "… {count} characters before are left out": "… 前面的 {count} 个字符已省略",
 "… {count} characters after are left out": "… 后面的 {count} 个字符已省略",
+"The server is not valid: {problem}": "服务器无效：{problem}",
+"The servers are written in a form Anka does not change: change it by hand.": "服务器的写法 Anka 不会更改：请手动修改。",
 "the settings in the backup are not valid: {problem}": "备份中的设置无效：{problem}",
 "No error is recorded in {path}": "{path} 中没有记录任何错误",
 "Anka has recorded nothing yet in {path}": "Anka 尚未在 {path} 中记录任何内容",

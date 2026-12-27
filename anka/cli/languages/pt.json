@@ -2389,6 +2389,8 @@
 "Nothing in the guide matches these words. In the console, say what you want in plain words: Anka then does what the matching command would do.": "Nada no guia corresponde a estas palavras. No console, diga o que quer com palavras simples: o Anka então faz o que o comando correspondente faria.",
 "… {count} characters before are left out": "… {count} caracteres antes são omitidos",
 "… {count} characters after are left out": "… {count} caracteres depois são omitidos",
+"The server is not valid: {problem}": "O servidor não é válido: {problem}",
+"The servers are written in a form Anka does not change: change it by hand.": "Os servidores estão escritos de uma forma que o Anka não altera: altere à mão.",
 "the settings in the backup are not valid: {problem}": "as configurações do backup não são válidas: {problem}",
 "No error is recorded in {path}": "Nenhum erro está registrado em {path}",
 "Anka has recorded nothing yet in {path}": "O Anka ainda não registrou nada em {path}",

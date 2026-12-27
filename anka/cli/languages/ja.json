@@ -2389,6 +2389,8 @@
 "Nothing in the guide matches these words. In the console, say what you want in plain words: Anka then does what the matching command would do.": "ガイドにはこれらの言葉に一致する内容がありません。コンソールでは、やりたいことを普通の言葉で入力してください。Anka は一致するコマンドが行う操作を実行します。",
 "… {count} characters before are left out": "… 前の {count} 文字は省略されています",
 "… {count} characters after are left out": "… 後の {count} 文字は省略されています",
+"The server is not valid: {problem}": "サーバーが正しくありません：{problem}",
+"The servers are written in a form Anka does not change: change it by hand.": "サーバーは Anka が変更しない形式で書かれています。手で変更してください。",
 "the settings in the backup are not valid: {problem}": "バックアップ内の設定が無効です: {problem}",
 "No error is recorded in {path}": "{path} にエラーは記録されていません",
 "Anka has recorded nothing yet in {path}": "Anka はまだ {path} に何も記録していません",

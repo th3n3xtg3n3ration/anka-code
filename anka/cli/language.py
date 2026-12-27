@@ -2800,6 +2800,10 @@ TURKISH: Dict[str, str] = {
     "… {count} characters before are left out": "… öncesindeki {count} karakter gösterilmiyor",
     "… {count} characters after are left out": "… sonrasındaki {count} karakter gösterilmiyor",
     # Backup and log (anka/cli/backup_cmd.py, log_cmd.py)
+    "The server is not valid: {problem}": "Sunucu geçerli değil: {problem}",
+    "The servers are written in a form Anka does not change: change it by hand.": (
+        "Sunucular Anka'nın değiştirmediği bir biçimde yazılmış: elle değiştir."
+    ),
     "the settings in the backup are not valid: {problem}": "yedekteki ayarlar geçerli değil: {problem}",
     "No error is recorded in {path}": "Şurada kayıtlı bir hata yok: {path}",
     "Anka has recorded nothing yet in {path}": "Anka {path} içine henüz hiçbir şey kaydetmedi",

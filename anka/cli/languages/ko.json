@@ -2389,6 +2389,8 @@
 "Nothing in the guide matches these words. In the console, say what you want in plain words: Anka then does what the matching command would do.": "안내서에서 이 단어들과 맞는 내용이 없습니다. 콘솔에서 원하는 것을 쉬운 말로 입력하세요. 그러면 Anka가 맞는 명령이 할 일을 수행합니다.",
 "… {count} characters before are left out": "… 앞의 {count}자는 생략됩니다",
 "… {count} characters after are left out": "… 뒤의 {count}자는 생략됩니다",
+"The server is not valid: {problem}": "서버가 올바르지 않습니다: {problem}",
+"The servers are written in a form Anka does not change: change it by hand.": "서버가 Anka가 바꾸지 않는 형식으로 적혀 있습니다. 직접 바꾸세요.",
 "the settings in the backup are not valid: {problem}": "백업의 설정이 올바르지 않습니다: {problem}",
 "No error is recorded in {path}": "{path}에 기록된 오류가 없습니다",
 "Anka has recorded nothing yet in {path}": "Anka가 아직 {path}에 아무것도 기록하지 않았습니다",

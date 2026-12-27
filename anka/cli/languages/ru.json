@@ -2389,6 +2389,8 @@
 "Nothing in the guide matches these words. In the console, say what you want in plain words: Anka then does what the matching command would do.": "В руководстве нет ничего по этим словам. В консоли скажите, что нужно, простыми словами: Anka сделает то, что сделала бы подходящая команда.",
 "… {count} characters before are left out": "… {count} символов перед этим не показаны",
 "… {count} characters after are left out": "… {count} символов после этого не показаны",
+"The server is not valid: {problem}": "Сервер указан неверно: {problem}",
+"The servers are written in a form Anka does not change: change it by hand.": "Серверы записаны в форме, которую Anka не меняет: измени её вручную.",
 "the settings in the backup are not valid: {problem}": "настройки в резервной копии недействительны: {problem}",
 "No error is recorded in {path}": "В {path} не записано ни одной ошибки",
 "Anka has recorded nothing yet in {path}": "Anka пока ничего не записала в {path}",
