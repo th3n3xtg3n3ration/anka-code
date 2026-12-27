@@ -21,7 +21,19 @@ import time
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    FrozenSet,
+    Iterable,
+    Iterator,
+    List,
+    Optional,
+    Set,
+    Tuple,
+    Union,
+)
 from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
@@ -118,12 +130,20 @@ def is_local(host: Optional[str]) -> bool:
     return (host or "").lower().rstrip(".") in LOCAL_HOSTS
 
 
-def blocked_reason(url: str, inside: Callable[[Path], bool], home: str = "") -> Optional[str]:
+def places_of(home: Union[str, Iterable[str]] = ()) -> FrozenSet[str]:
+    """The host and port places an address may use: one string, or several of them."""
+    names = {home} if isinstance(home, str) else set(home)
+    return frozenset(name for name in names if name)
+
+
+def blocked_reason(
+    url: str, inside: Callable[[Path], bool], home: Union[str, Iterable[str]] = ()
+) -> Optional[str]:
     """Why the browser may not load this address, or None if it may.
 
     ``inside`` tells whether a file of the project may be read; it is the same rule the model's
-    own reads follow, so secrets and hidden files stay out of reach here too. ``home`` is the
-    host and port the user allowed, for a page that is an address.
+    own reads follow, so secrets and hidden files stay out of reach here too. ``home`` holds the
+    host and port places the user allowed, for a page that is an address.
     """
     if url.startswith(("data:", "about:", "blob:")):
         return None
@@ -140,10 +160,11 @@ def blocked_reason(url: str, inside: Callable[[Path], bool], home: str = "") -> 
         return "a file outside the project"
     if parts.scheme == "file":
         return "a file, asked for by a page that is an address"
-    if parts.scheme in {"http", "https", "ws", "wss"} and is_local(parts.hostname):
-        if home and _place(url) == home:
+    if parts.scheme in {"http", "https", "ws", "wss"}:
+        if _place(url) in places_of(home):
             return None
-        return "another service of this computer"
+        if is_local(parts.hostname):
+            return "another service of this computer"
     return "an address that is not on this computer"
 
 
@@ -162,6 +183,7 @@ def look(
     inside: Callable[[Path], bool],
     stop: threading.Event,
     extra: Optional[Callable[[DevTools], Any]] = None,
+    places: Iterable[str] = (),
 ) -> Look:
     """Open the page and collect what it shows; everything started is ended again.
 
@@ -169,7 +191,7 @@ def look(
     """
     result = Look()
     try:
-        with open_page(browser, url, width, inside, stop, result) as page:
+        with open_page(browser, url, width, inside, stop, result, places) as page:
             title = page.client.call(
                 "Runtime.evaluate", {"expression": "document.title", "returnByValue": True}
             )
@@ -194,7 +216,7 @@ class Page:
     client: DevTools
     result: Look
     width: int
-    home: str
+    home: FrozenSet[str]
     inside: Callable[[Path], bool]
     stop: threading.Event
     # Whether the page is an address on this computer (a project file is not).
@@ -219,19 +241,22 @@ def open_page(
     inside: Callable[[Path], bool],
     stop: threading.Event,
     result: Look,
+    places: Iterable[str] = (),
 ) -> Iterator[Page]:
     """Start the browser, open the page and yield it; the browser and its profile end after it.
 
+    ``places`` are more addresses the user allowed; the page's own address counts as one too.
     Errors of the browser raise RuntimeError, OSError or ValueError; the caller says what they were.
     """
     deadline = time.monotonic() + TIME_LIMIT
     profile = tempfile.mkdtemp(prefix="anka-look-")
     height = 844 if width < 768 else 800
     names: Dict[str, str] = {}
-    home = _place(url) if url.startswith(("http://", "https://")) else ""
-    # Everything goes to a proxy that is not there, except the one allowed address.
-    direct = f"<-loopback>;{home}" if home else "<-loopback>"
-    known = f", EXCLUDE {home.rpartition(':')[0]}" if home else ""
+    own = [_place(url)] if url.startswith(("http://", "https://")) else []
+    home = places_of([*places, *own])
+    # Everything goes to a proxy that is not there, except the allowed addresses.
+    direct = ";".join(["<-loopback>", *sorted(home)])
+    known = "".join(f", EXCLUDE {place.rpartition(':')[0]}" for place in sorted(home))
     proc = None
     client = None
     guards = ExitStack()
@@ -355,7 +380,7 @@ def _collect(
     name: str,
     data: Dict,
     inside: Callable[[Path], bool],
-    home: str = "",
+    home: FrozenSet[str] = frozenset(),
 ) -> None:
     """Keep what the page did wrong, and answer every request: allowed ones go on, the rest fail."""
     if name == "Page.loadEventFired":
