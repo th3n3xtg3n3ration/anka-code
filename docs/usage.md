@@ -97,6 +97,11 @@ languages of the console, and Anka does what the matching command would do:
 Anka shows the command it runs as `→ /command`, so you learn the command, and
 you can always type it yourself. Commands stay for those who like them.
 
+The model names the commonest of these itself. Any other command is found from the
+words of your request, by the names, descriptions and examples of the commands; when
+those do not decide, the same short question as for smaller models is asked. If no
+command fits, Anka says so, and `/help` lists them all.
+
 Smaller models, such as local ones, free ones, and models with mini, nano, small, lite or
 tiny in their name, or a size of 14b or less, pick the command less reliably. For a short
 line of words they get one extra short request first, which only asks which command the
