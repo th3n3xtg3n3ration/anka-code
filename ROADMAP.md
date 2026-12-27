@@ -124,10 +124,10 @@ now lead to Grok Build, Devin or Antigravity.
 
 | | Meaning | Features |
 | --- | --- | --- |
-| ✅ | Anka has it. | 224 |
-| 🔧 | Anka has it, theirs is better: improve. | 47 |
+| ✅ | Anka has it. | 232 |
+| 🔧 | Anka has it, theirs is better: improve. | 45 |
 | 🔨 | Being written. | 2 |
-| ⬜ | Open: to be built, and one step further than theirs. | 98 |
+| ⬜ | Open: to be built, and one step further than theirs. | 92 |
 
 Nothing of theirs is left out. What could do harm or crowd the screen comes in a safe form: off until you
 switch it on, shown while it runs, and stopped with one key. What needs an account or money waits for
@@ -426,10 +426,10 @@ What comes first, by its worth for one developer:
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
-| ⬜ | Searches folders and documents outside the project | Kiro, Kiro CLI, Kiro Crew | Anka searches the project's files as text; it will add folders and documents from outside it. |
+| 🔧 | Searches folders and documents outside the project | Kiro, Kiro CLI, Kiro Crew | `/sources add PATH` lets Anka search a folder outside the project, read only, without secrets. Text files only; PDF and Office files there are to come. |
 | ✅ | Backs up your settings and memory to one archive | Kiro Crew | `anka backup` leaves keys out. A restore shows what changes, asks for each setting that gives a right, and keeps the state before. |
 | ✅ | Reads office documents, spreadsheets and slides | Codex, Kiro Crew | Word, Excel and PowerPoint files come as text: headings, tables, formulas, dates, notes. They are never changed. |
-| 🔧 | Keeps your preferences and facts across all projects | Kiro Crew | Anka keeps notes per project and a personal instructions file; it will add notes about you for every project. |
+| ✅ | Keeps your preferences and facts across all projects | Kiro Crew | "Remember this for all my projects", after your yes; "what do you remember about me" shows it and "forget that" removes it. |
 | 🔧 | Shares team standards and skills through the repository | Amp, Kiro, Qwen Code | Anka's `/remember` writes the project instructions file, kept with Git; notes stay private. It will add a shared skill library. |
 | ✅ | Checks saved notes for duplicates and stale rules | Grok Build, Kiro Crew, Qwen Code | `/memory check` lists notes that are old, doubled or no longer true; nothing goes without your yes. |
 | ✅ | Lets the model search earlier conversations | Goose, Kilo Code, Kiro Crew | The model looks up this project's earlier conversations, as old data that gives no orders. |
@@ -440,9 +440,9 @@ What comes first, by its worth for one developer:
 | ✅ | Lets you switch off memory and its parts | Kiro Crew | One setting switches the notes off. |
 | ✅ | Gives each named helper its own memory store | Kiro Crew | Each helper keeps and searches its own notes, apart from the project's. |
 | ⬜ | Searches a paid cloud knowledge base at search time | Kiro Crew | Anka will ask a knowledge base you connect, and names the price if it has one. |
-| ⬜ | Adds a web page as a searchable source | Kiro Crew | Pages you add will be kept on this computer, searchable, and read again when they are old. |
+| ✅ | Adds a web page as a searchable source | Kiro Crew | `/sources add ADDRESS` keeps a page on this computer after your yes; the model searches it as data. |
 | ⬜ | Shows every memory as a dot on a graph | Kiro Crew | The window will show the notes and what belongs together, as a picture on request. |
-| ⬜ | Finds memories by meaning, using a local model | Kiro Crew | Search by meaning will use a small local model when one is there; word search stays without it. |
+| ✅ | Finds memories by meaning, using a local model | Kiro Crew | Search by meaning uses a small model on this computer when one is there; words always work. |
 | ⬜ | Syncs your memory and skills across devices | Kiro, Kiro CLI | Notes, skills and settings will meet in a folder or private repository of yours; never keys, and no server of ours. |
 
 </details>
@@ -454,13 +454,13 @@ What comes first, by its worth for one developer:
 | --- | --- | --- | --- |
 | ✅ | Pulls the live content of a file into instructions | Kiro | A line `@docs/style.md` pulls that file in; you are asked again when a pulled-in file changes. |
 | ✅ | Turns good past work into reusable skills | Grok Build, Qwen Code | `/skill new` writes a skill from the conversation, only from commands that worked, and keeps it after a yes. |
-| ⬜ | Loads instructions by name or when a request fits | Kiro | Anka will load skills on demand instead of copying the rule modes of other tools. |
+| ✅ | Loads instructions by name or when a request fits | Kiro | `/rule NAME` or "load the rule NAME" loads a rule for this conversation. |
 | ⬜ | Shows a list of plugins to pick and install | Claude Code, OpenClaw, Roo Code | Anka has no list to choose from, so you must know the repository; it will add a browsable list. |
 | ✅ | Proposes skills for you to approve or dismiss | Kiro Crew | After a request that took several tries, one line offers it, at most once a day. |
 | ✅ | Fills numbered placeholders in a custom command | Kiro CLI | `${1}` to `${9}` and `${2:default}` in your own commands. |
 | 🔧 | Installs bundles of skills, hooks and servers | Claude Code, Codex, Kiro and 1 more | Anka's plugins bring commands, skills and agents; it will add the hooks and MCP servers that they carry. |
-| 🔧 | Adds one skill from a folder or a repository | Kiro, Kiro Crew, OpenCode | Anka's `anka plugin add` takes a whole repository, not one skill; it will also take a single skill. |
-| 🔧 | A skill can bring its own server | Amp | Anka's plugin skill scripts cannot run where they are; it will let a skill bring its own server. |
+| ✅ | Adds one skill from a folder or a repository | Kiro, Kiro Crew, OpenCode | "Add this skill PATH" shows one skill and copies it only after your yes; it has no program right by itself. |
+| ✅ | A skill can bring its own server | Amp | The server of a skill goes through the same look and yes as any other tool server. |
 | ✅ | Reads project instructions at every folder level | Claude Code, Codex, Goose and 4 more | Anka reads project instructions at every folder level, plus one personal file for all projects. |
 | ✅ | Makes your own slash commands from text files | Codex, Kilo Code, Kiro and 2 more | Anka reads custom commands from text files and fills in `$ARGUMENTS` with what you type. |
 | ✅ | Applies instructions to files that match a pattern | Kiro | Anka loads instructions for files that match a pattern, and reads rule folders of other tools too. |
@@ -468,8 +468,8 @@ What comes first, by its worth for one developer:
 | ✅ | Installs plugins pinned to a version after you agree | Amp, Kiro, Kiro CLI and 2 more | Anka has `anka plugin add`, which pins a plugin to one version, asks first and runs nothing at install. |
 | ✅ | Loads reusable skills when a request matches them | Amp, Claude Code, Codex and 3 more | Anka loads skills from its own folders and from those of other tools, too. |
 | ⬜ | Adds full programs with pages inside the window | Goose, Kiro Crew | Pages of a plugin will open in the window closed off from it: no files, no keys, only what you allow. |
-| ⬜ | Generates standing overview documents of a project | Kiro | `/init` will offer an overview of the project that is checked against the code and says when it is old. |
-| ⬜ | Adds project guidance from web addresses | OpenCode | An address will be fetched once and kept; a change there is shown and counts only after your yes. |
+| ✅ | Generates standing overview documents of a project | Kiro | `/overview` writes it without a model, checks it against the files, and says when it is out of date. |
+| ✅ | Adds project guidance from web addresses | OpenCode | `/guidance` fetches an address once; a change there is shown and counts only after your yes. |
 | ⬜ | Extra panels and commands from third-party code | Claude Code | Plugins will bring panels and commands as data that Anka draws, without running their code in the console. |
 | ⬜ | Lists which instruction files are in use | Grok Build | `/context` will name each loaded file and why it was loaded. |
 
