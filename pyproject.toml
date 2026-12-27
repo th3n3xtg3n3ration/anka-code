@@ -73,6 +73,8 @@ include = ["anka*"]
 "anka" = ["guide/*.md"]
 
 [tool.pytest.ini_options]
+# A test that hangs says where, before the job is cut off without a word.
+faulthandler_timeout = 300
 addopts = "-ra"
 asyncio_mode = "auto"
 testpaths = ["tests"]
