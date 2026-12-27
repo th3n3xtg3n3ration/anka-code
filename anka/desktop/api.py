@@ -878,6 +878,7 @@ class Api:
 
     def _set_appearance(self, args: Dict[str, Any]) -> Dict[str, Any]:
         """The look is the user's own setting, kept in the user's settings file; a project never sets it."""
+        from anka.cli import look_setting
         from anka.cli import settings as file_settings
         from anka.cli.config.manager import ConfigError
 
@@ -886,8 +887,7 @@ class Api:
             raise Refused(t("Known appearances: {names}", names=", ".join(APPEARANCES)))
         path = ConfigManager(workspace_path=config_root()).global_config_path
         try:
-            _change, _before, after = file_settings.plan(path, "appearance", value)
-            file_settings.write_text(path, after)
+            look_setting.save(path, value)
         except (file_settings.SettingsError, ConfigError) as exc:
             raise Refused(str(exc)) from exc
         return {"appearance": value}

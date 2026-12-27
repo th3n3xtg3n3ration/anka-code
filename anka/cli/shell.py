@@ -3431,7 +3431,13 @@ class AnkaInteractiveShell:
                 return
         LOOK.save()
         if LOOK.appearance != saved_look:
-            look_setting.save(self.config_mgr.global_config_path, LOOK.appearance)
+            try:
+                look_setting.save(self.config_mgr.global_config_path, LOOK.appearance)
+            except (
+                OSError,
+                file_settings.SettingsError,
+            ) as exc:  # It holds for this console, and says why.
+                self.console.print(Text(str(exc), LOOK.warn))
         apply_look(self.console)
         self.console.print(
             Text.assemble((t("Colors: "), LOOK.muted), (LOOK.theme, f"bold {LOOK.accent}"))

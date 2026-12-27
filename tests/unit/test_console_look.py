@@ -14,6 +14,7 @@ from rich.console import Console
 
 from anka.agent.tools import Approval, ToolOutcome
 from anka.cli import look_setting
+from anka.cli.settings import SettingsError
 from anka.cli.ui import palette
 from anka.cli.ui.agent_view import AgentView
 from anka.cli.ui.composer import ComposerState, TerminalComposer
@@ -95,6 +96,16 @@ def test_the_look_is_saved_beside_the_other_settings(tmp_path):
     text = path.read_text(encoding="utf-8")
     assert "# mine" in text and "max_usd_per_task: 5" in text
     assert look_setting.read(path) == "dark"
+    look_setting.save(path, "light")
+    assert path.read_text(encoding="utf-8").count("appearance") == 1
+
+
+def test_a_file_that_cannot_be_changed_safely_stays_as_it_is(tmp_path):
+    path = tmp_path / "anka.yaml"
+    path.write_text("# mine\nbudget: [\n", encoding="utf-8")
+    with pytest.raises(SettingsError):
+        look_setting.save(path, "dark")
+    assert path.read_text(encoding="utf-8") == "# mine\nbudget: [\n"
 
 
 def _composer(width: int, folder: Path, branch: str = "main") -> TerminalComposer:

@@ -9,6 +9,7 @@ through the settings' own checks.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Optional
 
 import yaml
 
@@ -31,5 +32,26 @@ def read(path: Path) -> str:
 
 def save(path: Path, value: str) -> None:
     """Write the look as the user's setting, beside the others."""
-    _change, _before, after = file_settings.plan(path, KEY, value)
+    try:
+        _change, _before, after = file_settings.plan(path, KEY, value)
+    except file_settings.SettingsError:
+        after = _one_line(path, value)
+        if after is None:
+            raise
     file_settings.write_text(path, after)
+
+
+def _one_line(path: Path, value: str) -> Optional[str]:
+    """The file with only this line changed, so that its comments stay; None when that is not sure."""
+    if value not in APPEARANCES:
+        return None
+    try:
+        before = path.read_text(encoding="utf-8")
+        kept = [line for line in before.splitlines() if not line.startswith(f"{KEY}:")]
+        after = "\n".join([*kept, f"{KEY}: {value}"]) + "\n"
+        old, new = yaml.safe_load(before), yaml.safe_load(after)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return None
+    if not isinstance(old or {}, dict) or new != {**(old or {}), KEY: value}:
+        return None
+    return after
