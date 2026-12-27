@@ -121,7 +121,7 @@ What comes first, by its worth for one developer:
 1. A window that installs and updates itself, and stays reachable when it is closed.
 2. Watching that starts with the computer, without a terminal left open.
 3. A review of a pull request that starts by itself when you ask for it once.
-4. Long work on a computer of yours while your own is closed.
+4. Long work in your own cloud, Lagari Core, or on a computer of yours, while your own is closed.
 5. Mail, tickets and documents, connected from a sentence.
 
 <details>
@@ -547,7 +547,7 @@ What comes first, by its worth for one developer:
 | ✅ | Lets a phone reach your computer privately | Kiro Crew, OpenClaw | `anka phone` shows the work in your home network, paired by a code; look and stop only. |
 | ✅ | Runs the agent on a remote machine over SSH | Claude Code, Codex, Kiro Crew | Runs `anka` on the other computer over SSH. |
 | ⬜ | Publishes live web pages you can share | Claude Code, Kiro Crew | Anka will publish a page to a host you signed in to (such as GitHub Pages), after a yes, and take it down again. |
-| ⬜ | Runs long jobs on a machine in the cloud | Amp, Claude Code, Cline and 6 more | Anka will run long work on a computer of yours over SSH, close your laptop meanwhile, and bring the change back tested. |
+| ⬜ | Runs long jobs on a machine in the cloud | Amp, Claude Code, Cline and 6 more | Anka will send long work to your own cloud, Lagari Core, or to a computer of yours over SSH; your laptop may be closed meanwhile, and the change comes back tested. |
 | ⬜ | A phone app in the app store | Claude Code, Kiro Crew | The page of `anka phone` will install as an app; the stores need the owner's account. |
 | ⬜ | Runs work on several computers from one page | Amp, Kiro Crew | One page will show and start work on all computers you connected. |
 | ⬜ | Lets others join your session from a link | Amp, Claude Code, Grok Build | Others will watch, or write if you allow it, over a link in your own network that ends when you say so. |

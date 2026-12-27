@@ -17,10 +17,12 @@ from typing import Any, Callable, Collection, Dict, Optional, Tuple
 
 from anka.agent.engine import THINKING
 from anka.agent.hooks import EVENTS
+from anka.agent.mcp_known import KNOWN
 from anka.agent.specs import NAME as SPEC_NAME
 from anka.agent.styles import BUILT_IN
 from anka.cli import actions, language
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS
+from anka.cli.loop import parse_interval
 from anka.cli.mcp_console import server_in
 from anka.cli.settings import leaves
 from anka.gateway.base import GatewayRequest
@@ -35,7 +37,7 @@ PROMPT = """You sort what a user types into a coding agent's console, in any lan
 none - everything else: questions about the code, and writing, changing, adding, fixing or explaining code, even if it says to find bugs and fix them, to commit afterwards, or to build a thing that is named like an action. Also none if it is unclear.
 goal - keep working until the tests (or a command) pass
 test - only run the tests now
-loop - repeat a request every few minutes or hours, not days or nights; add the interval: loop 20m
+loop - repeat a request every few minutes or hours; add the interval: loop 20m
 loop_stop - stop repeating
 always - do something regularly at a time of day or on certain days, also when this console is closed: every morning, each Friday, nightly
 always_list - show the orders that run regularly at set times
@@ -122,6 +124,7 @@ setting - change a setting of this console, such as the spending limit; add key 
 logout - forget the saved key of a model provider; add its name: logout openai
 init - write AGENTS.md, the project's instructions
 spec - work with spec files
+mcp_add - connect a server of tools (MCP), or the user's cloud Lagari, to the agent
 spec_check - check each requirement of a spec with generated inputs; add its name: spec_check login
 
 Examples:
@@ -134,6 +137,8 @@ every morning at nine, check the build -> always
 hafta içi her gün 18:00'de testleri çalıştır -> always
 send an e-mail every morning in the app -> none
 what runs every day? -> always_list
+Lagari'ye bağlan -> mcp_add
+write an MCP server in Go -> none
 undo that -> undo
 az önceki değişikliği geri çevir -> undo
 take back my third request, keep what came after -> undo_number 3
@@ -322,6 +327,11 @@ Reply with one word: console or code."""
 CHECK_STYLE = """A user typed a request to a coding agent. What is it about?
 console - the way the agent talks: all its answers from now on shall be short or long, give reasons, teach, or be as before. In Turkish: cevapların, bundan sonra, anlat
 code - one explanation or text now, or the user's own code, page or data
+Reply with one word: console or code."""
+
+CHECK_MCP = """A user typed a request to a coding agent. MCP servers give the agent more tools. What do they want?
+console - connect or add a server that is there already, or their cloud Lagari, to the agent, so that the agent can use it. In Turkish: bağla, bağlan, ekle
+code - write or change such a server or a program, or a question about it
 Reply with one word: console or code."""
 
 CHECK_PIN = """A user typed a request to a coding agent. What shall be pinned?
@@ -595,7 +605,7 @@ def build(
         ends = argument.lower() == "stop"
         argument = "stop" if ends else numbers[0] if len(numbers) == 1 else ""
     elif name == "mcp_add":  # What to add stands in the request itself, or it is a normal turn.
-        argument = server_in(text)
+        argument = server_in(text) or _only(text, [entry.name for entry in KNOWN])
         if not argument:
             return None
     elif name == "always":  # The console shows it whole and asks before anything is kept.
@@ -613,6 +623,14 @@ def build(
     if actions.problem(name, argument):
         return None
     return name, argument
+
+
+def _short(interval: str) -> bool:
+    """Whether a timer of an open console fits: an interval of less than a day."""
+    try:
+        return parse_interval(interval.partition(" ")[0]) < 86_400
+    except ValueError:
+        return False
 
 
 def _says(text: str, words: str) -> bool:
@@ -689,6 +707,11 @@ def parse(reply: str, text: str, tests: str = "") -> Optional[Tuple[str, str]]:
 # What a recipe and a helper are called in Anka's eleven languages: without the word, or the name
 # of a helper there is, a request is about something else.
 NAMED = {
+    "pin": re.compile(
+        r"conversa|chat|talk|session|konuşma|sohbet|gespräch|unterhaltung|discussion|sesión|sessão"
+        r"|разговор|чат|диалог|对话|会话|聊天|会話|チャット|대화|채팅",
+        re.IGNORECASE,
+    ),
     "recipe": re.compile(
         r"recipe|tarif|rezept|recet|ricett|receit|рецепт|配方|レシピ|레시피", re.IGNORECASE
     ),
@@ -739,6 +762,7 @@ def _second_question(name: str) -> str:
         return CHECK_OWN.format(what=words[name])
     own = {"hooks": CHECK_HOOKS, "hook_new": CHECK_HOOKS, "parts": CHECK_PARTS}
     own |= {
+        "mcp_add": CHECK_MCP,
         "pin": CHECK_PIN,
         "skill_new": CHECK_SKILL,
         "always": CHECK_ALWAYS,
@@ -790,7 +814,7 @@ async def route(
         # "Stop following the pull request" sounds like the end of a timer or a watch.
         if picked and picked[0] in ("loop_stop", "watch_stop") and PULL.search(text):
             picked = ("follow", "stop")
-        if server_in(text) and MCP.search(text):  # Its command or address says enough.
+        if server_in(text) and MCP.search(text):  # Its command or address says enough to ask.
             picked = ("mcp_add", "")
         about_hooks = NAMED["hook"].search(text) and not (
             picked and picked[0] == "hooks" and picked[1].startswith(("off ", "on "))
@@ -799,6 +823,8 @@ async def route(
             picked = ("hooks", "")
         if picked is None:
             return None
+        if picked[0] == "loop" and not _short(picked[1]):
+            picked = ("always", "")  # "Nightly" and "8am" are times of a day, not a timer.
         if picked[0].startswith("helper") and helpers is not None:
             picked = _named_helper(picked, text, await asyncio.to_thread(helpers))
         group = picked[0].partition("_")[0].replace("hooks", "hook")

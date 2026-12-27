@@ -72,6 +72,7 @@ class Draft:
     url: str = ""
     headers: Dict[str, str] = field(default_factory=dict)
     env: Dict[str, str] = field(default_factory=dict)
+    reads: List[str] = field(default_factory=list)
 
     def settings(self) -> Dict[str, Any]:
         """The block the settings file keeps: only what is not empty."""
@@ -85,6 +86,9 @@ class Draft:
             data["args"] = list(self.args)
         if self.env:
             data["env"] = dict(self.env)
+        if self.reads:
+            data["approve"] = "read-only"
+            data["reads"] = list(self.reads)
         return data
 
 
@@ -167,6 +171,8 @@ def _from_known(entry: Any, rest: Sequence[str]) -> Draft:
             args=list(entry.args),
             url=entry.url,
             headers=dict(entry.headers),
+            env=dict(entry.env),
+            reads=list(entry.reads),
         )
     folders = [os.path.abspath(os.path.expanduser(word)) for word in rest]
     if not folders:
@@ -416,6 +422,13 @@ def _shown(draft: Draft, root: Path) -> List[str]:
     if draft.env:
         names = ", ".join(sorted(printable(name) for name in draft.env))
         lines.append(t("Environment values: {names}", names=names))
+    if draft.reads:
+        lines.append(
+            t(
+                "These tools only read and run without a question: {names}",
+                names=", ".join(draft.reads),
+            )
+        )
     if draft.headers:
         names = ", ".join(sorted(printable(name) for name in draft.headers))
         lines.append(t("Header names: {names}", names=names))

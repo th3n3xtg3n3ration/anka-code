@@ -1994,6 +1994,23 @@ are taken for the tool that does the same, when that tool is on offer.
 
 MCP servers give Anka further tools, such as a database or an issue tracker.
 
+### Your own cloud: Lagari Core
+
+Say "connect to Lagari", or type `/mcp add lagari`. Anka starts `lagari mcp`, the server that comes
+with Lagari Core on this computer. Make a token for it once, and put it in your shell as
+`LAGARI_TOKEN`; Anka keeps only the name of the variable:
+
+```bash
+lagari token create anka --role planner --agent
+```
+
+Then ask in your own words: "what runs in the project shop?", "why did the web service stop?", "add
+a database to shop". Reading runs without a question. To change something, Anka checks the file and
+saves a plan, and you approve the plan in Lagari: a token of an agent can never approve or apply one.
+`LAGARI_API_PORT` names the port when it is not the usual one.
+
+### Adding a server
+
 In the console, a plain sentence or a pasted line adds one. `/mcp add` reads a command
 (`npx -y @modelcontextprotocol/server-filesystem ~/docs`), an address
 (`https://mcp.example.com/mcp`), the JSON block a server's guide prints, or a
@@ -2063,6 +2080,7 @@ mcp_servers:
     tools:
       except: ["delete_issue"]     # or only: [list_issues, get_issue]
     approve: read-only             # tools that say they only read run without asking
+    reads: [get_issue]             # these only read too, though the server does not say it
     start_seconds: 60
     call_seconds: 300
 ```

@@ -354,7 +354,8 @@ class McpServer:
             item["name"],
             str(item.get("description") or item.get("title") or ""),
             schema,
-            read_only=isinstance(notes, dict) and notes.get("readOnlyHint") is True,
+            read_only=(isinstance(notes, dict) and notes.get("readOnlyHint") is True)
+            or item["name"] in self.config.reads,
         )
 
     async def call(self, tool: McpTool, arguments: Dict[str, Any]) -> McpResult:

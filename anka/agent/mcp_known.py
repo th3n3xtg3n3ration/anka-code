@@ -19,6 +19,9 @@ class Known:
     args: Tuple[str, ...] = ()
     url: str = ""
     headers: Tuple[Tuple[str, str], ...] = ()
+    env: Tuple[Tuple[str, str], ...] = ()
+    # Tools that change nothing, as its maker's guide says; they run without a question.
+    reads: Tuple[str, ...] = ()
     # The words after the name are folders the server may use, and are kept as arguments.
     takes_paths: bool = False
     # Where the maker says it is; shown with the entry, so the user can check it.
@@ -26,6 +29,27 @@ class Known:
 
 
 KNOWN: List[Known] = [
+    Known(
+        "lagari",
+        "Projects of your own cloud, Lagari Core: check, plan, logs, state",
+        "lagari on this computer, and a token in the variable LAGARI_TOKEN: lagari token create anka --role planner --agent",
+        command="lagari",
+        args=("mcp",),
+        env=(("LAGARI_TOKEN", "${LAGARI_TOKEN}"),),
+        # "plan" saves a plan that a person approves in Lagari, so it is asked about.
+        reads=(
+            "kinds",
+            "check",
+            "file",
+            "edit",
+            "plans",
+            "findings",
+            "logs",
+            "metrics",
+            "state",
+        ),
+        maker="Lagari Core",
+    ),
     Known(
         "filesystem",
         "Read and write files in the folders you name",

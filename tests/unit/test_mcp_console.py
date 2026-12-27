@@ -391,3 +391,12 @@ def test_a_block_with_another_indent_is_left_to_the_user(tmp_path):
     path.write_text("mcp_servers:\n    old:\n        command: x\n", encoding="utf-8")
     with pytest.raises(file_settings.SettingsError):
         file_settings.plan_server(path, "new", {"command": "npx"})
+
+
+def test_the_cloud_of_the_user_is_added_by_its_name(tmp_path):
+    draft = mcp_console.parse("lagari", tmp_path)
+    kept = draft.settings()
+    assert (kept["command"], kept["args"]) == ("lagari", ["mcp"])
+    assert kept["env"] == {"LAGARI_TOKEN": "${LAGARI_TOKEN}"}
+    assert "plan" not in kept["reads"] and "state" in kept["reads"]
+    assert any("without a question" in line for line in mcp_console._shown(draft, tmp_path))

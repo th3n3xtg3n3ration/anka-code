@@ -110,6 +110,8 @@ class McpServerConfig(BaseModel):
     tools: McpToolsConfig = Field(default_factory=McpToolsConfig)
     # "read-only": tools that say they only read run without asking in the console.
     approve: Literal["ask", "read-only"] = "ask"
+    # Tools that change nothing, by the user's word, where the server does not say so itself.
+    reads: List[str] = Field(default_factory=list)
     # Seconds to wait for the server to start, and for each answer to a tool call.
     start_seconds: float = Field(default=60.0, gt=0, le=3600)
     call_seconds: float = Field(default=300.0, gt=0, le=7200)
