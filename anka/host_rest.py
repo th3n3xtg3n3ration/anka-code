@@ -30,8 +30,14 @@ _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def secure_base(base: str, local_ok: bool = False) -> str:
-    """The base address, which must be https; plain http only for a loopback test server."""
+    """The base address, which must be https; plain http only for a loopback test server.
+
+    A user part in the address (https://gitlab.com@evil.example/) is refused: the host that a
+    request really goes to must be the one the name shows.
+    """
     parts = urlparse(base)
+    if parts.username is not None or parts.password is not None:
+        raise GitHubError("A code host address must not carry a user name")
     if parts.scheme == "https" and parts.hostname:
         return base.rstrip("/")
     if local_ok and parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost", "::1"):
@@ -74,3 +80,25 @@ def call(
     if len(raw) > MAX_RESPONSE_BYTES:
         raise GitHubError(f"{name} sent more than the limit")
     return json.loads(raw.decode("utf-8")) if raw.strip() else None
+
+
+class Client:
+    """A client bound to one host when it is made: its token goes to that host and nowhere else.
+
+    Every request is checked again against the bound address, so a caller that builds a URL from
+    data it does not control (a remote's name, a link in a reply) cannot send the token elsewhere.
+    """
+
+    def __init__(
+        self, name: str, base: str, headers: Dict[str, str], local_ok: bool = False
+    ) -> None:
+        self.name = name
+        self.base = secure_base(base, local_ok)
+        self.netloc = urlparse(self.base).netloc.lower()
+        self._headers = dict(headers)
+
+    def request(self, method: str, url: str, body: Optional[Any] = None) -> Any:
+        parts = urlparse(url)
+        if parts.netloc.lower() != self.netloc or parts.scheme != urlparse(self.base).scheme:
+            raise GitHubError(f"{self.name}: the address is not the host this client is bound to")
+        return call(self.name, method, url, self._headers, body)

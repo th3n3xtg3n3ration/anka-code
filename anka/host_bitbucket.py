@@ -25,6 +25,9 @@ class BitbucketHost:
         self.base = host_rest.secure_base(base, local_ok)
         self.repository = repository
         self.token = token
+        # The token is bound to this address when the client is made.
+        auth = {"Authorization": f"Bearer {token}"} if token else {}
+        self._client = host_rest.Client(NAME, self.base, auth, local_ok)
 
     @classmethod
     def for_origin(cls, root: Path) -> "BitbucketHost":
@@ -36,8 +39,7 @@ class BitbucketHost:
         return cls(API, project_path(url), token)
 
     def _call(self, method: str, path: str, body: Optional[Any] = None) -> Any:
-        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
-        return host_rest.call(NAME, method, f"{self.base}{path}", headers, body)
+        return self._client.request(method, f"{self.base}{path}", body)
 
     def _pr(self, number: int) -> str:
         return f"/repositories/{self.repository}/pullrequests/{int(number)}"

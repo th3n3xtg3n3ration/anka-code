@@ -24,6 +24,10 @@ def project_path(url: str) -> str:
     return path.strip("/").removesuffix(".git")
 
 
+def _auth(token: str) -> Dict[str, str]:
+    return {"PRIVATE-TOKEN": token} if token else {}
+
+
 class GitLabHost:
     name = "gitlab"
 
@@ -33,6 +37,8 @@ class GitLabHost:
         self.base = host_rest.secure_base(base, local_ok)
         self.project = quote(project, safe="")
         self.token = token
+        # The token is bound to this address when the client is made.
+        self._client = host_rest.Client(NAME, self.base, _auth(token), local_ok)
 
     @classmethod
     def for_origin(cls, root: Path) -> "GitLabHost":
@@ -45,8 +51,7 @@ class GitLabHost:
         return cls(f"https://{host}/api/v4", project_path(url), token)
 
     def _call(self, method: str, path: str, body: Optional[Any] = None) -> Any:
-        headers = {"PRIVATE-TOKEN": self.token} if self.token else {}
-        return host_rest.call(NAME, method, f"{self.base}{path}", headers, body)
+        return self._client.request(method, f"{self.base}{path}", body)
 
     def _mr(self, number: int) -> str:
         return f"/projects/{self.project}/merge_requests/{int(number)}"

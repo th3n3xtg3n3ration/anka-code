@@ -43,6 +43,18 @@ class AzureHost:
         self.base = host_rest.secure_base(base, local_ok)
         self.organization_base = host_rest.secure_base(organization_base, local_ok)
         self.token = token
+        # Each token is bound to its address when the client is made: the repository's and the
+        # organization's, both on dev.azure.com.
+        auth = (
+            {
+                "Authorization": "Basic "
+                + base64.b64encode(f":{token}".encode("utf-8")).decode("ascii")
+            }
+            if token
+            else {}
+        )
+        self._client = host_rest.Client(NAME, self.base, auth, local_ok)
+        self._org = host_rest.Client(NAME, self.organization_base, auth, local_ok)
 
     @classmethod
     def for_origin(cls, root: Path) -> "AzureHost":
@@ -55,9 +67,7 @@ class AzureHost:
         return cls(f"{org}/{project}/_apis/git/repositories/{repository}", org, token)
 
     def _call(self, method: str, url: str, body: Optional[Any] = None) -> Any:
-        encoded = base64.b64encode(f":{self.token}".encode("utf-8")).decode("ascii")
-        headers = {"Authorization": f"Basic {encoded}"} if self.token else {}
-        return host_rest.call(NAME, method, url, headers, body)
+        return self._client.request(method, url, body)
 
     def _pr(self, number: int) -> str:
         return f"{self.base}/pullrequests/{int(number)}?{API_VERSION}"
@@ -128,5 +138,7 @@ class AzureHost:
             )
 
     def signed_in(self, root: Path) -> str:
-        data = self._call("GET", f"{self.organization_base}/_apis/connectionData?{API_VERSION}")
+        data = self._org.request(
+            "GET", f"{self.organization_base}/_apis/connectionData?{API_VERSION}"
+        )
         return str(((data or {}).get("authenticatedUser") or {}).get("uniqueName", ""))

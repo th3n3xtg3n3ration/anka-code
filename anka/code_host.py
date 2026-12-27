@@ -10,8 +10,10 @@ only to the host it belongs to, and a redirect to any other address is refused.
 
 from __future__ import annotations
 
+import os
+import re
 from pathlib import Path
-from typing import Any, Dict, List, Protocol, Sequence
+from typing import Any, Dict, List, Optional, Protocol, Sequence
 from urllib.parse import urlparse
 
 from anka import github
@@ -52,28 +54,70 @@ class GitHubHost:
         return github.signed_in_login(root)
 
 
+def normalise(host: str) -> str:
+    """A host name as compared: lower case, no trailing dot, no port."""
+    return host.strip().lower().rstrip(".")
+
+
 def origin_host(root: Path) -> str:
-    """The host name of the origin remote, lower case; empty when there is no remote."""
+    """The host name of the origin remote, normalised; empty when there is no remote.
+
+    The name is the one the address really goes to: a user part (https://gitlab.com@evil.example/)
+    is not the host, and neither is a port.
+    """
     try:
         url = _run(["git", "remote", "get-url", "origin"], root).strip()
     except GitHubError:
         return ""
-    if "://" not in url:  # git@host:path, the scp-like form
-        host = url.split("@", 1)[-1].split(":", 1)[0]
+    if "://" not in url:  # git@host:path, the scp-like form; the host follows the last "@"
+        host = url.rsplit("@", 1)[-1].split(":", 1)[0]
     else:
         host = urlparse(url).hostname or ""
-    return host.lower()
+    return normalise(host)
+
+
+# The hosts Anka knows by exact name; a name that only ends with one of them is someone else's.
+KNOWN = {
+    "gitlab.com": "gitlab",
+    "bitbucket.org": "bitbucket",
+    "dev.azure.com": "azure",
+    "ssh.dev.azure.com": "azure",
+}
+VISUAL_STUDIO = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.visualstudio\.com")
+
+
+def own_gitlab_host() -> str:
+    """The one GitLab of its own that the user named, in GITLAB_HOST; never a project's file."""
+    return normalise(os.environ.get("GITLAB_HOST", ""))
+
+
+def provider_of(host: str) -> Optional[str]:
+    """The provider of a normalised host name, by exact match; None when it is not one of ours."""
+    if host in KNOWN:
+        return KNOWN[host]
+    if VISUAL_STUDIO.fullmatch(host):
+        return "azure"
+    if host and host == own_gitlab_host():
+        return "gitlab"
+    return None
 
 
 def for_root(root: Path) -> CodeHost:
-    """The host of this project. Unknown hosts are GitHub, as they always were."""
-    from anka import host_azure, host_bitbucket, host_gitlab  # Imported here: they import this one.
+    """The host of this project. An unknown host is GitHub, as it always was, unless it looks like
+    GitLab: then nothing is sent, and the user is told how to allow it."""
+    from anka import host_azure, host_bitbucket, host_gitlab  # They import this module.
 
     host = origin_host(root)
-    if host == "gitlab.com" or host.startswith("gitlab."):
+    kind = provider_of(host)
+    if kind == "gitlab":
         return host_gitlab.GitLabHost.for_origin(root)
-    if host == "bitbucket.org":
+    if kind == "bitbucket":
         return host_bitbucket.BitbucketHost.for_origin(root)
-    if host.endswith("dev.azure.com") or host.endswith(".visualstudio.com"):
+    if kind == "azure":
         return host_azure.AzureHost.for_origin(root)
+    if "gitlab" in host:
+        raise GitHubError(
+            f"{host} looks like a GitLab that Anka does not know, so nothing was sent to it. "
+            f"To allow it, set GITLAB_HOST={host} in your environment."
+        )
     return GitHubHost()
