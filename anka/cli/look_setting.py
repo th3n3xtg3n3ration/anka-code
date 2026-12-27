@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: MIT
 """The user's own ``appearance`` setting: system, dark or light.
 
-Reading takes the raw file, so an older Anka that does not know the key still starts. Writing
-goes through the settings' own checks once the key is one of them; until then the look lasts
-for this console only.
+Reading takes the raw file, so a broken setting elsewhere does not change the look; writing goes
+through the settings' own checks.
 """
 
 from __future__ import annotations
@@ -14,7 +13,6 @@ from pathlib import Path
 import yaml
 
 from anka.cli import settings as file_settings
-from anka.cli.language import t
 from anka.cli.ui.palette import APPEARANCES
 
 KEY = "appearance"
@@ -31,14 +29,7 @@ def read(path: Path) -> str:
     return value if value in APPEARANCES else DEFAULT
 
 
-def save(path: Path, value: str) -> bool:
-    """Write the look as the user's setting; False when this version does not know the key yet."""
-    if KEY not in file_settings.leaves():
-        return False
+def save(path: Path, value: str) -> None:
+    """Write the look as the user's setting, beside the others."""
     _change, _before, after = file_settings.plan(path, KEY, value)
     file_settings.write_text(path, after)
-    return True
-
-
-def unsaved_note() -> str:
-    return t("This version cannot save the look yet: it lasts for this console only.")

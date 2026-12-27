@@ -88,12 +88,13 @@ def test_the_look_setting_falls_back_to_system(tmp_path):
     assert look_setting.read(path) == "system"
 
 
-def test_the_look_is_not_written_before_this_version_knows_the_setting(tmp_path):
-    # The key belongs to the settings' schema; until it does, nothing is written.
+def test_the_look_is_saved_beside_the_other_settings(tmp_path):
     path = tmp_path / "anka.yaml"
-    path.write_text("budget:\n  max_usd_per_task: 5\n", encoding="utf-8")
-    assert look_setting.save(path, "dark") is False
-    assert path.read_text(encoding="utf-8") == "budget:\n  max_usd_per_task: 5\n"
+    path.write_text("# mine\nbudget:\n  max_usd_per_task: 5\n", encoding="utf-8")
+    look_setting.save(path, "dark")
+    text = path.read_text(encoding="utf-8")
+    assert "# mine" in text and "max_usd_per_task: 5" in text
+    assert look_setting.read(path) == "dark"
 
 
 def _composer(width: int, folder: Path, branch: str = "main") -> TerminalComposer:
