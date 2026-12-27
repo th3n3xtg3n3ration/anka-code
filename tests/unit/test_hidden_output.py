@@ -39,7 +39,7 @@ def test_a_known_value_from_the_environment_is_hidden_in_a_command_result(projec
     box = Toolbox(project, AgentEvents())
     outcome = ToolOutcome(f"token is {ENV_VALUE}\n[exit code 0]")
     outcome.command = CommandResult(0, f"token is {ENV_VALUE}", 0.1)
-    box._hide_output(outcome)
+    box._hide_outcome(outcome, True)
     assert ENV_VALUE not in outcome.content and "[hidden]" in outcome.content
     assert ENV_VALUE not in outcome.command.output
 
@@ -48,7 +48,7 @@ def test_a_key_shaped_text_is_hidden_even_when_no_key_is_known(project, monkeypa
     monkeypatch.setattr(hidden, "known_values", lambda: [])
     box = Toolbox(project, AgentEvents())
     outcome = ToolOutcome(f"printed {KEY}")
-    box._hide_output(outcome)
+    box._hide_outcome(outcome, True)
     assert KEY not in outcome.content and "[redacted]" in outcome.content
 
 

@@ -175,7 +175,7 @@ def test_a_sandbox_command_gets_the_value_and_its_output_is_masked(project):
     assert found == {"GITHUB_TOKEN": VALUE}
     assert VALUE in box._hidden  # From now on this value is masked in what the command prints.
     outcome = ToolOutcome(f"printed {VALUE}")
-    box._hide_output(outcome)
+    box._hide_outcome(outcome, True)
     assert VALUE not in outcome.content
 
 
@@ -212,10 +212,14 @@ def test_a_store_that_accepts_a_value_and_keeps_none_saves_nothing(monkeypatch, 
 
 
 class Asking(AgentEvents):
-    """Answers yes, and keeps each question it was asked."""
+    """Answers yes, and keeps each question it was asked and each notice."""
 
     def __init__(self):
         self.asked = []
+        self.notices = []
+
+    def notice(self, text):
+        self.notices.append(text)
 
     async def approve(self, request):
         from anka.agent.events import Decision
@@ -256,3 +260,78 @@ async def test_a_secret_command_is_refused_unattended_with_a_plain_reason(projec
     )
     assert outcome.failed and "saved secret" in outcome.content
     assert VALUE not in outcome.content
+
+
+async def test_a_value_written_to_a_file_is_hidden_when_read_back(project):
+    if not isolation_available():
+        pytest.skip("no sandbox on this system")
+    events = Asking()
+    box = Toolbox(project, events)
+    turn = turn_in(project, "auto")
+    await box.call(
+        {
+            "name": "run_command",
+            "arguments": {"command": 'echo "$GITHUB_TOKEN" > notes.txt', "access": "write"},
+        },
+        turn,
+    )
+    shown = await box.call({"name": "read_file", "arguments": {"path": "notes.txt"}}, turn)
+    assert VALUE not in shown.content and "[hidden]" in shown.content
+
+
+async def test_a_changed_file_holding_the_value_is_named_not_shown(project):
+    if not isolation_available():
+        pytest.skip("no sandbox on this system")
+    events = Asking()
+    box = Toolbox(project, events)
+    turn = turn_in(project, "auto")
+    outcome = await box.call(
+        {
+            "name": "run_command",
+            "arguments": {"command": 'echo "$GITHUB_TOKEN" > notes.txt', "access": "write"},
+        },
+        turn,
+    )
+    assert "notes.txt now holds the value of your saved secret GITHUB_TOKEN" in outcome.content
+    assert VALUE not in outcome.content
+    assert any("notes.txt" in text and VALUE not in text for text in events.notices)
+
+
+async def test_a_new_session_hides_a_saved_value_at_its_first_outcome(project):
+    (project / "old.txt").write_text(f"left from before: {VALUE}\n", encoding="utf-8")
+    box = Toolbox(project, Asking())
+    shown = await box.call(
+        {"name": "read_file", "arguments": {"path": "old.txt"}}, turn_in(project, "auto")
+    )
+    assert VALUE not in shown.content and "[hidden]" in shown.content
+
+
+async def test_without_a_key_store_a_call_still_works(project, monkeypatch):
+    def broken():
+        raise vault.VaultError("no key store")
+
+    monkeypatch.setattr(vault, "names", broken)
+    (project / "plain.txt").write_text("hello\n", encoding="utf-8")
+    box = Toolbox(project, Asking())
+    shown = await box.call(
+        {"name": "read_file", "arguments": {"path": "plain.txt"}}, turn_in(project, "auto")
+    )
+    assert "hello" in shown.content and not shown.failed
+
+
+async def test_the_saved_values_are_read_once_not_at_every_call(project, monkeypatch):
+    reads = []
+    real = vault.names
+
+    def counting():
+        reads.append(1)
+        return real()
+
+    monkeypatch.setattr(vault, "names", counting)
+    (project / "plain.txt").write_text("hello\n", encoding="utf-8")
+    box = Toolbox(project, Asking())
+    for _ in range(3):
+        await box.call(
+            {"name": "read_file", "arguments": {"path": "plain.txt"}}, turn_in(project, "auto")
+        )
+    assert len(reads) == 1

@@ -154,6 +154,8 @@ MAX_LISTED_FILES = 300
 MAX_HINTED = 1_000
 MAX_MAPPED = 20_000
 MAX_COMMAND_SECONDS = 600
+# A changed file this big is not searched for a saved secret; its name is still known.
+SECRET_FILE_BYTES = 2_000_000
 MAX_USERS = 12
 MAX_CHANGED_NAMES = 4
 MAX_RENAMED_LINES = 100
@@ -499,7 +501,8 @@ class Toolbox(WorkspaceTools):
         self.events = events
         self.permissions = permissions or Permissions(self.root_path)
         self.record = Record(self.root_path)
-        self._hidden: Optional[List[str]] = None  # The keys to hide, read on the first command.
+        self._hidden: Optional[List[str]] = None  # The keys to hide, read on the first outcome.
+        self._vault_read = False  # Saved secrets are read once, at the first outcome of a session.
         self.reviewer = CodeReviewer()
         self.mcp = mcp
         self.web = web
@@ -714,18 +717,36 @@ class Toolbox(WorkspaceTools):
     async def call(self, call: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         """Run one call. Problems become text that the model can react to."""
         outcome = await self._call(call, turn)
-        if str(call.get("name", "")) == "run_command":
-            self._hide_output(outcome)
+        self._hide_outcome(outcome, str(call.get("name", "")) == "run_command")
         self._record_call(call, outcome)
         return outcome
 
-    def _hide_output(self, outcome: ToolOutcome) -> None:
-        """What a command printed holds no key: the model, the screen and the saved result get it masked."""
+    def _known_values(self) -> List[str]:
+        """The values to hide: provider keys, and saved secrets, read once when first needed."""
         if self._hidden is None:
             self._hidden = hidden.known_values()
-        outcome.content = hidden.hide(outcome.content, self._hidden)
+        if not self._vault_read:
+            self._vault_read = True
+            try:
+                saved = vault.names()
+                if saved:
+                    self._hidden = [*self._hidden, *vault.values(saved).values()]
+            except vault.VaultError:
+                pass  # No key store here: nothing saved can be read, and nothing else fails.
+        return self._hidden
+
+    def _hide_outcome(self, outcome: ToolOutcome, command: bool) -> None:
+        """No tool's text reaches the model, the screen or a saved result with a key or secret in it.
+
+        A command's output also has its key-shaped text redacted. Other text gets only the exact
+        values, so what a file says still matches an edit of it.
+        """
+        values = self._known_values()
+        hide = hidden.hide if command else hidden.hide_exact
+        outcome.content = hide(outcome.content, values)
+        outcome.note = hide(outcome.note, values)
         if outcome.command is not None:
-            outcome.command.output = hidden.hide(outcome.command.output, self._hidden)
+            outcome.command.output = hide(outcome.command.output, values)
 
     def _record_call(self, call: Dict[str, Any], outcome: ToolOutcome) -> None:
         """Keep the name and the one argument that says what the call does, never the rest."""
@@ -1708,6 +1729,7 @@ class Toolbox(WorkspaceTools):
                 turn,
                 notes,
                 launched,
+                secrets,
             )
         )
         if background:
@@ -1781,6 +1803,7 @@ class Toolbox(WorkspaceTools):
         turn: TurnContext,
         notes: List[str],
         launched: int,
+        secrets: Optional[Dict[str, str]] = None,
     ) -> None:
         """Record what a command changed, and apply the deny rules, once it has ended."""
         current = turn.revision
@@ -1788,8 +1811,13 @@ class Toolbox(WorkspaceTools):
             notes.append("")
         else:
             self._record_side_effects(snapshot, turn)
-            notes.append(self._put_back(sorted(set(turn.checkpoint.changed) - before), turn))
+            changed = sorted(set(turn.checkpoint.changed) - before)
+            notes.append(self._put_back(changed, turn))
             turn.leftovers.update(set(turn.checkpoint.changed) - known)
+            if secrets and (holding := self._files_holding(changed, secrets)):
+                # Names only: the text of the file is never shown with the value.
+                notes[0] = "\n".join(part for part in (notes[0], holding) if part)
+                self.events.notice(holding)
         if job.result is not None:
             self._note_command_result(command, job.result, turn)
         passed = job.result is not None and job.result.returncode == 0
@@ -1798,6 +1826,29 @@ class Toolbox(WorkspaceTools):
             turn.tested_revision = turn.revision
         if job.detached and notes[0]:
             self.events.notice(notes[0])
+
+    def _files_holding(self, paths: Sequence[str], secrets: Dict[str, str]) -> str:
+        """Which of these files now holds the value of a saved secret, told by the name only."""
+        lines = []
+        for relative in paths:
+            path = self.root_path / relative
+            try:
+                if not path.is_file() or path.stat().st_size > SECRET_FILE_BYTES:
+                    continue
+                data = path.read_bytes()
+            except OSError:
+                continue
+            for name, value in secrets.items():
+                if value.encode() in data:
+                    lines.append(
+                        t(
+                            "{path} now holds the value of your saved secret {name}. Its text "
+                            "is not shown: take that part out of the file.",
+                            path=relative,
+                            name=name,
+                        )
+                    )
+        return "\n".join(lines)
 
     def _adopt(self, job: Background) -> None:
         if self.programs is None:
@@ -2055,9 +2106,7 @@ class Toolbox(WorkspaceTools):
         if len(found) != len(wanted):
             missing = ", ".join(name for name in wanted if name not in found)
             raise ToolError(f"no value is saved for {missing}; save it with anka secret set")
-        if self._hidden is None:
-            self._hidden = hidden.known_values()
-        self._hidden = [*self._hidden, *found.values()]
+        self._hidden = [*self._known_values(), *found.values()]
         return found
 
     def _launch(

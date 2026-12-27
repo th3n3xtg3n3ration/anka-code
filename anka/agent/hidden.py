@@ -26,3 +26,11 @@ def known_values() -> List[str]:
 
 def hide(text: str, secrets: Sequence[str]) -> str:
     return hide_known(text, secrets) if text else text
+
+
+def hide_exact(text: str, secrets: Sequence[str]) -> str:
+    """Only the exact values, longest first. A file keeps its other text, so an edit still matches."""
+    out = text
+    for secret in sorted((item for item in secrets if item), key=len, reverse=True):
+        out = out.replace(secret, "[hidden]")
+    return out

@@ -266,5 +266,11 @@ after you said yes to that file. Where it cannot hide them:
   with full access, is refused with the secret. The model sees the name, never the value.
 - Saving a value is a terminal command, `anka secret set NAME`, not a sentence in the console: a
   typed value would be shown in the input and in the history.
-- What a command prints is masked as it is printed. A command that changes the value first (encodes
-  it, or prints it in pieces) can show parts of it, since the mask looks for the value as it is.
+- Every tool's text is masked for the exact value: what a command prints, what a file says, what a
+  page or a search gives. A command that changes the value first (encodes it, reverses it, or
+  writes it in pieces, such as one character a line) is not found, and its text can show. After a
+  command ends, each file it changed is checked for the value and named, by its name only, when it
+  holds one. A file changed by the agent's own edit tools is not checked.
+- A value is read from the key store once per session, at the first tool result. A value saved
+  while the session runs is added when it is used. Without a key store nothing is read, and the
+  calls go on.
