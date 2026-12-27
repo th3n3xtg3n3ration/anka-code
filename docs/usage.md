@@ -158,7 +158,8 @@ Each step appears above a prompt that stays open.
 | `/ci` | Fix what the failed GitHub checks of this branch complain about |
 | `/comments [number] [everyone]` | Work through the open review comments of this branch's pull request |
 | `/init` | Write AGENTS.md: what Anka should know about this project |
-| `/remember <note>` | Note something for all later conversations |
+| `/remember <note>` | Note something for this project or for all your projects |
+| `/folder [add <path>\|find <words>\|remove <number>]` | Folders outside the project to search as text, read only; up to five, named by you, never changed. `find` lists each line with its file and number. Links, binary files, hidden folders and files that look like keys are skipped |
 | `/memory [add\|remove\|edit\|check\|history\|restore] …` | The notes about this project, then those about you for all projects, in one numbered list; `remove` and `edit` take either; `check` looks for old ones, `history` and `restore` take a change back |
 | `/retry` | Send the last request again |
 | `/loop <5m> <request>` | Run a request again on a timer; `/loop` lists them, `/loop stop` ends it |

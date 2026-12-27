@@ -53,6 +53,7 @@ from anka.agent.images import find_images, image_names
 from anka.agent.instructions import Source, described
 from anka.agent.mcp import RESOURCE_MENTION, McpHub, McpResult, prompt_arguments, resources_in
 from anka.agent.notes import NoteError, Notes
+from anka.agent.outside import Hit, OutsideError, OutsideFolders
 from anka.agent.pages import find_browser
 from anka.agent.permissions import Permissions
 from anka.agent.policy import policy_from
@@ -1340,6 +1341,52 @@ class AnkaInteractiveShell:
 
     def _is_ours(self, path: Path) -> bool:
         return path.parent == self.root_path
+
+    async def _command_folder(self, argument: str) -> None:
+        store = OutsideFolders(self.root_path)
+        action, _, value = argument.partition(" ")
+        value = value.strip()
+        try:
+            if not action:
+                self._show_folders(store)
+                return
+            if action == "find":
+                self._require(value, "/folder find")
+                self._show_hits(store.search(value), value)
+                return
+            if action == "add":
+                self._require(value, "/folder add")
+                done = t("Searched from now on: {folder}", folder=printable(store.add(value)))
+            elif action == "remove":
+                known = store.all()
+                if not value.isdigit() or not 1 <= int(value) <= len(known):
+                    raise RuntimeError(t("There is no folder {number}", number=value or "?"))
+                store.remove(known[int(value) - 1])
+                done = t("No longer searched: {folder}", folder=printable(known[int(value) - 1]))
+            else:
+                usage = "/folder [add <path> | find <words> | remove <number>]"
+                raise RuntimeError(t("Usage: {usage}", usage=usage))
+        except OutsideError as exc:
+            raise RuntimeError(t(exc.template, **exc.values)) from exc
+        self.console.print(Text.assemble(("✓ ", LOOK.good), done))
+
+    def _show_folders(self, store: OutsideFolders) -> None:
+        known = store.all()
+        if not known:
+            none = t("No folders outside the project are searched. /folder add <path> adds one.")
+            self.console.print(Text(none, LOOK.muted))
+            return
+        for number, folder in enumerate(known, start=1):
+            self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(folder)))
+
+    def _show_hits(self, hits: List[Hit], words: str) -> None:
+        if not hits:
+            none = t("No line in the folders has these words: {words}", words=printable(words))
+            self.console.print(Text(none, LOOK.muted))
+            return
+        for hit in hits:
+            place = f"{printable(hit.path)}:{hit.line}"
+            self.console.print(Text.assemble((f"{place}  ", LOOK.muted), printable(hit.text)))
 
     async def _command_memory(self, argument: str) -> None:
         notes = self.notes

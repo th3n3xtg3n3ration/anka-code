@@ -86,6 +86,12 @@ COMMAND_LIST = (
     Command("/init", "Write AGENTS.md: what Anka should know about this project", "Work"),
     Command("/remember", "Note something for all later conversations", "Work", "<note>"),
     Command(
+        "/folder",
+        "Folders outside the project to search as text, read only: add, find, remove",
+        "Work",
+        "[add <path>|find <words>|remove <number>]",
+    ),
+    Command(
         "/memory",
         "Notes Anka wrote about this project, and removing or changing them",
         "Work",

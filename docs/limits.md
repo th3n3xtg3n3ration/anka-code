@@ -208,3 +208,9 @@ after you said yes to that file. Where it cannot hide them:
 - Notes about you (all your projects) are listed, changed and removed in `/memory`, but `/memory check` does not look at them: nothing in a project shows that one is gone or doubled.
 - `/memory history` and `/memory restore` cover the project's notes only.
 - They are not searched by meaning; the whole list is in the model's instructions, up to 20 notes.
+
+## Folders outside the project
+
+- `/folder` searches text only, and only the folders you add. Office files, PDFs and documents are not read yet.
+- The model does not search these folders; only you do, with `/folder find`.
+- Up to 2,000 files and 300 KB a file are read per search; `find` shows at most 50 lines.
