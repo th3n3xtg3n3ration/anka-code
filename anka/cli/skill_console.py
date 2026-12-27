@@ -12,7 +12,7 @@ from typing import Any
 
 from rich.text import Text
 
-from anka.agent import skill_writer, trust
+from anka.agent import skill_install, skill_writer, trust
 from anka.agent.skills import FOLDERS, find_skills
 from anka.cli.language import t
 from anka.cli.specs import make_ask
@@ -31,8 +31,38 @@ async def command(shell: Any, argument: str) -> None:
         await _new(shell, rest.strip())
     elif action.lower() == "remove":
         await _remove(shell, rest.strip())
+    elif action.lower() == "add":
+        await _add(shell, rest.strip())
     else:
-        raise RuntimeError(t("Say /skill new [words] or /skill remove NAME"))
+        raise RuntimeError(t("Say /skill new [words], /skill add FOLDER or /skill remove NAME"))
+
+
+async def _add(shell: Any, folder: str) -> None:
+    """One skill from a folder: its name and size are shown, and nothing is copied before a yes."""
+    if not folder:
+        raise RuntimeError(t("Say /skill add FOLDER, the folder that holds the SKILL.md"))
+    skills_root = config_root() / "skills"
+    existing = find_skills(shell.root_path).keys()
+    try:
+        proposal = skill_install.prepare(Path(folder).expanduser(), skills_root, existing)
+    except skill_install.InstallError as exc:
+        raise RuntimeError(t(exc.template, **exc.values)) from exc
+    question = t(
+        "Add the skill {name} ({count} files) to {folder}? {description}",
+        name=proposal.name,
+        count=len(proposal.files),
+        folder=printable(str(skills_root)),
+        description=printable(proposal.description),
+    )
+    if not await shell._yes(question):
+        return
+    try:
+        target = await asyncio.to_thread(skill_install.install, proposal)
+    except skill_install.InstallError as exc:
+        raise RuntimeError(t(exc.template, **exc.values)) from exc
+    shell.console.print(
+        Text.assemble(("✓ ", LOOK.good), t("Added the skill: {path}", path=printable(str(target))))
+    )
 
 
 def suggest(shell: Any, report: Any) -> None:

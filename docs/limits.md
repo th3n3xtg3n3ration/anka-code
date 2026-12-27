@@ -231,3 +231,8 @@ after you said yes to that file. Where it cannot hide them:
 
 - `/rule` loads a rule into the conversation as reference text, not as project instructions. It is a message in this conversation, so it is saved with it and can be shortened by a summary; it is not part of the instructions the model gets at the start.
 - A rule that fits the request is not loaded by itself yet; only the name starts it.
+
+## Adding one skill
+
+- `/skill add` takes a local folder only. Adding a skill from a repository address is not done yet; `anka plugin add` still takes a whole repository.
+- The skill's scripts run only as the agent's own commands run, under the same permissions. Adding a skill does not run anything.
