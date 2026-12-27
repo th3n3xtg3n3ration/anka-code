@@ -28,7 +28,12 @@
     models: {}, // conversation id -> { current }: the model its requests use; '' is a new job
     find: { text: '', results: [], root: '', confirm: '', timer: 0 }, // search over earlier conversations
     modelList: [],
-    modelOpen: false,
+    sheet: '', // '', 'changes', 'page' or 'models': the sheet over the page
+    pop: '', // '', 'list' or 'more': the popover under the bar
+    back: null, // what gets the keyboard back when the sheet closes
+    queued: {}, // conversation id -> {text, files}: written while Anka works, sent when it is done
+    planOpen: false, // the plan card of a new job is shown
+    appearance: 'system', // 'system', 'dark' or 'light': the user's own setting
     modelOpenFor: '',
     modelFilter: '',
     draftModel: '', // the model picked for a new job, sent once its conversation exists
@@ -348,6 +353,7 @@
         const proof = await call('proof', { conversation: id })
         log.proof = proof.ok ? proof.proof : null
       }
+      flushQueued()
       render()
     }
   }
@@ -380,59 +386,81 @@
       ),
     )
 
-  const renderNav = () => {
-    const list = $('projects')
-    const mains = state.projects.filter((entry) => !entry.copy_of)
-    list.replaceChildren(
-      ...mains.map((entry) => {
-        const data = project(entry.root)
-        const selected = state.selected
-        const conversations = conversationItems(entry.root)
-        const earlier = (data.stored || []).map((item) =>
-          sideItem(
-            item.title || t('untitled'),
-            t('earlier_conversation'),
-            'stored',
-            false,
-            () => openStored(entry.root, item),
-          ),
-        )
-        const specs = (data.specs || []).map((spec) =>
-          sideItem(
-            spec.title,
-            t('spec_progress', { done: spec.done, total: spec.total }),
-            '',
-            Boolean(selected && selected.kind === 'spec' && selected.id === spec.id),
-            () => {
-              state.selected = { kind: 'spec', root: entry.root, id: spec.id }
-              state.tab = 'map'
-              state.task = null
-              state.specFile = ''
-              render()
-            },
-          ),
-        )
-        const copies = copiesOf(entry.root).map((copy) =>
-          node(
-            'section',
-            { class: 'copy' },
-            node('h3', {}, node('span', { text: copy.name }), node('span', { class: 'note', text: t('own_copy') })),
-            node('ul', {}, conversationItems(copy.root)),
-          ),
-        )
-        return node(
-          'section',
-          { class: 'project' },
-          node('h2', { text: entry.name }),
-          node('ul', {}, conversations, earlier, specs),
-          copies,
-        )
-      }),
+  // The list of every project's conversations, the ones that wait for the user first. A copy of a
+  // project is a second line of its conversation, and the specs come last.
+  const rowTitle = (row) => (row.spec ? row.spec.title : row.conversation.title || t('untitled'))
+  const listRows = () => {
+    const rows = []
+    for (const entry of state.projects.filter((item) => !item.copy_of)) {
+      for (const conversation of project(entry.root).conversations || []) {
+        rows.push({ root: entry.root, name: entry.name, conversation, copy: '' })
+      }
+      for (const copy of copiesOf(entry.root)) {
+        for (const conversation of project(copy.root).conversations || []) {
+          rows.push({ root: copy.root, name: entry.name, conversation, copy: copy.name })
+        }
+      }
+      for (const spec of project(entry.root).specs || []) {
+        rows.push({ root: entry.root, name: entry.name, spec })
+      }
+    }
+    const rank = (row) => {
+      if (row.spec) return 2
+      if (isWaiting(row.conversation)) return 0
+      return isRunning(row.conversation) ? 1 : 2
+    }
+    return rows.sort((first, second) => rank(first) - rank(second))
+  }
+
+  const listRow = (row) => {
+    const selected = state.selected
+    const current = row.spec
+      ? Boolean(selected && selected.kind === 'spec' && selected.id === row.spec.id)
+      : Boolean(selected && selected.kind === 'conversation' && selected.id === row.conversation.id)
+    let right = ''
+    let className = ''
+    if (row.spec) {
+      right = t('spec_progress', { done: row.spec.done, total: row.spec.total })
+    } else {
+      right = stateText(row.conversation)
+      className = isWaiting(row.conversation) ? 'waiting' : ''
+    }
+    let sub = ''
+    if (row.copy) sub = `${row.name} · ${t('own_copy')}`
+    else if (row.root !== currentRoot()) sub = row.name
+    const choose = row.spec
+      ? () => {
+          state.selected = { kind: 'spec', root: row.root, id: row.spec.id }
+          state.tab = 'map'
+          state.task = null
+          state.specFile = ''
+          closePop(false)
+        }
+      : () => {
+          state.selected = { kind: 'conversation', root: row.root, id: row.conversation.id }
+          closePop(false)
+        }
+    return node(
+      'li',
+      {},
+      node(
+        'button',
+        { type: 'button', class: `menu-item ${className}`, 'aria-current': current ? 'true' : undefined, onclick: choose },
+        node(
+          'span',
+          { class: 'row-main' },
+          node('span', { class: 't', text: rowTitle(row) }),
+          sub ? node('span', { class: 'sub-line', text: sub }) : '',
+        ),
+        node('span', { class: 's', text: right }),
+      ),
     )
-    const queue = state.projects.reduce((sum, entry) => sum + (project(entry.root).queue || []).length, 0)
-    const cost = state.projects.reduce((sum, entry) => sum + (Number(project(entry.root).cost_today) || 0), 0)
-    $('queue-line').textContent = queue ? counted(queue, 'queue_one', 'queue_many') : ''
-    $('cost-line').textContent = t('spent_today', { amount: money(cost) })
+  }
+
+  const renderNav = () => {
+    const text = state.find.text.trim().toLowerCase()
+    const rows = listRows().filter((row) => !text || rowTitle(row).toLowerCase().includes(text))
+    $('list').replaceChildren(...rows.map(listRow))
     $('new-job').disabled = !state.projects.length
   }
 
@@ -450,20 +478,6 @@
     }
     render()
   }
-
-  const planBar = (plan) =>
-    node(
-      'ol',
-      { class: 'plan', 'aria-label': t('plan') },
-      plan.map((step) =>
-        node(
-          'li',
-          { class: step.state || 'open' },
-          node('span', { class: 'bar' }),
-          node('span', { class: 'label', text: step.text }),
-        ),
-      ),
-    )
 
   // What someone opened stays open when the page is drawn again.
   const remembered = (key) => ({
@@ -519,7 +533,6 @@
         node(
           'div',
           { class: 'card-head' },
-          mascot(),
           node(
             'div',
             { class: 'card-text' },
@@ -613,23 +626,8 @@
 
   const renderConversation = () => {
     const { root, id } = state.selected
-    const conversation = (project(root).conversations || []).find((item) => item.id === id)
     const log = id ? state.logs[id] : null
-    const title = conversation ? conversation.title || t('untitled') : t('new_job')
-    const head = $('head')
-    head.replaceChildren(
-      node(
-        'div',
-        { class: 'title-row' },
-        node('h1', { text: title }),
-        node('span', {
-          class: 'mono',
-          text: state.projects.find((entry) => entry.root === root)?.name || '',
-        }),
-        entryOf(root).copy_of ? node('span', { class: 'note', text: t('own_copy') }) : '',
-      ),
-      log && log.plan.length ? planBar(log.plan) : '',
-    )
+    $('head').replaceChildren()
     const body = $('body')
     const atBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 24
     const keep = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : ''
@@ -639,20 +637,31 @@
       items.splice(from < 0 ? 0 : groupItems(log.items.slice(0, from + 1), log).length, 0, activityBlock(log, id))
     }
     if (!items.length) {
+      // A new job says what it is for and nothing more; planning is one click away.
       body.replaceChildren(
         node(
           'div',
           { class: 'empty' },
           mascot(),
           node('h2', { text: t('conv_empty_title') }),
-          node('p', { text: t('conv_empty_text') }),
+          id
+            ? ''
+            : node('button', {
+                type: 'button',
+                class: 'link-button',
+                'aria-expanded': String(state.planOpen),
+                text: t('plan_title'),
+                onclick: () => {
+                  state.planOpen = !state.planOpen
+                  render()
+                },
+              }),
         ),
-        id ? '' : planCard(root),
+        id || !state.planOpen ? '' : planCard(root),
       )
     } else {
       body.replaceChildren(...items)
     }
-    if (log && log.running) body.append(node('p', { class: 'thinking', role: 'status', text: t('thinking') }))
     if (log && log.proof && !log.running) body.append(proofCard(log.proof))
     ensureProof(id, log)
     if (atBottom) body.scrollTop = body.scrollHeight
@@ -675,14 +684,61 @@
     const asking = Boolean(trust && trust.question)
     const panel = asking ? [trustCard(root, trust)] : trust && trust.declined ? [trustOff(root)] : []
     $('approvals').replaceChildren(...panel, ...(!asking && log ? approvalCards(log) : []))
+    $('box').hidden = false
     $('composer').hidden = asking
+    const pending = Boolean(log && log.pending.length) && !asking
     const running = Boolean(log && log.running)
-    $('mode').disabled = false
-    $('send').hidden = running
-    $('stop').hidden = !running
-    $('mode').value = state.modes[id || ''] || 'ask'
+    // A question waiting says what to type instead; a running job says that typing is allowed.
+    $('ask').setAttribute(
+      'placeholder',
+      pending ? t('ask_placeholder') : running ? t('working_placeholder') : t('composer_placeholder'),
+    )
     $('send-error').textContent = state.sendError
+    renderQueued(id)
+    updateSend()
     focusNewApproval(log)
+  }
+
+  // The message written while Anka works, sent when it is done: shown with a way back to edit it.
+  const renderQueued = (id) => {
+    const item = id ? state.queued[id] : null
+    const line = $('queued')
+    line.hidden = !item
+    line.replaceChildren(
+      ...(item
+        ? [
+            node('span', {
+              text: t('queued_note', { text: item.text || item.files.map((file) => file.name).join(', ') }),
+            }),
+            node('button', { type: 'button', class: 'btn link', text: t('queued_edit'), onclick: () => editQueued(id) }),
+          ]
+        : []),
+    )
+  }
+
+  const editQueued = (id) => {
+    const item = state.queued[id]
+    if (!item) return
+    delete state.queued[id]
+    $('ask').value = item.text
+    state.attachments = item.files.concat(state.attachments)
+    renderAttachments()
+    fitBox($('ask'))
+    render()
+    $('ask').focus()
+  }
+
+  // The button of the box stops the work while the box is empty, and sends what is written otherwise.
+  const updateSend = () => {
+    const sel = state.selected
+    const log = sel && sel.id ? state.logs[sel.id] : null
+    const stopping = Boolean(log && log.running) && !$('ask').value.trim() && !state.attachments.length
+    const send = $('send')
+    send.type = stopping ? 'button' : 'submit'
+    send.setAttribute('aria-label', stopping ? t('stop') : t('send'))
+    send.classList.toggle('stop', stopping)
+    $('go-send').hidden = stopping
+    $('go-stop').hidden = !stopping
   }
 
   // ---- The steps of an answer. While it runs: one line, and the list when someone opens it.
@@ -882,22 +938,18 @@
     return node('li', { class: `row ${state}` }, head, note, rows)
   }
 
+  // While it runs: one line that says what Anka does now. A click opens its steps.
   const activityBlock = (log, id) => {
     const key = `activity-${id}`
     const open = isOpen(key, false)
     const from = log.items.map((item) => item.type).lastIndexOf('user')
     const steps = log.items.slice(from + 1).filter((item) => item.type === 'step')
     const now = steps.filter((step) => step.state === 'running').pop()
-    const parts = [t('activity_task', { count: 1 })]
-    if (now) parts.push(actionWords(now))
-    const since = log.turnStarted
     const line = node(
       'button',
       { type: 'button', class: 'activity-line', 'aria-expanded': String(open), 'data-key': key, onclick: () => toggle(key, false) },
       node('span', { class: 'dot', 'aria-hidden': 'true' }),
-      node('span', { class: 'parts', text: parts.join(' · ') }),
-      since ? timeNode({ since, until: null, running: true }) : '',
-      node('span', { class: 'hint', text: (open ? t('activity_hide') : t('activity_details')) }),
+      node('span', { class: 'parts', text: now ? actionWords(now) : t('thinking') }),
     )
     if (!open) return node('div', { class: 'activity' }, line)
     const groups = groupSteps(steps, log.plan || [], true, `${id}:${from}`)
@@ -913,33 +965,32 @@
     )
   }
 
-  // What a finished turn did, in one line: time, steps, files, tests.
+  // What a finished turn did, in words: the files it changed and what the tests said.
+  // An empty string when there is nothing to say about tests.
   const testsWords = (steps) => {
     const runs = steps.filter((step) => isTestRun(step) && step.state !== 'running').map(testCounts)
-    if (!runs.length) return t('fold_no_test')
+    if (!runs.length) return ''
     // The last run says how it ended; adding up repeated runs would count tests twice.
-    const { passed, failed } = runs[runs.length - 1]
-    const words = []
-    if (passed) words.push(counted(passed, 'test_passed_one', 'test_passed_many'))
-    if (failed) words.push(counted(failed, 'test_failed_one', 'test_failed_many'))
-    return words.length ? words.join(' · ') : t('fold_tests_unknown')
+    const last = runs[runs.length - 1]
+    if (last.failed) return counted(last.failed, 'test_failed_one', 'test_failed_many')
+    return last.known ? t('fold_tests_passed') : t('fold_tests_unknown')
   }
+  // The grey line that stands for a finished turn: "2 files changed, tests passed ›".
   const foldLine = (turn) => {
     const parts = []
-    const span = spanOf(turn.steps, false)
-    if (span && span.until) parts.push(t('fold_worked', { time: clockOf(span.until - span.since) }))
-    // What is counted is what the opened list shows.
-    const steps = groupSteps(turn.steps, [], false).length
-    parts.push(counted(steps, 'fold_step_one', 'fold_step_many'))
     const files = new Set(
       turn.steps
         .filter((step) => (step.kind === 'edit' || step.kind === 'delete') && step.state === 'done')
         .map((step) => (step.diff && step.diff.path) || step.subject || step.title)
         .filter(Boolean),
     )
-    if (files.size) parts.push(counted(files.size, 'fold_file_one', 'fold_file_many'))
-    parts.push(testsWords(turn.steps))
-    return parts.join(' · ')
+    if (files.size) parts.push(counted(files.size, 'fold_files_changed_one', 'fold_files_changed_many'))
+    const tests = testsWords(turn.steps)
+    if (tests) parts.push(tests)
+    const steps = groupSteps(turn.steps, [], false).length
+    if (!parts.length) parts.push(counted(steps, 'fold_step_one', 'fold_step_many'))
+    if (turn.steps.some((step) => step.state === 'failed')) parts.push(t('fold_step_failed'))
+    return `${parts.join(', ')} \u203a`
   }
   const foldBlock = (turn) => {
     const key = `fold-${turn.steps[0].id}`
@@ -948,7 +999,6 @@
       'button',
       { type: 'button', class: 'worked-line', 'aria-expanded': String(open), 'data-key': key, onclick: () => toggle(key, false) },
       node('span', { class: 'parts', text: foldLine(turn) }),
-      node('span', { class: 'hint', text: (open ? t('activity_hide') : t('activity_details')) }),
     )
     if (!open) return node('div', { class: 'worked' }, line)
     const groups = groupSteps(turn.steps, [], false, turn.steps[0].id)
@@ -1057,11 +1107,6 @@
       node(
         'div',
         { class: 'title-row' },
-        node('h1', { text: spec.title || t('specs') }),
-      ),
-      node(
-        'div',
-        { class: 'title-row' },
         node('p', {
           class: 'sub',
           text: running
@@ -1121,6 +1166,7 @@
       tasks[0]
     const requirement = current && ((spec.map && spec.map.requirements) || []).find((item) => item.n === current.requirement)
     $('approvals').replaceChildren()
+    $('box').hidden = true
     $('composer').hidden = true
     $('send-error').textContent = ''
     const detail = $('detail')
@@ -1134,7 +1180,6 @@
           ]
         : []),
     )
-    renderSpecAside(spec, root)
   }
 
   const requirementsOf = (spec) => (spec.map && spec.map.requirements) || []
@@ -1461,9 +1506,7 @@
   const showSpecFile = (root, path) => {
     state.specFile = path
     state.specError = ''
-    $('aside').classList.add('open')
-    $('changes-toggle').setAttribute('aria-expanded', 'true')
-    render()
+    openSheet('changes', $('changes-pill'))
   }
 
   // Tasks in waves: the tasks of the first wave run side by side ("Together"), the next wave waits for
@@ -1629,12 +1672,10 @@
     node(
       'div',
       { class: 'run' },
-      node('div', { class: 'run-head' }, mascot(), node('div', {}, node('strong', { text: title }), node('span', { text: sub }))),
+      node('div', { class: 'run-head' }, node('div', {}, node('strong', { text: title }), node('span', { text: sub }))),
     )
 
   const renderSpecAside = (spec, root) => {
-    const aside = $('aside')
-    aside.classList.add('spec')
     $('aside-title').textContent = t('running_now')
     $('aside-sub').textContent = ''
     $('undo').hidden = true
@@ -2160,6 +2201,7 @@
       return
     }
     state.selected = { kind: 'conversation', root, id: item.id }
+    state.pop = ''
     await refresh(root)
     render()
   }
@@ -2178,6 +2220,7 @@
   const openFound = async (item) => {
     if (item.open) {
       state.selected = { kind: 'conversation', root: state.find.root, id: item.id }
+      state.pop = ''
       render()
       return
     }
@@ -2223,7 +2266,7 @@
             'button',
             { type: 'button', class: 'find-open', onclick: () => openFound(item) },
             node('span', { class: 'find-title', text: item.title || t('untitled') }),
-            node('span', { class: 'find-meta', text: item.open ? `${item.updated} · ${t('find_open')}` : item.updated }),
+            node('span', { class: 'find-meta', text: item.open ? `${item.updated} · ${t('find_open')}` : `${item.updated} · ${t('earlier_conversation')}` }),
             item.snippet ? node('span', { class: 'find-snippet', text: item.snippet }) : null,
           ),
           node('button', { type: 'button', class: 'link-button find-delete', text: t('find_delete'), onclick: () => { state.find.confirm = item.id; drawFind() } }),
@@ -2474,15 +2517,134 @@
     return copiesOf(root).some(copyHasChanges) || Boolean(card.result || card.brought.length)
   }
 
-  const renderConversationAside = () => {
+  // The top bar: the conversation, and its project with a small arrow that opens the list.
+  const renderTitle = () => {
+    if (!state.projects.length) {
+      $('title').textContent = ''
+      $('title-project').textContent = ''
+      return
+    }
+    const sel = state.selected
+    let title = t('new_job')
+    if (sel && sel.kind === 'spec') {
+      const spec = (project(sel.root).specs || []).find((item) => item.id === sel.id)
+      title = (spec && spec.title) || t('specs')
+    } else if (sel && sel.id) {
+      const conversation = (project(sel.root).conversations || []).find((item) => item.id === sel.id)
+      title = (conversation && conversation.title) || t('untitled')
+    }
+    const root = currentRoot()
+    const names = [entryOf(mainOf(root)).name || '']
+    if (entryOf(root).copy_of) names.push(t('own_copy'))
+    $('title').textContent = title
+    $('title-project').textContent = names.filter(Boolean).join(' · ')
+  }
+
+  // The pill: only when files changed, with their count and the lines added and taken away.
+  const renderPill = () => {
+    const data = project(currentRoot())
+    const changes = data.changes || {}
+    const files = changes.files || []
+    const pill = $('changes-pill')
+    pill.hidden = !files.length
+    pill.replaceChildren(
+      node('span', { text: counted(files.length, 'count_file', 'count_files') }),
+      node('span', { class: 'add', text: `+${changes.added || 0}` }),
+      node('span', { class: 'del', text: `\u2212${changes.removed || 0}` }),
+    )
+    pill.setAttribute('aria-expanded', String(state.sheet === 'changes'))
+  }
+
+  // The look: "System" follows the computer while the window is open; the choice is kept as the user's setting.
+  const renderLook = () => {
+    for (const button of $('more-pop').querySelectorAll('[data-look]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.look === state.appearance))
+    }
+  }
+  const setLook = async (look) => {
+    const before = state.appearance
+    state.appearance = look
+    document.documentElement.dataset.appearance = look
+    renderLook()
+    const answer = await call('set_appearance', { appearance: look })
+    if (answer.ok) return
+    state.appearance = before
+    document.documentElement.dataset.appearance = before
+    renderLook()
+    sendError(answer.error)
+  }
+
+  // The "…" menu: what the bar does not show. Queue and cost are the sums of every project.
+  const renderMore = () => {
+    const sel = state.selected
+    const composing = Boolean(sel && sel.kind === 'conversation')
+    const queue = state.projects.reduce((sum, entry) => sum + (project(entry.root).queue || []).length, 0)
+    const cost = state.projects.reduce((sum, entry) => sum + (Number(project(entry.root).cost_today) || 0), 0)
+    $('queue-line').textContent = queue ? counted(queue, 'queue_one', 'queue_many') : ''
+    $('queue-line').hidden = !queue
+    $('cost-line').textContent = state.projects.length ? t('spent_today', { amount: money(cost) }) : ''
+    $('page-item').hidden = !sel
+    $('attach').hidden = !composing
+    $('model-button').hidden = !composing
+    $('mode').closest('label').hidden = !composing
+    $('mode').value = composing ? state.modes[sel.id || ''] || 'ask' : 'ask'
+    renderLook()
+  }
+
+  // The list, the menu and the sheets sit over the page. One of them is open at a time; Esc closes
+  // it, a click outside closes a popover, and the keyboard goes back to what opened it.
+  const POP_BACK = { list: 'title-button', more: 'more-button' }
+  const closePop = (back = true) => {
+    const was = state.pop
+    state.pop = ''
+    render()
+    if (back && was) $(POP_BACK[was]).focus()
+  }
+  const togglePop = (name) => {
+    if (state.pop === name) return closePop()
+    state.sheet = ''
+    state.pop = name
+    render()
+    const first = name === 'list' ? $('find') : $('more-pop').querySelector('button:not([hidden]), select:not([hidden])')
+    if (first) first.focus()
+  }
+  const openSheet = (kind, back) => {
+    state.pop = ''
+    state.sheet = kind
+    state.back = back
+    render()
+    $('aside').focus()
+  }
+  const closeSheet = (back = true) => {
+    const target = state.back
+    state.sheet = ''
+    render()
+    if (back && target && target.isConnected) target.focus()
+  }
+  // Tab stays inside an open sheet: from its last control it goes to the first, and back.
+  const keepFocusInSheet = (event) => {
+    const items = [...$('aside').querySelectorAll('button:not([hidden]), input:not([hidden]), select, textarea')]
+    if (!items.length) return
+    const first = items[0]
+    const last = items[items.length - 1]
+    const active = document.activeElement
+    if (event.shiftKey && (active === first || active === $('aside'))) {
+      event.preventDefault()
+      last.focus()
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault()
+      first.focus()
+    }
+  }
+
+  // The changes of the project, as the sheet opened from the pill shows them.
+  const renderChanges = () => {
     const root = currentRoot()
     const data = project(root)
     const files = (data.changes && data.changes.files) || []
     const added = (data.changes && data.changes.added) || 0
     const last = (data.last_change && data.last_change.files) || []
     const elsewhere = files.filter((file) => !last.some((item) => item.path === file.path))
-    const aside = $('aside')
-    aside.classList.remove('spec')
     $('aside-title').textContent = t('changes')
     $('aside-sub').textContent = files.length
       ? t('changes_sub', {
@@ -2492,31 +2654,50 @@
       : ''
     $('undo').hidden = !files.length && !last.length
     $('aside-error').textContent = state.undoError || state.reviewError
-    const point = pointOf(root)
-    const pointed = point.page || point.mark || point.check || (project(root).point || {}).check
     const sections = [
       ...last.map((item) => lastChangeFile(root, item)),
       ...elsewhere.flatMap(diffFile),
     ]
     $('aside-body').replaceChildren(
       ...(shownTogether(root) ? [togetherCard(root)] : []),
-      ...(pointed ? [pointSection(root)] : []),
       ...reviewPanel(data, conversationOf(root)),
       ...(sections.length ? sections : [node('p', { class: 'empty-note', text: t('changes_none') })]),
-      // Until a page is open, the changes come first.
-      ...(pointed ? [] : [pointSection(root)]),
     )
     $('aside-note').textContent = data.ok === false ? data.error : ''
   }
 
-  const renderAside = () => {
-    if (state.selected && state.selected.kind === 'spec') return
-    renderConversationAside()
+  // What the sheet shows: the changes (or the running tasks of a spec), the page, or the models.
+  const renderSheet = () => {
+    const sheet = state.sheet
+    $('scrim').hidden = !sheet
+    $('aside').hidden = !sheet
+    $('models').hidden = sheet !== 'models'
+    $('aside-body').hidden = !sheet || sheet === 'models'
+    $('aside-note').textContent = ''
+    $('aside-error').textContent = ''
+    if (!sheet) return
+    const root = currentRoot()
+    if (sheet === 'models') {
+      $('aside-title').textContent = t('model_title')
+      $('aside-sub').textContent = ''
+      $('undo').hidden = true
+      drawModels()
+    } else if (sheet === 'page') {
+      $('aside-title').textContent = t('point_title')
+      $('aside-sub').textContent = ''
+      $('undo').hidden = true
+      $('aside-body').replaceChildren(pointSection(root))
+    } else if (state.selected && state.selected.kind === 'spec') {
+      const spec = (project(state.selected.root).specs || []).find((item) => item.id === state.selected.id)
+      renderSpecAside(spec || { tasks: [] }, state.selected.root)
+    } else {
+      renderChanges()
+    }
   }
 
   // Everything is drawn anew, so the keyboard goes back to where it was.
-  const PARTS = ['projects', 'head', 'body', 'approvals', 'aside-body']
-  const FOCUSABLE = 'button, summary, a, [tabindex]'
+  const PARTS = ['list-pop', 'more-pop', 'body', 'approvals', 'aside-body', 'models']
+  const FOCUSABLE = 'button, summary, a, input, select, textarea, [tabindex]'
   const place = () => {
     const active = document.activeElement
     const part = PARTS.map($).find((element) => element && element.contains(active))
@@ -2536,10 +2717,14 @@
 
   const draw = () => {
     renderNav()
-    const toggle = $('changes-toggle')
-    toggle.hidden = !state.selected
+    renderTitle()
+    renderPill()
+    renderMore()
+    $('title-button').setAttribute('aria-expanded', String(state.pop === 'list'))
+    $('more-button').setAttribute('aria-expanded', String(state.pop === 'more'))
+    $('list-pop').hidden = state.pop !== 'list'
+    $('more-pop').hidden = state.pop !== 'more'
     const sel = state.selected
-    $('aside').classList.remove('spec')
     if (!state.projects.length) {
       $('head').replaceChildren()
       $('body').replaceChildren(
@@ -2553,24 +2738,14 @@
         ),
       )
       $('approvals').replaceChildren()
-      $('composer').hidden = true
-      $('aside-body').replaceChildren()
-      $('aside-title').textContent = t('changes')
-      $('aside-sub').textContent = ''
-      $('aside-note').textContent = ''
-      $('undo').hidden = true
-      return
-    }
-    if (sel && sel.kind === 'spec') renderSpec()
-    else {
+      $('box').hidden = true
+      $('detail').hidden = true
+    } else if (sel && sel.kind === 'spec') {
+      renderSpec()
+    } else {
       renderConversation()
-      renderAside()
     }
-    toggle.textContent =
-      sel && sel.kind === 'spec'
-        ? t('running_now')
-        : t('changes_toggle', { count: (project(currentRoot()).changes?.files || []).length })
-    toggle.setAttribute('aria-expanded', String($('aside').classList.contains('open')))
+    renderSheet()
   }
 
   const sendError = (error) => {
@@ -2652,6 +2827,43 @@
     box.hidden = !state.attachments.length
   }
 
+  // A message goes to the conversation. While Anka works it waits in the box's queue; a question
+  // that waits is answered "No" by what is typed, so typing never says yes.
+  const flushQueued = () => {
+    for (const [id, item] of Object.entries(state.queued)) {
+      const log = state.logs[id]
+      if (!log || log.running || log.pending.length || !log.root) continue
+      delete state.queued[id]
+      deliver(log.root, id, item.text, item.files).then((answer) => {
+        if (answer.ok) return
+        state.queued[id] = item
+        sendError(answer.error)
+      })
+    }
+  }
+
+  // One message to a conversation that exists: shown at once, sent to Anka, the answer comes later.
+  const deliver = async (root, id, text, files = []) => {
+    const log = logOf(id)
+    log.root = root
+    const message = { type: 'user', text: text || files.map((file) => file.name).join(', ') }
+    log.items.push(message)
+    log.running = true
+    log.turnStarted = Date.now()
+    render()
+    const answer = await call('send', { conversation: id, text, attachments: files })
+    if (!answer.ok) {
+      log.items = log.items.filter((item) => item !== message)
+      log.running = false
+      render()
+      return answer
+    }
+    if (pointOf(currentRoot()).mark) pointOf(currentRoot()).mark.attach = false
+    await refresh(root) // The first request names the conversation.
+    render()
+    return answer
+  }
+
   // Also used by "Take the other option": the words are sent as a message of their own.
   const sendText = async (text, files = []) => {
     const input = $('ask')
@@ -2685,24 +2897,32 @@
     }
     const log = logOf(id)
     log.root = root
-    const message = { type: 'user', text: text || files.map((file) => file.name).join(', ') }
-    log.items.push(message)
-    log.running = true
-    log.turnStarted = Date.now()
+    const pending = log.pending[0]
+    if (pending && text) {
+      const reject = pending.options.find((option) => /^reject/.test(option.kind || ''))
+      if (!reject) return sendError(t('choose_above'))
+      const answer = await call('answer', { request: pending.request, option: reject.id })
+      if (!answer.ok) return sendError(answer.error)
+      for (const item of Object.values(state.logs)) {
+        item.pending = item.pending.filter((other) => other.request !== pending.request)
+      }
+    }
     if (input.value.trim() === text) input.value = ''
     fitBox(input)
-    render()
-    const answer = await call('send', { conversation: id, text, attachments: files })
+    if (log.running) {
+      const item = state.queued[id] || { text: '', files: [] }
+      state.queued[id] = {
+        text: [item.text, text].filter(Boolean).join('\n\n'),
+        files: item.files.concat(files),
+      }
+      return render()
+    }
+    const answer = await deliver(root, id, text, files)
     if (!answer.ok) {
-      log.items = log.items.filter((item) => item !== message)
-      log.running = false
       if (!input.value) input.value = text
       await checkTrust(root)
       return sendError(answer.error)
     }
-    if (pointOf(currentRoot()).mark) pointOf(currentRoot()).mark.attach = false
-    await refresh(root) // The first request names the conversation.
-    render()
   }
 
   // Whether a project's own files (instructions, skills, agents, commands) count: asked once.
@@ -2737,7 +2957,6 @@
       node(
         'div',
         { class: 'card-head' },
-        mascot(),
         node(
           'div',
           { class: 'card-text' },
@@ -2785,19 +3004,14 @@
     if (!answer.ok) return sendError(answer.error)
     if (key) state.models[key] = { current: answer.current }
     state.modelList = answer.models
-    state.modelOpen = true
-    state.modelOpenFor = key
     state.modelFilter = ''
-    render()
+    state.modelOpenFor = key
+    openSheet('models', $('more-button'))
     $('model-search').value = ''
     $('model-search').focus()
   }
 
-  const closeModels = () => {
-    state.modelOpen = false
-    render()
-    $('model-button').focus()
-  }
+  const closeModels = () => closeSheet()
 
   const chooseModel = async (model) => {
     const key = modelKey()
@@ -2808,8 +3022,7 @@
     } else {
       state.draftModel = model
     }
-    state.modelOpen = false
-    render()
+    closeSheet(false)
     $('ask').focus()
   }
 
@@ -2849,13 +3062,11 @@
     const empty = $('model-empty')
     empty.hidden = shown.length > 0
     empty.textContent = state.modelList.length ? t('model_none') : t('model_empty')
-    const button = $('model-button')
     const name = current || t('model_auto')
-    button.textContent = t('model_button', { model: name })
-    button.setAttribute('aria-label', t('model_label', { model: name }))
-    button.setAttribute('aria-expanded', String(state.modelOpen))
-    if (state.modelOpen && state.modelOpenFor !== modelKey()) state.modelOpen = false
-    $('models').hidden = !state.modelOpen
+    $('model-button').textContent = t('model_button', { model: name })
+    $('model-button').setAttribute('aria-label', t('model_label', { model: name }))
+    // A sheet of another conversation's models is closed: its choice would go to the wrong one.
+    if (state.sheet === 'models' && state.modelOpenFor !== modelKey()) state.sheet = ''
   }
 
   const stop = async () => {
@@ -3014,6 +3225,7 @@
     state.texts = answer.texts || {}
     state.language = answer.language || 'en'
     state.projects = answer.projects || []
+    state.appearance = answer.appearance || 'system'
     document.documentElement.lang = state.language
     translate()
     await Promise.all(state.projects.map((entry) => refresh(entry.root)))
@@ -3036,15 +3248,28 @@
     }, 1000)
   }
 
+  $('title-button').addEventListener('click', () => togglePop('list'))
+  $('more-button').addEventListener('click', () => togglePop('more'))
+  $('changes-pill').addEventListener('click', () =>
+    state.sheet === 'changes' ? closeSheet() : openSheet('changes', $('changes-pill')),
+  )
+  $('sheet-close').addEventListener('click', () => closeSheet())
+  $('scrim').addEventListener('click', () => closeSheet())
   $('new-job').addEventListener('click', () => {
     if (!state.projects.length) return
+    state.pop = ''
+    state.planOpen = false
     state.selected = { kind: 'conversation', root: mainOf(currentRoot()), id: null }
     render()
     checkTrust(state.selected.root)
   })
-  $('open-folder').addEventListener('click', openFolder)
+  $('open-folder').addEventListener('click', () => {
+    state.pop = ''
+    openFolder()
+  })
+  $('page-item').addEventListener('click', () => openSheet('page', $('more-button')))
+  $('model-button').addEventListener('click', () => openModels())
   $('composer').addEventListener('submit', submit)
-  $('model-button').addEventListener('click', () => (state.modelOpen ? closeModels() : openModels()))
   $('model-search').addEventListener('input', (event) => {
     state.modelFilter = event.target.value
     drawModels()
@@ -3055,22 +3280,33 @@
   })
   $('find').addEventListener('input', (event) => {
     state.find.text = event.target.value
+    renderNav()
     clearTimeout(state.find.timer)
     state.find.timer = setTimeout(runFind, 200)
   })
+  // The first Esc clears the search; the next one closes the list.
   $('find').addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
+    if (event.key === 'Escape' && state.find.text) {
+      event.stopPropagation()
       event.target.value = ''
       state.find.text = ''
+      renderNav()
       drawFind()
     }
   })
-  $('attach').addEventListener('click', () => $('attach-file').click())
+  $('attach').addEventListener('click', () => {
+    state.pop = ''
+    render()
+    $('attach-file').click()
+  })
   $('attach-file').addEventListener('change', (event) => {
     addFiles(event.target.files)
     event.target.value = ''
   })
-  $('ask').addEventListener('input', () => fitBox($('ask')))
+  $('ask').addEventListener('input', () => {
+    fitBox($('ask'))
+    updateSend()
+  })
   $('ask').addEventListener('paste', (event) => {
     const files = event.clipboardData && event.clipboardData.files
     if (files && files.length) {
@@ -3090,13 +3326,33 @@
       $('composer').requestSubmit()
     }
   })
-  $('stop').addEventListener('click', stop)
+  // While the box is empty the button stops the work; with text in it, the button sends.
+  $('send').addEventListener('click', (event) => {
+    if ($('send').type === 'button') {
+      event.preventDefault()
+      stop()
+    }
+  })
   $('mode').addEventListener('change', changeMode)
+  for (const button of document.querySelectorAll('[data-look]')) {
+    button.addEventListener('click', () => setLook(button.dataset.look))
+  }
   $('undo').addEventListener('click', undo)
-  $('changes-toggle').addEventListener('click', () => {
-    const aside = $('aside')
-    aside.classList.toggle('open')
-    $('changes-toggle').setAttribute('aria-expanded', String(aside.classList.contains('open')))
+  document.addEventListener('keydown', (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault()
+      togglePop('list')
+    } else if (event.key === 'Escape') {
+      if (state.sheet) closeSheet()
+      else if (state.pop) closePop()
+    } else if (event.key === 'Tab' && state.sheet) {
+      keepFocusInSheet(event)
+    }
+  })
+  document.addEventListener('pointerdown', (event) => {
+    if (!state.pop || !event.target.closest) return
+    if (event.target.closest('#list-pop, #more-pop, #title-button, #more-button')) return
+    closePop(false)
   })
 
   boot()

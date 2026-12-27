@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!-- Copyright 2026 The Anka Code Authors -->
 <!-- SPDX-License-Identifier: MIT -->
-<html lang="en">
+<html lang="en" data-appearance="__APPEARANCE__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -13,18 +13,46 @@
 <body>
 <a class="skip" href="#body" data-t="skip"></a>
 <div class="app">
-<nav class="side" data-tl="projects_label">
-<div class="brand"><svg aria-hidden="true" focusable="false" viewBox="0 0 8 6" shape-rendering="crispEdges"><rect x="3" y="0" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="4" y="0" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="1" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="3" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="4" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="5" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="6" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="1" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="2" width="1.02" height="1.02" fill="#1b1518"></rect><rect x="3" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="4" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="5" y="2" width="1.02" height="1.02" fill="#1b1518"></rect><rect x="6" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="0" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="1" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="3" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="4" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="5" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="6" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="7" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="1" y="4" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="3" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="4" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="5" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="6" y="4" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="5" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="5" y="5" width="1.02" height="1.02" fill="#d9432f"></rect></svg><span>anka</span></div>
-<button type="button" class="new" id="new-job" data-t="new_job"></button>
-<div class="find">
+<header class="bar">
+<button type="button" class="title-button" id="title-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="list-pop">
+<span class="title" id="title"></span>
+<span class="project" id="title-project"></span>
+<svg class="caret" aria-hidden="true" focusable="false" viewBox="0 0 10 6"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</button>
+<div class="bar-end">
+<button type="button" class="pill" id="changes-pill" aria-haspopup="dialog" hidden></button>
+<button type="button" class="more" id="more-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="more-pop" data-tl="more">
+<svg aria-hidden="true" focusable="false" viewBox="0 0 16 4" fill="currentColor"><circle cx="2" cy="2" r="1.6"></circle><circle cx="8" cy="2" r="1.6"></circle><circle cx="14" cy="2" r="1.6"></circle></svg>
+</button>
+</div>
+</header>
+<section class="pop list-pop" id="list-pop" role="dialog" aria-labelledby="title-button" hidden>
 <input type="search" id="find" data-tp="find_placeholder" autocomplete="off">
 <ul class="find-results" id="find-results" hidden></ul>
 <p class="find-none" id="find-empty" hidden></p>
+<ul class="list" id="list" data-tl="projects_label"></ul>
+<div class="list-foot">
+<button type="button" class="menu-item" id="new-job" data-t="new_job"></button>
+<button type="button" class="menu-item" id="open-folder" data-t="open_folder"></button>
 </div>
-<div class="projects" id="projects"></div>
-<button type="button" class="link-button" id="open-folder" data-t="open_folder"></button>
-<div class="side-foot"><span id="queue-line"></span><span id="cost-line"></span></div>
-</nav>
+</section>
+<section class="pop more-pop" id="more-pop" role="dialog" data-tl="more" hidden>
+<div class="menu-row look" role="group" aria-labelledby="look-label">
+<span id="look-label" data-t="appearance"></span>
+<span class="segment">
+<button type="button" class="segment-button" data-look="system" aria-pressed="false" data-t="appearance_system"></button>
+<button type="button" class="segment-button" data-look="dark" aria-pressed="false" data-t="appearance_dark"></button>
+<button type="button" class="segment-button" data-look="light" aria-pressed="false" data-t="appearance_light"></button>
+</span>
+</div>
+<button type="button" class="menu-item" id="page-item" data-t="point_title"></button>
+<button type="button" class="menu-item" id="attach" data-t="attach"></button>
+<button type="button" class="menu-item" id="model-button" aria-haspopup="dialog"></button>
+<label class="menu-row"><span data-t="mode_label"></span><select id="mode"></select></label>
+<p class="info" id="queue-line"></p>
+<p class="info" id="cost-line"></p>
+<fieldset class="where" id="where" hidden></fieldset>
+</section>
 <main class="work" id="work">
 <p class="banner" id="banner" role="status" hidden></p>
 <div class="window-note" id="window-note" role="status" hidden>
@@ -35,41 +63,45 @@
 <div class="body" id="body" tabindex="-1" aria-live="polite"><p class="loading">Loading...</p></div>
 <div class="detail" id="detail" hidden></div>
 <div class="foot" id="foot">
+<div class="box" id="box" hidden>
 <section class="approvals" id="approvals"></section>
-<p class="error" id="send-error" role="alert"></p>
-<fieldset class="where" id="where" hidden></fieldset>
 <form class="composer" id="composer" hidden>
+<p class="error" id="send-error" role="alert"></p>
 <div class="attachments" id="attachments" hidden></div>
+<p class="queued" id="queued" hidden></p>
 <label class="sr" for="ask" data-t="composer_label"></label>
 <textarea id="ask" rows="1" data-tp="composer_placeholder"></textarea>
+<div class="composer-row">
+<span class="grow"></span>
+<button type="submit" class="go" id="send" data-tl="send">
+<svg id="go-send" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<svg id="go-stop" aria-hidden="true" focusable="false" viewBox="0 0 16 16" hidden><rect x="4.5" y="4.5" width="7" height="7" rx="1" fill="currentColor"></rect></svg>
+</button>
+</div>
+<input type="file" id="attach-file" class="sr" multiple accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,.docx,.xlsx,.pptx" tabindex="-1" aria-hidden="true">
+</form>
+</div>
+</div>
+</main>
+<div class="scrim" id="scrim" hidden></div>
+<section class="sheet" id="aside" role="dialog" aria-modal="true" aria-labelledby="aside-title" tabindex="-1" hidden>
+<header class="sheet-head">
+<div class="sheet-title"><h2 id="aside-title"></h2><p class="sub" id="aside-sub"></p></div>
+<button type="button" class="btn" id="undo" data-t="undo"></button>
+<button type="button" class="icon-button" id="sheet-close" data-tl="close">
+<svg aria-hidden="true" focusable="false" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path></svg>
+</button>
+</header>
+<p class="error" id="aside-error" role="alert"></p>
+<div class="aside-body" id="aside-body"></div>
 <div class="models" id="models" hidden>
 <input type="search" id="model-search" data-tp="model_search" autocomplete="off">
 <ul class="model-items" id="model-items" role="listbox"></ul>
 <p class="trust-off" id="model-empty" hidden></p>
 </div>
-<div class="composer-row">
-<button type="button" class="btn link model-button" id="model-button" aria-haspopup="listbox" aria-expanded="false"></button>
-<button type="button" class="btn link" id="attach" data-t="attach"></button>
-<label class="mode"><span class="sr" data-t="mode_label"></span><select id="mode"></select></label>
-<span class="grow"></span>
-<button type="submit" class="btn primary" id="send" data-t="send"></button>
-<button type="button" class="btn" id="stop" data-t="stop" hidden></button>
-</div>
-<input type="file" id="attach-file" class="sr" multiple accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,.docx,.xlsx,.pptx" tabindex="-1" aria-hidden="true">
-</form>
-</div>
-</main>
-<aside class="changes" id="aside" aria-labelledby="aside-title">
-<div class="aside-head">
-<div class="aside-title"><h2 id="aside-title"></h2><p class="aside-sub" id="aside-sub"></p></div>
-<button type="button" class="btn" id="undo" data-t="undo"></button>
-</div>
-<p class="error" id="aside-error" role="alert"></p>
-<div class="aside-body" id="aside-body"></div>
 <p class="aside-note" id="aside-note"></p>
-</aside>
+</section>
 </div>
-<button type="button" class="changes-toggle" id="changes-toggle" aria-controls="aside" aria-expanded="false" hidden></button>
 <template id="mascot"><svg aria-hidden="true" focusable="false" viewBox="0 0 8 6" shape-rendering="crispEdges"><rect x="3" y="0" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="4" y="0" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="1" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="3" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="4" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="5" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="6" y="1" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="1" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="2" width="1.02" height="1.02" fill="#1b1518"></rect><rect x="3" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="4" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="5" y="2" width="1.02" height="1.02" fill="#1b1518"></rect><rect x="6" y="2" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="0" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="1" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="3" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="4" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="5" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="6" y="3" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="7" y="3" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="1" y="4" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="3" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="4" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="5" y="4" width="1.02" height="1.02" fill="#ffe8c7"></rect><rect x="6" y="4" width="1.02" height="1.02" fill="#ff8c42"></rect><rect x="2" y="5" width="1.02" height="1.02" fill="#d9432f"></rect><rect x="5" y="5" width="1.02" height="1.02" fill="#d9432f"></rect></svg></template>
 <script nonce="__NONCE__">__SCRIPT__</script>
 </body>
