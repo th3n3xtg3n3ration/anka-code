@@ -24,7 +24,9 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import yaml
+from pydantic import ValidationError
 
+from anka.cli.config.manager import AnkaCLIConfig
 from anka.cli.language import counted, t
 from anka.workspace import atomic_write, config_root
 
@@ -361,6 +363,18 @@ def inspect(source: Path, root: Optional[Path] = None) -> Plan:
     other_same = False
     if "anka.yaml" in contents:
         incoming = _settings(contents["anka.yaml"])
+        try:
+            # A settings file that Anka cannot start with is refused before anything is written.
+            AnkaCLIConfig.model_validate(incoming)
+        except ValidationError as exc:
+            first = exc.errors()[0]
+            where = ".".join(str(part) for part in first["loc"])
+            raise BackupError(
+                t(
+                    "the settings in the backup are not valid: {problem}",
+                    problem=f"{where}: {first['msg']}",
+                )
+            ) from None
         current = _settings_file(base / "anka.yaml")
         run = [key for key in RUN_KEYS if _set_value(incoming, key) != _set_value(current, key)]
         other_same = _without_run(incoming) == _without_run(current)

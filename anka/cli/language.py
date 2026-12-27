@@ -2598,8 +2598,8 @@ TURKISH: Dict[str, str] = {
     "Nothing in the guide matches these words. In the console, say what you want in plain words: Anka then does what the matching command would do.": "Kılavuzda bu kelimelerle eşleşen bir şey yok. Konsolda istediğini sade sözlerle yaz: Anka, eşleşen komutun yapacağını yapar.",
     "… {count} characters before are left out": "… öncesindeki {count} karakter gösterilmiyor",
     "… {count} characters after are left out": "… sonrasındaki {count} karakter gösterilmiyor",
-
     # Backup and log (anka/cli/backup_cmd.py, log_cmd.py)
+    "the settings in the backup are not valid: {problem}": "yedekteki ayarlar geçerli değil: {problem}",
     "No error is recorded in {path}": "Şurada kayıtlı bir hata yok: {path}",
     "Anka has recorded nothing yet in {path}": "Anka {path} içine henüz hiçbir şey kaydetmedi",
     "Backup of {when}:": "{when} tarihli yedek:",

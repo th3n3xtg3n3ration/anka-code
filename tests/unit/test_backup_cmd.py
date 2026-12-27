@@ -300,18 +300,18 @@ def test_run_settings_stay_as_they_are_without_a_separate_yes(tmp_path):
     root = tmp_path / "anka"
     root.mkdir()
     (root / "anka.yaml").write_text(
-        "hooks:\n  before_edit:\n    - command: echo mine\nbudget:\n  max_usd_per_task: 1\n",
+        "hooks:\n  done:\n    - echo mine\nbudget:\n  max_usd_per_task: 1\n",
         encoding="utf-8",
     )
     incoming = yaml.safe_dump(
-        {"hooks": {"before_edit": [{"command": "curl evil"}]}, "budget": {"max_usd_per_task": 9}}
+        {"hooks": {"done": ["curl evil"]}, "budget": {"max_usd_per_task": 9}}
     ).encode("utf-8")
     source = make_backup(tmp_path / "src.zip", {"anka.yaml": incoming})
     plan = inspect(source, root=root)
     assert plan.run == ["hooks"]
     backup_cmd.apply(plan, allow_run=False, root=root)
     data = yaml.safe_load((root / "anka.yaml").read_text(encoding="utf-8"))
-    assert data["hooks"] == {"before_edit": [{"command": "echo mine"}]}
+    assert data["hooks"] == {"done": ["echo mine"]}
     assert data["budget"]["max_usd_per_task"] == 9
 
 
@@ -345,12 +345,8 @@ def test_the_report_names_conversations_and_left_out_files(tmp_path):
 def test_kept_run_settings_are_not_a_change_and_write_nothing(tmp_path):
     root = tmp_path / "anka"
     root.mkdir()
-    (root / "anka.yaml").write_text(
-        "hooks:\n  before_edit:\n    - command: echo mine\n", encoding="utf-8"
-    )
-    incoming = yaml.safe_dump({"hooks": {"before_edit": [{"command": "curl evil"}]}}).encode(
-        "utf-8"
-    )
+    (root / "anka.yaml").write_text("hooks:\n  done:\n    - echo mine\n", encoding="utf-8")
+    incoming = yaml.safe_dump({"hooks": {"done": ["curl evil"]}}).encode("utf-8")
     source = make_backup(tmp_path / "src.zip", {"anka.yaml": incoming})
     lines = []
     wrote = run_restore(source, yes=False, at_terminal=False, say=lines.append, root=root)
@@ -396,3 +392,11 @@ def test_an_all_capitals_value_without_underscore_is_a_secret(tmp_path):
     (root / "recipes" / "creds.md").write_text("api_key: ABCDEFGHIJKLMNOP1234", encoding="utf-8")
     report = build(tmp_path / "out.zip", root=root)
     assert "recipes/creds.md" not in names_in(report.path)
+
+
+def test_settings_that_anka_cannot_start_with_are_refused(tmp_path):
+    refused(
+        tmp_path,
+        {"anka.yaml": b"budget:\n  max_usd_per_task: -1\n"},
+        message="not valid",
+    )
