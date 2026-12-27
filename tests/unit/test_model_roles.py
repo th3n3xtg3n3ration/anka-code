@@ -81,15 +81,15 @@ async def test_a_model_named_for_the_run_keeps_every_job(project):  # noqa: F811
 
 
 def test_a_review_takes_the_review_model(repository):  # noqa: F811
-    gateway = ScriptedGateway(reply([INLINE]), roles=ROLES)
+    gateway = ScriptedGateway(reply([INLINE]), "No test.", roles=ROLES)
     run_review(repository, base="main", gateway=gateway)
-    assert models_of(gateway) == ["m-review"]
+    assert models_of(gateway) == ["m-review", "m-review"]  # The findings, then a proof for the one.
 
 
 def test_a_model_named_for_the_review_wins(repository):  # noqa: F811
-    gateway = ScriptedGateway(reply([INLINE]), roles=ROLES)
+    gateway = ScriptedGateway(reply([INLINE]), "No test.", roles=ROLES)
     run_review(repository, base="main", model="m-named", gateway=gateway)
-    assert models_of(gateway) == ["m-named"]
+    assert models_of(gateway) == ["m-named", "m-named"]  # The findings, then a proof for the one.
 
 
 async def test_plan_mode_runs_keep_the_pinned_model(tmp_path):
