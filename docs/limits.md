@@ -132,10 +132,8 @@ after you said yes to that file. Where it cannot hide them:
 ## Keys, the status line and reply styles
 
 - Keys are read at start: a change in `keys:` takes effect with the next start. Only Ctrl+letter
-  and Shift+Tab can be given. A key that the terminal or a built-in shortcut of the input box
+  can be given. A key that the terminal or a built-in shortcut of the input box
   already uses is not checked against those; the one given wins in the box.
-- The status line field `tests` shows `-` until the last `/test` result is passed to the line.
-- With `status_line:` set, the line shows only the chosen fields: the mode hint and the warning
-  color of auto mode are not shown there.
+- Hints on the screen, such as "Ctrl+O shows all", name the default keys; `/keys` names yours.
 - A reply style changes the answers to you and `/btw` only. Helpers, checks and compaction do not
   get it. A style is wording, not a rule: it cannot give a right, and the model may still ignore it.

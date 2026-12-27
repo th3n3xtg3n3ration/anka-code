@@ -1566,13 +1566,14 @@ from your own settings: a project cannot add one.
 `/keys` lists the keys of the console and whether each one is your setting or the default.
 Set your own under `keys:` in your `anka.yaml`, one action and key per line, for example
 `newline: ctrl+k`. The actions are `newline`, `search`, `editor`, `details`, `paste_image`,
-`draft`, `clear`, and `stop` (an extra key besides Esc). A key is Ctrl with a letter or Shift+Tab.
+`draft`, `clear`, and `stop` (an extra key besides Esc). A key is Ctrl with a letter;
+Ctrl+M, Ctrl+I and Ctrl+H are Enter, Tab and Backspace for a terminal, so they are not free.
 Esc and Ctrl+C always stop Anka. A key that cannot be used, or is used twice, is told once at start,
 and the default stays. Keys are read at start, so a change takes effect with the next start.
 A project cannot choose keys.
 
-`/statusline` picks the fields of the line under the box from a menu: mode, model, git branch,
-cost, context, and the last test run (not yet filled in). It is kept in `status_line:` after a yes.
+`/statusline` picks from a menu what stands at the right of the line under the box: model, Git
+branch, cost, context. The mode at the left always stays. It is kept in `status_line:` after a yes.
 Without that setting, the line stays as it is.
 
 `/style short`, `/style explain`, and `/style teach` change how answers are worded: short answers

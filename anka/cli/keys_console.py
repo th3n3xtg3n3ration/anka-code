@@ -29,15 +29,14 @@ ACTIONS: Dict[str, Tuple[str, str]] = {
     "clear": ("c-l", "Redraw the screen"),
     "stop": ("", "Stop the current work, besides Esc"),
 }
-# Keys that Anka uses for something else already; no action may take them.
-TAKEN = frozenset({"c-c", "c-d", "c-b", "c-t", "c-z", "s-tab"})
+# Keys that Anka uses for something else already; no action may take them. For a terminal
+# Ctrl+M is Enter, Ctrl+I is Tab, and Ctrl+H is Backspace.
+TAKEN = frozenset({"c-c", "c-d", "c-b", "c-t", "c-z", "c-m", "c-i", "c-h"})
 _CTRL = re.compile(r"(?:ctrl\+|c-)([a-z])")
 
 BAD_SHAPE = "keys must be a list of action and key, such as newline: ctrl+k. The default keys stay."
 UNKNOWN = "Unknown key action {action}; the actions are {names}. It is left out."
-NOT_A_KEY = (
-    "{key} is not a key Anka can use: Ctrl with a letter, or Shift+Tab. {action} keeps {default}."
-)
+NOT_A_KEY = "{key} is not a key Anka can use: only Ctrl with a letter. {action} keeps {default}."
 TAKEN_KEY = "{key} is taken by Anka itself. {action} keeps {default}."
 USED = "{key} is already used by {other}. {action} keeps {default}."
 ALWAYS = "Esc and Ctrl+C always stop Anka."
@@ -52,22 +51,16 @@ class Resolved(NamedTuple):
 
 
 def parse(text: Any) -> Optional[str]:
-    """The key name for "ctrl+k", "c-k" or "shift+tab"; None for anything else."""
+    """The key name for "ctrl+k" or "c-k"; None for anything else."""
     if not isinstance(text, str):
         return None
     word = text.strip().lower().replace(" ", "")
     found = _CTRL.fullmatch(word)
-    if found:
-        return f"c-{found.group(1)}"
-    return "s-tab" if word in ("shift+tab", "s-tab") else None
+    return f"c-{found.group(1)}" if found else None
 
 
 def label(key: str) -> str:
     """How a key name is written for people."""
-    if key == "s-tab":
-        return "Shift+Tab"
-    if key == "escape":
-        return "Esc"
     return "Ctrl+" + key[2:].upper() if key.startswith("c-") else key
 
 

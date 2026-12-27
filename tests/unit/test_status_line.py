@@ -25,9 +25,13 @@ def test_no_setting_means_the_default_line():
 
 
 def test_known_fields_keep_their_order_and_unknown_ones_are_told_once():
-    found = status_line.resolve(["model", "mode", "model", "weather", "cost", "tests"])
-    assert found.fields == ["model", "mode", "cost", "tests"]
-    assert len(found.notes) == 1 and "weather" in found.notes[0]
+    found = status_line.resolve(["model", "mode", "model", "weather", "cost"])
+    assert found.fields == ["model", "cost"]
+    assert (
+        len(found.notes) == 1
+        and "weather, mode" not in found.notes[0]
+        and "weather" in found.notes[0]
+    )
 
 
 def test_a_setting_that_is_not_a_list_is_told_and_the_default_stays():
@@ -36,8 +40,8 @@ def test_a_setting_that_is_not_a_list_is_told_and_the_default_stays():
 
 
 def test_the_text_shows_the_chosen_values_in_order():
-    assert status_line.text(STATE, ["model", "cost", "context"]) == "gpt-x · $0.50 · 42% context"
-    assert status_line.values(STATE, ["branch", "tests"]) == ["main", "-"]
+    shown = status_line.values(STATE, ["branch", "cost", "context"])
+    assert shown == ["main", "$0.50", "42% context"]
 
 
 class FakeScreen:
@@ -63,17 +67,17 @@ class FakeShell:
 
 
 def test_statusline_keeps_the_picked_fields_only_after_a_yes(tmp_path):
-    screen = FakeScreen(["model", "cost", "done", "yes"])
+    screen = FakeScreen(["branch", "cost", "done", "yes"])
     shell = FakeShell(screen, tmp_path)
     asyncio.run(status_line.command(shell, ""))
     written = ConfigManager(workspace_path=tmp_path).global_config_path.read_text()
     assert "status_line" in written and "model" in written and "cost" in written
-    assert screen.status_fields == ["model", "cost"]
+    assert screen.status_fields == ["model", "branch", "cost"]
     assert shell.reloaded == ["status_line"]
 
 
 def test_statusline_saves_nothing_without_a_yes(tmp_path):
-    screen = FakeScreen(["model", "done", "no"])
+    screen = FakeScreen(["cost", "done", "no"])
     shell = FakeShell(screen, tmp_path)
     asyncio.run(status_line.command(shell, ""))
     assert not ConfigManager(workspace_path=tmp_path).global_config_path.exists()

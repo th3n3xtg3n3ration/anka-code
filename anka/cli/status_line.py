@@ -1,7 +1,8 @@
 # Copyright 2026 The Anka Code Authors
 # SPDX-License-Identifier: MIT
-"""The fields of the line under the input box: ``status_line:`` in the user's settings, and
-/statusline, which picks them. With no setting the line stays as it is.
+"""What stands at the right of the line under the input box: ``status_line:`` in the user's
+settings, and /statusline, which picks it. With no setting the line stays as it is. The left side
+is not a choice: it says the mode, a private conversation, and what a key would do now.
 """
 
 from __future__ import annotations
@@ -14,16 +15,15 @@ from anka.cli.language import t
 from anka.cli.ui.select import Option
 from anka.cli.ui.style import printable
 
-FIELDS = ("mode", "model", "branch", "cost", "context", "tests")
+FIELDS = ("model", "branch", "cost", "context")
+DEFAULT = ["model"]
 NAMES = {
-    "mode": "Mode",
     "model": "Model",
     "branch": "Git branch",
     "cost": "Cost of this session",
     "context": "Context in use",
-    "tests": "Last test run",
 }
-BAD_SHAPE = "status_line must be a list of fields, such as [mode, model]. The default line stays."
+BAD_SHAPE = "status_line must be a list of fields, such as [model, cost]. The default line stays."
 UNKNOWN = "Unknown status fields {names} are left out. The fields are: {fields}."
 PICK = "Fields of the line under the box. Pick to show or hide, then Done."
 KEEP = "Keep this line?"
@@ -60,23 +60,13 @@ def resolve(setting: Any) -> Parsed:
 
 def values(state: Any, fields: List[str]) -> List[str]:
     """What each field shows now, in the order given."""
-    from anka.cli.ui.composer import MODES  # The composer imports this module.
-
     shown = {
-        "mode": t(MODES.get(state.mode, state.mode)),
         "model": state.model_name or "-",
         "branch": state.git_branch or "-",
         "cost": f"${state.cost_usd:.2f}",
-        "context": f"{state.context:.0%} context",
-        # Not recorded by the console yet: /test does not tell the line.
-        "tests": getattr(state, "tests", "") or "-",
+        "context": t("{share} context", share=f"{state.context:.0%}"),
     }
     return [shown[name] for name in fields]
-
-
-def text(state: Any, fields: List[str]) -> str:
-    """The line itself: the values joined by a dot."""
-    return " · ".join(values(state, fields))
 
 
 async def command(shell: Any, argument: str) -> None:
@@ -85,7 +75,7 @@ async def command(shell: Any, argument: str) -> None:
         raise RuntimeError(t("/statusline takes no words; pick the fields from the menu"))
     state = shell.screen.state
     current = shell.screen.status_fields
-    chosen: List[str] = list(current or [])
+    chosen: List[str] = list(DEFAULT if current is None else current)
     while True:
         options = []
         for name in FIELDS:
@@ -102,7 +92,7 @@ async def command(shell: Any, argument: str) -> None:
             chosen.remove(pick)
         else:
             chosen.append(pick)
-    if chosen == list(current or []):
+    if chosen == (DEFAULT if current is None else current):
         raise RuntimeError(t(NOTHING))
     yes = await shell.screen.choose_async(
         t(KEEP), [Option("yes", t("Yes, keep it")), Option("no", t("No"))]
@@ -116,4 +106,4 @@ async def command(shell: Any, argument: str) -> None:
     except file_settings.SettingsError as error:
         raise RuntimeError(str(error)) from error
     shell._reload_settings("status_line")
-    shell.screen.status_fields = chosen or []
+    shell.screen.status_fields = chosen

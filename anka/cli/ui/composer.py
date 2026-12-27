@@ -450,10 +450,6 @@ class TerminalComposer:
         if time.monotonic() < self._exit_armed_until:
             return [("class:warn", t("Press Ctrl+C again to leave"))]
         state, width = self.state, self._columns()
-        fields = getattr(self, "status_fields", None)
-        if fields is not None:
-            line = status_line.text(state, fields)
-            return [("class:muted", f"  {clip(line, self._room())}")]
         hint = self.status().hint
         mode = t(MODES[state.mode])
         left = hint or mode + ("  ⇧Tab" if width >= 60 else "")
@@ -468,6 +464,12 @@ class TerminalComposer:
         # Only what matters now: a context that fills up. /context and /usage tell the rest.
         if state.context >= 0.5 and width >= 60:
             right_parts.append(t("{share} context", share=f"{state.context:.0%}"))
+        fields = getattr(self, "status_fields", None)
+        if fields is not None:  # The user's choice; how many requests wait is always told.
+            right_parts = [
+                *right_parts[: 1 if state.queued else 0],
+                *status_line.values(state, fields),
+            ]
         right = " · ".join(right_parts)
         gap = self._room() - cell_len(left) - cell_len(right)
         if gap < 1:
@@ -693,6 +695,7 @@ class TerminalComposer:
                 buffer.insert_text(" ")
 
         @bindings.add("escape", "enter")
+        @bindings.add("c-j")  # Terminals send it for a line feed: never the sending key.
         @bindings.add(keys_console.key_for(self.keys, "newline"))
         def _newline(_event) -> None:
             buffer.insert_text("\n")
