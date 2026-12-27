@@ -55,6 +55,18 @@ def _digest(data: Optional[bytes]) -> str:
     return "none" if data is None else hashlib.sha256(data).hexdigest()
 
 
+def question_sentence(question: Dict[str, Any]) -> str:
+    """What a waiting task wants, in one line for a notice or a list."""
+    kind = str(question.get("kind", ""))
+    if kind == "edit":
+        return t("it wants to change {path}", path=_line(question.get("path", "")))
+    return t("it wants to do this: {text}", text=_line(question.get("text", "")))
+
+
+def _line(value: Any) -> str:
+    return " ".join(str(value or "").split())[:120]
+
+
 def fingerprint(refusal: Dict[str, Any]) -> str:
     """Identifies one exact action; any change to its kind, text or folder changes it."""
     picked = action(refusal.get("kind", ""), refusal.get("text", ""), refusal.get("folder", ""))

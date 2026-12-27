@@ -155,6 +155,8 @@ class TaskWorker:
         if parked and not self._applied(executor):
             if self.store.park_for_you(task.id, self.owner, parked):
                 self.spent_usd += self._spent(executor)
+                if self.notifier is not None:
+                    self.notifier.task_waiting(self.store.get(task.id))
                 return self.store.get(task.id)
         if stopped and not self._applied(executor) and self.store.park(task.id, self.owner):
             # Paused by the user: nothing was written, so the task waits and runs again on resume.

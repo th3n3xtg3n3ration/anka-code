@@ -1637,6 +1637,10 @@ TURKISH: Dict[str, str] = {
     "{files} changed in the project while the task waited, and the task changed them too. Nothing was overwritten.": "{files} sen beklerken projede değişti, iş de bunları değiştirdi. Hiçbir şeyin üzerine yazılmadı.",
     "Taken up from the project: {files}": "Projeden alındı: {files}",
     "The copy of this task cannot be kept: {exc}": "Bu işin kopyası tutulamıyor: {exc}",
+    "Anka waits for you: {task} ({question})": "Anka senin cevabını bekliyor: {task} ({question})",
+    "it wants to change {path}": "{path} dosyasını değiştirmek istiyor",
+    "it wants to do this: {text}": "şunu yapmak istiyor: {text}",
+    "No task with that number": "Bu numarada bir iş yok",
     "No news for {minutes} minutes. The model or a tool may be stuck: wait, or press Esc to stop.": (
         "{minutes} dakikadır ses yok. Model ya da bir araç takılmış olabilir: bekle ya da durdurmak için Esc'ye bas."
     ),
