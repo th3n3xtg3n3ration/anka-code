@@ -198,6 +198,9 @@ def _title(name: str, args: Dict[str, Any]) -> str:
     return f"{t(label)} {subject}"
 
 
+MODEL_ANSWERS = "_anka/model"
+
+
 class EditorEvents(AgentEvents):
     """Tell the editor what the agent does, and put its questions to the user there."""
 
@@ -256,9 +259,12 @@ class EditorEvents(AgentEvents):
                         other=fragment,
                     )
                 )
+            if self.session is not None and fragment != self.model:
+                # The window shows the model that really answers. ACP has no message for it, so it
+                # goes under a name of our own, which other editors pass over.
+                told = {"sessionId": self.session.id, "modelId": fragment}
+                self.server.notify(MODEL_ANSWERS, told)
             self.model = fragment
-            if self.session is not None:  # The window shows the model that really answers.
-                self._update("current_model_update", modelId=fragment)
             self._raw, self._sent = "", 0
         elif kind == "reasoning":
             self._update("agent_thought_chunk", content=_text(fragment))
