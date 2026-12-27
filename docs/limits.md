@@ -161,6 +161,24 @@ after you said yes to that file. Where it cannot hide them:
 - Running as administrator is detected from the process: a root process on macOS and Linux, and
   `IsUserAnAdmin` on Windows. It is only a warning; Anka still runs.
 
+## The console screen
+
+- The head is one line: the mascot, Anka, the folder and the branch. A newer version is told once
+  for each version, in one grey line under the head; `/status` has the version and the update. The hints about commands show only in a first conversation.
+- The quiet line under the box shows the permission mode on the left and the short name of the
+  configured model on the right. It names the configured model, not the one that answered: no
+  answering model is recorded yet. A `status_line:` you set replaces it.
+- The line about the work is a single line with no timer, and the steps that went well are not
+  listed; `Ctrl+T` and `Ctrl+O` show them. A timer for a long command is in the panel.
+- The time after the answer is shown as the console has always shown durations (`12.3s`, `2m 05s`),
+  not in words such as "12 sn".
+- The look `appearance` can be saved only once this version knows that key in the settings. Until
+  then `/theme light` lasts for the console session, and the console says so.
+- `system` reads the terminal background only from `COLORFGBG`, which some terminals set. Otherwise
+  it uses colors that read on both white and black, which are not the bright colors of the dark
+  look; `/theme dark` brings those back.
+- Some languages still lack the new texts of the look and the console, and show English.
+
 ## Keys, the status line and reply styles
 
 - Keys are read at start: a change in `keys:` takes effect with the next start. Only Ctrl+letter

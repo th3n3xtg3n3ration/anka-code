@@ -168,11 +168,24 @@ def _remembered() -> Tuple[float, str]:
     return when, _plain(state.get("latest"))
 
 
-def _remember(asked: float, latest: str) -> None:
+def _told() -> str:
+    """The newest version the console has already said is out, so it says it once."""
+    try:
+        with open(_state_path(), "rb") as source:
+            state = _loaded(source.read(MAX_FILE_BYTES).decode("utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return _plain(state.get("told")) if isinstance(state, dict) else ""
+
+
+def _remember(asked: float, latest: str, told: str = "") -> None:
     path = _state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     # The time as text, because numbers are not read back.
-    atomic_write(path, json.dumps({"asked": str(int(asked)), "latest": latest}).encode("utf-8"))
+    state = {"asked": str(int(asked)), "latest": latest}
+    if told or _told():
+        state["told"] = told or _told()
+    atomic_write(path, json.dumps(state).encode("utf-8"))
 
 
 # The notice ---------------------------------------------------------
@@ -208,6 +221,18 @@ def _news(latest: str) -> str:
 def notice(setting: bool) -> str:
     """One line about a newer version that an earlier look found, or nothing."""
     return _news(_remembered()[1]) if wanted(setting) else ""
+
+
+def notice_once(setting: bool) -> str:
+    """The same line, but only the first time for each newer version; then it is told."""
+    if not wanted(setting):
+        return ""
+    latest = _remembered()[1]
+    text = _news(latest)
+    if not text or latest == _told():
+        return ""
+    _remember(_remembered()[0], latest, told=latest)
+    return text
 
 
 def look_in_background(setting: bool, window: bool = False) -> Optional[threading.Thread]:

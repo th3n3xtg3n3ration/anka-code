@@ -43,12 +43,12 @@ from rich.console import Console
 from rich.padding import Padding
 from rich.text import Text
 
-from anka import __version__
 from anka.cli import keys_console, status_line
 from anka.cli.commands import COMMAND_LIST, COMMANDS, COMMON, KEYS, find_commands
 from anka.cli.language import t
 from anka.cli.ui import drafts
-from anka.cli.ui.mascot import BODY_WIDTH, picture
+from anka.cli.ui.mascot import BODY_WIDTH, pixels
+from anka.cli.ui.mascot import COLORS as COLOR_OF
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.select import Menu, Option, menu_style
 from anka.cli.ui.style import clip, gutter, pad, printable
@@ -74,10 +74,21 @@ HINTS = (
     ("?", "keys"),
 )
 MODES = {
-    "ask": "asks before edits",
-    "auto": "edits without asking",
-    "plan": "only plans, changes nothing",
+    "ask": "Ask permission",
+    "auto": "Accept edits automatically",
+    "plan": "Plan mode",
 }
+# The words of earlier versions still name a mode when a user types them.
+OLD_MODE_WORDS = {
+    "asks before edits": "ask",
+    "edits without asking": "auto",
+    "only plans, changes nothing": "plan",
+}
+
+
+def short_model(name: str) -> str:
+    """The model's short name: the part after the provider, without a path."""
+    return name.rsplit("/", 1)[-1] if name else ""
 
 
 @dataclass
@@ -309,7 +320,7 @@ class TerminalComposer:
         self.app: Application[str] = Application(
             layout=Layout(self._layout(), focused_element=self.buffer),
             key_bindings=merge_key_bindings([load_auto_suggest_bindings(), self._bindings()]),
-            style=DynamicStyle(lambda: _style(LOOK.theme)),
+            style=DynamicStyle(lambda: _style(f"{LOOK.theme}/{LOOK.look_variant}")),
             # By default all colors are rounded to the nearest of 256.
             color_depth=(
                 ColorDepth.TRUE_COLOR if self.console.color_system == "truecolor" else None
@@ -344,13 +355,17 @@ class TerminalComposer:
         listing = Condition(lambda: bool(self._completions()))
         return HSplit(
             [
+                # The box has no frame: the work line above it, or this title, says what runs.
                 ConditionalContainer(
                     Window(FormattedTextControl(self._title_line), height=1),
-                    Condition(lambda: self.status().mood != "idle" or self.in_side),
+                    Condition(
+                        lambda: (
+                            (self.status().mood != "idle" or self.in_side)
+                            and not self._live_line_shown()
+                        )
+                    ),
                 ),
-                rule(),
                 text,
-                rule(),
                 Window(FormattedTextControl(self._status_line), height=1),
                 ConditionalContainer(
                     Window(FormattedTextControl(self._menu), dont_extend_height=True), listing
@@ -404,6 +419,10 @@ class TerminalComposer:
     def _working(self) -> bool:
         return False
 
+    def _live_line_shown(self) -> bool:
+        """Whether the console draws its own line of work, which then replaces the title."""
+        return False
+
     def _completions(self) -> List[Completion]:
         state = self.buffer.complete_state
         return state.completions if state is not None else []
@@ -452,31 +471,54 @@ class TerminalComposer:
         state, width = self.state, self._columns()
         hint = self.status().hint
         mode = t(MODES[state.mode])
-        left = hint or mode + ("  ⇧Tab" if width >= 60 else "")
+        fields = getattr(self, "status_fields", None)
+        if fields is None:
+            return self._quiet_line(hint, mode, width)
+        left = hint or mode
+        if left and width >= 60 and not hint:
+            left += "  ⇧Tab"
         if self.in_private:
-            left = f"{t('private')}  {left}"
+            left = f"{t('private')}  {left}" if left else t("private")
         if self.vim and not hint:
             inserting = self.app.vi_state.input_mode == InputMode.INSERT
             left = f"{t('INSERT') if inserting else t('NORMAL')}  {left}"
-        right_parts = [clip(state.model_name, 32)]
+        right_parts = []
         if state.queued:
-            right_parts.insert(0, t("{count} queued", count=state.queued))
-        # Only what matters now: a context that fills up. /context and /usage tell the rest.
-        if state.context >= 0.5 and width >= 60:
-            right_parts.append(t("{share} context", share=f"{state.context:.0%}"))
-        fields = getattr(self, "status_fields", None)
-        if fields is not None:  # The user's choice; how many requests wait is always told.
+            right_parts.append(t("{count} queued", count=state.queued))
+        if fields is None:
+            # Only what matters now: a context that fills up. /context and /usage tell the rest.
+            if state.context >= 0.5 and width >= 60:
+                right_parts.append(t("{share} context", share=f"{state.context:.0%}"))
+        else:  # The user's choice; how many requests wait is always told.
             right_parts = [
                 *right_parts[: 1 if state.queued else 0],
                 *status_line.values(state, fields),
             ]
-        right = " · ".join(right_parts)
+        if not left and not right_parts:
+            return []
+        return self._line_parts(left, " · ".join(right_parts), hint, state.mode)
+
+    def _quiet_line(self, hint: str, mode: str, width: int) -> StyleAndTextTuples:
+        """The one quiet line under the input: the permission mode left, the model right.
+
+        Under 60 columns the model comes first and the mode follows it, with ⇧Tab beside it.
+        """
+        model = short_model(self.state.model_name)
+        if hint:
+            return self._line_parts(hint, model, hint, self.state.mode)
+        if width < 60:
+            return self._line_parts(model, f"{mode}  ⇧Tab", "", self.state.mode)
+        return self._line_parts(f"{mode}  ⇧Tab", model, "", self.state.mode)
+
+    def _line_parts(self, left: str, right: str, hint: str, mode: str) -> StyleAndTextTuples:
+        if not left and not right:
+            return []
         gap = self._room() - cell_len(left) - cell_len(right)
         if gap < 1:
             right, gap = "", 0
-        left = f"  {left}"
+        left = f"  {left}" if left else ""
         return [
-            ("class:warn" if state.mode == "auto" and not hint else "class:muted", left),
+            ("class:warn" if mode == "auto" and not hint else "class:muted", left),
             ("class:muted", " " * gap + right),
         ]
 
@@ -489,55 +531,64 @@ class TerminalComposer:
             and self.console.width >= MASCOT_COLUMNS
         )
 
-    def render_welcome(self, notice: str = "", news: str = "") -> None:
-        """Say where Anka is, what it uses, and how to begin."""
+    def render_welcome(self, notice: str = "", hints: bool = False, news: str = "") -> None:
+        """One line says where Anka is; a warning the user must act on gets a line of its own.
+
+        The version, the model and the update notice are in /status. The hints about commands
+        are only for a first conversation, which is told by ``hints``.
+        """
         state = self.state
-        home = str(Path.home())
-        location = str(self.root_path)
-        if location == home or location.startswith(home + os.sep):
-            location = "~" + location[len(home) :]
-        branch = "" if state.git_branch in {"", "no git"} else f"  {state.git_branch}"
-        shown = self.mascot_visible
-        room = self.console.width - (BODY_WIDTH + 4 if shown else 2)
-        if cell_len(location) + cell_len(branch) > room:
-            branch = ""
-        if len(location) > room:
-            location = f"…{location[-max(8, room - 1) :]}"
-        facts = (
-            Text.assemble(("Anka Code", "bold"), (f"  {__version__}", LOOK.muted)),
-            Text(clip(state.model_name, room), LOOK.muted),
-            Text(f"{location}{branch}", LOOK.muted),
-        )
+        folder = self.root_path.name or str(self.root_path)
+        branch = "" if state.git_branch in {"", "no git"} else state.git_branch
+        room = max(10, self.console.width - 16)
+        head = Text()
+        if self.mascot_visible:
+            head.append_text(self._mini_mascot())
+            head.append("  ")
+        head.append("Anka", style="bold")
+        place = clip(folder, room)
+        head.append(f"  {place}", style=LOOK.muted)
+        if branch:
+            head.append(f" · {clip(branch, max(8, room - cell_len(place)))}", style=LOOK.muted)
         self.console.print()
-        for row, fact in zip(self._portrait() if shown else [Text("")] * 3, facts):
-            self.console.print(row + fact, no_wrap=True, overflow="ellipsis", highlight=False)
+        self.console.print(head, no_wrap=True, overflow="ellipsis", highlight=False)
+        if news:  # A newer version, told once: one grey line under the head.
+            self.console.print(Text(news, style=LOOK.muted), no_wrap=True, overflow="ellipsis")
         self.console.print()
         if notice:
             self.console.print(Text(notice, LOOK.warn))
-        if news:
-            self.console.print(Text(news, LOOK.muted))
-        self.console.print(
-            Text(t("Plain words are enough, e.g. “how much did I spend?”"), LOOK.muted)
-        )
-        hints = Text(" · ", LOOK.faint).join(
-            Text.assemble((key, LOOK.accent), (f" {t(meaning)}", LOOK.muted))
-            for key, meaning in HINTS
-        )
-        self.console.print(hints)
-        self.console.print()
+        if hints:
+            self.console.print(
+                Text(t("Plain words are enough, e.g. “how much did I spend?”"), LOOK.muted)
+            )
+            hint_line = Text(" · ", LOOK.faint).join(
+                Text.assemble((key, LOOK.accent), (f" {t(meaning)}", LOOK.muted))
+                for key, meaning in HINTS
+            )
+            self.console.print(hint_line)
+            self.console.print()
 
     @staticmethod
-    def _portrait() -> List[Text]:
-        """The mascot beside the greeting; it has no place in the box, where work is read."""
-        rows, left = [Text(" ")], 0
-        for style, sign in picture("idle", 0.0):
-            if sign == "\n":
-                rows, left = [*rows, Text(" ")], 0
-                continue
-            left += 1
-            if left <= BODY_WIDTH:
-                rows[-1].append(sign, style.replace("fg:", "").replace("bg:", "on ") or None)
-        return [row + Text("  ") for row in rows]
+    def _mini_mascot() -> Text:
+        """The mascot in one line: the two pixel rows that hold the eyes, as half blocks.
+
+        Both the white and the dark pixel of an eye are drawn dark, so the eyes show on a black
+        and on a white terminal. Without colors there is no mascot in the line.
+        """
+        rows = pixels(LOOK.mascot, "idle", 0.0)
+        text = Text()
+        for top, bottom in zip(rows[2][:BODY_WIDTH], rows[3][:BODY_WIDTH]):
+            top, bottom = ("k" if top == "w" else top), ("k" if bottom == "w" else bottom)
+            if top == bottom == ".":
+                text.append(" ")
+            elif bottom == ".":
+                text.append("▀", style=getattr(LOOK, COLOR_OF[top]))
+            elif top == ".":
+                text.append("▄", style=getattr(LOOK, COLOR_OF[bottom]))
+            else:
+                fg, bg = getattr(LOOK, COLOR_OF[top]), getattr(LOOK, COLOR_OF[bottom])
+                text.append("▀", style=f"{fg} on {bg}")
+        return text
 
     def echo(self, text: str) -> None:
         """Leave the submitted request in the scrollback, set apart from answers."""
@@ -555,21 +606,28 @@ class TerminalComposer:
         return await self.app.run_async()
 
     async def choose_async(
-        self, title: str, options: Sequence[Option], selected: Optional[str] = None
+        self,
+        title: str,
+        options: Sequence[Option],
+        selected: Optional[str] = None,
+        inline: bool = False,
     ) -> Optional[str]:
         """Show a menu."""
         if not options:
             return None
         self._discard_typeahead()
-        return await self._make_menu(title, options, selected).run_async()
+        return await self._make_menu(title, options, selected, inline).run_async()
 
-    def _make_menu(self, title: str, options: Sequence[Option], selected: Optional[str]) -> Menu:
+    def _make_menu(
+        self, title: str, options: Sequence[Option], selected: Optional[str], inline: bool = False
+    ) -> Menu:
         return Menu(
             title,
             options,
             selected=selected,
             prompt_input=self._prompt_input,
             prompt_output=self._prompt_output,
+            inline=inline,
         )
 
     def _discard_typeahead(self) -> None:
