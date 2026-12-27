@@ -373,3 +373,30 @@ def test_the_kept_folder_is_private_to_the_user(world):
     kept.save(folder, "x", {}, [])
     for place in (world.kept, folder):
         assert stat.S_IMODE(place.stat().st_mode) == 0o700
+
+
+def test_a_file_the_user_added_meanwhile_is_taken_up(world, tmp_path):
+    copy = WorkspaceCopy(world.root, tmp_path / "scratch")
+    write_user(world, "new.txt", "added\n")
+    taken, conflicts = copy.take_up()
+    assert "new.txt" in taken and conflicts == []
+    assert (copy.root / "new.txt").read_text(encoding="utf-8") == "added\n"
+
+
+def test_a_secret_the_user_added_is_not_taken_up(world, tmp_path):
+    # Git's ignore rules decide, the same as for the first copy.
+    copy = WorkspaceCopy(world.root, tmp_path / "scratch")
+    write_user(world, ".gitignore", ".env\n")
+    write_user(world, ".env", "TOKEN=1\n")
+    copy = WorkspaceCopy(world.root, tmp_path / "scratch2")
+    taken, _conflicts = copy.take_up()
+    assert ".env" not in taken and not (copy.root / ".env").exists()
+
+
+def test_a_new_file_of_the_same_name_made_by_both_is_a_conflict(world, tmp_path):
+    copy = WorkspaceCopy(world.root, tmp_path / "scratch")
+    write_user(world, "new.txt", "the user\n")
+    (copy.root / "new.txt").write_text("the task\n", encoding="utf-8")
+    taken, conflicts = copy.take_up()
+    assert conflicts == ["new.txt"] and "new.txt" not in taken
+    assert (world.root / "new.txt").read_text(encoding="utf-8") == "the user\n"

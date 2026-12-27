@@ -141,6 +141,24 @@ class WorkspaceCopy:
         conflict and is left alone: nothing is overwritten."""
         taken: List[str] = []
         conflicts: List[str] = []
+        # Files the user added: the same choice as the first copy made (ignore rules, no secrets).
+        added = {path.as_posix() for path in workspace_files(self.source_root)}
+        for relative in sorted(added - set(self.base)):
+            source = resolve_workspace_path(self.source_root, relative)
+            if source.is_symlink() or not source.is_file():
+                continue
+            data = source.read_bytes()
+            place = resolve_workspace_path(self.root, relative)
+            if place.exists() or place.is_symlink():
+                if place.is_file() and not place.is_symlink() and place.read_bytes() == data:
+                    self.base[relative] = sha256(data)
+                else:
+                    conflicts.append(relative)
+                continue
+            place.parent.mkdir(parents=True, exist_ok=True)
+            place.write_bytes(data)
+            self.base[relative] = sha256(data)
+            taken.append(relative)
         for relative in sorted(self.base):
             source = resolve_workspace_path(self.source_root, relative)
             current = source.read_bytes() if source.is_file() else None
