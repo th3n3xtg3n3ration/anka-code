@@ -63,12 +63,14 @@ from anka.agent.websearch import WebSearch
 from anka.cli import (
     actions,
     away,
+    backup_cmd,
     board,
     free_notes,
     helper_console,
     hooks_console,
     import_session,
     language,
+    log_cmd,
     parts_console,
     recipe_console,
     route,
@@ -1068,6 +1070,21 @@ class AnkaInteractiveShell:
 
     async def _command_recipe(self, argument: str) -> None:
         await recipe_console.command(self, argument)
+
+    async def _command_backup(self, argument: str) -> None:
+        # Not in the project by itself: a file with conversations could be committed there.
+        name = f"anka-backup-{datetime.now():%Y%m%d-%H%M%S}.zip"
+        target = Path(argument) if argument else Path.home() / name
+        try:
+            report = await asyncio.to_thread(backup_cmd.run_backup, target, False)
+        except (backup_cmd.BackupError, OSError) as exc:
+            raise RuntimeError(str(exc)) from exc
+        for line in backup_cmd.backup_lines(report):
+            self.console.print(Text(printable(line)))
+
+    async def _command_log(self, _argument: str) -> None:
+        for line in log_cmd.lines(30) or [log_cmd.empty_text()]:
+            self.console.print(Text(printable(line)))
 
     async def _command_parts(self, argument: str) -> None:
         await parts_console.command(self, argument)

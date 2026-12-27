@@ -118,6 +118,9 @@ installs what it needs after asking.
   command succeeds, `/loop` repeats a request.
 - `/recipe release` follows a plan of steps you can read: some look, some change files, and a command
   proves each. A stopped run goes on where it was, and `/recipe release again` repeats what failed.
+- `/parts build the shop: login, search, cart` works on the parts side by side, each in a copy of its own,
+  and brings in all of them or none, only when the tests of all together pass.
+- `anka watch --comments` starts from your editor: save `# use a cache here AI!` and the change is made.
 - `/helper reviewer` works with a helper that keeps its own notes, tasks and goal for your project.
 - "Tell me when the checks are through" watches without a model, so waiting costs nothing.
 - `anka issue 12` turns a GitHub issue into a tested pull request, `anka ci` repairs failed checks,
@@ -149,6 +152,8 @@ Plain words are enough for all of this. The commands are there if you like them 
 | `/review` · `/commit` · `/pr` | Check your changes, commit them, open a pull request |
 | `/goal pytest` · `/loop 5m …` | Work until a command succeeds, or repeat a request |
 | `take back what you just did` | Or anything else a command below does |
+| `/parts GOAL` | Split a goal into parts and work on them side by side |
+| `/hooks` · `/backup` · `/log` | Your hooks, everything of yours in one file, and what Anka wrote down |
 | `/recipe` · `/helper` | Run a saved plan of steps, or give work to a helper that remembers |
 | `/find words` | Search this conversation, with the whole output of commands |
 | `/undo` · `/undo 3` · `/redo` | Take back the last request or one before it, and bring it back |

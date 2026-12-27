@@ -556,3 +556,30 @@ def test_what_the_model_leaves_out_is_found_or_asked(text, answers, expected):
         assert found is None
     else:
         assert actions.describe(*found).startswith(expected)
+
+
+@pytest.mark.parametrize(
+    ("text", "answers", "want"),
+    [
+        ("show my hooks", ["hook_new", "console", "show"], ("hooks", "")),
+        (
+            "add a hook that beeps",
+            ["none", "console", "new"],
+            ("hook_new", "add a hook that beeps"),
+        ),
+        ("switch off the done hook", ["hooks off done", "console"], ("hooks", "off done")),
+        ("switch off the xyz hook", ["hooks off xyz", "console"], ("hooks", "")),
+        ("how do Git hooks work?", ["hooks", "code"], None),
+        ("split the shop into parts", ["parts", "work"], ("parts", "split the shop into parts")),
+        ("split this file", ["parts", "file"], None),
+        ("back up my settings", ["backup", "console"], ("backup", "")),
+        ("show your log", ["log", "console"], ("log", "")),
+    ],
+)
+def test_hooks_parts_backup_and_log_start_from_a_sentence(text, answers, want):
+    assert asyncio.run(route.route(Answers(*answers), SMALL, text)) == want
+
+
+def test_a_webhook_is_no_hook_of_the_agent():
+    assert not route.NAMED["hook"].search("webhook adresini değiştir")
+    assert route.NAMED["hook"].search("kancalarımı göster")

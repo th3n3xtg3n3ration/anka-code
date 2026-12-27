@@ -260,6 +260,8 @@ COMMAND_LIST = (
     Command("/doctor", "Diagnose the installation", "Settings"),
     Command("/help", "Show this help", "Settings", "[all]", anytime=True),
     Command("/exit", "Leave Anka", "Settings", anytime=True),
+    Command("/backup", "Your settings, notes and conversations in one file", "Settings", "[FILE]"),
+    Command("/log", "What Anka wrote down about its last runs and errors", "Settings"),
 )
 
 COMMANDS: Dict[str, Command] = {command.name: command for command in COMMAND_LIST}

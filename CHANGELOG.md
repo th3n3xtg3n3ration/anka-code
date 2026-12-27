@@ -3,6 +3,32 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.36.0 (2026-12-27)
+
+New for you:
+
+- **A big goal in parts, side by side.** `/parts GOAL`, or a plain sentence, splits a goal into two to six
+  parts. You see the split and say yes once; each part is then worked on in a copy of its own. All parts go
+  into your project or none, never when a test fails, and `/undo` takes them back. A part that conflicts
+  with the others is done anew from their result.
+- **Comments in your editor start work.** With `anka watch --comments`, save a line such as
+  `# use a cache here AI!` and Anka makes the change and removes the line; `AI?` gets an answer. What came
+  in through Git starts nothing.
+- **Close the window, the work goes on.** Anka Desktop asks when something still runs, and tells you when it
+  is done or needs you. `anka desktop` brings the same window back.
+- **Everything of yours in one file.** `anka backup` packs settings, notes, helpers, recipes and
+  conversations, without keys. `anka backup --restore` shows what changes, asks before a setting gives
+  anything a right, and keeps the state before.
+- **Hooks from a sentence.** "Make a hook that runs the formatter when a file changes" writes one and shows
+  it first. `/hooks` lists them and switches one off. New moments: a file changed, a helper started or
+  ended, a conversation ended.
+- **Anka's own log.** `/log` or `anka log` shows its last runs and errors, without your texts.
+
+Repaired:
+
+- Helpers, and the readers of a recipe, now obey the `deny` rules for commands in your settings, as the main
+  agent does.
+
 ## 0.35.0 (2026-12-27)
 
 New for you:

@@ -1,6 +1,6 @@
 # Known limits
 
-What Anka Code cannot do yet, or where you should be careful. Version 0.35.
+What Anka Code cannot do yet, or where you should be careful. Version 0.36.
 
 | Area | Limit |
 | --- | --- |
@@ -105,6 +105,10 @@ Security boundaries are described in [SECURITY.md](../SECURITY.md).
 | Long conversations | A summary made without a model, used when no model gives a usable one, keeps the requests word for word only as far as the window allows; longer requests are shortened, and what the model saw is still in the saved conversation. A summary is accepted only if it is not empty and not far shorter than what it replaces. Kept results are stored up to 2 MB each. They go with their conversation when `/resume delete` removes it. |
 | Notices | On Windows a notice is only the bell: no desktop notice is sent there yet. The result text counts tests only from the summary lines of pytest and jest, so a runner with another format says "tests passed" without a number. A sound on Linux needs a `notify-send` whose help names `--hint`; without one the bell rings. |
 | Helpers | The goal has no command: it ends when no follow-up is left, a round fails, or 5 rounds are done. Two windows at once are kept apart by a lock file; a task "doing" whose process has ended is open again at the next run of that helper. Secrets are caught by pattern, so a word with a colon can be refused by mistake. `/helper new` writes the file from the model's words: read it before you say yes. The notes of a helper are shown to `ask_agent` only, not to other runs. |
+| Comments that start work | `anka watch --comments` reads the comments of Python by its tokens, and of a few languages with `#` or `//` at the start of a line; there, a line of a long string that begins with the sign counts as a comment. A comment behind code and a block comment are no requests. Git is asked for the history of the file; when that takes more than 10 seconds, the comment is not started. A patch put in with `git apply`, or another program that writes into the folder, can still start a request; a change waits for your yes. |
+| Parts | The model says which files each part touches, and may be wrong: then two parts can conflict, nothing is brought in, and `/parts again` does the later one anew. The parts start from your last commit, so uncommitted changes are not in them. A plan has six parts at most, and a new goal replaces the last plan; the copies of the old one stay. |
+| Backup | Keys are found by their shape, by the word in front of them, and by the variables of this computer; a password in a plain sentence of a conversation is not found. Files with keys, and the trust you gave to projects, are not in a backup, so on a new computer you enter and give them again. |
+| Window | Hiding on close was tried on macOS only. While the window is hidden there is no icon for it: `anka desktop` brings it back. |
 | Recipes | A step without `agent` changes files: it runs alone, even when it does not need the others. The project's tests judge it as they judge any task, and its `check` comes on top of them; a step with a `check` may also run in a project without tests. On Windows a `check` has to be a Python command, such as `python -m pytest -q`, because only those run in the sandbox there. A failure gives the next try its output, as often as `tries` says; a step that still fails is taken back newest change first. A change that cannot be taken back (the files changed meanwhile) is kept and said so. In the console each writing step is one turn of the chat: `/undo` takes back the latest turn only, so a step that needed several tries has several checkpoints, and undoing an older one is by hand. `/recipe new` and `anka recipe new` write a recipe from words; the model may write a file that does not do what was asked, so read the plan before you say yes. |
 
 ## Private files
@@ -124,8 +128,3 @@ after you said yes to that file. Where it cannot hide them:
 - The list is read when a conversation starts. A mistake in a settings file never opens the files:
   when the list cannot be read, all files are closed until the file is right again.
 - The screen (`anka screen`) and Anka Desktop show the diffs of changed files to you, as before.
-- `anka watch --comments` reads only the comment syntax of Python (by its tokens), and of a few
-  languages with `#` or `//` at the start of a line. A comment at the end of a line is not a
-  request, and neither is a block comment. In those other languages, a line of a long string that
-  starts with the comment sign counts as a comment. Git is asked for the history of the file; when that
-  takes more than 10 seconds, the comment is not started.

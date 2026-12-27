@@ -16,6 +16,7 @@ from dataclasses import replace
 from typing import Any, Callable, Collection, Dict, Optional, Tuple
 
 from anka.agent.engine import THINKING
+from anka.agent.hooks import EVENTS
 from anka.agent.specs import NAME as SPEC_NAME
 from anka.cli import actions, language
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS
@@ -97,6 +98,11 @@ model - use another model
 recipe - run a saved recipe, or show which there are; add its name if it is said: recipe release
 recipe_new - write a new recipe, a plan of steps that can be run again
 recipe_go_on - go on with the recipe that stopped, or do its failed step again
+parts - split one big goal into parts that are worked on side by side, each in its own copy
+hooks - show the agent's hooks, or switch one off or on; add off or on and its event: hooks off done
+hook_new - make a hook of the agent: run something each time it is done, asks, or changes a file
+backup - put the agent's own settings, notes and conversations into one file, to keep them safe
+log - show the agent's own log: its last runs, warnings and errors
 helper - give work to a named helper; add its name: helper reviewer
 helper_new - make a new helper with its own job
 helper_show - show the helpers, or what one helper knows; add its name if it is said
@@ -150,6 +156,16 @@ okur yardımcısı app.py dosyasını okusun -> helper okur
 what has the okur helper learned? -> helper_show okur
 yardımcılarım kimler? -> helper_show
 make me a helper that watches the docs -> helper_new
+bu işi parçalara böl, yan yana yap: giriş sayfası -> parts
+split this file into two modules -> none
+kancalarımı göster -> hooks
+switch off the done hook -> hooks off done
+run the formatter each time you change a file -> hook_new
+fix the pre-commit hook -> none
+back up my Anka settings and conversations -> backup
+add a backup button -> none
+show the anka log -> log
+log every request in app.py -> none
 where did we talk about the migration? -> find migration
 redis hakkında ne konuşmuştuk? -> find redis
 where is the parser defined? -> none
@@ -243,6 +259,27 @@ SETTINGS = (
     "stay_awake",
 )
 
+CHECK_HOOKS = """This coding agent has hooks of its own: commands that it runs each time it has finished, asks, or has changed a file. In Turkish: kanca. A user typed a request to it. What is it about?
+console - the agent's hooks: show them, switch one off or on, or make a new one that runs something, plays a sound or tells the user (haber versin) when a file changes or work is done
+code - hooks of the user's own project: Git hooks, pre-commit, React hooks such as useState, webhooks, or how hooks work
+Reply with one word: console or code."""
+
+# Small models take such a request for a watch or a sound; the word hook says enough to ask this.
+ASK_HOOKS = """A user talks about the hooks of a coding agent: commands that it runs each time something happens. In Turkish: kanca. What do they want?
+new - make, add or write a hook that does something
+show - see the hooks there are, or anything else
+Reply with one word: new or show."""
+
+CHECK_PARTS = """A user wants something split into parts. What is split?
+work - what the assistant shall build: its work is done in several parts, side by side. In Turkish: işi parçalara ayır, yan yana yap
+file - something that is there already: a file, class, function, page, text or list; or a question, such as which parts the project has
+Reply with one word: work or file."""
+
+CHECK_OWN = """A user typed a request to a coding agent called Anka. Whose {what} is it about?
+console - that of the agent itself: Anka's or the agent's own
+code - that of the user's program, server, database or files, or how such a thing is made in code
+Reply with one word: console or code."""
+
 CHECK_RECIPE = """This coding agent has recipes: saved plans of steps that it can run again. In Turkish: tarif. A user typed a request to it. What is it about?
 console - the agent's recipes: run one, show them, continue one that stopped, do its failed step again, or write a new one
 code - recipes in the user's own program or page: a recipe page, list, model, table, method, or food
@@ -279,7 +316,9 @@ MODEL_ARGUMENT = frozenset(
     }
     | {"undo_number", "resume_from"}
 )
-USER_WORDS = frozenset({"plan", "recipe_new", "helper_new", "queue_add", "remember", "side"})
+USER_WORDS = frozenset(
+    {"plan", "recipe_new", "helper_new", "queue_add", "remember", "side"} | {"parts", "hook_new"}
+)
 # Asked about although a strong model's choice would run: a wrong undo or new loses work, and
 # the others are named like things people have built ("rename cart.py", "add a dark theme").
 ASKED = frozenset(
@@ -452,6 +491,9 @@ def build(
         if not said or not _says(text, said):
             return None if name == "helper" else ("helper_show", "")
         argument = f"{said} {text}" if name == "helper" else said
+    elif name == "hooks":  # A switch and an event there is; anything else shows the list.
+        switch, _, event = argument.lower().partition(" ")
+        argument = f"{switch} {event}" if switch in ("off", "on") and event in EVENTS else ""
     elif name in ("find", "logout"):  # Only words that stand in the request.
         if not _says(text, argument):
             return None
@@ -535,6 +577,8 @@ def _answers(name: str) -> Tuple[str, str]:
     """The two words the second question about an action allows."""
     if name.startswith("helper"):
         return "agent", "function"
+    if name == "parts":
+        return "work", "file"
     return ("talk", "files") if name == "find" else ("console", "code")
 
 
@@ -551,6 +595,10 @@ NAMED = {
     ),
     "helper": re.compile(
         r"helper|yardımcı|helfer|ayudante|assistant|aiutant|auxiliar|помощник|助手|ヘルパー|헬퍼",
+        re.IGNORECASE,
+    ),
+    "hook": re.compile(
+        r"(?<!web)hook|kanca|gancho|(?<!веб)(?<!веб-)хук|(?<!网络)钩子|(?<!ウェブ)フック|(?<!웹)훅",
         re.IGNORECASE,
     ),
 }
@@ -579,7 +627,11 @@ def _argument(reply: str) -> str:
 
 
 def _second_question(name: str) -> str:
-    own = {"why": CHECK_WHY, "find": CHECK_FIND, "logout": CHECK_LOGOUT}
+    if name in ("backup", "log"):
+        words = {"backup": "settings, conversations or backup", "log": "log or errors"}
+        return CHECK_OWN.format(what=words[name])
+    own = {"hooks": CHECK_HOOKS, "hook_new": CHECK_HOOKS, "parts": CHECK_PARTS}
+    own |= {"why": CHECK_WHY, "find": CHECK_FIND, "logout": CHECK_LOGOUT}
     if name in own:
         return own[name]
     if name.startswith("helper"):
@@ -621,11 +673,16 @@ async def route(
         names = await asyncio.to_thread(helpers) if helpers and NAMED["helper"].search(text) else ()
         if _only(text, names):
             picked = ("helper", "")
+        about_hooks = NAMED["hook"].search(text) and not (
+            picked and picked[0] == "hooks" and picked[1].startswith(("off ", "on "))
+        )
+        if about_hooks:
+            picked = ("hooks", "")
         if picked is None:
             return None
         if picked[0].startswith("helper") and helpers is not None:
             picked = _named_helper(picked, text, await asyncio.to_thread(helpers))
-        group = picked[0].partition("_")[0]
+        group = picked[0].partition("_")[0].replace("hooks", "hook")
         named = group == "helper" and picked[1]  # The name of a helper there is says enough.
         if group in NAMED and not named and not NAMED[group].search(text):
             return None
@@ -642,6 +699,12 @@ async def route(
             usage.record(response)
         if not _is_console(response.text, _answers(picked[0])):
             return None
+        if about_hooks:
+            request = replace(request, system_prompt=ASK_HOOKS, schema=_choice("new", "show"))
+            response = await asyncio.wait_for(gateway.execute_request(request), TIMEOUT_SECONDS)
+            if usage is not None:
+                usage.record(response)
+            picked = ("hook_new" if _is_console(response.text, ("new", "show")) else "hooks", "")
         if picked[0] in ASK_ARGUMENT and (picked[0] != "helper" or picked[1]):
             system, schema = ASK_ARGUMENT[picked[0]]
             request = replace(request, system_prompt=system, schema=schema)

@@ -2719,6 +2719,8 @@ TURKISH: Dict[str, str] = {
     "bringing in the result of all parts": "tüm parçaların sonucunu projeye alma",
     "parts for {goal}": "{goal} için parçalar",
     "the parts that are not done": "bitmemiş parçalar",
+    "Your settings, notes and conversations in one file": "Ayarların, notların ve konuşmaların tek dosyada",
+    "What Anka wrote down about its last runs and errors": "Anka'nın son çalışmaları ve hataları hakkında yazdıkları",
     "stopped before it finished": "bitmeden durdu",
     "waiting for part {numbers}": "{numbers}. parçayı bekliyor",
     "waiting, because a part it needs failed": "bekliyor, çünkü ihtiyaç duyduğu bir parça başarısız oldu",

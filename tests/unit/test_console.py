@@ -1103,3 +1103,12 @@ def test_escape_reaches_steps_side_by_side_until_the_last_one_ends(console_shell
     assert console_shell.screen.busy  # The second one still runs.
     second.__exit__(None, None, None)
     assert not console_shell.screen.busy
+
+
+def test_backup_and_log_work_in_the_console(console_shell, tmp_path):
+    target = tmp_path / "mine.zip"
+    shown = console_shell.run(f"/backup {target}")
+    assert target.is_file() and "mine.zip" in shown.replace("\n", "")
+    with pytest.raises(RuntimeError, match="never written over"):
+        console_shell.run(f"/backup {target}")
+    assert console_shell.run("/log").strip()

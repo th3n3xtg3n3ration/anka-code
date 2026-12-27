@@ -1181,7 +1181,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       # Install what your tests need here.
-      - uses: th3n3xtg3n3ration/anka-code@v0.35.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.36.0
         with:
           model: openrouter/free
         env:
@@ -1259,7 +1259,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
-      - uses: th3n3xtg3n3ration/anka-code@v0.35.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.36.0
         with:
           pull-request: ${{ github.event.pull_request.number }}
           model: openrouter/free
@@ -2101,7 +2101,8 @@ before a restore are kept. `--yes` skips the question about files only.
 ended with its exit code, and the warnings and errors of its own parts. It holds no requests, answers,
 file contents, command arguments or keys, and no tracebacks. The file is `anka.log` in your Anka
 folder, kept at 1 MB with one older part. Read it before you send it with a bug report:
-a warning may name a file.
+a warning may name a file. In the console `/backup` and `/log` do the same; `/backup` writes into your
+home folder unless you name a file.
 
 ## REST API
 
