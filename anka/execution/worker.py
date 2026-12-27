@@ -140,6 +140,10 @@ class TaskWorker:
             raise
 
         error: Optional[str] = None
+        if stopped and not self._applied(executor) and self.store.park(task.id, self.owner):
+            # Paused by the user: nothing was written, so the task waits and runs again on resume.
+            self.spent_usd += self._spent(executor)
+            return self.store.get(task.id)
         if self._applied(executor):
             status = SUCCEEDED
         elif stopped or execution.cancelled():
@@ -168,6 +172,11 @@ class TaskWorker:
         if self.notifier is not None:
             self.notifier.task_ended(record)
         return record
+
+    def _spent(self, executor: Any) -> float:
+        """What the attempt cost so far, so that a paused task still counts in the budget."""
+        outcome = self._outcome(executor)
+        return float(outcome.to_dict().get("cost_usd", 0.0)) if outcome is not None else 0.0
 
     @staticmethod
     def _outcome(executor: Any) -> Any:

@@ -35,6 +35,8 @@ RUNNING = "running"
 SUCCEEDED = "succeeded"
 FAILED = "failed"
 CANCELLED = "cancelled"
+# Held by the user: waits in the queue until resumed; its files are not touched.
+PAUSED = "paused"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
@@ -56,6 +58,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     error TEXT,
     result TEXT,
     interrupted INTEGER NOT NULL DEFAULT 0,
+    pause_requested INTEGER NOT NULL DEFAULT 0,
     UNIQUE (workspace, idempotency_key)
 );
 CREATE TABLE IF NOT EXISTS schedules (
@@ -154,6 +157,8 @@ class TaskRecord:
     wait_until: Optional[float] = None
     # How many times a dead worker left this task running.
     interrupted: int = 0
+    # A running task that the user asked to pause and that has not stopped yet.
+    pause_requested: bool = False
 
 
 @dataclass
@@ -216,6 +221,7 @@ class TaskStore:
             "until_command": "TEXT",
             "interrupted": "INTEGER NOT NULL DEFAULT 0",
             "wait_until": "REAL",
+            "pause_requested": "INTEGER NOT NULL DEFAULT 0",
         }
         for name, kind in added.items():
             if name in columns:
@@ -407,7 +413,7 @@ class TaskStore:
             )
             row = db.execute(
                 "SELECT 1 FROM tasks WHERE id = ? AND owner = ? AND status = ?"
-                " AND cancel_requested = 0",
+                " AND cancel_requested = 0 AND pause_requested = 0",
                 (task_id, owner, RUNNING),
             ).fetchone()
             return row is not None
@@ -437,13 +443,52 @@ class TaskStore:
                 (QUEUED, task_id, owner, RUNNING),
             )
 
-    def cancel(self, task_id: str) -> TaskRecord:
-        """Cancel a queued task now, or ask the worker to stop a running one."""
+    def pause(self, task_id: str) -> TaskRecord:
+        """Hold a queued task, or ask a running one to stop; a running one waits as paused."""
         with self._transaction() as db:
             self._fetch(db, task_id)
             db.execute(
-                "UPDATE tasks SET status = ?, finished_at = ? WHERE id = ? AND status = ?",
-                (CANCELLED, time.time(), task_id, QUEUED),
+                "UPDATE tasks SET status = ? WHERE id = ? AND status = ?",
+                (PAUSED, task_id, QUEUED),
+            )
+            db.execute(
+                "UPDATE tasks SET pause_requested = 1 WHERE id = ? AND status = ?",
+                (task_id, RUNNING),
+            )
+            return self._fetch(db, task_id)
+
+    def resume(self, task_id: str) -> TaskRecord:
+        """Put a paused task back in the queue; a pause not yet taken effect is withdrawn."""
+        with self._transaction() as db:
+            self._fetch(db, task_id)
+            db.execute(
+                "UPDATE tasks SET status = ?, pause_requested = 0 WHERE id = ? AND status = ?",
+                (QUEUED, task_id, PAUSED),
+            )
+            db.execute(
+                "UPDATE tasks SET pause_requested = 0 WHERE id = ? AND status = ?",
+                (task_id, RUNNING),
+            )
+            return self._fetch(db, task_id)
+
+    def park(self, task_id: str, owner: str) -> bool:
+        """Hold a running task that was asked to pause; its attempt does not count."""
+        with self._transaction() as db:
+            cursor = db.execute(
+                "UPDATE tasks SET status = ?, owner = NULL, attempts = attempts - 1,"
+                " pause_requested = 0 WHERE id = ? AND owner = ? AND status = ?"
+                " AND pause_requested = 1 AND cancel_requested = 0",
+                (PAUSED, task_id, owner, RUNNING),
+            )
+            return cursor.rowcount == 1
+
+    def cancel(self, task_id: str) -> TaskRecord:
+        """Cancel a queued or paused task now, or ask the worker to stop a running one."""
+        with self._transaction() as db:
+            self._fetch(db, task_id)
+            db.execute(
+                "UPDATE tasks SET status = ?, finished_at = ? WHERE id = ? AND status IN (?, ?)",
+                (CANCELLED, time.time(), task_id, QUEUED, PAUSED),
             )
             db.execute(
                 "UPDATE tasks SET cancel_requested = 1 WHERE id = ? AND status = ?",
@@ -583,4 +628,5 @@ class TaskStore:
             # `anka screen` only reads, also a file made before these columns.
             wait_until=row["wait_until"] if "wait_until" in columns else None,
             interrupted=row["interrupted"] if "interrupted" in columns else 0,
+            pause_requested=bool(row["pause_requested"]) if "pause_requested" in columns else False,
         )
