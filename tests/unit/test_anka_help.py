@@ -7,7 +7,7 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
-from anka.agent.guide import MAX_CHARS, answer, best, parts
+from anka.agent.guide import MAX_CHARS, answer, best
 from anka.agent.profile import OPTIONAL, wanted_tools
 from anka.cli.main import app
 from tests.unit.test_say_it import shell  # noqa: F401  (the console fixture)
@@ -21,34 +21,27 @@ def guide(tmp_path: Path, usage: str, limits: str = "# Limits\n\nNothing.\n") ->
     return tmp_path
 
 
-def test_parts_keep_their_headings_and_drop_nothing():
-    text = "intro line\n\n## Keys\n\nEsc stops.\n\n## Settings\n\nThe file is config.toml.\n"
-    found = parts(text)
-    assert found[0] == "intro line"
-    assert found[1].startswith("## Keys") and found[2].startswith("## Settings")
-
-
 def test_the_part_with_most_words_comes_first(tmp_path):
     folder = guide(
         tmp_path,
         "## Keys\n\nEsc stops the work.\n\n## Settings\n\nThe budget is set in the config file.\n",
     )
     found = best("config budget", folder)
-    assert found and found[0].startswith("## Settings")
+    assert found and found[0].startswith("## Keys > Settings")
     assert len(found) <= 2
 
 
-def test_at_most_two_parts_and_three_thousand_characters(tmp_path):
+def test_at_most_three_thousand_characters_and_each_unit_has_its_heading(tmp_path):
     long = "## Cache\n\n" + ("cache " * 2_000)
     folder = guide(tmp_path, long + "\n\n## More\n\ncache again\n\n## Third\n\ncache\n")
-    text = answer("cache", folder)
-    assert text.count("## ") <= 2
-    assert len(text) <= MAX_CHARS + 200  # The header line is added to the two parts.
+    found = best("cache", folder)
+    assert sum(len(part) + 2 for part in found) <= MAX_CHARS
+    assert all(part.startswith("## ") for part in found)
 
 
 def test_nothing_found_says_so_and_a_missing_guide_is_said(tmp_path):
     folder = guide(tmp_path, "## Keys\n\nEsc stops.\n")
-    assert answer("xyzzy", folder) == "The guide has nothing about these words: xyzzy"
+    assert answer("xyzzy", folder).startswith("Nothing in the guide matches these words")
     assert "not in this copy" in answer("keys", tmp_path / "missing")
     assert "Say in words" in answer("   ", folder)
 
