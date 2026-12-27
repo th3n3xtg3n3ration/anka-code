@@ -19,6 +19,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Set
 
 from anka.agent import examples, styles
 from anka.agent.arguments import tool_name
+from anka.agent.browse import CLICK_REMINDER
 from anka.agent.checks import (
     LAX_TESTS,
     behaviour_notice,
@@ -688,6 +689,10 @@ class Agent:
         content = f"{note}\n\n{request}" if note else request
         if hints:  # Kept with the request, so that every later step sees the same text.
             content = f"{content}\n\n{hints}"
+        # A page the request names is opened now, so the first answer starts from what it shows.
+        shown = await self.toolbox.open_for_request(request, turn)
+        if shown:
+            content = f"{content}\n\nAnka opened the page this request names, before your first step:\n{shown}"
         self._add(
             MessageRole.USER,
             f"{content}\n\n{hook_note(added)}" if added else content,
@@ -696,6 +701,11 @@ class Agent:
         )
         try:
             await self._loop(request, model, turn, report)
+            if self.toolbox.click_missing(
+                request
+            ):  # Once: the answer skipped a click it was asked for.
+                self._add(MessageRole.USER, CLICK_REMINDER)
+                await self._loop(request, model, turn, report)
             went_on = 0
             while own and (reason := await self._tell_done(turn, report, went_on)):
                 went_on += 1

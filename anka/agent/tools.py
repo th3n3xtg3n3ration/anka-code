@@ -587,6 +587,8 @@ class Toolbox(WorkspaceTools):
         self._tools["browse"] = self._browse
         # The browser of the browse tool, open until the conversation ends or it is idle.
         self._browsing: Optional[browse.Browsing] = None
+        # Clicks and typing that the browse tool did in this conversation.
+        self.browse_acts = 0
         # Addresses where the user allowed steps that act on the page, for this conversation.
         self._acted_pages: Set[str] = set()
         # How many page runs of use_page there were; the engine sees whether one came meanwhile.
@@ -1681,6 +1683,10 @@ class Toolbox(WorkspaceTools):
             self._awaited.pop(0)
 
     async def stop_background(self) -> None:
+        # The browse tool's browser ends with the turn, also when Esc stops it between steps.
+        browsing, self._browsing = self._browsing, None
+        if browsing is not None:
+            await asyncio.to_thread(browsing.close)
         if not self._awaited:
             return
         for job in self._awaited:
@@ -2385,6 +2391,38 @@ class Toolbox(WorkspaceTools):
         text, images = render(found, width)
         return ToolOutcome(text, note=f"{width} px", images=images)
 
+    def click_missing(self, request: str) -> bool:
+        """True when a page is open, the request says to click or type on it, and nothing was done."""
+        session = self._browsing
+        return bool(
+            session is not None
+            and session.is_open
+            and not self.browse_acts
+            and browse.ACT_WORDS.search(request)
+        )
+
+    async def open_for_request(self, request: str, turn: TurnContext) -> Optional[str]:
+        """Open the page a request names, before the first answer: its listing, or None.
+
+        Only a request that asks to use the page and does not ask to change it counts; the same
+        question as the browse tool asks for a site on the internet.
+        """
+        if self.browser is None or self.only is not None:
+            return None
+
+        def is_page(name: str) -> bool:
+            target = self.root_path / name
+            return target.is_file() and self.inside_project(target.resolve())
+
+        found = browse.page_named(request, is_page)
+        if found is None:
+            return None
+        try:
+            outcome = await self._browse({"action": "open", "url": found}, turn)
+        except ToolError:
+            return None
+        return outcome.content
+
     async def _browse(self, args: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         if self.browser is None:
             raise ToolError("no browser is installed to browse with")
@@ -2411,6 +2449,8 @@ class Toolbox(WorkspaceTools):
             if action == "type" and not text:
                 raise browse.BrowseError("type needs the text to type")
             said, picture = await asyncio.to_thread(session.perform, action, number, text)
+            if action in {"click", "type"}:
+                self.browse_acts += 1
         except _NotOpened as stopped:
             return stopped.outcome
         except browse.BrowseError as exc:
