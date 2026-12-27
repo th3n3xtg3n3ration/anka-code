@@ -3,7 +3,25 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
-## Unreleased
+## 0.35.0 (2026-12-27)
+
+New for you:
+
+- **Work goes on while a helper works.** An agent can be sent off with a question while the main work
+  continues; its answer comes in when it is ready. They share the budget that is left.
+- **One failed step, not the whole recipe.** `/recipe release again` repeats the step that failed and
+  what depends on it. What was done stays done.
+- **Files the model never sees.** `private_files: [customers, "*.csv"]` closes files and folders to
+  every tool, to search, Git, commands in the sandbox, and pull request reviews. When a settings file is
+  broken, they stay closed.
+- **Fresh copies set themselves up.** `copy: setup: [npm ci]` runs in each new worktree, in the sandbox,
+  and `copy: files:` brings ignored files along. `anka copy setup` proposes both from your lock file.
+- **Instructions made of files.** A line `@docs/style.md` in `AGENTS.md` pulls that file in. When a
+  pulled-in file changes, you are asked again before it counts.
+- **Hooks that decide.** A `before_tool` hook can change the input of a call, and a `permission` hook can
+  answer routine questions. Deletions and commands outside the sandbox always stay yours to answer.
+
+Better:
 
 - **Small models edit files better.** When a text stands in several places, the model now names the
   line instead of copying more text or changing them all. A deleted line leaves no empty one behind,

@@ -240,8 +240,8 @@ TOOL_SPECS: List[Dict[str, Any]] = [
             "0 to replace every occurrence",
         },
         old_text=_string(
-            "Text to replace, copied exactly without line numbers, with enough "
-            "surrounding lines to occur only once"
+            "Text to replace, copied exactly without line numbers. One line is enough, also when "
+            "the same text stands on other lines: line says which one"
         ),
         new_text=_string("Replacement text"),
         edits={

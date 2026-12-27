@@ -108,6 +108,7 @@ installs what it needs after asking.
   unless you allow one.
 - `anka why app.py:12` names the request behind a line, with its tests and its choices.
 - A project someone else made is asked about before its instructions and skills count.
+- `private_files: [customers, "*.csv"]` names what no model may read, in tools, search, Git and commands.
 - `/new private` starts a conversation that leaves nothing on this computer when it ends.
 - After a job, a card says what was tested, what was not, and what it cost.
 
@@ -116,13 +117,14 @@ installs what it needs after asking.
 - `anka work` does queued tasks and applies only changes whose tests pass. `/goal` works until a
   command succeeds, `/loop` repeats a request.
 - `/recipe release` follows a plan of steps you can read: some look, some change files, and a command
-  proves each. A stopped run goes on where it was.
+  proves each. A stopped run goes on where it was, and `/recipe release again` repeats what failed.
 - `/helper reviewer` works with a helper that keeps its own notes, tasks and goal for your project.
 - "Tell me when the checks are through" watches without a model, so waiting costs nothing.
 - `anka issue 12` turns a GitHub issue into a tested pull request, `anka ci` repairs failed checks,
   `anka review` reviews a pull request.
 - `anka phone` shows the work on your phone at home, and stops it. `/away` tells what you missed.
-- Up to four sub-agents take whole tasks at the same time.
+- Up to four sub-agents take whole tasks at the same time, and others answer questions while the work
+  goes on. A fresh copy of the project sets itself up first.
 
 **It fits in**
 

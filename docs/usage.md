@@ -486,7 +486,8 @@ can read, search, and run commands in the sandbox, but changes nothing. In
 that could cost you money.
 
 When the model asks several agents in one step, they work at the same time and share the
-rest of the budget. With a local model, they take turns.
+rest of the budget. With a local model, they take turns. It can also send one off and work
+on meanwhile; the answer comes in when it is ready, and Esc stops both.
 
 ## Helpers
 
@@ -1144,7 +1145,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       # Install what your tests need here.
-      - uses: th3n3xtg3n3ration/anka-code@v0.34.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.35.0
         with:
           model: openrouter/free
         env:
@@ -1222,7 +1223,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
-      - uses: th3n3xtg3n3ration/anka-code@v0.34.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.35.0
         with:
           pull-request: ${{ github.event.pull_request.number }}
           model: openrouter/free

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Files named by private_files are never read, searched, listed, attached or printed by git."""
 
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -114,7 +115,8 @@ async def test_git_diff_leaves_private_files_out(project, home, monkeypatch):
 def test_the_sandbox_hides_private_files_and_folders(project, home):
     (home / "anka.yaml").write_text("private_files:\n  - '*.csv'\n  - secrets\n", encoding="utf-8")
     hidden = {path.relative_to(project).as_posix() for path in secret_files(project)}
-    assert {"src/customer.csv", "secrets"} <= hidden
+    folder = "secrets/token.txt" if os.name == "nt" else "secrets"  # Windows hides files.
+    assert {"src/customer.csv", folder} <= hidden
     assert "src/app.py" not in hidden
 
 

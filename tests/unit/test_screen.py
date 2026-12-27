@@ -683,13 +683,14 @@ def test_live_text_is_cleaned_before_it_is_shown(tmp_path, config_home):
 # ----- changes: a fixed number of programs, Git's own ids, no false changes ----
 
 
-def _count_programs(monkeypatch) -> list:
-    """Record every program the screen starts; nothing else is changed."""
+def _count_programs(monkeypatch, repo: Path) -> list:
+    """Record every program started in the repository; an earlier test may still have a thread."""
     calls: list = []
     real_run = subprocess.run
 
     def counting(*args, **kwargs):
-        calls.append(args[0][:3])
+        if str(kwargs.get("cwd")) == str(repo):
+            calls.append(args[0])
         return real_run(*args, **kwargs)
 
     monkeypatch.setattr(subprocess, "run", counting)
@@ -715,7 +716,7 @@ def test_unchanged_repository_starts_a_fixed_number_of_programs(tmp_path, monkey
     monkeypatch.setattr(
         changes_module, "_measure", lambda *a: hashed.append(a[0]) or real_measure(*a)
     )
-    calls = _count_programs(monkeypatch)
+    calls = _count_programs(monkeypatch, repo)
     first = ScreenData(repo).changes()
     first_count = len(calls)
     calls.clear()
@@ -736,7 +737,7 @@ def test_overview_asks_only_whether_this_is_a_repository(tmp_path, monkeypatch):
     _git(repo, "init", "-q")
     (repo / "a.txt").write_text("a\n", encoding="utf-8")
     _commit_all(repo)
-    calls = _count_programs(monkeypatch)
+    calls = _count_programs(monkeypatch, repo)
     overview = ScreenData(repo).overview()
     assert overview["is_git_repository"] is True
     assert len(calls) == 1

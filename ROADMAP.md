@@ -107,17 +107,17 @@ not read, and Cursor, Windsurf, Antigravity, Devin and Gemini CLI are still to b
 
 | | Meaning | Features |
 | --- | --- | --- |
-| ✅ | Anka has it. | 162 |
-| 🔧 | Anka has it, theirs is better: improve. | 67 |
+| ✅ | Anka has it. | 169 |
+| 🔧 | Anka has it, theirs is better: improve. | 65 |
 | 🔨 | Being written. | 4 |
-| ⬜ | Open: to be built, and one step further than theirs. | 53 |
+| ⬜ | Open: to be built, and one step further than theirs. | 48 |
 | ➖ | Not now, with the reason. | 72 |
 
 What comes first, by its worth for one developer:
 
-1. Work that goes on while helpers run, and one failed step run again alone.
-2. A fresh copy that sets itself up, and a session of its own for each part of a big goal.
-3. A window that installs and updates itself, and stays reachable when it is closed.
+1. A window that installs and updates itself, and stays reachable when it is closed.
+2. A session of its own for each part of a big goal.
+3. Hooks at more points, described in a sentence, and a backup of settings and memory in one file.
 
 <details>
 <summary><b>Install, update, always on</b> · ✅ 15, 🔧 5, ⬜ 5, ➖ 5</summary>
@@ -324,19 +324,19 @@ What comes first, by its worth for one developer:
 </details>
 
 <details>
-<summary><b>Sub-agents, bots, side by side</b> · ✅ 12, 🔧 7, 🔨 1, ⬜ 1, ➖ 6</summary>
+<summary><b>Sub-agents, bots, side by side</b> · ✅ 15, 🔧 5, 🔨 1, ➖ 6</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
 | 🔨 | Lists running helpers and stops them all at once | Kiro CLI, Kiro Crew | Esc stops all helpers and `/agents` lists them; a live list is being written. Stopping one alone is not planned. |
-| ⬜ | Prepares a fresh copy with its setup steps run | Codex, Kilo Code | Anka will run a setup command in each new copy, so it has its packages and settings files. |
+| ✅ | Prepares a fresh copy with its setup steps run | Codex, Kilo Code | `copy: setup:` runs commands in each new copy, in the sandbox, and `copy: files:` brings ignored files along; Anka proposes them from the lock file. |
 | 🔧 | Custom agents that answer and advise, not edit | Kiro, Kiro CLI, Kiro Crew and 1 more | Anka has custom agents that answer and advise; it will let them have their own tools and MCP servers. |
 | 🔧 | Splits a big goal into parts, one session each | Kilo Code, Kiro Crew, Roo Code | Anka runs spec waves and `anka work --parallel`, judged by tests; it will also start a session per part. |
 | 🔧 | Shows agent tasks as cards on a board | Cline | Anka shows jobs as columns in its window; it will add cards that start, chain and commit work. |
-| 🔧 | Keeps working while helpers run in the background | Kiro CLI, OpenCode | Anka runs helpers in parallel, but the main work waits for them; it will let work go on meanwhile. |
+| ✅ | Keeps working while helpers run in the background | Kiro CLI, OpenCode | An agent asked with `wait: false` works on while the main work goes on; its answer comes in when it is ready. |
 | 🔧 | Starts a helper only when it has a reason | Kiro Crew | Anka allows six helpers, each with a clear description; it will also refuse a pointless single helper. |
 | 🔧 | Picks a model and effort for each step | Cline, Kiro, Kiro Crew | Anka sets a model for each kind of job in `models`; it will let each step choose its own. |
-| 🔧 | Restarts one failed step without rerunning the rest | Kiro, Kiro Crew | Specs and the queue go on where they stopped; it will also let you run again just one failed step. |
+| ✅ | Restarts one failed step without rerunning the rest | Kiro, Kiro Crew | `/recipe NAME again` repeats the failed step and what depends on it; what was done stays. |
 | ✅ | Saves multi-agent runs as files to rerun | Claude Code, Grok Build, Kiro and 3 more | A recipe in `.anka/recipes` is a plan of steps, with tests or a command as proof of each. |
 | ✅ | Starts saved workflow recipes from a prompt or command | Kiro, Kiro Crew | `/recipe NAME`, `anka recipe run`, or a plain sentence starts one. |
 | ✅ | Named helpers with their own notes, tasks and goals | Kiro Crew | `/helper` keeps notes, tasks and a goal per helper and project. It works only on what you gave it, within a budget. |
@@ -359,7 +359,7 @@ What comes first, by its worth for one developer:
 </details>
 
 <details>
-<summary><b>Schedules, watches, triggers, hooks</b> · ✅ 10, 🔧 3, ⬜ 7, ➖ 4</summary>
+<summary><b>Schedules, watches, triggers, hooks</b> · ✅ 12, 🔧 3, ⬜ 5, ➖ 4</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
@@ -367,8 +367,8 @@ What comes first, by its worth for one developer:
 | ⬜ | Runs a plain command on a schedule | Kiro Crew | Today every repeated task asks a model; Anka will add a plain command that wakes it only on failure. |
 | ⬜ | Lets outside services start work by a web call | Amp, Kiro Crew | Today only a GitHub label and the API start work; Anka will accept web calls from other services too. |
 | ⬜ | Runs your scripts at more points in a session | Kiro | Today Anka's hooks lack events for helpers, sessions and file changes; it will add them. |
-| ⬜ | Lets a script answer routine permission prompts | Kiro | Anka's needs-input hook only tells; its permission rules answer. It will add a hook that answers prompts. |
-| ⬜ | Lets a hook change a tool call before running | Kiro | Today a hook can refuse a call or add words, but not change it; Anka will let it rewrite the input. |
+| ✅ | Lets a script answer routine permission prompts | Kiro | A `permission` hook allows or refuses, but never answers what only you may: deletions, or commands outside the sandbox. |
+| ✅ | Lets a hook change a tool call before running | Kiro | A `before_tool` hook may send another input; it passes the same checks, and the console says so. |
 | ⬜ | Tells about each step in the chat app you use | Kiro Crew | Will send news of finished work to your chat app, once one is connected. |
 | 🔧 | Schedules by cron, interval, one-time run and time zone | Kiro Crew | Anka schedules by intervals, times and days; it will add calendar dates, single times and time zones. |
 | 🔧 | Repeats a task under a budget or end condition | Kiro Crew | Anka has a budget and `until` for repeated tasks; it will add pausing a task that keeps failing and skipping dates. |
@@ -417,11 +417,11 @@ What comes first, by its worth for one developer:
 </details>
 
 <details>
-<summary><b>Instructions, skills, plugins, apps</b> · ✅ 6, 🔧 4, ⬜ 5, ➖ 4</summary>
+<summary><b>Instructions, skills, plugins, apps</b> · ✅ 7, 🔧 4, ⬜ 4, ➖ 4</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
-| ⬜ | Pulls the live content of a file into instructions | Kiro | Today Anka does not follow a line that pulls in another file; it will. |
+| ✅ | Pulls the live content of a file into instructions | Kiro | A line `@docs/style.md` pulls that file in; you are asked again when a pulled-in file changes. |
 | ⬜ | Turns good past work into reusable skills | Grok Build, Qwen Code | Anka does not turn work that went well into a skill yet; it will suggest skills from past sessions. |
 | ⬜ | Loads instructions by name or when a request fits | Kiro | Anka will load skills on demand instead of copying the rule modes of other tools. |
 | ⬜ | Shows a list of plugins to pick and install | Claude Code, OpenClaw, Roo Code | Anka has no list to choose from, so you must know the repository; it will add a browsable list. |
@@ -466,11 +466,11 @@ What comes first, by its worth for one developer:
 </details>
 
 <details>
-<summary><b>Permissions, sandbox, secrets</b> · ✅ 13, 🔧 10, ⬜ 3, ➖ 2</summary>
+<summary><b>Permissions, sandbox, secrets</b> · ✅ 14, 🔧 10, ⬜ 2, ➖ 2</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
-| ⬜ | Blocks the model from reading chosen files | Kiro | Will let you name files the model must never read, beyond the built-in secret names. |
+| ✅ | Blocks the model from reading chosen files | Kiro | `private_files` closes files and folders to tools, search, Git and the sandbox, and a mistake in the settings never opens them. |
 | ⬜ | Checks add-ons against known bad packages | Goose | Add-ons show their content and run nothing; will add a check for known bad packages. |
 | ⬜ | Warns when the program runs as administrator | Kiro CLI | Will warn when Anka is started as root or administrator. |
 | 🔧 | Keeps a record of every tool call and approval | Kiro Crew | Keeps the run history with `/why`; will keep a lasting list of allowed and refused actions. |

@@ -331,8 +331,8 @@ def _which(text: str, places: List[int]) -> str:
         return f"{problem}; include more of the text around it, or set replace_all"
     shown = "\n".join(f"{n}: {lines[n - 1][:MAX_SHOWN_CHARS]}" for n in numbers[:MAX_CHOICES])
     return (
-        f"{problem}:\n{shown}\nSend the same call again with line set to the number of the one "
-        "that the task means, or to 0 if it means every one"
+        f"{problem}:\n{shown}\nSend the same call again and add line: the number of the one that "
+        f"the task means, such as line={numbers[-1]}, or line=0 for every one"
     )
 
 
