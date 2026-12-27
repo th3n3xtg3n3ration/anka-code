@@ -43,6 +43,7 @@ from rich.table import Table
 from rich.text import Text
 
 from anka.agent import Agent, TurnReport, choices, context_view, point, properties, specs, trust
+from anka.agent.danger import ADMIN_LINE, started_as_admin
 from anka.agent.documents import find_documents
 from anka.agent.excerpts import find_excerpts
 from anka.agent.goal import Goal, describe_goal, parse_goal, run_goal
@@ -406,6 +407,8 @@ class AnkaInteractiveShell:
         self.agent.checkpoints.clear_abandoned()
         self._refresh_state()
         self._welcome()
+        if started_as_admin():
+            self.console.print(Text(t(ADMIN_LINE), LOOK.warn))
         for note in self.key_notes:
             self.console.print(Text(printable(note), LOOK.warn))
         self.away_since = away.visit_since(self.root_path)

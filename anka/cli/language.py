@@ -35,6 +35,19 @@ LANGUAGES = {
 FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
+    "refused whatever the rules say: {reason}. You can run it in your own terminal if you mean it": "kurallar ne derse desin reddedildi: {reason}. Gerçekten istiyorsan bunu kendi terminalinde çalıştırabilirsin",
+    "it deletes or changes all of the root, the home folder or a system folder": "kök klasörü, ana klasörü ya da bir sistem klasörünün tamamını siler ya da değiştirir",
+    "it formats or wipes a disk": "bir diski biçimlendirir ya da siler",
+    "it writes straight onto a disk device": "doğrudan bir disk aygıtının üzerine yazar",
+    "it turns the computer off": "bilgisayarı kapatır",
+    "it force-pushes or mirrors a repository, or deletes its main branch on a remote": "bir depoyu zorla gönderir ya da aynalar, ya da uzaktaki ana dalını siler",
+    "it is a fork bomb": "bu bir çatal bombasıdır",
+    "the address holds a secret, which would be sent to the site": "adres bir gizli bilgi taşıyor, bu bilgi siteye gönderilir",
+    "the address holds a long encoded lump of data, which would be sent to the site": "adres uzun ve kodlanmış bir veri taşıyor, bu veri siteye gönderilir",
+    "Anka was started as administrator (root): commands can do far more harm. Start it as your own user.": "Anka yönetici (root) olarak başlatıldı: komutlar çok daha fazla zarar verebilir. Anka'yı kendi kullanıcınla başlat.",
+    "Account": "Hesap",
+    "this cannot be taken back by /undo: {what}": "bu, /undo ile geri alınamaz: {what}",
+    "This cannot be taken back by /undo: {what}.": "Bu, /undo ile geri alınamaz: {what}.",
     "keys must be a list of action and key, such as newline: ctrl+k. The default keys stay.": "tuşlar, eylem ve tuş çiftlerinden oluşan bir liste olmalı, örneğin newline: ctrl+k. Varsayılan tuşlar kalır.",
     "Unknown key action {action}; the actions are {names}. It is left out.": "{action} diye bir tuş eylemi yok; eylemler şunlar: {names}. Atlandı.",
     "{key} is not a key Anka can use: only Ctrl with a letter. {action} keeps {default}.": "{key}, Anka'nın kullanabileceği bir tuş değil: yalnız Ctrl ile bir harf olur. {action} için {default} kalıyor.",

@@ -36,6 +36,7 @@ HARMLESS = frozenset(
         "desktop_close",
         "editing",
         "private_files",
+        "never_write",
         "keys",
         "status_line",
         "style",

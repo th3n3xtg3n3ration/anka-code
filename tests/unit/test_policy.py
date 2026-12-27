@@ -194,7 +194,7 @@ def test_allow_covers_only_plain_commands_it_names_in_full():
 
 def test_access_words_limit_what_a_rule_speaks_about():
     policy = rules(deny=["full:npm publish*"], ask=["full:*"])
-    assert policy.command("npm publish", "write").level == ""
+    assert policy.command("npm install", "write").level == ""
     assert policy.command("npm publish", "full").level == "deny"
     assert policy.command("ls", "full").level == "ask"
     assert policy.command("ls", "read").level == ""

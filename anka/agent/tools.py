@@ -38,6 +38,7 @@ from urllib.parse import urlsplit
 from anka.agent import packages, play, trust
 from anka.agent.arguments import fitted, shape, tool_name
 from anka.agent.choices import CHOICE_SPEC, MAX_PER_TASK, Choice, from_args
+from anka.agent.danger import address_reason, locked_paths, undoable
 from anka.agent.delegation import parse_tasks
 from anka.agent.documents import read_pdf
 from anka.agent.edits import AlreadyThere, Edit, edited, edited_all
@@ -389,6 +390,14 @@ USE_PAGE_SPEC = _tool(
     },
 )
 EXPLORING = {"list_files", "search", "read_file", "code_map"}
+
+
+def _asked_about_data(verdict: Verdict, url: str) -> Verdict:
+    """An address with a secret or a long encoded lump is always asked about, never sent blind."""
+    reason = address_reason(url)
+    if reason and verdict.level != "deny":
+        return Verdict("ask", verdict.rule, why=reason)
+    return verdict
 
 
 @dataclass
@@ -1535,6 +1544,8 @@ class Toolbox(WorkspaceTools):
             detail = t("In the sandbox, with network only to: {hosts}", hosts=", ".join(hosts))
         else:
             detail = "In the sandbox: may change project files, no network"
+        if undo := undoable(command):
+            detail += "\n" + t("This cannot be taken back by /undo: {what}.", what=undo)
         review = await self._package_review(packages.review_command(command, self.root_path))
         if review is not None and turn.mode == UNATTENDED and review.refusal():
             raise ToolError(
@@ -1957,6 +1968,7 @@ class Toolbox(WorkspaceTools):
                 env["PYTEST_ADDOPTS"] = "-p no:cacheprovider"
             options = {
                 "hidden": self._secret_files(),
+                "readonly": locked_paths(self.root_path, self.policy.locked),
                 "writable": [self.root_path, *caches] if access in {"write", "net"} else caches,
                 "on_output": write,
             }
@@ -2087,7 +2099,7 @@ class Toolbox(WorkspaceTools):
         parts = urlsplit(url)
         if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username:
             raise ToolError("only plain http and https addresses can be fetched")
-        verdict = self.policy.fetch(url)
+        verdict = _asked_about_data(self.policy.fetch(url), url)
         self._refuse_denied(verdict)
         if turn.mode == UNATTENDED:
             raise ToolError("nobody is there to allow this. Work without the web")
@@ -2132,7 +2144,7 @@ class Toolbox(WorkspaceTools):
             parts = urlsplit(value)
             if not is_local(parts.hostname) or parts.username:
                 raise ToolError("only addresses on this computer can be opened: localhost")
-            verdict = self.policy.fetch(value)
+            verdict = _asked_about_data(self.policy.fetch(value), value)
             self._refuse_denied(verdict)
             if turn.mode == UNATTENDED and verdict.level != "allow":
                 raise ToolError("nobody is there to allow this. Work without the web")
