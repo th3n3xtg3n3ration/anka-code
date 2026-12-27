@@ -124,10 +124,10 @@ now lead to Grok Build, Devin or Antigravity.
 
 | | Meaning | Features |
 | --- | --- | --- |
-| ✅ | Anka has it. | 209 |
-| 🔧 | Anka has it, theirs is better: improve. | 55 |
+| ✅ | Anka has it. | 224 |
+| 🔧 | Anka has it, theirs is better: improve. | 47 |
 | 🔨 | Being written. | 2 |
-| ⬜ | Open: to be built, and one step further than theirs. | 105 |
+| ⬜ | Open: to be built, and one step further than theirs. | 98 |
 
 Nothing of theirs is left out. What could do harm or crowd the screen comes in a safe form: off until you
 switch it on, shown while it runs, and stopped with one key. What needs an account or money waits for
@@ -298,15 +298,15 @@ What comes first, by its worth for one developer:
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
-| ⬜ | Stops for your approval even in unattended work | Kiro Crew | Anka will pause at marked steps for your approval, even when it runs without you; today it refuses instead. |
-| ⬜ | Turns a rough aim into a checkable goal | Qwen Code | Anka will propose a checkable goal and a command that proves it, from a rough aim you give. |
-| 🔧 | Keeps working until a stated goal is met | Claude Code, Qwen Code | `/goal` keeps the work going until its condition holds; Anka will also take a plain-sentence goal, checked by a second model. |
-| 🔧 | Stops or resumes a long task | Kiro, Kiro Crew | Tasks can be cancelled and survive a kill; Anka will add pause and resume, which keeps passed steps. |
-| 🔧 | Shows the steps before any changes run | Kiro | Anka shows the plan before it runs; it will also let you comment on it first. |
+| 🔧 | Stops for your approval even in unattended work | Kiro Crew | A command, an edit or a rule that needs a yes waits for you with the work kept, and tells you once. Steps marked in a plan do not wait yet. |
+| ✅ | Turns a rough aim into a checkable goal | Qwen Code | `/goal make the parser faster` proposes one sentence and one command, shows that it fails now, and starts after your yes. |
+| ✅ | Keeps working until a stated goal is met | Claude Code, Qwen Code | `/goal` works until its command succeeds; the goal may be a plain sentence, and a command proves it, not a model. |
+| ✅ | Stops or resumes a long task | Kiro, Kiro Crew | `anka queue pause` and `resume` go on in the same copy; kept steps are checked again, and what you changed meanwhile is joined. |
+| ✅ | Shows the steps before any changes run | Kiro | Comment on a step ("2: keep the old name") and the plan is made again; the go holds only for the plan shown. |
 | 🔧 | Turns a rough idea into goals and requirements | Kiro Crew | Anka has `/plan` and `/spec new`; it will add one button that rewrites a rough idea into a goal and requirements. |
 | 🔧 | Can start from a design instead of requirements | Kiro | Anka always goes requirements, then design, then tasks. It will also let you start from a design or a diagram. |
-| 🔧 | Writes the whole spec in one go | Kiro | Anka approves each spec file in turn. It will add a quick mode that writes all three after a few questions. |
-| 🔧 | Warns when a run goes silent for long | Kiro Crew | Anka has stuck-run detection and an 80-step limit. It will also warn when a run is silent for a long time. |
+| ✅ | Writes the whole spec in one go | Kiro | `/spec quick NAME IDEA` writes all three files in one reply, shows them, and keeps all or none after your yes. |
+| ✅ | Warns when a run goes silent for long | Kiro Crew | A run that is silent for long says so, besides the stuck-run detection. |
 | ✅ | Plans with a stronger model, edits with another | Aider | Anka lets the plan name a stronger model for the planning step. |
 | ✅ | Root-cause bug fixes with a regression guard | Kiro | Anka has `/spec bug`, a spec flow for fixing a bug from its root cause. |
 | ✅ | Comment on exact spec passages, sent together | Kiro | Anka lets you comment on passages and lines in its window with `/spec comment`. |
@@ -319,8 +319,8 @@ What comes first, by its worth for one developer:
 | ✅ | Puts a spec's files into the chat context | Kiro | Anka gives a spec's files to the agent with `/spec run`, and they can be mentioned with @ in chat. |
 | ✅ | Runs all tasks of a spec in waves | Kiro, Kiro Crew | Anka runs all of a spec's tasks in waves with `anka spec run --all`. |
 | ✅ | Runs a multi-step spec file unattended, retrying failed steps | Codex, Kiro Crew | Anka runs queued work unattended with `anka work`, and `anka spec run` runs a spec. |
-| ⬜ | Grants routine approvals automatically for several hours | Kiro Crew | You will allow named kinds of steps for a time you set, in the sandbox only, with the time left on screen. |
-| ⬜ | Asks one question at a time until the task is clear | Antigravity | Anka will ask only what the code cannot answer, its own advice first, and stop when you say so. |
+| ✅ | Grants routine approvals automatically for several hours | Kiro Crew | "For 4 hours: every command in the sandbox"; the time left is said each time. Network, secrets and what cannot be undone still ask. |
+| ✅ | Asks one question at a time until the task is clear | Antigravity | `/ask-me` asks one question at a time in the box; "enough" ends it and the work goes on. |
 | ⬜ | Splits long work into stages with a fresh conversation each | Antigravity | Each stage will read only the plan and the notes of the last one, so a stopped run goes on. |
 
 </details>
@@ -504,17 +504,17 @@ What comes first, by its worth for one developer:
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
 | ✅ | Blocks the model from reading chosen files | Kiro | `private_files` closes files and folders to tools, search, Git and the sandbox, and a mistake in the settings never opens them. |
-| ⬜ | Checks add-ons against known bad packages | Goose | Add-ons show their content and run nothing; will add a check for known bad packages. |
+| 🔧 | Checks add-ons against known bad packages | Goose | An add-on on the list is refused, also in an update. The list is the one you keep; none is shipped yet. |
 | ✅ | Warns when the program runs as administrator | Kiro CLI | One line at the start and in `anka doctor` says when Anka runs as root or administrator. |
-| 🔧 | Keeps a record of every tool call and approval | Kiro Crew | Keeps the run history with `/why`; will keep a lasting list of allowed and refused actions. |
-| 🔧 | Approves routine actions without asking each time | Cline, Kiro CLI, Kiro Crew | Auto mode or a rule skips routine prompts; will let you allow a folder right at the question. |
-| 🔧 | Lets you approve once, or always for a project | Kiro, Kiro CLI, Kiro Crew | Allows once or always for this project; will add trust for an hour, a day or a chat. |
+| ✅ | Keeps a record of every tool call and approval | Kiro Crew | `/record` lists what was allowed, refused and run, kept on this computer without keys. |
+| ✅ | Approves routine actions without asking each time | Cline, Kiro CLI, Kiro Crew | "Stop asking about files in this folder" is a choice right at the question. |
+| ✅ | Lets you approve once, or always for a project | Kiro, Kiro CLI, Kiro Crew | Once, an hour, a day, until Anka is closed, or always; behind one choice, "Allow longer...". |
 | 🔧 | Warns about steps that cannot be taken back | Kiro Crew | Hides credentials in the sandbox and asks before full access; will mark actions that cannot be taken back. |
 | ✅ | Refuses the most dangerous commands, even when allowed | Hermes, Kiro, Kiro Crew | Commands that wipe the computer, a disk or the main branch of a remote are refused in every mode; what `/undo` cannot bring back says so. |
 | 🔧 | Checks each outside site before it opens | Kiro Crew | Asks for each site and refuses redirects; will warn when an address carries your data. |
-| 🔧 | Hides secret keys on screen and in saved results | Kiro Crew | Hides keys on screen, on the phone and in stored results; will also hide them in outputs. |
+| ✅ | Hides secret keys on screen and in saved results | Kiro Crew | Keys are hidden in every tool's text before the model, the screen or a saved result sees them. |
 | 🔧 | Blocks writes to folders you name | Kiro Crew | While Anka asks, everything is read only; will add a list of folders it never writes to. |
-| 🔧 | Keeps provider keys in the system's secure store | Kiro Crew | Keeps provider keys in the keyring; will add a store for other secrets the agent can use but not see. |
+| ✅ | Keeps provider keys in the system's secure store | Kiro Crew | `anka secret set NAME` keeps other secrets there too: a command may use one after your yes, the model never sees it. |
 | 🔧 | Edits freely without asking, but stays in the sandbox | Cline, Hermes, Kiro and 2 more | Auto mode edits freely inside the sandbox; full access still asks, by design. |
 | ✅ | Strips hidden characters from comments and notes | Hermes, Kiro Crew | In every file, page, command output and instruction, a hidden character is shown as a mark. |
 | ✅ | Keeps a new project from running code unasked | Grok Build, Kiro, Kiro CLI and 2 more | A project cannot name programs, models or servers, and is asked about before its instructions and skills count. |
@@ -531,7 +531,7 @@ What comes first, by its worth for one developer:
 | ✅ | Unattended jobs never ask; they refuse instead | Kiro, Kiro Crew | Unattended work asks nothing and refuses what needs a yes; project files can only narrow the rules. |
 | ⬜ | A model decides which tool calls to approve | Claude Code, Codex, Grok Build and 3 more | On request, a second model will answer routine questions in the sandbox; deletions, network and money stay yours. |
 | ⬜ | Uses your own SSH login in full-access mode | Kiro Crew | Full access will use your SSH sign-in for hosts you name, and says so on screen. |
-| ⬜ | Tries a permission rule before it counts | Devin | Anka will note for a week what a new rule would have allowed, show it, and then ask. |
+| ✅ | Tries a permission rule before it counts | Devin | `/permissions try RULE` notes for a week what it would have allowed. |
 
 </details>
 
@@ -624,7 +624,7 @@ What comes first, by its worth for one developer:
 | ⬜ | A small model picks the next step each turn | Kiro Crew | A small model will choose the next step for clumsy models; kept on only where measurements show it helps. |
 | ⬜ | Faster answers at a paid speed | Amp, Claude Code, Codex | `/effort fast` will use the paid speed of providers that have one, with the price shown first. |
 | ⬜ | Sends use data and feedback to the maker | Kilo Code, Kiro Crew | Off, and never by itself: `anka feedback` will write a report, show every word, and send it only after a yes. |
-| ⬜ | Hosted models with no data kept by the provider | Crush | The choice of a model will show who keeps your data, and one setting allows only those that do not. |
+| ✅ | Hosted models with no data kept by the provider | Crush | `privacy.hosted: no_data_kept` holds for every request, also down the free chain. Who keeps nothing is what you state; Anka ships no list yet. |
 
 </details>
 

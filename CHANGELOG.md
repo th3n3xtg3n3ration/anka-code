@@ -18,6 +18,16 @@ New for you:
 - **A model for each kind of job**, also named by a helper's own file.
 - **Security findings with proof.** `anka scan` reads the whole project. A finding is called proven only when a
   test fails by running its own lines; the rest is called a guess.
+- **Comment on a plan before it runs.** In plan mode write "2: keep the old name"; the plan is made again. "Go" or
+  Enter carries out exactly the plan you saw. `/goal make the parser faster` turns a rough aim into a goal with a
+  command that proves it, and `/ask-me` asks what is still open, one question at a time.
+- **Paused work goes on where it was.** `anka queue pause` and a task that waits for your yes keep their copy. What
+  you changed meanwhile is joined; when both changed the same lines, Anka asks and nothing is lost.
+- **Allow for as long as you like**: once, an hour, a day, until Anka is closed, a folder, or four hours of
+  sandbox commands, behind one choice. `/permissions try` tests a rule for a week first. `/record` lists what was
+  allowed, refused and run.
+- **Secrets that a command may use and the model never sees**: `anka secret set NAME`. Each use asks.
+- **Only providers that keep nothing**: `privacy.hosted: no_data_kept` holds for every request. You say which these are.
 - **Reviews in reading order** with `/guide`, and reviews on GitLab, Bitbucket and Azure DevOps (tried against
   stand-in servers only so far).
 - **`anka merge N`** merges the pull request you name, once people approved it and its checks passed. It asks once
@@ -26,6 +36,8 @@ New for you:
 Better:
 
 - A task given to helpers twice, or the whole request handed over unread, is refused.
+- Your own decisions ("never", "from now on") stay word for word when a long conversation is shortened.
+- The list of console actions that goes with each request is half as long and no longer grows.
 - A question from a tool shows exactly what would be sent.
 
 ## 0.38.0 (2026-12-27)
