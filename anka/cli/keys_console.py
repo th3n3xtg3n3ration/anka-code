@@ -69,6 +69,10 @@ def key_for(own: Dict[str, str], action: str) -> str:
     return own.get(action) or ACTIONS[action][0]
 
 
+def _default(action: str) -> str:
+    return label(ACTIONS[action][0]) if ACTIONS[action][0] else "Esc"
+
+
 def resolve(setting: Any) -> Resolved:
     """Check the user's ``keys:`` setting: each action gets its key, or keeps its default."""
     if not setting:
@@ -77,27 +81,36 @@ def resolve(setting: Any) -> Resolved:
         return Resolved({}, [t(BAD_SHAPE)])
     own: Dict[str, str] = {}
     notes: List[str] = []
-    # The key each action has now; a new key may not be one that another action has.
-    now = {action: default for action, (default, _meaning) in ACTIONS.items() if default}
     for action, text in setting.items():
         name = str(action)
         if name not in ACTIONS:
             notes.append(t(UNKNOWN, action=printable(name), names=", ".join(ACTIONS)))
             continue
-        default = label(ACTIONS[name][0]) if ACTIONS[name][0] else "Esc"
         key = parse(text)
-        if key is None:
-            notes.append(t(NOT_A_KEY, key=printable(str(text)), action=name, default=default))
-            continue
-        if key in TAKEN:
-            notes.append(t(TAKEN_KEY, key=label(key), action=name, default=default))
-            continue
-        other = next((x for x, k in now.items() if k == key and x != name), None)
-        if other is not None:
-            notes.append(t(USED, key=label(key), other=other, action=name, default=default))
+        if key is None or key in TAKEN:
+            say, shown = (
+                (NOT_A_KEY, printable(str(text))) if key is None else (TAKEN_KEY, label(key))
+            )
+            notes.append(t(say, key=shown, action=name, default=_default(name)))
             continue
         own[name] = key
-        now[name] = key
+    # Only now, so that two actions can swap their keys. An action that loses its new key goes
+    # back to its default, which another one may have taken: look again until nothing changes.
+    while True:
+        clash = next(
+            (
+                (name, other)
+                for name in reversed(list(own))
+                for other in ACTIONS
+                if other != name and key_for(own, other) == own[name]
+            ),
+            None,
+        )
+        if clash is None:
+            break
+        name, other = clash
+        key = label(own.pop(name))
+        notes.append(t(USED, key=key, other=other, action=name, default=_default(name)))
     return Resolved(own, notes)
 
 
