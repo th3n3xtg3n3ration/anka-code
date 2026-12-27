@@ -4,7 +4,6 @@
 
 import asyncio
 import os
-import shutil
 import subprocess
 from io import StringIO
 from types import SimpleNamespace
@@ -20,6 +19,7 @@ from anka.execution.parking import GRANT_SECONDS, ParkRequested, action, fingerp
 from anka.execution.worker import TaskWorker
 from anka.execution.workspace_copy import WorkspaceCopy
 from anka.kernel.store import CANCELLED, FAILED, PAUSED, QUEUED, SUCCEEDED, WAITING, TaskStore
+from anka.workspace import remove_tree
 from tests.scripted import ScriptedGateway
 from tests.unit.test_unattended import FIX, FIXED, OLD, PASSED, ScriptedValidator
 
@@ -173,7 +173,7 @@ def test_a_file_both_the_user_and_the_task_changed_waits_and_nothing_is_overwrit
 def test_a_copy_or_record_that_is_gone_or_damaged_starts_again_in_one_line(world, damage):
     task, validator, gateway = paused_task(world, [FIX, "Done."])
     if damage == "gone":
-        shutil.rmtree(world.kept / task.id / kept.WORK)
+        remove_tree(world.kept / task.id / kept.WORK)
     else:
         (world.kept / task.id / kept.RECORD).write_text("{not json", encoding="utf-8")
     run(worker_for(world, gateway, validator))
