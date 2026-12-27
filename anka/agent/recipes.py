@@ -70,6 +70,7 @@ RESULT_UNKNOWN = "{label} line {line}: the result of step {other} is not a step 
 RESULT_LATER = "{label} line {line}: the result of step {other} is a later step; use one before it"
 NEEDS_LOOP = "{label}: step {number} waits for itself through other steps"
 NO_TEXT = "{label} line {line}: step {number} says nothing to do"
+UNDO_REFUSED = "Step {number}: its change could not be taken back, so nothing is run again yet"
 MISSING_INPUT = "The recipe needs the input {name}: give it as --input {name}=..."
 UNKNOWN_INPUT = "The recipe has no input named {name}"
 BAD_INPUT = "An input is written name=value"
@@ -142,6 +143,10 @@ class Progress:
     # Per finished step: each file it changed, with the hash it had when the step finished.
     files: Dict[str, Dict[str, str]] = field(default_factory=dict)
     spent: float = 0.0
+    # The step whose failure stopped the last run; "" when the last batch went through.
+    failed: str = ""
+    # Per finished step: the digest of its text then, to tell when the recipe has changed it.
+    texts: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -368,6 +373,7 @@ async def run(
         stops = await asyncio.gather(
             *(_step(step, progress, runner, share, save, announce) for step in batch)
         )
+        progress.failed = next((stop.number for stop in stops if stop is not None), "")
         save(progress)  # The money spent counts for the next run, also when a step stopped.
         for stop in stops:
             if stop is not None:
@@ -435,10 +441,66 @@ def _take_back(step: Step, stop: Stop, made: List[str], runner: Runner, announce
     return stop
 
 
+def step_digest(step: Step) -> str:
+    """What a step asks for: when it changes, a finished step counts as not done."""
+    text = repr((step.title, step.task, step.agent, step.needs, step.check, step.tries))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def plan_again(recipe: Recipe, progress: Progress) -> List[str]:
+    """The steps a run again starts over: the failed one, the steps after it or waiting for it,
+    and finished steps whose text changed. The passed steps before them stay done."""
+    order = [step.number for step in recipe.steps]
+    # A step finished before texts were kept has none to compare: it is not called changed.
+    changed = {
+        step.number
+        for step in recipe.steps
+        if step.number in progress.done
+        and progress.texts.get(step.number, step_digest(step)) != step_digest(step)
+    }
+    seeds = {number for number in {progress.failed, *changed} if number in order}
+    if not seeds:
+        return []
+    redo = set(order[min(order.index(number) for number in seeds) :])
+    grew = True
+    while grew:
+        grew = False
+        for step in recipe.steps:
+            if step.number not in redo and redo.intersection(step.needs):
+                redo.add(step.number)
+                grew = True
+    return [number for number in order if number in redo]
+
+
+def again(recipe: Recipe, progress: Progress, runner: Runner) -> List[str]:
+    """Take back the kept changes of the steps to run again, newest first, and forget them.
+
+    A change that cannot be taken back stops here: the steps already taken back are forgotten,
+    the others keep their change, and RecipeError says which step it was.
+    """
+    forgotten = plan_again(recipe, progress)
+    for number in reversed(forgotten):
+        checkpoint = progress.checkpoints.get(number, "")
+        if checkpoint:
+            try:
+                runner.undo(checkpoint)
+            except (RuntimeError, OSError) as exc:
+                raise RecipeError(UNDO_REFUSED, number=number) from exc
+        _forget(progress, number)
+    progress.failed = ""
+    return forgotten
+
+
+def _forget(progress: Progress, number: str) -> None:
+    for mapping in (progress.done, progress.checkpoints, progress.files, progress.texts):
+        mapping.pop(number, None)
+
+
 def _finish(
     step: Step, outcome: Outcome, progress: Progress, save: Callable[[Progress], None]
 ) -> None:
     progress.done[step.number] = outcome.text
+    progress.texts[step.number] = step_digest(step)
     if outcome.checkpoint:
         progress.checkpoints[step.number] = outcome.checkpoint
     if outcome.files:
@@ -568,6 +630,8 @@ def load_progress(root: Path, name: str) -> Optional[Progress]:
                 for k, v in data.get("files", {}).items()
             },
             spent=float(data["spent"]),
+            failed=str(data.get("failed", "")),
+            texts={str(k): str(v) for k, v in data.get("texts", {}).items()},
         )
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None

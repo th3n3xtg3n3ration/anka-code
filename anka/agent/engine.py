@@ -68,8 +68,11 @@ from anka.agent.subagents import (
     MAX_SUBAGENTS_PER_TURN,
     READ_TOOLS,
     SUBAGENT_SECONDS,
+    Background,
     SubAgent,
     SubAgentLedger,
+    answer_note,
+    started_note,
     write_tools,
 )
 from anka.agent.tools import (
@@ -404,6 +407,8 @@ class Agent:
         # 0 for the agent the user talks to; sub-agents have 1 and cannot start more.
         self.depth = 0
         self.subagents = SubAgentLedger()
+        # Reading helpers that work while the agent goes on; see ask_agent's wait.
+        self.background = Background()
         self.at_once = MAX_PARALLEL  # Sub-agents running side by side; see agents.at_once.
         # Per request: how often the reply was cut off, and whether the intent note was given.
         self._cut_offs = 0
@@ -661,14 +666,15 @@ class Agent:
         self.points.append(point)
         if self.toolbox.only is None:
             self.subagents.begin_request()
+            self.background.begin_request()
             self.toolbox.subagents = self.subagents
             self.at_once = self._at_once()
             # A call may name as many tasks as can run at once; with one at a time they queue.
             self.toolbox.task_limit = max(MAX_PARALLEL, self.at_once)
             self.toolbox.delegate = lambda tasks: self._delegate_batch(tasks, model, report)
             self.toolbox.research = lambda questions: self._research(questions, model, report)
-            self.toolbox.ask_specialist = lambda agent, task: self._ask_specialist(
-                agent, task, model, report
+            self.toolbox.ask_specialist = lambda agent, task, wait=True: self._ask_specialist(
+                agent, task, model, report, wait
             )
         note = MODE_NOTES.get(mode)
         content = f"{note}\n\n{request}" if note else request
@@ -687,9 +693,13 @@ class Agent:
                 went_on += 1
                 self._add(MessageRole.USER, go_on_request(reason))
                 await self._loop(request, model, turn, report)
+            # Helpers still working are waited for; the agent then answers again with them.
+            while await self._helpers_before_answer():
+                await self._loop(request, model, turn, report)
             await self._settle_background()
         finally:
             await self.toolbox.stop_background()  # Stopped or failed: nothing goes on writing.
+            await self.background.close()
             self.turn = None
             report.console = turn.action
             self._answer_open_calls()
@@ -795,13 +805,56 @@ class Agent:
             await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _ask_specialist(
-        self, agent: Specialist, task: str, model: str, report: TurnReport
+        self, agent: Specialist, task: str, model: str, report: TurnReport, wait: bool = True
     ) -> str:
         model = self.model_for("subagents", model)
         left = None
         if self.max_budget_usd is not None:
             left = max(0.0, self.max_budget_usd - report.usage.cost_usd) / self._asked
-        return await self._help(task, agent.model or model, report, agent.name, left, agent)
+        # A private conversation is never changed by what runs later, so it always waits.
+        if wait or self.private is not None:
+            return await self._help(task, agent.model or model, report, agent.name, left, agent)
+        limit = 1 if _is_local(model) else self.at_once
+        if self.background.running() >= limit or not self.background.has_room():
+            raise ToolError(
+                f"{self.background.running()} agents already work in the background; "
+                "wait for one to finish, or ask without wait"
+            )
+        if left is not None:  # The agent itself and the helpers at work spend from it too.
+            left /= self.background.running() + 2
+        item = self.background.start(
+            agent.name, self._helper_later(agent, task, model, report, left)
+        )
+        self.events.notice(t("{name} is working in the background", name=item.name))
+        return started_note(item)
+
+    async def _helper_later(
+        self, agent: Specialist, task: str, model: str, report: TurnReport, budget: Optional[float]
+    ) -> str:
+        """A helper that works in the background; its failure is an answer, never a crash."""
+        try:
+            answer = await asyncio.wait_for(
+                self._help(task, agent.model or model, report, agent.name, budget, agent),
+                SUBAGENT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            answer = "(timed out)"
+        except RuntimeError as exc:  # The budget is one of these too.
+            answer = f"(failed: {exc})"
+        self.events.notice(t("{name} is done", name=agent.name))
+        return answer
+
+    def _take_helpers(self) -> None:
+        """Add the answers of finished helpers to the conversation, before the next request."""
+        for item in self.background.take():
+            self._add(MessageRole.USER, answer_note(item))
+
+    async def _helpers_before_answer(self) -> bool:
+        """Wait for the helpers still working; True when their answers were added."""
+        await self.background.wait()
+        before = len(self.messages)
+        self._take_helpers()
+        return len(self.messages) > before
 
     async def _help(
         self,
@@ -982,6 +1035,7 @@ class Agent:
             if step == self.max_steps - 1:
                 self._add(MessageRole.USER, LAST_STEP_NOTE)
             self._take_messages()
+            self._take_helpers()
             await self._compact_if_needed(model, request, report)
             response = await self._request(model, report)
             text = THINKING.sub("", response.text).strip()

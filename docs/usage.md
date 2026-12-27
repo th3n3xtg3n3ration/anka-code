@@ -530,7 +530,8 @@ ordinary run waits for you too; `work` does only the tasks that were open when y
 A helper may keep up to 40 short notes and 20 tasks. It writes a note with `note` and
 finishes its task with `task`, which it may fail. Its notes come back to it as reminders
 that may be out of date, never as orders. In a private conversation no helper is read or
-written. `ask_agent` gives the helper its notes too, read only.
+written. `ask_agent` gives the helper its notes too, read only. With `wait: false` the agent goes on while the helper works; its answer comes back as a message
+when it is ready, and a turn waits for the helpers still running. Esc stops them.
 
 ## Plugins from Git or a folder
 
@@ -780,6 +781,9 @@ console asks once in a terminal (see [Project instructions](#project-instruction
 - `anka recipe continue <name>` goes on from the first step that is not done, after a stop or a restart.
   It says once when a recipe's text or the files of its finished steps changed since the last run; the
   steps done keep their results.
+- `anka recipe again <name>` runs again the failed step, the steps after it or waiting for it, and any finished step
+  whose text changed; the steps that passed stay done. The plan is shown first, and the kept changes of the steps
+  it starts over are taken back only after your yes. In the console: `/recipe <name> again`.
 - `anka recipe new <what it should do>` writes a recipe from words. The model writes the file; a file with
   an error gets one more try. The plan is shown, and the file is saved to `.anka/recipes/<name>.md` only
   after your yes. An existing file is never overwritten.
