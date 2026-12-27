@@ -35,7 +35,7 @@ from anka.protocols.messages import AnkaMessage, MessageRole
 PROMPT = """You sort what a user types into a coding agent's console, in any language. Reply with the one action the user wants, or none.
 
 none - everything else: questions about the code, and writing, changing, adding, fixing or explaining code, even if it says to find bugs and fix them, to commit afterwards, or to build a thing that is named like an action. Also none if it is unclear.
-goal - keep working until the tests (or a command) pass
+goal - keep working until the tests (or a command) pass; a rough aim of what must be true becomes a checkable goal: the aim is the argument
 test - only run the tests now
 loop - repeat a request every few minutes or hours; add the interval: loop 20m
 loop_stop - stop repeating
@@ -77,7 +77,6 @@ help - what the console can do
 queue_add - do this task later, put it in the queue
 queue_list - show the queued tasks
 queue_cancel - cancel a queued task; add its number: queue_cancel 3
-goal_aim - turn a rough aim into one checkable sentence and one command, to run as a goal; the aim is the argument
 ask_me - ask one question at a time until the task is clear, then do it; the sentence is the argument
 spec_from - write a whole spec (requirements, design, tasks) from the user's sentence; the sentence is the argument
 queue_pause - hold a queued task, or stop a running one until it is resumed; add its number: queue_pause 3
@@ -165,8 +164,8 @@ hold task 3 for now -> queue_pause 3
 write the whole spec for a notes app -> spec_from
 ask me until it is clear: add a login -> ask_me
 netleşene kadar bana sor: giriş ekle -> ask_me
-make a checkable goal for the login page -> goal_aim
-hedef koy: giriş sayfası düzgün çalışsın -> goal_aim
+make a checkable goal for the login page -> goal
+hedef koy: giriş sayfası düzgün çalışsın -> goal
 spec for a timer app, all three files at once -> spec_from
 pause the task number 4 -> queue_pause 4
 start task 3 again -> queue_resume 3
@@ -420,7 +419,6 @@ USER_WORDS = frozenset(
         "side",
         "spec_from",
         "ask_me",
-        "goal_aim",
     }
     | {"parts", "hook_new"}
 )
@@ -584,9 +582,8 @@ def build(
     elif name == "loop":  # The model gives the interval; the request is the user's words.
         argument = f"{argument.partition(' ')[0]} {text}"
     elif name == "goal":  # The project's own test command, then the user's words.
-        if not tests or " -- " in tests:
-            return None
-        argument = f"{tests} -- {text}"
+        # Without one, the words are an aim, which /goal turns into a checkable goal.
+        argument = f"{tests} -- {text}" if tests and " -- " not in tests else text
     elif name == "language":  # Without a code, the console shows the choice.
         argument = argument.lower() if argument.lower() in language.LANGUAGES else ""
     elif name == "fork":  # The model gives the number; the copy's request is the user's words.

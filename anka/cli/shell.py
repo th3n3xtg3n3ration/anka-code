@@ -1462,6 +1462,10 @@ class AnkaInteractiveShell:
             self.goal = None
             self.console.print(t("Goal cleared."))
             return
+        # Without " -- " the words are an aim: they become one checkable goal first.
+        if " -- " not in f" {argument} ":
+            await self._aim_goal(argument)
+            return
         command, task = parse_goal(argument)
         self._require(command, "/goal")
         goal = Goal(command, task, budget_usd=self.cfg.budget.max_usd_per_task)
@@ -1469,19 +1473,17 @@ class AnkaInteractiveShell:
         self.console.print(escape(printable(t("Goal set: {command}", command=command))))
         await self._go_goal(goal)
 
-    async def _command_goal_aim(self, argument: str) -> None:
+    async def _aim_goal(self, aim: str) -> None:
         """A rough aim becomes one sentence and one command. The command must fail now; it runs
         once in the sandbox to show that. The user says yes before the goal starts."""
-        aim = argument.strip()
-        if not aim:
-            raise RuntimeError(t("Usage: {usage}", usage="/goal-aim <aim>"))
         ask = make_ask(self.gateway, self._model_name())
         reply, _cost = await ask(goal_check.SYSTEM, goal_check.request_for(aim))
         found = goal_check.parse_goal(reply)
         if found is None:
             raise RuntimeError(
                 t(
-                    "The reply did not hold a goal and a command. Say it another way, or use /goal <command>"
+                    "The reply did not hold a goal and a command. Say it another way, "
+                    "or use /goal <command> -- <task>"
                 )
             )
         why = goal_check.refused(found, str(self.root_path))

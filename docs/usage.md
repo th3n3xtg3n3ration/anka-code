@@ -155,7 +155,6 @@ Each step appears above a prompt that stays open.
 | `/spec [new\|list\|run\|check] …` | Requirements, design, and tasks as files, and working through them; `check` tests each requirement; see below |
 | `/spec quick <name> <idea>` or `/spec from <sentence>` | Write the whole spec (requirements, design, tasks) in one model reply. Anka shows the three files and asks once; yes writes them, no writes nothing. `/spec from` takes the name from the first plain words of the sentence, such as "write the whole spec for a notes app" gives `notes-app`. `--design <file>` gives a text design file of the project as data; pictures are not read yet. Never overwrites a spec that has files |
 | `/ask-me <task>` | Asks one question at a time in the question box, with the advice selected; Enter takes it, a number or words answer it, "enough" or Esc ends the questions. Then the task goes on with the answers. Questions the code can answer are not asked. At most five |
-| `/goal-aim <aim>` | Turns a rough aim into one checkable sentence and one command. The command runs once in the sandbox and must fail now; then one yes starts the goal. A refused command, one that already passes, or one that could not run is never a goal |
 | `/review [branch] [focus]` | Look for bugs in the uncommitted changes, or in all since a branch |
 | `/commit [hint]` | Commit the current changes with a fitting message |
 | `/pr [hint]` | Open a pull request for the work on this branch |
@@ -168,7 +167,8 @@ Each step appears above a prompt that stays open.
 | `/loop <5m> <request>` | Run a request again on a timer; `/loop` lists them, `/loop stop` ends it |
 | `/when <what> -> <request>` | Look at checks, a pull request, a file or a command from time to time; start the request when it changes; `/when stop` ends it |
 | `/always [add\|log\|pause\|resume\|remove] …` | Work at set times, also when this console is closed: `/always add at 09:00 mon-fri run the tests`; `/always` lists it |
-| `/goal <command> [-- task]` | Keep working until a command of yours succeeds; `/goal` shows it, `/goal clear` drops it |
+| `/goal <command> -- <task>` | Keep working until a command of yours succeeds; `/goal` shows it, `/goal clear` drops it |
+| `/goal <aim>` | A rough aim, without ` -- `, becomes one checkable sentence and one command. The command runs once in the sandbox and must fail now; then one yes starts the goal. A refused command, one that already passes, or one that could not run is never a goal |
 | `/diff` | Show uncommitted changes |
 | `/desktop` | Open Anka Desktop, a window for this project |
 | `/point <page> <selector> [note]`, `/point again` | Show Anka an element of a page, or tell what changed since; see below |
@@ -1197,8 +1197,14 @@ a daily time at its hour.
 
 ### Goal: work until a command succeeds
 
-In the console, `/goal <command> [-- task]` sends requests until the command exits
-with 0. After each turn the command runs on a copy of the project; otherwise its
+In the console, `/goal <command> -- <task>` sends requests until the command exits
+with 0. `/goal <command> --` runs the command with no task of its own.
+
+`/goal <aim>` takes the words without ` -- ` as a rough aim. The model turns it into one
+sentence and one command; the command runs once in the sandbox and must fail now, and
+then one yes starts the goal. A command that already passes, one that could not run, or
+one that the danger rules refuse is never a goal. Without a project test command, a
+sentence such as "keep at it until it works" goes the same way. After each turn the command runs on a copy of the project; otherwise its
 last output becomes the next request. You type the goal yourself: the model cannot
 set or change it.
 

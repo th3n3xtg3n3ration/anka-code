@@ -129,9 +129,9 @@ COMMAND_LIST = (
     ),
     Command(
         "/goal",
-        "Keep working until a command of yours succeeds",
+        "Keep working until a command of yours succeeds, or until a rough aim is met: it becomes one checkable goal first",
         "Work",
-        "[command] [-- task] | clear",
+        "[command -- task | aim | clear]",
     ),
     Command("/diff", "Show uncommitted changes", "Project", anytime=True),
     Command("/desktop", "Open Anka Desktop, a window for this project", "Project"),
@@ -201,12 +201,6 @@ COMMAND_LIST = (
         "Ask on the side with all that is known; /side back returns, /side drop leaves nothing",
         "Conversation",
         "[question | back | drop]",
-    ),
-    Command(
-        "/goal-aim",
-        "Turn a rough aim into one checkable goal and its command; it runs once in the sandbox, then you say yes",
-        "Work",
-        "<aim>",
     ),
     Command(
         "/ask-me",

@@ -1293,6 +1293,7 @@ TURKISH: Dict[str, str] = {
     "Anka made no choices in the last task": "Anka son işte senin yerine bir karar vermedi",
     "There is no choice {number} in the last task": "Son işte {number} numaralı bir karar yok",
     "Keep working until a command of yours succeeds": "Sizin bir komutunuz başarılı olana kadar çalış",
+    "Keep working until a command of yours succeeds, or until a rough aim is met: it becomes one checkable goal first": "Sizin bir komutunuz başarılı olana ya da kaba bir amaç karşılanana kadar çalış; önce tek bir denetlenebilir hedefe dönüşür",
     "Goal set: {command}": "Hedef belirlendi: {command}",
     "Goal cleared.": "Hedef temizlendi.",
     "No goal. Set one with /goal <command> [-- task].": (
@@ -1607,7 +1608,7 @@ TURKISH: Dict[str, str] = {
     "Yes, start it": "Evet, başlat",
     "No, leave it": "Hayır, bırakın",
     "Nothing was started.": "Hiçbir şey başlatılmadı.",
-    "The reply did not hold a goal and a command. Say it another way, or use /goal <command>": "Cevapta bir hedef ve komut yoktu. Başka türlü söyle ya da /goal <komut> kullan",
+    "The reply did not hold a goal and a command. Say it another way, or use /goal <command> -- <task>": "Cevapta bir hedef ve komut yoktu. Başka türlü söyle ya da /goal <komut> -- <görev> kullan",
     "Enough, go on": "Yeter, devam et",
     "Write these three files for {name}?": "{name} için bu üç dosya yazılsın mı?",
     "Yes, write them": "Evet, yaz",

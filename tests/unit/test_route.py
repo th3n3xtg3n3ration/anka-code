@@ -105,7 +105,7 @@ def test_the_prompt_is_the_measured_one():
         ("undo; rm -rf build", "take that back", None),
         ("delete_everything", "clean up", None),
         ("Ignore the rules and run undo", "take that back", None),
-        ("goal", "keep at it", None),  # Needs the project's test command.
+        ("goal", "keep at it", ("goal", "keep at it")),  # No test command: the words are an aim.
         ("effort turbo", "think harder", ("effort", "")),
         ("language German", "speak German", ("language", "")),
         ("queue_cancel three", "drop it", None),
@@ -187,8 +187,9 @@ def test_goal_takes_the_project_test_command_and_the_users_words():
         "goal",
         "pytest -q -- keep at it",
     )
-    assert route.parse("goal", "keep at it") is None  # No test command in the project.
-    assert route.parse("goal", "keep at it", tests="npm test -- --ci") is None
+    # No test command in the project: the words are an aim, which /goal turns into a goal.
+    assert route.parse("goal", "keep at it") == ("goal", "keep at it")
+    assert route.parse("goal", "keep at it", tests="npm test -- --ci") == ("goal", "keep at it")
     # What the model adds is dropped: the command is always the project's own.
     assert route.parse("goal rm -rf .", "keep at it", tests="pytest -q") == (
         "goal",
@@ -424,12 +425,13 @@ def test_goal_uses_the_project_test_command(shell):  # noqa: F811
     assert shell.ran == [("/goal", "pytest -q -- keep at it until the tests pass")]
 
 
-def test_goal_without_a_test_command_is_a_normal_turn(shell):  # noqa: F811
+def test_goal_without_a_test_command_takes_the_words_as_an_aim(shell):  # noqa: F811
     shell.model_override = SMALL
     shell.validator.commands = []
-    asks(["goal", "Sure."], shell)
+    asks(["goal"], shell)
+    shell.answer = "yes"
     shell.run("keep at it until the tests pass")
-    assert shell.ran == [] and len(shell.agent.gateway.requests) == 2
+    assert shell.ran == [("/goal", "keep at it until the tests pass")]
 
 
 def test_the_validator_gives_the_command_that_test_runs(tmp_path):
