@@ -363,3 +363,13 @@ def test_the_queued_status_is_not_touched_by_the_sweep(world):
 
 def test_the_grant_lapses_after_a_day_as_before():
     assert GRANT_SECONDS == 24 * 60 * 60
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such modes")
+def test_the_kept_folder_is_private_to_the_user(world):
+    import stat
+
+    folder = world.kept / "task-mode"
+    kept.save(folder, "x", {}, [])
+    for place in (world.kept, folder):
+        assert stat.S_IMODE(place.stat().st_mode) == 0o700

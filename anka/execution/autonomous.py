@@ -1356,6 +1356,7 @@ class AutonomousExecutor:
         """A new copy, or the kept one with its record; a kept copy that is gone starts again."""
         if folder is None:
             return WorkspaceCopy(self.root_path, scratch / "work"), None
+        kept.prepare(folder)
         record = kept.load(folder)
         if record is not None:
             try:

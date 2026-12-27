@@ -11,6 +11,7 @@ a file that both sides changed. Copies go when their task ends; the rest is swep
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -38,6 +39,15 @@ def folder_for(task_id: str) -> Path:
     if not _NAME.fullmatch(task_id) or task_id in (".", ".."):
         raise ValueError(f"Not a task name: {task_id!r}")
     return root() / task_id
+
+
+def prepare(folder: Path) -> None:
+    """Make the folder, private to the user: it holds the project's sources."""
+    folder.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        return  # Windows has no such modes; its user folders are private already.
+    for place in (root(), folder):
+        os.chmod(place, 0o700)
 
 
 def load(folder: Path) -> Optional[Dict[str, Any]]:
@@ -95,7 +105,7 @@ def save(
         "approved": [str(item) for item in approved],
         "pending": pending,
     }
-    folder.mkdir(parents=True, exist_ok=True)
+    prepare(folder)
     atomic_write(folder / RECORD, json.dumps(data, ensure_ascii=False).encode("utf-8"))
 
 
