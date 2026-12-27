@@ -1831,11 +1831,16 @@ class Agent:
             self.root_path, self.other_rules, self.toolbox.project
         )
         notes = self.toolbox.notes.shown() if self.toolbox.notes is not None else []
+        # Off together with the project's notes: a private conversation keeps none.
+        user_notes = (
+            Notes.about_user(read_only=True).shown() if self.toolbox.notes is not None else []
+        )
         self.system_prompt = build_system_prompt(
             self.root_path,
             self.toolbox._files(),
             self.toolbox.skills,
             notes=notes,
+            user_notes=user_notes,
             instructions=self.toolbox.instructions,
         )
         self.toolbox.tell_about_instructions()

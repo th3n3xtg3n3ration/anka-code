@@ -1306,17 +1306,26 @@ class AnkaInteractiveShell:
         self._require(argument, "/remember")
         found = [path for path in project_instructions(self.root_path) if self._is_ours(path)]
         project = found[0] if found else self.root_path / INSTRUCTION_FILES[0]
-        personal = config_root() / INSTRUCTION_FILES[0]
         choice = await self.screen.choose_async(
             t("Where does this apply?"),
             [
                 Option("project", t("In this project"), project.name),
-                Option("personal", t("In all my projects"), str(personal)),
+                Option("personal", t("In all my projects"), str(Notes.about_user().path)),
             ],
         )
         if not choice:
             return
-        path = project if choice == "project" else personal
+        if choice == "personal":
+            # Kept as a note, so it is listed in /memory, can be changed, and is checked for secrets.
+            try:
+                stored = Notes.about_user().add(argument)
+            except NoteError as exc:
+                raise RuntimeError(t(exc.template, **exc.values)) from exc
+            self.agent.notes_changed()
+            done = t("Noted for all your projects: {note}", note=printable(stored))
+            self.console.print(Text.assemble(("✓ ", LOOK.good), done))
+            return
+        path = project
         if path == project and path.is_symlink() and not safe_to_send(self.root_path, path):
             raise RuntimeError(t("{path} is a link out of the project", path=path.name))
         if not remember(path, argument):
@@ -1360,18 +1369,19 @@ class AnkaInteractiveShell:
                 done = t("Noted: {note}", note=printable(notes.add(value)))
             elif action in {"remove", "edit"}:
                 number, _, new = value.partition(" ")
-                known = notes.all()
-                if not number.isdigit() or not 1 <= int(number) <= len(known):
+                # One list: the project's notes first, then those about the user.
+                pairs = self._memory_pairs(notes)
+                if not number.isdigit() or not 1 <= int(number) <= len(pairs):
                     raise RuntimeError(t("There is no note {number}", number=number or "?"))
-                old = known[int(number) - 1]
+                store, old = pairs[int(number) - 1]
                 if action == "remove":
-                    notes.remove(old)
+                    store.remove(old)
                     done = t("Removed: {note}", note=printable(old))
                     # It may be part of this conversation already.
                     self.agent.tell(f"the user removed your note, do not go by it: {old}")
                 else:
                     self._require(new.strip(), "/memory edit")
-                    done = t("Changed to: {note}", note=printable(notes.replace(old, new)))
+                    done = t("Changed to: {note}", note=printable(store.replace(old, new)))
             else:
                 usage = (
                     "/memory [add <note> | remove <number> | edit <number> <note> | check | "
@@ -1425,19 +1435,35 @@ class AnkaInteractiveShell:
         hint = t("/memory restore <number> puts a change back")
         self.console.print(Text(hint, LOOK.muted))
 
+    def _memory_pairs(self, notes: Notes) -> List[Tuple[Notes, str]]:
+        """Every note in /memory's order, each with the store it is kept in."""
+        own = Notes.about_user()
+        return [(notes, text) for text in notes.all()] + [(own, text) for text in own.all()]
+
     def _show_notes(self, notes: Notes) -> None:
+        own = Notes.about_user()
         known = notes.shown()
+        user = own.shown()
         where = t("Stored in {path}, outside the project", path=printable(str(notes.path)))
-        if notes.damaged:
-            broken = t("This file cannot be read and is left out; a new note starts a new one")
-            self.console.print(Text(f"! {broken}", LOOK.warn))
-        if not known:
+        for store in (notes, own):
+            if store.damaged:
+                broken = t("This file cannot be read and is left out; a new note starts a new one")
+                self.console.print(Text(f"! {broken}", LOOK.warn))
+        if not known and not user:
             none = t("No notes about this project yet. Anka shows you each one it writes.")
             self.console.print(Text(none, LOOK.muted))
         for number, note in enumerate(known, start=1):
             self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(note)))
+        if user:
+            heading = t("For all your projects:")
+            self.console.print(Text(heading, LOOK.muted))
+        for number, note in enumerate(user, start=len(known) + 1):
+            self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(note)))
         self.console.print(Text(where, LOOK.muted))
-        if known:
+        if user:
+            kept = t("For all projects: {path}", path=printable(str(own.path)))
+            self.console.print(Text(kept, LOOK.muted))
+        if known or user:
             hint = t("/memory remove <number> · /memory edit <number> <note> · /memory add <note>")
             self.console.print(Text(hint, LOOK.muted))
 

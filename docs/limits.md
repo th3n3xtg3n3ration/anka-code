@@ -202,3 +202,9 @@ after you said yes to that file. Where it cannot hide them:
   would be installed.
 - With `online`, the names are sent before the question whether the command may run.
 - Lock files are read with simple text rules, not with full parsers.
+
+## Notes about you
+
+- Notes about you (all your projects) are listed, changed and removed in `/memory`, but `/memory check` does not look at them: nothing in a project shows that one is gone or doubled.
+- `/memory history` and `/memory restore` cover the project's notes only.
+- They are not searched by meaning; the whole list is in the model's instructions, up to 20 notes.

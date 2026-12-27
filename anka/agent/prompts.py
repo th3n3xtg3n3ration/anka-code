@@ -16,7 +16,7 @@ from anka.agent.instructions import (
     Instructions,
     safe_to_send,
 )
-from anka.agent.notes import as_prompt
+from anka.agent.notes import PERSONAL_HEAD, as_prompt
 from anka.agent.skills import Skill
 from anka.execution.process import shell_name
 from anka.workspace import config_root
@@ -144,6 +144,7 @@ def build_system_prompt(
     files: Sequence[str],
     skills: Optional[Dict[str, Skill]] = None,
     notes: Sequence[str] = (),
+    user_notes: Sequence[str] = (),
     instructions: Optional[Instructions] = None,
 ) -> str:
     """Compose the prompt once per conversation; later changes go into messages."""
@@ -171,6 +172,9 @@ def build_system_prompt(
     own = as_prompt(notes)
     if own:
         parts.append(own)
+    about_user = as_prompt(user_notes, PERSONAL_HEAD)
+    if about_user:
+        parts.append(about_user)
     return "\n\n".join(parts)
 
 

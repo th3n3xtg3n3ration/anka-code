@@ -159,7 +159,7 @@ Each step appears above a prompt that stays open.
 | `/comments [number] [everyone]` | Work through the open review comments of this branch's pull request |
 | `/init` | Write AGENTS.md: what Anka should know about this project |
 | `/remember <note>` | Note something for all later conversations |
-| `/memory [add\|remove\|edit\|check\|history\|restore] …` | The notes Anka wrote about this project; `check` looks for old ones, `history` and `restore` take a change back |
+| `/memory [add\|remove\|edit\|check\|history\|restore] …` | The notes about this project, then those about you for all projects, in one numbered list; `remove` and `edit` take either; `check` looks for old ones, `history` and `restore` take a change back |
 | `/retry` | Send the last request again |
 | `/loop <5m> <request>` | Run a request again on a timer; `/loop` lists them, `/loop stop` ends it |
 | `/when <what> -> <request>` | Look at checks, a pull request, a file or a command from time to time; start the request when it changes; `/when stop` ends it |
@@ -452,7 +452,7 @@ Anka reads `AGENTS.md` (or `ANKA.md`, `CLAUDE.md`) in the project folder and
 `.windsurf/rules`, and `.kiro/steering`. In your settings, `instructions: others: false`
 turns those off. A line that is only `@docs/style.md` pulls that file in: a path inside the
 project, relative to the file, at most 5 files, 3 levels deep, 20 000 characters each. `/init` writes a first version, and
-`/remember always use tabs` adds a note to the project's file or to your own.
+`/remember always use tabs` asks whether the note is for this project (its file) or for all your projects. A note for all your projects is kept in your own notes folder, outside every project, is checked for secrets, and is shown in `/memory` under "For all your projects". Notes about you reach the model in every project; text from files, pages or tools never becomes one.
 A project someone else made can steer Anka too: its instruction files, skills, agents, commands
 and `.anka.yaml`. The first console in such a folder asks once whether to use them; you can say
 yes, no for now, or show them first. A yes is kept for the folder, and a file that is later
