@@ -200,6 +200,18 @@ COMMAND_LIST = (
     Command("/keep", "Bring the copy's result into the main folder", "Conversation"),
     Command("/rename", "Give this conversation a title for the lists", "Conversation", "<title>"),
     Command(
+        "/pin",
+        "Keep this conversation first in /resume, and out of the clean-up",
+        "Conversation",
+        "[off]",
+    ),
+    Command(
+        "/skill",
+        "Write a skill from this conversation or from words, or remove one",
+        "Settings",
+        "new [words] | remove NAME",
+    ),
+    Command(
         "/compact",
         "Summarize the conversation to free up context",
         "Conversation",
@@ -390,9 +402,62 @@ class OwnCommand:
     template: str
 
     def request(self, argument: str) -> str:
-        if "$ARGUMENTS" in self.template:
-            return self.template.replace("$ARGUMENTS", argument)
-        return f"{self.template}\n\n{argument}".strip()
+        """The request this file makes of the argument; see PLACEHOLDER for the rules."""
+        if not placeholders_used(self.template):
+            return f"{self.template}\n\n{argument}".strip()
+        words = split_words(argument)
+        missing: List[int] = []
+
+        def fill(match: "re.Match[str]") -> str:
+            if match.group(0) == "$ARGUMENTS":
+                return argument
+            number = int(match.group(1) or match.group(3))
+            if number <= len(words):
+                return words[number - 1]
+            if match.group(2) is not None:
+                return match.group(2)
+            missing.append(number)
+            return ""
+
+        # One pass: a word typed by the user is never read as a placeholder.
+        text = PLACEHOLDER.sub(fill, self.template).strip()
+        if missing:
+            raise MissingWord(self.name, min(missing))
+        return text
+
+
+# $ARGUMENTS, ${2} and ${2:default} are placeholders; so is a bare $2, but only in a file that uses
+# one of the others. An old file with a price such as $5 and no placeholder keeps it as text.
+PLACEHOLDER = re.compile(r"\$ARGUMENTS|\$\{([1-9])(?::([^}]*))?\}|\$([1-9])")
+BRACED = re.compile(r"\$ARGUMENTS|\$\{[1-9]")
+
+
+def placeholders_used(template: str) -> bool:
+    return BRACED.search(template) is not None
+
+
+WORD = re.compile(r"\"([^\"]*)\"|'([^']*)'|(\S+)")
+
+
+def split_words(argument: str) -> List[str]:
+    """Words of the argument; text in quotes counts as one word. Backslashes stay as they are."""
+    return [
+        next(group for group in found.groups() if group is not None)
+        for found in WORD.finditer(argument)
+    ]
+
+
+class MissingWord(RuntimeError):
+    """A command asks for a word the user did not give; nothing is sent then."""
+
+    def __init__(self, command: str, number: int) -> None:
+        super().__init__(
+            t(
+                "{command} needs word {number}. Write it after the command.",
+                command=command,
+                number=number,
+            )
+        )
 
 
 def own_commands(root_path: Path) -> Dict[str, OwnCommand]:

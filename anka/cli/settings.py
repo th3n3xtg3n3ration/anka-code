@@ -116,6 +116,10 @@ _asks(["git.auto_commit"], "Anka will commit its changes to git by itself: {valu
 _asks(["validation.second_look"], "Anka will ask the model to check each change again: {value}.")
 _asks(["validation.timeout_seconds"], "A check or a test may run for {value} seconds.")
 _asks(["stay_awake"], "The computer may be kept awake while Anka works: {value}.")
+_asks(
+    ["keep_conversations_days"],
+    "Anka may remove conversations not used for {value} days, for good, after asking you once.",
+)
 # The guards, with the sentences that were shown before they could change.
 ASKS.update(
     {

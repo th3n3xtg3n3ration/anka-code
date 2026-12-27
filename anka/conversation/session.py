@@ -332,6 +332,22 @@ class SessionManager:
         if path.is_file():
             os.replace(path, path.with_name(f"compactions-damaged-{uuid.uuid4().hex[:8]}.json"))
 
+    def pinned_ids(self) -> List[str]:
+        """Conversations the user kept at the top of the lists; see pin."""
+        return sorted(
+            path.stem for path in self.storage_dir.glob("session-*.pin") if path.is_file()
+        )
+
+    def pin(self, session_id: str, on: bool = True) -> None:
+        """Keep a conversation first in the lists, and out of the old-conversation clean-up."""
+        self._validate_session_id(session_id)
+        path = self.storage_dir / f"{session_id}.pin"
+        if on:
+            self.storage_dir.mkdir(parents=True, exist_ok=True)
+            _write_text(path, "pinned")
+        else:
+            path.unlink(missing_ok=True)
+
     def remove(self, session_id: str) -> None:
         """Delete a conversation with everything kept beside it, and its lines in the why record.
 
@@ -340,6 +356,7 @@ class SessionManager:
         self._validate_session_id(session_id)
         (self.storage_dir / f"{session_id}.json").unlink(missing_ok=True)
         (self.storage_dir / f"{session_id}.open").unlink(missing_ok=True)
+        (self.storage_dir / f"{session_id}.pin").unlink(missing_ok=True)
         folder = self.session_folder(session_id)
         if folder.is_symlink():
             folder.unlink()
