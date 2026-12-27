@@ -135,6 +135,12 @@ COMMAND_LIST = (
     ),
     Command("/diff", "Show uncommitted changes", "Project", anytime=True),
     Command(
+        "/merge",
+        "Merge a pull request you name, once it is approved and its checks passed",
+        "Project",
+        "NUMBER [merge|squash|rebase]",
+    ),
+    Command(
         "/guide",
         "Changed files in reading order; mark: remember files as seen",
         "Project",

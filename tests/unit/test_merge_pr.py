@@ -19,6 +19,9 @@ GREEN = {
     "reviewDecision": "APPROVED",
     "mergeStateStatus": "CLEAN",
     "headRefOid": "a" * 40,
+    "title": "Add the tally",
+    "headRefName": "tally",
+    "baseRefName": "main",
     "statusCheckRollup": [{"name": "tests", "conclusion": "SUCCESS"}],
 }
 
@@ -29,6 +32,9 @@ args = sys.argv[1:]
 log = os.environ["FAKE_GH_LOG"]
 if args[:2] == ["pr", "view"] and args[2:4] == ["7", "--json"] and len(args) == 5:
     sys.stdout.write(open(os.environ["FAKE_GH_FACTS"], encoding="utf-8").read())
+    sys.exit(0)
+if args[:2] == ["repo", "view"] and len(args) == 4 and args[2] == "--json" and args[3] == "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed":
+    sys.stdout.write(open(os.environ["FAKE_GH_REPO"], encoding="utf-8").read())
     sys.exit(0)
 if args[:2] == ["pr", "merge"]:
     with open(log, "a", encoding="utf-8") as handle:
@@ -47,6 +53,14 @@ def gh(tmp_path, monkeypatch):
     script.write_text(FAKE_GH, encoding="utf-8")
     script.chmod(0o755)
     facts = tmp_path / "facts.json"
+    repo = tmp_path / "repo.json"
+    repo.write_text(
+        json.dumps(
+            {"mergeCommitAllowed": True, "squashMergeAllowed": True, "rebaseMergeAllowed": False}
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("FAKE_GH_REPO", str(repo))
     log = tmp_path / "merges.log"
     monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ.get('PATH', '')}")
     monkeypatch.setenv("FAKE_GH_FACTS", str(facts))
@@ -55,6 +69,11 @@ def gh(tmp_path, monkeypatch):
     class Stand:
         def set(self, **changes):
             facts.write_text(json.dumps({**GREEN, **changes}), encoding="utf-8")
+
+        def repo(self, **changes):
+            repo.write_text(
+                json.dumps({**json.loads(repo.read_text()), **changes}), encoding="utf-8"
+            )
 
         def merges(self):
             return (
@@ -99,7 +118,8 @@ def test_a_pull_request_the_user_did_not_name_is_never_merged(gh, tmp_path):
         ({"statusCheckRollup": []}, "no checks"),
         ({"isDraft": True}, "draft"),
         ({"state": "CLOSED"}, "not open"),
-        ({"mergeStateStatus": "DIRTY"}, "can be merged"),
+        ({"mergeStateStatus": "DIRTY"}, "clean"),
+        ({"mergeStateStatus": "UNSTABLE"}, "clean"),
     ],
 )
 def test_any_missing_condition_refuses_without_asking(gh, tmp_path, changes, words):
@@ -157,3 +177,36 @@ def test_the_command_merges_nothing_after_a_no(gh, tmp_path):
     main = __import__("importlib").import_module("anka.cli.main")
     result = CliRunner().invoke(main.app, ["merge", "7", "--root", str(tmp_path)], input="n\n")
     assert result.exit_code == 1 and gh.merges() == []
+
+
+def test_the_question_names_the_title_branch_and_target(gh, tmp_path):
+    seen = []
+    merge_pr.merge(tmp_path, 7, named_by_user=True, ask=lambda q: seen.append(q) or False)
+    assert "Add the tally" in seen[0] and "tally" in seen[0] and "main" in seen[0]
+
+
+def test_the_repository_order_picks_merge_first_then_squash(gh, tmp_path):
+    assert merge_pr.prepare(tmp_path, 7).method == "merge"
+    gh.repo(mergeCommitAllowed=False)
+    assert merge_pr.prepare(tmp_path, 7).method == "squash"
+
+
+def test_the_users_method_comes_first_and_must_be_allowed(gh, tmp_path):
+    assert merge_pr.prepare(tmp_path, 7, method="squash").method == "squash"
+    refused = merge_pr.prepare(tmp_path, 7, method="rebase")
+    assert refused.reasons and "does not allow" in refused.reasons[0]
+
+
+def test_an_unknown_method_is_refused_before_gh_runs(gh, tmp_path):
+    with pytest.raises(merge_pr.MergeError):
+        merge_pr.prepare(tmp_path, 7, method="force")
+
+
+def test_a_squash_merge_is_sent_with_squash_and_the_head_check(gh, tmp_path):
+    merge_pr.merge(tmp_path, 7, named_by_user=True, ask=lambda q: True, method="squash")
+    assert gh.merges() == [["pr", "merge", "7", "--squash", "--match-head-commit", "a" * 40]]
+
+
+def test_an_unattended_run_never_merges(gh, tmp_path):
+    verdict = merge_pr.merge(tmp_path, 7, named_by_user=True, ask=no, unattended=True)
+    assert not verdict.merged and gh.merges() == []

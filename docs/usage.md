@@ -166,6 +166,8 @@ Each step appears above a prompt that stays open.
 | `/always [add\|log\|pause\|resume\|remove] …` | Work at set times, also when this console is closed: `/always add at 09:00 mon-fri run the tests`; `/always` lists it |
 | `/goal <command> [-- task]` | Keep working until a command of yours succeeds; `/goal` shows it, `/goal clear` drops it |
 | `/diff` | Show uncommitted changes |
+| `/guide` | Changed files in reading order; `/guide mark FILE` remembers one as seen |
+| `/merge` | Merge a pull request you name, once approved and its checks passed: `/merge NUMBER [merge\|squash\|rebase]` |
 | `/desktop` | Open Anka Desktop, a window for this project |
 | `/point <page> <selector> [note]`, `/point again` | Show Anka an element of a page, or tell what changed since; see below |
 | `/together [name...]` | Try the copies of this project together, then ask whether to bring them in; see below |
@@ -1333,11 +1335,11 @@ has uncommitted changes. `--json` adds a `fix` object, and each finding has a `f
 
 ### Merging a pull request
 
-`anka merge 42` merges pull request 42, and only that one. It reads the pull request from GitHub
+`anka merge 42`, `/merge 42`, or "merge pull request 42" merges pull request 42, and only that one. It reads the pull request from GitHub
 first: it must be open, not a draft, approved, with every check passed and the branch clean. If
-any of that is missing, it says which and merges nothing. Otherwise it asks once, and merges with
-`--match-head-commit`, so a branch that moved since it was read is refused. It never forces,
-never uses an admin right, and never deletes a branch.
+any of that is missing, it says which and merges nothing. Otherwise it asks once, showing the title, branch and target, and merges with the method the
+repository allows (merge, squash or rebase; yours first) and `--match-head-commit`, so a branch that moved since it was read is refused. It never forces,
+never uses an admin right, and never deletes a branch. An unattended run never merges.
 
 ### Reading a review in order
 

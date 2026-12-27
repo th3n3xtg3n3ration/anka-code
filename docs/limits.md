@@ -30,7 +30,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.38.
 | `anka review-guide` | Orders Python files by their imports, and JavaScript or TypeScript by relative imports found with a pattern (a comment can match); other languages keep path order. Not tried on a real pull request. |
 | Proof of a security finding (`anka/review_proof.py`) | Not yet wired into `anka review`: the module judges a finding only when a proof test is written and run by a caller. Needs the sandbox; without it nothing runs and the finding stays unproven. |
 | Label review | The label workflow is written and tested as a file; it has not run on GitHub yet. |
-| `anka merge` | Only GitHub, through the GitHub CLI; not yet tried on a real pull request. Merges by a merge commit only. |
+| `anka merge` | Only GitHub, through the GitHub CLI; not yet tried on a real pull request. A branch GitHub does not call clean is never merged, UNSTABLE included. |
 | `anka acp` | Not tried in a real editor yet. |
 | Notes | Kept by the path of the project, so a moved project starts without them. Anka 0.32 and older drop the notes that carry a proof when they write the file. |
 | `/when` | Works only while the console is open, and ends after 24 hours or 20 starts. It cannot watch web addresses. A command to watch needs the sandbox. |

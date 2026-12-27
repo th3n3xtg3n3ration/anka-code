@@ -42,7 +42,7 @@ from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
-from anka import __version__
+from anka import __version__, merge_pr
 from anka.agent import Agent, TurnReport, choices, context_view, point, properties, specs, trust
 from anka.agent.danger import ADMIN_LINE, started_as_admin
 from anka.agent.documents import find_documents
@@ -1594,6 +1594,30 @@ class AnkaInteractiveShell:
             self.console.print(f"[red]{escape(str(exc))}[/red]")
             return
         self.console.print(f"[dim]{t('Anka Desktop is opening.')}[/dim]")
+
+    async def _command_merge(self, argument: str) -> None:
+        # Names a pull request; the one question shows its title, branch and target first.
+        words = argument.lower().split()
+        numbers = [word.lstrip("#") for word in words if word.lstrip("#").isdigit()]
+        methods = [word for word in words if word in merge_pr.METHODS]
+        if len(numbers) != 1 or len(methods) > 1:
+            raise RuntimeError(t("Usage: {usage}", usage="/merge NUMBER [merge|squash|rebase]"))
+        try:
+            plan = await asyncio.to_thread(
+                merge_pr.prepare, self.root_path, int(numbers[0]), methods[0] if methods else None
+            )
+        except (GitHubError, merge_pr.MergeError) as exc:
+            raise RuntimeError(str(exc)) from exc
+        if plan.reasons:
+            raise RuntimeError("; ".join(plan.reasons))
+        if not await self._yes(plan.question):
+            self.console.print(f"[dim]{t('Not merged.')}[/dim]")
+            return
+        try:
+            verdict = await asyncio.to_thread(merge_pr.perform, self.root_path, plan)
+        except GitHubError as exc:
+            raise RuntimeError(str(exc)) from exc
+        self.console.print(verdict.reason, markup=False, highlight=False)
 
     async def _command_guide(self, argument: str) -> None:
         # The reading order of this branch, and marks: the reader's memory is in the git folder.

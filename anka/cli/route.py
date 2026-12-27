@@ -147,6 +147,9 @@ which request wrote line 40 of app.py? -> why
 one more time please -> retry
 what did you change? -> diff
 walk me through the changes -> review_guide
+merge pull request 12 -> merge_pr 12
+merge pull request 12 by squash -> merge_pr 12 squash
+12 numaralı çekme isteğini birleştir -> merge_pr 12
 mark app.py as seen -> review_guide mark app.py
 değişiklikleri sırayla göster -> review_guide
 is something still running? -> programs

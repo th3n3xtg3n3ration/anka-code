@@ -43,6 +43,7 @@ ACTIONS: Dict[str, Action] = {
     "point_again": Action("/point", "again", SHOW, "", small_only=True),
     "context": Action("/context", "", SHOW, ""),
     "diff": Action("/diff", "", SHOW, "uncommitted changes"),
+    "merge_pr": Action("/merge", "", WORK, "merge a pull request: number, method", True),
     "review_guide": Action(
         "/guide", "", SHOW, "changed files in reading order; mark FILE: seen", True
     ),
