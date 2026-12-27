@@ -184,13 +184,22 @@ class TaskWorker:
         self.completed += status == SUCCEEDED
         self.failed += status == FAILED
         self.store.finish(task.id, self.owner, status, error, result)
-        kept.discard(task.id)
+        self._let_go(task.id, executor)
         record = self.store.get(task.id)
         if self.on_finished is not None:
             self.on_finished(record)
         if self.notifier is not None:
             self.notifier.task_ended(record)
         return record
+
+    def _let_go(self, task_id: str, executor: Any) -> None:
+        """The copy goes once its changes were applied, or are empty, or are kept as the last task;
+        otherwise it stays, and is not swept."""
+        keep = getattr(executor, "keep_changes_elsewhere", lambda: True)
+        if self._applied(executor) or keep():
+            kept.discard(task_id)
+        else:
+            kept.mark_stranded(task_id)
 
     def _spent(self, executor: Any) -> float:
         """What the attempt cost so far, so that a paused task still counts in the budget."""

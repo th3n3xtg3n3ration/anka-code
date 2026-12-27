@@ -21,6 +21,8 @@ from anka.kernel.store import CANCELLED, FAILED, SUCCEEDED, TaskStore
 from anka.workspace import atomic_write, config_root
 
 RECORD = "record.json"
+# Left where a task's changes could not be kept elsewhere: such a copy is not swept.
+STRANDED = "stranded"
 WORK = "work"
 VERSION = 1
 # Only the last steps are kept: a long task says what it did in its last few rounds.
@@ -124,6 +126,13 @@ def discard(task_id: str) -> None:
     shutil.rmtree(folder_for(task_id), ignore_errors=True)
 
 
+def mark_stranded(task_id: str) -> None:
+    """The changes of a task that ended could not be kept elsewhere, so its copy stays."""
+    folder = folder_for(task_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / STRANDED).write_text("", encoding="utf-8")
+
+
 def discard_work(folder: Path) -> None:
     shutil.rmtree(folder / WORK, ignore_errors=True)
 
@@ -139,6 +148,8 @@ def sweep(store: TaskStore) -> None:
             status = store.get(folder.name).status
         except KeyError:
             status = None
+        if (folder / STRANDED).exists():
+            continue
         if status is None or status in ENDED:
             shutil.rmtree(folder, ignore_errors=True)
 

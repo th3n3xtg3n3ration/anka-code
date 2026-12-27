@@ -485,6 +485,8 @@ class AutonomousExecutor:
         self._approved: List[str] = []
         # The action that waited for a yes, as the record names it; the resumed run does it again.
         self._pending: Optional[Dict[str, Any]] = None
+        # The copy of the last kept task, after it ended; see keep_changes_elsewhere.
+        self._last_copy: Optional[WorkspaceCopy] = None
         self.attempts = config.unattended.attempts
         # Takes over from the second attempt on; empty means the same model again.
         self.retry_model = config.unattended.retry_model
@@ -1320,6 +1322,7 @@ class AutonomousExecutor:
             self.validator.project = self.project
             work = self._work_until_it_holds if self.until else self._work_and_test
             self._copy_in_use = copy if folder is not None else None
+            self._last_copy = copy if folder is not None else self._last_copy
             self._kept_request = user_prompt
             try:
                 request = user_prompt
@@ -1343,6 +1346,28 @@ class AutonomousExecutor:
                 if mcp is not None:
                     outcome.mcp_problems += mcp.problems
                     await mcp.close()
+
+    def keep_changes_elsewhere(self) -> bool:
+        """A task that ends without its changes applied keeps them as the last task of the project,
+        where the next request can build on them. True when there is nothing to keep or it is kept;
+        False when they are too large to keep, and the copy must stay."""
+        copy = self._last_copy
+        if copy is None:
+            return True
+        try:
+            changes = copy.changes()
+        except RuntimeError:
+            return False
+        if not changes:
+            return True
+        request = self._kept_request or self.task_id
+        answer = self.last_outcome.text if self.last_outcome is not None else ""
+        if not remember(self.root_path, LastTask([request], answer, changes, new_id())):
+            return False
+        self.view.notice(
+            t("The changes of this task are kept: the next request in this project continues them.")
+        )
+        return True
 
     def _kept_folder(self) -> Optional[Path]:
         """Where the copy of this task is kept while it waits; None when the copy goes at once."""

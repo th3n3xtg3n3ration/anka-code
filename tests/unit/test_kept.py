@@ -166,7 +166,7 @@ def test_a_file_both_the_user_and_the_task_changed_is_a_reported_conflict(world)
     assert record.status == FAILED
     assert "calc.py changed in the project while the task waited" in record.error
     assert (world.root / "calc.py").read_text(encoding="utf-8") == "edited by a person\n"
-    assert not (world.kept / task.id).exists()
+    assert (world.kept / task.id).exists()  # Its work is not thrown away; see the next repair.
 
 
 @pytest.mark.parametrize("damage", ["gone", "garbage"])
@@ -400,3 +400,34 @@ def test_a_new_file_of_the_same_name_made_by_both_is_a_conflict(world, tmp_path)
     taken, conflicts = copy.take_up()
     assert conflicts == ["new.txt"] and "new.txt" not in taken
     assert (world.root / "new.txt").read_text(encoding="utf-8") == "the user\n"
+
+
+def test_a_resumed_task_that_fails_keeps_its_changes_as_the_last_task(world):
+    from anka.execution import followup
+    from anka.execution.validation import ValidationStatus
+
+    task, validator, gateway = paused_task(world, ["Done."] * 10)
+    validator.statuses = [ValidationStatus.FAILED] * 10
+    run(worker_for(world, gateway, validator))
+    assert world.store.get(task.id).status == FAILED
+    kept_last = followup.recall(world.root)
+    assert [change.path for change in kept_last.changes] == ["calc.py"]
+    assert kept_last.changes[0].after == FIXED.encode("utf-8")
+    assert not (world.kept / task.id).exists()
+    assert (world.root / "calc.py").read_text(encoding="utf-8") == OLD
+
+
+def test_a_cancelled_task_keeps_its_changes_as_the_last_task(world):
+    from anka.execution import followup
+
+    task = world.store.submit(world.root, "fix the add function")
+
+    class CancelingValidator(ScriptedValidator):
+        async def validate_async(self, changes, **options):
+            world.store.cancel(task.id)
+            await asyncio.sleep(60)
+
+    run(worker_for(world, ScriptedGateway(FIX, "Done."), CancelingValidator()))
+    assert world.store.get(task.id).status == CANCELLED
+    assert [change.path for change in followup.recall(world.root).changes] == ["calc.py"]
+    assert not (world.kept / task.id).exists()
