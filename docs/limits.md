@@ -163,11 +163,11 @@ after you said yes to that file. Where it cannot hide them:
 
 ## The console screen
 
-- The head is one line: the mascot, Anka, the folder and the branch. The version, the model and
-  the update notice are in `/status`. The hints about commands show only in a first conversation.
-- The status line under the box is off unless you set `status_line:` or the mode is not the normal
-  one. The default line used to show the model and the context; those are now only in your own
-  setting and in `/status`.
+- The head is one line: the mascot, Anka, the folder and the branch. A newer version is told once
+  for each version, in one grey line under the head; `/status` has the version and the update. The hints about commands show only in a first conversation.
+- The quiet line under the box shows the permission mode on the left and the short name of the
+  configured model on the right. It names the configured model, not the one that answered: no
+  answering model is recorded yet. A `status_line:` you set replaces it.
 - The line about the work is a single line with no timer, and the steps that went well are not
   listed; `Ctrl+T` and `Ctrl+O` show them. A timer for a long command is in the panel.
 - The time after the answer is shown as the console has always shown durations (`12.3s`, `2m 05s`),

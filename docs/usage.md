@@ -1660,6 +1660,10 @@ from your own settings: a project cannot add one.
 
 ### Keys, the status line and reply styles
 
+The quiet line under the box shows the permission mode (Ask permission, Accept edits
+automatically, Plan mode; ⇧Tab changes it) on the left and the model on the right. Your own
+`status_line:` replaces it.
+
 `/keys` lists the keys of the console and whether each one is your setting or the default.
 Set your own under `keys:` in your `anka.yaml`, one action and key per line, for example
 `newline: ctrl+k`. The actions are `newline`, `search`, `editor`, `details`, `paste_image`,
