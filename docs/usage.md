@@ -196,7 +196,7 @@ Each step appears above a prompt that stays open.
 | `/export [file]` | Save the conversation as a Markdown file |
 | `/usage` | Tokens, cost, and context of this session, and the totals of today and this month |
 | `/btw <question>` | A quick question about this conversation, with no tools. The answer is printed and not kept; its tokens count in `/usage` |
-| `/context` | Where the tokens of the next request go: prompt, instruction files, skills, tools, MCP tools, conversation. The split is an estimate |
+| `/context` | Where the tokens of the next request go: prompt, instruction files, skills, tools, MCP tools, conversation. The split is an estimate. It also names each instruction file in use and why it is there: your own file, a folder, or the files a rule matches |
 | `/clear` | Clear the screen |
 | `/queue [add\|every\|cancel] …` | List tasks for later, or add, repeat or cancel one |
 | `/work [1-8]` | Work through the queue without questions |

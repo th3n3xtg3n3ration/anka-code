@@ -49,7 +49,7 @@ from anka.agent.excerpts import find_excerpts
 from anka.agent.goal import Goal, describe_goal, parse_goal, run_goal
 from anka.agent.hooks import Hooks
 from anka.agent.images import find_images, image_names
-from anka.agent.instructions import described
+from anka.agent.instructions import Source, described
 from anka.agent.mcp import RESOURCE_MENTION, McpHub, McpResult, prompt_arguments, resources_in
 from anka.agent.notes import NoteError, Notes
 from anka.agent.pages import find_browser
@@ -2822,6 +2822,7 @@ class AnkaInteractiveShell:
         table.add_row(f"  [bold]{t('Total (estimate)')}[/bold]", f"{parts.total:,}")
         self.console.print(t("Estimate: the parts are counted in characters, four to a token."))
         self.console.print(table)
+        self._print_instruction_files(parts.files)
         instructions = [item for item in parts.instructions if item[1] > 0]
         if instructions and sum(tokens for _name, tokens in instructions) > window / 10:
             name = max(instructions, key=lambda item: item[1])[0]
@@ -2837,6 +2838,23 @@ class AnkaInteractiveShell:
             self.console.print(
                 t("The model counted {used} tokens for the last request.", used=f"{used:,}")
             )
+
+    def _print_instruction_files(self, files: List[Source]) -> None:
+        """Name each instruction file in use, and why it is there."""
+        if not files:
+            self.console.print(t("No instruction files are in use"))
+            return
+        self.console.print(t("Instruction files in use:"))
+        for source in files:
+            if source.inside == config_root():
+                why = t("your own file, for every project")
+            elif source.patterns:
+                why = t("for files that match {patterns}", patterns=", ".join(source.patterns))
+            elif source.path.parent == self.agent.root_path:
+                why = t("this folder, from the start")
+            else:
+                why = t("a folder above, from the start")
+            self.console.print(f"  {escape(source.name)} [dim]({escape(why)})[/dim]")
 
     async def _command_clear(self, _argument: str) -> None:
         self.screen.app.renderer.clear()
