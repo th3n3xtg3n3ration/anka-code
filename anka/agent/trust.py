@@ -283,6 +283,9 @@ def earlier_conversations(root: Path, since: float) -> bool:
         sessions = SessionManager().list_sessions(limit=200)
     except (OSError, ValueError, RuntimeError):
         return False
+    # The clock of Windows stands still for 15 ms, and a conversation's time is rounded: at the
+    # same moment it is not an earlier one, so the question is asked.
+    since -= 1e-5
     return any(
         session.workspace == _key(root) and _seconds(session.created_at) < since
         for session in sessions

@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import datetime
 
 import pytest
 
@@ -128,6 +129,14 @@ def test_a_conversation_after_a_no_is_no_yes(project, start):
     start(project, "2")
     talked_in(project)
     assert "AGENTS.md" in start(project, "2")
+
+
+def test_a_conversation_of_the_same_tick_of_the_clock_is_not_an_earlier_one(project):
+    talked_in(project)
+    [session] = SessionManager().list_sessions()
+    made = datetime.fromisoformat(session.created_at).timestamp()
+    assert not trust.earlier_conversations(project, made + 4e-7)
+    assert trust.earlier_conversations(project, made + 0.001)
 
 
 def test_files_that_come_later_into_a_folder_with_conversations_are_asked_about(tmp_path, start):
