@@ -305,6 +305,16 @@ class AnkaCLIConfig(BaseModel):
 
     instructions: InstructionsConfig = Field(default_factory=InstructionsConfig)
 
+    # Globs of files the model must never read, search, list or send. A project adds to them.
+    private_files: List[str] = Field(default_factory=list)
+
+    @field_validator("private_files", mode="after")
+    @classmethod
+    def _globs(cls, value: List[str]) -> List[str]:
+        if any(not isinstance(item, str) or not item.strip() for item in value):
+            raise ValueError("private_files must be a list of file names or patterns")
+        return value
+
     # A repository must not choose where code is sent, what is spent, or which programs start. Nor
     # what shows up on the user's desktop, whether notes are kept, or what the model is told to follow.
 
@@ -365,6 +375,7 @@ class ConfigManager:
         from anka.agent import trust  # Here: the agent itself reads the configuration.
 
         project_rules: Any = None
+        project_private: Any = None
         # Not used until the user has said yes to the project's own files (see anka.agent.trust).
         if self.workspace_config_path.exists() and trust.allowed(self.workspace_path):
             for section, value in self._parse_yaml(self.workspace_config_path).items():
@@ -372,12 +383,23 @@ class ConfigManager:
                     # Kept apart: a project adds rules, it never replaces those of the user.
                     project_rules = value
                     continue
+                if section == "private_files":
+                    project_private = value  # Added to the user's list below, never replacing it.
+                    continue
                 if section in PERSONAL_SETTINGS or section == "project_permissions":
                     continue
                 known = config_dict.get(section)
                 if isinstance(known, dict) and isinstance(value, dict):
                     value = {**known, **value}
                 config_dict[section] = value
+
+        if project_private is not None:
+            if not isinstance(project_private, list):
+                raise ConfigError(f"{self.workspace_config_path}: private_files must be a list")
+            config_dict["private_files"] = [
+                *(config_dict.get("private_files") or []),
+                *project_private,
+            ]
 
         try:
             if project_rules is not None:

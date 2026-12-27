@@ -79,6 +79,7 @@ from anka.gateway import (
     TaskUsage,
 )
 from anka.gateway.router import FREE_MODEL
+from anka.private_files import patterns_for
 from anka.screen.live import LiveWatch
 from anka.workspace import config_root, resolve_workspace_path
 
@@ -1271,6 +1272,8 @@ class AutonomousExecutor:
             # A model named on the command line stays for every job of this run.
             agent.model_pinned = bool(self.model_name)
             agent.toolbox.project = self.project
+            # What the project itself hides may be in a file that the copy does not have.
+            agent.toolbox.private += patterns_for(self.project)
             self.validator.project = self.project
             work = self._work_until_it_holds if self.until else self._work_and_test
             try:

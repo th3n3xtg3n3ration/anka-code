@@ -50,6 +50,7 @@ from anka.github import (
     read_pull_request,
     signed_in_login,
 )
+from anka.private_files import pathspecs, patterns_for
 
 MAX_DIFF_CHARS = 150_000
 MAX_FINDINGS = 10  # Per reviewer.
@@ -206,6 +207,8 @@ def _commit(root: Path, name: str) -> str:
 
 def _diff(root: Path, base: str, head: str) -> str:
     # Git runs no external diff tools or text filters; the code under review is not run.
+    left_out = pathspecs(patterns_for(root))
+    hidden = [".", *left_out] if left_out else []
     return _git(
         root,
         "diff",
@@ -217,6 +220,7 @@ def _diff(root: Path, base: str, head: str) -> str:
         "--dst-prefix=b/",
         f"{base}...{head}",
         "--",
+        *hidden,
         timeout=600.0,
     )
 

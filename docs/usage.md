@@ -2042,3 +2042,17 @@ endpoint refuses requests. `auto_apply` additionally requires the operator to se
 `ANKA_API_ALLOW_AUTO_APPLY=1`.
 
 The API serves one workspace with one token. Do not expose it publicly.
+
+## Files the model must not read
+
+Add `private_files` to your settings file (`anka.yaml`), a list of file names or folders:
+
+```yaml
+private_files:
+  - "*.csv"
+  - secrets
+```
+
+Anka then never reads, searches, lists or attaches those files, and `git_diff` leaves them out.
+Your list cannot be replaced by a project's `.anka.yaml`, which can only add to it. See
+[limits](limits.md#private-files) for what this does not cover.

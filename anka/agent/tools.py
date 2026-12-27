@@ -111,7 +111,6 @@ from anka.cli.config.manager import ConfigError, ConfigManager
 from anka.cli.language import t
 from anka.conversation.tools import (
     MAX_READ_LINES,
-    SENSITIVE_PATHSPECS,
     ToolError,
     WorkspaceTools,
     secret_files,
@@ -451,6 +450,14 @@ class TurnContext:
     action: Optional[Tuple[str, str, bool]] = None
     # Whether the user typed this request in their own words, so that it may ask for an action.
     console: bool = False
+
+
+# Git commands that print the content of committed files, which the sandbox cannot hide.
+GIT_CONTENT = re.compile(
+    r"\bgit(?:\s+-\S+(?:\s+[^\s;&|-]\S*)?)*\s+(?:show|cat-file|blame|annotate|archive|grep|"
+    r"format-patch|diff|diff-\w+|stash|bundle|fast-export|difftool|log\b[^;&|]*?\s(?:-p|-u|"
+    r"--patch\S*|-L\S*|-c|--cc|-G\S*|-S\S*))(?![\w-])"
+)
 
 
 class Toolbox(WorkspaceTools):
@@ -1021,7 +1028,7 @@ class Toolbox(WorkspaceTools):
         command = [*GIT, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--"]
         try:
             result = subprocess.run(
-                [*command, *(_pathspecs(globs) or ["."]), *SENSITIVE_PATHSPECS],
+                [*command, *(_pathspecs(globs) or ["."]), *self._excludes()],
                 cwd=self.root_path,
                 capture_output=True,
                 timeout=20,
@@ -1049,7 +1056,7 @@ class Toolbox(WorkspaceTools):
             command += ["-e", pattern, "--"]
             try:
                 result = subprocess.run(
-                    [*command, *(_pathspecs(files) or ["."]), *SENSITIVE_PATHSPECS],
+                    [*command, *(_pathspecs(files) or ["."]), *self._excludes()],
                     cwd=self.root_path,
                     capture_output=True,
                     timeout=20,
@@ -1402,6 +1409,11 @@ class Toolbox(WorkspaceTools):
         command = str(args["command"]).strip()
         if not command:
             raise ToolError("command must not be empty")
+        if self.private and GIT_CONTENT.search(command):
+            # Git reads committed files from its own store, which the sandbox does not hide.
+            raise ToolError(
+                "with private_files set, git cannot print file contents: use git_diff or read_file"
+            )
         access = str(args.get("access") or "read").lower()
         if access not in ACCESS_LEVELS:
             raise ToolError(f"access must be one of {', '.join(ACCESS_LEVELS)}")
@@ -1608,7 +1620,11 @@ class Toolbox(WorkspaceTools):
         return finished
 
     def _changed_files(self, patterns: str, turn: TurnContext) -> List[str]:
-        changed = [path for path in turn.checkpoint.changed if (self.root_path / path).is_file()]
+        changed = [
+            path
+            for path in turn.checkpoint.changed
+            if (self.root_path / path).is_file() and not self._is_sensitive(path)
+        ]
         return matching(patterns, changed)
 
     def _checkers(self, linters: Optional[Dict[str, str]]) -> List[Checker]:
@@ -1881,7 +1897,9 @@ class Toolbox(WorkspaceTools):
 
         Links to installed packages show a command in a copy where the project itself is.
         """
-        return secret_files(self.root_path, *([self.project] if self.project else []))
+        return secret_files(
+            self.root_path, *([self.project] if self.project else []), private=self.private
+        )
 
     def _visible(self) -> Tuple[List[str], bool]:
         """Return the files whose changes are recorded, and whether those are all."""
