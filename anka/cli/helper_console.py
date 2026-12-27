@@ -7,7 +7,8 @@ Nothing runs without a yes. In a private conversation no helper is read or writt
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator, Optional
 
 from rich.text import Text
 
@@ -148,6 +149,19 @@ async def _work(shell: Any, name: str) -> None:
     await _confirmed_runs(shell, name, None)
 
 
+@asynccontextmanager
+async def _told(shell: Any, name: str) -> AsyncIterator[None]:
+    """Tell the user's hooks that a helper starts and ends its task, also when the task fails."""
+    hooks = shell.agent.toolbox.hooks
+    await hooks.helper(shell.root_path, "helper_start", name)
+    status = "failed"
+    try:
+        yield
+        status = "done"
+    finally:
+        await hooks.helper(shell.root_path, "helper_end", name, status)
+
+
 async def _confirmed_runs(shell: Any, name: str, given: Optional[str]) -> None:
     """Add the given task and work on it, or work on every open task; one yes first."""
     specialist = cli.find(shell.root_path, name)
@@ -161,7 +175,7 @@ async def _confirmed_runs(shell: Any, name: str, given: Optional[str]) -> None:
         shell.console.print(Text(t(NOT_SAID), LOOK.muted))
         return
     if given is None:
-        with shell._beside(t(AT_WORK, name=name)):
+        async with _told(shell, name), shell._beside(t(AT_WORK, name=name)):
             results = await cli.work_open(
                 shell.root_path, specialist, store, shell.gateway, model, budget
             )
@@ -170,7 +184,7 @@ async def _confirmed_runs(shell: Any, name: str, given: Optional[str]) -> None:
             task = cli.add_task(store, given)
         except HelperError as error:
             raise RuntimeError(t(error.template, **error.values)) from error
-        with shell._beside(t(AT_WORK, name=name)):
+        async with _told(shell, name), shell._beside(t(AT_WORK, name=name)):
             results = [
                 await cli.work_one(
                     shell.root_path, specialist, store, shell.gateway, model, budget, task
@@ -226,7 +240,7 @@ async def _goal(shell: Any, name: str, rest: str) -> None:
     if not await shell._confirmed(shown):
         shell.console.print(Text(t(NOT_SAID), LOOK.muted))
         return
-    with shell._beside(t(AT_WORK, name=name)):
+    async with _told(shell, name), shell._beside(t(AT_WORK, name=name)):
         results, ending = await cli.pursue(
             shell.root_path,
             specialist,

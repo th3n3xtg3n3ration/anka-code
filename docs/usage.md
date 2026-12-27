@@ -1491,7 +1491,10 @@ Each hook reads a JSON object from its standard input. It holds `event`,
 `project`, and for tools `tool`, `arguments`, `mode`, and after them `failed`; for
 `done` it holds `status`, `changed`, and `text`. The other events hold these fields:
 `session_start` holds `resumed`, `prompt` holds `mode` and `text`, `needs_input`
-holds `mode`, `kind`, and `title`, and `compact` holds `trigger`.
+holds `mode`, `kind`, and `title`, and `compact` holds `trigger`. `session_end` holds only
+`project`; `helper_start` and `helper_end` hold `helper`, and `helper_end` also `status`
+(`done` or `failed`); `file_changed` holds `path`, relative to the project, and `kind`
+(`created`, `edited` or `deleted`). It never holds the file's content.
 
 - `before_tool`: exit code 0 lets the call happen. Anything else stops it, also when
   the hook is broken or takes longer than 60 seconds, and the model reads what the hook printed.
@@ -1505,10 +1508,22 @@ holds `mode`, `kind`, and `title`, and `compact` holds `trigger`.
 - `prompt` runs for each request that is sent to the model.
 - `needs_input` runs when Anka waits for you, such as for an approval or an answer.
 - `compact` runs when a conversation is summarized, by `/compact` or to make room.
+- `session_end` runs when the console closes. The hooks run together and get five seconds at most.
+- `helper_start` and `helper_end` run when a helper of the console starts and ends a task.
+- `file_changed` runs after Anka changes a file. Its answer is not used, and a hook that waits
+  holds the work for as long as it takes, up to 60 seconds.
 - `permission` runs for each question Anka asks you (an edit, a command, a fetch, a search). It gets
   `kind`, `title`, `detail`, and `needs_user`, and answers `{"decision": "allow"}` or `{"decision": "deny", "reason": "..."}`.
   A hook may allow only what you need not answer: never a deletion, a command outside the sandbox,
   a program, or a tool of another program. A broken hook leaves the question to you.
+
+Hooks of the console are listed and switched with `/hooks`: `/hooks` lists them with a number,
+`/hooks off 2` or `/hooks off done` switches one off, and `/hooks on 2` switches it on again.
+The switch is kept in your own `anka.yaml` under `hooks.disabled`, after a yes. `/hooks new WHAT`
+has the model write one hook from your words as one JSON object with `event`, `tool` (only for
+`before_tool` and `after_tool`) and `command`. Anka shows the event and the exact command and
+saves it to your settings only after a yes; it never runs the command to try it. Hooks come only
+from your own settings: a project cannot add one.
 
 Names of tools can hold `*`, and several are separated by commas. Hooks run
 outside the sandbox with your access, but without your model keys. They apply to
