@@ -93,7 +93,7 @@ async def _menu(shell: Any) -> None:
 
 
 async def _page(shell: Any, name: str) -> None:
-    cli.show_page(shell.console, _store(shell, name), name)
+    cli.show_page(shell.console, _store(shell, name), name, cli.job_of(shell.root_path, name))
     choice = await shell.screen.choose_async(
         t(ACTION),
         [

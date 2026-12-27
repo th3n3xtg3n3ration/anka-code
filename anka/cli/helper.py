@@ -50,6 +50,8 @@ PAGE_NO_GOAL = "No goal set. /helper NAME goal <sentence> sets one."
 PAGE_OPEN = "Open tasks"
 PAGE_DONE = "Last results"
 PAGE_NOTES = "Notes it wrote; they may be out of date"
+PAGE_JOB = "Job: {text}"
+PAGE_COST = "Cost so far: {cost} USD"
 PAGE_NONE = "(none)"
 ASK_RUN = "Run {name}? A paid model may be used, up to {budget} USD in all. Type y to go on: "
 ASK_RUN_FREE = "Run {name}? Type y to go on: "
@@ -115,9 +117,17 @@ def listing(root: Path) -> List[Tuple[str, str, int, str]]:
 SHOWN_STATE = {"open": "open", "doing": "running", "done": "done", "failed": "failed"}
 
 
-def page(store: HelperStore) -> List[str]:
-    """The lines of a helper's page: goal, open tasks, last results, notes."""
+def job_of(root: Path, name: str) -> str:
+    """The job a helper's file gives it, as its description; "" when it is not found."""
+    found = find_specialists(root).get(name.strip().lower())
+    return found.description if found else ""
+
+
+def page(store: HelperStore, job: str = "") -> List[str]:
+    """The lines of a helper's page: job, goal, open tasks, last results, notes, cost."""
     lines: List[str] = []
+    if job:
+        lines.append(t(PAGE_JOB, text=job))
     goal = store.goal()
     if goal:
         lines.append(t(PAGE_GOAL, text=goal["text"]))
@@ -140,6 +150,7 @@ def page(store: HelperStore) -> List[str]:
         lines.append(f"  {t(PAGE_NONE)}")
     lines.append(t(PAGE_NOTES))
     lines += [f"  - {note}" for note in store.notes()] or [f"  {t(PAGE_NONE)}"]
+    lines.append(t(PAGE_COST, cost=f"{store.total_cost():.4f}"))
     return lines
 
 
@@ -251,6 +262,27 @@ async def run_task(
     store.set_state(number, "doing")
     run = HelperRun(store, number)
     usage = TaskUsage()
+    try:
+        return await _run_once(
+            root, specialist, store, gateway, model, budget, task, hint, usage, run
+        )
+    finally:
+        store.add_cost(number, usage.cost_usd)
+
+
+async def _run_once(
+    root: Path,
+    specialist: Specialist,
+    store: HelperStore,
+    gateway: Any,
+    model: str,
+    budget: float,
+    task: Dict[str, Any],
+    hint: str,
+    usage: TaskUsage,
+    run: HelperRun,
+) -> Result:
+    number = task["id"]
     try:
         with tempfile.TemporaryDirectory(prefix="anka-helper-") as folder:
             agent = Agent(
@@ -416,9 +448,9 @@ def say_result(console: Console, result: Result) -> None:
     console.print(Text(shown, style))
 
 
-def show_page(console: Console, store: HelperStore, name: str) -> None:
+def show_page(console: Console, store: HelperStore, name: str, job: str = "") -> None:
     console.print(Text(f"{name}", LOOK.muted))
-    for line in page(store):
+    for line in page(store, job):
         console.print(escape(printable(line)))
 
 
@@ -446,7 +478,7 @@ def add_commands(
         except HelperError as exc:
             console.print(Text(t(exc.template, **exc.values), LOOK.warn))
             raise typer.Exit(code=1) from exc
-        show_page(console, store_of(workspace, name.lower()), name)
+        show_page(console, store_of(workspace, name.lower()), name, job_of(workspace, name))
 
     @helper_app.command("task")
     def helper_task_cmd(

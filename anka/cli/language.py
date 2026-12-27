@@ -272,6 +272,8 @@ TURKISH: Dict[str, str] = {
     "Forget a note": "Bir notu unut",
     "Give a task": "Bir görev ver",
     "Goal: {text}": "Hedef: {text}",
+    "Job: {text}": "İş: {text}",
+    "Cost so far: {cost} USD": "Şimdiye kadar maliyet: {cost} USD",
     "Last results": "Son sonuçlar",
     "No goal set. /helper NAME goal <sentence> sets one.": "Hedef yok. Bir tane koymak için /helper AD goal <cümle>",
     "No task is open for {name}.": "{name} için açık görev yok.",

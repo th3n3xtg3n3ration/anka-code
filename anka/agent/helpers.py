@@ -130,6 +130,10 @@ class HelperStore:
     def goal(self) -> Optional[Dict[str, str]]:
         return self._read()["goal"]
 
+    def total_cost(self) -> float:
+        """What the runs of this helper's tasks cost in all, in USD, as far as they were kept."""
+        return sum(task["cost"] for task in self.tasks())
+
     def last_result(self) -> str:
         """The result of the latest finished task, for lists."""
         finished = [task for task in self.tasks() if task["state"] in FINISHED]
@@ -182,7 +186,14 @@ class HelperStore:
                     raise HelperError(FULL_TASKS, limit=MAX_TASKS)
                 tasks = [task for task in tasks if task is not finished[0]]
             number = max([task["id"] for task in current["tasks"]] + [0]) + 1
-            task = {"id": number, "text": text, "state": state, "result": "", "day": today_text()}
+            task = {
+                "id": number,
+                "text": text,
+                "state": state,
+                "result": "",
+                "day": today_text(),
+                "cost": 0.0,
+            }
             self._write(current, tasks=[*tasks, task])
             return dict(task)
 
@@ -204,6 +215,18 @@ class HelperStore:
             task["owner"] = os.getpid() if state == "doing" else None
             self._write(current, tasks=tasks)
             return dict(task)
+
+    def add_cost(self, number: int, amount: float) -> None:
+        """Add what one run of a task spent. A display figure: a busy file skips it, not the run."""
+        try:
+            with self._locked():
+                current = self._read()
+                found = [task for task in current["tasks"] if task["id"] == number]
+                if found and amount > 0:
+                    found[0]["cost"] = round(found[0]["cost"] + amount, 6)
+                    self._write(current, tasks=current["tasks"])
+        except HelperError:
+            pass
 
     def next_open(self) -> Optional[Dict[str, Any]]:
         for task in self.tasks():
@@ -340,7 +363,15 @@ def _task_of(item: Any) -> Optional[Dict[str, Any]]:
         "result": cleaned(item.get("result") or "")[:MAX_RESULT_CHARS],
         "day": str(item.get("day") or ""),
         "owner": owner if isinstance(owner, int) and not isinstance(owner, bool) else None,
+        "cost": _money_of(item.get("cost")),
     }
+
+
+def _money_of(value: Any) -> float:
+    """A cost in USD from the file; anything that is not a plain number counts as none."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    return float(value) if value > 0 and value < 1e9 else 0.0
 
 
 def _checked_note(text: Any, others: List[str]) -> str:

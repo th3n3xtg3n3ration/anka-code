@@ -551,7 +551,7 @@ per helper; nothing of it goes into the project or to a model except the text of
 
 ```
 /helper                          a list of helpers with their open tasks
-/helper reviewer                 its page: goal, open tasks, last results, notes
+/helper reviewer                 its page: job, goal, open tasks, last results, notes, cost so far
 /helper reviewer Read calc.py    adds the task and works on it now, after a yes
 /helper reviewer later Look at the docs    only adds the task
 /helper reviewer work            does the open tasks one by one, within the budget

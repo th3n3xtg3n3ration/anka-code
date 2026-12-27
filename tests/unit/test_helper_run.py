@@ -528,3 +528,30 @@ def test_a_helper_and_a_reader_of_a_recipe_obey_the_deny_rules_of_the_user(root,
     gateway = ScriptedGateway(steps, "Done.")
     asyncio.run(recipe_cli._reader(root, "scripted", gateway, reader, "Check", 1.0))
     assert 'the rule "cat *"' in str(gateway.requests[-1].messages[-1].content)
+
+
+def test_the_page_shows_the_job_and_what_the_runs_cost(root, monkeypatch):
+    use(
+        monkeypatch,
+        ScriptedGateway(call("task", result="The add is right"), "Checked.", cost_usd=0.01),
+    )
+    assert invoke(root, "task", "reviewer", "Check", "calc.py", "--yes").exit_code == 0
+    page = invoke(root, "show", "reviewer")
+    assert page.exit_code == 0, page.output
+    assert "Job: Reads the project and reports what it finds" in page.output
+    assert "Cost so far: 0.0200 USD" in page.output
+
+
+def test_a_cost_is_only_added_to_its_task_and_a_damaged_one_counts_as_none(root):
+    store = HelperStore(root, "reviewer")
+    first = store.add_task("Look around")
+    store.add_cost(first["id"], 0.25)
+    store.add_cost(first["id"], 0.5)
+    store.add_cost(999, 7.0)  # No such task: nothing changes.
+    store.add_cost(first["id"], -1.0)  # Not a cost.
+    assert store.total_cost() == 0.75
+    document = json.loads(store.path.read_text(encoding="utf-8"))
+    for damaged in ("x", -3, True, 1e12):
+        document["tasks"][0]["cost"] = damaged
+        store.path.write_text(json.dumps(document), encoding="utf-8")
+        assert store.total_cost() == 0.0
