@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: MIT
 """Reading order for a review: changed files in the order a reader can follow them.
 
-A Python file comes after the changed files it imports, so a definition is read before its
-use. Other files keep their path order and come after the Python files. What the reader has
-seen is kept in the git directory of the project, never in the project's files, and a file
-counts as seen only while its content is the same as when it was marked.
+A file comes after the changed files it imports, so a definition is read before its use. Python
+imports are read from the code (relative ones too, inside a package); JavaScript and TypeScript
+count only relative imports such as "./lib", with the usual extensions and index files. Other
+files keep their path order and come after the code files. What the reader has seen is kept in
+the git directory of the project, never in the project's files, and a file counts as seen only
+while its content is the same as when it was marked.
 """
 
 from __future__ import annotations
@@ -13,13 +15,20 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import os
+import re
 import subprocess
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set
 
+from anka.execution.filelock import exclusive
 from anka.github import GitHubError, _run
 
 SEEN_FILE = "anka-review-seen.json"
+LOCK_FILE = "anka-review-seen.lock"
+SCRIPT_SUFFIXES = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")
+# A relative specifier, after import, from, export ... from, or require.
+JS_IMPORT = re.compile(r"\b(?:import|from|require)\s*\(?\s*['\"](\.{1,2}/[^'\"\n]+)['\"]")
 
 
 def _module_names(path: str) -> List[str]:
@@ -31,29 +40,70 @@ def _module_names(path: str) -> List[str]:
     return [name for name in names if name]
 
 
-def _imports(text: str) -> List[str]:
-    """Every module a file imports, with its parents: a.b.c also names a and a.b."""
+def _with_parents(name: str) -> List[str]:
+    """a.b.c also names a and a.b: importing a submodule runs its parents first."""
+    pieces = name.split(".")
+    return [".".join(pieces[:size]) for size in range(1, len(pieces) + 1)]
+
+
+def _python_imports(path: str, text: str) -> List[str]:
+    """Every dotted module a file imports, relative imports resolved against its package."""
     try:
         tree = ast.parse(text)
     except SyntaxError:
         return []  # A broken file has no readable imports; it is ordered by its path.
+    package = path.split("/")[:-1]
     found: List[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             found.extend(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            found.append(node.module)
-            found.extend(f"{node.module}.{alias.name}" for alias in node.names)
+            continue
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        if node.level:
+            # One dot is this package; each more dot goes one level up. Too many: not ours.
+            if node.level - 1 > len(package):
+                continue
+            base = package[: len(package) - (node.level - 1)]
+        else:
+            base = []
+        module = base + (node.module.split(".") if node.module else [])
+        if module:
+            found.append(".".join(module))
+        found.extend(".".join(module + [alias.name]) for alias in node.names)
     result: List[str] = []
     for name in found:
-        pieces = name.split(".")
-        result.extend(".".join(pieces[:size]) for size in range(1, len(pieces) + 1))
+        result.extend(_with_parents(name))
     return result
+
+
+def _normal(path: str) -> str:
+    """Joins and removes . and .. from a repository path, always with forward slashes."""
+    return os.path.normpath(path).replace(os.sep, "/")
+
+
+def _js_imports(path: str, text: str, names: Set[str]) -> Set[str]:
+    """Changed files a JavaScript or TypeScript file imports with a relative specifier."""
+    folder = os.path.dirname(path)
+    found: Set[str] = set()
+    for spec in JS_IMPORT.findall(text):
+        target = _normal(os.path.join(folder, spec))
+        candidates = [target]
+        if not target.endswith(SCRIPT_SUFFIXES):
+            candidates += [target + suffix for suffix in SCRIPT_SUFFIXES]
+            candidates += [f"{target}/index{suffix}" for suffix in SCRIPT_SUFFIXES]
+        for candidate in candidates:
+            if candidate in names:
+                found.add(candidate)
+                break
+    found.discard(path)
+    return found
 
 
 def reading_order(files: Dict[str, str]) -> List[str]:
     """The paths in reading order. Cycles are broken by path, so every file comes out once."""
     python = sorted(path for path in files if path.endswith(".py"))
+    scripts = sorted(path for path in files if path.endswith(SCRIPT_SUFFIXES))
     owner: Dict[str, str] = {}
     for path in python:
         for name in _module_names(path):
@@ -61,14 +111,17 @@ def reading_order(files: Dict[str, str]) -> List[str]:
 
     needs: Dict[str, List[str]] = {}
     for path in python:
-        deps = {owner[name] for name in _imports(files[path]) if name in owner}
+        deps = {owner[name] for name in _python_imports(path, files[path]) if name in owner}
         deps.discard(path)
         needs[path] = sorted(deps)
+    script_names = set(scripts)
+    for path in scripts:
+        needs[path] = sorted(_js_imports(path, files[path], script_names))
 
     order: List[str] = []
-    done: set = set()
+    done: Set[str] = set()
 
-    def visit(path: str, active: set) -> None:
+    def visit(path: str, active: Set[str]) -> None:
         # A file in the middle of being visited is part of a cycle; it is not waited for again.
         if path in done or path in active:
             return
@@ -79,9 +132,9 @@ def reading_order(files: Dict[str, str]) -> List[str]:
         done.add(path)
         order.append(path)
 
-    for path in python:
+    for path in python + scripts:
         visit(path, set())
-    order.extend(sorted(path for path in files if not path.endswith(".py")))
+    order.extend(sorted(path for path in files if path not in done))
     return order
 
 
@@ -89,13 +142,22 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()
 
 
-def _seen_path(root: Path) -> Optional[Path]:
-    """The file in the git directory; none when the project is not a git repository."""
+def _git_file(root: Path, name: str) -> Optional[Path]:
+    """A file in the git directory, found by git itself: in a worktree .git is a file, not a folder."""
     try:
-        git_dir = Path(_run(["git", "rev-parse", "--absolute-git-dir"], root).strip())
+        answer = _run(["git", "rev-parse", "--git-path", name], root).strip()
     except GitHubError:  # Not a repository, or git is missing: nothing to remember in.
         return None
-    return git_dir / SEEN_FILE if git_dir.is_dir() else None
+    if not answer:
+        return None
+    path = Path(answer)
+    if not path.is_absolute():
+        path = Path(root) / path
+    return path if path.parent.is_dir() else None
+
+
+def _seen_path(root: Path) -> Optional[Path]:
+    return _git_file(root, SEEN_FILE)
 
 
 def load_seen(root: Path) -> Dict[str, str]:
@@ -113,15 +175,20 @@ def load_seen(root: Path) -> Dict[str, str]:
 
 
 def mark_seen(root: Path, texts: Dict[str, str]) -> None:
-    """Remember the given files as seen. The file is replaced in one piece, never half written."""
+    """Remember the given files as seen. Two consoles marking at once keep both: the lock
+    covers the read and the write, and the file is replaced in one piece, never half written."""
     path = _seen_path(root)
     if path is None:
         return
-    seen = load_seen(root)
-    seen.update({name: _digest(text) for name, text in texts.items()})
-    temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(seen, indent=2, sort_keys=True), encoding="utf-8")
-    temp.replace(path)
+    lock = _git_file(root, LOCK_FILE)
+    if lock is None:
+        return
+    with exclusive(lock):
+        seen = load_seen(root)
+        seen.update({name: _digest(text) for name, text in texts.items()})
+        temp = path.with_suffix(".tmp")
+        temp.write_text(json.dumps(seen, indent=2, sort_keys=True), encoding="utf-8")
+        temp.replace(path)
 
 
 def is_seen(seen: Dict[str, str], path: str, text: str) -> bool:
@@ -158,3 +225,27 @@ def guide(root: Path, base: Optional[str] = None) -> List[tuple]:
     texts = changed_texts(root, base or _default_branch(root))
     seen = load_seen(root)
     return [(path, is_seen(seen, path, texts[path])) for path in reading_order(texts)]
+
+
+def guide_lines(root: Path, words: List[str], base: Optional[str] = None) -> List[str]:
+    """The console's answer to /guide: the list, or `mark FILE...` to remember files as seen."""
+    if words[:1] == ["mark"]:
+        texts = changed_texts(root, base or _default_base(root))
+        chosen = {name: texts[name] for name in words[1:] if name in texts}
+        mark_seen(root, chosen)
+        return [f"Marked as seen: {len(chosen)}"]
+    rows = guide(root, base)
+    if not rows:
+        return ["Nothing changed against the default branch"]
+    lines = [f"Reading order: {len(rows)} files"]
+    lines += [
+        f"{number:>3}. {'Seen' if seen else 'New':<5} {path}"
+        for number, (path, seen) in enumerate(rows, 1)
+    ]
+    return lines
+
+
+def _default_base(root: Path) -> str:
+    from anka.review_pr import _default_branch
+
+    return _default_branch(root)

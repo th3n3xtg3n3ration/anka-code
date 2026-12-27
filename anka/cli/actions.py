@@ -43,6 +43,9 @@ ACTIONS: Dict[str, Action] = {
     "point_again": Action("/point", "again", SHOW, "", small_only=True),
     "context": Action("/context", "", SHOW, ""),
     "diff": Action("/diff", "", SHOW, "uncommitted changes"),
+    "review_guide": Action(
+        "/guide", "", SHOW, "changed files in reading order; mark FILE: seen", True
+    ),
     "programs": Action("/programs", "", SHOW, "still running"),
     "queue_list": Action("/queue", "", SHOW, ""),
     "memory_list": Action("/memory", "", SHOW, "project notes"),

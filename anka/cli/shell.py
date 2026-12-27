@@ -158,10 +158,12 @@ from anka.execution.validation import (
 from anka.execution.worker import TaskWorker
 from anka.gateway import EFFORTS, AIGateway, TaskUsage, free, ledger, resolve_default_model
 from anka.gateway.router import FREE_MODEL, ROLE_LABELS, endpoint_models, save_model
-from anka.github import read_failed_checks
+from anka.github import GitHubError, read_failed_checks
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
 from anka.models.adapters.local_ollama import list_local_models
 from anka.pull_comments import read_pull_comments
+from anka.review_guide import guide_lines
+from anka.review_pr import ReviewError
 from anka.screen.live import LiveWatch
 from anka.workspace import config_root
 
@@ -1591,6 +1593,15 @@ class AnkaInteractiveShell:
             self.console.print(f"[red]{escape(str(exc))}[/red]")
             return
         self.console.print(f"[dim]{t('Anka Desktop is opening.')}[/dim]")
+
+    async def _command_guide(self, argument: str) -> None:
+        # The reading order of this branch, and marks: the reader's memory is in the git folder.
+        try:
+            lines = await asyncio.to_thread(guide_lines, self.root_path, argument.split())
+        except (GitHubError, ReviewError) as exc:
+            raise RuntimeError(str(exc)) from exc
+        for line in lines:
+            self.console.print(line, markup=False, highlight=False)
 
     async def _command_diff(self, _argument: str) -> None:
         status = self._git("status", "--short")

@@ -134,6 +134,13 @@ COMMAND_LIST = (
         "[command] [-- task] | clear",
     ),
     Command("/diff", "Show uncommitted changes", "Project", anytime=True),
+    Command(
+        "/guide",
+        "Changed files in reading order; mark: remember files as seen",
+        "Project",
+        "[mark FILE...]",
+        anytime=True,
+    ),
     Command("/desktop", "Open Anka Desktop, a window for this project", "Project"),
     Command(
         "/point",

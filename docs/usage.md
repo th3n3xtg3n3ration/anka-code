@@ -1328,10 +1328,14 @@ has uncommitted changes. `--json` adds a `fix` object, and each finding has a `f
 
 `anka review-guide` lists the files of this branch against `--base` in the order to read them:
 a file that imports another changed file comes after it, so a definition is read before its use.
-Other files come after the Python files, in path order. Each file shows `Seen` or `New`.
+Relative imports count too, inside a package. JavaScript and TypeScript count only relative
+imports such as `./lib`, with their usual extensions and `index` files. Other files come after the
+code files, in path order. Each file shows `Seen` or `New`. In the console, `/guide` does the same,
+and a sentence such as "walk me through the changes" starts it.
 
-`anka review-guide --mark lib.py` remembers a file as seen. The memory is kept in the git
-directory of the project (`.git/anka-review-seen.json`), not in the files, and a file that changes
+`anka review-guide --mark lib.py` (or `/guide mark lib.py`) remembers a file as seen. The memory is
+kept in the git directory of the project (`git rev-parse --git-path`, so a worktree has its own),
+not in the files, and a file that changes
 after it was marked shows as `New` again. Outside a git repository the command says so and stops.
 
 ### Reviewing pull requests in GitHub Actions

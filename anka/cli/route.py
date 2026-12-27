@@ -146,6 +146,9 @@ no, put the undone change back -> redo
 which request wrote line 40 of app.py? -> why
 one more time please -> retry
 what did you change? -> diff
+walk me through the changes -> review_guide
+mark app.py as seen -> review_guide mark app.py
+değişiklikleri sırayla göster -> review_guide
 is something still running? -> programs
 şu an ne yapıyorsun? -> activity
 how far are you? -> activity

@@ -2974,6 +2974,7 @@ TURKISH: Dict[str, str] = {
     "Seen": "Gördüm",
     "New": "Yeni",
     "Marked as seen: {count}": "Gördü olarak işaretlendi: {count}",
+    "Changed files in reading order; mark: remember files as seen": "Değişen dosyalar okuma sırasıyla; mark: dosyayı gördüm diye hatırla",
     "This folder is not a git repository": "Bu klasör bir git deposu değil",
     "Nothing changed against {base}": "{base} ile karşılaştırınca bir değişiklik yok",
 }
