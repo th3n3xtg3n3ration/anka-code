@@ -17,7 +17,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
-from anka.agent import examples
+from anka.agent import examples, styles
 from anka.agent.arguments import tool_name
 from anka.agent.checks import (
     LAX_TESTS,
@@ -398,6 +398,8 @@ class Agent:
         self._replacement = ""
         # "low", "medium" or "high" for every request; empty leaves it to the model.
         self.effort = ""
+        # The reply style in force; see anka.agent.styles. Changes only the wording.
+        self.style = ""
         # True when the user named the model of this agent with --model: no job takes another.
         self.model_pinned = False
         # Who hears that a model takes no effort setting; a helper passes it on.
@@ -608,6 +610,11 @@ class Agent:
         """Let the model know about something that happened outside its tools."""
         if self.messages:
             self.messages.append(AnkaMessage(MessageRole.USER, f"[Note: {text}]"))
+
+    def _styled(self, system: str) -> str:
+        """The style goes last, after every rule and note: it changes the wording of answers only."""
+        block = styles.block(self.style)
+        return f"{system}\n\n{block}" if block else system
 
     def notes_changed(self) -> None:
         """Take over what the user did to the notes: a removed one must not stay in the prompt."""
@@ -1576,6 +1583,7 @@ class Agent:
                 system = f"{system}\n\n{PAGE_NOTE}"
             if as_text:
                 system = f"{system}\n\n{text_protocol(tools)}"
+            system = self._styled(system)
             try:
                 response = await self._answer(
                     GatewayRequest(
@@ -1766,7 +1774,7 @@ class Agent:
         response = await self.gateway.execute_request(
             GatewayRequest(
                 messages=messages,
-                system_prompt=f"{self.system_prompt}\n\n{ASIDE_NOTE}".strip(),
+                system_prompt=self._styled(f"{self.system_prompt}\n\n{ASIDE_NOTE}".strip()),
                 model_name=model,
                 max_tokens=2_048,
                 tools=[],

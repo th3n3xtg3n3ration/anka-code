@@ -29,7 +29,17 @@ BY_HAND = ("endpoints", "mcp_servers")
 # Certainly harmless: nothing starts, sends, spends or lets anything through.
 # private_files only hides files from the model, so it lets nothing through either.
 HARMLESS = frozenset(
-    {"effort", "notify", "notify_sound", "desktop_close", "editing", "private_files"}
+    {
+        "effort",
+        "notify",
+        "notify_sound",
+        "desktop_close",
+        "editing",
+        "private_files",
+        "keys",
+        "status_line",
+        "style",
+    }
 )
 # Settings that the running console reads again at once; the others take effect at the next start.
 LIVE_SETTINGS = frozenset({"budget.max_usd_per_task", "effort", "git.auto_commit", "stay_awake"})

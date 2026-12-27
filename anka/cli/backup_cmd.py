@@ -50,6 +50,7 @@ FOLDERS: Dict[str, Optional[Tuple[str, ...]]] = {
     "recipes": (".md",),
     "agents": (".md", ".json"),
     "commands": (".md",),
+    "styles": (".md",),
     "skills": None,
     "sessions": (".json",),
 }

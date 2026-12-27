@@ -44,6 +44,7 @@ from rich.padding import Padding
 from rich.text import Text
 
 from anka import __version__
+from anka.cli import keys_console, status_line
 from anka.cli.commands import COMMAND_LIST, COMMANDS, COMMON, KEYS, find_commands
 from anka.cli.language import t
 from anka.cli.ui import drafts
@@ -262,9 +263,16 @@ class TerminalComposer:
         prompt_input: Any = None,
         prompt_output: Any = None,
         vim: bool = False,
+        keys: Optional[Dict[str, str]] = None,
+        status_fields: Optional[List[str]] = None,
     ) -> None:
         self.state = state
         self.vim = vim
+        # The user's own keys (anka.cli.keys_console) and status line fields; None is the default.
+        self.keys: Dict[str, str] = dict(keys or {})
+        self.status_fields: Optional[List[str]] = (
+            None if status_fields is None else list(status_fields)
+        )
         self.root_path = root_path.resolve()
         self.console = console or Console()
         self.completer = AnkaCompleter(
@@ -442,6 +450,10 @@ class TerminalComposer:
         if time.monotonic() < self._exit_armed_until:
             return [("class:warn", t("Press Ctrl+C again to leave"))]
         state, width = self.state, self._columns()
+        fields = getattr(self, "status_fields", None)
+        if fields is not None:
+            line = status_line.text(state, fields)
+            return [("class:muted", f"  {clip(line, self._room())}")]
         hint = self.status().hint
         mode = t(MODES[state.mode])
         left = hint or mode + ("  ⇧Tab" if width >= 60 else "")
@@ -681,7 +693,7 @@ class TerminalComposer:
                 buffer.insert_text(" ")
 
         @bindings.add("escape", "enter")
-        @bindings.add("c-j")
+        @bindings.add(keys_console.key_for(self.keys, "newline"))
         def _newline(_event) -> None:
             buffer.insert_text("\n")
 
@@ -697,11 +709,11 @@ class TerminalComposer:
         def _mode(_event) -> None:
             self.state.cycle_mode()
 
-        @bindings.add("c-l")
+        @bindings.add(keys_console.key_for(self.keys, "clear"))
         def _clear(event) -> None:
             event.app.renderer.clear()
 
-        @bindings.add("c-s")
+        @bindings.add(keys_console.key_for(self.keys, "draft"))
         def _draft(_event) -> None:
             self._put_aside()
 

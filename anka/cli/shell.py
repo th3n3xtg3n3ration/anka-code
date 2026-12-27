@@ -69,11 +69,14 @@ from anka.cli import (
     helper_console,
     hooks_console,
     import_session,
+    keys_console,
     language,
     log_cmd,
     parts_console,
     recipe_console,
     route,
+    status_line,
+    style_console,
     update,
     ways,
     when,
@@ -251,6 +254,10 @@ class AnkaInteractiveShell:
         self.effort = self.cfg.effort
         # What was sent, and the part of it that the user typed.
         self.last_request: Tuple[str, str] = ("", "")
+        # The user's keys and status line, with what was not usable; told once at start.
+        self.key_resolved = keys_console.resolve(self.cfg.keys)
+        self.status_resolved = status_line.resolve(self.cfg.status_line)
+        self.key_notes = [*self.key_resolved.notes, *self.status_resolved.notes]
         self.screen = Screen(
             ComposerState(
                 workspace_name=self.root_path.name,
@@ -261,6 +268,8 @@ class AnkaInteractiveShell:
             self.root_path,
             self.console,
             vim=self.cfg.editing == "vim",
+            keys=self.key_resolved.own,
+            status_fields=self.status_resolved.fields,
             arguments={
                 "/model": lambda: [*self._usable_models(), "auto"],
                 "/mode": lambda: MODES,
@@ -342,6 +351,7 @@ class AnkaInteractiveShell:
             notes=self.notes,
         )
         self.agent.effort = self.effort
+        self.agent.style = self.cfg.style if isinstance(self.cfg.style, str) else "off"
         self.agent.toolbox.offer_console = True
         self.agent.toolbox.browser = find_browser(self.cfg.browser)
         # How many steps show progress now; Escape reaches them while there is one.
@@ -390,6 +400,8 @@ class AnkaInteractiveShell:
         self.agent.checkpoints.clear_abandoned()
         self._refresh_state()
         self._welcome()
+        for note in self.key_notes:
+            self.console.print(Text(printable(note), LOOK.warn))
         self.away_since = away.visit_since(self.root_path)
         notice = away.arrival(self.root_path, self.away_since)
         if notice:
@@ -1094,6 +1106,15 @@ class AnkaInteractiveShell:
 
     async def _command_hooks(self, argument: str) -> None:
         await hooks_console.command(self, argument)
+
+    async def _command_keys(self, argument: str) -> None:
+        keys_console.command(self, argument)
+
+    async def _command_statusline(self, argument: str) -> None:
+        await status_line.command(self, argument)
+
+    async def _command_style(self, argument: str) -> None:
+        await style_console.command(self, argument)
 
     def _tell_session_end(self) -> None:
         """The user's hooks hear that the console closes. They have five seconds; the exit goes on."""
