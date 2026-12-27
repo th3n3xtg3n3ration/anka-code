@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from anka.agent.prompts import CONSOLE_NOTE
-from anka.cli import route
+from anka.cli import actions, route
 from anka.execution.validation import WorkspaceValidator
 from anka.protocols.messages import MessageRole
 from tests.scripted import MODEL, ScriptedGateway, call
@@ -488,3 +488,28 @@ def test_what_to_watch_comes_from_the_request_itself(text, expected):
     assert route.watched(text) == expected
     built = route.build(("watch", "anything else"), text)
     assert built == (("watch", expected) if expected else None)
+
+
+@pytest.mark.parametrize(
+    "reply, text, expected",
+    [
+        ("helper okur", "okur calc.py dosyasını anlatsın", "/helper okur okur calc.py dosyasını"),
+        ("helper", "let a helper look at it", None),
+        ("helper reviewer", "let somebody check it", None),  # A name that nobody said.
+        ("helper_show", "hangi yardımcılarım var?", "/helper"),
+        ("helper_new", "make a helper for the docs", "/helper new make a helper for the docs"),
+        ("find cache", "where did we talk about the Cache?", "/find cache"),
+        ("find migration", "where did we talk about it?", None),
+        ("setting budget.max_usd_per_task 2", "at most 2 dollars", "/config budget.max_usd"),
+        ("setting budget.max_usd_per_task 20", "at most 2 dollars", None),
+        ("setting budget.none 2", "at most 2 dollars", None),
+        ("logout openai", "forget my OpenAI key", "/logout openai"),
+        ("logout openai", "forget my key", None),
+    ],
+)
+def test_helpers_words_settings_and_keys_only_as_the_user_said_them(reply, text, expected):
+    found = route.parse(reply, text)
+    if expected is None:
+        assert found is None
+    else:
+        assert actions.describe(*found).startswith(expected)

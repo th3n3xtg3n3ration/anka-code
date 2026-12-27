@@ -14,10 +14,23 @@ New for you:
 - **The window catches up.** Drop or paste pictures and PDF files into Anka Desktop, choose the model
   beside the box, search, open and delete earlier conversations. It asks, like the console, before a
   new project's own instructions count.
+- **Helpers that remember.** `/helper reviewer Check calc.py` gives work to a named agent with its own
+  job, its own notes and its own task list. Next week it still knows what it learned about your
+  project. Give it a goal and it goes on in rounds, five at most. "Make me a helper that watches the
+  docs" writes one; a private conversation keeps nothing of it.
+- **Ask Anka about Anka.** `anka help WORDS`, or a plain question in the console, looks into Anka's own
+  guide instead of guessing.
+- **`/find WORDS`** searches the open conversation: requests, answers, and the whole output of commands,
+  also what a summary left out.
+- **Settings without a file.** `/config budget.max_usd_per_task 2` changes one value, shows the old one
+  and asks when it could cost money or loosen a guard; `/config undo` takes it back.
+- **`/logout PROVIDER`** and `anka auth remove` delete a saved key after a yes.
+- Pictures that are too large are made smaller on Linux and Windows as well, when Pillow is installed.
 
 Changed:
 
 - A saved conversation that another console or window has open is not deleted, on Windows as well.
+- `anka help` with words searches the guide; `anka --help` still lists the commands.
 - In a narrow window the changes wait behind a button instead of making the page scroll sideways.
 
 ## 0.33.0 (2026-12-27)

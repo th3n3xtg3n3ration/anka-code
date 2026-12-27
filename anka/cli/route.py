@@ -18,6 +18,7 @@ from typing import Callable, Collection, Optional, Tuple
 from anka.agent.engine import THINKING
 from anka.agent.specs import NAME as SPEC_NAME
 from anka.cli import actions, language
+from anka.cli.settings import leaves
 from anka.gateway.base import GatewayRequest
 from anka.gateway.metering import TaskUsage
 from anka.gateway.router import FREE_MODEL
@@ -95,6 +96,12 @@ model - use another model
 recipe - run a saved recipe, or show which there are; add its name if it is said: recipe release
 recipe_new - write a new recipe, a plan of steps that can be run again
 recipe_go_on - go on with the recipe that stopped
+helper - give work to a named helper; add its name: helper reviewer
+helper_new - make a new helper with its own job
+helper_show - show the helpers, or what one helper knows; add its name if it is said
+find - look for words in what was said in this conversation; add the words: find migration
+setting - change a setting of this console, such as the spending limit; add key and value: setting budget.max_usd_per_task 2
+logout - forget the saved key of a model provider; add its name: logout openai
 init - write AGENTS.md, the project's instructions
 spec - work with spec files
 spec_check - check each requirement of a spec with generated inputs; add its name: spec_check login
@@ -135,6 +142,16 @@ show my recipes -> recipe
 go on with the unfinished recipe -> recipe_go_on
 make a recipe that updates the packages -> recipe_new
 add a recipe page to the food site -> none
+ask the reviewer helper to look at calc.py -> helper reviewer
+okur yardımcısına söyle, testleri incelesin -> helper okur
+yardımcılarım kimler? -> helper_show
+make me a helper that watches the docs -> helper_new
+where did we talk about the migration? -> find migration
+where is the parser defined? -> none
+spend at most 3 dollars per task -> setting budget.max_usd_per_task 3
+set the timeout in config.py to 5 -> none
+forget my openai key -> logout openai
+write a helper function for dates -> none
 bütün projelerimde neler sürüyor? -> all
 do this later: update the docs -> queue_add
 look my work over for mistakes -> review
@@ -180,6 +197,11 @@ If it names a part of their program or page (a button, function, page, test, par
 Reply with one word: console or code."""
 
 # "Recipe" is also a word of cooking pages, and "write a recipe" sounds like writing code.
+CHECK_HELPER = """This coding agent has helpers: named agents with their own job that remember what they learned. In Turkish: yardımcı. A user typed a request to it. What is it about?
+console - the agent's helpers: give one a task, show them, or make a new one
+code - helpers in the user's own program: a helper function, class, module or file
+Reply with one word: console or code."""
+
 CHECK_RECIPE = """This coding agent has recipes: saved plans of steps that it can run again. In Turkish: tarif. A user typed a request to it. What is it about?
 console - the agent's recipes: run one, show them, continue one, or write a new one
 code - recipes in the user's own program or page: a recipe page, list, model, table, method, or food
@@ -210,10 +232,13 @@ MODEL_ARGUMENT = frozenset(
         "fork",
         "delete_chat",
         "recipe",
+        "find",
+        "setting",
+        "logout",
     }
     | {"undo_number", "resume_from"}
 )
-USER_WORDS = frozenset({"plan", "recipe_new", "queue_add", "remember", "side"})
+USER_WORDS = frozenset({"plan", "recipe_new", "helper_new", "queue_add", "remember", "side"})
 # Asked about although a strong model's choice would run: a wrong undo or new loses work, and
 # the others are named like things people have built ("rename cart.py", "add a dark theme").
 ASKED = frozenset(
@@ -355,6 +380,18 @@ def build(
     elif name == "recipe":  # Only a name that the user said; without one the console shows all.
         said = argument.partition(" ")[0]
         argument = said if re.search(rf"(?<!\w){re.escape(said)}(?!\w)", text) else ""
+    elif name in ("helper", "helper_show"):  # The name the user said, then the user's words.
+        said = argument.partition(" ")[0].lower()
+        if not said or not _says(text, said):
+            return None if name == "helper" else ("helper_show", "")
+        argument = f"{said} {text}" if name == "helper" else said
+    elif name in ("find", "logout"):  # Only words that stand in the request.
+        if not _says(text, argument):
+            return None
+    elif name == "setting":  # A key there is, and a value that stands in the request.
+        key, _, value = argument.partition(" ")
+        if key not in leaves() or not _says(text, value):
+            return None
     elif name == "effort":
         argument = argument.lower() if argument.lower() in EFFORTS else ""
     elif name == "comments":
@@ -369,6 +406,12 @@ def build(
     if actions.problem(name, argument):
         return None
     return name, argument
+
+
+def _says(text: str, words: str) -> bool:
+    """Whether a request has these words, as whole words and whatever their case."""
+    found = rf"(?<!\w){re.escape(words.strip())}(?!\w)"
+    return bool(words.strip()) and re.search(found, text, re.IGNORECASE) is not None
 
 
 OTHER_AGENTS = re.compile(r"\b(claude|codex)\b", re.IGNORECASE)
@@ -429,6 +472,8 @@ def parse(reply: str, text: str, tests: str = "") -> Optional[Tuple[str, str]]:
 def _second_question(name: str) -> str:
     if name == "why":
         return CHECK_WHY
+    if name.startswith("helper"):
+        return CHECK_HELPER
     return CHECK_RECIPE if name.startswith("recipe") else CHECK.format(what=_meaning(name))
 
 

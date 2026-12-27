@@ -36,7 +36,7 @@ class Action:
 
 
 ACTIONS: Dict[str, Action] = {
-    "status": Action("/status", "", SHOW, "model and safety settings, not git"),
+    "status": Action("/status", "", SHOW, "model and safety, not git"),
     "usage": Action("/usage", "", SHOW, "tokens and cost"),
     "desktop": Action("/desktop", "", SHOW, ""),
     "point": Action("/point", "", ASK, "page element: selector, again", True),
@@ -56,7 +56,7 @@ ACTIONS: Dict[str, Action] = {
     "copy": Action("/copy", "", SHOW, "answer; or: code", True),
     "copy_code": Action("/copy", "code", SHOW, "", small_only=True),
     "activity": Action("/activity", "", SHOW, "what you do now"),
-    "plan": Action("/plan", "", WORK, "think a change through, change nothing: request", True),
+    "plan": Action("/plan", "", WORK, "think, change nothing: request", True),
     "review": Action("/review", "", WORK, "find bugs: branch, focus", True),
     "commit": Action("/commit", "", WORK, "commit changes: hint", True),
     "pr": Action("/pr", "", WORK, "open pull request: hint", True),
@@ -69,7 +69,7 @@ ACTIONS: Dict[str, Action] = {
         "/away",
         "",
         SHOW,
-        "news since last visit: 3h, yesterday",
+        "news: 3h, yesterday",
         True,
     ),
     "spec": Action("/spec", "", WORK, "spec: new, run, update", True),
@@ -80,7 +80,7 @@ ACTIONS: Dict[str, Action] = {
         "test a spec: name",
         True,
     ),
-    "compact": Action("/compact", "", WORK, "summarize conversation", True),
+    "compact": Action("/compact", "", WORK, "summarize", True),
     "unsummarize": Action("/unsummarize", "", ASK, "undo the summary"),
     "rename": Action("/rename", "", WORK, "title conversation: title", True),
     "language": Action("/language", "", WORK, "console language: code", True),
@@ -90,20 +90,20 @@ ACTIONS: Dict[str, Action] = {
     "together": Action("/together", "", SHOW, "bring copies together: names", True),
     "race": Action("/race", "", SHOW, "models race on a task: a,b task", True),
     "undo": Action("/undo", "", ASK, "take back changes"),
-    "undo_number": Action("/undo", "", ASK, "take back one earlier request: number", True),
+    "undo_number": Action("/undo", "", ASK, "one earlier request: number", True),
     "redo": Action("/redo", "", ASK, "undo the undo"),
-    "rewind": Action("/rewind", "", ASK, "go back to earlier request"),
-    "why": Action("/why", "", SHOW, "which request wrote lines: file:12-20", True),
+    "rewind": Action("/rewind", "", ASK, "earlier request"),
+    "why": Action("/why", "", SHOW, "who wrote lines: file:12-20", True),
     "side": Action("/side", "", ASK, "ask aside: question, back, drop", True),
     "side_back": Action("/side", "back", ASK, "", small_only=True),
     "side_drop": Action("/side", "drop", ASK, "", small_only=True),
     "new": Action("/new", "", ASK, "new conversation"),
-    "private": Action("/new", "private", ASK, "conversation that is not kept"),
-    "delete_chat": Action("/resume", "delete ", ASK, "delete earlier conversation: words", True),
-    "resume": Action("/resume", "", ASK, "continue earlier: session", True),
+    "private": Action("/new", "private", ASK, "not kept"),
+    "delete_chat": Action("/resume", "delete ", ASK, "words", True),
+    "resume": Action("/resume", "", ASK, "earlier chat", True),
     "resume_from": Action("/resume", "from ", ASK, "claude or codex", True),
     "fork": Action("/fork", "", ASK, "copy before request N: number, text", True),
-    "ways": Action("/ways", "", SHOW, "compare ways"),
+    "ways": Action("/ways", "", SHOW, ""),
     "keep": Action("/keep", "", ASK, "keep copy"),
     "keep_first": Action("/keep", "first", ASK, ""),
     "loop": Action("/loop", "", ASK, "repeat on timer: 5m request", True),
@@ -115,6 +115,13 @@ ACTIONS: Dict[str, Action] = {
     "recipe": Action("/recipe", "", ASK, "", True),
     "recipe_new": Action("/recipe", "new ", ASK, "", True, small_only=True),
     "recipe_go_on": Action("/recipe", "continue", ASK, "", small_only=True),
+    "helper": Action("/helper", "", ASK, "name, task", True),
+    "helper_new": Action("/helper", "new ", ASK, "", True, small_only=True),
+    "helper_show": Action("/helper", "", SHOW, "", True, small_only=True),
+    "find": Action("/find", "", SHOW, "words in this chat", True),
+    "setting": Action("/config", "", ASK, "change: key value", True),
+    # Asks by itself, whoever starts it.
+    "logout": Action("/logout", "", SHOW, "forget key: provider", True),
     "work": Action("/work", "", ASK, "run queued tasks: how many", True),
     "queue_add": Action("/queue", "add ", ASK, "queue task: task", True),
     "queue_cancel": Action("/queue", "cancel ", ASK, "number", True),
@@ -151,6 +158,10 @@ def problem(name: str, argument: str) -> str:
             return "watch takes checks, pr 12, file <path> or command <command>, then -> request"
     if name == "choice" and not argument.isdigit():
         return "choice takes the number of a choice, such as 1"
+    if name in ("find", "logout", "helper_new") and not argument:
+        return f"{name} needs its words"
+    if name == "setting" and len(argument.split()) < 2:
+        return "setting needs the key and its new value, such as budget.max_usd_per_task 2"
     if name == "copy" and argument not in ("", "code") and not argument.isdigit():
         return "copy takes nothing, code, or how many answers back"
     if name == "point" and argument != "again" and len(argument.split()) < 2:
