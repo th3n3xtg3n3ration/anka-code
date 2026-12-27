@@ -72,6 +72,8 @@ from anka.agent.subagents import (
     SubAgent,
     SubAgentLedger,
     answer_note,
+    repeated,
+    same_task,
     started_note,
     write_tools,
 )
@@ -411,6 +413,8 @@ class Agent:
         self.subagents = SubAgentLedger()
         # Reading helpers that work while the agent goes on; see ask_agent's wait.
         self.background = Background()
+        # What the user asked in this request, and where its messages begin: see _pointless.
+        self._asked, self._asked_from = "", 0
         self.at_once = MAX_PARALLEL  # Sub-agents running side by side; see agents.at_once.
         # Per request: how often the reply was cut off, and whether the intent note was given.
         self._cut_offs = 0
@@ -683,6 +687,7 @@ class Agent:
             self.toolbox.ask_specialist = lambda agent, task, wait=True: self._ask_specialist(
                 agent, task, model, report, wait
             )
+        self._asked, self._asked_from = request, len(self.messages)
         note = MODE_NOTES.get(mode)
         content = f"{note}\n\n{request}" if note else request
         if hints:  # Kept with the request, so that every later step sees the same text.
@@ -928,12 +933,38 @@ class Agent:
         """Run one sub-agent; the same as a batch of one."""
         return await self._delegate_batch([{"task": task, "mode": mode}], model, report)
 
+    def _pointless(self, text: str) -> str:
+        """Why a task would be wasted, or "" when it is not clearly pointless.
+
+        Only the plain cases are refused: a task already given in this request, and the user's
+        whole request handed over before the agent has done anything itself. Both say what to do.
+        """
+        earlier = repeated(self.subagents, text)
+        if earlier is not None:
+            return (
+                f"Sub-agent {earlier.number} already had this task in this request ({earlier.status}). "
+                "Use its answer, or give a different task"
+            )
+        nothing_done = not any(
+            message.role is MessageRole.TOOL for message in self.messages[self._asked_from :]
+        )
+        if nothing_done and same_task(text) == same_task(self._asked):
+            return (
+                "This task is the whole request, and you have not looked at anything yet. "
+                "Do the first look yourself, then give a sub-agent one part of the work"
+            )
+        return ""
+
     async def _delegate_batch(
         self, tasks: List[Dict[str, Any]], model: str, report: TurnReport
     ) -> str:
         """Run the sub-agents of one call at the same time, within one shared budget."""
         if self.depth:
             raise ToolError("a sub-agent cannot start another sub-agent; do the task yourself")
+        for task in tasks:
+            problem = self._pointless(task["task"])
+            if problem:
+                raise ToolError(problem)
         if not self.subagents.has_room(len(tasks)):
             raise ToolError(
                 f"the limit is {MAX_SUBAGENTS_PER_TURN} sub-agents per request, "

@@ -276,7 +276,7 @@ only search and read. `write` sub-agents work on a copy of the project, may run 
 in the sandbox (never with network), and report their changes. Nothing changes until
 the model applies a finished one with `apply_delegated`: each file goes through the
 same approval as an edit, and the usual undo works. A file that changed in the project
-since the copy was made, by you or by another sub-agent, is refused.
+since the copy was made, by you or by another sub-agent, is refused. A task that the same request already gave to a sub-agent, or the whole request handed over before the agent looked at anything, is refused with what to do instead; an empty task is refused too.
 `/agents` lists this session's sub-agents with their status. Press Esc to stop them all.
 
 ### Finding and going on with conversations

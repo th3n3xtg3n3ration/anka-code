@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import difflib
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Dict, List, Sequence, Tuple
+from typing import Any, Awaitable, Dict, List, Optional, Sequence, Tuple
 
 from anka.agent.research import HELPER_TOOLS
 from anka.execution.changes import FileChange
@@ -128,6 +128,10 @@ class SubAgent:
     changes: List[FileChange] = field(default_factory=list, repr=False)
     held_bytes: int = 0
     applied: bool = False
+    # The request this one was started in, so that the same task is not started twice in it.
+    request: int = 0
+    # The whole task, compared as same_task makes it; task above is cut for the console.
+    asked: str = field(default="", repr=False)
 
 
 class SubAgentLedger:
@@ -138,9 +142,11 @@ class SubAgentLedger:
         self._this_request = 0
         self._count = 0
         self._held = 0
+        self._request_no = 0
 
     def begin_request(self) -> None:
         self._this_request = 0
+        self._request_no += 1
         # A request that was stopped may leave some behind; they are not running any more.
         for item in self.items:
             if item.status == "running":
@@ -161,6 +167,8 @@ class SubAgentLedger:
             clean(task, MAX_TASK_CHARS),
             name=clean(name, MAX_NAME_CHARS),
             agent=clean(agent, MAX_NAME_CHARS),
+            request=self._request_no,
+            asked=same_task(task),
         )
         self.items.append(item)
         self._trim()
@@ -197,6 +205,20 @@ class SubAgentLedger:
                 return
             self.items.remove(victim)
             self.release(victim)
+
+
+def same_task(text: str) -> str:
+    """A task as compared with another: spaces and capitals do not count."""
+    return " ".join(str(text).split()).casefold()
+
+
+def repeated(ledger: "SubAgentLedger", text: str) -> Optional[SubAgent]:
+    """The sub-agent of this request that already had this task, if there is one."""
+    wanted = same_task(text)
+    for item in ledger.items:
+        if item.request == ledger._request_no and item.asked == wanted:
+            return item
+    return None
 
 
 def clip(text: str, limit: int) -> str:
