@@ -77,6 +77,7 @@ help - what the console can do
 queue_add - do this task later, put it in the queue
 queue_list - show the queued tasks
 queue_cancel - cancel a queued task; add its number: queue_cancel 3
+spec_from - write a whole spec (requirements, design, tasks) from the user's sentence; the sentence is the argument
 queue_pause - hold a queued task, or stop a running one until it is resumed; add its number: queue_pause 3
 queue_resume - put a paused task back in the queue; add its number: queue_resume 3
 work - run the queued tasks now
@@ -159,6 +160,8 @@ copy your reply -> copy
 pick up my Codex session -> resume_from codex
 what is waiting in the queue? -> queue_list
 hold task 3 for now -> queue_pause 3
+write the whole spec for a notes app -> spec_from
+spec for a timer app, all three files at once -> spec_from
 pause the task number 4 -> queue_pause 4
 start task 3 again -> queue_resume 3
 tell me when the checks are through -> watch
@@ -401,7 +404,7 @@ MODEL_ARGUMENT = frozenset(
     | {"undo_number", "resume_from", "style", "follow"}
 )
 USER_WORDS = frozenset(
-    {"plan", "recipe_new", "helper_new", "skill_new", "queue_add", "remember", "side"}
+    {"plan", "recipe_new", "helper_new", "skill_new", "queue_add", "remember", "side", "spec_from"}
     | {"parts", "hook_new"}
 )
 # Asked about although a strong model's choice would run: a wrong undo or new loses work, and

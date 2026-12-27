@@ -43,7 +43,17 @@ from rich.table import Table
 from rich.text import Text
 
 from anka import __version__
-from anka.agent import Agent, TurnReport, choices, context_view, point, properties, specs, trust
+from anka.agent import (
+    Agent,
+    TurnReport,
+    choices,
+    context_view,
+    point,
+    properties,
+    quick_spec,
+    specs,
+    trust,
+)
 from anka.agent.danger import ADMIN_LINE, started_as_admin
 from anka.agent.documents import find_documents
 from anka.agent.excerpts import find_excerpts
@@ -166,7 +176,7 @@ from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
 from anka.models.adapters.local_ollama import list_local_models
 from anka.pull_comments import read_pull_comments
 from anka.screen.live import LiveWatch
-from anka.workspace import config_root
+from anka.workspace import config_root, resolve_workspace_path
 
 logger = logging.getLogger("anka.cli.shell")
 
@@ -2869,6 +2879,10 @@ class AnkaInteractiveShell:
                 await self._spec_check_text(name)
             elif action == "bug":
                 await self._spec_bug(name, more.strip())
+            elif action == "quick":
+                await self._spec_quick(name, more.strip())
+            elif action == "from":
+                await self._spec_quick(quick_spec.quick_name(rest), rest.strip())
             elif action not in {"", "list"}:
                 raise RuntimeError(
                     t(
@@ -2935,6 +2949,66 @@ class AnkaInteractiveShell:
             "/spec check {name} writes one property test per requirement and runs it.", name=name
         )
         self.console.print(Text(offer, LOOK.muted))
+
+    async def _spec_quick(self, name: str, rest: str) -> None:
+        """A whole spec from one model reply: shown, then written with one yes. Its design may
+        come from a text file of the project; pictures are not read yet."""
+        if not name:
+            raise RuntimeError(t("Usage: {usage}", usage="/spec quick <name> <idea>"))
+        spec = specs.open_spec(self.root_path, name)
+        if not spec.missing():
+            raise RuntimeError(
+                t("The spec {name} has its three files. /spec run {name} works on it", name=name)
+            )
+        design, idea = "", rest
+        if rest.startswith("--design "):
+            where, _, idea = rest[len("--design ") :].partition(" ")
+            design = self._design_text(where)
+            idea = idea.strip()
+        if not idea and not design:
+            raise RuntimeError(t("Usage: {usage}", usage="/spec quick <name> <idea>"))
+        ask = make_ask(self.gateway, self._model_name())
+        answer, _cost = await ask(quick_spec.SYSTEM, quick_spec.request_for(idea, design))
+        texts = quick_spec.split_reply(answer)
+        if texts is None:
+            raise RuntimeError(
+                t(
+                    "The reply did not hold the three files. Say it again, or use /spec new {name}",
+                    name=name,
+                )
+            )
+        for file in specs.FILES:
+            body = texts[file]
+            first = printable(body.splitlines()[0][:70]) if body.strip() else ""
+            facts = counted(len(body.splitlines()), "{count} line", "{count} lines")
+            self.console.print(
+                Text.assemble((f"{file}  ", LOOK.good), (facts, LOOK.muted), f"  {first}")
+            )
+        choice = await self.screen.choose_async(
+            t("Write these three files for {name}?", name=name),
+            [
+                Option("yes", t("Yes, write them"), key="y"),
+                Option("", t("No, leave them"), key="n"),
+            ],
+        )
+        if not choice:
+            self.console.print(Text(t("Nothing was written."), LOOK.muted))
+            return
+        for path in quick_spec.write_quick(spec.folder, texts, self.root_path):
+            self.console.print(Text.assemble(("✓ ", LOOK.good), printable(path)))
+        ready = t("The spec is ready. /spec run {name} carries out its first task.", name=name)
+        self.console.print(Text(ready, LOOK.muted))
+
+    def _design_text(self, where: str) -> str:
+        """The text of a design file inside the project; pictures wait for a model that sees them."""
+        try:
+            path = resolve_workspace_path(self.root_path, where)
+            quick_spec.design_source(path.name, can_see_pictures=False)
+        except (RuntimeError, ValueError, OSError) as exc:
+            raise RuntimeError(t("This design file cannot be used: {name}", name=where)) from exc
+        if not path.is_file() or path.stat().st_size > quick_spec.MAX_INPUT * 10:
+            raise RuntimeError(t("This design file cannot be read: {name}", name=where))
+        return path.read_text(encoding="utf-8", errors="replace")
 
     async def _spec_bug(self, name: str, what: str) -> None:
         """A bug fix as a spec: what happens now, what should be, what must stay. The requirements

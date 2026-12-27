@@ -153,6 +153,7 @@ Each step appears above a prompt that stays open.
 | --- | --- |
 | `/plan [request]` | Think a change through first, without touching files |
 | `/spec [new\|list\|run\|check] …` | Requirements, design, and tasks as files, and working through them; `check` tests each requirement; see below |
+| `/spec quick <name> <idea>` or `/spec from <sentence>` | Write the whole spec (requirements, design, tasks) in one model reply. Anka shows the three files and asks once; yes writes them, no writes nothing. `/spec from` takes the name from the first plain words of the sentence, such as "write the whole spec for a notes app" gives `notes-app`. `--design <file>` gives a text design file of the project as data; pictures are not read yet. Never overwrites a spec that has files |
 | `/review [branch] [focus]` | Look for bugs in the uncommitted changes, or in all since a branch |
 | `/commit [hint]` | Commit the current changes with a fitting message |
 | `/pr [hint]` | Open a pull request for the work on this branch |

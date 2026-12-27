@@ -149,6 +149,7 @@ ACTIONS: Dict[str, Action] = {
     "queue_add": Action("/queue", "add ", ASK, "task", True),
     "queue_cancel": Action("/queue", "cancel ", ASK, "number", True),
     "queue_pause": Action("/queue", "pause ", ASK, "number", True),
+    "spec_from": Action("/spec", "from ", ASK, "a whole spec from one sentence", True),
     "queue_resume": Action("/queue", "resume ", ASK, "number", True),
     "remember": Action("/remember", "", ASK, "note", True),
     "model": Action("/model", "", ASK, "model: id or free", True),
