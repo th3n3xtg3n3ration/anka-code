@@ -13,11 +13,12 @@ import asyncio
 import json
 import re
 from dataclasses import replace
-from typing import Callable, Collection, Optional, Tuple
+from typing import Any, Callable, Collection, Dict, Optional, Tuple
 
 from anka.agent.engine import THINKING
 from anka.agent.specs import NAME as SPEC_NAME
 from anka.cli import actions, language
+from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS
 from anka.cli.settings import leaves
 from anka.gateway.base import GatewayRequest
 from anka.gateway.metering import TaskUsage
@@ -99,7 +100,7 @@ recipe_go_on - go on with the recipe that stopped
 helper - give work to a named helper; add its name: helper reviewer
 helper_new - make a new helper with its own job
 helper_show - show the helpers, or what one helper knows; add its name if it is said
-find - look for words in what was said in this conversation; add the words: find migration
+find - look for something that was said, mentioned or shown earlier in this conversation; add the words: find migration
 setting - change a setting of this console, such as the spending limit; add key and value: setting budget.max_usd_per_task 2
 logout - forget the saved key of a model provider; add its name: logout openai
 init - write AGENTS.md, the project's instructions
@@ -144,9 +145,12 @@ make a recipe that updates the packages -> recipe_new
 add a recipe page to the food site -> none
 ask the reviewer helper to look at calc.py -> helper reviewer
 okur yardımcısına söyle, testleri incelesin -> helper okur
+okur yardımcısı app.py dosyasını okusun -> helper okur
+what has the okur helper learned? -> helper_show okur
 yardımcılarım kimler? -> helper_show
 make me a helper that watches the docs -> helper_new
 where did we talk about the migration? -> find migration
+redis hakkında ne konuşmuştuk? -> find redis
 where is the parser defined? -> none
 spend at most 3 dollars per task -> setting budget.max_usd_per_task 3
 set the timeout in config.py to 5 -> none
@@ -197,10 +201,46 @@ If it names a part of their program or page (a button, function, page, test, par
 Reply with one word: console or code."""
 
 # "Recipe" is also a word of cooking pages, and "write a recipe" sounds like writing code.
-CHECK_HELPER = """This coding agent has helpers: named agents with their own job that remember what they learned. In Turkish: yardımcı. A user typed a request to it. What is it about?
-console - the agent's helpers: give one a task, show them, or make a new one
-code - helpers in the user's own program: a helper function, class, module or file
+# Two plain words of the matter itself: asked for "console or code", small models say code.
+CHECK_HELPER = """The user has helpers: small agents that work for them. In Turkish: yardımcı. What does the word helper mean in this request?
+agent - somebody who does work: he reads, checks, looks at, watches, writes or knows something; or the list of them
+function - a piece of a program: a helper function, class, module or file that is written or fixed
+Reply with one word: agent or function."""
+
+# Asked when the request names a helper there is: small models open its page instead.
+ASK_HELPER = """The user has a helper, a small agent that works for them. What is this request?
+task - a piece of work for the helper, such as: he should read a file, check the tests, look at a page
+question - about the helper itself: what he knows, learned, noted or has finished
+Reply with one word: task or question."""
+
+CHECK_FIND = """A user talks with an assistant about a program and typed this. Where is what they look for?
+talk - in the talk with the assistant: what was said, discussed or mentioned before (in Turkish: konuştuk, konuşmada, geçti, bahsettik)
+files - in the files or the code: where something is defined, used, called or stored
+Reply with one word: talk or files."""
+
+CHECK_LOGOUT = """A user typed a request to a coding agent, which keeps their API keys of model providers. What do they want?
+console - the agent should forget, delete or remove a key or sign-in of a provider that it keeps
+code - a change in the user's own program, page or file, such as a log out button or a key of a dictionary
 Reply with one word: console or code."""
+
+# Small models choose the action well and leave its argument out, so it is asked for alone.
+ASK_WORDS = """A user looks for something that was said earlier. Which words of their request name it? Copy them as they stand, without words such as where, we, talk or conversation.
+where did we talk about the login page? -> login page
+Reply with these words only."""
+ASK_SETTING = """A user wants to change one setting of a coding agent. Choose the setting, and copy the new value from the request.
+budget.max_usd_per_task - the most money in dollars for one task
+effort - how much the model thinks: low, medium, high
+notify - how the end of long work is told
+agents.at_once - how many sub-agents work at the same time
+stay_awake - keep the computer awake
+none - another setting, or none of these"""
+SETTINGS = (
+    "budget.max_usd_per_task",
+    "effort",
+    "notify",
+    "agents.at_once",
+    "stay_awake",
+)
 
 CHECK_RECIPE = """This coding agent has recipes: saved plans of steps that it can run again. In Turkish: tarif. A user typed a request to it. What is it about?
 console - the agent's recipes: run one, show them, continue one, or write a new one
@@ -274,10 +314,36 @@ SCHEMA = {
 }
 
 
-CHECK_SCHEMA = {
-    "type": "object",
-    "properties": {"answer": {"type": "string", "enum": ["console", "code"]}},
-    "required": ["answer"],
+def _choice(*words: str) -> Dict[str, Any]:
+    """The shape of an answer that is one of these words."""
+    return {
+        "type": "object",
+        "properties": {"answer": {"type": "string", "enum": list(words)}},
+        "required": ["answer"],
+    }
+
+
+ASK_ARGUMENT = {
+    "helper": (ASK_HELPER, _choice("task", "question")),
+    "find": (
+        ASK_WORDS,
+        {
+            "type": "object",
+            "properties": {"words": {"type": "string", "maxLength": 80}},
+            "required": ["words"],
+        },
+    ),
+    "setting": (
+        ASK_SETTING,
+        {
+            "type": "object",
+            "properties": {
+                "setting": {"type": "string", "enum": ["none", *SETTINGS]},
+                "value": {"type": "string", "maxLength": 20},
+            },
+            "required": ["setting", "value"],
+        },
+    ),
 }
 
 
@@ -390,7 +456,7 @@ def build(
             return None
     elif name == "setting":  # A key there is, and a value that stands in the request.
         key, _, value = argument.partition(" ")
-        if key not in leaves() or not _says(text, value):
+        if key not in leaves() or not (_says(text, value) or value in ("true", "false")):
             return None
     elif name == "effort":
         argument = argument.lower() if argument.lower() in EFFORTS else ""
@@ -458,10 +524,17 @@ def _meaning(name: str) -> str:
     return found[1].partition("; add ")[0] if found else actions.ACTIONS[name].when or name
 
 
-def _is_console(reply: str) -> bool:
-    """Whether the second answer says console; an answer that names both, or neither, does not."""
-    words = re.findall(r"\b(?:console|code)\b", THINKING.sub("", reply or "").lower())
-    return bool(words) and set(words) == {"console"}
+def _is_console(reply: str, answers: Tuple[str, str] = ("console", "code")) -> bool:
+    """Whether the second answer is the first word; one that names both, or neither, is not."""
+    words = re.findall(rf"\b(?:{'|'.join(answers)})\b", THINKING.sub("", reply or "").lower())
+    return bool(words) and set(words) == {answers[0]}
+
+
+def _answers(name: str) -> Tuple[str, str]:
+    """The two words the second question about an action allows."""
+    if name.startswith("helper"):
+        return "agent", "function"
+    return ("talk", "files") if name == "find" else ("console", "code")
 
 
 def parse(reply: str, text: str, tests: str = "") -> Optional[Tuple[str, str]]:
@@ -469,9 +542,45 @@ def parse(reply: str, text: str, tests: str = "") -> Optional[Tuple[str, str]]:
     return build(pick(reply), text, tests)
 
 
+# What a recipe and a helper are called in Anka's eleven languages: without the word, or the name
+# of a helper there is, a request is about something else.
+NAMED = {
+    "recipe": re.compile(
+        r"recipe|tarif|rezept|recet|ricett|receit|рецепт|配方|レシピ|레시피", re.IGNORECASE
+    ),
+    "helper": re.compile(
+        r"helper|yardımcı|helfer|ayudante|assistant|aiutant|auxiliar|помощник|助手|ヘルパー|헬퍼",
+        re.IGNORECASE,
+    ),
+}
+
+
+def _only(text: str, names: Collection[str]) -> str:
+    """The one name of these that a request says, or nothing."""
+    said = [name for name in names if _says(text, name)]
+    return said[0] if len(said) == 1 else ""
+
+
+def _named_helper(picked: Tuple[str, str], text: str, names: Collection[str]) -> Tuple[str, str]:
+    """The same pick with the helper that the request names; its task goes to one that is there."""
+    name = _only(text, names)
+    if not name:  # No such helper: the console shows which there are.
+        return ("helper_new" if picked[0] == "helper_new" else "helper_show"), ""
+    return "helper", name  # Whether it should work or be looked at is asked next.
+
+
+def _argument(reply: str) -> str:
+    """The argument out of the answer to one of ``ASK_ARGUMENT``: words, or a key and its value."""
+    answer = json.loads(THINKING.sub("", reply or "").strip())
+    if "words" in answer:
+        return " ".join(str(answer["words"]).split())
+    return f"{answer['setting']} {str(answer['value']).strip()}"
+
+
 def _second_question(name: str) -> str:
-    if name == "why":
-        return CHECK_WHY
+    own = {"why": CHECK_WHY, "find": CHECK_FIND, "logout": CHECK_LOGOUT}
+    if name in own:
+        return own[name]
     if name.startswith("helper"):
         return CHECK_HELPER
     return CHECK_RECIPE if name.startswith("recipe") else CHECK.format(what=_meaning(name))
@@ -483,10 +592,12 @@ async def route(
     text: str,
     tests: Optional[Callable[[], str]] = None,
     usage: Optional[TaskUsage] = None,
+    helpers: Optional[Callable[[], Collection[str]]] = None,
 ) -> Optional[Tuple[str, str]]:
     """Ask the model which console action the request means; None for the normal turn.
 
     No tools, no fallback to another model, one attempt; a pick is checked with a second question.
+    ``helpers`` gives the names of the helpers there are, to find one in the request.
     Any error or timeout is None. A cancelled request is not caught here: Ctrl+C still stops it.
     """
     request = GatewayRequest(
@@ -505,20 +616,43 @@ async def route(
         if usage is not None:
             usage.record(response)
         picked = pick(response.text)
+        # The word helper and the name of one that is there: no need to rely on the model's pick.
+        names = await asyncio.to_thread(helpers) if helpers and NAMED["helper"].search(text) else ()
+        if _only(text, names):
+            picked = ("helper", "")
         if picked is None:
             return None
+        if picked[0].startswith("helper") and helpers is not None:
+            picked = _named_helper(picked, text, await asyncio.to_thread(helpers))
+        group = picked[0].partition("_")[0]
+        named = group == "helper" and picked[1]  # The name of a helper there is says enough.
+        if group in NAMED and not named and not NAMED[group].search(text):
+            return None
+        elif picked[0] == "logout":  # The provider's name is the same word in every language.
+            picked = ("logout", _only(text, [*SUPPORTED_PROVIDERS, *SEARCH_SERVICES]))
         # Work on the code that is taken for a command is not done, so the pick is checked once.
         request = replace(
             request,
             system_prompt=_second_question(picked[0]),
-            schema=CHECK_SCHEMA,
+            schema=_choice(*_answers(picked[0])),
         )
         response = await asyncio.wait_for(gateway.execute_request(request), TIMEOUT_SECONDS)
+        if usage is not None:
+            usage.record(response)
+        if not _is_console(response.text, _answers(picked[0])):
+            return None
+        if picked[0] in ASK_ARGUMENT and (picked[0] != "helper" or picked[1]):
+            system, schema = ASK_ARGUMENT[picked[0]]
+            request = replace(request, system_prompt=system, schema=schema)
+            response = await asyncio.wait_for(gateway.execute_request(request), TIMEOUT_SECONDS)
+            if usage is not None:
+                usage.record(response)
+            if picked[0] == "helper":
+                about = _is_console(response.text, ("question", "task"))
+                picked = ("helper_show" if about else "helper", picked[1])
+            else:
+                picked = (picked[0], _argument(response.text))
     except Exception:
-        return None
-    if usage is not None:
-        usage.record(response)
-    if not _is_console(response.text):
         return None
     tests_text = ""
     if picked[0] == "goal" and tests is not None:

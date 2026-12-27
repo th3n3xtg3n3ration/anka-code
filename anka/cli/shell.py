@@ -629,6 +629,7 @@ class AnkaInteractiveShell:
                     text,
                     tests=self.validator.test_command,
                     usage=usage,
+                    helpers=lambda: list(find_specialists(self.root_path)),
                 )
         finally:
             self._count(usage.total_tokens, usage.cost_usd)

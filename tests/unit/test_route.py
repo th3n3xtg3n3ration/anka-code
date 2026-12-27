@@ -37,7 +37,7 @@ def checked(monkeypatch):
     real = ScriptedGateway.execute_request
 
     async def execute(self, request):
-        if request.schema != route.CHECK_SCHEMA:
+        if request.schema is None or request.schema == route.SCHEMA:
             return await real(self, request)
         said.requests.append(request)
         return await real(ScriptedGateway(said.answer, cost_usd=self.cost_usd), request)
@@ -509,6 +509,49 @@ def test_what_to_watch_comes_from_the_request_itself(text, expected):
 )
 def test_helpers_words_settings_and_keys_only_as_the_user_said_them(reply, text, expected):
     found = route.parse(reply, text)
+    if expected is None:
+        assert found is None
+    else:
+        assert actions.describe(*found).startswith(expected)
+
+
+class Answers:
+    """A small model that gives these answers, one after the other."""
+
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
+
+    async def execute_request(self, request):
+        self.asked.append(request)
+        return SimpleNamespace(text=self.answers.pop(0))
+
+
+@pytest.mark.parametrize(
+    "text, answers, expected",
+    [
+        # The name and the word helper are enough, whatever the model picked first.
+        ("okur yardımcısı a.py okusun", ["none", "agent", "task"], "/helper okur okur yard"),
+        ("what does the okur helper know?", ["memory_list", "agent", "question"], "/helper okur"),
+        ("add a helper for okur", ["helper", "function"], None),
+        ("let a helper look at it", ["helper", "agent"], "/helper"),
+        ("sort the list", ["helper_new"], None),  # No word for a helper, no name of one.
+        ("add a sort function", ["recipe_new"], None),
+        ("where did we talk about Redis?", ["find", "talk", '{"words": "redis"}'], "/find redis"),
+        ("where is it defined?", ["find", "files"], None),
+        ("where did we say it?", ["find", "talk", '{"words": "docker"}'], None),
+        (
+            "at most 2 dollars",
+            ["setting", "console", '{"setting": "budget.max_usd_per_task", "value": "2"}'],
+            "/config budget.max_usd_per_task 2",
+        ),
+        ("make it nicer", ["setting", "console", '{"setting": "none", "value": "1"}'], None),
+        ("forget my Gemini key", ["logout", "console"], "/logout gemini"),
+        ("forget my gemini and openai keys", ["logout", "console"], None),
+        ("where was it?", ["find", "talk", "no JSON"], None),
+    ],
+)
+def test_what_the_model_leaves_out_is_found_or_asked(text, answers, expected):
+    found = asyncio.run(route.route(Answers(*answers), SMALL, text, helpers=lambda: ["okur"]))
     if expected is None:
         assert found is None
     else:
