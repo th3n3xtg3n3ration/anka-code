@@ -63,8 +63,8 @@ async def test_a_failed_edit_changes_nothing_and_says_which(project):  # noqa: F
 
 def test_overlapping_edits_are_refused():
     edits = [
-        ("def total(items):\n    return 0", "def t", False),
-        ("return 0", "return 1", False),
+        ("def total(items):\n    return 0", "def t", False, None),
+        ("return 0", "return 1", False, None),
     ]
     try:
         edited_all(TOTAL, edits)
@@ -77,7 +77,7 @@ def test_edits_already_made_are_listed_and_the_rest_applied():
     line = "    return sum(item.price for item in items)"
     after, already = edited_all(
         f"def total(items):\n{line}\n",
-        [("return 0", line, False), ("def total", "def cart_total", False)],
+        [("return 0", line, False, None), ("def total", "def cart_total", False, None)],
     )
     assert after == f"def cart_total(items):\n{line}\n"
     assert already == [
@@ -88,12 +88,12 @@ def test_edits_already_made_are_listed_and_the_rest_applied():
 def test_the_edit_schema_stays_small_and_takes_edits(project):  # noqa: F811
     agent, _gateway, _events = make(project)
     spec = next(item for item in agent.toolbox.specs if item["name"] == "edit_file")
-    assert spec["parameters"]["required"] == ["path"]
+    assert spec["parameters"]["required"] == ["path", "line"]
     assert set(spec["parameters"]["properties"]) == {
         "path",
         "old_text",
         "new_text",
-        "replace_all",
+        "line",
         "edits",
     }
 

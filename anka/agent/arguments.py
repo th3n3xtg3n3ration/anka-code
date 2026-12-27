@@ -34,16 +34,22 @@ OTHER_NAMES = {
     "files": ("glob", "include", "path"),
     "start": ("start_line", "offset"),
     "end": ("end_line",),
+    "edit_file.line": ("line_number", "start_line"),
     "replace_all": ("replaceAll",),
 }
 # They only explain a call, or say what holds anyway.
 WITHOUT_EFFECT = {"description", "explanation", "reason"}
+# Asked of every model, since small ones know the line; only a text with several places needs it.
+CAN_BE_LEFT_OUT = {("edit_file", "line")}
+# Other agents have it, so models send it; shown, it makes small ones change too much.
+NOT_SHOWN: Dict[str, Dict[str, Any]] = {"edit_file": {"replace_all": {"type": "boolean"}}}
 FOLDERS = {"cwd", "workdir", "working_directory", "directory"}
 
 
 def fitted(args: Dict[str, Any], spec: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
     """Return the arguments as the tool expects them, and the names it does not know."""
-    known, required = spec["parameters"]["properties"], spec["parameters"].get("required", [])
+    known = {**spec["parameters"]["properties"], **NOT_SHOWN.get(spec["name"], {})}
+    required = spec["parameters"].get("required", [])
     result = {name: value for name, value in args.items() if value is not None}
     for name in known:
         names = OTHER_NAMES.get(f"{spec['name']}.{name}") or OTHER_NAMES.get(name, ())
@@ -54,7 +60,11 @@ def fitted(args: Dict[str, Any], spec: Dict[str, Any]) -> Tuple[Dict[str, Any], 
     if "end" in known and "end" not in result and first.isdecimal() and limit.isdecimal():
         result["end"] = max(1, int(first)) + int(limit) - 1
         del result["limit"]
-    missing = [name for name in required if name not in result]
+    missing = [
+        name
+        for name in required
+        if name not in result and (spec["name"], name) not in CAN_BE_LEFT_OUT
+    ]
     if missing:
         sent = f"; got {', '.join(args)}" if args else ""
         raise ToolError(f"missing argument {', '.join(missing)}{sent}")

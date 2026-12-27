@@ -3,6 +3,14 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## Unreleased
+
+- **Small models edit files better.** When a text stands in several places, the model now names the
+  line instead of copying more text or changing them all. A deleted line leaves no empty one behind,
+  and line numbers or indentation that a model copied half are understood. With three small models on
+  60 runs of new tasks: 34 right instead of 26, and 9 files damaged instead of 19
+  ([how it was measured](docs/research.md)).
+
 ## 0.34.0 (2026-12-27)
 
 New for you:

@@ -22,25 +22,33 @@ MAX_SHOWN_CHARS = 200
 LINE_END = re.compile(r"\r\n|\r|\n")
 # As read_file writes it.
 NUMBERED = re.compile(r"(\d+): ?")
+HALF_NUMBER = re.compile(r"^\d[\d ]*:", re.MULTILINE)  # "1 1: }", a number written badly
 Span = Tuple[int, int, str]
+Edit = Tuple[str, str, bool, Optional[int]]  # old, new, replace_all, line
 Shift = Optional[Callable[[str], Optional[str]]]
 
 
 # A new text this short is too common to show that a change was made.
 ALREADY_MIN_CHARS = 20
+MAX_CHOICES = 10
 
 
 class AlreadyThere(Exception):
     """The new text is in the file and the old one is not: the change was made before."""
 
 
-def edited(raw: str, old: str, new: str, replace_all: bool = False) -> str:
-    """Return the file with ``old`` replaced; the line ends around it stay as they are."""
+def edited(
+    raw: str, old: str, new: str, replace_all: bool = False, line: Optional[int] = None
+) -> str:
+    """Return the file with ``old`` replaced; the line ends around it stay as they are.
+
+    ``line`` counts only when ``old`` is in the file more than once.
+    """
     text = LINE_END.sub("\n", raw)
-    return _put_in(raw, text, _located(text, old, new, replace_all))
+    return _put_in(raw, text, _located(text, old, new, replace_all, line))
 
 
-def edited_all(raw: str, edits: Sequence[Tuple[str, str, bool]]) -> Tuple[str, List[str]]:
+def edited_all(raw: str, edits: Sequence[Edit]) -> Tuple[str, List[str]]:
     """Every edit of one file, or none: each is found in the file as it was, none may overlap.
 
     Return the file and one line per edit that was already made; raise ToolError with one
@@ -50,12 +58,12 @@ def edited_all(raw: str, edits: Sequence[Tuple[str, str, bool]]) -> Tuple[str, L
     found: List[Tuple[int, Span]] = []
     failed: List[str] = []
     already: List[str] = []
-    for number, (old, new, replace_all) in enumerate(edits, start=1):
+    for number, (old, new, replace_all, line) in enumerate(edits, start=1):
         if not old:
             failed.append(f"edit {number}: old_text is empty")
             continue
         try:
-            found += [(number, span) for span in _located(text, old, new, replace_all)]
+            found += [(number, span) for span in _located(text, old, new, replace_all, line)]
         except AlreadyThere as exc:
             already.append(f"edit {number}: {exc}")
         except ToolError as exc:
@@ -71,18 +79,20 @@ def edited_all(raw: str, edits: Sequence[Tuple[str, str, bool]]) -> Tuple[str, L
     return _put_in(raw, text, [span for _number, span in found]), already
 
 
-def _located(text: str, old: str, new: str, replace_all: bool) -> List[Span]:
+def _located(
+    text: str, old: str, new: str, replace_all: bool, line: Optional[int] = None
+) -> List[Span]:
     """The places where ``old`` becomes ``new``; ToolError when there are none."""
     old, new = old.replace("\r\n", "\n"), new.replace("\r\n", "\n")
     if old == new:
         raise ToolError("old_text and new_text are the same")
-    spans = _find(text, old, new, replace_all)
+    spans = _find(text, old, new, replace_all, line)
     if spans is None:  # Only now: a text may really begin with "80: ".
         plain, plain_new = _without_numbers(old, new)
         if plain != old:
             if plain == plain_new:
                 raise ToolError("old_text and new_text are the same")
-            old, spans = plain, _find(text, plain, plain_new, replace_all)
+            old, spans = plain, _find(text, plain, plain_new, replace_all, line)
     if spans is None:
         spans = _forgiven(text, old, new)
     if spans is None:
@@ -108,19 +118,24 @@ def _already(text: str, old: str, new: str) -> None:
     )
 
 
-def _find(text: str, old: str, new: str, replace_all: bool) -> Optional[List[Span]]:
+def _find(
+    text: str, old: str, new: str, replace_all: bool, line: Optional[int] = None
+) -> Optional[List[Span]]:
     """Locate ``old``, forgiving only differences in trailing or leading whitespace."""
     if replace_all and old in text:
         return [(*match.span(), new) for match in re.finditer(re.escape(old), text)]
     # Places may overlap: "}\n}" is twice in "}\n}\n}".
     places = [match.start() for match in re.finditer(f"(?={re.escape(old)})", text)]
+    if len(places) > 1 and line:
+        first = [text.count("\n", 0, at) + 1 for at in places]
+        size = old.rstrip("\n").count("\n")
+        on_line = [at for at, begin in zip(places, first) if begin <= line <= begin + size]
+        places = on_line if len(on_line) == 1 else places
     if len(places) == 1:
-        return [(places[0], places[0] + len(old), new)]
+        start, end = places[0], places[0] + len(old)
+        return [(*((start, end) if new else _whole_lines(text, start, end)), new)]
     if places:
-        raise ToolError(
-            f"old_text occurs {len(places)} times, {_at_lines(text, places)}; include more "
-            "surrounding lines or set replace_all"
-        )
+        raise ToolError(_which(text, places))
     lines, wanted = text.split("\n"), old.strip("\n").split("\n")
     size = len(wanted)
     for normalize in (str.rstrip, str.strip):
@@ -133,11 +148,14 @@ def _find(text: str, old: str, new: str, replace_all: bool) -> Optional[List[Spa
             for at in range(len(lines) - size + 1)
             if known[at] == target[0] and known[at : at + size] == target
         ]
+        if len(hits) > 1 and line:
+            on_line = [at for at in hits if at < line <= at + size]
+            hits = on_line if len(on_line) == 1 else hits
         if len(hits) > 1:
             starts = [sum(len(line) + 1 for line in lines[:at]) for at in hits]
             raise ToolError(
                 f"apart from whitespace, old_text occurs {len(hits)} times, "
-                f"{_at_lines(text, starts)}; include more surrounding lines"
+                f"{_at_lines(text, starts)}; set line to the one that is meant"
             )
         if hits:
             at = hits[0]
@@ -157,6 +175,15 @@ def _find(text: str, old: str, new: str, replace_all: bool) -> Optional[List[Spa
             end += not new and old.endswith("\n") and end < len(text)
             return [(start, end, "\n".join(replacement))]
     return None
+
+
+def _whole_lines(text: str, start: int, end: int) -> Tuple[int, int]:
+    """The place of a deleted text, with its line when nothing else would be left on that."""
+    begin = text.rfind("\n", 0, start) + 1
+    stop = text.find("\n", end)
+    if stop < 0 or text[begin:start].strip() or text[end:stop].strip() or text[end - 1] == "\n":
+        return start, end
+    return begin, stop + 1
 
 
 # Forgiving matches -------------------------------------------------------
@@ -291,9 +318,28 @@ def _chains(lines: List[str], parts: List[List[str]]) -> List[Tuple[int, int, Li
     return found if budget[0] > 0 else []
 
 
+def _which(text: str, places: List[int]) -> str:
+    """Ask which place is meant.
+
+    Small models know the line, but cannot copy more lines around it; and told only that
+    replace_all exists, they set it and change places that the task did not mean.
+    """
+    lines = text.split("\n")
+    numbers = list(dict.fromkeys(text.count("\n", 0, at) + 1 for at in places))
+    problem = f"old_text occurs {len(places)} times, {_at_lines(text, places)}"
+    if len(numbers) < len(places):
+        return f"{problem}; include more of the text around it, or set replace_all"
+    shown = "\n".join(f"{n}: {lines[n - 1][:MAX_SHOWN_CHARS]}" for n in numbers[:MAX_CHOICES])
+    return (
+        f"{problem}:\n{shown}\nSend the same call again with line set to the number of the one "
+        "that the task means, or to 0 if it means every one"
+    )
+
+
 def _at_lines(text: str, places: Sequence[int]) -> str:
-    numbers = [str(text.count("\n", 0, at) + 1) for at in places[:10]]
-    return f"at lines {', '.join(numbers)}{' and more' if len(places) > 10 else ''}"
+    lines = list(dict.fromkeys(text.count("\n", 0, at) + 1 for at in places))
+    named = ", ".join(str(line) for line in lines[:10])
+    return f"at line{'s' if len(lines) > 1 else ''} {named}{' and more' if len(lines) > 10 else ''}"
 
 
 def _same_edges(old: str, new: str) -> str:
@@ -345,6 +391,13 @@ def _shown(lines: List[str], first: int, end: int) -> str:
 def _without_numbers(old: str, new: str) -> Tuple[str, str]:
     """Drop the "12: " prefixes of read_file when a model copied them along."""
     numbers, plain = _numbers(old)
+    if numbers[:1] == [None] and _counting(numbers[1:]):
+        # The first line was copied from after its number. The same must be true of new_text.
+        in_new, plain_new = _numbers(new)
+        known = [number for number in in_new if number is not None]
+        if not set(known) <= set(numbers) or known != sorted(set(known), key=int):
+            return old, new
+        return (old, new) if HALF_NUMBER.search(plain_new) else (plain, plain_new)
     if not numbers or None in numbers:
         return old, new
     in_new, plain_new = _numbers(new)
@@ -354,6 +407,12 @@ def _without_numbers(old: str, new: str) -> Tuple[str, str]:
         # Some of these may belong to the text.
         raise ToolError("there are line numbers in old_text and new_text; send both without them")
     return plain, plain_new
+
+
+def _counting(numbers: Sequence[Optional[str]]) -> bool:
+    """Whether these are the numbers of lines that follow each other."""
+    given = [int(number) for number in numbers if number is not None]
+    return bool(given) and given == list(range(given[0], given[0] + len(numbers)))
 
 
 def _numbers(text: str) -> Tuple[List[Optional[str]], str]:
@@ -376,7 +435,7 @@ def _indented(new: List[str], wanted: List[str], actual: List[str]) -> Optional[
     first = next((_indent(line) for line in new if line.strip()), None)
     if first == pairs[0][1] != pairs[0][0]:
         return None  # Only old_text seems to be off.
-    for shift in (_added(pairs), _removed(pairs), _other_kind(pairs)):
+    for shift in (_added(pairs), _removed(pairs), _other_kind(pairs), _by_pairs(pairs)):
         if shift is None:
             continue
         result = []
@@ -418,6 +477,14 @@ def _other_kind(pairs: List[Tuple[str, str]]) -> Shift:
             None if indent.strip(" ") or len(indent) % to_tabs else "\t" * (len(indent) // to_tabs)
         )
     return None
+
+
+def _by_pairs(pairs: List[Tuple[str, str]]) -> Shift:
+    """Each indentation of old_text stands for one of the file, whatever the rule behind it."""
+    known = dict(pairs)
+    if len(known) < 2 or any(known[given] != real for given, real in pairs):
+        return None
+    return known.get  # One that old_text does not have stays a guess.
 
 
 def _width(pairs: List[Tuple[str, str]]) -> int:

@@ -40,7 +40,7 @@ from anka.agent.arguments import fitted, shape, tool_name
 from anka.agent.choices import CHOICE_SPEC, MAX_PER_TASK, Choice, from_args
 from anka.agent.delegation import parse_tasks
 from anka.agent.documents import read_pdf
-from anka.agent.edits import AlreadyThere, edited, edited_all
+from anka.agent.edits import AlreadyThere, Edit, edited, edited_all
 from anka.agent.events import AgentEvents, Approval, FileChange
 from anka.agent.guide import ANKA_HELP_SPEC
 from anka.agent.guide import answer as guide_answer
@@ -233,14 +233,18 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     _tool(
         "edit_file",
         "Replace one exact piece of text in a file. Preferred for changing existing files.",
-        ["path"],
+        ["path", "line"],
         path=PATH,
+        line={
+            "type": "integer",
+            "description": "Number of the line where old_text begins, as read_file shows it; "
+            "0 to replace every occurrence",
+        },
         old_text=_string(
             "Text to replace, copied exactly without line numbers, with enough "
             "surrounding lines to occur only once"
         ),
         new_text=_string("Replacement text"),
-        replace_all={"type": "boolean", "description": "Replace every occurrence"},
         edits={
             "type": "array",
             "description": "Several {old_text, new_text} replacements: all apply, or none",
@@ -1054,8 +1058,8 @@ class Toolbox(WorkspaceTools):
             if args.get("edits"):
                 text = before.decode("utf-8")
                 edits = [
-                    (trust.unshow(old, text), trust.unshow(new, text), every)
-                    for old, new, every in _edit_list(args)
+                    (trust.unshow(old, text), trust.unshow(new, text), every, line)
+                    for old, new, every, line in _edit_list(args)
                 ]
                 after, already = edited_all(text, edits)
             else:
@@ -1071,7 +1075,7 @@ class Toolbox(WorkspaceTools):
                     raise ToolError("old_text is empty; use write_file to replace the whole file")
                 text = before.decode("utf-8")
                 old, new = trust.unshow(old, text), trust.unshow(new, text)
-                after = edited(text, old, new, bool(args.get("replace_all")))
+                after = edited(text, old, new, _every(args), _line(args))
                 already = []
             outcome = await self._change(relative, before, after, turn)
             if already:
@@ -2619,13 +2623,32 @@ def _whole_word(name: str) -> Pattern[str]:
     return re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])")
 
 
-def _edit_list(args: Dict[str, Any]) -> List[Tuple[str, str, bool]]:
-    """The edits of one call as (old, new, replace_all); each must be an object."""
+def _line(args: Dict[str, Any]) -> Optional[int]:
+    """The line that a model names, also as "line 6"; None when there is no number."""
+    found = re.search(r"\d+", str(args.get("line", "")))
+    return int(found.group()) if found else None
+
+
+def _every(args: Dict[str, Any]) -> bool:
+    """Whether every place is meant: line 0, or replace_all as other agents call it."""
+    return _line(args) == 0 or str(args.get("replace_all")).lower() == "true"
+
+
+def _edit_list(args: Dict[str, Any]) -> List[Edit]:
+    """The edits of one call; each must be an object."""
     edits = args["edits"]
     if not isinstance(edits, list) or not all(isinstance(item, dict) for item in edits):
         raise ToolError("edits must be a list of objects with old_text and new_text")
-    every = bool(args.get("replace_all"))
-    return [(str(item.get("old_text", "")), str(item.get("new_text", "")), every) for item in edits]
+    every = _every(args) and not any(_line(item) for item in edits)
+    return [
+        (
+            str(item.get("old_text", "")),
+            str(item.get("new_text", "")),
+            every or _every(item),
+            _line(item),
+        )
+        for item in edits
+    ]
 
 
 def _numbered(text: str, name: str, args: Dict[str, Any]) -> "_Shown":

@@ -30,4 +30,14 @@ Python tasks. Of the 10 wrong ones, all but one passed the tests they came with;
 spoke in one, naming the change that was asked for. How often a model then repairs its work is not
 measured yet.
 
+**How a small model best changes a file.** Four ways were tried with three models that run on a
+laptop (gemma3 4B, qwen3 4B, and a tuned qwen3 8B), on 16 small tasks, twice each: an exact old text
+with a new one, line numbers, a patch, and the whole file. The exact text was the best for all three,
+so Anka does not choose a way per model. What helped was reading the calls that went wrong. Told that
+a text stands in two places and that `replace_all` exists, the models set it and changed both; and
+asked for more lines around it, they could not copy them. They do know the line, so now the tool asks
+for that. It also takes the whole line away when its text is deleted, and understands line numbers and
+indentation copied half. On 20 new tasks that nobody had looked at, one run per model, the right
+results went from 26 to 34 of 60, and files with a wrong place changed from 19 to 9.
+
 We also read the open source of other agents for ideas. No code is taken from them.

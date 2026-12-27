@@ -107,18 +107,17 @@ not read, and Cursor, Windsurf, Antigravity, Devin and Gemini CLI are still to b
 
 | | Meaning | Features |
 | --- | --- | --- |
-| ✅ | Anka has it. | 161 |
-| 🔧 | Anka has it, theirs is better: improve. | 68 |
+| ✅ | Anka has it. | 162 |
+| 🔧 | Anka has it, theirs is better: improve. | 67 |
 | 🔨 | Being written. | 4 |
 | ⬜ | Open: to be built, and one step further than theirs. | 53 |
 | ➖ | Not now, with the reason. | 72 |
 
 What comes first, by its worth for one developer:
 
-1. The edit format that suits each model, measured first.
-2. Work that goes on while helpers run, and one failed step run again alone.
-3. A fresh copy that sets itself up, and a session of its own for each part of a big goal.
-4. A window that installs and updates itself, and stays reachable when it is closed.
+1. Work that goes on while helpers run, and one failed step run again alone.
+2. A fresh copy that sets itself up, and a session of its own for each part of a big goal.
+3. A window that installs and updates itself, and stays reachable when it is closed.
 
 <details>
 <summary><b>Install, update, always on</b> · ✅ 15, 🔧 5, ⬜ 5, ➖ 5</summary>
@@ -241,7 +240,7 @@ What comes first, by its worth for one developer:
 </details>
 
 <details>
-<summary><b>Tools and code understanding</b> · ✅ 12, 🔧 3, ⬜ 5, ➖ 1</summary>
+<summary><b>Tools and code understanding</b> · ✅ 13, 🔧 2, ⬜ 5, ➖ 1</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
@@ -250,7 +249,7 @@ What comes first, by its worth for one developer:
 | ⬜ | Tests the agent against fixed replies | Kiro Crew | Anka will offer its scripted test model, with fixed replies, for scheduled scripts too. |
 | ⬜ | Works on several folders in one conversation | Cline | Anka will let one conversation cover several folders; today each conversation uses one folder. |
 | ⬜ | Reads and edits notebooks cell by cell | Cline, Kilo Code | Anka will read and edit notebooks by cell; today a notebook is seen as raw JSON. |
-| 🔧 | Picks the edit format that suits each model | Aider | Anka has one edit tool with forgiving matching; it will choose an edit format per model. |
+| ✅ | Picks the edit format that suits each model | Aider | Four formats were measured with three small models; one was best for all, so Anka uses that one and made it more forgiving. |
 | 🔧 | Changes several files in one step | OpenCode | Anka applies several edits to a file all or none; it will add changes to many files in one call. |
 | 🔧 | Finds and rewrites code by its shape | Kiro CLI | Anka searches by text or pattern; it will add search and rewrite by the shape of the code. |
 | ✅ | Asks you a question with choices | Hermes, Kiro Crew, OpenCode | The agent can ask a multiple-choice question in the middle of a task and wait for your answer. |
