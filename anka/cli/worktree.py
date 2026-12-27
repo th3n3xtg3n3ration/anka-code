@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+from anka.agent import setup_copy
 from anka.cli.language import t
 from anka.execution.isolation import user_environment
 from anka.execution.process import GIT
@@ -221,7 +222,20 @@ def start(cwd: Path, name: str = "") -> Session:
         _done(root, "worktree", "add", "-q", str(path), branch)
     else:
         _done(root, "worktree", "add", "-q", "-b", branch, str(path), base)
+    _set_up(main, path, home, name)
     return Session(name, branch, path, _folder_inside(cwd, root, path), main, base)
+
+
+def _set_up(main: Path, path: Path, home: Path, name: str) -> None:
+    """Copy the files and run the setup of a new copy; what happened is kept beside it.
+
+    A failure is written down and the copy is still given: the work goes on without the setup.
+    """
+    try:
+        lines = setup_copy.prepare(main, path, home / f"{name}.setup.log")
+    except Exception as exc:  # Any failure of the setup stays in the note, never in the copy.
+        lines = [t("setup: {problem}", problem=" ".join(str(exc).split()))]
+    (home / f"{name}.setup.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def _folder_inside(cwd: Path, root: Path, path: Path) -> Path:

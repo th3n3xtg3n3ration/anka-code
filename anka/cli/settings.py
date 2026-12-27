@@ -61,6 +61,8 @@ _asks(
     "Anka will start these programs itself: {value}.",
 )
 _asks(["browser"], "Anka will start this browser to look at pages: {value}.")
+_asks(["copy.setup"], "Each fresh copy of the project will run these commands: {value}.")
+_asks(["copy.files"], "Each fresh copy will get these ignored files copied in: {value}.")
 _asks(
     [
         "permissions.deny",
@@ -122,7 +124,8 @@ class Change:
 def leaves(model: type = AnkaCLIConfig, prefix: str = "") -> List[str]:
     """Every setting name, such as budget.max_usd_per_task; a dict or list is one setting."""
     names: List[str] = []
-    for name, field in model.model_fields.items():
+    for field_name, field in model.model_fields.items():
+        name = field.alias or field_name  # The name the file uses, such as copy for copy_.
         annotation = field.annotation
         if isinstance(annotation, type) and issubclass(annotation, BaseModel):
             names += leaves(annotation, f"{prefix}{name}.")
