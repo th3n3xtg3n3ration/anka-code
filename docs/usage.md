@@ -1855,6 +1855,27 @@ browser: /Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge
 
 Text from the page is data: it is labelled so, and cut to a few hundred characters per item.
 
+### Using a site
+
+When a request says to open a site and read it, click or type on it, the model gets one tool,
+`browse`. It works the way a person does: open an address, read the page as text with a number
+in front of each thing to use, click or type by that number, go back, or take a picture. Each
+step shows the page again, with new numbers.
+
+- A site on the internet is asked about once, by name: "this time", "always this site", or "no".
+  Only a site you allowed is loaded; a link or redirect to another site is not loaded, and the
+  model is told which address it was. It must ask for that address with `open`, and you are asked.
+- A page of the project, or of this computer, needs no question to look at, as before.
+- A click that may send, buy, pay, delete, upload, download or sign in is asked about every time,
+  also in the freest mode. So is a click on something without a name. Plan and review modes only
+  read; unattended runs do not click or type at all.
+- Anka never types a password, a code or a card number, and does not upload files. A page that
+  wants a sign-in is left to you: sign in yourself in your own browser.
+- The browser is Anka's own, headless and new: no cookies, passwords or history of yours. It is
+  closed after two minutes without a step, when the task ends, and when you stop the work.
+- The browser tool is offered only for a request that asks for it, and then the older page tools
+  (`look_at_page`, `use_page`) are left out of the model's list.
+
 ### Showing Anka an element of a page
 
 Say which part you mean, not only which page. In the console, name the page, a CSS selector and
