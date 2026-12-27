@@ -41,7 +41,12 @@ from anka.agent.helpers import (
     HelperStore,
     instructions_with_notes,
 )
-from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists
+from anka.agent.specialists import (
+    SPECIALIST_TOOLS,
+    Specialist,
+    find_specialists,
+    grant,
+)
 from anka.cli import recipe as recipe_cli
 from anka.cli.language import t
 from anka.cli.specs import make_ask
@@ -307,7 +312,8 @@ async def _run_once(
                 max_budget_usd=budget,
                 **recipe_cli.rules_of(root),
             )
-            agent.toolbox.only = SPECIALIST_TOOLS
+            # No agent of a session stands behind a command-line run: no servers are granted here.
+            agent.toolbox.only = grant(specialist, SPECIALIST_TOOLS, [])[0]
             agent.toolbox.helper = run
             goal = store.goal()
             agent.instructions = instructions_with_notes(

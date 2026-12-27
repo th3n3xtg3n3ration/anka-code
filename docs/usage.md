@@ -539,6 +539,12 @@ can read, search, and run commands in the sandbox, but changes nothing. In
 `~/.anka/agents/` a line `model: <model-id>` chooses its model; projects cannot, since
 that could cost you money.
 
+An agent file may name the tools it uses (`tools: read_file, search`) and the MCP servers
+whose tools it gets (`servers: docs`). It gets only those the agent that starts it has
+at that moment, never more: a project's file can narrow the tools, but cannot add or start a
+server. What it names and does not get is said once in the session. Its tools are the
+read tools and commands that change nothing; a file cannot give it edits.
+
 When the model asks several agents in one step, they work at the same time and share the
 rest of the budget. With a local model, they take turns. It can also send one off and work
 on meanwhile; the answer comes in when it is ready, and Esc stops both.

@@ -60,7 +60,7 @@ from anka.agent.research import (
     HelperEvents,
 )
 from anka.agent.skills import find_skills
-from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists
+from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists, grant
 from anka.agent.stuck import StuckWatch
 from anka.agent.subagents import (
     MAX_PARALLEL,
@@ -415,6 +415,7 @@ class Agent:
         self.background = Background()
         # What the user asked in this request, and where its messages begin: see _pointless.
         self._asked, self._asked_from = "", 0
+        self._said_missing: set = set()
         self.at_once = MAX_PARALLEL  # Sub-agents running side by side; see agents.at_once.
         # Per request: how often the reply was cut off, and whether the intent note was given.
         self._cut_offs = 0
@@ -861,6 +862,26 @@ class Agent:
         for item in self.background.take():
             self._add(MessageRole.USER, answer_note(item))
 
+    def _grant_to(
+        self, helper: "Agent", specialist: Specialist, ceiling: Sequence[str] = SPECIALIST_TOOLS
+    ) -> None:
+        """Give a named helper its file's tools and servers, within what this agent has now."""
+        have = [spec["name"] for spec in self.toolbox.catalog]
+        mcp = self.toolbox.mcp
+        servers = [server.name for server in mcp.servers] if mcp is not None else []
+        tools, names, missing = grant(specialist, have, servers, ceiling)
+        helper.toolbox.only = tools  # Possibly none: never more than this agent has.
+        helper.toolbox.helper_servers = frozenset(names)
+        if missing and specialist.name not in self._said_missing:
+            self._said_missing.add(specialist.name)  # Said once per session, not on every run.
+            self.events.notice(
+                t(
+                    "Helper {name} asked for {what}, which is not here: it works without them",
+                    name=specialist.name,
+                    what=", ".join(missing),
+                )
+            )
+
     async def _helpers_before_answer(self) -> bool:
         """Wait for the helpers still working; True when their answers were added."""
         await self.background.wait()
@@ -892,7 +913,9 @@ class Agent:
                 policy=self.toolbox.policy,
                 other_rules=self.other_rules,
             )
-            helper.toolbox.only = SPECIALIST_TOOLS if specialist else HELPER_TOOLS
+            helper.toolbox.only = HELPER_TOOLS
+            if specialist:
+                self._grant_to(helper, specialist)
             # A helper's own notes are read here, never written; a private conversation reads none.
             notes_of = notes_for_run(self.root_path, specialist.name) if specialist else []
             goal_of = goal_for_run(self.root_path, specialist.name) if specialist else ""
@@ -1022,6 +1045,8 @@ class Agent:
             )
             sub.depth = 1
             sub.toolbox.only = READ_TOOLS if mode == "read" else write_tools()
+            if specialist is not None and mode == "read":
+                self._grant_to(sub, specialist, READ_TOOLS)
             sub.toolbox.project = self.toolbox.project
             sub.toolbox.private = list(self.toolbox.private)
             sub.max_steps = MAX_SUBAGENT_STEPS
