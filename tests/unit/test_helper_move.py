@@ -87,7 +87,7 @@ def test_the_import_shows_the_agent_file_and_its_counts_before_a_yes(source, tmp
     result = invoke(other, "import", str(moved))  # No terminal: nothing is taken in.
     assert result.exit_code == 1
     assert "You read the code and say what is wrong" in result.output
-    assert "It keeps 1 notes and 1 open tasks" in result.output
+    assert "It keeps notes: 1, and open tasks: 1" in result.output
     assert "Nothing runs without a yes" in result.output
     assert own_agents() == [] and HelperStore(other, "reviewer").notes() == []
 

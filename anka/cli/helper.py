@@ -15,7 +15,7 @@ import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import typer
 from rich.console import Console
@@ -68,6 +68,7 @@ PAGE_OPEN = "Open tasks"
 PAGE_DONE = "Last results"
 PAGE_NOTES = "Notes it wrote; they may be out of date"
 PAGE_JOB = "Job: {text}"
+PAGE_SKILLS = "Tools it may use: {text}"
 PAGE_COST = "Cost so far: {cost} USD"
 PAGE_NONE = "(none)"
 ASK_RUN = "Run {name}? A paid model may be used, up to {budget} USD in all. Type y to go on: "
@@ -95,11 +96,13 @@ TASK_FAILED_LINE = "Task {number} failed: {result}"
 SHORT_CHARS = 100
 NOT_STARTED = "Task {number} was not started: the budget is used up."
 NO_GOAL = "There is no goal to work toward. Set one with goal <sentence>."
+FOUND_NONE = "No note of {name} has all of those words"
+IMPORT_CONFIRM = "Take it in with: /helper import {file} yes"
 EXPORTED = "Written {path}: {name} with its file, notes, goal and open tasks. Move that file, nothing else."
 IMPORT_HEAD = "A helper moved here: {name}. Its file, shown in full:"
-IMPORT_COUNT = "It keeps {notes} notes and {tasks} open tasks for this project."
+IMPORT_COUNT = "It keeps notes: {notes}, and open tasks: {tasks}, for this project."
 ASK_TAKE = (
-    "Take in {name}? It keeps {notes} notes and {tasks} open tasks here. Type y to take it in: "
+    "Take in {name}? It keeps notes: {notes}, and open tasks: {tasks}, here. Type y to take it in: "
 )
 NOT_TAKEN = "Nothing was taken in."
 TAKEN = "Taken in as {name}. Its file is {path}; /helper {name} shows its page."
@@ -142,17 +145,27 @@ def listing(root: Path) -> List[Tuple[str, str, int, str]]:
 SHOWN_STATE = {"open": "open", "doing": "running", "done": "done", "failed": "failed"}
 
 
-def job_of(root: Path, name: str) -> str:
-    """The job a helper's file gives it, as its description; "" when it is not found."""
+def head_of(root: Path, name: str) -> List[str]:
+    """The first lines of a helper's page: its job, and the tools and servers its file names.
+
+    The tools are what the file asks for within the helper's kind; what it gets depends on the
+    agent that starts it at that moment.
+    """
     found = find_specialists(root).get(name.strip().lower())
-    return found.description if found else ""
+    if found is None:
+        return []
+    lines = [t(PAGE_JOB, text=found.description)]
+    tools = list(found.tools or SPECIALIST_TOOLS)
+    shown = [tool for tool in tools if tool in SPECIALIST_TOOLS] + [
+        f"server {server}" for server in found.servers
+    ]
+    lines.append(t(PAGE_SKILLS, text=", ".join(shown) or t(PAGE_NONE)))
+    return lines
 
 
-def page(store: HelperStore, job: str = "") -> List[str]:
-    """The lines of a helper's page: job, goal, open tasks, last results, notes, cost."""
-    lines: List[str] = []
-    if job:
-        lines.append(t(PAGE_JOB, text=job))
+def page(store: HelperStore, head: Sequence[str] = ()) -> List[str]:
+    """The lines of a helper's page: job and tools, goal, open tasks, last results, notes, cost."""
+    lines: List[str] = list(head)
     goal = store.goal()
     if goal:
         lines.append(t(PAGE_GOAL, text=goal["text"]))
@@ -471,9 +484,9 @@ def say_result(console: Console, result: Result) -> None:
     console.print(Text(shown, style))
 
 
-def show_page(console: Console, store: HelperStore, name: str, job: str = "") -> None:
+def show_page(console: Console, store: HelperStore, name: str, head: Sequence[str] = ()) -> None:
     console.print(Text(f"{name}", LOOK.muted))
-    for line in page(store, job):
+    for line in page(store, head):
         console.print(escape(printable(line)))
 
 
@@ -501,7 +514,7 @@ def add_commands(
         except HelperError as exc:
             console.print(Text(t(exc.template, **exc.values), LOOK.warn))
             raise typer.Exit(code=1) from exc
-        show_page(console, store_of(workspace, name.lower()), name, job_of(workspace, name))
+        show_page(console, store_of(workspace, name.lower()), name, head_of(workspace, name))
 
     @helper_app.command("task")
     def helper_task_cmd(
@@ -625,6 +638,26 @@ def add_commands(
         for line in goal_summary(results, ending):
             console.print(Text(printable(line)))
 
+    @helper_app.command("find")
+    def helper_find_cmd(
+        name: str,
+        words: List[str] = typer.Argument(None, help="Words the note must hold"),  # noqa: B008
+        root: Optional[Path] = root_option,
+    ) -> None:
+        """Search one helper's own notes for words; no model is asked."""
+        console, workspace = Console(), resolve_workspace(root)
+        try:
+            found = find_notes(
+                store_of(workspace, find(workspace, name).name), " ".join(words or [])
+            )
+        except HelperError as exc:
+            console.print(Text(t(exc.template, **exc.values), LOOK.warn))
+            raise typer.Exit(code=1) from exc
+        if not found:
+            console.print(Text(t(FOUND_NONE, name=name), LOOK.muted))
+        for note in found:
+            console.print(escape(printable(f"  - {note}")))
+
     @helper_app.command("forget")
     def helper_forget_cmd(
         name: str,
@@ -715,11 +748,11 @@ def add_commands(
         """Take in a helper that was moved here. Its file is shown first; nothing runs."""
         console, workspace = Console(), resolve_workspace(root)
         try:
-            bundle = read_bundle(_read_bundle_file(file))
+            bundle = read_bundle(read_bundle_file(file))
         except HelperError as exc:
             console.print(Text(t(exc.template, **exc.values), LOOK.warn))
             raise typer.Exit(code=1) from exc
-        _show_bundle(console, bundle)
+        show_bundle(console, bundle)
         if not yes:
             if not recipe_cli._terminal():
                 console.print(Text(t(REFUSED), LOOK.warn))
@@ -736,7 +769,15 @@ def add_commands(
         console.print(Text(t(TAKEN, name=unique, path=str(path)), LOOK.good))
 
 
-def _read_bundle_file(file: Path) -> str:
+def find_notes(store: HelperStore, words: str) -> List[str]:
+    """The notes of one helper that hold every word asked for, ignoring capitals; no model asked."""
+    wanted = [word.casefold() for word in words.split()]
+    if not wanted:
+        return []
+    return [note for note in store.notes() if all(word in note.casefold() for word in wanted)]
+
+
+def read_bundle_file(file: Path) -> str:
     """The text of a moved helper; a link or an oversized file is refused before it is read."""
     if file.is_symlink() or not file.is_file():
         raise HelperError(NOT_A_FILE)
@@ -748,7 +789,7 @@ def _read_bundle_file(file: Path) -> str:
         raise HelperError(NOT_A_FILE) from exc
 
 
-def _show_bundle(console: Console, bundle: Bundle) -> None:
+def show_bundle(console: Console, bundle: Bundle) -> None:
     """What the file holds, before anything is kept: the agent file in full, then its parts."""
     console.print(Text(t(IMPORT_HEAD, name=bundle.name), LOOK.muted))
     console.print(Text(printable(bundle.agent), LOOK.muted))

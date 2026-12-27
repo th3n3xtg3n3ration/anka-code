@@ -557,12 +557,15 @@ per helper; nothing of it goes into the project or to a model except the text of
 
 ```
 /helper                          a list of helpers with their open tasks
-/helper reviewer                 its page: job, goal, open tasks, last results, notes, cost so far
+/helper reviewer                 its page: job, tools it may use, goal, open tasks, last results, notes, cost so far
 /helper reviewer Read calc.py    adds the task and works on it now, after a yes
 /helper reviewer later Look at the docs    only adds the task
 /helper reviewer work            does the open tasks one by one, within the budget
 /helper reviewer goal Document calc.py    round 1 works on it; its follow-ups follow, 5 rounds at most
 /helper reviewer goal clear      removes the goal
+/helper reviewer find payments    the notes of this helper that hold those words; no model is asked
+/helper reviewer export moved.json   writes its file, notes, goal and open tasks to a new file
+/helper import moved.json        shows a moved helper's file; /helper import moved.json yes takes it in
 /helper new a reviewer of docs   writes an agent file from words, saved after a yes
 ```
 
@@ -577,6 +580,7 @@ anka helper goal reviewer "Document calc.py" [--clear] [--yes] [--model MODEL]
 anka helper forget reviewer
 anka helper clear reviewer [--yes]
 anka helper new "a reviewer of docs" [--yes] [--model MODEL]
+anka helper find reviewer payments
 anka helper export reviewer reviewer.json
 anka helper import reviewer.json [--yes]
 ```

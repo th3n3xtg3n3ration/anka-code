@@ -8,10 +8,13 @@ Nothing runs without a yes. In a private conversation no helper is read or writt
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, AsyncIterator, List, Optional
 
+from rich.markup import escape
 from rich.text import Text
 
+from anka.agent.helper_bundle import export_text, install, read_bundle, write_new
 from anka.agent.helpers import HelperError, HelperStore
 from anka.cli import helper as cli
 from anka.cli import recipe as recipe_cli
@@ -37,6 +40,8 @@ AT_WORK = "{name} is working"
 NOT_SAID = "Nothing was done."
 NONE_YET = "No helpers yet. Make one with: /helper new what it is for"
 NEW_SHOWN = "This is the helper. Anka saves it only after a yes."
+FIND_USAGE = "Use /helper NAME find WORDS, for words the note must hold"
+IMPORT_USAGE = "Use /helper import FILE, then /helper import FILE yes to take it in"
 
 
 async def command(shell: Any, argument: str) -> None:
@@ -51,6 +56,12 @@ async def command(shell: Any, argument: str) -> None:
         await _new(shell, argument.strip()[len("new") :].strip())
     elif head.startswith(("/", "-")):
         raise RuntimeError(t(USAGE))
+    elif head == "import":
+        _import(shell, argument.split(None, 1)[1] if len(words) > 1 else "")
+    elif len(words) > 1 and words[1] == "find":
+        _find(shell, _name(shell, head), argument.split(None, 2)[2] if len(words) > 2 else "")
+    elif len(words) == 3 and words[1] == "export":
+        _export(shell, _name(shell, head), words[2])
     elif len(words) == 1:
         await _page(shell, _name(shell, head))
     elif words[1] == "later":
@@ -92,8 +103,48 @@ async def _menu(shell: Any) -> None:
         await _page(shell, choice)
 
 
+def _find(shell: Any, name: str, words: str) -> None:
+    """The notes of this helper that hold the words; nothing is asked of a model."""
+    if not words.strip():
+        raise RuntimeError(t(FIND_USAGE))
+    found = cli.find_notes(_store(shell, name), words)
+    if not found:
+        shell.console.print(Text(t(cli.FOUND_NONE, name=name), LOOK.muted))
+    for note in found:
+        shell.console.print(escape(printable(f"  - {note}")))
+
+
+def _export(shell: Any, name: str, path: str) -> None:
+    try:
+        write_new(Path(path), export_text(shell.root_path, name))
+    except HelperError as error:
+        raise RuntimeError(t(error.template, **error.values)) from error
+    shell.console.print(Text(t(cli.EXPORTED, name=name, path=path), LOOK.good))
+
+
+def _import(shell: Any, argument: str) -> None:
+    """Show a moved helper's file first; it is taken in only when the line ends with yes."""
+    words = argument.split()
+    if not words:
+        raise RuntimeError(t(IMPORT_USAGE))
+    file = Path(words[0])
+    try:
+        bundle = read_bundle(cli.read_bundle_file(file))
+    except HelperError as error:
+        raise RuntimeError(t(error.template, **error.values)) from error
+    cli.show_bundle(shell.console, bundle)
+    if len(words) < 2 or words[1].lower() not in ("yes", "y", "evet"):
+        shell.console.print(Text(t(cli.IMPORT_CONFIRM, file=str(file)), LOOK.muted))
+        return
+    try:
+        unique, path = install(shell.root_path, bundle)
+    except HelperError as error:
+        raise RuntimeError(t(error.template, **error.values)) from error
+    shell.console.print(Text(t(cli.TAKEN, name=unique, path=str(path)), LOOK.good))
+
+
 async def _page(shell: Any, name: str) -> None:
-    cli.show_page(shell.console, _store(shell, name), name, cli.job_of(shell.root_path, name))
+    cli.show_page(shell.console, _store(shell, name), name, cli.head_of(shell.root_path, name))
     choice = await shell.screen.choose_async(
         t(ACTION),
         [
