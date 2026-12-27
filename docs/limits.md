@@ -181,8 +181,6 @@ after you said yes to that file. Where it cannot hide them:
   listed; `Ctrl+T` and `Ctrl+O` show them. A timer for a long command is in the panel.
 - The time after the answer is shown as the console has always shown durations (`12.3s`, `2m 05s`),
   not in words such as "12 sn".
-- The look `appearance` can be saved only once this version knows that key in the settings. Until
-  then `/theme light` lasts for the console session, and the console says so.
 - `system` reads the terminal background only from `COLORFGBG`, which some terminals set. Otherwise
   it uses colors that read on both white and black, which are not the bright colors of the dark
   look; `/theme dark` brings those back.

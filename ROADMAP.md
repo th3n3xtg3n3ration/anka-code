@@ -124,10 +124,10 @@ now lead to Grok Build, Devin or Antigravity.
 
 | | Meaning | Features |
 | --- | --- | --- |
-| ✅ | Anka has it. | 194 |
-| 🔧 | Anka has it, theirs is better: improve. | 58 |
-| 🔨 | Being written. | 3 |
-| ⬜ | Open: to be built, and one step further than theirs. | 116 |
+| ✅ | Anka has it. | 209 |
+| 🔧 | Anka has it, theirs is better: improve. | 55 |
+| 🔨 | Being written. | 2 |
+| ⬜ | Open: to be built, and one step further than theirs. | 105 |
 
 Nothing of theirs is left out. What could do harm or crowd the screen comes in a safe form: off until you
 switch it on, shown while it runs, and stopped with one key. What needs an account or money waits for
@@ -330,10 +330,10 @@ What comes first, by its worth for one developer:
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
-| ⬜ | Reviews pull requests when asked or automatically | Codex | Anka will start a pull request review when a label is added, not from a comment mention. |
-| ⬜ | Reviews changes on other code hosting sites | Claude Code, Codex, Kilo Code | Anka works with GitHub only today; it will add other code hosts such as GitLab, Bitbucket and Azure. |
+| ✅ | Reviews pull requests when asked or automatically | Codex | A label on a pull request starts the review; `anka review --pr N` or a sentence does it when asked. Not yet run on GitHub itself. |
+| ✅ | Reviews changes on other code hosting sites | Claude Code, Codex, Kilo Code | GitHub, GitLab, Bitbucket and Azure DevOps. A token goes only to its own host. The last three were tried against stand-in servers only. |
 | ✅ | Checks new packages for known holes and look-alike names | Cline | A look-alike is asked about before it is installed, always; known holes from osv.dev when you turn that on, or with `/packages`. |
-| 🔧 | Scans the whole project for security problems | Claude Code, Codex | Anka has `/review` and its own checks; it will add a security scan of the whole project. |
+| ✅ | Scans the whole project for security problems | Claude Code, Codex | `anka scan`: rules over every file, then the model judges each place within a budget; it goes on where it stopped. |
 | ✅ | Follows a pull request until it is merged | Claude Code | `/pr follow` repairs failed checks and answers new comments, five rounds at most, and never merges. Not yet tried on a real pull request. |
 | ✅ | Saves each change as a git commit | Aider | Anka commits each change to git automatically, so every edit stays in history. |
 | ✅ | Measures how well agent runs perform | Kilo Code | Anka has `anka bench` to measure agent runs. |
@@ -346,9 +346,9 @@ What comes first, by its worth for one developer:
 | ✅ | Reviews your changes and can apply the fixes | Claude Code, Codex, Kiro CLI and 2 more | Anka has `/review`, and `anka review --fix` reviews changes and applies the fixes. |
 | ✅ | Reviews pull requests and comments on changed lines | Claude Code | Anka has `anka review --pr --comment`, but it is not yet tried on a real pull request. |
 | ✅ | Runs your tests after each change | Aider | Anka runs the project's tests, and a new test must fail on the old code. |
-| ⬜ | Merges approved pull requests by itself | several | Anka will merge a pull request you named, once people approved it and the checks pass, never on its own idea. |
-| ⬜ | Guides you through a review in reading order | Devin | Anka will order changed files by code, definitions before their uses, and remember what you have seen. |
-| ⬜ | Counts a security finding only when a test shows it | Devin | A finding will count as proven only when a test fails because of it; the rest is listed as a guess. |
+| ✅ | Merges approved pull requests by itself | several | `anka merge N`: only the one you name, once approved, green and unchanged since it was read; asks once, never forces. GitHub only. |
+| ✅ | Guides you through a review in reading order | Devin | `/guide`: definitions before their uses, and what you have seen is remembered. |
+| ✅ | Counts a security finding only when a test shows it | Devin | A finding is proven only when a test fails in the sandbox by running its own lines; the rest is called a guess. Python only. |
 
 </details>
 
@@ -357,14 +357,14 @@ What comes first, by its worth for one developer:
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
-| 🔨 | Lists running helpers and stops them all at once | Kiro CLI, Kiro Crew | Esc stops all helpers and `/agents` lists them; a live list is being written. Stopping one alone is not planned. |
+| ✅ | Lists running helpers and stops them all at once | Kiro CLI, Kiro Crew | `/agents` shows seconds, last step and cost; Esc stops all, and "stop helper 2" stops one. |
 | ✅ | Prepares a fresh copy with its setup steps run | Codex, Kilo Code | `copy: setup:` runs commands in each new copy, in the sandbox, and `copy: files:` brings ignored files along; Anka proposes them from the lock file. |
-| 🔧 | Custom agents that answer and advise, not edit | Kiro, Kiro CLI, Kiro Crew and 1 more | Anka has custom agents that answer and advise; it will let them have their own tools and MCP servers. |
+| ✅ | Custom agents that answer and advise, not edit | Kiro, Kiro CLI, Kiro Crew and 1 more | An agent file names its tools and servers, and gets only those its parent has at that moment. |
 | ✅ | Splits a big goal into parts, one session each | Kilo Code, Kiro Crew, Roo Code | `/parts GOAL` shows the split, works on the parts in copies of their own, and brings all in or none, only when the tests of all together pass. |
 | 🔧 | Shows agent tasks as cards on a board | Cline | Anka shows jobs as columns in its window; it will add cards that start, chain and commit work. |
 | ✅ | Keeps working while helpers run in the background | Kiro CLI, OpenCode | An agent asked with `wait: false` works on while the main work goes on; its answer comes in when it is ready. |
-| 🔧 | Starts a helper only when it has a reason | Kiro Crew | Anka allows six helpers, each with a clear description; it will also refuse a pointless single helper. |
-| 🔧 | Picks a model and effort for each step | Cline, Kiro, Kiro Crew | Anka sets a model for each kind of job in `models`; it will let each step choose its own. |
+| ✅ | Starts a helper only when it has a reason | Kiro Crew | A task given twice, or the whole request handed over unread, is refused with what to do instead. |
+| ✅ | Picks a model and effort for each step | Cline, Kiro, Kiro Crew | `models` names one for each kind of job, and an agent file says which kind it does. |
 | ✅ | Restarts one failed step without rerunning the rest | Kiro, Kiro Crew | `/recipe NAME again` repeats the failed step and what depends on it; what was done stays. |
 | ✅ | Saves multi-agent runs as files to rerun | Claude Code, Grok Build, Kiro and 3 more | A recipe in `.anka/recipes` is a plan of steps, with tests or a command as proof of each. |
 | ✅ | Starts saved workflow recipes from a prompt or command | Kiro, Kiro Crew | `/recipe NAME`, `anka recipe run`, or a plain sentence starts one. |
@@ -378,13 +378,13 @@ What comes first, by its worth for one developer:
 | ✅ | Helpers never get more rights than you gave | Kilo Code, Kiro, Kiro Crew and 1 more | Anka's helpers never get more rights than you gave them; their changes come to you as an approval. |
 | ✅ | Keeps queued helper work even if Anka stops | Kiro Crew | Anka keeps queued helper work through a stop; helpers of one request end with that request. |
 | ✅ | Runs parallel tasks in separate copies of the project | Claude Code, Codex, Kilo Code and 2 more | Anka runs each job in its own git copy with `anka --worktree`, and has `anka worktree together`. |
-| ⬜ | Sends one message to many conversations | Kiro Crew | One request will go to several conversations you mark, each answering on its own. |
-| ⬜ | Moves a named helper to another computer | Kiro Crew | A helper will move with its notes and skills in one file, which is shown before it is taken in. |
-| ⬜ | A profile page for each named helper | Kiro Crew | `/helper NAME` will show one page: its job, notes, skills, last work and cost. |
+| 🔧 | Sends one message to many conversations | Kiro Crew | `/helper all` or "ask all helpers": one yes, read only, and a joint answer that says where they agree. It reaches the named helpers, not other open conversations yet. |
+| ✅ | Moves a named helper to another computer | Kiro Crew | `/helper NAME export FILE`: one file, checked for keys, shown in full before it is taken in. |
+| ✅ | A profile page for each named helper | Kiro Crew | `/helper NAME`: its job, tools, goal, tasks, notes, last results and cost. |
 | ⬜ | Lets one chat open, stop or rename other chats | Kilo Code, Kiro Crew, OpenCode | A conversation will open or stop others after your yes; what they write stays data. |
 | ⬜ | Lets chats send messages to each other | Claude Code, Kiro, Kiro CLI and 2 more | Conversations will pass notes to each other as data that never gives an order; you see each one. |
 | ⬜ | Lets agents talk to each other as a team | Claude Code, Cline, Kilo Code and 1 more | A team mode will let helpers ask each other, with a limit on rounds and money; measured before it is advised. |
-| ⬜ | Holds helpers to a fixed form of answer | Antigravity | A helper whose answer does not fit will get the error once more, which small models need most. |
+| ✅ | Holds helpers to a fixed form of answer | Antigravity | An answer that does not fit gets the error once more. |
 
 </details>
 
@@ -438,7 +438,7 @@ What comes first, by its worth for one developer:
 | ✅ | Saves notes only from your words or observations | Kiro Crew | Anka saves a note only from your words or what the model saw; unattended runs write none. |
 | ✅ | Keeps your requests word for word through summaries | Kiro Crew | Anka keeps your requests word for word through every summary. |
 | ✅ | Lets you switch off memory and its parts | Kiro Crew | One setting switches the notes off. |
-| ⬜ | Gives each named helper its own memory store | Kiro Crew | Each helper will search and tidy its own notes, apart from those of the project. |
+| ✅ | Gives each named helper its own memory store | Kiro Crew | Each helper keeps and searches its own notes, apart from the project's. |
 | ⬜ | Searches a paid cloud knowledge base at search time | Kiro Crew | Anka will ask a knowledge base you connect, and names the price if it has one. |
 | ⬜ | Adds a web page as a searchable source | Kiro Crew | Pages you add will be kept on this computer, searchable, and read again when they are old. |
 | ⬜ | Shows every memory as a dot on a graph | Kiro Crew | The window will show the notes and what belongs together, as a picture on request. |
@@ -620,7 +620,7 @@ What comes first, by its worth for one developer:
 | ✅ | Switches models mid-chat, keeping the conversation | Codex, Crush, Kiro CLI and 1 more | `/model` switches models in the middle of a chat and keeps the conversation. |
 | ✅ | Retries a dropped network connection | Kiro | Retries dropped connections and limits the wait for each read. |
 | ✅ | Shows the model's thinking as it comes | Kiro CLI | Shows the model's thinking as it comes, with the effort level you set. |
-| ⬜ | Uses a chosen model for each kind of job | Amp | One line in the settings will choose the model for planning, writing, reviewing and small questions. |
+| ✅ | Uses a chosen model for each kind of job | Amp | One line in `models` for planning, writing, reviewing and small questions. |
 | ⬜ | A small model picks the next step each turn | Kiro Crew | A small model will choose the next step for clumsy models; kept on only where measurements show it helps. |
 | ⬜ | Faster answers at a paid speed | Amp, Claude Code, Codex | `/effort fast` will use the paid speed of providers that have one, with the price shown first. |
 | ⬜ | Sends use data and feedback to the maker | Kilo Code, Kiro Crew | Off, and never by itself: `anka feedback` will write a report, show every word, and send it only after a yes. |
