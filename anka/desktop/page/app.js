@@ -2161,14 +2161,14 @@
     ]
   }
 
-  // One line that says the most important thing; a click shows all that was checked.
+  // One word, or the warning if there is one; a click shows all that was checked.
   const proofCard = (proof) => {
-    const first = proof.items.find((item) => item.state === 'warning') || proof.items[0]
+    const warning = proof.items.find((item) => item.state === 'warning')
     return node(
       'details',
       { class: 'proof', 'aria-label': t('proof_title'), ...remembered('proof') },
-      first
-        ? node('summary', { class: first.state, 'data-mark': PROOF_MARKS[first.state] || '', text: first.text })
+      warning
+        ? node('summary', { class: 'warning', 'data-mark': PROOF_MARKS.warning, text: warning.text })
         : node('summary', { text: t('proof_title') }),
       node(
         'ul',

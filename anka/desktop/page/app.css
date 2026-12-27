@@ -514,8 +514,7 @@ code, pre { font-family: var(--mono); }
 .comment-form textarea { width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: var(--bg); }
 .comment-actions { display: flex; gap: 8px; }
 .review { padding: 16px; border-top: 1px solid var(--line); }
-.proof summary { cursor: pointer; overflow-wrap: anywhere; }
-.proof summary::marker { content: ""; }
+.proof summary { display: block; cursor: pointer; overflow-wrap: anywhere; }
 .proof summary::-webkit-details-marker { display: none; }
 .proof summary[data-mark]::before { content: attr(data-mark) "\00a0\00a0"; }
 .proof summary::after { content: "\00a0\203a"; }
