@@ -171,6 +171,9 @@ Each step appears above a prompt that stays open.
 | `/always [add\|log\|pause\|resume\|remove] …` | Work at set times, also when this console is closed: `/always add at 09:00 mon-fri run the tests`; `/always` lists it |
 | `/goal <command> [-- task]` | Keep working until a command of yours succeeds; `/goal` shows it, `/goal clear` drops it |
 | `/diff` | Show uncommitted changes |
+| `/guide` | Changed files in reading order; `/guide mark FILE` remembers one as seen |
+| `/scan` | Scans the whole project: the rules, then the model judges each place; `/scan --no-model` runs only the rules |
+| `/merge` | Merge a pull request you name, once approved and its checks passed: `/merge NUMBER [merge\|squash\|rebase]` |
 | `/desktop` | Open Anka Desktop, a window for this project |
 | `/point <page> <selector> [note]`, `/point again` | Show Anka an element of a page, or tell what changed since; see below |
 | `/together [name...]` | Try the copies of this project together, then ask whether to bring them in; see below |
@@ -219,6 +222,7 @@ Each step appears above a prompt that stays open.
 | `/skill server <name>` | Adds the server a skill brings (`server.json`, in the `mcpServers` shape). It goes through the same review as `/mcp add`: the program is shown and added only after your yes. Adding the skill does not add its server; the server takes the skill's name |
 | `/skill add <folder>` | Adds one skill from a folder that holds a `SKILL.md`, to your own skills folder. The name, the file count and the description are shown first; nothing is copied before your yes. A folder with links, a file that looks like a key, or more than 50 files or 1 MB is refused. Replacing a skill is not done; remove it first |
 | `/agents` | Your own agents, and the sub-agents of this session |
+| `/agents` | Your own agents, and the sub-agents of this session; a running one shows its seconds, last step and cost. `/agents stop 2` stops only sub-agent 2 and keeps none of its changes; the model is told not to start it again. Esc stops all |
 | `/permissions` | What you allowed for good, and taking it back |
 | `/config` | Configuration files and limits. `/config budget.max_usd_per_task 2` changes one value of your own `anka.yaml` after the schema has checked it, and shows the old one; `/config KEY` shows a value; `/config undo` takes the last change back in this console, if the file has not changed since, and puts its exact old text back. Effort, notification and editing change without a question; a limit such as the budget asks only when it goes up; every other setting asks with a sentence of what it allows. A value the console reads at once (budget, effort, git commits, keeping awake) applies now, the others from the next start. Keys, passwords, endpoints and MCP servers are not written here; a file with comments is not rewritten, so it is changed by hand. The project's `.anka.yaml` is never written |
 | `/doctor` | Diagnose the installation |
@@ -283,7 +287,7 @@ only search and read. `write` sub-agents work on a copy of the project, may run 
 in the sandbox (never with network), and report their changes. Nothing changes until
 the model applies a finished one with `apply_delegated`: each file goes through the
 same approval as an edit, and the usual undo works. A file that changed in the project
-since the copy was made, by you or by another sub-agent, is refused.
+since the copy was made, by you or by another sub-agent, is refused. A task that the same request already gave to a sub-agent, or the whole request handed over before the agent looked at anything, is refused with what to do instead; an empty task is refused too.
 `/agents` lists this session's sub-agents with their status. Press Esc to stop them all.
 
 ### Finding and going on with conversations
@@ -552,6 +556,12 @@ can read, search, and run commands in the sandbox, but changes nothing. In
 `~/.anka/agents/` a line `model: <model-id>` chooses its model; projects cannot, since
 that could cost you money.
 
+An agent file may name the tools it uses (`tools: read_file, search`) and the MCP servers
+whose tools it gets (`servers: docs`). It gets only those the agent that starts it has
+at that moment, never more: a project's file can narrow the tools, but cannot add or start a
+server. What it names and does not get is said once in the session. Its tools are the
+read tools and commands that change nothing; a file cannot give it edits.
+
 When the model asks several agents in one step, they work at the same time and share the
 rest of the budget. With a local model, they take turns. It can also send one off and work
 on meanwhile; the answer comes in when it is ready, and Esc stops both.
@@ -564,14 +574,28 @@ per helper; nothing of it goes into the project or to a model except the text of
 
 ```
 /helper                          a list of helpers with their open tasks
-/helper reviewer                 its page: goal, open tasks, last results, notes
+/helper reviewer                 its page: job, tools it may use, goal, open tasks, last results, notes, cost so far
 /helper reviewer Read calc.py    adds the task and works on it now, after a yes
 /helper reviewer later Look at the docs    only adds the task
 /helper reviewer work            does the open tasks one by one, within the budget
 /helper reviewer goal Document calc.py    round 1 works on it; its follow-ups follow, 5 rounds at most
 /helper reviewer goal clear      removes the goal
+/helper reviewer find payments    the notes of this helper that hold those words; no model is asked
+/helper reviewer export moved.json   writes its file, notes, goal and open tasks to a new file
+/helper import moved.json        shows a moved helper's file; /helper import moved.json yes takes it in
+/helper all what about payments  one question to every helper at once: one yes first, read only, four at a time; each answer is one folded line with done, failed or stopped, Enter or a number opens it, and a joint answer says where they agree
+/helper reviewer page            the page without a menu; a plain sentence uses this
 /helper new a reviewer of docs   writes an agent file from words, saved after a yes
 ```
+
+The same words are plain sentences too, in English and Turkish, with no command to learn. They are
+read by their exact words, not by a model: "what are the helpers doing" (`yardımcılar ne yapıyor`),
+"stop helper 2" (`2. yardımcıyı durdur`), "stop the helpers" (one that runs stops; with several,
+Anka asks which), "what does reviewer know about payments" (`reviewer yardımcısı ödemeler hakkında
+ne biliyor`; without a subject it shows the page), "take this helper with me" (writes the helper's
+file), "import this helper file moved.json" and "ask all helpers: what about payments" (`bütün
+yardımcılara sor: ...`). A sentence that is almost one of these goes to the model as before. The
+sentences about the helpers that run are carried out at once, also while Anka works.
 
 In a terminal the same is:
 
@@ -584,16 +608,23 @@ anka helper goal reviewer "Document calc.py" [--clear] [--yes] [--model MODEL]
 anka helper forget reviewer
 anka helper clear reviewer [--yes]
 anka helper new "a reviewer of docs" [--yes] [--model MODEL]
+anka helper find reviewer payments
+anka helper export reviewer reviewer.json
+anka helper import reviewer.json [--yes]
 ```
 
 A run asks first, and a paid model may use up to the project's
 budget for the task. Esc stops a run; its task waits as open for the next start.
+
+`anka helper export` writes a helper's file, notes, goal and open tasks to one new file, after a check for keys; `anka helper import` shows that file in full with its counts, and keeps it only after a yes. A name already taken gets a number, and the notes go to this project only.
 
 A goal is a sentence on what the helper is for. Round 1 works on it, and the helper may name
 the next step as a follow-up; each later round works on a follow-up added since the goal
 began. It ends when none is left, when a round fails, or after 5 rounds; the rest waits for
 you. The goal is given to every later run of the helper as a reminder. A follow-up of an
 ordinary run waits for you too; `work` does only the tasks that were open when you said yes.
+
+A run of a helper ends with its `task` call, with a result. A plain answer without it gets the error once more, and a second plain answer is kept as the result. An empty result is sent back.
 
 A helper may keep up to 40 short notes and 20 tasks. It writes a note with `note` and
 finishes its task with `task`, which it may fail. Its notes come back to it as reminders
@@ -694,6 +725,9 @@ sandbox, so nothing can be downloaded or installed.
 | `anka ci` | Fix what the failed GitHub checks of this branch complain about. Options: `--budget`, `--approval-mode`, `--model`, `--attempts`, `--retry-model`, `--root` |
 | `anka comments [number]` | Work through the open review comments of this branch's pull request. Options: `--everyone` (also reads people outside the project), `--budget`, `--approval-mode`, `--model`, `--attempts`, `--retry-model`, `--root` |
 | `anka spec list`, `anka spec run <name>`, `anka spec check <name>` | List the specs; carry out their open tasks unattended on a copy (`--task`, `--all`, `--allow-untested`, `--budget`, `--model`, `--root`); or check each requirement with generated inputs (`--requirement`, `--budget`, `--model`, `--root`) |
+| `anka merge N` | Merges pull request N when people approved it, its checks passed and the branch is clean; asks once; never forced |
+| `anka scan` | Scans the whole project with rules: `--json`, `--exit-code` (exit 1 when a finding is found), `--root`. Unchanged files are not read again |
+| `anka review-guide` | The changed files in reading order, `--base`; `--mark FILE` remembers a file as seen |
 | `anka review` | Review this branch against `--base`, or a pull request with `--pr`; reads only, `--comment` posts to GitHub, `--json` prints findings. Options: `--budget`, `--model`, `--root`, `--fix`, `--approval-mode`, `--allow-untested`, `--allow-test-changes` |
 | `anka bench` | Measure models on small tasks with hidden tests. Options: `--model`, `--task`, `--agent`, `--level`, `--rounds`, `--parallel`, `--budget`, `--second-look`, `--attempts`, `--timeout`, `--json` |
 | `anka mcp login <server>`, `anka mcp logout <server>` | Sign in to an MCP server on the network, or forget the sign-in |
@@ -1330,6 +1364,18 @@ branch with the GitHub CLI, looks for the cause in your project, and shows you a
 change like `anka run` does. Nothing is pushed. If the project is not to blame, for example
 because a download failed, Anka is told to change nothing and say so.
 
+### Code hosts
+
+`anka review --pr N` reads the pull request from the host of the project's `origin` remote.
+GitHub uses the GitHub CLI, as before. A GitLab project (gitlab.com) reads and reviews its merge
+request through the GitLab API, with the token in `GITLAB_TOKEN`. The host is compared by exact
+name, after lower-casing and dropping a trailing dot; a user part or a look-alike name gets nothing.
+A GitLab of your own is allowed only when you name it in `GITLAB_HOST` (for example
+`GITLAB_HOST=gitlab.corp.test`); a project's own files cannot name it. Any other host that looks
+like GitLab gets no request at all, and Anka says how to allow it. A redirect is refused. A Bitbucket Cloud repository reads and reviews its pull requests the same
+way, with `BITBUCKET_TOKEN`. An Azure DevOps repository (dev.azure.com) does the same with `AZURE_DEVOPS_TOKEN`
+(a personal access token; it is sent as Basic authentication, only to Azure).
+
 ### Reviewing a branch or a pull request
 
 `anka review` reads the change and prints its findings: the file, the line, how severe it is,
@@ -1358,6 +1404,51 @@ remain. The exit code is 1 while an important finding remains.
 
 `--fix` does not work with `--pr` or `--comment`, and it refuses when a file named by a finding
 has uncommitted changes. `--json` adds a `fix` object, and each finding has a `fixed` flag.
+
+### Scanning the whole project
+
+`anka scan` (or "check the whole project for security problems" in the console) reads every text file of the project and reports what the rules find: shell commands
+built from strings, SQL built from strings, unsafe deserialising, disabled certificate checks,
+weak random values named as secrets, keys written into files, paths made from input, and open file
+permissions. Each finding shows its severity, rule, file, line and the line itself, worst first.
+Then the model reads each place with the function around it, one question per place, and says
+whether it is real and why. A real place gets one test from the model, and only a failing test
+with its marker proves it, as in `anka review`. `--no-model` keeps the rules alone, `--budget N`
+(20 by default) is the most questions a scan asks, and a scan that stops keeps its judgements: the
+next run judges only what is left. Proven findings come first. `--json` prints the list. The exit
+code is 0 unless you ask for `--exit-code`. The state is kept in
+the git directory after each file, so a scan that stops can go on, and a file that did not change
+is not read again. The files are only read, never run.
+
+### Merging a pull request
+
+`anka merge 42`, `/merge 42`, or "merge pull request 42" merges pull request 42, and only that one. It reads the pull request from GitHub
+first: it must be open, not a draft, approved, with every check passed and the branch clean. If
+any of that is missing, it says which and merges nothing. Otherwise it asks once, showing the title, branch and target, and merges with the method the
+repository allows (merge, squash or rebase; yours first) and `--match-head-commit`, so a branch that moved since it was read is refused. It never forces,
+never uses an admin right, and never deletes a branch. An unattended run never merges.
+
+### Reading a review in order
+
+`anka review-guide` lists the files of this branch against `--base` in the order to read them:
+a file that imports another changed file comes after it, so a definition is read before its use.
+Relative imports count too, inside a package. JavaScript and TypeScript count only relative
+imports such as `./lib`, with their usual extensions and `index` files. Other files come after the
+code files, in path order. Each file shows `Seen` or `New`. In the console, `/guide` does the same,
+and a sentence such as "walk me through the changes" starts it.
+
+`anka review-guide --mark lib.py` (or `/guide mark lib.py`) remembers a file as seen. The memory is
+kept in the git directory of the project (`git rev-parse --git-path`, so a worktree has its own),
+not in the files, and a file that changes
+after it was marked shows as `New` again. Outside a git repository the command says so and stops.
+
+Each security finding (a check named `security`) is labelled `proven` or `guess`. The model
+writes one test for it; the test runs in the sandbox on a copy of the project, and only a failing
+assertion with the finding's marker proves it, and only when the test ran the finding's own line,
+or the function that holds it (a small trace records this). A test that replaces what it checks or
+writes files is refused. A finding in a file that is not Python stays a guess. A test that does not reach its assertion is retried
+once with its error, then the finding stays a guess. Pull requests from others, and machines without
+a sandbox, get guesses only: nothing is run. A guess never blocks anything.
 
 ### Reviewing pull requests in GitHub Actions
 
@@ -1411,6 +1502,42 @@ jobs:
   `fork` job says so. Nothing is worked around.
 - The job can read the code and write comments, nothing else: `contents: read` and
   `pull-requests: write`. It never approves, requests changes, or merges.
+
+To review only the pull requests that get a label, use this workflow instead; the label is
+`anka-review`. It starts once, when the label is added, not from a comment:
+
+```yaml
+name: Anka review on label
+on:
+  pull_request:
+    types: [labeled]
+concurrency:
+  group: anka-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  review:
+    if: github.event.label.name == 'anka-review' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+      - uses: th3n3xtg3n3ration/anka-code@v0.38.0
+        with:
+          pull-request: ${{ github.event.pull_request.number }}
+          model: openrouter/free
+          budget: "2"
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+```
+
+Only the label named `anka-review` starts it; another label, or a pull request from a fork,
+does nothing. The same rules as above hold: the base branch is read, and nothing is approved or merged.
 - `budget` is the most USD one run may spend. A run over its budget stops with an error.
 - A newer run for the same pull request cancels the older one. A run that finds the same
   problems again posts nothing new, because the comments it made carry a hidden marker.
@@ -1788,8 +1915,11 @@ models:
   plan: claude-opus-5-6     # requests in plan mode
   subagents: claude-haiku-5-5  # delegate, research, ask_agent without a model of their own
   review: claude-opus-5-6   # /review and `anka review`
+  write: claude-sonnet-5-6  # turns that may change files (not plan, review or research)
   summary: claude-haiku-5-5 # /compact and a long conversation being summarized
 ```
+
+A named helper of `.anka/agents` may say what kind of step it does with `kind: review` (plan, write, review or subagents). That only picks the model of that kind from your settings; a file cannot name a model, provider or address. A model set in your own agents folder still wins.
 
 A job without a setting uses the current model. `--model` applies to all jobs of that run, so
 it wins over these. `/model` changes the current model only, and lists the jobs that have

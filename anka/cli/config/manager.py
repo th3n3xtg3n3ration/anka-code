@@ -80,6 +80,8 @@ class ModelRolesConfig(BaseModel):
     review: str = ""
     # Summaries of a long conversation, by /compact or when it has to make room.
     summary: str = ""
+    # The main agent's turns that may change files (not plan, review or research).
+    write: str = ""
 
 
 class McpToolsConfig(BaseModel):

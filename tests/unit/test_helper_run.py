@@ -17,7 +17,7 @@ from rich.console import Console
 from typer.testing import CliRunner
 
 from anka.agent import trust
-from anka.agent.helpers import HelperStore
+from anka.agent.helpers import HelperError, HelperRun, HelperStore
 from anka.agent.hooks import Hooks
 from anka.agent.specialists import find_specialists
 from anka.cli import helper as cli
@@ -88,13 +88,53 @@ def test_a_task_runs_once_with_yes_and_its_result_is_kept(root, monkeypatch):
 
 
 def test_a_run_without_a_task_call_counts_as_done_with_its_answer(root, monkeypatch):
-    use(monkeypatch, ScriptedGateway("Nothing to report."))
+    # The plain answer gets the error once more; a second plain answer is the result.
+    use(monkeypatch, ScriptedGateway("Nothing to report.", "Still nothing to report."))
     store = HelperStore(root, "reviewer")
     store.add_task("Look around")
     result = invoke(root, "work", "reviewer", "--yes")
     assert result.exit_code == 0, result.output
     task = store.tasks()[0]
-    assert (task["state"], task["result"]) == ("done", "Nothing to report.")
+    assert (task["state"], task["result"]) == ("done", "Still nothing to report.")
+
+
+def test_a_plain_answer_gets_the_error_once_more_and_the_task_call_is_kept(root, monkeypatch):
+    gateway = ScriptedGateway("I looked at it.", call("task", result="Add is right"), "Checked.")
+    use(monkeypatch, gateway)
+    store = HelperStore(root, "reviewer")
+    store.add_task("Look around")
+    result = invoke(root, "work", "reviewer", "--yes")
+    assert result.exit_code == 0, result.output
+    assert len(gateway.requests) == 3
+    sent = [item.content for item in gateway.requests[1].messages if item.role == "user"]
+    assert "Do not answer in plain text" in sent[-1]
+    task = store.tasks()[0]
+    assert (task["state"], task["result"]) == ("done", "Add is right")
+
+
+def test_an_empty_result_is_sent_back_and_not_kept(root, monkeypatch):
+    gateway = ScriptedGateway(call("task", result="  "), call("task", result="Add is right"), "ok")
+    use(monkeypatch, gateway)
+    store = HelperStore(root, "reviewer")
+    store.add_task("Look around")
+    result = invoke(root, "work", "reviewer", "--yes")
+    assert result.exit_code == 0, result.output
+    # The empty call came back as an error the model could act on, and the second call counted.
+    errors = [item.content for item in gateway.requests[1].messages if item.role == "tool"]
+    assert "The result is empty" in errors[-1]
+    assert (store.tasks()[0]["state"], store.tasks()[0]["result"]) == ("done", "Add is right")
+
+
+def test_an_empty_result_leaves_the_task_being_done(root):
+    store = HelperStore(root, "reviewer")
+    task = store.add_task("Look around")
+    store.set_state(task["id"], "doing")
+    run = HelperRun(store, task["id"])
+    with pytest.raises(HelperError):
+        run.call("task", {"result": "   "})
+    assert run.finished is None and store.tasks()[0]["state"] == "doing"
+    run.call("task", {"result": "Looked: fine"})
+    assert run.finished["state"] == "done" and store.tasks()[0]["result"] == "Looked: fine"
 
 
 def test_the_helper_keeps_a_note_that_the_next_run_gets_as_data(root, monkeypatch):
@@ -479,12 +519,62 @@ def test_a_helper_and_a_reader_of_a_recipe_obey_the_deny_rules_of_the_user(root,
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text('permissions:\n  deny: ["cat *"]\n', encoding="utf-8")
     steps = [call("run_command", command="cat calc.py")]
-    gateway = ScriptedGateway(steps, "Done.")
+    gateway = ScriptedGateway(steps, "Done.", "Done.")
     use(monkeypatch, gateway)
     assert invoke(root, "task", "reviewer", "Check", "--yes").exit_code == 0
-    assert 'the rule "cat *"' in str(gateway.requests[-1].messages[-1].content)
+    assert 'the rule "cat *"' in str(gateway.requests[1].messages[-1].content)
 
     reader = next(iter(find_specialists(root).values()))
     gateway = ScriptedGateway(steps, "Done.")
     asyncio.run(recipe_cli._reader(root, "scripted", gateway, reader, "Check", 1.0))
     assert 'the rule "cat *"' in str(gateway.requests[-1].messages[-1].content)
+
+
+def test_the_page_shows_the_job_and_what_the_runs_cost(root, monkeypatch):
+    use(
+        monkeypatch,
+        ScriptedGateway(call("task", result="The add is right"), "Checked.", cost_usd=0.01),
+    )
+    assert invoke(root, "task", "reviewer", "Check", "calc.py", "--yes").exit_code == 0
+    page = invoke(root, "show", "reviewer")
+    assert page.exit_code == 0, page.output
+    assert "Job: Reads the project and reports what it finds" in page.output
+    assert "Cost so far: 0.0200 USD" in page.output
+
+
+def test_a_cost_is_only_added_to_its_task_and_a_damaged_one_counts_as_none(root):
+    store = HelperStore(root, "reviewer")
+    first = store.add_task("Look around")
+    store.add_cost(first["id"], 0.25)
+    store.add_cost(first["id"], 0.5)
+    store.add_cost(999, 7.0)  # No such task: nothing changes.
+    store.add_cost(first["id"], -1.0)  # Not a cost.
+    assert store.total_cost() == 0.75
+    document = json.loads(store.path.read_text(encoding="utf-8"))
+    for damaged in ("x", -3, True, 1e12):
+        document["tasks"][0]["cost"] = damaged
+        store.path.write_text(json.dumps(document), encoding="utf-8")
+        assert store.total_cost() == 0.0
+
+
+def test_each_helper_keeps_its_own_notes_apart_from_the_project_and_the_others(root, monkeypatch):
+    from anka.agent.notes import Notes
+
+    (root / ".anka" / "agents" / "writer.md").write_text(
+        "---\nname: writer\ndescription: Writes short notes about the project\n---\nWrite.\n",
+        encoding="utf-8",
+    )
+    HelperStore(root, "reviewer").add_note("calc.py has no tests")
+    # The project's own notes and another helper's notes do not hold it.
+    assert Notes(root).all() == []
+    assert HelperStore(root, "writer").notes() == []
+    assert HelperStore(root, "reviewer").path != Notes(root).path
+    # The reviewer's run gets its note; the writer's run does not.
+    gateway = ScriptedGateway("Checked.", "Checked.")
+    use(monkeypatch, gateway)
+    assert invoke(root, "task", "reviewer", "Check", "--yes").exit_code == 0
+    assert "calc.py has no tests" in str(gateway.requests[0])
+    gateway = ScriptedGateway("Written.", "Written.")
+    use(monkeypatch, gateway)
+    assert invoke(root, "task", "writer", "Write", "--yes").exit_code == 0
+    assert "calc.py has no tests" not in str(gateway.requests[0])

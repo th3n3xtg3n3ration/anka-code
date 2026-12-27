@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import yaml
 
@@ -23,6 +23,9 @@ from anka.workspace import config_root
 FOLDERS = (".anka/agents", ".agents/agents", ".claude/agents")
 MAX_AGENTS = 40
 MAX_PROMPT_CHARS = 20_000
+MAX_GRANTS = 20
+# The kinds of step whose model the user may set; a file may only name one of them.
+KINDS = ("plan", "write", "review", "subagents")
 SPECIALIST_TOOLS = ("list_files", "read_file", "search", "code_map", "run_command")
 
 
@@ -36,6 +39,11 @@ class Specialist:
     model: str = ""
     # From there only as well, because thinking harder costs more.
     effort: str = ""
+    # What the file asks for: built-in tools and MCP servers. Only ever narrows what the parent has.
+    tools: Tuple[str, ...] = ()
+    servers: Tuple[str, ...] = ()
+    # The kind of step it does, such as review: a wish only; the user's settings pick the model.
+    kind: str = ""
 
 
 def find_specialists(root_path: Path) -> Dict[str, Specialist]:
@@ -67,6 +75,9 @@ def _load(path: Path, with_model: bool) -> Optional[Specialist]:
         name = str(fields.get("name") or path.stem).strip().lower()
         model = str(fields.get("model") or "") if with_model else ""
         effort = str(fields.get("effort") or "").strip().lower() if with_model else ""
+        tools = _names(fields.get("tools"))
+        servers = _names(fields.get("servers"))
+        kind = str(fields.get("kind") or "").strip().lower()
     except (OSError, UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError, AttributeError):
         return None
     if not description or not body.strip() or len(name) > 64:
@@ -76,8 +87,48 @@ def _load(path: Path, with_model: bool) -> Optional[Specialist]:
     # An unknown word counts as not set: the agent then works like the session.
     effort = effort if effort in EFFORTS else ""
     return Specialist(
-        name, description, trust.show(body.strip())[:MAX_PROMPT_CHARS], path, model, effort
+        name,
+        description,
+        trust.show(body.strip())[:MAX_PROMPT_CHARS],
+        path,
+        model,
+        effort,
+        tools,
+        servers,
+        kind if kind in KINDS else "",
     )
+
+
+def _names(value: Any) -> Tuple[str, ...]:
+    """Names from a list or a comma-separated text; anything odd is left out."""
+    items = value.split(",") if isinstance(value, str) else value if isinstance(value, list) else []
+    names: List[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            continue
+        name = item.strip().lower()
+        if name and len(name) <= 80 and all(char.isalnum() or char in "_-.:" for char in name):
+            names.append(name)
+    return tuple(dict.fromkeys(names))[:MAX_GRANTS]
+
+
+def grant(
+    item: Specialist,
+    parent_tools: Sequence[str],
+    parent_servers: Sequence[str],
+    ceiling: Sequence[str] = SPECIALIST_TOOLS,
+) -> Tuple[Tuple[str, ...], Tuple[str, ...], List[str]]:
+    """What a helper may use: its file's tools and servers, never more than the parent has now.
+
+    Built-in tools stay within the ceiling of the kind of agent: SPECIALIST_TOOLS for a helper,
+    which may run commands that change nothing; READ_TOOLS for a read sub-agent. Returns the tools, the servers, and what was asked for but is not granted.
+    """
+    wanted = item.tools or tuple(ceiling)
+    tools = tuple(name for name in ceiling if name in wanted and name in parent_tools)
+    servers = tuple(name for name in item.servers if name in parent_servers)
+    missing = [name for name in item.tools if name not in tools]
+    missing += [name for name in item.servers if name not in servers]
+    return tools, servers, missing
 
 
 def specialist_spec(agents: Sequence[Specialist]) -> Dict[str, Any]:
