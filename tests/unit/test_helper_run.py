@@ -3,6 +3,7 @@
 """Helpers at work: the command line and the console, a run's outcome, budget, Esc and private."""
 
 import asyncio
+import contextlib
 import json
 import os
 import subprocess
@@ -205,6 +206,8 @@ def console_shell(root, gateway, screen, private=False, yes=True):
         agent=types.SimpleNamespace(private=object() if private else None),
         _confirmed=confirmed,
         asked=asked,
+        _beside=lambda label: contextlib.nullcontext(),
+        _count=lambda tokens, cost: None,
         _model_name=lambda: "scripted",
         output=lambda: console.file.getvalue(),
     )

@@ -3,6 +3,7 @@
 """/recipe in the console: the same engine, with the console's menus, questions and undo."""
 
 import asyncio
+import contextlib
 import shutil
 import subprocess
 import sys
@@ -98,6 +99,8 @@ def shell_for(root, gateway, screen, writes=None):
         _model_name=lambda: "scripted-model",
         _confirmed=_confirmed,
         _run_agent=run_agent,
+        _beside=lambda label: contextlib.nullcontext(),
+        _count=lambda tokens, cost: None,
         confirmed=confirmed,
         store=store,
         output=lambda: console.file.getvalue(),

@@ -182,7 +182,12 @@ def console_runner(shell: Any) -> Runner:
     async def do(request: str, agent: str, budget: float, _check: str) -> Outcome:
         if agent:
             specialists = recipes.agents_for(root)
-            return await cli._reader(root, None, shell.gateway, specialists[agent], request, budget)
+            with shell._beside(t("{name} is working", name=agent)):
+                outcome = await cli._reader(
+                    root, None, shell.gateway, specialists[agent], request, budget
+                )
+            shell._count(0, outcome.cost)
+            return outcome
         store = shell.agent.checkpoints
         before = store.last_change()
         report = await shell._run_agent(request, typed="")
@@ -211,7 +216,9 @@ async def _new(shell: Any, what: str) -> None:
     if not what:
         raise RuntimeError(t("Usage: {usage}", usage="/recipe new <what it should do>"))
     ask = make_ask(shell.gateway, shell._model_name())
-    name, text, _cost = await cli.write_recipe(ask, what, shell.root_path)  # noqa: F841
+    with shell._beside(t("Writing")):
+        name, text, cost = await cli.write_recipe(ask, what, shell.root_path)
+    shell._count(0, cost)
     shell.console.print(Text(t("This is the recipe. Anka saves it only after a yes."), LOOK.muted))
     shell.console.print(Text(printable(text)))  # All of it: from the next start it steers Anka.
     if not await shell._confirmed(t(SAVE_QUESTION, name=name)):

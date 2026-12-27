@@ -24,6 +24,7 @@ from typing import (
     Any,
     Awaitable,
     Callable,
+    ContextManager,
     Dict,
     Iterable,
     Iterator,
@@ -117,7 +118,7 @@ from anka.cli.ui.palette import LOOK, MASCOTS, PALETTES
 from anka.cli.ui.screen import Screen, ScreenWriter
 from anka.cli.ui.select import Option
 from anka.cli.ui.spending import totals
-from anka.cli.ui.style import apply_look, clip, duration, make_console, printable
+from anka.cli.ui.style import apply_look, clip, duration, make_console, printable, seconds_text
 from anka.cli.ui.task_view import SideBySide
 from anka.cli.worktree import WorktreeError
 from anka.conversation import private as private_folder
@@ -335,6 +336,9 @@ class AnkaInteractiveShell:
         self.agent.effort = self.effort
         self.agent.toolbox.offer_console = True
         self.agent.toolbox.browser = find_browser(self.cfg.browser)
+        self._at_work = (
+            0  # How many steps show progress now; Escape reaches them while there is one.
+        )
         self.handlers: Dict[str, Callable[[str], Awaitable[None]]] = {
             name: getattr(self, f"_command_{name[1:]}") for name in COMMANDS
         }
@@ -651,7 +655,11 @@ class AnkaInteractiveShell:
         live: Callable[[], Optional[RenderableType]],
         progress: Callable[[], Status] = lambda: Status("running", "Working", t("esc stops")),
     ) -> Iterator[None]:
-        """Show progress above and in the box; Escape and Ctrl+C stop the work."""
+        """Show progress above and in the box; Escape and Ctrl+C stop the work.
+
+        Steps that run side by side each enter here; the last one to end puts the box back.
+        """
+        self._at_work += 1
         self.screen.live, self.screen.progress, self.screen.busy = live, progress, True
         self.screen.set_title(t("Anka is working"))
         awake = KeepAwake(self.cfg.stay_awake)
@@ -660,9 +668,21 @@ class AnkaInteractiveShell:
             yield
         finally:
             awake.stop()
-            self.screen.busy = False
-            self.screen.live = lambda: None
-            self.screen.set_title(f"Anka · {self.root_path.name}")
+            self._at_work -= 1
+            if not self._at_work:
+                self.screen.busy = False
+                self.screen.live = lambda: None
+                self.screen.set_title(f"Anka · {self.root_path.name}")
+
+    def _beside(self, label: str) -> ContextManager[None]:
+        """Work of an agent beside the conversation: the box names it, and Escape stops it."""
+        started = time.monotonic()
+
+        def progress() -> Status:
+            passed = seconds_text(time.monotonic() - started)
+            return Status("running", label, f"{passed} · {t('esc stops')}")
+
+        return self._busy(lambda: None, progress)
 
     # Requests -----------------------------------------------------------
 

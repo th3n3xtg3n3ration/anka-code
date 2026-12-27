@@ -32,6 +32,7 @@ BACK = "Back"
 ASK_TASK = "The task?"
 ASK_NOTE = "The start of the note to strike?"
 ASK_CLEAR = "Remove everything {name} kept about this project?"
+AT_WORK = "{name} is working"
 NOT_SAID = "Nothing was done."
 NONE_YET = "No helpers yet. Make one with: /helper new what it is for"
 NEW_SHOWN = "This is the helper. Anka saves it only after a yes."
@@ -160,20 +161,23 @@ async def _confirmed_runs(shell: Any, name: str, given: Optional[str]) -> None:
         shell.console.print(Text(t(NOT_SAID), LOOK.muted))
         return
     if given is None:
-        results = await cli.work_open(
-            shell.root_path, specialist, store, shell.gateway, model, budget
-        )
+        with shell._beside(t(AT_WORK, name=name)):
+            results = await cli.work_open(
+                shell.root_path, specialist, store, shell.gateway, model, budget
+            )
     else:
         try:
             task = cli.add_task(store, given)
         except HelperError as error:
             raise RuntimeError(t(error.template, **error.values)) from error
-        results = [
-            await cli.work_one(
-                shell.root_path, specialist, store, shell.gateway, model, budget, task
-            )
-        ]
+        with shell._beside(t(AT_WORK, name=name)):
+            results = [
+                await cli.work_one(
+                    shell.root_path, specialist, store, shell.gateway, model, budget, task
+                )
+            ]
     for result in results:
+        shell._count(0, result.cost)
         cli.say_result(shell.console, result)
 
 
@@ -182,7 +186,8 @@ async def _new(shell: Any, what: str) -> None:
         raise RuntimeError(t(cli.SAY_WHAT))
     ask = make_ask(shell.gateway, shell._model_name())
     try:
-        name, text = await cli.write_helper(ask, what)
+        with shell._beside(t("Writing")):
+            name, text = await cli.write_helper(ask, what)
     except HelperError as error:
         raise RuntimeError(t(error.template, **error.values)) from error
     shell.console.print(Text(t(NEW_SHOWN), LOOK.muted))
@@ -221,14 +226,16 @@ async def _goal(shell: Any, name: str, rest: str) -> None:
     if not await shell._confirmed(shown):
         shell.console.print(Text(t(NOT_SAID), LOOK.muted))
         return
-    results, ending = await cli.pursue(
-        shell.root_path,
-        specialist,
-        store,
-        shell.gateway,
-        model,
-        budget,
-        say=lambda line: shell.console.print(Text(line, LOOK.muted)),
-    )
+    with shell._beside(t(AT_WORK, name=name)):
+        results, ending = await cli.pursue(
+            shell.root_path,
+            specialist,
+            store,
+            shell.gateway,
+            model,
+            budget,
+            say=lambda line: shell.console.print(Text(line, LOOK.muted)),
+        )
+    shell._count(0, sum(result.cost for result in results))
     for line in cli.goal_summary(results, ending):
         shell.console.print(Text(printable(line)))

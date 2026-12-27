@@ -1091,3 +1091,14 @@ def test_after_a_keep_the_main_folders_tests_are_run_and_a_failure_is_said(
     output = console_shell.run("/keep")
     assert "Tests in the main folder: failed" in output
     assert "Undo takes the kept result back" in output
+
+
+def test_escape_reaches_steps_side_by_side_until_the_last_one_ends(console_shell):
+    first, second = console_shell._beside("okur is working"), console_shell._beside("two")
+    with first:
+        assert console_shell.screen.busy
+        assert "okur" in console_shell.screen.progress().title
+        second.__enter__()
+    assert console_shell.screen.busy  # The second one still runs.
+    second.__exit__(None, None, None)
+    assert not console_shell.screen.busy

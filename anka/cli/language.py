@@ -435,6 +435,7 @@ TURKISH: Dict[str, str] = {
     "Done": "Bitti",
     "Stopped": "Durduruldu",
     "Working": "Çalışıyor",
+    "{name} is working": "{name} çalışıyor",
     "That did not work": "Bu olmadı",
     "asks before edits": "düzenlemeden önce sorar",
     "edits without asking": "sormadan düzenler",
