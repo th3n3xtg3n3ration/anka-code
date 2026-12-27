@@ -15,7 +15,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 from anka.execution.changes import FileChange
 from anka.execution.checkpoint import sha256
 from anka.execution.process import GIT, WINDOWS, link_folder
-from anka.workspace import resolve_workspace_path
+from anka.workspace import remove_tree, resolve_workspace_path
 
 MAX_COPY_BYTES = 500 * 1024 * 1024
 MAX_CHANGED_BYTES = 50 * 1024 * 1024
@@ -230,7 +230,7 @@ class WorkspaceCopy:
             exclude.parent.mkdir(exist_ok=True)
             exclude.write_text("".join(f"/{name}\n" for name in LINKED_DIRECTORIES))
         except (OSError, subprocess.SubprocessError):
-            shutil.rmtree(self.root / ".git", ignore_errors=True)
+            remove_tree(self.root / ".git")
 
     def base_bytes(self, relative: str) -> Optional[bytes]:
         """The file as the task started it, from the first commit of the copy's own history."""

@@ -1157,7 +1157,7 @@
 "No note about you yet. /memory personal <note> writes one for all projects.": "还没有关于你的笔记。/memory personal <笔记> 可为所有项目写入一条。",
 "Noted for all your projects: {note}": "已为你的所有项目记下：{note}",
 "Your sources: folders outside the project and web pages you added; list, add a path or an address, find, update, remove": "你的来源：项目外的文件夹和你添加的网页；可列出、添加路径或地址、查找、更新、删除",
-"Remove a note that these words name, or ask which one; the history can take it back": "删除这些词所指的笔记，或询问是哪一条；历史记录可以将其恢复",
+"Remove a note that these words name, or ask which one": "删除这些词所指的笔记，或询问是哪一条",
 "Same as /sources, for web pages": "与 /sources 相同，适用于网页",
 "Same as /sources, for folders": "与 /sources 相同，适用于文件夹",
 "{count} characters, about {tokens} tokens": "{count} 个字符，约 {tokens} 个 token",

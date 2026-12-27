@@ -9,8 +9,8 @@ prints output keeps it quiet.
 
 from __future__ import annotations
 
-import asyncio
 import time
+from asyncio import sleep
 from typing import Any, Callable, Optional
 
 from anka.cli.language import t
@@ -61,7 +61,7 @@ class SilenceWatch:
     async def run(self, every: float = CHECK_SECONDS) -> None:
         """Look now and then until cancelled; tell the user about a silence once."""
         while True:
-            await asyncio.sleep(every)
+            await sleep(every)
             minutes = self.due()
             if minutes is not None:
                 self._events.notice(

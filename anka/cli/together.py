@@ -13,7 +13,6 @@ from __future__ import annotations
 import difflib
 import os
 import secrets
-import shutil
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,6 +24,7 @@ from anka.cli.language import t
 from anka.cli.worktree import WorktreeError
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
+from anka.workspace import remove_tree
 
 MAX_LEAVE_OUT = 5  # Trials that name the copy which brings a failure, at most.
 TEST_SECONDS = 300.0
@@ -330,7 +330,7 @@ def _find_culprits(root: Path, scratch: Path, result: Together, timeout: float) 
 
 def _discard(root: Path, scratch: Path) -> None:
     worktrees._git(root, "worktree", "remove", "--force", str(scratch))
-    shutil.rmtree(scratch, ignore_errors=True)
+    remove_tree(scratch)
     worktrees._git(root, "worktree", "prune")
 
 

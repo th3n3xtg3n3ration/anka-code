@@ -273,7 +273,9 @@ async def _open_answers(shell: Any, answers: List[helper_all.Answer]) -> None:
         if not choice or choice == "close":
             return
         answer = answers[int(choice)]
-        shell.console.print(Text(f"{answer.name}: {answer.text or '(no answer)'}"), overflow="fold")
+        shell.console.print(
+            Text(f"{answer.name}: {answer.text or t('(no answer)')}"), overflow="fold"
+        )
 
 
 async def _confirmed_runs(shell: Any, name: str, given: Optional[str]) -> None:

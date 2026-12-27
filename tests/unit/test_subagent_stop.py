@@ -23,11 +23,11 @@ class Held(Conversations):
 
 
 async def wait_until(condition):
-    """Let the loop run until the condition holds; it counts loop turns, not seconds."""
-    for _ in range(10_000):
+    """Let the loop run until the condition holds; work in threads needs real time."""
+    for _ in range(4_000):
         if condition():
             return
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.005)
     raise AssertionError("the condition never held")
 
 

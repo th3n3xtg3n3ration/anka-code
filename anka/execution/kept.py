@@ -13,12 +13,11 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from anka.kernel.store import CANCELLED, FAILED, SUCCEEDED, TaskStore
-from anka.workspace import atomic_write, config_root
+from anka.workspace import atomic_write, config_root, remove_tree
 
 RECORD = "record.json"
 # Left where a task's changes could not be kept elsewhere: such a copy is not swept.
@@ -123,7 +122,7 @@ def step(text: str, files: List[str], check: str, passed: bool) -> Dict[str, Any
 
 def discard(task_id: str) -> None:
     """Remove the kept copy of a task that ended; it is never removed while the task waits."""
-    shutil.rmtree(folder_for(task_id), ignore_errors=True)
+    remove_tree(folder_for(task_id))
 
 
 def mark_stranded(task_id: str) -> None:
@@ -134,7 +133,7 @@ def mark_stranded(task_id: str) -> None:
 
 
 def discard_work(folder: Path) -> None:
-    shutil.rmtree(folder / WORK, ignore_errors=True)
+    remove_tree(folder / WORK)
 
 
 def sweep(store: TaskStore) -> None:
@@ -151,7 +150,7 @@ def sweep(store: TaskStore) -> None:
         if (folder / STRANDED).exists():
             continue
         if status is None or status in ENDED:
-            shutil.rmtree(folder, ignore_errors=True)
+            remove_tree(folder)
 
 
 def resume_request(request: str, done: List[str], undone: List[str], next_step: str) -> str:

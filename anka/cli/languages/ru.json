@@ -1157,7 +1157,7 @@
 "No note about you yet. /memory personal <note> writes one for all projects.": "Пока нет заметок о вас. /memory personal <заметка> записывает её для всех проектов.",
 "Noted for all your projects: {note}": "Записано для всех ваших проектов: {note}",
 "Your sources: folders outside the project and web pages you added; list, add a path or an address, find, update, remove": "Ваши источники: папки вне проекта и веб-страницы, которые вы добавили; list, add путь или адрес, find, update, remove",
-"Remove a note that these words name, or ask which one; the history can take it back": "Удалить заметку, которую называют эти слова, или спросить, какую; история может вернуть её",
+"Remove a note that these words name, or ask which one": "Удаляет заметку, которую называют эти слова, или спрашивает, какую",
 "Same as /sources, for web pages": "Как /sources, для веб-страниц",
 "Same as /sources, for folders": "Как /sources, для папок",
 "{count} characters, about {tokens} tokens": "{count} знаков, около {tokens} токенов",

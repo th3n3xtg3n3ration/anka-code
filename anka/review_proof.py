@@ -57,7 +57,10 @@ import sys
 
 import pytest
 
-ROOT = os.path.realpath(os.environ.get("ANKA_PROOF_ROOT", ""))
+ROOT = os.path.abspath(os.environ.get("ANKA_PROOF_ROOT", ""))
+# The copy is known by its last two folders, one of them a random name: the start of a path
+# differs between its short and long forms on Windows, and a link may stand in it elsewhere.
+PLACE = os.path.normcase(os.path.join(*ROOT.split(os.sep)[-2:]) + os.sep)
 OUT = os.environ.get("ANKA_PROOF_TRACE", "")
 PROOF_FILE = "@PROOF_FILE@"
 HITS = set()
@@ -65,9 +68,11 @@ HITS = set()
 
 def _line(frame, event, arg):
     if event == "line":
-        name = os.path.realpath(frame.f_code.co_filename)
-        if name.startswith(ROOT + os.sep) and name.endswith(".py") and os.path.basename(name) != PROOF_FILE:
-            HITS.add((os.path.relpath(name, ROOT).replace(os.sep, "/"), frame.f_lineno))
+        name = os.path.abspath(frame.f_code.co_filename)
+        at = os.path.normcase(name).find(PLACE)
+        inside = name[at + len(PLACE) :].replace(os.sep, "/")
+        if at >= 0 and inside.endswith(".py") and inside != PROOF_FILE:
+            HITS.add((inside, frame.f_lineno))
     return _line
 
 

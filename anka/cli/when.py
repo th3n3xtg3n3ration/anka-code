@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import shutil
 import tempfile
 import time
 from dataclasses import dataclass
@@ -19,6 +18,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, Optional, Sequence, Tuple
 
 from anka.github import GitHubError, _run
+from anka.workspace import remove_tree
 
 BASE_SECONDS = 60.0
 MIN_SECONDS = 20.0
@@ -216,7 +216,7 @@ def sandbox_shell() -> Shell:
         try:
             result = run_isolated(shell_command(command), root, scratch, 120.0)
         finally:
-            shutil.rmtree(scratch, ignore_errors=True)
+            remove_tree(scratch)
         if result.returncode is None or result.timed_out:
             raise RuntimeError("the command did not end")  # No result is no news.
         return result.returncode, result.output

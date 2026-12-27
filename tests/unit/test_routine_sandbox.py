@@ -15,8 +15,10 @@ from anka.agent.events import AgentEvents, Decision
 from anka.agent.permissions import SANDBOX_RULE, Permissions
 from anka.agent.tools import Toolbox, TurnContext
 from anka.execution.checkpoint import CheckpointStore
+from anka.execution.isolation import commands_isolated
 
 HOURS = 4 * 3600
+needs_commands = pytest.mark.skipif(not commands_isolated(), reason="no sandbox for commands")
 
 
 class Clock:
@@ -81,6 +83,7 @@ def test_the_routine_grant_is_for_this_project_only(clock, project, tmp_path):
     assert not Permissions(other).allows(SANDBOX_RULE)
 
 
+@needs_commands
 async def test_the_question_offers_the_routine_answer_for_a_sandbox_write(clock, project):
     events = Answers(Decision(False, reason="not now"))
     box = Toolbox(project, events)
@@ -92,6 +95,7 @@ async def test_the_question_offers_the_routine_answer_for_a_sandbox_write(clock,
     assert events.asked and events.asked[0].wide == SANDBOX_RULE
 
 
+@needs_commands
 async def test_a_yes_for_the_routine_answer_keeps_it_for_the_hours_and_skips_the_next_question(
     clock, project
 ):
@@ -131,6 +135,7 @@ async def test_a_command_that_cannot_be_taken_back_is_asked_each_time(clock, pro
     assert events.asked and events.asked[0].wide == "" and events.asked[0].remember is False
 
 
+@needs_commands
 async def test_after_the_hours_the_question_comes_back(clock, project):
     Permissions(project).grant(SANDBOX_RULE, "hours")
     clock.now += HOURS + 1

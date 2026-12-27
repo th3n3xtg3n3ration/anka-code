@@ -19,7 +19,7 @@ from anka.agent import vault
 from anka.agent.events import AgentEvents
 from anka.agent.tools import Toolbox, ToolError, ToolOutcome, TurnContext
 from anka.execution.checkpoint import CheckpointStore
-from anka.execution.isolation import isolation_available
+from anka.execution.isolation import commands_isolated
 
 VALUE = "ghp_example_value_12345678"
 
@@ -187,7 +187,7 @@ def test_the_value_is_never_in_the_record_of_the_call(project):
 
 
 def test_a_sandbox_command_gets_the_value_in_its_environment(project):
-    if not isolation_available():
+    if not commands_isolated():
         pytest.skip("no sandbox on this system")
     box = Toolbox(project, Asking())
     arguments = {"command": 'echo "held:$GITHUB_TOKEN"', "access": "write"}
@@ -234,7 +234,7 @@ def turn_in(root, mode):
 
 @pytest.mark.parametrize("mode", ["auto", "ask"])
 async def test_a_command_with_a_saved_secret_is_asked_every_time(project, mode):
-    if not isolation_available():
+    if not commands_isolated():
         pytest.skip("no sandbox on this system")
     from anka.agent.permissions import SANDBOX_RULE, Permissions
 
@@ -251,7 +251,7 @@ async def test_a_command_with_a_saved_secret_is_asked_every_time(project, mode):
 
 
 async def test_a_secret_command_is_refused_unattended_with_a_plain_reason(project):
-    if not isolation_available():
+    if not commands_isolated():
         pytest.skip("no sandbox on this system")
     box = Toolbox(project, Asking())
     outcome = await box.call(
@@ -263,7 +263,7 @@ async def test_a_secret_command_is_refused_unattended_with_a_plain_reason(projec
 
 
 async def test_a_value_written_to_a_file_is_hidden_when_read_back(project):
-    if not isolation_available():
+    if not commands_isolated():
         pytest.skip("no sandbox on this system")
     events = Asking()
     box = Toolbox(project, events)
@@ -280,7 +280,7 @@ async def test_a_value_written_to_a_file_is_hidden_when_read_back(project):
 
 
 async def test_a_changed_file_holding_the_value_is_named_not_shown(project):
-    if not isolation_available():
+    if not commands_isolated():
         pytest.skip("no sandbox on this system")
     events = Asking()
     box = Toolbox(project, events)

@@ -78,11 +78,10 @@ def test_events_sent_through_the_view_reach_the_real_events(clock):
 
 
 def test_a_run_waiting_for_an_answer_is_not_silent(clock):
-    events = Asking()
-    watch = SilenceWatch(events, limit=120, clock=clock)
-    view = watch.view()
-
     async def scenario():
+        events = Asking()  # Python 3.9 binds its event to the running loop.
+        watch = SilenceWatch(events, limit=120, clock=clock)
+        view = watch.view()
         answer = asyncio.ensure_future(view.ask("which file?", ["a", "b"]))
         await asyncio.sleep(0)
         clock.now += 600

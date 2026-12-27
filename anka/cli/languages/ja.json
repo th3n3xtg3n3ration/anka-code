@@ -1157,7 +1157,7 @@
 "No note about you yet. /memory personal <note> writes one for all projects.": "あなたに関するメモはまだありません。/memory personal <メモ> で、すべてのプロジェクト向けに書き込めます。",
 "Noted for all your projects: {note}": "すべてのプロジェクト向けに記録しました：{note}",
 "Your sources: folders outside the project and web pages you added; list, add a path or an address, find, update, remove": "情報源：追加したプロジェクト外のフォルダとウェブページです。一覧表示、パスまたはアドレスの追加、検索、更新、削除ができます",
-"Remove a note that these words name, or ask which one; the history can take it back": "これらの語句に一致するメモを削除します。どれか分からない場合は確認します。履歴から元に戻せます",
+"Remove a note that these words name, or ask which one": "これらの語句に一致するメモを削除します。どれか分からない場合は確認します",
 "Same as /sources, for web pages": "ウェブページ向けの /sources と同じ",
 "Same as /sources, for folders": "フォルダ向けの /sources と同じ",
 "{count} characters, about {tokens} tokens": "{count} 文字、約 {tokens} トークン",

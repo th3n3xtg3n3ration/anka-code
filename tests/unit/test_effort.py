@@ -3,6 +3,7 @@
 """The effort setting, from the user's word to what each provider is sent."""
 
 import importlib
+from types import SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner
@@ -321,6 +322,7 @@ class Task:
     def __init__(self, **_options):
         self.effort, self.second_look, self.attempts, self.retry_model = "low", False, 1, ""
         self.last_outcome = None
+        self.gateway = SimpleNamespace(gateway=SimpleNamespace(fixed_model=""))
         self.policy = Policy()
         self.until, self.max_rounds = "", 5
         self.mcp_names, self.mcp_problems = [], []

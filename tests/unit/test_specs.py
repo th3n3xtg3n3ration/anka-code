@@ -15,6 +15,7 @@ from typer.testing import CliRunner
 
 from anka.agent import specs
 from anka.agent.engine import TurnReport
+from anka.agent.events import Decision
 from anka.agent.specs import SpecError
 from anka.cli import language
 from anka.cli.main import app
@@ -244,7 +245,7 @@ def test_plan_mode_still_asks_before_each_spec_file(console_shell, monkeypatch):
 
     async def approve(approval):
         asked.append(approval.title)
-        return type("Decision", (), {"allowed": False, "always": False, "reason": ""})()
+        return Decision(False)
 
     monkeypatch.setattr(console_shell.view, "approve", approve)
     printed = console_shell.run("/spec new adder add two numbers")

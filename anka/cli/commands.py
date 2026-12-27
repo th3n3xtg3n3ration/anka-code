@@ -111,7 +111,7 @@ COMMAND_LIST = (
     ),
     Command(
         "/forget",
-        "Remove a note that these words name, or ask which one; the history can take it back",
+        "Remove a note that these words name, or ask which one",
         "Work",
         "[words]",
     ),

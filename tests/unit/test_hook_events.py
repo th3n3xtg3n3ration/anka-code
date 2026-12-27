@@ -294,9 +294,9 @@ async def test_waiting_is_told_while_the_question_is_open(root, tmp_path):
     screen = Asking()
     view = AgentView(Console(file=StringIO(), width=80), screen, on_waiting=waiting)
     asked = asyncio.ensure_future(view.ask("Which \x1b[2Jone?", ["a", "b"]))
-    for _ in range(100):
+    for _ in range(600):  # A busy computer may start the hook late.
         await asyncio.sleep(0.05)
-        if log.exists() and log.read_text(encoding="utf-8").strip():
+        if screen.answer and log.exists() and log.read_text(encoding="utf-8").strip():
             break
     screen.answer.set_result("a")
     # The hook would sleep on; an answer ends it.

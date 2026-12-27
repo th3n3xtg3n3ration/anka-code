@@ -1157,7 +1157,7 @@
 "No note about you yet. /memory personal <note> writes one for all projects.": "Noch keine Notiz über dich. /memory personal <Notiz> schreibt eine für alle Projekte.",
 "Noted for all your projects: {note}": "Für alle deine Projekte notiert: {note}",
 "Your sources: folders outside the project and web pages you added; list, add a path or an address, find, update, remove": "Deine Quellen: Ordner außerhalb des Projekts und Webseiten, die du hinzugefügt hast; auflisten, Pfad oder Adresse hinzufügen, find, update, remove",
-"Remove a note that these words name, or ask which one; the history can take it back": "Entferne eine Notiz, die diese Wörter nennen, oder frag, welche; der Verlauf kann sie zurückholen",
+"Remove a note that these words name, or ask which one": "Entfernt eine Notiz, die diese Wörter nennen, oder fragt, welche",
 "Same as /sources, for web pages": "Wie /sources, für Webseiten",
 "Same as /sources, for folders": "Wie /sources, für Ordner",
 "{count} characters, about {tokens} tokens": "{count} Zeichen, etwa {tokens} Token",

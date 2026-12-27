@@ -1390,7 +1390,7 @@ TURKISH: Dict[str, str] = {
     "No note about you yet. /memory personal <note> writes one for all projects.": "Henüz senin hakkında bir not yok. /memory personal <not> tüm projeler için bir tane yazar.",
     "Noted for all your projects: {note}": "Tüm projelerin için not edildi: {note}",
     "Your sources: folders outside the project and web pages you added; list, add a path or an address, find, update, remove": "Kaynakların: eklediğin, projenin dışındaki klasörler ve web sayfaları; listele, yol ya da adres ekle, bul, güncelle, kaldır",
-    "Remove a note that these words name, or ask which one; the history can take it back": "Bu sözcüklerin adını verdiği notu kaldır, ya da hangisi olduğunu sor; geçmiş geri alabilir",
+    "Remove a note that these words name, or ask which one": "Bu sözcüklerin anlattığı notu kaldır, ya da hangisi olduğunu sor",
     "Same as /sources, for web pages": "Web sayfaları için /sources ile aynı",
     "Same as /sources, for folders": "Klasörler için /sources ile aynı",
     "{count} characters, about {tokens} tokens": "{count} karakter, yaklaşık {tokens} belirteç",

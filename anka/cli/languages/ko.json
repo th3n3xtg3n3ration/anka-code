@@ -1157,7 +1157,7 @@
 "No note about you yet. /memory personal <note> writes one for all projects.": "아직 나에 대한 메모가 없습니다. /memory personal <메모>로 모든 프로젝트에 적용되는 메모를 쓸 수 있습니다.",
 "Noted for all your projects: {note}": "모든 프로젝트에 적용되도록 기록했습니다: {note}",
 "Your sources: folders outside the project and web pages you added; list, add a path or an address, find, update, remove": "내 출처: 추가한 프로젝트 밖의 폴더와 웹 페이지입니다. 목록 보기, 경로나 주소 추가, 찾기, 업데이트, 삭제를 할 수 있습니다",
-"Remove a note that these words name, or ask which one; the history can take it back": "이 단어들에 해당하는 메모를 삭제합니다. 어느 것인지 물어볼 수도 있으며, 기록에서 되돌릴 수 있습니다",
+"Remove a note that these words name, or ask which one": "이 단어들에 해당하는 메모를 삭제하거나 어느 것인지 묻습니다",
 "Same as /sources, for web pages": "웹 페이지용이라는 점만 다를 뿐 /sources와 같습니다",
 "Same as /sources, for folders": "폴더용이라는 점만 다를 뿐 /sources와 같습니다",
 "{count} characters, about {tokens} tokens": "{count}자, 약 {tokens} 토큰",

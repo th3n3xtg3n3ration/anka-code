@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 """A security finding is labelled proven or guess; a guess never blocks anything."""
 
+from io import StringIO
+
 import pytest
 
 from anka import review_pr
@@ -137,6 +139,6 @@ def test_the_label_shows_in_the_console_and_in_the_comment(monkeypatch, tmp_path
     proven = finding().__class__(**{**finding().__dict__, "proof": "proven"})
     text = review_pr._inline_body(proven)
     assert "**important** (proven)" in text
-    buffer = Console(record=True, width=120, file=open("/dev/null", "w"))
+    buffer = Console(record=True, width=120, file=StringIO())
     review_pr.show_review(buffer, outcome(proven))
     assert "proven" in buffer.export_text()
