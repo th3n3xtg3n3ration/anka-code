@@ -24,6 +24,7 @@ import yaml
 from rich.console import Console
 from rich.text import Text
 
+from anka import code_host
 from anka.agent.engine import Agent
 from anka.agent.hooks import Hooks
 from anka.agent.instructions import INSTRUCTION_FILES, OTHER_FILES
@@ -45,10 +46,6 @@ from anka.github import (
     _quiet,
     _run,
     fresh_checkout,
-    post_review,
-    pull_request_items,
-    read_pull_request,
-    signed_in_login,
 )
 from anka.private_files import pathspecs, patterns_for
 
@@ -679,8 +676,9 @@ def run_review(
     rules = _rules(root, config)
     if pr is None:
         return _branch_review(root, base, model, budget, gateway, rules, pinned)
-    info = read_pull_request(root, pr)
-    with fresh_checkout(root, f"pull/{pr}/head") as checkout:
+    host = code_host.for_root(root)
+    info = host.read_change(root, pr)
+    with fresh_checkout(root, info.head_ref or f"pull/{pr}/head") as checkout:
         _git(root, "fetch", "--quiet", "origin", info.base, timeout=600.0)
         base_commit = _git(root, "rev-parse", "FETCH_HEAD")
         head = _git(checkout, "rev-parse", "HEAD")
@@ -699,7 +697,7 @@ def run_review(
             trusted=False,
         )
     if comment:
-        outcome.posted = _post(root, info.number, outcome)
+        outcome.posted = _post(root, info.number, outcome, host)
     return outcome
 
 
@@ -1014,12 +1012,13 @@ def _default_branch(root: Path) -> str:
 # Posting ------------------------------------------------------------
 
 
-def _post(root: Path, number: int, outcome: ReviewOutcome) -> Dict[str, int]:
+def _post(root: Path, number: int, outcome: ReviewOutcome, host: Any = None) -> Dict[str, int]:
     """Post what is new, as one review with comments only; a second run posts nothing new."""
+    host = host or code_host.for_root(root)
     # Only markers that this account wrote count: anybody can type one into a comment.
-    me = signed_in_login(root).lower()
+    me = host.signed_in(root).lower()
     known: Set[str] = set()
-    for item in pull_request_items(root, number) if me else []:
+    for item in host.comments(root, number) if me else []:
         author = item.get("user") or {}
         if str(author.get("login") or "").lower() == me:
             known.update(MARKER.findall(str(item.get("body") or "")))
@@ -1041,7 +1040,7 @@ def _post(root: Path, number: int, outcome: ReviewOutcome) -> Dict[str, int]:
         for finding in inline
     ]
     body = _summary_body(outcome, summary)
-    post_review(root, number, body, comments, outcome.head)
+    host.post_review(root, number, body, comments, outcome.head)
     return counted
 
 
