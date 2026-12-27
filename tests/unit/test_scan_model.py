@@ -132,7 +132,7 @@ def test_a_real_place_with_a_proving_test_is_proven(tmp_path, monkeypatch):
 
     seen = []
 
-    def prove(path, code, trusted, must_show=""):
+    def prove(path, code, trusted, must_show="", touch=None):
         seen.append((code, must_show))
         return Proof(True, "a test fails on the code as it is")
 

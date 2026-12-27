@@ -557,6 +557,17 @@ async def _write_test(
     return _proof_code(text)
 
 
+def _touch(checkout: Path, finding: Finding):
+    """The lines a proof must run; None when the file is not Python or is not in the checkout."""
+    from anka.review_proof import touch_for
+
+    place = (checkout / finding.path).resolve()
+    if checkout.resolve() not in place.parents or not place.is_file():
+        return None
+    text = place.read_text(encoding="utf-8", errors="replace")
+    return touch_for(text, finding.path, finding.line)
+
+
 def _prove_security(
     gateway: Any,
     model: str,
@@ -578,7 +589,8 @@ def _prove_security(
         labelled = []
         for finding in result.findings:
             proof = "guess"
-            if trusted and isolation_available():
+            touch = _touch(checkout, finding)
+            if trusted and isolation_available() and touch is not None:
                 why = ""
                 for _attempt in range(2):
                     code = asyncio.run(
@@ -588,7 +600,11 @@ def _prove_security(
                     )
                     verdict = (
                         prove(
-                            checkout, code, trusted=True, must_show=f"anka-proof-{finding.key[:8]}"
+                            checkout,
+                            code,
+                            trusted=True,
+                            must_show=f"anka-proof-{finding.key[:8]}",
+                            touch=touch,
                         )
                         if code
                         else None

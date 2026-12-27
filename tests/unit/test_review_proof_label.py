@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: MIT
 """A security finding is labelled proven or guess; a guess never blocks anything."""
 
-
 import pytest
 
 from anka import review_pr
@@ -44,7 +43,7 @@ def sandbox(monkeypatch):
 def fake_prove(verdicts):
     calls = []
 
-    def prove(root, code, trusted, must_show=""):
+    def prove(root, code, trusted, must_show="", touch=None):
         calls.append((code, must_show))
         return verdicts.pop(0)
 
@@ -54,6 +53,8 @@ def fake_prove(verdicts):
 def run(monkeypatch, tmp_path, found, replies, verdicts, trusted=True):
     import anka.review_proof as review_proof
 
+    # The finding's place: calc.py, whose function add is on lines 1 and 2.
+    (tmp_path / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
     scripted = Scripted(replies)
     prove, calls = fake_prove(verdicts)
     monkeypatch.setattr(review_pr, "_ask_reviewer", scripted)

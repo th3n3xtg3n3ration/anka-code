@@ -108,7 +108,7 @@ def stage_two(
     verdicts; a finding the budget did not reach keeps an empty verdict.
     """
     from anka.execution.isolation import isolation_available
-    from anka.review_proof import prove
+    from anka.review_proof import prove, touch_for
 
     state = scan._load(state_path)
     judged = state.setdefault(scan.JUDGED, {})
@@ -152,7 +152,13 @@ def stage_two(
                 code = _test_code(gateway, model, TEST.format(marker=marker), code_place, reason)
                 if not code:
                     break
-                proof = prove(root, code, trusted=True, must_show=marker)
+                proof = prove(
+                    root,
+                    code,
+                    trusted=True,
+                    must_show=marker,
+                    touch=touch_for(text, item.path, item.line),
+                )
                 if proof.proven:
                     proven = True
                     break
