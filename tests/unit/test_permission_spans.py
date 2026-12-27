@@ -21,6 +21,7 @@ from anka.execution.checkpoint import CheckpointStore
 
 HOUR = 3600
 DAY = 86400
+TRIAL = permissions.TRIAL_SECONDS
 RULE = "command:pytest -q"
 
 
@@ -63,19 +64,28 @@ def test_a_rule_granted_for_a_day_counts_for_a_day(clock, project):
     assert not Permissions(project).allows(RULE)
 
 
+def confirmed(clock, project, rule):
+    """A rule for good, past its week of trial: the user says yes again, after the week."""
+    Permissions(project).grant(rule)
+    clock.now += TRIAL + 1
+    Permissions(project).grant(rule)
+    return Permissions(project)
+
+
 def test_a_rule_for_good_stays_after_a_shorter_grant_for_the_same_rule(clock, project):
-    permitted = Permissions(project)
-    permitted.grant(RULE)
+    permitted = confirmed(clock, project, RULE)
     permitted.grant(RULE, "hour")  # A shorter span must not take a forever rule back.
     clock.now += 3 * DAY
     assert Permissions(project).allows(RULE)
 
 
-def test_a_forever_grant_after_a_timed_one_makes_it_last(clock, project):
+def test_a_forever_grant_after_a_timed_one_is_tried_for_a_week_first(clock, project):
     Permissions(project).grant(RULE, "hour")
     Permissions(project).grant(RULE)
-    clock.now += 3 * DAY
-    assert Permissions(project).allows(RULE)
+    clock.now += 2 * HOUR
+    assert not Permissions(project).allows(RULE)  # The hour is over, and the trial has begun.
+    clock.now += TRIAL
+    assert not Permissions(project).allows(RULE)  # Then the user is asked once more.
 
 
 def test_for_this_run_is_kept_in_memory_only(clock, project):
@@ -180,7 +190,7 @@ def test_the_time_left_is_shown_for_a_timed_rule(clock, project):
     Permissions(project).grant(RULE, "hour")
     clock.now += 600
     assert Permissions(project).remaining(RULE) == HOUR - 600
-    Permissions(project).grant("command:ls")
+    confirmed(clock, project, "command:ls")
     assert Permissions(project).remaining("command:ls") == 0.0
 
 
@@ -213,3 +223,75 @@ async def test_a_request_that_cannot_be_taken_back_is_never_kept(clock, project)
     request = Approval("command", "Run this command?", "rm -rf x", rule=RULE, remember=False)
     box._grant(request, await box._approve(request), RULE)
     assert not Permissions(project).allows(RULE)
+
+
+def test_a_new_rule_for_good_is_noted_for_a_week_and_does_not_count(clock, project):
+    permitted = Permissions(project)
+    permitted.grant(RULE)
+    for _ in range(3):
+        assert not Permissions(project).allows(RULE)
+    shadow, days = Permissions(project).trial_state(RULE)
+    assert shadow == 3 and round(days) == 7
+    clock.now += TRIAL - 1
+    assert not Permissions(project).allows(RULE)  # Still on trial.
+
+
+def test_a_yes_during_the_trial_changes_nothing(clock, project):
+    Permissions(project).grant(RULE)
+    before = Permissions(project).trial[RULE]
+    clock.now += DAY
+    Permissions(project).grant(RULE)
+    assert Permissions(project).trial[RULE] == before
+
+
+def test_after_the_trial_the_rule_waits_for_a_yes(clock, project):
+    Permissions(project).grant(RULE)
+    clock.now += TRIAL + 1
+    assert not Permissions(project).allows(RULE)  # Asked, not allowed: the user decides.
+    assert Permissions(project).trial_state(RULE) == (0, 0.0)
+    Permissions(project).grant(RULE)
+    assert Permissions(project).allows(RULE)
+    assert Permissions(project).trial_state(RULE) is None
+
+
+def test_a_rule_kept_before_trials_existed_still_counts(clock, project):
+    path = Permissions(project).path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"project": Permissions(project).key, "rules": [RULE]}), encoding="utf-8"
+    )
+    assert Permissions(project).allows(RULE)
+
+
+def test_a_trial_that_a_clock_set_back_does_not_end_early(clock, project):
+    start = clock.now
+    Permissions(project).grant(RULE)
+    clock.now -= 3 * DAY  # Set back: the week is still measured from the last time seen.
+    assert not Permissions(project).allows(RULE)
+    clock.now = start + TRIAL - 10
+    assert not Permissions(project).allows(RULE)
+
+
+def test_a_broken_trial_time_is_over_and_asks_again(clock, project):
+    permitted = Permissions(project)
+    permitted.path.parent.mkdir(parents=True, exist_ok=True)
+    permitted.path.write_text(
+        json.dumps({"project": permitted.key, "rules": [RULE], "trial": {RULE: "soon"}}),
+        encoding="utf-8",
+    )
+    assert not Permissions(project).allows(RULE)
+
+
+def test_revoking_a_rule_on_trial_removes_its_trial(clock, project):
+    permitted = Permissions(project)
+    permitted.grant(RULE)
+    permitted.revoke(RULE)
+    assert RULE not in Permissions(project).trial and not Permissions(project).allows(RULE)
+
+
+async def test_an_always_for_a_command_starts_its_trial(clock, project):
+    box = Toolbox(project, AgentEvents())
+    request = Approval("command", "Run this command?", "pytest -q", rule=RULE)
+    box._grant(request, Decision(True, always=True), RULE)
+    assert not Permissions(project).allows(RULE)
+    assert Permissions(project).trial_state(RULE) == (1, 7.0)  # The check above is one step.

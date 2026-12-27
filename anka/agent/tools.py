@@ -1461,7 +1461,7 @@ class Toolbox(WorkspaceTools):
                 if decision.always:
                     turn.mode, turn.edits_always = "auto", True
                 if decision.folder and question.folder:
-                    self.permissions.grant(_folder_rule(question.folder))
+                    self.permissions.grant(_folder_rule(question.folder), trial=False)
                 if not decision.allowed:
                     return _declined(change=change, reason=decision.reason)
             target = self.root_path / relative

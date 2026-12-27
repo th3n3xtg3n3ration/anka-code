@@ -9,7 +9,7 @@ import re
 import shlex
 import time
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from anka.execution.checkpoint import sha256
@@ -70,6 +70,8 @@ def fetch_rule(url: str) -> str:
 SPANS = {"": 0, "hour": 3600, "day": 86400, "chat": 0}
 # Time never runs back in the record: a clock set back gives no rule a longer life.
 SAVE_EVERY = 60.0
+# A new rule for good is noted for this long before it counts; see Permissions.allows.
+TRIAL_SECONDS = 7 * 86400
 
 
 def clock() -> float:
@@ -90,6 +92,9 @@ class Permissions:
         self.until: Dict[str, float] = {}
         self.seen = 0.0  # The latest time this project's rules were looked at; see _now.
         self.session: List[str] = []
+        # New rules for good, on trial until the time given, and what they would have allowed.
+        self.trial: Dict[str, float] = {}
+        self.shadow: Dict[str, int] = {}
         self._load()
 
     def _load(self) -> List[str]:
@@ -107,6 +112,17 @@ class Permissions:
                 # A time that is not a number is no time at all: that rule has ended.
                 valid = isinstance(when, (int, float)) and not isinstance(when, bool)
                 self.until[str(rule)] = float(when) if valid else 0.0
+        self.trial = {}
+        trials = stored.get("trial")
+        for rule, when in trials.items() if isinstance(trials, dict) else []:
+            # As with a time for a timed rule: what is not a time has ended, so it asks again.
+            valid = isinstance(when, (int, float)) and not isinstance(when, bool)
+            self.trial[str(rule)] = float(when) if valid else 0.0
+        self.shadow = {}
+        counts = stored.get("shadow")
+        for rule, count in counts.items() if isinstance(counts, dict) else []:
+            if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+                self.shadow[str(rule)] = count
         seen = stored.get("seen")
         self.seen = (
             float(seen) if isinstance(seen, (int, float)) and not isinstance(seen, bool) else 0.0
@@ -133,6 +149,13 @@ class Permissions:
         self._load()  # Another window may have taken it back.
         if rule not in self.rules:
             return False
+        if rule in self.trial:
+            if self._now() < self.trial[rule]:
+                # Noted, not allowed: the user sees what the rule would have done.
+                self.shadow[rule] = self.shadow.get(rule, 0) + 1
+                self._save()
+                return False
+            return False  # Its trial is over: the user is asked, and a yes again makes it count.
         ends = self.until.get(rule)
         return ends is None or ends > self._now()
 
@@ -141,8 +164,11 @@ class Permissions:
         ends = self.until.get(rule)
         return max(0.0, ends - self._now()) if ends is not None and self.allows(rule) else 0.0
 
-    def grant(self, rule: str, span: str = "") -> None:
-        """Remember a rule: forever (""), for an hour, a day, or until this run of Anka ends."""
+    def grant(self, rule: str, span: str = "", trial: bool = True) -> None:
+        """Remember a rule: forever (""), for an hour, a day, or until this run of Anka ends.
+
+        A rule for good is on trial for a week, unless the user chose it as a whole folder.
+        """
         if span not in SPANS:
             raise ValueError(f"unknown span {span!r}")
         if not rule:
@@ -153,19 +179,41 @@ class Permissions:
             return
         self._load()
         if span == "":
-            self.until.pop(rule, None)
-        elif rule in self.rules and rule not in self.until:
-            return  # Forever already: a shorter span must not take it back.
+            self._grant_for_good(rule, trial)
         else:
+            if rule in self.trial or (rule in self.rules and rule not in self.until):
+                return  # Forever already, or on trial: a shorter span must not take it back.
             self.until[rule] = self._now() + SPANS[span]
         if rule not in self.rules:
             self.rules.append(rule)
         self._save()
 
+    def _grant_for_good(self, rule: str, trial: bool) -> None:
+        """A new rule for good is tried for a week first; a yes after that makes it count."""
+        if rule in self.trial:
+            if self._now() >= self.trial[rule]:  # The trial is over: this yes is the confirmation.
+                del self.trial[rule]
+                self.shadow.pop(rule, None)
+            self.until.pop(rule, None)
+            return
+        if rule in self.rules and rule not in self.until:
+            return  # Already for good, and not on trial.
+        self.until.pop(rule, None)
+        if trial:
+            self.trial[rule] = self._now() + TRIAL_SECONDS
+
+    def trial_state(self, rule: str) -> Optional[Tuple[int, float]]:
+        """While a new rule is on trial: how many steps it would have allowed, and days left."""
+        if rule not in self.trial:
+            return None
+        return self.shadow.get(rule, 0), max(0.0, self.trial[rule] - self._now()) / 86400
+
     def revoke(self, rule: str) -> None:
         self._load()
         self.rules = [item for item in self.rules if item != rule]
         self.until.pop(rule, None)
+        self.trial.pop(rule, None)
+        self.shadow.pop(rule, None)
         self.session = [item for item in self.session if item != rule]
         self._save()
 
@@ -176,5 +224,7 @@ class Permissions:
             "rules": self.rules,
             "until": {rule: when for rule, when in self.until.items() if rule in self.rules},
             "seen": self.seen,
+            "trial": self.trial,
+            "shadow": self.shadow,
         }
         atomic_write(self.path, json.dumps(document, indent=2).encode("utf-8"))

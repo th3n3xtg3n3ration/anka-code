@@ -2804,6 +2804,7 @@ TURKISH: Dict[str, str] = {
     "Yes, and stop asking about files in {folder}": "Evet, ve {folder} içindeki dosyalar için artık sorma",
     "files directly in this folder, without asking": "bu klasördeki dosyalar, sormadan",
     "{minutes} min left": "{minutes} dk kaldı",
+    "on trial: {count} would have been allowed, {days} days left": "deneme: {count} kez izin verirdi, {days} gün kaldı",
     "Yes, for an hour": "Evet, bir saat için",
     "Yes, for a day": "Evet, bir gün için",
     "Yes, until Anka is closed": "Evet, Anka kapanana kadar",

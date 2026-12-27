@@ -3666,6 +3666,15 @@ class AnkaInteractiveShell:
         minutes = int(self.permissions.remaining(rule) // 60) + 1
         if self.permissions.remaining(rule):
             hint = f"{hint} · {t('{minutes} min left', minutes=minutes)}".strip(" ·")
+        state = self.permissions.trial_state(rule)
+        if state is not None:
+            shadow, days = state
+            trial = t(
+                "on trial: {count} would have been allowed, {days} days left",
+                count=shadow,
+                days=int(days) + 1,
+            )
+            hint = f"{hint} · {trial}".strip(" ·")
         return hint
 
     async def _command_config(self, argument: str) -> None:

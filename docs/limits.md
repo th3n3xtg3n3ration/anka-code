@@ -204,4 +204,8 @@ after you said yes to that file. Where it cannot hide them:
   with a warning from the package check. Edits in a folder stop being asked about in ask mode only.
 - A request that /undo cannot take back, such as a reset of Git, is asked each time: no "always" is
   offered for it.
+- A new "always" for a command, a program, a page, a tool or a search is on trial for a week: it
+  does not count yet, each call it would have allowed is counted, and `/permissions` shows the count.
+  After the week you are asked again, and a yes then makes it count. A folder answer counts at once.
+  Rules that were kept before this change count as before.
 
