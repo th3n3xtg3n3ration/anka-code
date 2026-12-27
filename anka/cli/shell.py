@@ -42,7 +42,7 @@ from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
-from anka import __version__
+from anka import __version__, merge_pr, scan_model
 from anka.agent import Agent, TurnReport, choices, context_view, point, properties, specs, trust
 from anka.agent.danger import ADMIN_LINE, started_as_admin
 from anka.agent.documents import find_documents
@@ -71,6 +71,7 @@ from anka.cli import (
     board,
     free_notes,
     helper_console,
+    helper_words,
     hooks_console,
     import_session,
     keys_console,
@@ -170,10 +171,12 @@ from anka.gateway import (
     retention,
 )
 from anka.gateway.router import FREE_MODEL, ROLE_LABELS, endpoint_models, save_model
-from anka.github import read_failed_checks
+from anka.github import GitHubError, read_failed_checks
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
 from anka.models.adapters.local_ollama import list_local_models
 from anka.pull_comments import read_pull_comments
+from anka.review_guide import guide_lines
+from anka.review_pr import ReviewError
 from anka.screen.live import LiveWatch
 from anka.workspace import config_root
 
@@ -543,6 +546,9 @@ class AnkaInteractiveShell:
         if self._work is not None and command is not None and command.anytime:
             asyncio.ensure_future(self._handle_beside(text))
             return
+        if self._work is not None and not text.startswith(("/", "!")) and helper_words.beside(text):
+            asyncio.ensure_future(self._handle_beside(text))  # Stopping a helper cannot wait.
+            return
         assert self._inbox is not None
         if self._work is None:
             self._inbox.put_nowait(text)
@@ -675,6 +681,13 @@ class AnkaInteractiveShell:
 
         The request itself goes nowhere: it is not kept, and what came before stays as it was.
         """
+        names = await asyncio.to_thread(lambda: list(find_specialists(self.root_path)))
+        plain = helper_words.pick(
+            text, names
+        )  # The user's own words are the yes, as for a typed command.
+        if plain is not None:
+            await self._console_action(plain[0], plain[1], True, asked=True)
+            return True
         if not route.worth_asking(text):
             return False
         model = await asyncio.to_thread(self._model_name)
@@ -1614,6 +1627,62 @@ class AnkaInteractiveShell:
             self.console.print(f"[red]{escape(str(exc))}[/red]")
             return
         self.console.print(f"[dim]{t('Anka Desktop is opening.')}[/dim]")
+
+    async def _command_scan(self, argument: str) -> None:
+        # The rules first, then the model judges each place within its budget; proven on top.
+        words = argument.lower().split()
+        no_model = any(word in {"--no-model", "no-model"} for word in words)
+        try:
+            found = await asyncio.to_thread(
+                scan_model.run_scan, self.root_path, use_model=not no_model
+            )
+        except (GitHubError, ReviewError) as exc:
+            raise RuntimeError(str(exc)) from exc
+        if not found:
+            self.console.print(f"[dim]{t('No findings in the rules.')}[/dim]")
+            return
+        for item in found:
+            label = "proven" if item.proven else item.verdict or "rule"
+            self.console.print(
+                f"{item.severity:<6} {label:<8} {item.rule} {item.path}:{item.line}  {item.text}",
+                markup=False,
+                highlight=False,
+            )
+            if item.why:
+                self.console.print(f"       {item.why}", markup=False, highlight=False)
+
+    async def _command_merge(self, argument: str) -> None:
+        # Names a pull request; the one question shows its title, branch and target first.
+        words = argument.lower().split()
+        numbers = [word.lstrip("#") for word in words if word.lstrip("#").isdigit()]
+        methods = [word for word in words if word in merge_pr.METHODS]
+        if len(numbers) != 1 or len(methods) > 1:
+            raise RuntimeError(t("Usage: {usage}", usage="/merge NUMBER [merge|squash|rebase]"))
+        try:
+            plan = await asyncio.to_thread(
+                merge_pr.prepare, self.root_path, int(numbers[0]), methods[0] if methods else None
+            )
+        except (GitHubError, merge_pr.MergeError) as exc:
+            raise RuntimeError(str(exc)) from exc
+        if plan.reasons:
+            raise RuntimeError("; ".join(plan.reasons))
+        if not await self._yes(plan.question):
+            self.console.print(f"[dim]{t('Not merged.')}[/dim]")
+            return
+        try:
+            verdict = await asyncio.to_thread(merge_pr.perform, self.root_path, plan)
+        except GitHubError as exc:
+            raise RuntimeError(str(exc)) from exc
+        self.console.print(verdict.reason, markup=False, highlight=False)
+
+    async def _command_guide(self, argument: str) -> None:
+        # The reading order of this branch, and marks: the reader's memory is in the git folder.
+        try:
+            lines = await asyncio.to_thread(guide_lines, self.root_path, argument.split())
+        except (GitHubError, ReviewError) as exc:
+            raise RuntimeError(str(exc)) from exc
+        for line in lines:
+            self.console.print(line, markup=False, highlight=False)
 
     async def _command_diff(self, _argument: str) -> None:
         status = self._git("status", "--short")
@@ -3631,7 +3700,11 @@ class AnkaInteractiveShell:
             line.append(printable(skill.description), LOOK.muted)
             self.console.print(line, no_wrap=True, overflow="ellipsis")
 
-    async def _command_agents(self, _argument: str) -> None:
+    async def _command_agents(self, argument: str) -> None:
+        words = argument.split()
+        if words[:1] == ["stop"]:  # One sub-agent by its number; Esc stops all of them.
+            self._stop_subagent(words[1:])
+            return
         agents = find_specialists(self.root_path)
         if not agents:
             folder = self.root_path / ".anka" / "agents"
@@ -3644,9 +3717,52 @@ class AnkaInteractiveShell:
             self.console.print(line, no_wrap=True, overflow="ellipsis")
         self._show_subagents()
 
+    def _running_keys(self) -> List[str]:
+        """The keys /agents stop takes for each helper that runs: "2" for a sub-agent, "b2" for a
+        background helper."""
+        keys = [
+            f"#{item.number}" for item in self.agent.subagents.items if item.status == "running"
+        ]
+        keys += [f"b{item.number}" for item in self.agent.background.items if not item.task.done()]
+        return keys
+
+    def _stop_subagent(self, rest: List[str]) -> None:
+        key = rest[0].lstrip("#") if rest else ""
+        running = self._running_keys()
+        if not key:  # "Stop the helpers": one that runs is stopped, several are asked about.
+            if not running:
+                self.console.print(Text(t("No helper is running now."), LOOK.muted))
+            elif len(running) > 1:
+                names = ", ".join(running)
+                text = "Several helpers run: {names}. Which one? /agents stop 2"
+                self.console.print(Text(t(text, names=names), LOOK.warn))
+            else:
+                self._stop_key(running[0].lstrip("#"))
+            return
+        if key.isdigit() and f"#{key}" not in running and f"b{key}" in running:
+            key = f"b{key}"  # A number that is no sub-agent running: the background helper.
+        self._stop_key(key)
+
+    def _stop_key(self, key: str) -> None:
+        try:
+            if key.isdigit():
+                said = self.agent.stop_subagent(int(key))
+            else:  # A background helper: "b2" or its name.
+                said = self.agent.stop_background(key)
+        except LookupError as exc:
+            self.console.print(Text(t(str(exc)), LOOK.warn))
+            return
+        self.console.print(Text(t(said), LOOK.good))
+
     def _show_subagents(self) -> None:
         items = self.agent.subagents.items
         self.console.print()
+        background = [item for item in self.agent.background.items if not item.task.done()]
+        for item in background:
+            line = Text.assemble((f"b{item.number}", "bold"), "  ")
+            line.append(f"background  {t('running')}  ", LOOK.muted)
+            line.append(printable(item.name), "bold")
+            self.console.print(line, no_wrap=True, overflow="ellipsis")
         if not items:
             text = "No sub-agents in this session yet. The model starts one with delegate"
             self.console.print(Text(t(text), LOOK.muted))
@@ -3655,6 +3771,11 @@ class AnkaInteractiveShell:
         for item in items:
             line = Text.assemble((f"#{item.number}", "bold"), "  ")
             line.append(f"{t(item.mode)}  {t(item.status)}  ", LOOK.muted)
+            if item.status == "running" and item.started:
+                seconds = int(time.monotonic() - item.started)
+                line.append(
+                    f"{seconds}s  {printable(item.step) or '-'}  ${item.cost:.4f}  ", LOOK.muted
+                )
             if item.name or item.agent:
                 line.append(f"{printable(item.name or item.agent)}  ", "bold")
             line.append(printable(item.task))

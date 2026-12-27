@@ -557,6 +557,8 @@ class Toolbox(WorkspaceTools):
         self.notes: Optional[Notes] = None
         # The two tools of a helper's run (anka/agent/helpers.py); None outside a helper.
         self.helper: Optional[HelperRun] = None
+        # The MCP servers a helper's file was granted; its tools are offered, nothing else.
+        self.helper_servers: frozenset = frozenset()
         self.hooks = Hooks()
         # Keeps a result that is cut, and gives it back by its id; set by the agent.
         self.keep: Optional[Callable[[str], str]] = None
@@ -616,7 +618,11 @@ class Toolbox(WorkspaceTools):
         """Every tool this request may use; a call to one left out of specs still runs."""
         if self.only is not None:
             helper_specs = self.helper.specs() if self.helper is not None else []
-            return [*(s for s in TOOL_SPECS if s["name"] in self.only), *helper_specs]
+            return [
+                *(s for s in TOOL_SPECS if s["name"] in self.only),
+                *helper_specs,
+                *self._granted_mcp_specs(),
+            ]
         mcp_specs, found = self._mcp_specs()
         return [
             *(s for s in TOOL_SPECS if s["name"] != "ask_user" or not self.nobody_there),
@@ -637,6 +643,14 @@ class Toolbox(WorkspaceTools):
             *([USE_CONSOLE_SPEC] if self.offer_console and self.only is None else []),
             # Last, so that the specs before them stay the same as more tools are found.
             *found,
+        ]
+
+    def _granted_mcp_specs(self) -> List[Dict[str, Any]]:
+        """The tools of the MCP servers a helper was granted, and of no other server."""
+        if self.mcp is None or not self.helper_servers:
+            return []
+        return [
+            tool.spec for tool in self.mcp.listed.values() if tool.server in self.helper_servers
         ]
 
     def _mcp_specs(self) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:

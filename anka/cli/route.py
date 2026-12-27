@@ -20,7 +20,7 @@ from anka.agent.hooks import EVENTS
 from anka.agent.mcp_known import KNOWN
 from anka.agent.specs import NAME as SPEC_NAME
 from anka.agent.styles import BUILT_IN
-from anka.cli import actions, language
+from anka.cli import actions, helper_words, language
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS
 from anka.cli.loop import parse_interval
 from anka.cli.mcp_console import server_in
@@ -147,6 +147,15 @@ no, put the undone change back -> redo
 which request wrote line 40 of app.py? -> why
 one more time please -> retry
 what did you change? -> diff
+walk me through the changes -> review_guide
+check the whole project for security problems -> scan
+bütün projeyi güvenlik için tara -> scan
+scan the project for security problems without the model -> scan --no-model
+merge pull request 12 -> merge_pr 12
+merge pull request 12 by squash -> merge_pr 12 squash
+12 numaralı çekme isteğini birleştir -> merge_pr 12
+mark app.py as seen -> review_guide mark app.py
+değişiklikleri sırayla göster -> review_guide
 is something still running? -> programs
 şu an ne yapıyorsun? -> activity
 how far are you? -> activity
@@ -801,6 +810,10 @@ async def route(
     ``helpers`` gives the names of the helpers there are, to find one in the request.
     Any error or timeout is None. A cancelled request is not caught here: Ctrl+C still stops it.
     """
+    names = await asyncio.to_thread(helpers) if helpers is not None else ()
+    plain = helper_words.pick(text, names)  # A plain sentence about helpers needs no model.
+    if plain is not None:
+        return plain
     request = GatewayRequest(
         messages=[AnkaMessage(MessageRole.USER, text)],
         system_prompt=PROMPT,
@@ -818,7 +831,6 @@ async def route(
             usage.record(response)
         picked = pick(response.text)
         # The word helper and the name of one that is there: no need to rely on the model's pick.
-        names = await asyncio.to_thread(helpers) if helpers and NAMED["helper"].search(text) else ()
         if _only(text, names):
             picked = ("helper", "")
         # "Stop following the pull request" sounds like the end of a timer or a watch.

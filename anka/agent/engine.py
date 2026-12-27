@@ -60,7 +60,7 @@ from anka.agent.research import (
     HelperEvents,
 )
 from anka.agent.skills import find_skills
-from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists
+from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists, grant
 from anka.agent.stuck import StuckWatch
 from anka.agent.subagents import (
     MAX_PARALLEL,
@@ -72,6 +72,8 @@ from anka.agent.subagents import (
     SubAgent,
     SubAgentLedger,
     answer_note,
+    repeated,
+    same_task,
     started_note,
     write_tools,
 )
@@ -260,6 +262,15 @@ IMAGE_TOKENS = 1_500
 CHANGED_HISTORY = "bound to a different conversation"
 # The modes whose requests take the model the user set for them; see ModelRolesConfig.
 MODE_JOBS = {"plan": "plan", "review": "review"}
+# The jobs whose model the user may set (see models in the settings): every turn that may write.
+WRITE_EXEMPT = {UNATTENDED, "research"}
+
+
+def _job_of(mode: str) -> str:
+    """The job of a turn, for the model the user set for it; "" when no job applies."""
+    if mode in MODE_JOBS:
+        return MODE_JOBS[mode]
+    return "" if mode in WRITE_EXEMPT else "write"
 
 
 @dataclass
@@ -411,6 +422,10 @@ class Agent:
         self.subagents = SubAgentLedger()
         # Reading helpers that work while the agent goes on; see ask_agent's wait.
         self.background = Background()
+        # What the user asked in this request, and where its messages begin: see _pointless.
+        self._request_text, self._request_from = "", 0
+        self._said_missing: set = set()
+        self._request_tasks: set = set()
         self.at_once = MAX_PARALLEL  # Sub-agents running side by side; see agents.at_once.
         # Per request: how often the reply was cut off, and whether the intent note was given.
         self._cut_offs = 0
@@ -640,7 +655,7 @@ class Agent:
         started = time.monotonic()
         self._cut_offs, self._intent_noted = 0, False
         self.gateway.check_roles()  # A job's model that cannot be used stops the work at once.
-        model = self.model_for(MODE_JOBS.get(mode, ""), model)
+        model = self.model_for(_job_of(mode), model)
         report = TurnReport(usage=into or TaskUsage())
         # Whoever starts helpers and unattended work runs the hooks around them.
         own = mode not in {UNATTENDED, "research"}
@@ -683,6 +698,8 @@ class Agent:
             self.toolbox.ask_specialist = lambda agent, task, wait=True: self._ask_specialist(
                 agent, task, model, report, wait
             )
+        self._request_text, self._request_from = request, len(self.messages)
+        self._request_tasks = set()
         note = MODE_NOTES.get(mode)
         content = f"{note}\n\n{request}" if note else request
         if hints:  # Kept with the request, so that every later step sees the same text.
@@ -780,6 +797,12 @@ class Agent:
         for problem in problems:
             self.events.notice(t("A hook failed: {problem}", problem=problem))
 
+    def kind_model(self, kind: str, model: str) -> str:
+        """The model for a named helper's kind of step, when its file names one and the user set it."""
+        if not kind or self.model_pinned:
+            return model
+        return self.gateway.role_model(kind) or model
+
     def model_for(self, job: str, model: str) -> str:
         """Return the model the user set for a job; ``model`` if none is set or one was named."""
         if self.model_pinned or not job:
@@ -815,6 +838,7 @@ class Agent:
         self, agent: Specialist, task: str, model: str, report: TurnReport, wait: bool = True
     ) -> str:
         model = self.model_for("subagents", model)
+        self._refuse_repeat(task)
         left = None
         if self.max_budget_usd is not None:
             left = max(0.0, self.max_budget_usd - report.usage.cost_usd) / self._asked
@@ -856,6 +880,47 @@ class Agent:
         for item in self.background.take():
             self._add(MessageRole.USER, answer_note(item))
 
+    def _refuse_repeat(self, text: str) -> None:
+        """ask_agent refuses a task this request already gave, as delegate does."""
+        key = same_task(text)
+        if key in self._request_tasks:
+            raise ToolError(
+                "This task was already given to a helper in this request. "
+                "Use its answer, or give a different task"
+            )
+        self._request_tasks.add(key)
+
+    def stop_background(self, key: str) -> str:
+        """Stop one background helper alone; its answer tells the model not to start it again."""
+        item = self.background.stop(key)
+        return f"Stopped background helper {item.name}."
+
+    def stop_subagent(self, number: int) -> str:
+        """Stop one running sub-agent. Its answer tells the model: a message now would come between
+        a tool call and its result, which providers refuse."""
+        item = self.subagents.stop(number)
+        return f"Stopped sub-agent {item.number}."
+
+    def _grant_to(
+        self, helper: "Agent", specialist: Specialist, ceiling: Sequence[str] = SPECIALIST_TOOLS
+    ) -> None:
+        """Give a named helper its file's tools and servers, within what this agent has now."""
+        have = [spec["name"] for spec in self.toolbox.catalog]
+        mcp = self.toolbox.mcp
+        servers = [server.name for server in mcp.servers] if mcp is not None else []
+        tools, names, missing = grant(specialist, have, servers, ceiling)
+        helper.toolbox.only = tools  # Possibly none: never more than this agent has.
+        helper.toolbox.helper_servers = frozenset(names)
+        if missing and specialist.name not in self._said_missing:
+            self._said_missing.add(specialist.name)  # Said once per session, not on every run.
+            self.events.notice(
+                t(
+                    "Helper {name} asked for {what}, which is not here: it works without them",
+                    name=specialist.name,
+                    what=", ".join(missing),
+                )
+            )
+
     async def _helpers_before_answer(self) -> bool:
         """Wait for the helpers still working; True when their answers were added."""
         await self.background.wait()
@@ -873,6 +938,8 @@ class Agent:
         specialist: Optional[Specialist] = None,
     ) -> str:
         """Let another agent with a conversation of its own answer."""
+        if specialist is not None and not specialist.model:
+            model = self.kind_model(specialist.kind, model)
         with tempfile.TemporaryDirectory(prefix="anka-helper-") as folder:
             helper = Agent(
                 self.gateway,
@@ -887,7 +954,9 @@ class Agent:
                 policy=self.toolbox.policy,
                 other_rules=self.other_rules,
             )
-            helper.toolbox.only = SPECIALIST_TOOLS if specialist else HELPER_TOOLS
+            helper.toolbox.only = HELPER_TOOLS
+            if specialist:
+                self._grant_to(helper, specialist)
             # A helper's own notes are read here, never written; a private conversation reads none.
             notes_of = notes_for_run(self.root_path, specialist.name) if specialist else []
             goal_of = goal_for_run(self.root_path, specialist.name) if specialist else ""
@@ -928,12 +997,38 @@ class Agent:
         """Run one sub-agent; the same as a batch of one."""
         return await self._delegate_batch([{"task": task, "mode": mode}], model, report)
 
+    def _pointless(self, text: str) -> str:
+        """Why a task would be wasted, or "" when it is not clearly pointless.
+
+        Only the plain cases are refused: a task already given in this request, and the user's
+        whole request handed over before the agent has done anything itself. Both say what to do.
+        """
+        earlier = repeated(self.subagents, text)
+        if earlier is not None:
+            return (
+                f"Sub-agent {earlier.number} already had this task in this request ({earlier.status}). "
+                "Use its answer, or give a different task"
+            )
+        nothing_done = not any(
+            message.role is MessageRole.TOOL for message in self.messages[self._request_from :]
+        )
+        if nothing_done and same_task(text) == same_task(self._request_text):
+            return (
+                "This task is the whole request, and you have not looked at anything yet. "
+                "Do the first look yourself, then give a sub-agent one part of the work"
+            )
+        return ""
+
     async def _delegate_batch(
         self, tasks: List[Dict[str, Any]], model: str, report: TurnReport
     ) -> str:
         """Run the sub-agents of one call at the same time, within one shared budget."""
         if self.depth:
             raise ToolError("a sub-agent cannot start another sub-agent; do the task yourself")
+        for task in tasks:
+            problem = self._pointless(task["task"])
+            if problem:
+                raise ToolError(problem)
         if not self.subagents.has_room(len(tasks)):
             raise ToolError(
                 f"the limit is {MAX_SUBAGENTS_PER_TURN} sub-agents per request, "
@@ -948,7 +1043,7 @@ class Agent:
         limit = 1 if _is_local(model) else self.at_once
 
         async def runner(item, task, pool, events):
-            usage = PooledUsage(pool)
+            usage = PooledUsage(pool, item)
             try:
                 return await self._run_subagent(item, task, model, usage, events)
             finally:
@@ -991,13 +1086,18 @@ class Agent:
             )
             sub.depth = 1
             sub.toolbox.only = READ_TOOLS if mode == "read" else write_tools()
+            if specialist is not None and mode == "read":
+                self._grant_to(sub, specialist, READ_TOOLS)
             sub.toolbox.project = self.toolbox.project
             sub.toolbox.private = list(self.toolbox.private)
             sub.max_steps = MAX_SUBAGENT_STEPS
             # A specialist adds its instructions; it gets no tool or right of its own.
             sub.instructions = specialist.instructions if specialist is not None else ""
             sub.effort = (specialist.effort if specialist is not None else "") or self.effort
-            sub_model = (specialist.model if specialist is not None else "") or model
+            kind = specialist.kind if specialist is not None else ""
+            sub_model = (specialist.model if specialist is not None else "") or self.kind_model(
+                kind, model
+            )
             sub.model_pinned = self.model_pinned
             sub._tell = self._tell
             sub._text_models = self._text_models

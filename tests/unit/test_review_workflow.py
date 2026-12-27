@@ -154,3 +154,30 @@ def test_the_review_step_stops_clearly_without_a_key_and_passes_values_as_argume
         "2",
         "--comment",
     ]
+
+
+LABEL_SECTION = "To review only the pull requests that get a label"
+
+
+def label_example():
+    text = (ROOT / "docs" / "usage.md").read_text(encoding="utf-8")
+    block = re.search(r"```yaml\n(.*?)```", text[text.index(LABEL_SECTION) :], re.S)
+    return yaml.safe_load(block.group(1))
+
+
+def test_a_label_starts_the_review_once_and_only_for_the_named_label():
+    workflow = label_example()
+    assert triggers(workflow) == {"pull_request": {"types": ["labeled"]}}
+    condition = workflow["jobs"]["review"]["if"]
+    assert "github.event.label.name == 'anka-review'" in condition
+    assert "head.repo.full_name == github.repository" in condition
+
+
+def test_the_label_workflow_reads_the_base_and_never_uses_the_target_trigger():
+    workflow = label_example()
+    text = yaml.safe_dump(workflow)
+    assert "pull_request_target" not in text
+    checkouts = [s for s in steps_of(workflow) if "actions/checkout" in str(s.get("uses", ""))]
+    assert checkouts[0]["with"]["ref"] == "${{ github.event.pull_request.base.sha }}"
+    assert "head.sha" not in text and "head.ref" not in text
+    assert workflow["permissions"] == {"contents": "read", "pull-requests": "write"}
