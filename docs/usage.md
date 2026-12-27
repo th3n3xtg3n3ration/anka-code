@@ -124,7 +124,7 @@ Each step appears above a prompt that stays open.
 
 | Key | Action |
 | --- | --- |
-| `Enter` while Anka works | Add to the request |
+| `Enter` while Anka works | Add to the request. Anka answers it at its next step, then goes on with the open work; a short message is read with the last answer and the open request. A message that says something for later conversations ("from now on", "never", "bundan sonra") is offered once as `/remember` |
 | `Esc` | Stop the current work |
 | `Shift+Tab` | Ask before edits, edit without asking, or plan only |
 | `/` | The most used commands; type a word after it to find one by what it does, in English or Turkish (`/back` and `/geri` find `/undo` and `/rewind`); `Tab` or `Enter` inserts, `Esc` closes |
@@ -257,7 +257,9 @@ and a file that changed meanwhile stops it with nothing written. Undo takes it b
 
 A summary, whether made by `/compact` or when the conversation fills the window, keeps the
 whole conversation before it in the session's folder, next to the saved conversation. The
-requests of the conversation stay in every later summary, word for word. After a summary
+requests of the conversation stay in every later summary, word for word, and so do the user's
+own words that decide or forbid something ("never", "only", "bundan sonra"), the newest first
+within a share of the window, marked as the user's words. After a summary
 Anka says how to bring the conversation back: `/unsummarize`, or "undo the summary" in
 plain words. Then the whole conversation is sent again, as long as the window holds it.
 
