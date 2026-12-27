@@ -78,6 +78,7 @@ from anka.cli import (
     ways,
     when,
 )
+from anka.cli import follow as pr_follow
 from anka.cli import settings as file_settings
 from anka.cli import together as copies
 from anka.cli import worktree as worktrees
@@ -367,6 +368,10 @@ class AnkaInteractiveShell:
         self._timer_task: Optional[asyncio.Future[None]] = None
         # The /when watches: each one is a watch and the task that looks at it.
         self._watches: List[Tuple[Any, asyncio.Future[None]]] = []
+        # The /pr follow watches, and the repair turns they wait for by their request text.
+        self._follows: List[Tuple[Any, asyncio.Future[None]]] = []
+        self._follow_turns: Dict[str, asyncio.Future[Any]] = {}
+        self.last_report: Any = None
         # The goal of /goal, kept after it ends so that /goal can show how it went.
         self.goal: Optional[Goal] = None
         # Whether the next request is the user's own words, which may ask for an action;
@@ -507,6 +512,7 @@ class AnkaInteractiveShell:
         self.screen.outcome = Status()
         self.screen.echo(text)
         self.console.print()
+        self.last_report = None
         try:
             await self.handle(text)
         except (ExitConsole, asyncio.CancelledError) as exc:
@@ -520,6 +526,9 @@ class AnkaInteractiveShell:
             self._show_error(exc)
         self.console.print()
         await asyncio.to_thread(self._refresh_state)
+        waiting = self._follow_turns.pop(text, None)  # A repair of /pr follow is done.
+        if waiting is not None and not waiting.done():
+            waiting.set_result(self.last_report)
 
     async def _handle_beside(self, text: str) -> None:
         self.screen.echo(text)
@@ -816,6 +825,7 @@ class AnkaInteractiveShell:
             window = self.gateway.context_window(model)
             self.state.context = self.agent.context_tokens / window
         self._count(report.usage.total_tokens, report.usage.cost_usd)
+        self.last_report = report
         if report.status == "declined":
             self._stop_timer("a permission was declined")
         if start is not None and report.status == "done":
@@ -1141,11 +1151,78 @@ class AnkaInteractiveShell:
         await self._run_agent(COMMIT_REQUEST + (f"\nHint: {argument}" if argument else ""))
 
     async def _command_pr(self, argument: str) -> None:
+        order = pr_follow.command(argument)
+        if order is not None:
+            await self._command_follow(*order)
+            return
         if not self._git("remote").strip():
             raise RuntimeError(t("This project has no Git remote to send a pull request to"))
         if not shutil.which("gh"):
             raise RuntimeError(t("Pull requests need the GitHub CLI: https://cli.github.com"))
         await self._run_agent(PR_REQUEST + (f"\nHint: {argument}" if argument else ""))
+
+    async def _command_follow(self, action: str, number: str) -> None:
+        """Look at a pull request from time to time and repair it; one yes names all of it."""
+        if action == "stop":
+            for watcher, task in self._follows:
+                watcher.stop(pr_follow.REASON_STOPPED)
+                task.cancel()
+            self._follows = []
+            self.console.print(f"[green]✓[/green] {t('Stopped.')}")
+            return
+        if self.state.mode == "plan":
+            raise RuntimeError(t("Plan mode changes nothing, so a pull request cannot be followed"))
+        if not self._git("remote").strip():
+            raise RuntimeError(t("This project has no Git remote to send a pull request to"))
+        if not shutil.which("gh"):
+            raise RuntimeError(t("Pull requests need the GitHub CLI: https://cli.github.com"))
+        pull = await asyncio.to_thread(pr_follow.read_pull, self.root_path, number)
+        if pull.state != "OPEN":
+            raise RuntimeError(t("Pull request {number} is not open", number=pull.number))
+        if pull.cross or self._git("branch", "--show-current").strip() != pull.head:
+            raise RuntimeError(
+                t(
+                    "Check out {branch} first: Anka repairs a pull request only on its branch",
+                    branch=pull.head,
+                )
+            )
+        if any(watcher.number == pull.number and watcher.active for watcher, _ in self._follows):
+            raise RuntimeError(t("Pull request {number} is followed already", number=pull.number))
+        budget = self.cfg.budget.max_usd_per_task
+        question = t(
+            "Anka looks at pull request {number} from time to time. It repairs failed checks and "
+            "answers review comments with commits on branch {branch} and pushes them there, at "
+            "most {rounds} rounds, up to {budget} USD. It never merges. Start?",
+            number=pull.number,
+            branch=pull.head,
+            rounds=pr_follow.MAX_ROUNDS,
+            budget=f"{budget:.2f}",
+        )
+        options = [Option("", t("No"), key="n"), Option("yes", t("Yes"), key="y")]
+        if not await self.screen.choose_async(printable(question), options, ""):
+            return
+        watcher = pr_follow.Follow(pull.number, pull.head, budget)
+
+        def tell(news: str) -> None:
+            label = t("Follow")
+            self.console.print(Text(f"! {label} #{pull.number}: {printable(news)}", LOOK.warn))
+
+        def fire(text: str) -> asyncio.Future[Any]:
+            future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+            self._follow_turns[text] = future
+            self._timer_fire(text)
+            return future
+
+        async def follow() -> None:
+            await pr_follow.drive(watcher, self.root_path, self._timer_busy, fire, tell)
+            self._follows = [pair for pair in self._follows if pair[0] is not watcher]
+            self.console.print(
+                Text(f"! {t('Follow')} #{pull.number}: {t(watcher.reason)}", LOOK.muted)
+            )
+
+        self._follows.append((watcher, asyncio.ensure_future(follow())))
+        started = t("Following pull request {number}", number=pull.number)
+        self.console.print(f"[green]✓[/green] {started}")
 
     async def _command_ci(self, _argument: str) -> None:
         checks = await asyncio.to_thread(read_failed_checks, self.root_path)

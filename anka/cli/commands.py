@@ -65,7 +65,12 @@ COMMAND_LIST = (
         "[new|list|run|check] …",
     ),
     Command("/commit", "Commit the current changes with a fitting message", "Work", "[hint]"),
-    Command("/pr", "Open a pull request for the work on this branch", "Work", "[hint]"),
+    Command(
+        "/pr",
+        "Open a pull request for the work on this branch",
+        "Work",
+        "[hint] | follow [number] | follow stop",
+    ),
     Command("/ci", "Fix what the failed GitHub checks of this branch complain about", "Work"),
     Command(
         "/comments",
