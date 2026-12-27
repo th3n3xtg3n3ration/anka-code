@@ -152,6 +152,12 @@ COMMAND_LIST = (
         "[words | delete | from claude]",
     ),
     Command(
+        "/find",
+        "Search this conversation: requests, answers, commands and their output",
+        "Conversation",
+        "<words>",
+    ),
+    Command(
         "/attach",
         "Give the output of the last !! command to the model with the next request",
         "Project",
@@ -220,6 +226,7 @@ COMMAND_LIST = (
     Command("/theme", "Colors and mascot, with a preview", "Settings", "[name]"),
     Command("/language", "Language of the console", "Settings", "[code]", anytime=True),
     Command("/login", "Save a provider API key", "Settings", "[provider]"),
+    Command("/logout", "Remove a saved provider API key, after a yes", "Settings", "<provider>"),
     Command("/mcp", "Tools from MCP servers, and starting them again", "Settings", "[restart]"),
     Command(
         "/skills", "Instructions for certain tasks that Anka can use", "Settings", anytime=True
@@ -231,7 +238,13 @@ COMMAND_LIST = (
         anytime=True,
     ),
     Command("/permissions", "What you allowed for good, and taking it back", "Settings"),
-    Command("/config", "Configuration files and limits", "Settings", anytime=True),
+    Command(
+        "/config",
+        "Configuration files and limits; a setting changes with its new value, undo takes it back",
+        "Settings",
+        "[KEY [VALUE] | undo]",
+        anytime=True,
+    ),
     Command("/doctor", "Diagnose the installation", "Settings"),
     Command("/help", "Show this help", "Settings", "[all]", anytime=True),
     Command("/exit", "Leave Anka", "Settings", anytime=True),

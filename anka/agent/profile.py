@@ -23,7 +23,9 @@ CORE = frozenset(
     }
 )
 # No request calls for "note_choice": a small model has enough to do with the work itself.
-OPTIONAL = frozenset({"delete_file", "rename_symbol", "fetch_url", "ask_user", "note_choice"})
+OPTIONAL = frozenset(
+    {"delete_file", "rename_symbol", "fetch_url", "ask_user", "note_choice", "anka_help"}
+)
 # What in the request, in English or Turkish, calls for an optional tool.
 ASKS = {
     "delete_file": re.compile(
@@ -36,6 +38,10 @@ ASKS = {
         r"https?://|\b(?:fetch\w*|url|web\w*|internet|online|docs?|documentation|download\w*"
         r"|sayfa\w*|belge\w*|dokümantasyon\w*|site\w*)\b",
         re.IGNORECASE,
+    ),
+    # Anka itself: its name, or a slash command that stands alone; not a path such as /usr/lib.
+    "anka_help": re.compile(
+        r"\banka\b(?![/.\\])|(?:^|\s)/[a-z][a-z-]*(?=$|[\s.,;:!?)])", re.IGNORECASE
     ),
     "ask_user": re.compile(r"\?|\b(?:which|choose|ask|hangi\w*|sor\w*|seç\w*)\b", re.IGNORECASE),
 }

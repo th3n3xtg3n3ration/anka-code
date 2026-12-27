@@ -1,0 +1,279 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
+"""/config KEY VALUE and `anka config set`: change one value of the user's own settings file.
+
+Only the user's file in the Anka folder is written, never the project's. A value is checked by the
+same schema that loads the file, and the file is written only when it passes. Keys that hold keys,
+passwords or server headers are not written here. A setting that weakens a guard is asked about
+first, with a plain sentence of what it allows.
+"""
+
+from __future__ import annotations
+
+import difflib
+import os
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import yaml
+from pydantic import BaseModel, ValidationError
+
+from anka.cli.config.manager import AnkaCLIConfig, ConfigError
+from anka.cli.language import t
+
+# Settings that hold a secret or a server's headers: they stay in the file, edited by hand.
+SECRET_WORDS = ("key", "token", "password", "secret")
+BY_HAND = ("endpoints", "mcp_servers")
+# Certainly harmless: nothing starts, sends, spends or lets anything through.
+HARMLESS = frozenset({"effort", "notify", "notify_sound", "editing"})
+# Settings that the running console reads again at once; the others take effect at the next start.
+LIVE_SETTINGS = frozenset({"budget.max_usd_per_task", "effort", "git.auto_commit", "stay_awake"})
+# Numbers that only limit: a change asks when it raises the limit, and not when it lowers it.
+LOWER = {
+    "budget.max_usd_per_task": "Anka may spend up to {value} dollars on one task, and you pay.",
+    "validation.max_repairs": "Anka may try to repair a change up to {value} times, each try costing tokens.",
+    "unattended.attempts": "An unattended task may take up to {value} attempts, each costing tokens.",
+    "agents.at_once": "Up to {value} sub-agents may run at once, each spending tokens.",
+}
+# Everything else asks with a plain sentence of what it allows. Every leaf of the schema must be in
+# HARMLESS, LOWER or here (or BY_HAND): tests/unit/test_config_set.py checks it.
+ASKS: Dict[str, str] = {}
+
+
+def _asks(names: Any, sentence: str) -> None:
+    for name in names:
+        ASKS[name] = sentence
+
+
+_asks(
+    [
+        "validation.commands",
+        "validation.behaviour",
+        "validation.examples",
+        "format",
+        "lint",
+        "lsp",
+        *(f"hooks.{name}" for name in ("before_tool", "after_tool", "done", "session_start")),
+        *(f"hooks.{name}" for name in ("prompt", "needs_input", "compact")),
+    ],
+    "Anka will start these programs itself: {value}.",
+)
+_asks(["browser"], "Anka will start this browser to look at pages: {value}.")
+_asks(
+    [
+        "permissions.deny",
+        "permissions.ask",
+        "permissions.allow",
+        "project_permissions.deny",
+        "project_permissions.ask",
+        "project_permissions.ignored",
+    ],
+    "These rules change what Anka may do without asking: {value}.",
+)
+_asks(
+    ["search.engine", "search.url", "update_check"],
+    "Anka may then send requests over the network: {value}.",
+)
+_asks(
+    [
+        "unattended.retry_model",
+        "unattended.parallel",
+        "unattended.trajectories",
+        "unattended.wait_for_free_hours",
+    ],
+    "Unattended work may then run differently, with nobody watching: {value}.",
+)
+_asks(
+    ["models.plan", "models.subagents", "models.review", "models.summary", "fallback_models"],
+    "Anka will send these jobs to this model: {value}.",
+)
+_asks(["instructions.others"], "Anka will read the rule files of other tools: {value}.")
+_asks(["memory"], "Anka will keep notes for later conversations: {value}.")
+_asks(["git.auto_commit"], "Anka will commit its changes to git by itself: {value}.")
+_asks(["validation.second_look"], "Anka will ask the model to check each change again: {value}.")
+_asks(["validation.timeout_seconds"], "A check or a test may run for {value} seconds.")
+_asks(["stay_awake"], "The computer may be kept awake while Anka works: {value}.")
+# The guards, with the sentences that were shown before they could change.
+ASKS.update(
+    {
+        "sandbox.allowed_hosts": "Commands that use the network may then reach: {value}, on port 443 only.",
+        "sandbox.unattended": "Unattended runs may then use those hosts; nobody is there to see what they reach.",
+        "unattended.mcp_servers": "Unattended runs may then use these MCP servers without a question: {value}.",
+    }
+)
+GENERAL = "This changes how Anka protects your computer or your money: {value}."
+NOT_SET = "(not set)"
+
+
+class SettingsError(RuntimeError):
+    """A change that is not made, with the reason in plain words."""
+
+
+@dataclass(frozen=True)
+class Change:
+    key: str
+    old: str
+    new: str
+    question: str  # Empty, or the sentence to ask before the change is made.
+
+
+def leaves(model: type = AnkaCLIConfig, prefix: str = "") -> List[str]:
+    """Every setting name, such as budget.max_usd_per_task; a dict or list is one setting."""
+    names: List[str] = []
+    for name, field in model.model_fields.items():
+        annotation = field.annotation
+        if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+            names += leaves(annotation, f"{prefix}{name}.")
+        else:
+            names.append(f"{prefix}{name}")
+    return names
+
+
+def nearest(key: str) -> List[str]:
+    return difflib.get_close_matches(key, leaves(), n=3, cutoff=0.5)
+
+
+def parse(text: str) -> Any:
+    """A value as YAML reads it: true, 2.5, off, [a, b]; text stays text."""
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise SettingsError(t("This value cannot be read: {text}", text=text)) from exc
+
+
+def current(config: AnkaCLIConfig, key: str) -> str:
+    """The value a setting has now, as the console shows it."""
+    value: Any = config.model_dump()
+    for part in key.split("."):
+        if not isinstance(value, dict) or part not in value:
+            return NOT_SET
+        value = value[part]
+    return NOT_SET if value is None else shown(value)
+
+
+def shown(value: Any) -> str:
+    """A value on one line, as YAML writes it; the end marker of a scalar is not part of it."""
+    text = yaml.safe_dump(value, default_flow_style=True, allow_unicode=True)
+    return " ".join(line for line in text.splitlines() if line != "...").strip()
+
+
+def check_key(key: str) -> None:
+    if key not in leaves():
+        names = nearest(key)
+        if names:
+            raise SettingsError(
+                t("Unknown setting {key}. Did you mean: {names}?", key=key, names=", ".join(names))
+            )
+        raise SettingsError(t("Unknown setting {key}.", key=key))
+    if key.split(".")[0] in BY_HAND:
+        raise SettingsError(
+            t(
+                "{key} is written by hand in {file}: it may hold keys or headers.",
+                key=key,
+                file="anka.yaml",
+            )
+        )
+    if any(word in key.lower() for word in SECRET_WORDS):
+        raise SettingsError(t("A key or a password is not written with /config."))
+
+
+def _question(key: str, value: Any, raw: Dict[str, Any]) -> str:
+    """The sentence to ask before a change, or nothing for a harmless one or a lower limit."""
+    if key in HARMLESS:
+        return ""
+    if key in LOWER:
+        before = _number(current(AnkaCLIConfig.model_validate(raw), key))
+        if isinstance(value, (int, float)) and before is not None and value <= before:
+            return ""
+        return t(LOWER[key], value=shown(value))
+    return t(ASKS.get(key, GENERAL), value=shown(value))
+
+
+def _number(text: str) -> Optional[float]:
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def plan(path: Path, key: str, text: str) -> Tuple[Change, Optional[str], str]:
+    """Check a change; return it, the file's exact text before (None: no file), and the text after.
+
+    Nothing is written here.
+    """
+    check_key(key)
+    value = parse(text)
+    raw = _read(path)
+    if raw is None:
+        raise SettingsError(
+            t(
+                "{file} has comments: /config would write it again without them. Change it by hand.",
+                file=str(path),
+            )
+        )
+    updated = _with(raw, key.split("."), value)
+    try:
+        AnkaCLIConfig.model_validate(updated)
+    except ValidationError as exc:
+        problems = [error for error in exc.errors() if _under(error, key)]
+        message = "; ".join(f"{error['msg']}" for error in (problems or exc.errors()))
+        raise SettingsError(
+            t("The value is not valid for {key}: {problem}", key=key, problem=message)
+        ) from exc
+    old = current(AnkaCLIConfig.model_validate(raw), key)
+    new = shown(value)
+    question = _question(key, value, raw)
+    after = yaml.safe_dump(updated, sort_keys=False, allow_unicode=True)
+    before = path.read_text(encoding="utf-8") if path.exists() else None
+    return Change(key, old, new, question), before, after
+
+
+def read_text(path: Path) -> Optional[str]:
+    """The file's exact text, or None when there is no file."""
+    return path.read_text(encoding="utf-8") if path.exists() else None
+
+
+def write_text(path: Path, text: Optional[str]) -> None:
+    """Write the exact text at once, or remove the file for None; the old file stays if this fails."""
+    if text is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".anka-", suffix=".tmp")
+    with os.fdopen(handle, "w", encoding="utf-8") as stream:
+        stream.write(text)
+    os.replace(temporary, path)
+
+
+def _read(path: Path) -> Optional[Dict[str, Any]]:
+    """The file as a dictionary; None when it has comments, which a rewrite would lose."""
+    if not path.exists():
+        return {}
+    text = path.read_text(encoding="utf-8")
+    if any(line.lstrip().startswith("#") for line in text.splitlines()) or " #" in text:
+        return None
+    try:
+        raw = yaml.safe_load(text) or {}
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"{path} cannot be read: {' '.join(str(exc).split())}") from exc
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path} must contain settings such as budget:")
+    return raw
+
+
+def _with(raw: Dict[str, Any], parts: List[str], value: Any) -> Dict[str, Any]:
+    updated = dict(raw)
+    node = updated
+    for part in parts[:-1]:
+        child = node.get(part)
+        node[part] = dict(child) if isinstance(child, dict) else {}
+        node = node[part]
+    node[parts[-1]] = value
+    return updated
+
+
+def _under(error: Dict[str, Any], key: str) -> bool:
+    location = ".".join(str(part) for part in error.get("loc", ()))
+    return location == key or location.startswith(key + ".") or key.startswith(location)

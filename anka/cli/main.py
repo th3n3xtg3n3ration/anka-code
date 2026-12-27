@@ -33,6 +33,7 @@ from rich.text import Text
 from anka import __version__
 from anka.agent import choices, pages, play, properties, specs, trust
 from anka.agent.documents import find_documents
+from anka.agent.guide import answer as guide_answer
 from anka.agent.images import load_image
 from anka.agent.mcp import McpError
 from anka.agent.mcp_oauth import login, logout
@@ -42,6 +43,7 @@ from anka.bench import BenchResult, as_dict, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
 from anka.cli import acp, board, language, plugins, recipe, together, update
 from anka.cli import helper as helper_cli
+from anka.cli import settings as file_settings
 from anka.cli import worktree as worktrees
 from anka.cli.comments import show_answers, show_found
 from anka.cli.config import ConfigManager
@@ -126,6 +128,8 @@ if HAS_TYPER:
     app.add_typer(worktree_app, name="worktree")
     mcp_app = typer.Typer(help="Sign in to MCP servers on the network", no_args_is_help=True)
     app.add_typer(mcp_app, name="mcp")
+    auth_app = typer.Typer(help="Saved API keys: remove one", no_args_is_help=True)
+    app.add_typer(auth_app, name="auth")
     permissions_app = typer.Typer(
         help="The rules of deny, ask and allow, and what they say", no_args_is_help=True
     )
@@ -443,6 +447,34 @@ def _delete_saved(name: str, yes: bool) -> None:
     console.print(f"[green]✓[/green] {escape(t('Deleted: {title}', title=title))}")
 
 
+def _config_set_cli(words: List[str]) -> None:
+    """`anka config set KEY VALUE`: asks first when the setting weakens a guard."""
+    if len(words) < 2:
+        raise typer.BadParameter(t("Say: anka config set KEY VALUE"))
+    key, text = words[0], " ".join(words[1:])
+    manager = ConfigManager()
+    try:
+        change, _before, after = file_settings.plan(manager.global_config_path, key, text)
+        if change.question and not typer.confirm(change.question, default=False):
+            raise typer.Exit(1)
+        file_settings.write_text(manager.global_config_path, after)
+    except (file_settings.SettingsError, ConfigError) as exc:
+        make_console().print(Text(str(exc), style="red"))
+        raise typer.Exit(1) from exc
+    make_console().print(Text(f"{key}: {change.old} → {change.new}"))
+
+
+def _config_show_cli(key: str) -> None:
+    try:
+        file_settings.check_key(key)
+    except file_settings.SettingsError as exc:
+        make_console().print(Text(str(exc), style="red"))
+        raise typer.Exit(1) from exc
+    make_console().print(
+        Text(f"{key}: {file_settings.current(ConfigManager().load_config(), key)}")
+    )
+
+
 def _facts(facts: Dict[str, str]) -> None:
     table = Table.grid(padding=(0, 2))
     for name, value in facts.items():
@@ -486,6 +518,30 @@ if HAS_TYPER:
     def shell_cmd() -> None:
         """Start the interactive console (same as `anka` alone)."""
         run_interactive_shell()
+
+    @auth_app.command("remove")
+    def auth_remove(
+        provider: str = typer.Argument(..., help="The provider, such as openai"),
+    ) -> None:
+        """Remove the saved API key of a provider, after asking."""
+        console = make_console()
+        cred_mgr = CredentialManager()
+        name = provider.strip().lower()
+        if not cred_mgr.is_saved(name):
+            console.print(Text(t("No key of {provider} is saved on this computer", provider=name)))
+            raise typer.Exit(1)
+        question = t("Remove the saved {provider} key from this computer?", provider=name)
+        if not typer.confirm(question, default=False):
+            raise typer.Exit(1)
+        still = cred_mgr.remove_saved(name)
+        console.print(Text(t("Removed the saved {provider} key.", provider=name)))
+        if still:
+            where = ", ".join(still)
+            message = t(
+                "Still found in {where}: Anka removes only the saved key. Remove it there too.",
+                where=where,
+            )
+            console.print(Text(message, style="yellow"))
 
     @app.command("login")
     def login_cmd(
@@ -736,9 +792,26 @@ if HAS_TYPER:
         if failed:
             raise typer.Exit(code=1)
 
+    @app.command("help")
+    def help_cmd(
+        words: Optional[List[str]] = typer.Argument(None, help="What you want to know about Anka"),
+    ) -> None:
+        """Look up how Anka works in its own guide; no model is asked."""
+        make_console().print(Text(guide_answer(" ".join(words or []))))
+
     @app.command("config")
-    def config_cmd() -> None:
-        """Show which settings and files are in use."""
+    def config_cmd(
+        words: Optional[List[str]] = typer.Argument(
+            None, help="`set KEY VALUE` changes one setting; `KEY` shows it"
+        ),
+    ) -> None:
+        """Show which settings and files are in use, or change one of them."""
+        if words and words[0] == "set":
+            _config_set_cli(words[1:])
+            return
+        if words:
+            _config_show_cli(words[0])
+            return
         manager, credentials = ConfigManager(), CredentialManager()
         cfg = manager.load_config()
         _facts(

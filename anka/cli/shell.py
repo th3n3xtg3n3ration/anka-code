@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import copy
 import dataclasses
 import getpass
 import logging
@@ -73,6 +74,7 @@ from anka.cli import (
     ways,
     when,
 )
+from anka.cli import settings as file_settings
 from anka.cli import together as copies
 from anka.cli import worktree as worktrees
 from anka.cli.capture import Capture
@@ -92,6 +94,8 @@ from anka.cli.context import WorkspaceDetector
 from anka.cli.copy_text import answer_back, code_blocks, first_line
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, CredentialManager
 from anka.cli.diagnostics import render_checks, run_checks
+from anka.cli.find import excerpt as search_excerpt
+from anka.cli.find import search as search_conversation
 from anka.cli.free_notes import wait_text
 from anka.cli.language import counted, t
 from anka.cli.loop import REASON_BUDGET, TimedLoop, parse_interval, run_timer
@@ -336,9 +340,10 @@ class AnkaInteractiveShell:
         self.agent.effort = self.effort
         self.agent.toolbox.offer_console = True
         self.agent.toolbox.browser = find_browser(self.cfg.browser)
-        self._at_work = (
-            0  # How many steps show progress now; Escape reaches them while there is one.
-        )
+        # How many steps show progress now; Escape reaches them while there is one.
+        self._at_work = 0
+        # The file of /config as it was before the last change, for /config undo.
+        self._config_undo: Optional[Tuple[Path, Optional[str], str, str]] = None
         self.handlers: Dict[str, Callable[[str], Awaitable[None]]] = {
             name: getattr(self, f"_command_{name[1:]}") for name in COMMANDS
         }
@@ -1830,6 +1835,49 @@ class AnkaInteractiveShell:
         self.state.context = 0.0
         self.console.print(f"[dim]{t('New conversation.')}[/dim]")
 
+    async def _command_find(self, argument: str) -> None:
+        self._require(argument, "/find")
+        hits = search_conversation(self.agent, argument)
+        if not hits:
+            raise RuntimeError(
+                t("No place in this conversation has these words: {words}", words=argument)
+            )
+        options = []
+        for position, hit in enumerate(hits):
+            options.append(
+                Option(str(position), self._find_label(hit.place), printable(hit.snippet))
+            )
+        choice = await self.screen.choose_async(t("Which place?"), options) or ""
+        if not choice:
+            return
+        hit = hits[int(choice)]
+        place = hit.place
+        self.console.print(Text(self._find_label(place), LOOK.muted))
+        shown = search_excerpt(place.text, hit.needle)
+        if shown.before:
+            self.console.print(
+                Text(t("… {count} characters before are left out", count=shown.before), LOOK.muted)
+            )
+        body = Text(printable(shown.text), style=LOOK.muted)
+        for first, last in shown.marks:
+            body.stylize("bold", first, last)
+        self.console.print(body)
+        if shown.after:
+            self.console.print(
+                Text(t("… {count} characters after are left out", count=shown.after), LOOK.muted)
+            )
+
+    def _find_label(self, place: Any) -> str:
+        """What a place is: its kind, and the number of the request it belongs to."""
+        kind = {"request": t("request"), "answer": t("answer"), "note": t("note")}.get(
+            place.kind, place.kind
+        )
+        if place.kept:
+            kind = f"{kind}, {t('kept in full')}"
+        if not place.request:
+            return kind
+        return f"{kind} · {t('request {number}', number=place.request)}"
+
     async def _command_resume(self, argument: str) -> None:
         words = argument.strip()
         if words == "delete" or words.startswith("delete "):
@@ -3218,6 +3266,37 @@ class AnkaInteractiveShell:
             "{provider}, free" if model == FREE_MODEL else "{provider}, paid", provider=provider
         )
 
+    async def _command_logout(self, argument: str) -> None:
+        """Remove a saved key after a yes; an environment variable is named, never shown."""
+        self._require(argument, "/logout")
+        provider = argument.strip().lower()
+        if provider not in self._login_providers():
+            raise RuntimeError(
+                t("Choose one of: {names}", names=", ".join(self._login_providers()))
+            )
+        if not self.cred_mgr.is_saved(provider):
+            raise RuntimeError(
+                t("No key of {provider} is saved on this computer", provider=provider)
+            )
+        question = t("Remove the saved {provider} key from this computer?", provider=provider)
+        choice = await self.screen.choose_async(
+            question, [Option("", t("No"), key="n"), Option("yes", t("Yes"), key="y")], ""
+        )
+        if choice != "yes":
+            self.console.print(f"[dim]{t('Nothing was removed.')}[/dim]")
+            return
+        still = self.cred_mgr.remove_saved(provider)
+        self.console.print(
+            f"[green]✓ {t('Removed the saved {provider} key.', provider=provider)}[/green]"
+        )
+        if still:
+            where = ", ".join(still)
+            message = t(
+                "Still found in {where}: Anka removes only the saved key. Remove it there too.",
+                where=where,
+            )
+            self.console.print(Text(message, LOOK.warn))
+
     async def _command_login(self, argument: str) -> None:
         provider = argument.lower()
         if not provider:
@@ -3374,7 +3453,19 @@ class AnkaInteractiveShell:
             self.permissions.revoke(rule)
             self.console.print(f"[green]✓[/green] {t('Anka will ask again.')}")
 
-    async def _command_config(self, _argument: str) -> None:
+    async def _command_config(self, argument: str) -> None:
+        words = argument.strip()
+        if words == "undo":
+            await self._config_undo_now()
+            return
+        if words:
+            key, _, text = words.partition(" ")
+            if not text.strip():
+                file_settings.check_key(key)
+                self._facts({key: file_settings.current(self.cfg, key)})
+                return
+            await self._config_set(key, text.strip())
+            return
         validation = self.cfg.validation
         self._facts(
             {
@@ -3388,6 +3479,57 @@ class AnkaInteractiveShell:
                 "Providers": ", ".join([*self.gateway.endpoints, *self._configured()]) or t("none"),
             }
         )
+
+    async def _config_set(self, key: str, text: str) -> None:
+        path = self.config_mgr.global_config_path
+        change, before, after = file_settings.plan(path, key, text)
+        if change.question:
+            choice = await self.screen.choose_async(
+                change.question,
+                [Option("", t("No"), key="n"), Option("yes", t("Yes"), key="y")],
+                "",
+            )
+            if choice != "yes":
+                self.console.print(Text(t("Nothing was changed."), LOOK.muted))
+                return
+        file_settings.write_text(path, after)
+        self._config_undo = (path, before, after, key)
+        live = self._reload_settings(key)
+        self.console.print(
+            Text.assemble(
+                ("✓ ", LOOK.good),
+                printable(f"{key}: {change.old} → {change.new}"),
+                (
+                    "  " + (t("Used now.") if live else t("Takes effect from the next start.")),
+                    LOOK.muted,
+                ),
+            )
+        )
+
+    def _reload_settings(self, key: str) -> bool:
+        """Read the file again; True when the running console uses the new value at once."""
+        reloaded = copy.copy(self.config_mgr)
+        reloaded._config = None
+        self.cfg = reloaded.load_config()
+        self.config_mgr = reloaded
+        if key == "budget.max_usd_per_task":
+            self.agent.max_budget_usd = self.cfg.budget.max_usd_per_task
+        if key == "effort":
+            self.effort = self.agent.effort = self.cfg.effort
+        return key in file_settings.LIVE_SETTINGS
+
+    async def _config_undo_now(self) -> None:
+        if self._config_undo is None:
+            raise RuntimeError(t("Nothing to undo: no setting was changed in this console"))
+        path, before, after, key = self._config_undo
+        if file_settings.read_text(path) != after:
+            raise RuntimeError(
+                t("The file changed since the last /config change, so nothing was taken back")
+            )
+        file_settings.write_text(path, before)
+        self._config_undo = None
+        self._reload_settings(key)
+        self.console.print(Text(t("The setting is back as it was"), LOOK.muted))
 
     async def _command_doctor(self, _argument: str) -> None:
         render_checks(

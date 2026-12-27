@@ -190,6 +190,7 @@ Each step appears above a prompt that stays open.
 | `/compact` | Summarize the conversation to free up context |
 | `/unsummarize` | Bring back the conversation as it was before the last summary; "undo the summary" works too |
 | `/copy` | Copy the last answer to the clipboard; `/copy 2` the one before it; `/copy code` the code blocks of the last answer, with a choice when there are several |
+| `/find words` | Search this conversation: requests, answers, commands and their output, also before a summary and the results kept in full. The newest eight places are listed with their request; Enter shows one whole. No model is asked, and private conversations are searched in memory only |
 | `/export [file]` | Save the conversation as a Markdown file |
 | `/usage` | Tokens, cost, and context of this session, and the totals of today and this month |
 | `/btw <question>` | A quick question about this conversation, with no tools. The answer is printed and not kept; its tokens count in `/usage` |
@@ -205,11 +206,12 @@ Each step appears above a prompt that stays open.
 | `/theme [name]` | Colors and mascot, with a preview |
 | `/language [code]` | Language of the console: `en`, `tr`, `de`, `es`, `fr`, `it`, `pt`, `ru`, `zh`, `ja`, `ko` |
 | `/login [provider]` | Save a provider API key |
+| `/logout provider` | Remove a saved API key from this computer, after a yes. An environment variable with the key is only named: remove it in your shell |
 | `/mcp [restart]` | Tools from MCP servers, and starting them again |
 | `/skills` | The skills Anka can use |
 | `/agents` | Your own agents, and the sub-agents of this session |
 | `/permissions` | What you allowed for good, and taking it back |
-| `/config` | Configuration files and limits |
+| `/config` | Configuration files and limits. `/config budget.max_usd_per_task 2` changes one value of your own `anka.yaml` after the schema has checked it, and shows the old one; `/config KEY` shows a value; `/config undo` takes the last change back in this console, if the file has not changed since, and puts its exact old text back. Effort, notification and editing change without a question; a limit such as the budget asks only when it goes up; every other setting asks with a sentence of what it allows. A value the console reads at once (budget, effort, git commits, keeping awake) applies now, the others from the next start. Keys, passwords, endpoints and MCP servers are not written here; a file with comments is not rewritten, so it is changed by hand. The project's `.anka.yaml` is never written |
 | `/doctor` | Diagnose the installation |
 | `/help [all]` | Show the most used commands; `/help all` shows every command |
 | `/exit` | Leave Anka |
@@ -585,6 +587,7 @@ sandbox, so nothing can be downloaded or installed.
 | --- | --- |
 | `anka` | Start the console. `--continue` (`-c`) picks up the latest conversation, `--worktree` (`-w`) `[NAME]` starts it in its own worktree, see below; `--version` shows the version |
 | `anka shell` | The same as `anka` alone |
+| `anka help words` | Look up how Anka works in its own guide (`docs/usage.md` and `docs/limits.md` of the repository); no model is asked. In the console, a model may ask the same guide with the tool `anka_help` for questions about Anka itself |
 | `anka run "<task>"` | Run one task on a copy. Options: `--model`, `--budget`, `--approval-mode`, `--root`, `--stdin`, `--image`, `--json`, `--events`, `--attempts`, `--retry-model`, `--effort`, `--second-look`, `--until`, `--max-rounds`, `--race`, `--timeout`, `--output-schema`, `--trajectory`, `--allow`, `--deny`, `--mcp`, `--allow-test-changes`; with `--continue` and `--task` it builds on an earlier task |
 | `anka issue <number>` | Solve a GitHub issue and open a pull request. Options: `--budget`, `--model`, `--attempts`, `--retry-model`, `--allow-untested`, `--allow-test-changes`, `--comment`, `--root` |
 | `anka watch` | Run the affected tests after each save, and offer to fix failures (`--fix`, `--budget`, `--model`, `--root`) |
@@ -613,7 +616,9 @@ sandbox, so nothing can be downloaded or installed.
 | `anka update` | Update Anka the way it was installed (`--check` only looks) |
 | `anka undo [checkpoint]` | Revert the last applied task, or the given checkpoint; a number N takes back request N and keeps the later ones |
 | `anka login --provider <name>` | Store a provider key (`--key` gives it on the command line) |
+| `anka auth remove <provider>` | Remove a saved API key after a yes; an environment variable with the key is only named |
 | `anka status`, `anka config`, `anka doctor` | Inspect the project, the settings, the installation |
+| `anka config set KEY VALUE` | The same change as `/config KEY VALUE`, from the terminal; a guard setting asks first |
 
 In scripts, `--stdin` adds what is piped in, `--approval-mode Plan` changes
 nothing, and `--json` prints the result as one document while the steps go to
@@ -903,7 +908,7 @@ folder that no longer exists is dropped. In the console, `/desktop` opens the wi
 ### Pictures and PDF files
 
 Drop a picture or a PDF into the box, paste one, or use **Attach file**. Each one shows as a chip that
-you can remove. A picture goes to the model as the console sends it, with the same size limit (3.5 MB);
+you can remove. A picture goes to the model as the console sends it, with the same size limit (3.5 MB): a larger one is shrunk when it can be, with the system's tool on macOS or with Pillow (`pip install pillow`, optional) elsewhere, and its metadata such as a GPS position is left out of the shrunk copy;
 a model that cannot see pictures gets the console's note instead. A PDF is read as text, marked as data.
 Only what you drop or paste is read: a path written in a message does not attach a file.
 

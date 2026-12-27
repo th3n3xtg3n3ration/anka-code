@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import os
 import shutil
 import subprocess
@@ -14,11 +15,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from anka.agent.mentions import is_existing_file, mention, mentioned_path
+from anka.cli.language import t
 
 # Providers accept 5 MB of base64, which grows by a third.
 MAX_IMAGE_BYTES = 3_500_000
 MAX_IMAGES = 10
 SHRUNK_PIXELS = 1_800
+# A picture with more pixels is not decoded to be shrunk: its size is read from its header only.
+MAX_SHRINK_PIXELS = 40_000_000
 ENDING = r"\.(?:png|jpe?g|gif|webp)"
 MENTION = mention(ENDING)
 SIGNATURES = (
@@ -68,7 +72,56 @@ def _shrunk(path: Path) -> bytes:
             )
             if target.is_file() and target.stat().st_size <= MAX_IMAGE_BYTES:
                 return target.read_bytes()
-    raise RuntimeError(f"{path.name} is larger than 3.5 MB; make it smaller first")
+    data = _shrunk_with_pillow(path)
+    if data is not None and len(data) <= MAX_IMAGE_BYTES:
+        return data
+    if not _has_pillow():
+        raise RuntimeError(
+            t(
+                "{name} is larger than 3.5 MB; install Pillow (pip install pillow) and Anka shrinks it",
+                name=path.name,
+            )
+        )
+    raise RuntimeError(t("{name} is larger than 3.5 MB; make it smaller first", name=path.name))
+
+
+def _has_pillow() -> bool:
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _shrunk_with_pillow(path: Path) -> Optional[bytes]:
+    """Shrink a picture with Pillow when it is installed; what it writes carries no metadata.
+
+    The camera's rotation is applied first, since the metadata that says it is left out. An
+    animation keeps its first frame only. A picture that is too large to decode is not shrunk.
+    """
+    try:
+        from PIL import Image, ImageOps
+    except ImportError:
+        return None
+    try:
+        with Image.open(path) as opened:
+            if opened.width * opened.height > MAX_SHRINK_PIXELS:
+                return None
+            opened.seek(0)
+            image = ImageOps.exif_transpose(opened)
+            image.thumbnail((SHRUNK_PIXELS, SHRUNK_PIXELS))
+            if image.mode not in ("RGB", "L"):
+                # A picture with transparency goes onto white, as JPEG has no transparency.
+                rgba = image.convert("RGBA")
+                flat = Image.new("RGB", rgba.size, (255, 255, 255))
+                flat.paste(rgba, mask=rgba.getchannel("A"))
+                image = flat
+            output = io.BytesIO()
+            # A new file is written from the pixels, so EXIF data such as GPS positions is left out.
+            image.save(output, format="JPEG", quality=85)
+            return output.getvalue()
+    except (OSError, ValueError, MemoryError, Image.DecompressionBombError):
+        return None
 
 
 def find_images(text: str, root_path: Path) -> Tuple[List[Dict[str, str]], List[str]]:

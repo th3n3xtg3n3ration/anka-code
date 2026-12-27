@@ -221,6 +221,24 @@ class CredentialManager:
             del data[file_key]
             self._write_credentials_file(data)
 
+    def is_saved(self, provider: str) -> bool:
+        """Whether a key of this provider is saved on this computer: in the keyring or the file."""
+        p = provider.lower()
+        if HAS_KEYRING and p != "ollama" and _from_keyring(p):
+            return True
+        file_key = "ollama_host" if p == "ollama" else f"{p}_api_key"
+        return bool(self._read_credentials_file().get(file_key))
+
+    def remove_saved(self, provider: str) -> List[str]:
+        """Delete the saved key, and return where a key is still found: variable names, never values."""
+        self.delete_key(provider)
+        p = provider.lower()
+        env_var = "OLLAMA_HOST" if p == "ollama" else f"{p.upper()}_API_KEY"
+        found = [env_var] if os.environ.get(env_var, "").strip() else []
+        if HAS_KEYRING and p != "ollama" and _from_keyring(p):
+            found.append("keyring")
+        return found
+
     def load_credentials(self) -> Credentials:
         """Load resolved Credentials dataclass across all providers."""
         file_data = self._read_credentials_file()
