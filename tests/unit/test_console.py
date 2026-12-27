@@ -1112,3 +1112,19 @@ def test_backup_and_log_work_in_the_console(console_shell, tmp_path):
     with pytest.raises(RuntimeError, match="never written over"):
         console_shell.run(f"/backup {target}")
     assert console_shell.run("/log").strip()
+
+
+def test_the_real_console_gives_a_helper_its_task(console_shell, monkeypatch):
+    agents = console_shell.root_path / ".anka" / "agents"
+    agents.mkdir(parents=True)
+    (agents / "reviewer.md").write_text(
+        "---\nname: reviewer\ndescription: Reads code\n---\nRead the code.\n", encoding="utf-8"
+    )
+    console_shell.gateway = ScriptedGateway([call("task", result="all fine")], "Checked.")
+
+    async def yes(_shown, no=""):
+        return True
+
+    monkeypatch.setattr(console_shell, "_confirmed", yes)
+    subprocess.run(["git", "init", "-q"], check=True)
+    assert "Task 1 is done: all fine" in console_shell.run("/helper reviewer Check calc.py")

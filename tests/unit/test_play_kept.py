@@ -202,7 +202,9 @@ def test_a_page_cannot_reach_another_address_by_a_redirect_or_a_link(project):
 
 
 def _browsers_in(folder):
-    listing = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout
+    listing = subprocess.run(
+        ["ps", "-axww", "-o", "command"], capture_output=True, text=True
+    ).stdout
     return str(folder) in listing
 
 

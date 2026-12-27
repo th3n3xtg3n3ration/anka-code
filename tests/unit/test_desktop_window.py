@@ -8,6 +8,7 @@ over the real loopback socket of this machine.
 
 import subprocess
 import sys
+import time
 import types
 
 import pytest
@@ -206,6 +207,9 @@ def test_the_keeper_answers_a_second_start_with_the_token_only(tmp_path):
     keeper.start()
     try:
         assert ask_shown(str(tmp_path)) is True
+        until = time.monotonic() + 5  # It answers first and shows then.
+        while not shown and time.monotonic() < until:
+            time.sleep(0.01)
         assert shown == [str(tmp_path)]
         # A wrong token is never answered and shows nothing.
         port = json.loads(lock_path().read_text(encoding="utf-8"))["port"]

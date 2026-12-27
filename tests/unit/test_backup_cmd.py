@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import stat
+import sys
 import zipfile
 from pathlib import Path
 
@@ -200,7 +201,9 @@ def test_an_absolute_name_is_refused(tmp_path):
 
 
 def test_a_windows_name_is_refused(tmp_path):
-    refused(tmp_path, {"recipes\\evil.md": b"x"}, message="not allowed")
+    # On Windows the zip module reads it as recipes/evil.md, which the list does not name.
+    message = "differ" if sys.platform == "win32" else "not allowed"
+    refused(tmp_path, {"recipes\\evil.md": b"x"}, message=message)
 
 
 def test_trust_decisions_are_never_restored(tmp_path):

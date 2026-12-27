@@ -9,6 +9,7 @@ from io import StringIO
 from types import SimpleNamespace
 
 import pytest
+from click import unstyle
 from rich.console import Console
 from typer.testing import CliRunner
 
@@ -348,6 +349,8 @@ async def test_without_a_trusted_project_nothing_starts(tmp_path, fake, monkeypa
 
 
 def test_comments_cannot_be_combined_with_fix(tmp_path):
-    result = CliRunner().invoke(main.app, ["watch", "--comments", "--fix", "--root", str(tmp_path)])
+    result = CliRunner().invoke(
+        main.app, ["watch", "--comments", "--fix", "--root", str(tmp_path)], env={"COLUMNS": "200"}
+    )
     assert result.exit_code != 0
-    assert "--comments cannot be used with --fix" in result.output
+    assert "--comments cannot be used with --fix" in unstyle(result.output)

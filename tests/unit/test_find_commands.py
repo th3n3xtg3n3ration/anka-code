@@ -23,7 +23,8 @@ def _names(text):
 
 def test_a_word_for_what_a_command_does_finds_it():
     names = [command.name for command in find_commands("back")]
-    assert names[:3] == ["/undo", "/redo", "/rewind"]
+    # The command of that name first, then what brings something back.
+    assert names[:4] == ["/backup", "/undo", "/redo", "/rewind"]
 
 
 def test_a_turkish_word_finds_the_command_in_turkish():

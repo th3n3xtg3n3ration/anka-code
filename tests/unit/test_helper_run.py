@@ -191,6 +191,11 @@ class Screen:
         return self.answers.pop(0) if self.answers else ""
 
 
+@contextlib.contextmanager
+def beside(_label):  # As in the console: not nullcontext, which "async with" would take as well.
+    yield
+
+
 def console_shell(root, gateway, screen, private=False, yes=True):
     console = Console(file=StringIO(), width=200, color_system=None)
 
@@ -210,7 +215,7 @@ def console_shell(root, gateway, screen, private=False, yes=True):
         ),
         _confirmed=confirmed,
         asked=asked,
-        _beside=lambda label: contextlib.nullcontext(),
+        _beside=beside,
         _count=lambda tokens, cost: None,
         _model_name=lambda: "scripted",
         output=lambda: console.file.getvalue(),
@@ -468,6 +473,8 @@ def test_with_no_helper_both_places_name_the_easy_way(tmp_path, monkeypatch):
 
 
 def test_a_helper_and_a_reader_of_a_recipe_obey_the_deny_rules_of_the_user(root, monkeypatch):
+    # Where there is no sandbox the command is refused before any rule is read.
+    monkeypatch.setattr("anka.agent.tools.commands_isolated", lambda: True)
     settings = config_root() / "anka.yaml"
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text('permissions:\n  deny: ["cat *"]\n', encoding="utf-8")

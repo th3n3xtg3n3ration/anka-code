@@ -177,23 +177,25 @@ async def _confirmed_runs(shell: Any, name: str, given: Optional[str]) -> None:
         shell.console.print(Text(t(NOT_SAID), LOOK.muted))
         return
     if given is None:
-        async with _told(shell, name) as ended, shell._beside(t(AT_WORK, name=name)):
-            results = await cli.work_open(
-                shell.root_path, specialist, store, shell.gateway, model, budget
-            )
-            ended += results
+        async with _told(shell, name) as ended:
+            with shell._beside(t(AT_WORK, name=name)):
+                results = await cli.work_open(
+                    shell.root_path, specialist, store, shell.gateway, model, budget
+                )
+                ended += results
     else:
         try:
             task = cli.add_task(store, given)
         except HelperError as error:
             raise RuntimeError(t(error.template, **error.values)) from error
-        async with _told(shell, name) as ended, shell._beside(t(AT_WORK, name=name)):
-            results = [
-                await cli.work_one(
-                    shell.root_path, specialist, store, shell.gateway, model, budget, task
-                )
-            ]
-            ended += results
+        async with _told(shell, name) as ended:
+            with shell._beside(t(AT_WORK, name=name)):
+                results = [
+                    await cli.work_one(
+                        shell.root_path, specialist, store, shell.gateway, model, budget, task
+                    )
+                ]
+                ended += results
     for result in results:
         shell._count(0, result.cost)
         cli.say_result(shell.console, result)
@@ -244,17 +246,18 @@ async def _goal(shell: Any, name: str, rest: str) -> None:
     if not await shell._confirmed(shown):
         shell.console.print(Text(t(NOT_SAID), LOOK.muted))
         return
-    async with _told(shell, name) as ended, shell._beside(t(AT_WORK, name=name)):
-        results, ending = await cli.pursue(
-            shell.root_path,
-            specialist,
-            store,
-            shell.gateway,
-            model,
-            budget,
-            say=lambda line: shell.console.print(Text(line, LOOK.muted)),
-        )
-        ended += results
+    async with _told(shell, name) as ended:
+        with shell._beside(t(AT_WORK, name=name)):
+            results, ending = await cli.pursue(
+                shell.root_path,
+                specialist,
+                store,
+                shell.gateway,
+                model,
+                budget,
+                say=lambda line: shell.console.print(Text(line, LOOK.muted)),
+            )
+            ended += results
     shell._count(0, sum(result.cost for result in results))
     for line in cli.goal_summary(results, ending):
         shell.console.print(Text(printable(line)))

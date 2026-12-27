@@ -479,12 +479,17 @@ def apply(plan: Plan, allow_run: bool, root: Optional[Path] = None) -> Restored:
     ]
     if not todo:
         return Restored(before=None, written=[], run_kept=[] if allow_run else list(plan.run))
-    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    moment = dt.datetime.now()
     for name in todo:  # A linked folder leads elsewhere: a backup changes nothing there.
         if not _inside(base / name, base):
             raise BackupError(t("a link: {name} was not restored, and nothing else", name=name))
     folder = base / "backups"
-    saved = build(folder / f"before-restore-{stamp}.zip", root=base, whole=True)
+    while True:  # The clock of Windows is coarse: two restores can fall on one tick.
+        first = folder / f"before-restore-{moment:%Y%m%d-%H%M%S-%f}.zip"
+        if not first.exists():
+            break
+        moment += dt.timedelta(microseconds=1)
+    saved = build(first, root=base, whole=True)
     lost = [name for name in todo if (base / name).exists() and name not in saved.files]
     if lost:
         raise BackupError(
