@@ -238,7 +238,7 @@ def test_start_gives_texts_projects_and_the_version(project, desk, monkeypatch):
     assert started["ok"] and started["texts"] == {"live": "Now"}
     assert started["version"] == anka.__version__
     assert started["projects"] == [{"root": str(project), "name": project.name}]
-    assert started["theme"] == "system"
+    assert started["appearance"] == "system"
 
 
 def test_closing_a_project_ends_its_engine_and_refuses_its_questions(project, desk):
@@ -1051,11 +1051,10 @@ def test_the_model_chosen_for_a_conversation_goes_with_its_requests(project, des
     monkeypatch.setattr(api_module, "_usable_models", lambda: listed)
     api = desk(project, "Hello there.")
     conversation = start_conversation(api, project)
-    assert api.call("models", {"conversation": conversation}) == {
-        "ok": True,
-        "models": listed,
-        "current": "",
-    }
+    answer = api.call("models", {"conversation": conversation})
+    assert answer["ok"] is True
+    assert answer["models"] == listed and answer["current"] == ""
+    assert isinstance(answer["vision"], bool) and isinstance(answer["default"], str)
     refused = api.call("set_model", {"conversation": conversation, "model": "other/model"})
     assert refused["ok"] is False and "not available" in refused["error"]
     assert api.call("set_model", {"conversation": conversation, "model": "anka-test/model-a"}) == {

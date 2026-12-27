@@ -20,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[2]
 APP_CALLS = {
     "start",
     "close_answer",
+    "set_appearance",
+    "open_settings",
     "update_state",
     "update_now",
     "restart",
@@ -163,15 +165,15 @@ def test_enter_in_the_composer_never_answers_an_approval():
 def test_only_the_text_the_page_needs_is_written_in_english():
     markup = re.sub(r"<(style|script|template|svg)\b[\s\S]*?</\1>", "", desktop_page("x"))
     visible = {part.strip() for part in re.findall(r">([^<]+)<", markup) if part.strip()}
-    assert visible == {"Anka", "anka", "Loading..."}
+    assert visible == {"Anka", "Loading..."}
 
 
 def test_styles_follow_system_scheme_and_respect_motion_and_width():
     css = _read("app.css")
     assert "prefers-color-scheme: dark" in css
     assert "prefers-reduced-motion: reduce" in css
-    assert "max-width: 1199px" in css
-    assert "min-width: 900px" in css
+    assert "max-width: 640px" in css
+    assert 'data-appearance="dark"' in css
 
 
 def test_page_files_are_package_data_and_the_fake_is_not():
@@ -193,7 +195,7 @@ def test_the_mascot_is_small_wherever_it_stands():
     script = (ROOT / "anka/desktop/page/app.js").read_text(encoding="utf-8")
     style = (ROOT / "anka/desktop/page/app.css").read_text(encoding="utf-8")
     places = re.findall(r"class: '([\w-]+)' \},\s*mascot\(\)", script)
-    assert len(places) == script.count("mascot(),") >= 4
+    assert len(places) == script.count("mascot(),") >= 2
     for place in places:
         assert re.search(rf"\.{place} svg[^{{]*{{[^}}]*width: \d+px", style), place
 

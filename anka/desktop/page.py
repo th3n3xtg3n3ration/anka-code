@@ -32,13 +32,16 @@ def content_security_policy(nonce: str) -> str:
     return POLICY.format(nonce=nonce)
 
 
-def render() -> str:
-    """The page for one window, with a nonce of its own."""
-    return desktop_page(new_nonce())
+def render(appearance: str = "system") -> str:
+    """The page for one window, with a nonce of its own and the look the user chose."""
+    return desktop_page(new_nonce(), appearance)
 
 
-def desktop_page(nonce: str) -> str:
+def desktop_page(nonce: str, appearance: str = "system") -> str:
     html = (PAGE_DIR / "index.html").read_text(encoding="utf-8")
+    # Written into the first markup, so the first paint already has the look (no flash).
+    look = appearance if appearance in ("system", "dark", "light") else "system"
+    html = html.replace("__APPEARANCE__", look)
     style = (PAGE_DIR / "app.css").read_text(encoding="utf-8")
     script = (PAGE_DIR / "app.js").read_text(encoding="utf-8")
     html = html.replace("__STYLE__", style).replace("__SCRIPT__", script)

@@ -14,6 +14,7 @@ from rich.console import Console
 
 from anka.agent.tools import Approval, ToolOutcome
 from anka.cli import look_setting
+from anka.cli.settings import SettingsError
 from anka.cli.ui import palette
 from anka.cli.ui.agent_view import AgentView
 from anka.cli.ui.composer import ComposerState, TerminalComposer
@@ -88,12 +89,23 @@ def test_the_look_setting_falls_back_to_system(tmp_path):
     assert look_setting.read(path) == "system"
 
 
-def test_the_look_is_not_written_before_this_version_knows_the_setting(tmp_path):
-    # The key belongs to the settings' schema; until it does, nothing is written.
+def test_the_look_is_saved_beside_the_other_settings(tmp_path):
     path = tmp_path / "anka.yaml"
-    path.write_text("budget:\n  max_usd_per_task: 5\n", encoding="utf-8")
-    assert look_setting.save(path, "dark") is False
-    assert path.read_text(encoding="utf-8") == "budget:\n  max_usd_per_task: 5\n"
+    path.write_text("# mine\nbudget:\n  max_usd_per_task: 5\n", encoding="utf-8")
+    look_setting.save(path, "dark")
+    text = path.read_text(encoding="utf-8")
+    assert "# mine" in text and "max_usd_per_task: 5" in text
+    assert look_setting.read(path) == "dark"
+    look_setting.save(path, "light")
+    assert path.read_text(encoding="utf-8").count("appearance") == 1
+
+
+def test_a_file_that_cannot_be_changed_safely_stays_as_it_is(tmp_path):
+    path = tmp_path / "anka.yaml"
+    path.write_text("# mine\nbudget: [\n", encoding="utf-8")
+    with pytest.raises(SettingsError):
+        look_setting.save(path, "dark")
+    assert path.read_text(encoding="utf-8") == "# mine\nbudget: [\n"
 
 
 def _composer(width: int, folder: Path, branch: str = "main") -> TerminalComposer:
@@ -136,7 +148,7 @@ def test_the_quiet_line_shows_mode_left_and_model_right_unless_the_user_set_one(
             status_fields=fields,
         )
         box.state.mode = mode
-        for name in ("_quiet_line", "_line_parts"):
+        for name in ("_line_parts",):
             setattr(box, name, getattr(TerminalComposer, name).__get__(box))
         box.status_fields = fields
         return "".join(text for _style, text in TerminalComposer._status_line(box))
@@ -234,3 +246,23 @@ async def test_a_question_shows_all_that_is_agreed_to(monkeypatch, kind, title, 
     await view.approve(Approval(kind, title, detail))
     for part in seen:
         assert part in asked[0], (part, asked[0])
+
+
+def _under_the_box(composer, monkeypatch, width: int) -> str:
+    monkeypatch.setattr(composer, "_columns", lambda: width)
+    monkeypatch.setattr(composer, "_room", lambda: width - 4)
+    return "".join(part[1] for part in composer._status_line())
+
+
+@pytest.mark.parametrize("width", [100, 48])
+def test_the_line_under_the_box_tells_what_matters_only_when_it_does(tmp_path, monkeypatch, width):
+    composer = _composer(width, tmp_path)
+    quiet = _under_the_box(composer, monkeypatch, width)
+    assert "context" not in quiet and "queued" not in quiet
+    composer.state.context = 0.49
+    assert _under_the_box(composer, monkeypatch, width) == quiet
+    composer.state.context, composer.state.queued = 0.62, 2
+    full = _under_the_box(composer, monkeypatch, width)
+    assert "62% context" in full and "2 queued" in full and "⇧Tab" in full
+    composer.in_private = True
+    assert "private" in _under_the_box(composer, monkeypatch, width)

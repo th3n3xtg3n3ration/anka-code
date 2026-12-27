@@ -3608,19 +3608,20 @@ class AnkaInteractiveShell:
                 LOOK.theme, LOOK.mascot, LOOK.appearance = before
                 return
         LOOK.save()
-        note = ""
-        if LOOK.appearance != saved_look and not look_setting.save(
-            self.config_mgr.global_config_path, LOOK.appearance
-        ):
-            note = look_setting.unsaved_note()
+        if LOOK.appearance != saved_look:
+            try:
+                look_setting.save(self.config_mgr.global_config_path, LOOK.appearance)
+            except (
+                OSError,
+                file_settings.SettingsError,
+            ) as exc:  # It holds for this console, and says why.
+                self.console.print(Text(str(exc), LOOK.warn))
         apply_look(self.console)
         self.console.print(
             Text.assemble((t("Colors: "), LOOK.muted), (LOOK.theme, f"bold {LOOK.accent}"))
             + Text.assemble((t("  Mascot: "), LOOK.muted), (LOOK.mascot, f"bold {LOOK.accent}"))
             + Text.assemble((t("  Look: "), LOOK.muted), (LOOK.appearance, f"bold {LOOK.accent}"))
         )
-        if note:
-            self.console.print(Text(note, LOOK.warn))
 
     async def _command_language(self, argument: str) -> None:
         code: Optional[str] = argument.lower()

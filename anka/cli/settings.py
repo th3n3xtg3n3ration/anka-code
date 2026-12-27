@@ -37,6 +37,7 @@ HARMLESS = frozenset(
         "quiet_hours",
         "suggest_skills",
         "desktop_close",
+        "appearance",
         "editing",
         "private_files",
         "never_write",
