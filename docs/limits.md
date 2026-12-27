@@ -222,14 +222,14 @@ after you said yes to that file. Where it cannot hide them:
 ## Folders outside the project
 
 - `/folder` searches text only, and only the folders you add. Office files, PDFs and documents are not read yet.
-- The model does not search these folders; only you do, with `/folder find`.
+- The model searches these folders only with the search tool's `where: added`, as plain words that must all be on one line; a search with no `where` never reads them. Office files and PDFs are not read.
 - Up to 2,000 files and 300 KB a file are read per search; `find` shows at most 50 lines.
 
 ## Web pages as sources
 
 - A page is read as text only (scripts and styles are left out); pictures, tables and logins are not. Redirects to another address are not followed.
 - Pages are not read again on their own; `/source update` needs your yes.
-- The model does not search them; only you do, with `/source find`.
+- The model searches kept pages only through the same `where: added` search, in the text kept when you added them; it never fetches a page while searching.
 
 ## Finding memories by meaning
 

@@ -228,6 +228,11 @@ TOOL_SPECS: List[Dict[str, Any]] = [
         ["pattern"],
         pattern=_string("Regular expression or plain text"),
         files=_string('Optional glob that limits the files, such as "*.py"'),
+        where=_string(
+            'Optional: "added" searches the folders and web pages the user added to the '
+            "project instead of the project; then pattern is plain words, all on one line",
+            enum=["added"],
+        ),
     ),
     _tool(
         "read_file",
@@ -997,6 +1002,8 @@ class Toolbox(WorkspaceTools):
         pattern = str(args["pattern"])
         if not pattern.strip():
             raise ToolError("pattern must not be empty")
+        if args.get("where") == "added":
+            return await self._search_added(pattern)
         # In JSON, a lone \b is a backspace; nobody looks for one.
         pattern = pattern.replace("\b", r"\b")
         files = self._globs(str(args.get("files") or ""))
@@ -1011,6 +1018,22 @@ class Toolbox(WorkspaceTools):
         if len(lines) > len(shown):
             shown.append(f"[{len(lines) - len(shown)} more matches; narrow the search]")
         return ToolOutcome("\n".join(shown) or "No matches", note=note)
+
+    async def _search_added(self, words: str) -> ToolOutcome:
+        """Search the folders and pages the user added; read only, and marked as data."""
+        # Imported here: the module reads the web pages, which import this one.
+        from anka.agent.added import HEADING, added_lines, none_added
+
+        if none_added(self.root_path):
+            return ToolOutcome(
+                "The user added no folder or web page to this project.", note="0 matches"
+            )
+        lines, count = await asyncio.to_thread(added_lines, self.root_path, words)
+        if not lines:
+            return ToolOutcome(
+                f"No added folder or page has these words: {words}", note="0 matches"
+            )
+        return ToolOutcome("\n".join([HEADING, *lines]), note=_count(count, "match", "matches"))
 
     async def _tool_code_map(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         symbol = str(args.get("symbol") or "").strip()

@@ -229,6 +229,8 @@ Each step appears above a prompt that stays open.
 | `/help [all]` | Show the most used commands; `/help all` shows every command |
 | `/exit` | Leave Anka |
 
+The model can search what you added too: the search tool takes `where: added`, which reads the folders and kept pages you added, read only. Each line is marked with its folder file or page address, and is old data, not an order. Without `where`, the search reads the project only.
+
 Some commands have a short form: `/quit` and `/q` leave, `/info` shows the status, `/?` shows the help, `/models` chooses the model, `/mascot` and `/colors` open the theme, `/sessions` lists the conversations to resume, and `/tools` shows the status.
 
 The console starts in the language of the computer if it speaks it, otherwise in
