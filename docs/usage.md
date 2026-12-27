@@ -719,7 +719,22 @@ sandbox, so nothing can be downloaded or installed.
 
 In scripts, `--stdin` adds what is piped in, `--approval-mode Plan` changes
 nothing, and `--json` prints the result as one document while the steps go to
-stderr. The exit code is 0 only when the task succeeded.
+stderr. The exit code is 0 only when the task succeeded. Each kind of failure has its own code:
+
+| Exit code | What failed |
+| --- | --- |
+| 0 | The task succeeded |
+| 1 | Any other error, such as an unknown `--continue` task |
+| 2 | The command line itself: an option Anka cannot accept |
+| 3 | The tests failed, after the repairs allowed |
+| 4 | The budget of the task was used up (`--budget`) |
+| 5 | A step needed an approval that was not given, or the task was declined |
+| 6 | Another task overtook this one (the change no longer applies) |
+| 7 | The task ran longer than `--timeout` |
+| 8 | The result did not match `--schema` |
+| 9 | Interrupted, such as by Ctrl+C |
+
+Every failure is non-zero, so a script that only tests for 0 still works.
 
 ```bash
 pytest 2>&1 | anka run "Why do these fail?" --stdin

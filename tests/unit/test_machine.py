@@ -330,3 +330,30 @@ def test_a_secret_split_over_two_fragments_is_hidden_whole():
     sent = out.getvalue()
     assert "tok-1234567890" not in sent and "tok-12345" not in sent
     assert "[secret]" in sent
+
+
+def test_every_failure_has_a_code_of_its_own_and_is_documented():
+    from pathlib import Path
+
+    from anka.cli import machine
+    from anka.execution.autonomous import FAILURES
+
+    codes = list(machine.EXIT_CODES.values())
+    assert len(set(codes)) == len(codes) and 0 not in codes and machine.BAD_INPUT not in codes
+    guide = (Path(__file__).resolve().parents[2] / "docs" / "usage.md").read_text(encoding="utf-8")
+    for failure in [name for _kind, name in FAILURES] + ["declined", "interrupted"]:
+        assert failure in machine.EXIT_CODES, failure
+        row = f"| {machine.EXIT_CODES[failure]} |"
+        assert any(line.startswith(row) for line in guide.splitlines()), failure
+
+
+@pytest.mark.parametrize(
+    "failure, code",
+    [("interrupted", 9), ("tests", 3), ("", 1), ("unknown kind", 1)],
+)
+def test_exit_code_of_an_outcome_is_its_failure_or_1(failure, code):
+    from anka.cli.machine import exit_code
+    from anka.execution.autonomous import TaskOutcome
+
+    assert exit_code(TaskOutcome(status="failed", failure=failure)) == code
+    assert exit_code(TaskOutcome(status="applied")) == 0
