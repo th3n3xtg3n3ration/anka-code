@@ -9,10 +9,9 @@ maker is known to Anka, so the file is for the user to send by their own means.
 from __future__ import annotations
 
 import datetime as dt
+import platform
 from pathlib import Path
 from typing import Optional
-
-import platform
 from urllib.parse import urlencode
 
 from anka import __version__
