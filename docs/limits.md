@@ -247,3 +247,9 @@ after you said yes to that file. Where it cannot hide them:
 - Only the accepted text is given to the model, under its own heading; a proposal never is.
 - A page that is fetched is read as text only, the same as a web source; redirects to another address are not followed.
 - Nothing is fetched again on its own; `refresh` needs your yes.
+
+## Standing overview
+
+- The overview names files and commands only; it does not describe code, and `/init` does not write it yet.
+- It is not rewritten on its own; `/overview` needs your yes each time.
+- Only the first 5,000 files count, and only the first 40 top-level names are listed.

@@ -86,6 +86,12 @@ COMMAND_LIST = (
     Command("/init", "Write AGENTS.md: what Anka should know about this project", "Work"),
     Command("/remember", "Note something for all later conversations", "Work", "<note>"),
     Command(
+        "/overview",
+        "A standing overview of the project, made without a model; check says when it is old",
+        "Work",
+        "[check]",
+    ),
+    Command(
         "/guidance",
         "Project guidance from web addresses: fetched once; a text counts only after your yes",
         "Work",

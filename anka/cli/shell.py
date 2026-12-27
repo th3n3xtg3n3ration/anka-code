@@ -43,7 +43,17 @@ from rich.table import Table
 from rich.text import Text
 
 from anka import __version__
-from anka.agent import Agent, TurnReport, choices, context_view, point, properties, specs, trust
+from anka.agent import (
+    Agent,
+    TurnReport,
+    choices,
+    context_view,
+    overview,
+    point,
+    properties,
+    specs,
+    trust,
+)
 from anka.agent.danger import ADMIN_LINE, started_as_admin
 from anka.agent.documents import find_documents
 from anka.agent.excerpts import find_excerpts
@@ -1351,6 +1361,48 @@ class AnkaInteractiveShell:
 
     def _is_ours(self, path: Path) -> bool:
         return path.parent == self.root_path
+
+    async def _command_overview(self, argument: str) -> None:
+        action = argument.strip()
+        state = overview.status(self.root_path)
+        if action == "check":
+            words = {
+                "current": t("The overview is current."),
+                "old": t(
+                    "The overview is old: the project changed since it was made. /overview writes it again."
+                ),
+                "missing": t("There is no overview yet. /overview writes one."),
+                "foreign": t(
+                    "A file named {name} is not an overview Anka made; it is left alone.",
+                    name=overview.OVERVIEW_NAME,
+                ),
+            }
+            self.console.print(Text(words[state], LOOK.muted))
+            return
+        if action:
+            raise RuntimeError(t("Usage: {usage}", usage="/overview [check]"))
+        if state == "foreign":
+            raise RuntimeError(
+                t(
+                    "A file named {name} is not an overview Anka made; it is left alone.",
+                    name=overview.OVERVIEW_NAME,
+                )
+            )
+        text, _digest = overview.build(self.root_path)
+        question = t(
+            "Write {name} ({lines} lines) into this project?",
+            name=overview.OVERVIEW_NAME,
+            lines=len(text.splitlines()),
+        )
+        if not await self._yes(question):
+            return
+        try:
+            path = await asyncio.to_thread(overview.write, self.root_path, text)
+        except ValueError as exc:
+            raise RuntimeError(t(str(exc))) from exc
+        self.console.print(
+            Text.assemble(("✓ ", LOOK.good), t("Written: {path}", path=printable(str(path))))
+        )
 
     async def _command_guidance(self, argument: str) -> None:
         store = GuidanceStore(self.root_path)
