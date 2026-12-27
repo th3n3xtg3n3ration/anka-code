@@ -415,7 +415,8 @@ Anka reads `AGENTS.md` (or `ANKA.md`, `CLAUDE.md`) in the project folder and
 `~/.anka/AGENTS.md`. Rule files of other tools are read too: `GEMINI.md`, `.cursorrules`,
 `.cursor/rules`, `.github/copilot-instructions.md`, `.github/instructions`, `.windsurfrules`,
 `.windsurf/rules`, and `.kiro/steering`. In your settings, `instructions: others: false`
-turns those off. `/init` writes a first version, and
+turns those off. A line that is only `@docs/style.md` pulls that file in: a path inside the
+project, relative to the file, at most 5 files, 3 levels deep, 20 000 characters each. `/init` writes a first version, and
 `/remember always use tabs` adds a note to the project's file or to your own.
 A project someone else made can steer Anka too: its instruction files, skills, agents, commands
 and `.anka.yaml`. The first console in such a folder asks once whether to use them; you can say

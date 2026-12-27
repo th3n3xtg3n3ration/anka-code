@@ -135,11 +135,11 @@ def _steering(root: Path) -> Dict[str, List[Path]]:
     found: Dict[str, List[Path]] = {}
     for source in instructions.find(root, True, project=True):
         if source.inside != config_root():
-            found[source.name] = [source.path]
+            found[source.name] = [source.path, *instructions.includes(source.path, source.inside)]
     for name in _below(root):
         path = root / name
         if path.is_file() and instructions.safe_to_send(root, path):
-            found.setdefault(name, [path])
+            found.setdefault(name, [path, *instructions.includes(path, root)])
     for name in skills.FOLDERS:
         place = root / name
         for folder in sorted(place.iterdir()) if place.is_dir() else []:
