@@ -2090,7 +2090,10 @@ class Agent:
         except Exception:
             logger.warning("A question typed during work could not be answered", exc_info=True)
             return None
-        return answer.strip() or None
+        # No tools here: a call written as text is not an answer, and the text before it is kept.
+        names = [item["name"] for item in self.toolbox.catalog]
+        cut, _calls = _text_calls_at(answer, names)
+        return answer[:cut].strip() or None
 
     def _take_messages(self, typed: Optional[List[str]] = None) -> bool:
         """Add what the user typed meanwhile; return whether there was anything."""

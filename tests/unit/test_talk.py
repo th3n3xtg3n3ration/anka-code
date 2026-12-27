@@ -194,15 +194,11 @@ async def test_a_question_that_fails_goes_into_the_request_as_words(project):
 
 
 async def test_a_silent_model_does_not_answer_a_question_and_the_words_go_on(project):
-    agent, _gateway, _events = make(
-        project, call("list_files"), "", "Done.", batches=[[], ["why?"]]
-    )
+    agent, gateway, _events = make(project, call("list_files"), "", "Done.", batches=[[], ["why?"]])
     await agent.run("go", model=MODEL)
-    assert not any(
-        item.role is MessageRole.ASSISTANT and item.content == "" and item.metadata.get("typed")
-        for item in agent.messages
-    )
-    assert any(item.metadata.get("typed") == "why?" for item in agent.messages)
+    where = next(i for i, item in enumerate(agent.messages) if item.metadata.get("typed") == "why?")
+    assert agent.messages[where + 1].content == "Done."  # No empty answer was put in its place.
+    assert len(gateway.requests) == 3
 
 
 async def test_questions_during_work_are_capped_per_turn(project, monkeypatch):
@@ -239,3 +235,16 @@ async def test_words_typed_with_a_stop_word_are_kept_in_the_conversation(project
     report = await agent.run("go", model=MODEL)
     assert report.status == "stopped" and gateway.requests == []
     assert agent.messages[-1].metadata.get("typed") == "add tests"
+
+
+async def test_a_call_written_as_text_in_an_answer_is_not_shown_as_the_answer(project):
+    written = 'TOOL {"name": "read_file", "arguments": {"path": "cart.py"}}'
+    agent, _gateway, _events = make(
+        project, call("list_files"), written, "Done.", batches=[[], ["why?"]]
+    )
+    await agent.run("go", model=MODEL)
+    where = next(i for i, item in enumerate(agent.messages) if item.metadata.get("typed") == "why?")
+    assert agent.messages[where + 1].content == "Done."  # The words went into the request instead.
+    assert all(
+        "TOOL" not in item.content for item in agent.messages if item.role is MessageRole.ASSISTANT
+    )
