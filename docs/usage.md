@@ -1760,8 +1760,11 @@ models:
   plan: claude-opus-5-6     # requests in plan mode
   subagents: claude-haiku-5-5  # delegate, research, ask_agent without a model of their own
   review: claude-opus-5-6   # /review and `anka review`
+  write: claude-sonnet-5-6  # turns that may change files (not plan, review or research)
   summary: claude-haiku-5-5 # /compact and a long conversation being summarized
 ```
+
+A named helper of `.anka/agents` may say what kind of step it does with `kind: review` (plan, write, review or subagents). That only picks the model of that kind from your settings; a file cannot name a model, provider or address. A model set in your own agents folder still wins.
 
 A job without a setting uses the current model. `--model` applies to all jobs of that run, so
 it wins over these. `/model` changes the current model only, and lists the jobs that have

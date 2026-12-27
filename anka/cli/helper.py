@@ -320,18 +320,21 @@ async def _run_once(
                 specialist.instructions, store.notes(), goal["text"] if goal else ""
             )
             agent.effort = specialist.effort or agent.effort
+            # The file's own model, else the user's model for the kind of step it names.
+            chosen = specialist.model or (
+                gateway.role_model(specialist.kind) if specialist.kind else ""
+            )
+            chosen = chosen or model
             try:
                 found = await agent.run(
                     task["text"] + hint,
-                    model=specialist.model or model,
+                    model=chosen,
                     mode="research",
                     into=usage,
                 )
                 if run.finished is None and found.status == "done":
                     # A plain answer does not fit the form: the model gets the error once more.
-                    found = await agent.run(
-                        FORM_AGAIN, model=specialist.model or model, mode="research", into=usage
-                    )
+                    found = await agent.run(FORM_AGAIN, model=chosen, mode="research", into=usage)
             finally:
                 agent.toolbox.close()
     except RuntimeError as exc:  # The budget or a provider stopped the run: the task failed.

@@ -24,6 +24,8 @@ FOLDERS = (".anka/agents", ".agents/agents", ".claude/agents")
 MAX_AGENTS = 40
 MAX_PROMPT_CHARS = 20_000
 MAX_GRANTS = 20
+# The kinds of step whose model the user may set; a file may only name one of them.
+KINDS = ("plan", "write", "review", "subagents")
 SPECIALIST_TOOLS = ("list_files", "read_file", "search", "code_map", "run_command")
 
 
@@ -40,6 +42,8 @@ class Specialist:
     # What the file asks for: built-in tools and MCP servers. Only ever narrows what the parent has.
     tools: Tuple[str, ...] = ()
     servers: Tuple[str, ...] = ()
+    # The kind of step it does, such as review: a wish only; the user's settings pick the model.
+    kind: str = ""
 
 
 def find_specialists(root_path: Path) -> Dict[str, Specialist]:
@@ -73,6 +77,7 @@ def _load(path: Path, with_model: bool) -> Optional[Specialist]:
         effort = str(fields.get("effort") or "").strip().lower() if with_model else ""
         tools = _names(fields.get("tools"))
         servers = _names(fields.get("servers"))
+        kind = str(fields.get("kind") or "").strip().lower()
     except (OSError, UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError, AttributeError):
         return None
     if not description or not body.strip() or len(name) > 64:
@@ -90,6 +95,7 @@ def _load(path: Path, with_model: bool) -> Optional[Specialist]:
         effort,
         tools,
         servers,
+        kind if kind in KINDS else "",
     )
 
 

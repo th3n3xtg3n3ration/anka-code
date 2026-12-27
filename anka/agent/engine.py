@@ -262,6 +262,15 @@ IMAGE_TOKENS = 1_500
 CHANGED_HISTORY = "bound to a different conversation"
 # The modes whose requests take the model the user set for them; see ModelRolesConfig.
 MODE_JOBS = {"plan": "plan", "review": "review"}
+# The jobs whose model the user may set (see models in the settings): every turn that may write.
+WRITE_EXEMPT = {UNATTENDED, "research"}
+
+
+def _job_of(mode: str) -> str:
+    """The job of a turn, for the model the user set for it; "" when no job applies."""
+    if mode in MODE_JOBS:
+        return MODE_JOBS[mode]
+    return "" if mode in WRITE_EXEMPT else "write"
 
 
 @dataclass
@@ -645,7 +654,7 @@ class Agent:
         started = time.monotonic()
         self._cut_offs, self._intent_noted = 0, False
         self.gateway.check_roles()  # A job's model that cannot be used stops the work at once.
-        model = self.model_for(MODE_JOBS.get(mode, ""), model)
+        model = self.model_for(_job_of(mode), model)
         report = TurnReport(usage=into or TaskUsage())
         # Whoever starts helpers and unattended work runs the hooks around them.
         own = mode not in {UNATTENDED, "research"}
@@ -786,6 +795,12 @@ class Agent:
         for problem in problems:
             self.events.notice(t("A hook failed: {problem}", problem=problem))
 
+    def kind_model(self, kind: str, model: str) -> str:
+        """The model for a named helper's kind of step, when its file names one and the user set it."""
+        if not kind or self.model_pinned:
+            return model
+        return self.gateway.role_model(kind) or model
+
     def model_for(self, job: str, model: str) -> str:
         """Return the model the user set for a job; ``model`` if none is set or one was named."""
         if self.model_pinned or not job:
@@ -899,6 +914,8 @@ class Agent:
         specialist: Optional[Specialist] = None,
     ) -> str:
         """Let another agent with a conversation of its own answer."""
+        if specialist is not None and not specialist.model:
+            model = self.kind_model(specialist.kind, model)
         with tempfile.TemporaryDirectory(prefix="anka-helper-") as folder:
             helper = Agent(
                 self.gateway,
@@ -1053,7 +1070,10 @@ class Agent:
             # A specialist adds its instructions; it gets no tool or right of its own.
             sub.instructions = specialist.instructions if specialist is not None else ""
             sub.effort = (specialist.effort if specialist is not None else "") or self.effort
-            sub_model = (specialist.model if specialist is not None else "") or model
+            kind = specialist.kind if specialist is not None else ""
+            sub_model = (specialist.model if specialist is not None else "") or self.kind_model(
+                kind, model
+            )
             sub.model_pinned = self.model_pinned
             sub._tell = self._tell
             sub._text_models = self._text_models
