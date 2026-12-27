@@ -131,6 +131,32 @@ after you said yes to that file. Where it cannot hide them:
   when the list cannot be read, all files are closed until the file is right again.
 - The screen (`anka screen`) and Anka Desktop show the diffs of changed files to you, as before.
 
+## Dangerous commands and locked folders
+
+- The refusals read the words of a command, as the shell would split them, but not what a
+  script in the project contains: a `./clean.sh` that runs `rm -rf /` is not seen. A variable
+  whose value is not known (`rm -rf $DIR` with `DIR=/`) is not seen either.
+- A relative path such as `../..` is read only with the folder it starts from; the command rules
+  do not know that folder, so there it is not refused.
+- A forced or mirrored push, or the deletion of a branch, is refused for `main` and `master`
+  only. Other default branch names (such as `trunk`) are not recognised.
+- `reboot` is not refused; it is not a turning off.
+- The words that /undo cannot take back are listed; a command that destroys work another way is
+  not named.
+- An address is checked for a secret by the redaction patterns Anka uses on the screen, and for a
+  run of more than 200 characters of base64, hex or percent-encoding. A long path of letters and
+  slashes can be asked about by mistake.
+- `never_write` is enforced for commands on macOS (sandbox-exec) and on Linux with `bwrap`. On
+  Windows, commands are not restricted by it; the editing tools still refuse. This was not tried
+  on Windows.
+- `never_write` does not reach a command run with full access (outside the sandbox, with your own
+  rights), nor a program started with `start_program`, nor the language servers, which run in the
+  sandbox but without the read-only list. The editing tools still refuse edits everywhere.
+- A `never_write` pattern is checked against the files that exist when a command starts. A file
+  that a command creates and that matches a pattern is not stopped during that same command.
+- Running as administrator is detected from the process: a root process on macOS and Linux, and
+  `IsUserAnAdmin` on Windows. It is only a warning; Anka still runs.
+
 ## Keys, the status line and reply styles
 
 - Keys are read at start: a change in `keys:` takes effect with the next start. Only Ctrl+letter

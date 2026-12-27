@@ -13,6 +13,7 @@ from typing import List, Tuple
 from rich.console import Console
 from rich.markup import escape
 
+from anka.agent.danger import ADMIN_LINE, started_as_admin
 from anka.cli import free_notes
 from anka.cli.credentials import CredentialManager
 from anka.cli.language import t
@@ -39,6 +40,8 @@ def run_checks(workspace: Path, credentials: CredentialManager) -> List[Check]:
         (True, "Python", ".".join(str(part) for part in sys.version_info[:3])),
         (True, "Workspace", str(workspace)),
     ]
+    if started_as_admin():
+        checks.append((False, t("Account"), t(ADMIN_LINE)))
     git = shutil.which("git")
     if git is None:
         checks.append((False, "Git", "Not installed"))

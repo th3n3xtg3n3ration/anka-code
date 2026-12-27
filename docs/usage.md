@@ -2214,3 +2214,34 @@ private_files:
 Anka then never reads, searches, lists or attaches those files, and `git_diff` leaves them out.
 Your list cannot be replaced by a project's `.anka.yaml`, which can only add to it. See
 [limits](limits.md#private-files) for what this does not cover.
+
+## Commands and folders Anka does not take
+
+Some commands destroy a computer or cannot be meant. Anka refuses these in every mode, even
+when a rule allows them, and says that you can run one yourself in your own terminal: deleting
+the root, your home folder or a system folder; formatting or wiping a disk; writing straight onto
+a disk device; a fork bomb; forcing or mirroring a push, or deleting the main branch on a remote;
+turning the computer off. A command that only mentions one, such as `echo "rm -rf /"` or a commit
+message, is not refused.
+
+Some commands cannot be taken back by `/undo`: a forced push, `git reset --hard`, `git clean -fd`,
+`git branch -D`, `DROP TABLE` or `TRUNCATE`, `terraform destroy`, `kubectl delete`,
+`docker volume rm`, `npm publish`, `twine upload`, and deleting a GitHub release or repository.
+Anka asks about these, even where a rule allows commands in general. A rule that names that exact
+command still counts.
+
+An address that holds a key, a token or a long encoded lump of data is always asked about. An
+unattended run refuses it. You can also keep folders from being written to:
+
+```yaml
+never_write:
+  - docs/legal
+  - "*.lock"
+```
+
+Edits and deletions in those places are refused. Commands cannot write there either, where the
+system can enforce it. A project's `.anka.yaml` can add to the list, never remove from it. See
+[limits](limits.md#dangerous-commands-and-locked-folders).
+
+When Anka is started as an administrator (root), the console says so at the start, and
+`anka doctor` lists it.

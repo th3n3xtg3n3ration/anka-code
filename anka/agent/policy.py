@@ -16,6 +16,7 @@ from typing import Any, Callable, List, Optional, Pattern, Sequence, Tuple
 from urllib.parse import urlsplit
 
 from anka.cli.config.manager import ConfigError
+from anka.cli.language import t
 
 LEVELS = ("deny", "ask", "allow")
 KINDS = ("command", "edit", "fetch", "mcp")
@@ -110,6 +111,8 @@ class Verdict:
     @property
     def said(self) -> str:
         """Who decided, for the model and for logs."""
+        if self.why not in ("", NARROWED, UNCLEAR, HIDDEN):
+            return self.why  # A reason that a rule of Anka gives in words of its own.
         if self.why == NARROWED:
             return "--allow on the command line names all that may happen, and this is not in it"
         if self.why == UNCLEAR:
@@ -126,9 +129,15 @@ class Policy:
     """The rules of the user, of the project, and of the command line, as one."""
 
     def __init__(
-        self, rules: Sequence[Rule] = (), only: Sequence[Rule] = (), ignored: Sequence[str] = ()
+        self,
+        rules: Sequence[Rule] = (),
+        only: Sequence[Rule] = (),
+        ignored: Sequence[str] = (),
+        locked: Sequence[str] = (),
     ) -> None:
         self.rules = list(rules)
+        # The never_write globs: they are deny rules for edits, and commands may not write them.
+        self.locked = list(locked)
         # From --allow: where a kind has any, nothing else of that kind may happen.
         self.only = list(only)
         # Allow rules that a project brought along; they count for nothing.
@@ -138,7 +147,7 @@ class Policy:
         """Add what the command line asks for. It can only take rights away."""
         rules = [*self.rules, *(parse_rule(text, "deny", COMMAND_LINE) for text in deny)]
         only = [*self.only, *(parse_rule(text, "allow", COMMAND_LINE) for text in allow)]
-        return Policy(rules, only, self.ignored)
+        return Policy(rules, only, self.ignored, self.locked)
 
     def _of(self, kind: str, level: str) -> List[Rule]:
         return [rule for rule in self.rules if rule.kind == kind and rule.level == level]
@@ -184,6 +193,11 @@ class Policy:
 
     def command(self, command: str, access: str = "write") -> Verdict:
         """Whether a shell command may run with this access: "read", "write" or "full"."""
+        from anka.agent import danger  # It reads commands with this module's parser.
+
+        refused = danger.refusal(command)
+        if refused:
+            return Verdict("deny", why=refused)
         taken = take_apart(command)
         strict = [rule for rule in self.rules if rule.kind == "command" and _concerns(rule, access)]
         text = f"{command}\n{' '.join(' '.join(words) for words in taken.tried)}".lower()
@@ -207,6 +221,12 @@ class Policy:
         if doubt is not None:
             return doubt
         allowed = _covering(self._of("command", "allow"), taken, access)
+        # What /undo cannot take back is asked about, unless the user named that exact command.
+        undo = danger.undoable(command)
+        if undo and not (allowed is not None and not WILDCARD.search(allowed.pattern)):
+            return Verdict(
+                "ask", allowed, t("this cannot be taken back by /undo: {what}", what=undo)
+            )
         return Verdict("allow", allowed) if allowed is not None else Verdict()
 
 
@@ -357,6 +377,8 @@ class Taken:
         self.plain = True
         # Text that an interpreter or a shell would run as code was seen.
         self.hides = False
+        # Where output is redirected to: a file, or a device.
+        self.outputs: List[str] = []
 
 
 def take_apart(command: str) -> Taken:
@@ -458,6 +480,7 @@ def _scan(text: str, found: List[List[str]], taken: Taken, depth: int) -> None:
             whole = "".join(word)
             if redirected:  # Where output goes is no word of the command.
                 redirected = False
+                taken.outputs.append(whole)
             elif vague and whole not in TEST_WORDS:
                 words.append(Vague(whole))
                 taken.plain = False
@@ -608,6 +631,9 @@ def policy_from(config: Any) -> Policy:
             for level in LEVELS
             for text in getattr(lists, level, ())
         ]
+        # Folders that are never written to: edits are refused, and commands get them read only.
+        locked = list(getattr(config, "never_write", ()) or ())
+        rules += [parse_rule(f"edit:{text}", "deny", USER) for text in locked]
     except ValueError as exc:
         raise ConfigError(f"The settings are not valid. {exc}") from exc
-    return Policy(rules, ignored=theirs.ignored)
+    return Policy(rules, ignored=theirs.ignored, locked=locked)

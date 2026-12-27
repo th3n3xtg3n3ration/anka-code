@@ -340,7 +340,10 @@ class AnkaCLIConfig(BaseModel):
     # Globs of files the model must never read, search, list or send. A project adds to them.
     private_files: List[str] = Field(default_factory=list)
 
-    @field_validator("private_files", mode="after")
+    # Folders and files that no edit may change, and no command may write to. A project adds.
+    never_write: List[str] = Field(default_factory=list)
+
+    @field_validator("private_files", "never_write", mode="after")
     @classmethod
     def _globs(cls, value: List[str]) -> List[str]:
         if any(not isinstance(item, str) or not item.strip() for item in value):
@@ -419,6 +422,7 @@ class ConfigManager:
 
         project_rules: Any = None
         project_private: Any = None
+        project_locked: Any = None
         # Not used until the user has said yes to the project's own files (see anka.agent.trust).
         if self.workspace_config_path.exists() and trust.allowed(self.workspace_path):
             for section, value in self._parse_yaml(self.workspace_config_path).items():
@@ -428,6 +432,9 @@ class ConfigManager:
                     continue
                 if section == "private_files":
                     project_private = value  # Added to the user's list below, never replacing it.
+                    continue
+                if section == "never_write":
+                    project_locked = value  # Likewise: a project can only add folders to protect.
                     continue
                 if section in PERSONAL_SETTINGS or section == "project_permissions":
                     continue
@@ -442,6 +449,14 @@ class ConfigManager:
             config_dict["private_files"] = [
                 *(config_dict.get("private_files") or []),
                 *project_private,
+            ]
+
+        if project_locked is not None:
+            if not isinstance(project_locked, list):
+                raise ConfigError(f"{self.workspace_config_path}: never_write must be a list")
+            config_dict["never_write"] = [
+                *(config_dict.get("never_write") or []),
+                *project_locked,
             ]
 
         try:

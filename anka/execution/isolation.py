@@ -121,6 +121,7 @@ def _macos_wrapper(
     writable: Sequence[Path] = (),
     hidden: Sequence[Path] = (),
     proxy_port: Optional[int] = None,
+    readonly: Sequence[Path] = (),
 ) -> List[str]:
     secret = [*_secret_paths(), *hidden]
     rules = [
@@ -137,6 +138,9 @@ def _macos_wrapper(
         *(f"(allow file-write* (subpath {_quote(path)}))" for path in writable),
         # Later rules win: Git hooks and Anka's settings stay out of reach.
         *([f"(deny file-write* {_protected_pattern()})"] if writable else []),
+        # Folders the user never lets commands write to; a rename away is blocked as well.
+        *(f"(deny file-write* (subpath {_quote(path)}))" for path in readonly),
+        *(f"(deny file-write-unlink (literal {_quote(path)}))" for path in readonly),
         "(deny mach-lookup"
         ' (global-name "com.apple.SecurityServer")'
         ' (global-name "com.apple.securityd")'
@@ -188,7 +192,10 @@ def _nested_repositories(roots: Sequence[Path]) -> List[Path]:
 
 
 def _linux_wrapper(
-    scratch: Path, writable: Sequence[Path] = (), hidden: Sequence[Path] = ()
+    scratch: Path,
+    writable: Sequence[Path] = (),
+    hidden: Sequence[Path] = (),
+    readonly: Sequence[Path] = (),
 ) -> List[str]:
     # Its network namespace is empty; commands with network access are refused before this.
     wrapper = [
@@ -216,6 +223,8 @@ def _linux_wrapper(
                 wrapper += ["--ro-bind", str(path / name), str(path / name)]
     for path in _nested_repositories(writable):
         wrapper += ["--ro-bind", str(path), str(path)]
+    for path in readonly:  # Later mounts win, so this stays read only inside a writable folder.
+        wrapper += ["--ro-bind", str(path), str(path)]
     for path in hidden:
         wrapper += (
             ["--tmpfs", str(path)] if path.is_dir() else ["--ro-bind", "/dev/null", str(path)]
@@ -228,13 +237,14 @@ def _wrapper(
     writable: Sequence[Path] = (),
     hidden: Sequence[Path] = (),
     proxy_port: Optional[int] = None,
+    readonly: Sequence[Path] = (),
 ) -> Optional[List[str]]:
     if sys.platform == "darwin" and Path("/usr/bin/sandbox-exec").exists():
-        return _macos_wrapper(scratch, writable, hidden, proxy_port)
+        return _macos_wrapper(scratch, writable, hidden, proxy_port, readonly)
     if proxy_port:
         return None  # Only macOS can open one port and no other; see netproxy.
     if sys.platform.startswith("linux") and shutil.which("bwrap"):
-        return _linux_wrapper(scratch, writable, hidden)
+        return _linux_wrapper(scratch, writable, hidden, readonly)
     return None
 
 
@@ -340,11 +350,13 @@ def run_isolated(
     hidden: Sequence[Path] = (),
     on_output: Optional[Callable[[str], None]] = None,
     proxy_port: Optional[int] = None,
+    readonly: Sequence[Path] = (),
 ) -> CommandResult:
     """Run one command inside the sandbox with a scrubbed environment.
 
     ``writable`` names further folders the command may change, except for the
-    Git and Anka data in them; ``hidden`` files cannot be read. ``proxy_port`` is the one
+    Git and Anka data in them; ``hidden`` files cannot be read; ``readonly`` files and folders
+    inside a writable place cannot be changed. ``proxy_port`` is the one
     local port the command may reach, where the proxy of the allowed hosts listens.
     ``on_output`` receives output from this thread.
     """
@@ -372,6 +384,7 @@ def run_isolated(
         extra_env,
         proxy_port,
         max(1, int(seconds_of(timeout_seconds))),
+        readonly,
     )
     return run_command(argv, cwd, env, timeout_seconds, cancelled, on_output, home)
 
@@ -384,6 +397,7 @@ def _sandboxed(
     extra_env: Optional[Dict[str, str]],
     proxy_port: Optional[int],
     cpu_seconds: int,
+    readonly: Sequence[Path] = (),
 ) -> Tuple[List[str], Dict[str, str], Path]:
     """The command line, environment and home folder of a command inside the sandbox."""
     scratch = scratch.resolve()
@@ -392,6 +406,7 @@ def _sandboxed(
         [path.resolve() for path in writable],
         [path.resolve() for path in hidden],
         proxy_port,
+        [path.resolve() for path in readonly],
     )
     if wrapper is None:
         raise RuntimeError("No supported isolation mechanism on this system")
