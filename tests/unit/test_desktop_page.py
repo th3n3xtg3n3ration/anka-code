@@ -19,6 +19,10 @@ from anka.desktop.texts import TEXTS
 ROOT = Path(__file__).resolve().parents[2]
 APP_CALLS = {
     "start",
+    "close_answer",
+    "update_state",
+    "update_now",
+    "restart",
     "find_conversations",
     "delete_conversation",
     "models",

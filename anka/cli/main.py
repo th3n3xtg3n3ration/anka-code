@@ -952,7 +952,7 @@ if HAS_TYPER:
         folder: Optional[Path] = typer.Argument(None, help="Project folder to open first"),
     ) -> None:
         """Open Anka Desktop: projects, conversations, changes and specs in a window."""
-        from anka.desktop import DesktopError, install, run
+        from anka.desktop import DesktopError, end_process, install, run
 
         if folder is not None and not folder.is_dir():
             raise typer.BadParameter(t("Folder does not exist: {path}", path=folder))
@@ -969,6 +969,7 @@ if HAS_TYPER:
         except DesktopError as exc:
             typer.echo(f"{t('Error:')} {exc}", err=True)
             raise typer.Exit(1) from exc
+        end_process()
 
     @app.command("inspect")
     def inspect_cmd(
