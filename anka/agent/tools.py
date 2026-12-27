@@ -380,6 +380,9 @@ BROWSE_SPEC = _tool(
     url=_string("For open: an https address, or an HTML page of the project"),
     number={"type": "integer", "description": "For click and type: the number in the listing"},
     text=_string("For type: the text to type"),
+    **{
+        "from": {"type": "integer", "description": "For read: the first number of the list to show"}
+    },
 )
 _STEP_FIELDS = {
     "action": {"type": "string", "enum": list(play.ACTIONS), "description": "What to do"},
@@ -2723,7 +2726,8 @@ class Toolbox(WorkspaceTools):
                 await self._browse_acting(session, action, number, turn)
             if action == "type" and not text:
                 raise browse.BrowseError("type needs the text to type")
-            said, picture = await asyncio.to_thread(session.perform, action, number, text)
+            start = _from_number(args) if action == "read" else 0
+            said, picture = await asyncio.to_thread(session.perform, action, number, text, start)
             if action in {"click", "type"}:
                 self.browse_acts += 1
         except _NotOpened as stopped:
@@ -3411,6 +3415,14 @@ def _browse_number_or_name(session: browse.Browsing, action: str, args: Dict[str
         if found is None:
             raise
         return found
+
+
+def _from_number(args: Dict[str, Any]) -> int:
+    """Where a read's list begins: "from", 0 by default."""
+    try:
+        return max(0, int(args.get("from") or 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 def _browse_number(args: Dict[str, Any]) -> int:

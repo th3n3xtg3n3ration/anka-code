@@ -258,3 +258,21 @@ def test_a_name_that_one_listed_field_has_is_its_number():
     assert session.number_named("Your name", fields=True) is None  # Two of them: not chosen.
     assert session.number_named("Add to cart", fields=False) == 4
     assert session.number_named("Add to cart", fields=True) is None
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
+async def test_a_list_longer_than_forty_is_read_on_from_where_it_stops(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    links = "".join(f'<p><a href="#n{number}">Link {number:02d}</a></p>' for number in range(45))
+    (root / "long.html").write_text(f"<!DOCTYPE html><html><body>{links}</body></html>")
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    box = Toolbox(root, Answer(allowed=True))
+    box.browser = BROWSER
+    turn = _turn(root)
+    try:
+        await box._browse({"action": "open", "url": "long.html"}, turn)
+        second = await box._browse({"action": "read", "from": 40}, turn)
+        assert 'Link 44"' in second.content and 'Link 00"' not in second.content
+    finally:
+        await box._browse({"action": "close"}, turn)
