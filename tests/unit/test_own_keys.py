@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from prompt_toolkit.keys import Keys
+from prompt_toolkit.output import DummyOutput
 from rich.console import Console
 
 from anka.cli import keys_console, status_line
@@ -54,7 +55,9 @@ def test_a_bad_shape_keeps_every_default():
 def test_the_box_uses_the_user_key_for_newline(tmp_path):
     state = ComposerState(workspace_name="p", git_branch="", model_name="m", max_budget_usd=1)
     console = Console(file=StringIO(), width=80)
-    box = TerminalComposer(state, tmp_path, console, keys={"newline": "c-k"})
+    box = TerminalComposer(
+        state, tmp_path, console, keys={"newline": "c-k"}, prompt_output=DummyOutput()
+    )
     bindings = box._bindings()
     assert bindings.get_bindings_for_keys((Keys.ControlK,))
     # A terminal sends Ctrl+J for a line feed: it must never send the request.

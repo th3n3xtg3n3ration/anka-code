@@ -14,7 +14,7 @@ from anka.agent import packages
 from anka.cli import packages_cmd
 from anka.cli.config import ConfigManager
 from tests.scripted import MODEL, call
-from tests.unit.test_agent import NO, make, project  # noqa: F401
+from tests.unit.test_agent import NO, make, needs_sandbox, project  # noqa: F401
 
 
 @pytest.fixture
@@ -195,6 +195,7 @@ async def test_an_install_of_a_look_alike_is_asked_and_can_be_declined(project):
     assert "requets looks like requests" in events.asked[0].detail
 
 
+@needs_sandbox
 async def test_nobody_is_asked_unattended_so_a_look_alike_is_refused(project):  # noqa: F811
     agent, gateway, events = make(
         project, call("run_command", command="pip install requets"), "Stopped."

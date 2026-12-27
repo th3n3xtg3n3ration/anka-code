@@ -93,7 +93,7 @@ _asks(
     "These rules change what Anka may do without asking: {value}.",
 )
 _asks(
-    ["search.engine", "search.url", "update_check"],
+    ["search.engine", "search.url", "update_check", "packages.check"],
     "Anka may then send requests over the network: {value}.",
 )
 _asks(
