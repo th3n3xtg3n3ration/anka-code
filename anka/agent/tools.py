@@ -86,6 +86,7 @@ from anka.agent.programs import (
     Work,
     on_loop,
 )
+from anka.agent.record import Record
 from anka.agent.research import MAX_QUESTIONS, RESEARCH_SPEC, read_questions
 from anka.agent.review import CodeReviewer
 from anka.agent.skills import SKILL_SPEC, Skill
@@ -492,6 +493,7 @@ class Toolbox(WorkspaceTools):
         super().__init__(root_path)
         self.events = events
         self.permissions = permissions or Permissions(self.root_path)
+        self.record = Record(self.root_path)
         self.reviewer = CodeReviewer()
         self.mcp = mcp
         self.web = web
@@ -691,6 +693,19 @@ class Toolbox(WorkspaceTools):
 
     async def call(self, call: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         """Run one call. Problems become text that the model can react to."""
+        outcome = await self._call(call, turn)
+        self._record_call(call, outcome)
+        return outcome
+
+    def _record_call(self, call: Dict[str, Any], outcome: ToolOutcome) -> None:
+        """Keep the name and the one argument that says what the call does, never the rest."""
+        arguments = call.get("arguments")
+        arguments = arguments if isinstance(arguments, dict) else {}
+        said = next((str(arguments[key]) for key in ("command", "path", "url") if key in arguments), "")
+        answer = "refused" if outcome.declined else "failed" if outcome.failed else "done"
+        self.record.add("tool", f"{call.get('name', '')} {said}".strip(), answer, "tool")
+
+    async def _call(self, call: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         specs = self.catalog  # A tool left out of the short list still runs.
         # Before anything else: the permission and hook rules must see the real name.
         name, args = tool_name(call["name"], [item["name"] for item in specs]), call["arguments"]
@@ -787,13 +802,22 @@ class Toolbox(WorkspaceTools):
         request.needs_user = request.needs_user or bool(request.asked_by)
         said = await self.hooks.allowed(request, self.root_path)
         if said is None:
-            return await self.events.approve(request)
+            decision = await self.events.approve(request)
+            self._record_approval(request, decision, "you")
+            return decision
         allowed, reason = said
+        self._record_approval(request, Decision(allowed, reason=reason), "hook")
         if allowed:
             self.events.notice(t("A hook of the user allowed: {title}", title=request.title))
         else:
             self.events.notice(t("A hook of the user refused: {title}", title=request.title))
         return Decision(allowed, reason=reason)
+
+    def _record_approval(self, request: Approval, decision: Decision, by: str) -> None:
+        answer = "allowed" if decision.allowed else "refused"
+        if decision.always:
+            answer = "always"
+        self.record.add(f"approval:{request.kind}", request.title, answer, by)
 
     # Rules --------------------------------------------------------------
 

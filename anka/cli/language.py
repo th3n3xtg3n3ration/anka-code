@@ -2799,6 +2799,10 @@ TURKISH: Dict[str, str] = {
     "Nothing in the guide matches these words. In the console, say what you want in plain words: Anka then does what the matching command would do.": "Kılavuzda bu kelimelerle eşleşen bir şey yok. Konsolda istediğini sade sözlerle yaz: Anka, eşleşen komutun yapacağını yapar.",
     "… {count} characters before are left out": "… öncesindeki {count} karakter gösterilmiyor",
     "… {count} characters after are left out": "… sonrasındaki {count} karakter gösterilmiyor",
+    # What was allowed or refused (anka/agent/record.py)
+    "What was allowed, refused and run in this project": "Bu projede neye izin verildi, neyi reddedildi ve neyin çalıştırıldığı",
+    "what was allowed or refused here": "burada neye izin verildiği ya da reddedildiği",
+    "Nothing is recorded for this project yet.": "Bu proje için henüz hiçbir şey kaydedilmedi.",
     # Backup and log (anka/cli/backup_cmd.py, log_cmd.py)
     "The server is not valid: {problem}": "Sunucu geçerli değil: {problem}",
     "The servers are written in a form Anka does not change: change it by hand.": (

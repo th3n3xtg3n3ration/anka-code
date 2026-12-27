@@ -295,6 +295,7 @@ COMMAND_LIST = (
     Command("/exit", "Leave Anka", "Settings", anytime=True),
     Command("/backup", "Your settings, notes and conversations in one file", "Settings", "[FILE]"),
     Command("/log", "What Anka wrote down about its last runs and errors", "Settings"),
+    Command("/record", "What was allowed, refused and run in this project", "Project"),
     Command(
         "/keys", "The keys of the console, and whether each is yours or the default", "Settings"
     ),

@@ -57,6 +57,7 @@ from anka.agent.permissions import Permissions
 from anka.agent.policy import policy_from
 from anka.agent.programs import Programs
 from anka.agent.prompts import INSTRUCTION_FILES, project_instructions, remember, safe_to_send
+from anka.agent.record import Record
 from anka.agent.skills import find_skills
 from anka.agent.specialists import find_specialists
 from anka.agent.specs import Plan, Spec, SpecError, Task
@@ -1120,6 +1121,10 @@ class AnkaInteractiveShell:
         except (backup_cmd.BackupError, OSError) as exc:
             raise RuntimeError(str(exc)) from exc
         for line in backup_cmd.backup_lines(report):
+            self.console.print(Text(printable(line)))
+
+    async def _command_record(self, _argument: str) -> None:
+        for line in Record(self.root_path).shown(30):
             self.console.print(Text(printable(line)))
 
     async def _command_log(self, _argument: str) -> None:

@@ -184,3 +184,12 @@ after you said yes to that file. Where it cannot hide them:
   would be installed.
 - With `online`, the names are sent before the question whether the command may run.
 - Lock files are read with simple text rules, not with full parsers.
+
+## The record of calls
+
+- `/record` is kept by Anka on your computer, and only you can read it. Anyone who can write your
+  data folder can change it; it is no proof against an administrator or a program you run outside
+  Anka.
+- Only the name of a call and its command, path or address are written, cut short and masked. A
+  command that hides a key in its own text, or a key that no name shows, may still appear once.
+- A line cut off by a crash is skipped by the reader. Nothing is sent anywhere.
