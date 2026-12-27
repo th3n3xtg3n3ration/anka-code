@@ -94,15 +94,21 @@ def _has_pillow() -> bool:
 
 
 def _shrunk_with_pillow(path: Path) -> Optional[bytes]:
-    """Shrink a picture with Pillow when it is installed; what it writes carries no metadata."""
+    """Shrink a picture with Pillow when it is installed; what it writes carries no metadata.
+
+    The camera's rotation is applied first, since the metadata that says it is left out. An
+    animation keeps its first frame only. A picture that is too large to decode is not shrunk.
+    """
     try:
-        from PIL import Image
+        from PIL import Image, ImageOps
     except ImportError:
         return None
     try:
-        with Image.open(path) as image:
-            if image.width * image.height > MAX_SHRINK_PIXELS:
+        with Image.open(path) as opened:
+            if opened.width * opened.height > MAX_SHRINK_PIXELS:
                 return None
+            opened.seek(0)
+            image = ImageOps.exif_transpose(opened)
             image.thumbnail((SHRUNK_PIXELS, SHRUNK_PIXELS))
             if image.mode not in ("RGB", "L"):
                 # A picture with transparency goes onto white, as JPEG has no transparency.
@@ -114,7 +120,7 @@ def _shrunk_with_pillow(path: Path) -> Optional[bytes]:
             # A new file is written from the pixels, so EXIF data such as GPS positions is left out.
             image.save(output, format="JPEG", quality=85)
             return output.getvalue()
-    except (OSError, ValueError):
+    except (OSError, ValueError, MemoryError, Image.DecompressionBombError):
         return None
 
 
