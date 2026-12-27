@@ -153,8 +153,20 @@ class Permissions:
         due = now - self.seen >= SAVE_EVERY and self.path.exists()
         self.seen = now
         if due:
-            self._save()
+            self._save_seen()
         return now
+
+    def _save_seen(self) -> None:
+        """Only the time is written here. This object may be older than the rules on disk: another
+        console may have taken a rule back since, and that must not be written back."""
+        try:
+            stored = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(stored, dict) or stored.get("project") != self.key:
+            return
+        stored["seen"] = self.seen
+        atomic_write(self.path, json.dumps(stored, indent=2).encode("utf-8"))
 
     def allows(self, rule: str) -> bool:
         """Whether this very rule was granted and has not ended; ``command_rule`` builds it anew."""

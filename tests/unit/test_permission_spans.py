@@ -317,3 +317,14 @@ def test_trying_something_that_is_no_rule_is_refused(clock, project):
         Permissions(project).try_rule("nonsense:x")
     with pytest.raises(ValueError):
         Permissions(project).try_rule("")
+
+
+def test_saving_the_time_does_not_write_back_a_rule_another_console_took_back(clock, project):
+    first = Permissions(project)
+    first.try_rule(RULE)
+    second = Permissions(project)  # Another console, which takes the rule back.
+    second.revoke(RULE)
+    clock.now += 120  # Long enough that the first one saves the time it has seen.
+    first.trial_state(RULE)  # Reads the time without reloading the rules it holds.
+    assert RULE not in Permissions(project).rules
+    assert not Permissions(project).allows(RULE)
