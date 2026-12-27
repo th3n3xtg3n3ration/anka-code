@@ -128,3 +128,11 @@ def test_the_short_list_fits_one_line_at_60_and_100_columns(columns):
     assert "Allow longer" in shown and "for an hour" not in shown
     # Title, the three choices (one row each when they do not fit one row), and the hint.
     assert shown.count("\n") <= 5
+
+
+def test_a_long_choice_is_cut_so_its_key_stays_on_its_row_at_60_columns():
+    long = Option("always", "Yes, always allow " + "x" * 120 + " in this project", key="a")
+    menu = MenuView("Run?", [long], lambda _value: None, columns=lambda: 60)
+    lines = "".join(text for _style, text in menu._render()).split("\n")
+    row = [line for line in lines if line.rstrip().endswith("a")]
+    assert row and all(len(line) <= 60 for line in lines)

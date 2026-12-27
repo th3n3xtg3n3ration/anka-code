@@ -19,7 +19,7 @@ from rich.cells import cell_len
 
 from anka.cli.language import t
 from anka.cli.ui.palette import LOOK
-from anka.cli.ui.style import pad
+from anka.cli.ui.style import clip, pad
 
 VISIBLE = 10
 
@@ -102,12 +102,20 @@ class MenuView:
             parts.append(("class:hint", f"{t('↑↓ choose · Enter confirm · Esc cancel')}"))
             return parts
         first = min(max(0, self.index - VISIBLE // 2), max(0, len(options) - VISIBLE))
-        width = max((cell_len(option.label) for option in options), default=0)
+        # A label longer than the row is cut, so that its key stays on the same row.
+        room = self.columns()
+        labels = [
+            clip(option.label, max(12, room - 6 - len(option.key) - cell_len(option.hint)))
+            if room
+            else option.label
+            for option in options
+        ]
+        width = max((cell_len(label) for label in labels), default=0)
         for position in range(first, min(first + VISIBLE, len(options))):
             option = options[position]
             current = position == self.index
             style = "class:band class:current" if current else "class:option"
-            label = f"{'❯' if current else ' '} {pad(option.label, width)}"
+            label = f"{'❯' if current else ' '} {pad(labels[position], width)}"
             hint = f"   {option.hint}" if option.hint else ""
             gap = max(3, self.columns() - cell_len(label) - cell_len(hint) - len(option.key))
             band = "class:band " if current and self.columns() else ""

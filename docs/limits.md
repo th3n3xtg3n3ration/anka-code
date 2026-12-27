@@ -222,10 +222,12 @@ after you said yes to that file. Where it cannot hide them:
   with a warning from the package check. Edits in a folder stop being asked about in ask mode only.
 - A request that /undo cannot take back, such as a reset of Git, is asked each time: no "always" is
   offered for it.
-- A new "always" for a command, a program, a page, a tool or a search is on trial for a week: it
-  does not count yet, each call it would have allowed is counted, and `/permissions` shows the count.
-  After the week you are asked again, and a yes then makes it count. A folder answer counts at once.
-  Rules that were kept before this change count as before.
+- "Yes, always" counts at once. A rule you want to check first can be tried for a week with
+  `/permissions try RULE` (for example `/permissions try write:pytest -q`): while on trial it does
+  not count, each call it would have allowed is counted, and `/permissions` shows the count. After
+  the week you are asked again, and a yes then makes it count. A rule that is already allowed for
+  good cannot be put on trial; take it back first. A timed yes ("for an hour") counts even beside a
+  trial.
 - "Yes, for 4 hours: every command in the sandbox" lets commands that may change project files run
   without a question for four hours. Commands with full access, commands that reach outside the
   sandbox, deletions and commands /undo cannot take back are still asked. Each such command shows the
@@ -248,13 +250,14 @@ after you said yes to that file. Where it cannot hide them:
 
 ## Saved secrets
 
+- Today the store is useful only for commands that need no network: a command that calls an API
+  with a token is refused with the secret. Network access per host with a secret is not built.
 - A value is saved only in the system's key store. Without one, nothing is saved, and
-  `anka secret` says so. The shipped check runs on macOS, Linux and Windows key stores as the
-  `keyring` package reaches them; it was tried here with the null store only.
+  `anka secret` says so. Tested here with a file-backed store standing in for the key store, and
+  with the null store; the macOS keychain, Linux secret service and Windows store were not tried.
 - Only a sandboxed command without network gets a secret; a command that needs the network, or runs
   with full access, is refused with the secret. The model sees the name, never the value.
 - Saving a value is a terminal command, `anka secret set NAME`, not a sentence in the console: a
   typed value would be shown in the input and in the history.
-- What a command prints is masked, but a value split across two pieces of output can show in part
-  while it is printed.
-
+- What a command prints is masked as it is printed. A command that changes the value first (encodes
+  it, or prints it in pieces) can show parts of it, since the mask looks for the value as it is.
