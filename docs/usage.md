@@ -1390,6 +1390,42 @@ jobs:
   `fork` job says so. Nothing is worked around.
 - The job can read the code and write comments, nothing else: `contents: read` and
   `pull-requests: write`. It never approves, requests changes, or merges.
+
+To review only the pull requests that get a label, use this workflow instead; the label is
+`anka-review`. It starts once, when the label is added, not from a comment:
+
+```yaml
+name: Anka review on label
+on:
+  pull_request:
+    types: [labeled]
+concurrency:
+  group: anka-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  review:
+    if: github.event.label.name == 'anka-review' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+      - uses: th3n3xtg3n3ration/anka-code@v0.38.0
+        with:
+          pull-request: ${{ github.event.pull_request.number }}
+          model: openrouter/free
+          budget: "2"
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+```
+
+Only the label named `anka-review` starts it; another label, or a pull request from a fork,
+does nothing. The same rules as above hold: the base branch is read, and nothing is approved or merged.
 - `budget` is the most USD one run may spend. A run over its budget stops with an error.
 - A newer run for the same pull request cancels the older one. A run that finds the same
   problems again posts nothing new, because the comments it made carry a hidden marker.
