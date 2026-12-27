@@ -57,7 +57,7 @@ from anka.agent import (
     specs,
     trust,
 )
-from anka.agent.danger import ADMIN_LINE, started_as_admin
+from anka.agent.danger import ADMIN_LINE, refusal, started_as_admin
 from anka.agent.documents import find_documents
 from anka.agent.excerpts import find_excerpts
 from anka.agent.goal import Goal, describe_goal, parse_goal, run_goal
@@ -82,6 +82,7 @@ from anka.cli import (
     backup_cmd,
     board,
     free_notes,
+    goal_commands,
     helper_console,
     helper_words,
     hooks_console,
@@ -1532,12 +1533,22 @@ class AnkaInteractiveShell:
             self.goal = None
             self.console.print(t("Goal cleared."))
             return
-        # Without " -- " the words are an aim: they become one checkable goal first.
+        # Without " -- " the words are a check command, or else an aim: it becomes one checkable goal.
         if " -- " not in f" {argument} ":
-            await self._aim_goal(argument)
-            return
-        command, task = parse_goal(argument)
-        self._require(command, "/goal")
+            project = await asyncio.to_thread(self.validator.test_command)
+            known = goal_commands.remembered(self.root_path)
+            if not goal_commands.is_check(argument, project, known):
+                await self._aim_goal(argument)
+                return
+            command, task = argument, ""
+        else:
+            command, task = parse_goal(argument)
+            self._require(command, "/goal")
+        # A command that runs without a model's word is checked by the danger rules first.
+        why = refusal(command, str(self.root_path))
+        if why:
+            raise RuntimeError(why)
+        goal_commands.remember(self.root_path, command)
         goal = Goal(command, task, budget_usd=self.cfg.budget.max_usd_per_task)
         self.goal = goal
         self.console.print(escape(printable(t("Goal set: {command}", command=command))))
@@ -1574,6 +1585,7 @@ class AnkaInteractiveShell:
         if picked != "yes":
             self.console.print(Text(t("Nothing was started."), LOOK.muted))
             return
+        goal_commands.remember(self.root_path, found.command)
         goal = Goal(found.command, found.sentence, budget_usd=self.cfg.budget.max_usd_per_task)
         self.goal = goal
         await self._go_goal(goal)
