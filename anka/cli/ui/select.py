@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from prompt_toolkit.application import Application
-from prompt_toolkit.formatted_text import StyleAndTextTuples
+from prompt_toolkit.formatted_text import ANSI, StyleAndTextTuples, to_formatted_text
 from prompt_toolkit.input.typeahead import clear_typeahead
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
@@ -48,9 +48,15 @@ class MenuView:
         selected: Optional[str] = None,
         on_move: Callable[[str], None] = lambda _value: None,
         columns: Callable[[], int] = lambda: 0,
+        inline: bool = False,
+        preamble: str = "",
     ) -> None:
         # Room for a line; zero keeps the shortcuts next to the labels.
         self.columns = columns
+        # Terminal text drawn above the choices, in the same region: the question's own picture.
+        self.preamble = preamble
+        # The choices on one line when they fit, as a question about one thing asks for.
+        self.inline = inline
         self.title = title
         # Told which option is highlighted, to show what it would do.
         self.on_move = on_move
@@ -79,8 +85,17 @@ class MenuView:
 
     def _render(self) -> StyleAndTextTuples:
         options = self.shown
-        parts: StyleAndTextTuples = [("class:title", self.title)]
-        parts.append(("class:hint", f"  {self.filter}\n" if self.filter else "\n"))
+        parts: StyleAndTextTuples = (
+            list(to_formatted_text(ANSI(self.preamble))) if self.preamble else []
+        )
+        if self.title or self.filter:
+            parts.append(("class:title", self.title))
+            parts.append(("class:hint", f"  {self.filter}\n" if self.filter else "\n"))
+        line = self._inline_line(options) if self.inline else None
+        if line is not None:
+            parts += line
+            parts.append(("class:hint", f"{t('↑↓ choose · Enter confirm · Esc cancel')}"))
+            return parts
         first = min(max(0, self.index - VISIBLE // 2), max(0, len(options) - VISIBLE))
         width = max((cell_len(option.label) for option in options), default=0)
         for position in range(first, min(first + VISIBLE, len(options))):
@@ -98,6 +113,34 @@ class MenuView:
         more = f"{self.index + 1}/{len(options)} · " if len(options) > VISIBLE else ""
         search = t(" · type to filter") if self.filterable else ""
         parts.append(("class:hint", f"{more}{t('↑↓ choose · Enter confirm · Esc cancel')}{search}"))
+        return parts
+
+    def _inline_line(self, options: List[Option]) -> Optional[StyleAndTextTuples]:
+        """The choices in one row, or None when they do not fit that row or cannot be listed so."""
+        room = self.columns()
+        if not options or self.filterable or room <= 0 or len(options) > 4:
+            return None
+        width = sum(
+            cell_len(f"❯ {option.label}  {option.hint}  {option.key}") + 3 for option in options
+        )
+        if width > room - 2:
+            return None
+        parts: StyleAndTextTuples = []
+        for position, option in enumerate(options):
+            current = position == self.index
+            if position:
+                parts.append(("class:hint", "   "))
+            parts.append(
+                (
+                    "class:current" if current else "class:option",
+                    f"{'❯' if current else ' '} {option.label}",
+                )
+            )
+            if option.hint:
+                parts.append(("class:hint", f" {option.hint}"))
+            if option.key:
+                parts.append(("class:hint", f"  {option.key}"))
+        parts.append(("", "\n"))
         return parts
 
     def _bindings(self) -> KeyBindings:
@@ -171,8 +214,9 @@ class Menu:
         selected: Optional[str] = None,
         prompt_input: Any = None,
         prompt_output: Any = None,
+        inline: bool = False,
     ) -> None:
-        self.view = MenuView(title, options, self._done, selected)
+        self.view = MenuView(title, options, self._done, selected, inline=inline)
         self.app: Application[Optional[str]] = Application(
             layout=Layout(HSplit([self.view.window, Window()]), focused_element=self.view.window),
             style=Style.from_dict(menu_style()),

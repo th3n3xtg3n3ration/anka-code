@@ -179,7 +179,7 @@ Each step appears above a prompt that stays open.
 | `/test` | Run the project's tests in the sandbox |
 | `/programs` | Programs Anka started, and stopping them |
 | `/activity` | What Anka is doing now: the plan, its steps, helpers and programs; `Ctrl+T` opens it |
-| `/status` | Project, model, and safety at a glance |
+| `/status` | Project, version, model, update, and safety at a glance |
 | `/new` | Start a new conversation |
 | `/new private` | Start a private conversation: nothing of it stays on this computer. It writes no session file, no notes and no `why` record, and its typed text is not kept in the input history. Its undo works while it lasts. `/new` or leaving ends it and removes what it kept. `/resume`, `/fork`, `/remember`, `/memory`, `/queue`, `/work`, `/spec`, `/loop`, `/when` and `/goal` are not available in it. Usage counts still count its tokens and cost, without any text |
 | `/attach` | Give the output of the last `!!` command to the model with the next request (Tab in the empty box does the same) |
@@ -206,7 +206,7 @@ Each step appears above a prompt that stays open.
 | `/mode [ask\|auto\|plan]` | Ask before edits, edit freely, or only plan |
 | `/model [model-id]` | Choose the model; the choice is remembered |
 | `/effort [low\|medium\|high\|off]` | How hard the model thinks, for this session |
-| `/theme [name]` | Colors and mascot, with a preview |
+| `/theme [name]` | Colors, mascot and look (`system`, `dark` or `light`), with a preview. `system` follows the terminal's background when the terminal says it, else it uses colors that read on white and on black. `/theme light` or "make it light" changes the look only; a look that this version cannot save lasts for the console's session |
 | `/language [code]` | Language of the console: `en`, `tr`, `de`, `es`, `fr`, `it`, `pt`, `ru`, `zh`, `ja`, `ko` |
 | `/login [provider]` | Save a provider API key |
 | `/logout provider` | Remove a saved API key from this computer, after a yes. An environment variable with the key is only named: remove it in your shell |
@@ -346,10 +346,16 @@ Programs that keep running, such as `npm run dev`, start outside the sandbox and
 only after you agree. Anka reads their output and can open their pages. They end
 when Anka stops them, when you do with `/programs`, or when you leave.
 
-The console prints one line per step. What a successful command printed, and a
-long diff, wait behind `Ctrl+O`; a failed command shows its last lines. When helpers
-or programs run beside the request, a line above the box counts them. `Ctrl+T` (or `/activity`) opens the details: the plan with each step's
-actions and how long they took, and the last sentence Anka said during a step.
+While Anka works, one line above the box says what it does now, with a dot: "Looking at the
+invoice". Steps that went well do not stay on the screen: after the answer, one grey line says
+which files changed with their lines (`+1 -1`), whether the tests passed, and the time. An edit
+that you allowed beforehand shows only in that line; its diff waits behind `Ctrl+O`. An edit
+that you are asked about shows its full diff with the question. A failed step stays visible.
+When helpers or programs run beside the request, the line above the box counts them. `Ctrl+T`
+(or `/activity`) opens the details: the plan with each step's actions and how long they took,
+and the last sentence Anka said during a step. The choices of a question sit on one line when
+they fit; the arrow keys choose, Enter confirms, and the letter shown after each choice answers
+at once.
 Up and Down choose a row, Enter opens it, Esc or `Ctrl+T` closes the panel. A
 click works too; while the panel is open the mouse is not used for selecting text.
 
@@ -1655,6 +1661,10 @@ saves it to your settings only after a yes; it never runs the command to try it.
 from your own settings: a project cannot add one.
 
 ### Keys, the status line and reply styles
+
+The quiet line under the box shows the permission mode (Ask permission, Accept edits
+automatically, Plan mode; ⇧Tab changes it) on the left and the model on the right. Your own
+`status_line:` replaces it.
 
 `/keys` lists the keys of the console and whether each one is your setting or the default.
 Set your own under `keys:` in your `anka.yaml`, one action and key per line, for example
