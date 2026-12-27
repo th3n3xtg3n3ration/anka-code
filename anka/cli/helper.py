@@ -61,6 +61,11 @@ GOAL_FAILED = "A round failed, so the goal stops here."
 GOAL_LIMIT = "The goal stops after {limit} rounds. The next steps stay open for you."
 GOAL_CLEARED = "The goal of {name} is cleared."
 FOLLOW_HINT = "\n\nIf more is needed, name the next step as follow_up in the task tool."
+# Sent once more when a run ends in plain text: the task call is the form the answer must take.
+FORM_AGAIN = (
+    "Your answer did not come as a call of the task tool. Call the task tool now, once, with the "
+    "result in a few words. Do not answer in plain text."
+)
 PRIVATE = "Helpers keep notes on this computer; a private conversation keeps none. /new ends it."
 CLEARED = "Everything {name} kept about this project is removed."
 CLEAR_ASK = "Remove everything {name} kept about this project? Type y to remove: "
@@ -270,6 +275,11 @@ async def run_task(
                     mode="research",
                     into=usage,
                 )
+                if run.finished is None and found.status == "done":
+                    # A plain answer does not fit the form: the model gets the error once more.
+                    found = await agent.run(
+                        FORM_AGAIN, model=specialist.model or model, mode="research", into=usage
+                    )
             finally:
                 agent.toolbox.close()
     except RuntimeError as exc:  # The budget or a provider stopped the run: the task failed.

@@ -17,7 +17,7 @@ from rich.console import Console
 from typer.testing import CliRunner
 
 from anka.agent import trust
-from anka.agent.helpers import HelperStore
+from anka.agent.helpers import HelperError, HelperRun, HelperStore
 from anka.agent.hooks import Hooks
 from anka.agent.specialists import find_specialists
 from anka.cli import helper as cli
@@ -88,13 +88,53 @@ def test_a_task_runs_once_with_yes_and_its_result_is_kept(root, monkeypatch):
 
 
 def test_a_run_without_a_task_call_counts_as_done_with_its_answer(root, monkeypatch):
-    use(monkeypatch, ScriptedGateway("Nothing to report."))
+    # The plain answer gets the error once more; a second plain answer is the result.
+    use(monkeypatch, ScriptedGateway("Nothing to report.", "Still nothing to report."))
     store = HelperStore(root, "reviewer")
     store.add_task("Look around")
     result = invoke(root, "work", "reviewer", "--yes")
     assert result.exit_code == 0, result.output
     task = store.tasks()[0]
-    assert (task["state"], task["result"]) == ("done", "Nothing to report.")
+    assert (task["state"], task["result"]) == ("done", "Still nothing to report.")
+
+
+def test_a_plain_answer_gets_the_error_once_more_and_the_task_call_is_kept(root, monkeypatch):
+    gateway = ScriptedGateway("I looked at it.", call("task", result="Add is right"), "Checked.")
+    use(monkeypatch, gateway)
+    store = HelperStore(root, "reviewer")
+    store.add_task("Look around")
+    result = invoke(root, "work", "reviewer", "--yes")
+    assert result.exit_code == 0, result.output
+    assert len(gateway.requests) == 3
+    sent = [item.content for item in gateway.requests[1].messages if item.role == "user"]
+    assert "Do not answer in plain text" in sent[-1]
+    task = store.tasks()[0]
+    assert (task["state"], task["result"]) == ("done", "Add is right")
+
+
+def test_an_empty_result_is_sent_back_and_not_kept(root, monkeypatch):
+    gateway = ScriptedGateway(call("task", result="  "), call("task", result="Add is right"), "ok")
+    use(monkeypatch, gateway)
+    store = HelperStore(root, "reviewer")
+    store.add_task("Look around")
+    result = invoke(root, "work", "reviewer", "--yes")
+    assert result.exit_code == 0, result.output
+    # The empty call came back as an error the model could act on, and the second call counted.
+    errors = [item.content for item in gateway.requests[1].messages if item.role == "tool"]
+    assert "The result is empty" in errors[-1]
+    assert (store.tasks()[0]["state"], store.tasks()[0]["result"]) == ("done", "Add is right")
+
+
+def test_an_empty_result_leaves_the_task_being_done(root):
+    store = HelperStore(root, "reviewer")
+    task = store.add_task("Look around")
+    store.set_state(task["id"], "doing")
+    run = HelperRun(store, task["id"])
+    with pytest.raises(HelperError):
+        run.call("task", {"result": "   "})
+    assert run.finished is None and store.tasks()[0]["state"] == "doing"
+    run.call("task", {"result": "Looked: fine"})
+    assert run.finished["state"] == "done" and store.tasks()[0]["result"] == "Looked: fine"
 
 
 def test_the_helper_keeps_a_note_that_the_next_run_gets_as_data(root, monkeypatch):
@@ -479,10 +519,10 @@ def test_a_helper_and_a_reader_of_a_recipe_obey_the_deny_rules_of_the_user(root,
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text('permissions:\n  deny: ["cat *"]\n', encoding="utf-8")
     steps = [call("run_command", command="cat calc.py")]
-    gateway = ScriptedGateway(steps, "Done.")
+    gateway = ScriptedGateway(steps, "Done.", "Done.")
     use(monkeypatch, gateway)
     assert invoke(root, "task", "reviewer", "Check", "--yes").exit_code == 0
-    assert 'the rule "cat *"' in str(gateway.requests[-1].messages[-1].content)
+    assert 'the rule "cat *"' in str(gateway.requests[1].messages[-1].content)
 
     reader = next(iter(find_specialists(root).values()))
     gateway = ScriptedGateway(steps, "Done.")

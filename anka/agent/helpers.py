@@ -65,6 +65,8 @@ GOAL_EMPTY = "The goal is empty"
 GOAL_LONG = "A goal has at most {limit} characters; this one has {count}"
 BUSY = "The helper's notes are busy: another window is changing them. Try again"
 TOO_MANY_CHANGES = "At most {limit} notes are written or struck in one run"
+# Model-facing: the task call is the fixed form of the answer, so an empty result is sent back.
+RESULT_EMPTY = "The result is empty. Give it again: in a few words, what you did or found"
 
 
 class HelperError(ValueError):
@@ -479,6 +481,8 @@ class HelperRun:
             raise HelperError(TASK_DONE)
         failed = args.get("failed") is True
         result = cleaned(args.get("result") or "")
+        if not result:  # Nothing to tell the user: the call does not count yet.
+            raise HelperError(RESULT_EMPTY)
         state = "failed" if failed else "done"
         self.finished = self.store.set_state(self.task_number, state, result)
         follow = cleaned(args.get("follow_up") or "")

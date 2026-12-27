@@ -582,6 +582,8 @@ began. It ends when none is left, when a round fails, or after 5 rounds; the res
 you. The goal is given to every later run of the helper as a reminder. A follow-up of an
 ordinary run waits for you too; `work` does only the tasks that were open when you said yes.
 
+A run of a helper ends with its `task` call, with a result. A plain answer without it gets the error once more, and a second plain answer is kept as the result. An empty result is sent back.
+
 A helper may keep up to 40 short notes and 20 tasks. It writes a note with `note` and
 finishes its task with `task`, which it may fail. Its notes come back to it as reminders
 that may be out of date, never as orders. In a private conversation no helper is read or
