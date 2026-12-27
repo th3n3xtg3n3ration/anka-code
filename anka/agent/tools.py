@@ -701,7 +701,9 @@ class Toolbox(WorkspaceTools):
         """Keep the name and the one argument that says what the call does, never the rest."""
         arguments = call.get("arguments")
         arguments = arguments if isinstance(arguments, dict) else {}
-        said = next((str(arguments[key]) for key in ("command", "path", "url") if key in arguments), "")
+        said = next(
+            (str(arguments[key]) for key in ("command", "path", "url") if key in arguments), ""
+        )
         answer = "refused" if outcome.declined else "failed" if outcome.failed else "done"
         self.record.add("tool", f"{call.get('name', '')} {said}".strip(), answer, "tool")
 
@@ -813,10 +815,15 @@ class Toolbox(WorkspaceTools):
             self.events.notice(t("A hook of the user refused: {title}", title=request.title))
         return Decision(allowed, reason=reason)
 
+    def _grant(self, request: Approval, decision: Decision, rule: str) -> None:
+        """Keep an answer of "always" for the span the user chose, unless the request forbids it."""
+        if request.remember:
+            self.permissions.grant(rule, decision.span)
+
     def _record_approval(self, request: Approval, decision: Decision, by: str) -> None:
         answer = "allowed" if decision.allowed else "refused"
         if decision.always:
-            answer = "always"
+            answer = f"always {decision.span}".strip()
         self.record.add(f"approval:{request.kind}", request.title, answer, by)
 
     # Rules --------------------------------------------------------------
@@ -1581,6 +1588,8 @@ class Toolbox(WorkspaceTools):
         question = Approval(
             "command", "Run this command?", f"{command}\n{detail}", needs_user=access == "full"
         )
+        # What cannot be taken back by /undo is asked each time, never kept by "always".
+        question.remember = not undoable(command)
         refused = await self._rule_question(verdict, turn, question)
         if refused is not None:
             return refused
@@ -1603,7 +1612,7 @@ class Toolbox(WorkspaceTools):
                 question.rule = rule
                 decision = await self._approve(question)
                 if decision.always:
-                    self.permissions.grant(rule)
+                    self._grant(question, decision, rule)
                 if not decision.allowed:
                     return _declined(reason=decision.reason)
 
@@ -1849,7 +1858,7 @@ class Toolbox(WorkspaceTools):
                 question.rule, question.asked_by = ("", verdict.said) if forced else (rule, "")
                 decision = await self._approve(question)
                 if decision.always and not forced:
-                    self.permissions.grant(rule)
+                    self._grant(question, decision, rule)
                 if not decision.allowed:
                     self._unwanted.add(template)
                     continue
@@ -1883,7 +1892,7 @@ class Toolbox(WorkspaceTools):
             question.rule = rule
             decision = await self._approve(question)
             if decision.always:
-                self.permissions.grant(rule)
+                self._grant(question, decision, rule)
             if not decision.allowed:
                 return _declined(reason=decision.reason)
         program = await self.programs.start(command)
@@ -2136,7 +2145,7 @@ class Toolbox(WorkspaceTools):
             question.rule = rule
             decision = await self._approve(question)
             if decision.always:
-                self.permissions.grant(rule)
+                self._grant(question, decision, rule)
             if not decision.allowed:
                 return _declined(reason=decision.reason)
         text = await asyncio.to_thread(_fetch, url, parts.hostname)
@@ -2192,7 +2201,7 @@ class Toolbox(WorkspaceTools):
                 decision = await self._approve(question)
                 asked = True
                 if decision.always:
-                    self.permissions.grant(rule)
+                    self._grant(question, decision, rule)
                 if not decision.allowed:
                     raise _NotOpened(_declined(reason=decision.reason))
             if asked and acting and turn.mode == "ask":
@@ -2392,9 +2401,10 @@ class Toolbox(WorkspaceTools):
         # A query can carry something private, so the first one is shown.
         rule = f"search:{self.web.name}"
         if not self.permissions.allows(rule):
-            decision = await self._approve(Approval("search", self.web.name, query, rule=rule))
+            request = Approval("search", self.web.name, query, rule=rule)
+            decision = await self._approve(request)
             if decision.always:
-                self.permissions.grant(rule)
+                self._grant(request, decision, rule)
             if not decision.allowed:
                 return _declined(reason=decision.reason)
         try:
@@ -2491,7 +2501,7 @@ class Toolbox(WorkspaceTools):
             question.rule = tool.rule
             decision = await self._approve(question)
             if decision.always:
-                self.permissions.grant(tool.rule)
+                self._grant(question, decision, tool.rule)
             if not decision.allowed:
                 return _declined(reason=decision.reason)
         # The program may have changed files, so tests have to look again.

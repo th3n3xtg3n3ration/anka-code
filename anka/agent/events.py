@@ -25,6 +25,8 @@ class Approval:
     # Only the user answers these: a deletion, a command outside the sandbox, a program, a tool
     # of another program, a click on a page, a note that stays. A hook of the user may refuse them, never allow them.
     needs_user: bool = False
+    # Whether "always" may be kept at all: not for what cannot be taken back.
+    remember: bool = True
 
 
 @dataclass
@@ -33,6 +35,8 @@ class Decision:
 
     allowed: bool
     always: bool = False
+    # How long "always" lasts: "" for good, "hour", "day", or "chat" for this run of Anka.
+    span: str = ""
     # Why the user said no, in their own words; the work goes on with it.
     reason: str = ""
 

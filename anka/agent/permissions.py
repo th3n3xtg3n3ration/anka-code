@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import time
 from pathlib import Path
 from typing import Dict, List, Optional
 from urllib.parse import urlsplit
@@ -65,40 +66,115 @@ def fetch_rule(url: str) -> str:
     return f"fetch:{parts.hostname or ''}{f':{parts.port}' if parts.port else ''}"
 
 
+# How long an "always" lasts: forever, or for an hour or a day from the answer, or for this run only.
+SPANS = {"": 0, "hour": 3600, "day": 86400, "chat": 0}
+# Time never runs back in the record: a clock set back gives no rule a longer life.
+SAVE_EVERY = 60.0
+
+
+def clock() -> float:
+    return time.time()
+
+
 class Permissions:
     """Rules the user granted, per project, stored outside the project.
 
-    A repository must not be able to bring its own permissions along.
+    A repository must not be able to bring its own permissions along. A rule can end: an hour,
+    a day, or with this run of Anka ("chat", never written to the file).
     """
 
     def __init__(self, root_path: Path, path: Optional[Path] = None) -> None:
         self.key = str(root_path.resolve())
         self.path = path or config_root() / "permissions" / f"{sha256(self.key.encode())[:16]}.json"
-        self.rules: List[str] = self._load()
+        self.rules: List[str] = []
+        self.until: Dict[str, float] = {}
+        self.seen = 0.0  # The latest time this project's rules were looked at; see _now.
+        self.session: List[str] = []
+        self._load()
 
     def _load(self) -> List[str]:
         try:
             stored: Dict[str, object] = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return []
+            self.rules, self.until = [], {}
+            return self.rules
         rules = stored.get("rules") if stored.get("project") == self.key else None
-        return [str(rule) for rule in rules] if isinstance(rules, list) else []
+        self.rules = [str(rule) for rule in rules] if isinstance(rules, list) else []
+        ends = stored.get("until")
+        self.until = {}
+        if isinstance(ends, dict):
+            for rule, when in ends.items():
+                # A time that is not a number is no time at all: that rule has ended.
+                valid = isinstance(when, (int, float)) and not isinstance(when, bool)
+                self.until[str(rule)] = float(when) if valid else 0.0
+        seen = stored.get("seen")
+        self.seen = (
+            float(seen) if isinstance(seen, (int, float)) and not isinstance(seen, bool) else 0.0
+        )
+        return self.rules
+
+    def _now(self) -> float:
+        """The time to judge by: never earlier than the latest one this project has seen."""
+        now = clock()
+        if now < self.seen:
+            return self.seen
+        due = now - self.seen >= SAVE_EVERY and self.path.exists()
+        self.seen = now
+        if due:
+            self._save()
+        return now
 
     def allows(self, rule: str) -> bool:
-        """Whether this very rule was granted; ``command_rule`` builds it anew each time."""
-        self.rules = self._load()  # Another window may have taken it back.
-        return bool(rule) and rule in self.rules
+        """Whether this very rule was granted and has not ended; ``command_rule`` builds it anew."""
+        if not rule:
+            return False
+        if rule in self.session:
+            return True
+        self._load()  # Another window may have taken it back.
+        if rule not in self.rules:
+            return False
+        ends = self.until.get(rule)
+        return ends is None or ends > self._now()
 
-    def grant(self, rule: str) -> None:
-        if rule and not self.allows(rule):
+    def remaining(self, rule: str) -> float:
+        """Seconds left for a rule that ends; 0 for one that is forever or gone."""
+        ends = self.until.get(rule)
+        return max(0.0, ends - self._now()) if ends is not None and self.allows(rule) else 0.0
+
+    def grant(self, rule: str, span: str = "") -> None:
+        """Remember a rule: forever (""), for an hour, a day, or until this run of Anka ends."""
+        if span not in SPANS:
+            raise ValueError(f"unknown span {span!r}")
+        if not rule:
+            return
+        if span == "chat":
+            if rule not in self.session:
+                self.session.append(rule)
+            return
+        self._load()
+        if span == "":
+            self.until.pop(rule, None)
+        elif rule in self.rules and rule not in self.until:
+            return  # Forever already: a shorter span must not take it back.
+        else:
+            self.until[rule] = self._now() + SPANS[span]
+        if rule not in self.rules:
             self.rules.append(rule)
-            self._save()
+        self._save()
 
     def revoke(self, rule: str) -> None:
-        self.rules = [item for item in self._load() if item != rule]
+        self._load()
+        self.rules = [item for item in self.rules if item != rule]
+        self.until.pop(rule, None)
+        self.session = [item for item in self.session if item != rule]
         self._save()
 
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        document = {"project": self.key, "rules": self.rules}
+        document: Dict[str, object] = {
+            "project": self.key,
+            "rules": self.rules,
+            "until": {rule: when for rule, when in self.until.items() if rule in self.rules},
+            "seen": self.seen,
+        }
         atomic_write(self.path, json.dumps(document, indent=2).encode("utf-8"))

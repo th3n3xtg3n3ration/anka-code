@@ -35,6 +35,8 @@ from anka.cli.ui.style import (
 from anka.execution.validation import ValidationStatus
 
 QUIET_SECONDS = 8.0
+# The answers that keep an approval for a while; see Permissions.grant.
+SPANS_BY_ANSWER = {"hour": "hour", "day": "day", "chat": "chat"}
 DIFF_LINES = 12
 OUTPUT_LINES = 6
 PREVIEW_LINES = 4
@@ -712,6 +714,14 @@ class AgentView(AgentEvents):
             always = Option(
                 "always", t("Yes, always allow {what} in this project", what=covered), key="a"
             )
+            # Shorter trust for the same rule; what cannot be taken back is never kept.
+            timed = []
+            if request.remember and request.rule:
+                timed = [
+                    Option("hour", t("Yes, for an hour"), key="h"),
+                    Option("day", t("Yes, for a day"), key="d"),
+                    Option("chat", t("Yes, until Anka is closed"), key="c"),
+                ]
         if request.change is not None:
             title = t(f"{request.change.verb} {{subject}}?", subject=request.change.path)
         else:
@@ -727,7 +737,12 @@ class AgentView(AgentEvents):
             self.console.print(
                 Text(f"  {t('A rule asks about this: {rule}', rule=request.asked_by)}", LOOK.warn)
             )
-        choices = [yes, no] if request.asked_by else [yes, always, no]
+        if request.asked_by:
+            choices = [yes, no]
+        elif request.change is None and not request.remember:
+            choices = [yes, no]
+        else:
+            choices = [yes, always, *timed, no] if request.change is None else [yes, always, no]
         why = Option("why", t("No, and say why"), key="w")
         answer = await self._question(title, [*choices, why], request.kind, request.title)
         if answer == "always" and request.kind == "edit":
@@ -740,6 +755,8 @@ class AgentView(AgentEvents):
             self.step_started = self.last_output = time.monotonic()
             return Decision(False, reason=reason)
         self.step_started = self.last_output = time.monotonic()
+        if answer in SPANS_BY_ANSWER:
+            return Decision(True, always=True, span=SPANS_BY_ANSWER[answer])
         return Decision(answer in {"yes", "always"}, always=answer == "always")
 
     async def _approve_note(self, request: Approval) -> Decision:
