@@ -693,6 +693,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka mcp login <server>`, `anka mcp logout <server>` | Sign in to an MCP server on the network, or forget the sign-in |
 | `anka queue add "<task>"` | Queue a task for `anka work`. Options: `--budget`, `--every`, `--until`, `--root` |
 | `anka queue list`, `anka queue show <id>`, `anka queue cancel <id>` | List recent tasks, show one task as JSON, or cancel it. `list` takes `--root` |
+| `anka queue answer <id> yes` or `no` | For a task that waits for you: `yes` allows its one action (a command outside the sandbox, or a rule that asks) and queues the task again; `no` cancels it. The allowance lasts one use and a day, and is void when the task is cancelled. Only your own command line and console answer; a page, a tool or a helper cannot |
 | `anka queue pause <id>`, `anka queue resume <id>` | Hold a task, or stop a running one before it writes anything, and put it back in the queue later. Its attempt does not count; the steps it finished are not kept, so it starts again from the beginning |
 | `anka --worktree [NAME]` | Start the console in its own Git worktree and branch, see below |
 | `anka worktree list`, `anka worktree remove NAME` | List the worktrees of consoles, or remove one that has nothing left in it |
@@ -1745,6 +1746,8 @@ are used up until 03:00. Going on with Google Gemini, also free." When every agr
 rests, the console waits until the first one comes back, and Esc stops the wait. An unattended
 task waits too, up to `unattended.wait_for_free_hours` (12 by default; 0 means it does not wait);
 a queued task shows "waits for free requests until 03:00" in `/queue`.
+
+With `unattended.ask` set to `park`, an unattended task that meets a command outside the sandbox waits for you instead of being refused: `anka queue answer <id> yes` allows that one action, `no` cancels the task. The default, `refuse`, goes on without it and says so.
 
 `/model` lists "Free models, one after another" as one choice, and `/model free` picks it;
 `/status` and `anka doctor` say which source works now. A source without a key is not used:

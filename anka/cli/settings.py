@@ -106,6 +106,7 @@ _asks(
         "unattended.parallel",
         "unattended.trajectories",
         "unattended.wait_for_free_hours",
+        "unattended.ask",
     ],
     "Unattended work may then run differently, with nobody watching: {value}.",
 )

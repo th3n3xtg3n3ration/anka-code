@@ -1,0 +1,45 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
+"""An unattended run that meets an action only the user may allow waits for the user.
+
+A grant is for one task and one exact action; it is used once and lapses after a day. The
+action is written as data (its kind, its full text, its folder) and fingerprinted, so that a
+grant never fits a different action.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any, Dict
+
+from anka.cli.language import t
+
+GRANT_SECONDS = 24 * 60 * 60
+
+
+def refusal_hint() -> str:
+    """Shown when parking is off: the run refuses, and says how to let it wait instead."""
+    return t("Set unattended.ask to park in the settings to let the task wait for you instead.")
+
+
+class ParkRequested(Exception):
+    """Raised inside an unattended run: the action needs the user, so the run stops here.
+
+    It is not a ToolError on purpose: no tool may catch it and carry on with the model."""
+
+    def __init__(self, refusal: Dict[str, Any]) -> None:
+        super().__init__("the task waits for the user")
+        self.refusal = refusal
+
+
+def action(kind: str, text: str, folder: str = "") -> Dict[str, Any]:
+    """The action as data: what kind it is, its full text, and the folder it runs in."""
+    return {"kind": str(kind), "text": str(text), "folder": str(folder)}
+
+
+def fingerprint(refusal: Dict[str, Any]) -> str:
+    """Identifies one exact action; any change to its kind, text or folder changes it."""
+    picked = action(refusal.get("kind", ""), refusal.get("text", ""), refusal.get("folder", ""))
+    data = json.dumps(picked, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()

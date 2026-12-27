@@ -1601,6 +1601,11 @@ TURKISH: Dict[str, str] = {
     "{done} succeeded, {failed} failed": "{done} başarılı, {failed} başarısız",
     "stopping": "durduruluyor",
     "pausing": "duraklatılıyor",
+    "Answer yes or no": "Evet ya da hayır yaz",
+    "Set unattended.ask to park in the settings to let the task wait for you instead.": (
+        "Görevin sen gelene kadar beklemesi için ayarlarda unattended.ask değerini park yap."
+    ),
+    "This task does not wait for an answer": "Bu iş senin cevabını beklemiyor",
     "No news for {minutes} minutes. The model or a tool may be stuck: wait, or press Esc to stop.": (
         "{minutes} dakikadır ses yok. Model ya da bir araç takılmış olabilir: bekle ya da durdurmak için Esc'ye bas."
     ),

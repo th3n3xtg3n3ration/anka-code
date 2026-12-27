@@ -3205,6 +3205,18 @@ class AnkaInteractiveShell:
             self.console.print(
                 f"{task.id}: {t('stopping' if task.cancel_requested else task.status)}"
             )
+        elif action == "answer":
+            task_id, _, answer = value.partition(" ")
+            self._require(task_id, "/queue answer")
+            if answer.strip().lower() not in ("yes", "no"):
+                raise RuntimeError(t("Answer yes or no"))
+            try:
+                task = self.store.answer(task_id, answer.strip().lower() == "yes")
+            except KeyError as exc:
+                raise RuntimeError(t("Unknown task: {name}", name=task_id)) from exc
+            except ValueError as exc:
+                raise RuntimeError(str(exc)) from exc
+            self.console.print(f"{task.id}: {t(task.status)}")
         elif action in ("pause", "resume"):
             self._require(value, f"/queue {action}")
             try:
@@ -3298,6 +3310,7 @@ class AnkaInteractiveShell:
             on_finished=report,
             on_started=side_by_side.started if side_by_side else None,
             parallel=together,
+            park=self.cfg.unattended.ask == "park",
         )
         with self._busy(live, progress):
             await worker.run()

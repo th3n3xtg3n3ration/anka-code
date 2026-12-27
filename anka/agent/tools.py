@@ -138,6 +138,7 @@ from anka.execution.isolation import (
     run_unrestricted,
 )
 from anka.execution.netproxy import NetProxy, net_unavailable_reason
+from anka.execution.parking import ParkRequested, action, refusal_hint
 from anka.execution.process import GIT
 from anka.execution.toolchains import build_environment
 from anka.execution.validation import ValidationStatus
@@ -496,6 +497,11 @@ class Toolbox(WorkspaceTools):
         self.mcp = mcp
         self.web = web
         self.programs = programs
+        # Unattended runs: an action that needs the user parks the run when this is set; the
+        # grant check says whether the user has allowed that exact action once already.
+        self.park_unattended = False
+        self.grant: Optional[Callable[[Dict[str, str]], bool]] = None
+        self.parked: List[Dict[str, str]] = []
         # The foreground command that Ctrl+B may send to the background, with its way to be told.
         self._foreground: List[Tuple[Background, asyncio.Future]] = []
         # Commands that run tests or may change files; a turn does not end before they do.
@@ -806,6 +812,20 @@ class Toolbox(WorkspaceTools):
                 "or say what is missing"
             )
 
+    def _unattended_stop(self, refusal: Dict[str, str], message: str) -> None:
+        """An unattended run met an action that the user must allow. A grant lets this one exact
+        action go on; otherwise the run parks for the user when it may, or refuses as before."""
+        if self.grant is not None and self.grant(refusal):
+            return
+        if not self.park_unattended:
+            raise ToolError(message + " " + refusal_hint())
+        self.parked.append(refusal)
+        raise ParkRequested(refusal)
+
+    @staticmethod
+    def _folder_of(args: Dict[str, Any]) -> str:
+        return str(args.get("cwd") or args.get("directory") or "")
+
     async def _rule_question(
         self, verdict: Verdict, turn: TurnContext, approval: Approval
     ) -> Optional[ToolOutcome]:
@@ -816,7 +836,11 @@ class Toolbox(WorkspaceTools):
         if verdict.level != "ask":
             return None
         if turn.mode == UNATTENDED:
-            raise ToolError(f"nobody is there to answer, and {verdict.said} wants a question first")
+            self._unattended_stop(
+                action("rule", verdict.said),
+                f"nobody is there to answer, and {verdict.said} wants a question first",
+            )
+            return None
         approval.rule, approval.asked_by = "", verdict.said
         decision = await self._approve(approval)
         return None if decision.allowed else _declined(approval.change, decision.reason)
@@ -1534,9 +1558,10 @@ class Toolbox(WorkspaceTools):
         verdict = self.policy.command(command, access)
         self._refuse_denied(verdict)
         if access == "full" and turn.mode == UNATTENDED:
-            raise ToolError(
+            self._unattended_stop(
+                action("command", command, self._folder_of(args)),
                 "nobody is there to allow this. Commands stay in the sandbox: no network, no "
-                "installing, no Git commits. Find another way, or say what is missing"
+                "installing, no Git commits. Find another way, or say what is missing",
             )
         if access == "full":
             detail = "Outside the sandbox: with network and your own access"

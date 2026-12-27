@@ -1669,6 +1669,22 @@ if HAS_TYPER:
         state = "pausing" if record.pause_requested else record.status
         make_console().print(f"{record.id}: {t(state)}")
 
+    @queue_app.command("answer")
+    def queue_answer_cmd(
+        task_id: str = typer.Argument(..., help="Task ID"),
+        answer: str = typer.Argument(..., help="yes allows that one action; no cancels the task"),
+    ) -> None:
+        """Answer a task that waits for you: allow its one action, or cancel it."""
+        if answer.lower() not in ("yes", "no"):
+            raise typer.BadParameter(t("Answer yes or no"))
+        try:
+            record = TaskStore().answer(task_id, answer.lower() == "yes")
+        except KeyError as exc:
+            raise typer.BadParameter(t("Unknown task: {task_id}", task_id=task_id)) from exc
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        make_console().print(f"{record.id}: {t(record.status)}")
+
     @queue_app.command("resume")
     def queue_resume_cmd(task_id: str = typer.Argument(..., help="Task ID")) -> None:
         """Put a paused task back in the queue."""
@@ -1888,6 +1904,7 @@ if HAS_TYPER:
             on_started=side_by_side.started if side_by_side else None,
             parallel=together,
             notifier=notifier,
+            park=ConfigManager().load_config().unattended.ask == "park",
         )
 
         async def run_worker() -> None:
