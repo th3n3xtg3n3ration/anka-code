@@ -208,4 +208,8 @@ after you said yes to that file. Where it cannot hide them:
   does not count yet, each call it would have allowed is counted, and `/permissions` shows the count.
   After the week you are asked again, and a yes then makes it count. A folder answer counts at once.
   Rules that were kept before this change count as before.
+- "Yes, for 4 hours: every command in the sandbox" lets commands that may change project files run
+  without a question for four hours. Commands with full access, commands that reach outside the
+  sandbox, deletions and commands /undo cannot take back are still asked. Each such command shows the
+  minutes left; `/permissions` shows the same time.
 

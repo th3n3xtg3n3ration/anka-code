@@ -29,6 +29,8 @@ class Approval:
     remember: bool = True
     # The folder of the file, when "always in this folder" may be offered; empty otherwise.
     folder: str = ""
+    # The rule for "for a few hours, every command in the sandbox", when it may be offered.
+    wide: str = ""
 
 
 @dataclass
@@ -41,6 +43,8 @@ class Decision:
     span: str = ""
     # The user said yes for every file in the folder of the request, from now on.
     folder: bool = False
+    # The user said yes for a few hours to every command in the sandbox.
+    wide: bool = False
     # Why the user said no, in their own words; the work goes on with it.
     reason: str = ""
 

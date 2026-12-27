@@ -3650,6 +3650,7 @@ class AnkaInteractiveShell:
             "format": t("formats changed files"),
             "search": t("web search"),
             "folder": t("files directly in this folder, without asking"),
+            "sandbox": t("every command in the sandbox, without asking"),
         }
         options = [
             Option(rule, rule.partition(":")[2][:60], self._rule_hint(rule, meanings))

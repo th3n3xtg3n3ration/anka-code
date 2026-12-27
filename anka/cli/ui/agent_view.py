@@ -748,6 +748,9 @@ class AgentView(AgentEvents):
             choices = [yes, no]
         else:
             choices = [yes, always, *timed, no] if request.change is None else [yes, always, no]
+        if request.wide and not request.asked_by:
+            wide = Option("wide", t("Yes, for 4 hours: every command in the sandbox"), key="s")
+            choices = [yes, always, *timed, wide, no]
         if request.change is not None and request.folder and not request.asked_by:
             folder = Option(
                 "folder",
@@ -771,6 +774,8 @@ class AgentView(AgentEvents):
             return Decision(True, always=True, span=SPANS_BY_ANSWER[answer])
         if answer == "folder":
             return Decision(True, folder=True)
+        if answer == "wide":
+            return Decision(True, wide=True)
         return Decision(answer in {"yes", "always"}, always=answer == "always")
 
     async def _approve_note(self, request: Approval) -> Decision:

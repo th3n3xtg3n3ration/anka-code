@@ -73,7 +73,7 @@ from anka.agent.notes import (
 )
 from anka.agent.office import is_office, read_office
 from anka.agent.pages import PAGE_SUFFIXES, is_local, look, render
-from anka.agent.permissions import Permissions, command_rule, fetch_rule
+from anka.agent.permissions import SANDBOX_RULE, Permissions, command_rule, fetch_rule
 from anka.agent.policy import Policy, Verdict
 from anka.agent.profile import OPTIONAL, wanted_tools
 from anka.agent.programs import (
@@ -1616,6 +1616,8 @@ class Toolbox(WorkspaceTools):
         )
         # What cannot be taken back by /undo is asked each time, never kept by "always".
         question.remember = not undoable(command)
+        if access == "write" and question.remember:
+            question.wide = SANDBOX_RULE  # Only in the sandbox: a full access is always asked.
         refused = await self._rule_question(verdict, turn, question)
         if refused is not None:
             return refused
@@ -1632,6 +1634,12 @@ class Toolbox(WorkspaceTools):
             decision = await self._approve(question)
             if not decision.allowed:
                 return _declined(reason=decision.reason)
+        elif asks and question.wide and self.permissions.allows(question.wide):
+            # Routine, for the hours the user set: and the time left is said each time.
+            minutes = int(self.permissions.remaining(question.wide) // 60) + 1
+            self.events.notice(
+                t("Sandbox commands are allowed for {minutes} more minutes", minutes=minutes)
+            )
         elif asks and verdict.level not in {"ask", "allow"}:
             rule = command_rule(command, access)
             if not self.permissions.allows(rule):
@@ -1639,6 +1647,8 @@ class Toolbox(WorkspaceTools):
                 decision = await self._approve(question)
                 if decision.always:
                     self._grant(question, decision, rule)
+                if decision.wide and question.wide:
+                    self.permissions.grant(question.wide, "hours", trial=False)
                 if not decision.allowed:
                     return _declined(reason=decision.reason)
 

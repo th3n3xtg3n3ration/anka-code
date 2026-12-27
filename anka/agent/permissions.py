@@ -67,7 +67,9 @@ def fetch_rule(url: str) -> str:
 
 
 # How long an "always" lasts: forever, or for an hour or a day from the answer, or for this run only.
-SPANS = {"": 0, "hour": 3600, "day": 86400, "chat": 0}
+SPANS = {"": 0, "hour": 3600, "day": 86400, "hours": 4 * 3600, "chat": 0}
+# What "for a few hours, every command in the sandbox" keeps: see Toolbox.run_command.
+SANDBOX_RULE = "sandbox:write"
 # Time never runs back in the record: a clock set back gives no rule a longer life.
 SAVE_EVERY = 60.0
 # A new rule for good is noted for this long before it counts; see Permissions.allows.
