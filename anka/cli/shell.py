@@ -3607,12 +3607,15 @@ class AnkaInteractiveShell:
         self._show_subagents()
 
     def _stop_subagent(self, rest: List[str]) -> None:
-        number = rest[0].lstrip("#") if rest else ""
-        if not number.isdigit():
+        key = rest[0].lstrip("#") if rest else ""
+        if not key:
             self.console.print(Text(t("Give the number of a sub-agent: /agents stop 2"), LOOK.warn))
             return
         try:
-            said = self.agent.stop_subagent(int(number))
+            if key.isdigit():
+                said = self.agent.stop_subagent(int(key))
+            else:  # A background helper: "b2" or its name.
+                said = self.agent.stop_background(key)
         except LookupError as exc:
             self.console.print(Text(t(str(exc)), LOOK.warn))
             return
@@ -3621,6 +3624,12 @@ class AnkaInteractiveShell:
     def _show_subagents(self) -> None:
         items = self.agent.subagents.items
         self.console.print()
+        background = [item for item in self.agent.background.items if not item.task.done()]
+        for item in background:
+            line = Text.assemble((f"b{item.number}", "bold"), "  ")
+            line.append(f"background  {t('running')}  ", LOOK.muted)
+            line.append(printable(item.name), "bold")
+            self.console.print(line, no_wrap=True, overflow="ellipsis")
         if not items:
             text = "No sub-agents in this session yet. The model starts one with delegate"
             self.console.print(Text(t(text), LOOK.muted))

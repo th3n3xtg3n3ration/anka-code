@@ -425,6 +425,7 @@ class Agent:
         # What the user asked in this request, and where its messages begin: see _pointless.
         self._asked, self._asked_from = "", 0
         self._said_missing: set = set()
+        self._request_tasks: set = set()
         self.at_once = MAX_PARALLEL  # Sub-agents running side by side; see agents.at_once.
         # Per request: how often the reply was cut off, and whether the intent note was given.
         self._cut_offs = 0
@@ -698,6 +699,7 @@ class Agent:
                 agent, task, model, report, wait
             )
         self._asked, self._asked_from = request, len(self.messages)
+        self._request_tasks = set()
         note = MODE_NOTES.get(mode)
         content = f"{note}\n\n{request}" if note else request
         if hints:  # Kept with the request, so that every later step sees the same text.
@@ -836,6 +838,7 @@ class Agent:
         self, agent: Specialist, task: str, model: str, report: TurnReport, wait: bool = True
     ) -> str:
         model = self.model_for("subagents", model)
+        self._refuse_repeat(task)
         left = None
         if self.max_budget_usd is not None:
             left = max(0.0, self.max_budget_usd - report.usage.cost_usd) / self._asked
@@ -876,6 +879,26 @@ class Agent:
         """Add the answers of finished helpers to the conversation, before the next request."""
         for item in self.background.take():
             self._add(MessageRole.USER, answer_note(item))
+
+    def _refuse_repeat(self, text: str) -> None:
+        """ask_agent refuses a task this request already gave, as delegate does."""
+        key = same_task(text)
+        if key in self._request_tasks:
+            raise ToolError(
+                "This task was already given to a helper in this request. "
+                "Use its answer, or give a different task"
+            )
+        self._request_tasks.add(key)
+
+    def stop_background(self, key: str) -> str:
+        """Stop one background helper alone; the model is told not to start it again."""
+        item = self.background.stop(key)
+        self._add(
+            MessageRole.USER,
+            f"The user stopped the background helper {item.name} (#{item.number}). Do not start "
+            "it again; go on without its answer.",
+        )
+        return f"Stopped background helper {item.name}."
 
     def stop_subagent(self, number: int) -> str:
         """Stop one running sub-agent; the model is told, so that it does not start it again."""
