@@ -96,3 +96,8 @@ def test_a_new_plan_needs_its_own_go_even_with_the_same_text():
     second = OpenPlan(PLAN, "auto")
     assert second.may_run() is False
     assert second.return_mode == "auto" and second.comments == []
+
+
+def test_a_plan_whose_numbers_start_again_is_counted_anew():
+    assert OpenPlan(PLAN, "ask").counted
+    assert not OpenPlan("1. read\n2. write\n## Tests\n1. run them\n", "ask").counted

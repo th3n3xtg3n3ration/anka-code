@@ -68,6 +68,9 @@ class OpenPlan:
         self.text = text
         self.return_mode = return_mode  # The mode the user had before plan mode.
         self.steps = plan_steps(text)
+        # Whether the plan's own numbers run 1, 2, 3: only then "2:" can be read off its text.
+        numbers = [found.group(1) for line in text.splitlines() if (found := STEP.match(line))]
+        self.counted = numbers == [str(n) for n in range(1, len(numbers) + 1)]
         self.comments: List[Tuple[Optional[int], str]] = []
         self._approved: Optional[str] = None
 

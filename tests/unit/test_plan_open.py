@@ -42,7 +42,8 @@ def test_a_plan_turn_lists_its_steps_and_waits_without_a_question(console_shell)
     assert asked == []  # No second question: the box takes the go or the comments.
     assert console_shell.open_plan is not None
     assert console_shell.open_plan.steps == ["read parse.py", "keep the old name", "test it"]
-    assert "2. keep the old name" in printed and "Enter or go carries it out" in printed
+    assert printed.count("keep the old name") == 1  # The plan itself; not a second list.
+    assert "Enter or go carries it out" in printed
     assert console_shell.state.mode == "plan"
 
 

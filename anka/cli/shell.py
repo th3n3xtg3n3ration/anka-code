@@ -1078,8 +1078,9 @@ class AnkaInteractiveShell:
     def _open_plan(self, text: str) -> None:
         """The plan waits on the screen: its steps are listed, and the box takes comments or the go."""
         self.open_plan = plan_comments.OpenPlan(text, self.state.before_plan)
-        for number, step in enumerate(self.open_plan.steps, start=1):
-            self.console.print(Text(f"  {number}. {printable(step)}", LOOK.muted))
+        if not self.open_plan.counted:  # Its own numbers are on the screen already.
+            for number, step in enumerate(self.open_plan.steps, start=1):
+                self.console.print(Text(f"  {number}. {printable(step)}", LOOK.muted))
         self.console.print(Text(t(PLAN_HINT), LOOK.muted))
 
     async def _plan_line(self, text: str) -> None:

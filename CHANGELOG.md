@@ -18,6 +18,12 @@ New for you:
 - **A model for each kind of job**, also named by a helper's own file.
 - **Security findings with proof.** `anka scan` reads the whole project. A finding is called proven only when a
   test fails by running its own lines; the rest is called a guess.
+- **It listens while it works.** Ask "why did you skip that?" and Anka answers and goes on. "Enough" or "yeter" stops
+  it at once, whatever the model; anything else joins the request.
+- **It remembers.** "As we decided last time" finds your own words in earlier conversations and notes. "What do you
+  know about me" and "forget that" work, and `/sources` lets it search folders and pages you add.
+- **Say it instead of looking for the setting**: "write a bug report", "what is new in 0.38", "which models can I
+  choose", "take over my Kiro settings".
 - **Comment on a plan before it runs.** In plan mode write "2: keep the old name"; the plan is made again. "Go" or
   Enter carries out exactly the plan you saw. `/goal make the parser faster` turns a rough aim into a goal with a
   command that proves it, and `/ask-me` asks what is still open, one question at a time.
