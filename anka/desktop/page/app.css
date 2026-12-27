@@ -221,7 +221,7 @@ html.keys #find:focus { outline: none; border-color: var(--focus); }
 .card h2 { font-size: 16px; font-weight: 600; line-height: 1.5; }
 .card p { font-size: 14px; line-height: 1.5; color: var(--sub); white-space: pre-wrap; }
 .card .command {
-  font: 14px/1.5 var(--mono); color: var(--yellow); background: none; padding: 0;
+  font: 14px/1.5 var(--mono); color: var(--warn); background: none; padding: 0;
   max-height: 30vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .card .diff.asked { background: var(--code); border-radius: 8px; max-height: 30vh; overflow: auto; padding: 6px 0; }

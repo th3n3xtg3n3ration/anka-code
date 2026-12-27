@@ -14,6 +14,7 @@ from anka.models.adapters.http import (
     ProviderError,
     get_json,
     post_json,
+    post_json_now,
     raise_stream_error,
     stream_json,
 )
@@ -45,6 +46,37 @@ def list_local_models(host: str = "http://localhost:11434", timeout: float = 5.0
         return [name for name, _can in sorted(chat, key=lambda item: "tools" not in item[1])]
     except (ProviderError, ValueError, KeyError, TypeError):
         return []
+
+
+def local_embedding_model(
+    host: str = "http://localhost:11434", timeout: float = 5.0
+) -> Optional[str]:
+    """Return an installed model that makes embeddings, or None when there is none."""
+    try:
+        models = get_json(f"{host.rstrip('/')}/api/tags", timeout=timeout).get("models", [])
+    except (ProviderError, ValueError, KeyError, TypeError):
+        return None
+    for model in models:
+        if isinstance(model, dict) and "embedding" in (model.get("capabilities") or []):
+            return str(model["name"])
+    return None
+
+
+def embed_texts(
+    model: str, texts: List[str], host: str = "http://localhost:11434", timeout: float = 60.0
+) -> List[List[float]]:
+    """Return one vector per text. Raises ValueError when the answer does not fit the question."""
+    data = post_json_now(
+        f"{host.rstrip('/')}/api/embed", {}, {"model": model, "input": texts}, timeout=timeout
+    )
+    vectors = data.get("embeddings")
+    if not isinstance(vectors, list) or len(vectors) != len(texts):
+        raise ValueError("The model gave a different number of vectors")
+    if not all(
+        isinstance(v, list) and v and all(isinstance(x, (int, float)) for x in v) for v in vectors
+    ):
+        raise ValueError("The model gave a vector that is not a list of numbers")
+    return [[float(x) for x in v] for v in vectors]
 
 
 class OllamaAdapter(ModelAdapter):

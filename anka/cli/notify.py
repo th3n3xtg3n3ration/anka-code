@@ -15,6 +15,7 @@ from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 from anka.cli.language import t
 from anka.cli.quiet import is_quiet
+from anka.execution.parking import question_sentence
 from anka.execution.validation import passed_count
 from anka.kernel.store import CANCELLED, FAILED, SUCCEEDED
 
@@ -201,6 +202,18 @@ class Notifier:
     def turn_failed(self, seconds: float) -> None:
         if seconds > LONG_TURN_SECONDS:
             self._send(sentence(Result("error")), terminal=True)
+
+    def task_waiting(self, record: Any) -> None:
+        """A queued task waits for the user's answer: one sentence with its name and its question."""
+        if self.how != "desktop" or not record.question:
+            return
+        name = " ".join(record.description.split())[:60]
+        text = t(
+            "Anka waits for you: {task} ({question})",
+            task=name,
+            question=question_sentence(record.question),
+        )
+        self._send(text, terminal=False, question=True)
 
     def task_ended(self, record: Any) -> None:
         """A queued task ended. Those that end close together give one notice."""

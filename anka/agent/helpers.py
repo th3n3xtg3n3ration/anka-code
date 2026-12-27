@@ -65,6 +65,9 @@ GOAL_EMPTY = "The goal is empty"
 GOAL_LONG = "A goal has at most {limit} characters; this one has {count}"
 BUSY = "The helper's notes are busy: another window is changing them. Try again"
 TOO_MANY_CHANGES = "At most {limit} notes are written or struck in one run"
+ALREADY_KEPT = "{name} already keeps notes or tasks in this project; nothing was taken in"
+# Model-facing: the task call is the fixed form of the answer, so an empty result is sent back.
+RESULT_EMPTY = "The result is empty. Give it again: in a few words, what you did or found"
 
 
 class HelperError(ValueError):
@@ -128,6 +131,10 @@ class HelperStore:
     def goal(self) -> Optional[Dict[str, str]]:
         return self._read()["goal"]
 
+    def total_cost(self) -> float:
+        """What the runs of this helper's tasks cost in all, in USD, as far as they were kept."""
+        return sum(task["cost"] for task in self.tasks())
+
     def last_result(self) -> str:
         """The result of the latest finished task, for lists."""
         finished = [task for task in self.tasks() if task["state"] in FINISHED]
@@ -152,7 +159,7 @@ class HelperStore:
         with self._locked():
             current = self._read()
             notes = current["notes"]
-            text = _checked_note(text, notes)
+            text = checked_note(text, notes)
             if len(notes) >= MAX_NOTES:
                 raise HelperError(FULL_NOTES, limit=MAX_NOTES)
             self._write(current, notes=[*notes, text])
@@ -173,14 +180,21 @@ class HelperStore:
         with self._locked():
             current = self._read()
             tasks = current["tasks"]
-            text = _checked_task(text)
+            text = checked_task(text)
             if len(tasks) >= MAX_TASKS:
                 finished = [task for task in tasks if task["state"] in FINISHED]
                 if not finished:
                     raise HelperError(FULL_TASKS, limit=MAX_TASKS)
                 tasks = [task for task in tasks if task is not finished[0]]
             number = max([task["id"] for task in current["tasks"]] + [0]) + 1
-            task = {"id": number, "text": text, "state": state, "result": "", "day": today_text()}
+            task = {
+                "id": number,
+                "text": text,
+                "state": state,
+                "result": "",
+                "day": today_text(),
+                "cost": 0.0,
+            }
             self._write(current, tasks=[*tasks, task])
             return dict(task)
 
@@ -202,6 +216,18 @@ class HelperStore:
             task["owner"] = os.getpid() if state == "doing" else None
             self._write(current, tasks=tasks)
             return dict(task)
+
+    def add_cost(self, number: int, amount: float) -> None:
+        """Add what one run of a task spent. A display figure: a busy file skips it, not the run."""
+        try:
+            with self._locked():
+                current = self._read()
+                found = [task for task in current["tasks"] if task["id"] == number]
+                if found and amount > 0:
+                    found[0]["cost"] = round(found[0]["cost"] + amount, 6)
+                    self._write(current, tasks=current["tasks"])
+        except HelperError:
+            pass
 
     def next_open(self) -> Optional[Dict[str, Any]]:
         for task in self.tasks():
@@ -229,18 +255,33 @@ class HelperStore:
     # Goal --------------------------------------------------------------
 
     def set_goal(self, text: Any) -> Dict[str, str]:
-        text = cleaned(text)
-        if not text:
-            raise HelperError(GOAL_EMPTY)
-        if len(text) > MAX_GOAL_CHARS:
-            raise HelperError(GOAL_LONG, limit=MAX_GOAL_CHARS, count=len(text))
-        if looks_secret(text):
-            raise HelperError(SECRET)
-        goal = {"text": text}
+        goal = {"text": checked_goal(text)}
         with self._locked():
             current = self._read()
             self._write(current, goal=goal)
         return goal
+
+    def restore(self, notes: List[str], tasks: List[str], goal: Optional[str]) -> None:
+        """Keep notes, open tasks and a goal taken in from a file, in one write; only where none are kept."""
+        with self._locked():
+            current = self._read()
+            if self.damaged or current != {"notes": [], "tasks": [], "goal": None}:
+                raise HelperError(ALREADY_KEPT, name=self.name)
+            stamped = [
+                {
+                    "id": number,
+                    "text": text,
+                    "state": "open",
+                    "result": "",
+                    "day": today_text(),
+                    "owner": None,
+                    "cost": 0.0,
+                }
+                for number, text in enumerate(tasks, start=1)
+            ]
+            self._write(
+                current, notes=list(notes), tasks=stamped, goal={"text": goal} if goal else None
+            )
 
     def clear_goal(self) -> None:
         with self._locked():
@@ -338,10 +379,29 @@ def _task_of(item: Any) -> Optional[Dict[str, Any]]:
         "result": cleaned(item.get("result") or "")[:MAX_RESULT_CHARS],
         "day": str(item.get("day") or ""),
         "owner": owner if isinstance(owner, int) and not isinstance(owner, bool) else None,
+        "cost": _money_of(item.get("cost")),
     }
 
 
-def _checked_note(text: Any, others: List[str]) -> str:
+def _money_of(value: Any) -> float:
+    """A cost in USD from the file; anything that is not a plain number counts as none."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    return float(value) if value > 0 and value < 1e9 else 0.0
+
+
+def checked_goal(text: Any) -> str:
+    text = cleaned(text)
+    if not text:
+        raise HelperError(GOAL_EMPTY)
+    if len(text) > MAX_GOAL_CHARS:
+        raise HelperError(GOAL_LONG, limit=MAX_GOAL_CHARS, count=len(text))
+    if looks_secret(text):
+        raise HelperError(SECRET)
+    return text
+
+
+def checked_note(text: Any, others: List[str]) -> str:
     text = cleaned(text)
     if not text:
         raise HelperError(EMPTY)
@@ -354,7 +414,7 @@ def _checked_note(text: Any, others: List[str]) -> str:
     return text
 
 
-def _checked_task(text: Any) -> str:
+def checked_task(text: Any) -> str:
     text = cleaned(text)
     if not text:
         raise HelperError(TASK_EMPTY)
@@ -479,6 +539,8 @@ class HelperRun:
             raise HelperError(TASK_DONE)
         failed = args.get("failed") is True
         result = cleaned(args.get("result") or "")
+        if not result:  # Nothing to tell the user: the call does not count yet.
+            raise HelperError(RESULT_EMPTY)
         state = "failed" if failed else "done"
         self.finished = self.store.set_state(self.task_number, state, result)
         follow = cleaned(args.get("follow_up") or "")

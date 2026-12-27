@@ -80,6 +80,8 @@ class ModelRolesConfig(BaseModel):
     review: str = ""
     # Summaries of a long conversation, by /compact or when it has to make room.
     summary: str = ""
+    # The main agent's turns that may change files (not plan, review or research).
+    write: str = ""
 
 
 class McpToolsConfig(BaseModel):
@@ -190,6 +192,15 @@ class PackagesConfig(BaseModel):
     check: Literal["names", "online"] = "names"
 
 
+class PrivacyConfig(BaseModel):
+    """Which hosted models may be chosen, by what their providers do with the data sent."""
+
+    # "no_data_kept" offers only the providers you stated keep nothing; see anka.gateway.retention.
+    hosted: Literal["any", "no_data_kept"] = "any"
+    # Per provider, as the provider's own terms say: "keeps" or "does_not_keep".
+    providers: Dict[str, Literal["keeps", "does_not_keep"]] = Field(default_factory=dict)
+
+
 class UnattendedConfig(BaseModel):
     """How hard Anka tries when nobody watches."""
 
@@ -205,6 +216,9 @@ class UnattendedConfig(BaseModel):
     trajectories: bool = False
     # Hours a task waits when every free model rests; 0 means it does not wait at all.
     wait_for_free_hours: float = Field(default=12.0, ge=0, le=168)
+    # What an unattended task does when an action needs the user: "refuse" it and go on
+    # without it, or "park" the task until the user answers (anka queue answer).
+    ask: str = Field(default="refuse", pattern="^(refuse|park)$")
 
 
 class AgentsConfig(BaseModel):
@@ -317,6 +331,7 @@ class AnkaCLIConfig(BaseModel):
     editing: Literal["normal", "vim"] = "normal"
     unattended: UnattendedConfig = Field(default_factory=UnattendedConfig)
     packages: PackagesConfig = Field(default_factory=PackagesConfig)
+    privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
     agents: AgentsConfig = Field(default_factory=AgentsConfig)
     git: GitConfig = Field(default_factory=GitConfig)
     # How hard the model thinks. Empty sends nothing about it, and the model decides.
@@ -406,6 +421,7 @@ PERSONAL_SETTINGS = (
     "sandbox",
     "hooks",
     "unattended",
+    "privacy",
     "git",
     "effort",
     "lsp",

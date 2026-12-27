@@ -9,11 +9,13 @@ import io
 import json
 import re
 import time
+from dataclasses import replace
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 from rich.console import Console, Group, RenderableType
 from rich.text import Text
 
+from anka.agent import hidden
 from anka.agent.events import AgentEvents, Approval, Decision, FileChange
 from anka.agent.mcp import PREFIX
 from anka.agent.tools import ToolOutcome
@@ -36,6 +38,8 @@ from anka.cli.ui.style import (
 from anka.execution.validation import ValidationStatus
 
 QUIET_SECONDS = 8.0
+# The answers that keep an approval for a while; see Permissions.grant.
+SPANS_BY_ANSWER = {"hour": "hour", "day": "day", "chat": "chat"}
 # A question's picture stays only where at least this many rows of the screen stay free.
 EMPTY_ROWS = 8
 MENU_ROWS = 3
@@ -154,6 +158,7 @@ class AgentView(AgentEvents):
         # The path of a file that was read, or else a sentence.
         self.explored: List[Tuple[str, str]] = []
         self.output = ""
+        self._hidden: Optional[List[str]] = None  # The keys a command must not show; see hidden.py.
         self.mood = "thinking"
         # The files changed in this turn (path -> added, removed, binary), and the tests' verdict.
         self.turn_files: Dict[str, Tuple[int, int, bool]] = {}
@@ -424,7 +429,10 @@ class AgentView(AgentEvents):
         self.mood = MOODS.get(name, "thinking")
 
     def tool_output(self, fragment: str) -> None:
-        self.output = (self.output + fragment)[-20_000:]
+        if self._hidden is None:
+            self._hidden = hidden.known_values()
+        # Masked again as a whole: a key cut in two by one fragment shows once the next one lands.
+        self.output = hidden.hide(self.output + fragment, self._hidden)[-20_000:]
         self.last_output = time.monotonic()
 
     def tool_finished(self, name: str, args: Dict[str, Any], outcome: ToolOutcome) -> None:
@@ -801,6 +809,14 @@ class AgentView(AgentEvents):
             always = Option(
                 "always", t("Yes, always allow {what} in this project", what=covered), key="a"
             )
+            # Shorter trust for the same rule; what cannot be taken back is never kept.
+            timed = []
+            if request.remember and request.rule:
+                timed = [
+                    Option("hour", t("Yes, for an hour"), key="h"),
+                    Option("day", t("Yes, for a day"), key="d"),
+                    Option("chat", t("Yes, until Anka is closed"), key="c"),
+                ]
         if request.change is not None:
             title = t(f"{request.change.verb} {{subject}}?", subject=request.change.path)
         else:
@@ -816,13 +832,43 @@ class AgentView(AgentEvents):
             self.console.print(
                 Text(f"  {t('A rule asks about this: {rule}', rule=request.asked_by)}", LOOK.warn)
             )
-        choices = [yes, no] if request.asked_by else [yes, always, no]
-        why = Option("why", t("No, and say why"), key="w")
-        options = [*choices, why]
-        if self.QUIET and thing is not None:
-            answer = await self._question_with(title, options, request.kind, request.title, thing)
+        # What lasts longer than this one answer: listed only after "Allow longer...". The keys
+        # of the rest still answer at once, as they did when every choice was listed.
+        longer: List[Option] = []
+        if not request.asked_by and (request.change is not None or request.remember):
+            if request.change is not None and request.folder:
+                folder = t("Yes, and stop asking about files in {folder}", folder=request.folder)
+                longer.append(Option("folder", folder, key="f"))
+            if request.wide:
+                longer.append(
+                    Option("wide", t("Yes, for 4 hours: every command in the sandbox"), key="s")
+                )
+            if request.change is None:
+                longer += timed
+            longer.append(always)
+
+        def unlisted(option: Option) -> Option:
+            return replace(option, listed=False)
+
+        why = Option("why", t("No, and say why"), key="w", listed=not longer)
+        if longer:
+            short = [yes, Option("longer", t("Allow longer..."), key="l"), no]
+            first_list = [*short, *(unlisted(item) for item in longer), why]
+            second_list = [*longer, unlisted(yes), unlisted(no), why]
         else:
-            answer = await self._question(title, options, request.kind, request.title)
+            first_list = [yes, no, why]
+            second_list = []
+
+        async def ask(options: Sequence[Option]) -> Optional[str]:
+            if self.QUIET and thing is not None:
+                return await self._question_with(title, options, request.kind, request.title, thing)
+            return await self._question(title, options, request.kind, request.title)
+
+        answer = await ask(first_list)
+        while answer == "longer":
+            answer = await ask(second_list)
+            if answer is None:  # Escape goes back to the short list.
+                answer = await ask(first_list)
         if answer == "always" and request.kind == "edit":
             self.on_always()
         if answer == "why":
@@ -833,6 +879,12 @@ class AgentView(AgentEvents):
             self.step_started = self.last_output = time.monotonic()
             return Decision(False, reason=reason)
         self.step_started = self.last_output = time.monotonic()
+        if answer in SPANS_BY_ANSWER:
+            return Decision(True, always=True, span=SPANS_BY_ANSWER[answer])
+        if answer == "folder":
+            return Decision(True, folder=True)
+        if answer == "wide":
+            return Decision(True, wide=True)
         return Decision(answer in {"yes", "always"}, always=answer == "always")
 
     def _command_thing(self, command: str, meaning: str) -> Callable[[Console], None]:

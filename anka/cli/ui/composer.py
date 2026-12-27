@@ -106,6 +106,8 @@ class ComposerState:
     queued: int = 0
     # How full the model's context is, from 0 to 1.
     context: float = 0.0
+    # The mode that plan mode was entered from: a go or Esc returns to it.
+    before_plan: str = "ask"
 
     @property
     def mode(self) -> str:
@@ -116,6 +118,8 @@ class ComposerState:
 
     @mode.setter
     def mode(self, value: str) -> None:
+        if value == "plan" and self.mode != "plan":
+            self.before_plan = self.mode
         self.interaction_mode = InteractionMode.PLAN if value == "plan" else InteractionMode.ACT
         self.approval_mode = "Autonomous" if value == "auto" else "Safe"
 
@@ -470,45 +474,31 @@ class TerminalComposer:
             return [("class:warn", t("Press Ctrl+C again to leave"))]
         state, width = self.state, self._columns()
         hint = self.status().hint
-        mode = t(MODES[state.mode])
         fields = getattr(self, "status_fields", None)
-        if fields is None:
-            return self._quiet_line(hint, mode, width)
-        left = hint or mode
-        if left and width >= 60 and not hint:
-            left += "  ⇧Tab"
-        if self.in_private:
-            left = f"{t('private')}  {left}" if left else t("private")
+        # What changes the meaning of the next key or request is told at every width.
+        states = [t("private")] if self.in_private else []
         if self.vim and not hint:
             inserting = self.app.vi_state.input_mode == InputMode.INSERT
-            left = f"{t('INSERT') if inserting else t('NORMAL')}  {left}"
-        right_parts = []
-        if state.queued:
-            right_parts.append(t("{count} queued", count=state.queued))
-        if fields is None:
-            # Only what matters now: a context that fills up. /context and /usage tell the rest.
-            if state.context >= 0.5 and width >= 60:
-                right_parts.append(t("{share} context", share=f"{state.context:.0%}"))
-        else:  # The user's choice; how many requests wait is always told.
-            right_parts = [
-                *right_parts[: 1 if state.queued else 0],
-                *status_line.values(state, fields),
-            ]
-        if not left and not right_parts:
-            return []
-        return self._line_parts(left, " · ".join(right_parts), hint, state.mode)
-
-    def _quiet_line(self, hint: str, mode: str, width: int) -> StyleAndTextTuples:
-        """The one quiet line under the input: the permission mode left, the model right.
-
-        Under 60 columns the model comes first and the mode follows it, with ⇧Tab beside it.
-        """
-        model = short_model(self.state.model_name)
-        if hint:
-            return self._line_parts(hint, model, hint, self.state.mode)
-        if width < 60:
-            return self._line_parts(model, f"{mode}  ⇧Tab", "", self.state.mode)
-        return self._line_parts(f"{mode}  ⇧Tab", model, "", self.state.mode)
+            states.append(t("INSERT") if inserting else t("NORMAL"))
+        waiting = [t("{count} queued", count=state.queued)] if state.queued else []
+        if fields is not None:  # The user's own choice of /statusline.
+            mode = t(MODES[state.mode]) + ("  ⇧Tab" if width >= 60 else "")
+            left = "  ".join([*states, hint or mode])
+            right = " · ".join([*waiting, *status_line.values(state, fields)])
+            return self._line_parts(left, right, hint, state.mode)
+        # The permission mode left, the model right. How full the context is matters from half on;
+        # Anka makes room by itself, and /context tells the rest.
+        filling = (
+            [t("{share} context", share=f"{state.context:.0%}")] if state.context >= 0.5 else []
+        )
+        model = short_model(state.model_name)
+        mode = hint or f"{t(MODES[state.mode])}  ⇧Tab"
+        if width < 60 and not hint:
+            # No room for all: the model gives way to what is waited for.
+            left = "  ".join([*states, " · ".join([*waiting, *filling]) or model])
+            return self._line_parts(left, mode, "", state.mode)
+        left = "  ".join([*states, mode])
+        return self._line_parts(left, " · ".join([*waiting, *filling, model]), hint, state.mode)
 
     def _line_parts(self, left: str, right: str, hint: str, mode: str) -> StyleAndTextTuples:
         if not left and not right:

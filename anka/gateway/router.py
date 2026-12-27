@@ -17,7 +17,7 @@ from typing import Any, Awaitable, Dict, List, Optional, Set, Tuple
 from anka.cli.config.manager import ConfigManager, EndpointConfig
 from anka.cli.credentials import CredentialManager
 from anka.cli.language import t
-from anka.gateway import free, ledger
+from anka.gateway import free, ledger, retention
 from anka.gateway.base import EFFORTS, GatewayRequest, GatewayResponse
 from anka.models.adapters.anthropic import AnthropicAdapter
 from anka.models.adapters.compatible import CompatibleAdapter, is_local, list_endpoint_models
@@ -197,6 +197,7 @@ ROLE_LABELS = {
     "subagents": "sub-agents",
     "review": "review",
     "summary": "summary",
+    "write": "write",
 }
 
 
@@ -221,6 +222,21 @@ class UnreachableError(RuntimeError):
 
 class NoOutputError(ProviderError):
     """A model accepted the request but produced nothing in time."""
+
+
+class PrivacyError(RuntimeError):
+    """A model that the user's privacy setting does not allow: nothing is sent to its provider."""
+
+    def __init__(self, model: str, provider: str) -> None:
+        super().__init__(
+            t(
+                "{model} is not used: its provider ({provider}) may keep what is sent to it, and "
+                "your setting privacy.hosted is no_data_kept. Use a provider you said keeps "
+                "nothing (privacy.providers in /config), or set privacy.hosted to any",
+                model=model,
+                provider=provider,
+            )
+        )
 
 
 class NoProviderError(RuntimeError):
@@ -399,6 +415,17 @@ class AIGateway:
         if request.allow_fallbacks:
             attempted_models.extend(self._fallbacks(request.model_name, creds))
         attempted_models = list(dict.fromkeys(attempted_models))
+        # Every request comes here: the setting is checked for the model asked for and for each
+        # model the chain may move to. A refused one is never sent to.
+        hosted, providers = retention.from_file(config_root() / "anka.yaml")
+        refused = [
+            model
+            for model in attempted_models
+            if not retention.allowed(self.resolve_provider_for_model(model), hosted, providers)
+        ]
+        attempted_models = [model for model in attempted_models if model not in refused]
+        if refused and not attempted_models:
+            raise PrivacyError(refused[0], self.resolve_provider_for_model(refused[0]))
         # Some just kept the user waiting; do not repeat that for every request.
         rested = [m for m in attempted_models if self._slow_until.get(m, 0) <= time.time()]
         # The others are only asked if none of these can be used at all.

@@ -20,7 +20,7 @@ from anka.agent.hooks import EVENTS
 from anka.agent.mcp_known import KNOWN
 from anka.agent.specs import NAME as SPEC_NAME
 from anka.agent.styles import BUILT_IN
-from anka.cli import actions, language
+from anka.cli import actions, helper_words, language
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS
 from anka.cli.loop import parse_interval
 from anka.cli.mcp_console import server_in
@@ -35,7 +35,7 @@ from anka.protocols.messages import AnkaMessage, MessageRole
 PROMPT = """You sort what a user types into a coding agent's console, in any language. Reply with the one action the user wants, or none.
 
 none - everything else: questions about the code, and writing, changing, adding, fixing or explaining code, even if it says to find bugs and fix them, to commit afterwards, or to build a thing that is named like an action. Also none if it is unclear.
-goal - keep working until the tests (or a command) pass
+goal - keep working until the tests (or a command) pass; a rough aim of what must be true becomes a checkable goal: the aim is the argument
 test - only run the tests now
 loop - repeat a request every few minutes or hours; add the interval: loop 20m
 loop_stop - stop repeating
@@ -61,6 +61,7 @@ pr - open a pull request
 ci - look at the failed checks on GitHub and fix them
 follow - keep looking after a pull request: repair it each time its checks fail or a comment comes; add stop to end that: follow stop
 packages - look whether the packages this project uses are fake, unsafe or have known holes
+record - what was allowed, kept or refused in this project, and when; not the changes in the files
 comments - deal with the review comments of a pull request
 usage - tokens and money spent
 desktop - open the Anka Desktop window, with its projects, conversations and changes
@@ -77,6 +78,10 @@ help - what the console can do
 queue_add - do this task later, put it in the queue
 queue_list - show the queued tasks
 queue_cancel - cancel a queued task; add its number: queue_cancel 3
+ask_me - ask one question at a time until the task is clear, then do it; the sentence is the argument
+spec_from - write a whole spec (requirements, design, tasks) from the user's sentence; the sentence is the argument
+queue_pause - hold a queued task, or stop a running one until it is resumed; add its number: queue_pause 3
+queue_resume - put a paused task back in the queue; add its number: queue_resume 3
 work - run the queued tasks now
 remember - keep this in mind for all later conversations
 memory_list - show what is remembered
@@ -116,12 +121,6 @@ hooks - show the agent's hooks, or switch one off or on; add off or on and its e
 hook_new - make a hook of the agent: run something each time it is done, asks, or changes a file
 backup - put the agent's own settings, notes and conversations into one file, to keep them safe
 log - show the agent's own log: its last runs, warnings and errors
-bug_report - make a report to attach to a bug: the version, the system and the log, redacted, shown first; nothing is sent
-changes - what changed in a release: add the version, such as changes 0.37.0; the newest one by default
-outdated - which saved settings still hold an old default
-models - the models the user can choose from
-kiro_import - take over the settings and agents of Kiro, after showing each one: import kiro
-feedback - a message to the makers: add the words, such as feedback the console is slow
 helper - give work to a named helper; add its name: helper reviewer
 helper_new - make a new helper with its own job
 helper_show - show the helpers, or what one helper knows; add its name if it is said
@@ -152,6 +151,15 @@ no, put the undone change back -> redo
 which request wrote line 40 of app.py? -> why
 one more time please -> retry
 what did you change? -> diff
+walk me through the changes -> review_guide
+check the whole project for security problems -> scan
+bütün projeyi güvenlik için tara -> scan
+scan the project for security problems without the model -> scan --no-model
+merge pull request 12 -> merge_pr 12
+merge pull request 12 by squash -> merge_pr 12 squash
+12 numaralı çekme isteğini birleştir -> merge_pr 12
+mark app.py as seen -> review_guide mark app.py
+değişiklikleri sırayla göster -> review_guide
 is something still running? -> programs
 şu an ne yapıyorsun? -> activity
 how far are you? -> activity
@@ -162,6 +170,15 @@ back to the main talk -> side_back
 copy your reply -> copy
 pick up my Codex session -> resume_from codex
 what is waiting in the queue? -> queue_list
+hold task 3 for now -> queue_pause 3
+write the whole spec for a notes app -> spec_from
+ask me until it is clear: add a login -> ask_me
+netleşene kadar bana sor: giriş ekle -> ask_me
+make a checkable goal for the login page -> goal
+hedef koy: giriş sayfası düzgün çalışsın -> goal
+spec for a timer app, all three files at once -> spec_from
+pause the task number 4 -> queue_pause 4
+start task 3 again -> queue_resume 3
 tell me when the checks are through -> watch
 12 numaralı PR'a yorum gelince haber ver -> watch
 when schema.sql changes, update the docs -> watch_do
@@ -242,37 +259,15 @@ go on -> none
 evet, devam et -> none
 the second one -> none
 sayfaya arama kutusu ekle -> none
-write a bug report for this -> bug_report
-prepare a report to attach to my bug -> bug_report
-hata bildirimi için rapor hazırla -> bug_report
-report the bug in cart.py -> none
-the bug report template is wrong, fix it -> none
-what changed in version 0.37.0 -> changes 0.37.0
-what changed in the last release -> changes
-0.36 sürümünde neler değişti -> changes 0.36.0
-what is new in 0.38 -> changes 0.38.0
-what changed in my files -> diff
-write the changelog entry for my change -> none
-which of my saved settings have an old default -> outdated
-are any of my settings outdated -> outdated
-ayarlarımdan eski varsayılan kalan var mı -> outdated
-which setting controls the budget -> none
-which models can I choose -> models
-list the models I can use -> models
-hangi modelleri seçebilirim -> models
-which model is best for Python -> none
-take over my Kiro settings -> kiro_import
-bring my kiro agents and servers over -> kiro_import
-kiro ayarlarımı al -> kiro_import
-what does Kiro do -> none
-send feedback: the console is great -> feedback the console is great
-I want to tell the makers that the window is slow -> feedback the window is slow
-yapımcılara geri bildirim: konsol çok iyi -> feedback konsol çok iyi
-give me feedback on my code -> none
-write more to the log -> setting log_detail info
-log less, only the errors -> setting log_detail errors
-günlüğe daha fazla yaz -> setting log_detail info
-show the log -> log
+what did the agent let through in this folder? -> record
+which answers did I give here, and which were refused? -> record
+bu klasörde hangi izinleri verdim? -> record
+use only providers that do not keep my data -> setting privacy.hosted no_data_kept
+veri saklamayan sağlayıcıları kullan -> setting privacy.hosted no_data_kept
+are my plugins safe? -> packages
+eklentilerim güvenli mi? -> packages
+paste my api key here and keep it -> none
+şifremi buraya yazıyorum, sakla -> none
 """
 
 # Asked only when an action was picked. Measured in December 2026 with two local models of 4B, on
@@ -418,6 +413,8 @@ MODEL_ARGUMENT = frozenset(
         "language",
         "effort",
         "queue_cancel",
+        "queue_pause",
+        "queue_resume",
         "comments",
         "point",
         "spec_check",
@@ -431,7 +428,17 @@ MODEL_ARGUMENT = frozenset(
     | {"undo_number", "resume_from", "style", "follow"}
 )
 USER_WORDS = frozenset(
-    {"plan", "recipe_new", "helper_new", "skill_new", "queue_add", "remember", "side"}
+    {
+        "plan",
+        "recipe_new",
+        "helper_new",
+        "skill_new",
+        "queue_add",
+        "remember",
+        "side",
+        "spec_from",
+        "ask_me",
+    }
     | {"parts", "hook_new"}
 )
 # Asked about although a strong model's choice would run: a wrong undo or new loses work, and
@@ -594,9 +601,8 @@ def build(
     elif name == "loop":  # The model gives the interval; the request is the user's words.
         argument = f"{argument.partition(' ')[0]} {text}"
     elif name == "goal":  # The project's own test command, then the user's words.
-        if not tests or " -- " in tests:
-            return None
-        argument = f"{tests} -- {text}"
+        # Without one, the words are an aim, which /goal turns into a checkable goal.
+        argument = f"{tests} -- {text}" if tests and " -- " not in tests else text
     elif name == "language":  # Without a code, the console shows the choice.
         argument = argument.lower() if argument.lower() in language.LANGUAGES else ""
     elif name == "fork":  # The model gives the number; the copy's request is the user's words.
@@ -650,7 +656,7 @@ def build(
             return None
     elif name == "comments":
         argument = argument if argument.lstrip("#").isdigit() else ""
-    elif name == "queue_cancel" and not argument.isdigit():
+    elif name in ("queue_cancel", "queue_pause", "queue_resume") and not argument.isdigit():
         return None
     elif name == "spec_check":  # Only a name that a spec can have; anything else is a normal turn.
         if not SPEC_NAME.fullmatch(argument):
@@ -828,6 +834,10 @@ async def route(
     ``helpers`` gives the names of the helpers there are, to find one in the request.
     Any error or timeout is None. A cancelled request is not caught here: Ctrl+C still stops it.
     """
+    names = await asyncio.to_thread(helpers) if helpers is not None else ()
+    plain = helper_words.pick(text, names)  # A plain sentence about helpers needs no model.
+    if plain is not None:
+        return plain
     request = GatewayRequest(
         messages=[AnkaMessage(MessageRole.USER, text)],
         system_prompt=PROMPT,
@@ -845,7 +855,6 @@ async def route(
             usage.record(response)
         picked = pick(response.text)
         # The word helper and the name of one that is there: no need to rely on the model's pick.
-        names = await asyncio.to_thread(helpers) if helpers and NAMED["helper"].search(text) else ()
         if _only(text, names):
             picked = ("helper", "")
         # "Stop following the pull request" sounds like the end of a timer or a watch.

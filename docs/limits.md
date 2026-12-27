@@ -11,6 +11,15 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.38.
 | Limits in new code | Only comparisons, `and`/`or`, and defaults are tried the other way, a few per change. Some tries mean the same as the code, which costs a needless question to the model. |
 | Standing orders | `anka always run` is one process per user and must be started by the login item. It looks every 30 seconds, so an order is up to 30 seconds late. A `when` watch takes its first look as the baseline, and that baseline is lost when `always run` restarts. Telegram news is not held back by quiet hours yet, and what `anka work` holds back is lost when it ends before they are over. Orders run only while the computer is awake; a sleeping computer runs a missed order once, when it wakes. The login item starts at the next login: nothing starts it now. Only macOS, Linux with systemd, and Windows with schtasks are written; their item was checked as text, not installed. |
 | Page steps | `use_page` clicks and types in headless Chrome, one page at a time. It has no drag and no hover, and it does not play inside frames. A dialog is answered with OK. The cover check looks only at the one element a step acts on, so other overlaps are not checked. A page that never rests is left after five seconds. A kept test of a page on this computer runs in a turn only while a server that Anka started in the conversation runs. |
+| A silent run | The notice after two minutes of silence counts events, not time spent on the model's side: a model that thinks for ten minutes without a single event is told once and not stopped. Anka does not stop it by itself. |
+| Questions one at a time | `/ask-me` asks at most five questions, one at a time, and drops a repeat; "enough" ends it. The model decides what to ask, so it can ask what the code already says. Not tried with a real model. |
+| A checkable goal | `/goal <aim>` (`anka/agent/goal_check.py`): the model proposes one sentence and one command, refused by the danger rules, run once to show it fails now. The command may still check the wrong thing, and a passing command is only a proof that the goal's command works, not that the goal is right. Read both before you say yes. |
+| A quick spec | `/spec quick` gets the three files from one model reply, so a small model may write thin requirements: read them before you say yes. Not tried with a real model. |
+| A design to start from | Only a text design file, or a picture when the model can see pictures, is accepted by the check. The design does not yet start a spec. |
+| Long plans | A task with many steps runs in one conversation, which the model shortens by a summary when the window is 70% full (`Agent.compact`); each stage in a fresh conversation was not built, since that summary already keeps the user's requests word for word. Not measured on a long real run. |
+| Comments on a plan | The plan of plan mode is commented by its numbered steps; a plan without numbers takes comments on the whole. The go holds only for the plan shown. The button in the window was not tried in a real window yet. |
+| Waiting for you | With `unattended.ask` set to `park`, an unattended task that needs an action of yours waits, and keeps its copy of the work with a record of its steps. The answer goes on in that copy, and each kept step is checked again before it counts. A copy that is gone or damaged starts the task again, and says so in one line. Only a command outside the sandbox, an edit that a rule asks about, and a rule that asks are parked; a yes covers that one edit or command, and a package that is refused is not parked. Marked steps in a plan do not park yet. A parked task gives one desktop notice with its name and its question; the desktop window lists the question and takes the answer; there is no message to your phone. |
+| Pausing a task | A paused task keeps its copy and its steps; when resumed it goes on in that copy, and each kept step is checked again before it counts. What you changed meanwhile is taken up, or joined when you and the task changed different lines of a file. For the same lines the task asks you, and nothing is overwritten. In a project without Git every file that both changed is such a question. Nothing it had written is applied, since changes are applied only as a whole after their tests pass. |
 | Taking back an earlier request | `/undo N` works only when no later request built on the same lines; otherwise it changes nothing. After it, go back to an Anka older than 0.32 only with care: that version does not know such a take back. |
 | Background commands | A request ends only when its background tests and commands that may change files have ended; Esc stops them. Keeping the computer awake was tried on macOS only. |
 | Second look | The same model judges its own patch, so it can miss mistakes or raise false alarms. Off by default. |
@@ -27,6 +36,15 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.38.
 | Sub-agents | At most six per request. A local model works on their tasks one after the other. |
 | `/goal` | The command runs in the sandbox, so it cannot need the network. Anka notices when the work changed the script that the command starts, but not what that script reads in turn. |
 | `anka review` | Only committed changes, up to 150,000 characters of diff. Tried with stand-ins for GitHub, not yet on real pull requests. |
+| `anka review-guide` | Orders Python files by their imports, and JavaScript or TypeScript by relative imports found with a pattern (a comment can match); other languages keep path order. Not tried on a real pull request. |
+| Proof of a security finding (`anka/review_proof.py`) | Wired into `anka review` and `/review`: a finding is `proven` or `guess`. Only for a branch review; a pull request from others is never run. Only Python lines are traced; other files stay guesses. Not tried with a real model yet. |
+| Label review | The label workflow is written and tested as a file; it has not run on GitHub yet. |
+| `anka merge` | Only GitHub, through the GitHub CLI; not yet tried on a real pull request. A branch GitHub does not call clean is never merged, UNSTABLE included. |
+| `anka scan` | The model judges each place once, and a real one may get a proof test. Patterns look at one line, so a finding can be a false alarm; a model can be wrong either way. Not tried against a large real project or a real model. |
+| Code hosts (`anka/code_host.py`) | GitHub through its CLI, as before. GitLab: read a merge request and post a review, against a stand-in server only; not tried against gitlab.com. The token is read from `GITLAB_TOKEN` only, not from the key store. A GitLab of one's own is named only in `GITLAB_HOST`; the settings file is not read for it yet. Bitbucket and Azure: see their rows. |
+| Bitbucket (`anka/host_bitbucket.py`) | Not tried against the real service. Reads and reviews a pull request; each comment is a separate comment, not one review; no merge. The token comes from `BITBUCKET_TOKEN` only. |
+| Azure DevOps (`anka/host_azure.py`) | Not tried against the real service. Reads and reviews a pull request as threads; no merge; the organization address is dev.azure.com only (no older visualstudio.com addresses are tested). The token comes from `AZURE_DEVOPS_TOKEN` only. |
+| GitLab (`anka/host_gitlab.py`) | Not tried against the real service. Only reviews and reads a merge request; no merge, no issues, no CI. |
 | `anka acp` | Not tried in a real editor yet. |
 | Notes | Kept by the path of the project, so a moved project starts without them. Anka 0.32 and older drop the notes that carry a proof when they write the file. |
 | `/when` | Works only while the console is open, and ends after 24 hours or 20 starts. It cannot watch web addresses. A command to watch needs the sandbox. |
@@ -36,6 +54,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.38.
 | `/all` | A queued task cannot be cancelled there; `anka queue cancel` does. |
 | Commands in other languages | The help screens (`anka --help` and each command's `--help`), option names and option descriptions stay English, as do the messages that Click and Typer write themselves, such as `Usage:` and `Missing argument`. Commit messages, GitHub comments and the requests sent to models stay English. Task status words in `anka run` and `anka work` output are translated, but a value that a plugin or a model wrote is shown as it is. |
 | `anka telegram` | Telegram itself can read the messages, and they are not end-to-end encrypted. Messages sent while Anka is not running are not answered. Tried with a fake Telegram server only, not yet with a real bot. Stop reaches the queue only, not repeated tasks. A news message can be up to about 10 seconds late. `off` deletes the token here; only BotFather can revoke it. |
+| Console actions by plain words | The tool names 30 actions; the others are found by `other`, from the words of their names, descriptions and examples, and by one short question to the model when those do not decide. Measured once with the local model hezarfen-llama3-2-16k on 32 sentences: 14 right, 15 before the change; near misses (requests for code work) were 0 of 8 right, and such a request can still start a step that changes files, as it could before. A step the user did not name in words is not checked again by the route. |
 | Languages of the console | Translations other than Turkish and English were written by a model and not yet read by native speakers. Corrections are welcome in `anka/cli/languages`. Languages written from right to left are missing. |
 | MCP servers | `/mcp add` reads commands, addresses and JSON by rules only; plain words are refused, not given to the model. Only a program on this computer, or a launcher such as `npx`, `uvx` or `python`, or a path, is accepted. A key is only kept out of the file when it is written as a variable; the console does not keep keys for servers. The built-in list was checked in December 2026: each package and address exists. The servers themselves were not all tried. Questions from a server were tried with a local fake server and a stand-in screen, not in a real terminal with a real server. `/config` cannot change servers; only `/mcp add`, `remove` and `restart` do. |
 | Pages | `look_at_page` sees the page as a headless Chrome shows it one second after the load event. Scripts that wait longer, clicks, logins, and hover states are not covered. Layout checks find only width and cut-off text; overlapping elements are not checked. |
@@ -70,6 +89,16 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.38.
 | `anka usage` | Requests that fail or are stopped midway are not counted, although a provider may bill them. It is no invoice. |
 | Own model servers | They count as free unless you state their prices, so a budget does not stop them. |
 | A killed `anka work` | A worker whose process has gone is recognized at once; a pid that another program has since taken looks alive until the 60-second heartbeat runs out. |
+| Talking while Anka works | A message typed meanwhile reaches the model at its next step, as before; no extra note was kept: three such notes (answer first, pointer to the last answer, reminder of the open work) were measured with a small local model on twelve scripted talks in three rounds and did not change the passes (16 of 36 with them, 18 of 36 without, the difference only in a talk without a message during work). |
+| Long conversations | A summary made without a model, used when no model gives a usable one, keeps the requests word for word only as far as the window allows; longer requests are shortened, and what the model saw is still in the saved conversation. A summary is accepted only if it is not empty and not far shorter than what it replaces. Kept results are stored up to 2 MB each. They go with their conversation when `/resume delete` removes it. |
+| Notices | On Windows a notice is only the bell: no desktop notice is sent there yet. The result text counts tests only from the summary lines of pytest and jest, so a runner with another format says "tests passed" without a number. A sound on Linux needs a `notify-send` whose help names `--hint`; without one the bell rings. |
+| Helpers | The goal has no command: it ends when no follow-up is left, a round fails, or 5 rounds are done. Two windows at once are kept apart by a lock file; a task "doing" whose process has ended is open again at the next run of that helper. Secrets are caught by pattern, so a word with a colon can be refused by mistake. `/helper new` writes the file from the model's words: read it before you say yes. The notes of a helper are shown to `ask_agent` only, not to other runs. The cost on a helper's page adds up the runs of its tasks as Anka counted them; a run that fails before any model call shows none. The page does not list skills yet. A moved helper keeps its file, notes, goal and open tasks, not its finished tasks or their cost; it is moved by `anka helper export` and `anka helper import`, the console and the plain sentences above, and a helper of a plugin cannot be moved. `/helper all` costs what its helpers spend; its joint answer is one more model call that is not counted in the helpers' budget. Its helpers read the project and their notes; no answer changes a helper's notes or tasks. The plain sentences cover the phrasings above only; other words go to the model, which may not pick the action. A helper cannot search its own notes: all of them, at most 40, go into each of its runs. A helper run from the command line or the console has no parent agent, so its file's servers are not granted there; a `write` sub-agent keeps the default tools of its mode. MCP tools of a helper have not been tried against a real server. | There is no model for a small question yet: the kinds are plan, write, review and subagents. Stopping a sub-agent or a background helper goes by its number or, for a background helper, the one that runs; a repeat is refused only when the task text is the same after spaces and case are ignored, not when it means the same. The plain sentences for the helpers are in English and Turkish only. |
+| Comments that start work | `anka watch --comments` reads the comments of Python by its tokens, and of a few languages with `#` or `//` at the start of a line; there, a line of a long string that begins with the sign counts as a comment. A comment behind code and a block comment are no requests. Git is asked for the history of the file; when that takes more than 10 seconds, the comment is not started. A patch put in with `git apply`, or another program that writes into the folder, can still start a request; a change waits for your yes. |
+| Parts | The model says which files each part touches, and may be wrong: then two parts can conflict, nothing is brought in, and `/parts again` does the later one anew. The parts start from your last commit, so uncommitted changes are not in them. A plan has six parts at most, and a new goal replaces the last plan; the copies of the old one stay. |
+| Backup | Keys are found by their shape, by the word in front of them, and by the variables of this computer; a password in a plain sentence of a conversation is not found. Files with keys, and the trust you gave to projects, are not in a backup, so on a new computer you enter and give them again. |
+| Window | Hiding on close was tried on macOS only. While the window is hidden there is no icon for it: `anka desktop` brings it back. |
+| Recipes | A step without `agent` changes files: it runs alone, even when it does not need the others. The project's tests judge it as they judge any task, and its `check` comes on top of them; a step with a `check` may also run in a project without tests. On Windows a `check` has to be a Python command, such as `python -m pytest -q`, because only those run in the sandbox there. A failure gives the next try its output, as often as `tries` says; a step that still fails is taken back newest change first. A change that cannot be taken back (the files changed meanwhile) is kept and said so. In the console each writing step is one turn of the chat: `/undo` takes back the latest turn only, so a step that needed several tries has several checkpoints, and undoing an older one is by hand. `/recipe new` and `anka recipe new` write a recipe from words; the model may write a file that does not do what was asked, so read the plan before you say yes. |
+| Plan comments | Steps are the numbered lines of the plan, so a plan without numbers gets only comments on the whole plan. A comment typed while the plan is being made again waits for that turn to end. The desktop window and editors (ACP) keep a plan in memory too: a restart loses it. Their go is the same rule as the console's, and the window shows only one button under a finished plan. |
 
 ## The sandbox on Windows
 
@@ -185,8 +214,6 @@ after you said yes to that file. Where it cannot hide them:
   listed; `Ctrl+T` and `Ctrl+O` show them. A timer for a long command is in the panel.
 - The time after the answer is shown as the console has always shown durations (`12.3s`, `2m 05s`),
   not in words such as "12 sn".
-- The look `appearance` can be saved only once this version knows that key in the settings. Until
-  then `/theme light` lasts for the console session, and the console says so.
 - `system` reads the terminal background only from `COLORFGBG`, which some terminals set. Otherwise
   it uses colors that read on both white and black, which are not the bright colors of the dark
   look; `/theme dark` brings those back.
@@ -215,3 +242,129 @@ after you said yes to that file. Where it cannot hide them:
   would be installed.
 - With `online`, the names are sent before the question whether the command may run.
 - Lock files are read with simple text rules, not with full parsers.
+
+## The record of calls
+
+- `/record` is kept by Anka on your computer, and only you can read it. Anyone who can write your
+  data folder can change it; it is no proof against an administrator or a program you run outside
+  Anka.
+- Only the name of a call and its command, path or address are written, cut short and masked. A
+  command that hides a key in its own text, or a key that no name shows, may still appear once.
+- A line cut off by a crash is skipped by the reader. Nothing is sent anywhere.
+
+## Answers that last
+
+- "Yes, for an hour", "for a day" and "until Anka is closed" are kept by your data folder, judged
+  by the latest time Anka has seen, so a clock set back does not extend them. A clock set forward
+  ends them early; nothing is extended by it.
+- "Yes, and stop asking about files in a folder" covers only the files directly in that folder, not
+  its subfolders. It never covers a deletion, a file a rule of your settings asks about, or a file
+  with a warning from the package check. Edits in a folder stop being asked about in ask mode only.
+- A request that /undo cannot take back, such as a reset of Git, is asked each time: no "always" is
+  offered for it.
+- "Yes, always" counts at once. A rule you want to check first can be tried for a week with
+  `/permissions try RULE` (for example `/permissions try write:pytest -q`): while on trial it does
+  not count, each call it would have allowed is counted, and `/permissions` shows the count. After
+  the week you are asked again, and a yes then makes it count. An "always" at any time ends the trial
+  and counts at once. A rule that is already allowed for
+  good cannot be put on trial; take it back first. A timed yes ("for an hour") counts even beside a
+  trial.
+- "Yes, for 4 hours: every command in the sandbox" lets commands that may change project files run
+  without a question for four hours. Commands with full access, commands that reach outside the
+  sandbox, deletions and commands /undo cannot take back are still asked. Each such command shows the
+  minutes left; `/permissions` shows the same time.
+
+## Known bad add-ons
+
+- An add-on whose name, source or file is on the list is not installed, and an update that brings
+  one in is refused. The list is `known-bad-add-ons.txt` in your data folder (lines `name:`,
+  `source:` or `file:` with a SHA-256), plus the entries shipped with Anka. The shipped list is empty
+  for now: Anka does not yet ship a checked list, so the check only knows what you write down.
+- Nothing is sent anywhere for this check. A bad add-on that is not on the list is not found.
+
+## Hosted models and your data
+
+- Anka does not know what a provider keeps. The answer is what you write in `privacy.providers`;
+  the shipped table is empty, so a provider is "unknown" until you say so.
+- The setting is checked for every request, wherever it comes from: the console, helpers, `anka run`,
+  reviews, the editor and the desktop. A model it refuses is not sent to, including each source the
+  free chain may move to. The refusal says which setting it is.
+- The setting is read from your own settings file only; a project's file cannot loosen it. A file
+  that cannot be read counts as `no_data_kept`.
+- The desktop still lists the models of all your keys; the list is not yet filtered, but a request
+  to a refused model is refused.
+
+## Saved secrets
+
+- Today the store is useful only for commands that need no network: a command that calls an API
+  with a token is refused with the secret. Network access per host with a secret is not built.
+- A value is saved only in the system's key store. Without one, nothing is saved, and
+  `anka secret` says so. Tested here with a file-backed store standing in for the key store, and
+  with the null store; the macOS keychain, Linux secret service and Windows store were not tried.
+- Only a sandboxed command without network gets a secret; a command that needs the network, or runs
+  with full access, is refused with the secret. The model sees the name, never the value.
+- Saving a value is a terminal command, `anka secret set NAME`, not a sentence in the console: a
+  typed value would be shown in the input and in the history.
+- Every tool's text is masked for the exact value: what a command prints, what a file says, what a
+  page or a search gives. A command that changes the value first (encodes it, reverses it, or
+  writes it in pieces, such as one character a line) is not found, and its text can show. After a
+  command ends, each file it changed is checked for the value and named, by its name only, when it
+  holds one. A file changed by the agent's own edit tools is not checked.
+- A value is read from the key store once per session, at the first tool result. A value saved
+  while the session runs is added when it is used. Without a key store nothing is read, and the
+  calls go on.
+## Notes about you
+
+- Notes about you (all your projects) are listed, changed and removed in `/memory`, but `/memory check` does not look at them: nothing in a project shows that one is gone or doubled.
+- `/memory history` and `/memory restore` cover the project's notes only.
+- They are not searched by meaning; the whole list is in the model's instructions, up to 20 notes.
+- Pointing back finds words by shared word beginnings, not by meaning: "the price" does not find "cost". Only the newest 200 conversations of the folder are searched, and a conversation over 20 MB is skipped. Turkish endings are cut by the first five letters, so a short word can match a different one.
+
+## Folders outside the project
+
+- `/folder` searches text only, and only the folders you add. Office files, PDFs and documents are not read yet.
+- The model searches these folders only with the search tool's `where: added`, as plain words that must all be on one line; a search with no `where` never reads them. Office files and PDFs are not read.
+- Up to 2,000 files and 300 KB a file are read per search; `find` shows at most 50 lines.
+- `/sources` lists folders first and pages after them, and numbers them in that order; the old `/source` and `/folder` keep their own numbers.
+- The plain sentences (`/sources`, `/forget`, `/memory about`, `/memory personal`, `/rule`, `/skill`, `/overview`, `/guidance`) are matched by fixed patterns in English and Turkish only, and not in the other languages. Other wordings go to the model, which cannot run these commands: it is not told about them.
+- `/forget` matches words against each note's text; when several notes hold the words, it asks which one. A note can be taken back with `/memory history`.
+- Guidance is fitted to a quarter of the model's window, in characters at four to a token; the window of a model that does not report one is taken as 32,000 tokens. The instruction files keep their own fixed limit of 60,000 characters, which does not depend on the window.
+
+## Web pages as sources
+
+- A page is read as text only (scripts and styles are left out); pictures, tables and logins are not. Redirects to another address are not followed.
+- Pages are not read again on their own; `/source update` needs your yes.
+- The model searches kept pages only through the same `where: added` search, in the text kept when you added them; it never fetches a page while searching.
+
+## Finding memories by meaning
+
+- Only with an embedding model that Ollama on this computer has installed; without one, `/memory find` is word search only.
+- The vectors are made again on every search (no cache). The score cut-off is set by hand and not measured yet.
+- Only the notes are searched, not conversations or files.
+
+## Rules loaded by name
+
+- `/rule` loads a rule into the conversation as reference text, not as project instructions. It is a message in this conversation, so it is saved with it and can be shortened by a summary; it is not part of the instructions the model gets at the start.
+- A rule that fits the request is not loaded by itself yet; only the name starts it.
+
+## Adding one skill
+
+- `/skill add` takes a local folder only. Adding a skill from a repository address is not done yet; `anka plugin add` still takes a whole repository.
+- The skill's scripts run only as the agent's own commands run, under the same permissions. Adding a skill does not run anything.
+
+## A skill's own server
+
+- The server is asked for with `/skill server` only; nothing starts when a skill is loaded or added.
+- A skill of a plugin takes the plugin's name with a colon, which a server name cannot have; such a skill is refused for a server.
+
+## Guidance from web addresses
+
+- Only the accepted text is given to the model, under its own heading; a proposal never is.
+- A page that is fetched is read as text only, the same as a web source; redirects to another address are not followed.
+- Nothing is fetched again on its own; `refresh` needs your yes.
+
+## Standing overview
+
+- The overview names files and commands only; it does not describe code, and `/init` does not write it yet.
+- It is not rewritten on its own; `/overview` needs your yes each time.
+- Only the first 5,000 files count, and only the first 40 top-level names are listed.

@@ -13,7 +13,7 @@ from prompt_toolkit.output import DummyOutput
 from rich.console import Console
 
 from anka.agent.prompts import CONSOLE_NOTE
-from anka.agent.tools import USE_CONSOLE_SPEC
+from anka.agent.tools import USE_CONSOLE_SPEC, console_spec
 from anka.cli import actions, language
 from anka.cli import shell as shell_module
 from anka.cli.commands import COMMANDS
@@ -62,8 +62,28 @@ def shell(tmp_path, monkeypatch):
 
         return run
 
-    for name in ("/usage", "/plan", "/goal", "/undo", "/mode", "/status", "/resume"):
+    for name in (
+        "/usage",
+        "/plan",
+        "/goal",
+        "/undo",
+        "/mode",
+        "/status",
+        "/resume",
+        "/rename",
+        "/desktop",
+    ):
         monkeypatch.setitem(console.handlers, name, recorder(name))
+
+    # The route's question for "other", answered by the test: None when the words are not clear.
+    console.route_answer = None
+    console.route_asked = []
+
+    async def ask_route(words):
+        console.route_asked.append(words)
+        return console.route_answer
+
+    console.agent.toolbox.console_ask = ask_route
 
     def run(text):
         console.console.file.seek(0)
@@ -173,7 +193,8 @@ def test_unknown_action_and_bad_arguments_are_refused(shell):
     )
     shell.run("do it")
     text = "\n".join(shell.agent.gateway.results())
-    assert "unknown action" in text and "longer than 300" in text and "one line" in text
+    assert "No console action means this" in text and "longer than 300" in text
+    assert "one line" in text
     assert shell.ran == []
 
 
@@ -242,12 +263,23 @@ def test_every_action_is_an_existing_command(shell):
     assert actions.describe("queue_add", "fix it") == "/queue add fix it"
     assert actions.describe("export", "../secret") == "/export"
     assert actions.describe("loop_stop", "") == "/loop stop"
-    assert set(actions.FREE_FIRST) <= set(actions.ACTIONS)
+    assert set(actions.FREE_FIRST) <= set(actions.SHORT) <= set(actions.ACTIONS)
+    assert len(set(actions.SHORT)) == len(actions.SHORT) == 30
+    assert actions.OTHER not in actions.ACTIONS
 
 
-def test_the_tool_stays_short_for_every_request(shell):
+def test_the_tool_stays_short_and_its_size_does_not_grow_with_the_actions(monkeypatch):
     size = len(json.dumps(USE_CONSOLE_SPEC))
     assert size // 4 < 800
+    before = json.dumps(console_spec(), sort_keys=True)
+    extra = {
+        f"made_up_{number}": actions.Action("/made", "", actions.SHOW, f"made up {number}")
+        for number in range(200)
+    }
+    monkeypatch.setattr(actions, "ACTIONS", {**actions.ACTIONS, **extra})
+    assert json.dumps(console_spec(), sort_keys=True) == before
+    names = USE_CONSOLE_SPEC["parameters"]["properties"]["action"]["enum"]
+    assert names == [*actions.SHORT, actions.OTHER]
 
 
 def test_help_and_welcome_say_plain_words_are_enough(shell):
@@ -280,8 +312,8 @@ def test_a_coding_turn_in_the_console_is_unchanged(project):  # noqa: F811
     assert "return sum(items)" in (project / "cart.py").read_text(encoding="utf-8")
 
 
-def test_a_goal_needs_its_command():
-    assert actions.problem("goal", "keep going until the tests pass")
+def test_a_goal_needs_what_must_be_true_or_its_command():
+    assert not actions.problem("goal", "keep going until the tests pass")
     assert actions.problem("goal", " -- fix them") and actions.problem("goal", "")
     assert not actions.problem("goal", "pytest -q -- fix them")
 
@@ -346,3 +378,108 @@ def test_update_the_spec_in_plain_words_reaches_the_spec_update(shell, monkeypat
     asks([[call("use_console", action="spec", argument="update cart")]], shell)
     shell.run("update the spec cart, I changed a requirement")
     assert seen == ["cart"] and shell.questions == []
+
+
+def test_other_with_one_clear_meaning_runs_as_if_the_model_had_named_it(shell):
+    asks(
+        [
+            [
+                call(
+                    "use_console",
+                    action="other",
+                    argument="which model and which settings are in use",
+                )
+            ]
+        ],
+        shell,
+    )
+    shell.run("which model am I using?")
+    assert shell.ran == [("/status", "")]
+    assert shell.route_asked == [] and shell.questions == []
+
+
+def test_other_starts_no_work_from_shared_words_alone(shell):
+    asks([[call("use_console", action="other", argument="commit the changes")], "Sure."], shell)
+    shell.run("what would commit the changes?")
+    assert shell.route_asked == ["commit the changes"]  # The rules alone would have started it.
+    assert shell.ran == []
+    assert "commit" in "\n".join(shell.agent.gateway.results())
+
+
+def test_other_asks_the_route_when_the_words_do_not_decide(shell):
+    shell.route_answer = ("usage", "")
+    asks([[call("use_console", action="other", argument="xyzzy plugh")], "Sure."], shell)
+    shell.run("xyzzy plugh")
+    assert shell.route_asked == ["xyzzy plugh"]
+    assert shell.ran == [("/usage", "")]
+
+
+def test_other_keeps_the_question_of_an_ask_action(shell):
+    shell.route_answer = ("resume", "")
+    asks([[call("use_console", action="other", argument="xyzzy plugh")]], shell)
+    shell.answer = ""
+    shell.run("xyzzy plugh")
+    assert shell.questions[0][0] == "Carry out /resume?"
+    assert shell.ran == []
+
+
+def test_other_names_two_or_three_candidates_and_runs_nothing(shell):
+    asks([[call("use_console", action="other", argument="what do you remember")], "Sure."], shell)
+    shell.run("what do you remember?")
+    text = "\n".join(shell.agent.gateway.results())
+    assert "More than one console action may mean this" in text
+    assert "memory_list" in text and "remember" in text
+    assert shell.ran == []
+
+
+def test_other_without_a_match_says_so_and_names_help(shell):
+    asks([[call("use_console", action="other", argument="xyzzy plugh")], "Sure."], shell)
+    shell.run("xyzzy plugh")
+    text = "\n".join(shell.agent.gateway.results())
+    assert "No console action means this" in text and "/help" in text
+    assert shell.ran == []
+
+
+def test_a_named_action_outside_the_short_list_is_still_accepted(shell):
+    asks([[call("use_console", action="rename", argument="login work")]], shell)
+    shell.run("rename this chat to login work")
+    assert shell.ran == [("/rename", "login work")]
+
+
+def test_a_name_that_is_no_action_is_read_as_the_users_words(shell):
+    asks(
+        [
+            [
+                call(
+                    "use_console",
+                    action="show",
+                    argument="which model and which settings are in use",
+                )
+            ],
+            "Sure.",
+        ],
+        shell,
+    )
+    shell.run("which model am I using?")
+    assert shell.ran == [("/status", "")]
+
+
+def test_other_reads_turkish_words_and_refuses_a_long_or_two_line_argument(shell):
+    asks(
+        [[call("use_console", action="other", argument="masaüstü uygulamasını aç")], "Sure."],
+        shell,
+    )
+    shell.run("masaüstü uygulamasını aç")
+    assert shell.ran == [("/desktop", "")]
+    asks([[call("use_console", action="other", argument="x" * 301)], "Sure."], shell)
+    shell.run("do it")
+    asks([[call("use_console", action="other", argument="one\ntwo")], "Sure."], shell)
+    shell.run("do it")
+    text = "\n".join(shell.agent.gateway.results())
+    assert "one line of plain words" in text and shell.route_asked == []
+
+
+def test_one_shared_word_alone_does_not_decide(shell):
+    asks([[call("use_console", action="other", argument="rewind")], "Sure."], shell)
+    shell.run("rewind")
+    assert shell.route_asked == ["rewind"] and shell.ran == []

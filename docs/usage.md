@@ -93,9 +93,21 @@ languages of the console, and Anka does what the matching command would do:
 - "keep at it until the tests pass" asks first, then runs `/goal pytest -q`
 - "run the tests every 5 minutes" asks first, then runs `/loop 5m ...`
 - "look my changes over for bugs" runs `/review`
+- "add this folder /path/to/docs" and "add this page as a source https://..." run `/sources add`
+- "search my sources for invoice" runs `/sources find invoice`
+- "what do you remember about me?" runs `/memory about`
+- "forget that" asks which note, then removes it; "remember this for all my projects: short answers" asks first, then runs `/memory personal`
+- "load the rule style-guide", "add this skill ~/skills/x", "write a project overview" and "use the guidance at https://..." run `/rule`, `/skill add`, `/overview` and `/guidance add`
 
+These work in English and Turkish, and need no model. A sentence with no path or address, or
+with no rule name, is an ordinary request; so is "add a folder for tests".
 Anka shows the command it runs as `→ /command`, so you learn the command, and
 you can always type it yourself. Commands stay for those who like them.
+
+The model names the commonest of these itself. Any other command is found from the
+words of your request, by the names, descriptions and examples of the commands; when
+those do not decide, the same short question as for smaller models is asked. If no
+command fits, Anka says so, and `/help` lists them all.
 
 Smaller models, such as local ones, free ones, and models with mini, nano, small, lite or
 tiny in their name, or a size of 14b or less, pick the command less reliably. For a short
@@ -124,8 +136,9 @@ Each step appears above a prompt that stays open.
 
 | Key | Action |
 | --- | --- |
-| `Enter` while Anka works | Add to the request |
+| `Enter` while Anka works | Add to the request, read at Anka's next step. A message that says something for later conversations ("from now on", "never", "bundan sonra") is offered once as `/remember` |
 | `Esc` | Stop the current work |
+| (no key) | After two minutes with no news from the model or its tools, Anka says once that the run may be stuck: wait, or press `Esc`. The notice comes again only after new news and new silence |
 | `Shift+Tab` | Ask before edits, edit without asking, or plan only |
 | `/` | The most used commands; type a word after it to find one by what it does, in English or Turkish (`/back` and `/geri` find `/undo` and `/rewind`); `Tab` or `Enter` inserts, `Esc` closes |
 | `?` in an empty box | The keys, in place of the commands; any key closes the list and is kept |
@@ -152,20 +165,31 @@ Each step appears above a prompt that stays open.
 | --- | --- |
 | `/plan [request]` | Think a change through first, without touching files |
 | `/spec [new\|list\|run\|check] …` | Requirements, design, and tasks as files, and working through them; `check` tests each requirement; see below |
+| `/spec quick <name> <idea>` or `/spec from <sentence>` | Write the whole spec (requirements, design, tasks) in one model reply. Anka shows the three files and asks once; yes writes them, no writes nothing. `/spec from` takes the name from the first plain words of the sentence, such as "write the whole spec for a notes app" gives `notes-app`. `--design <file>` gives a text design file of the project as data; pictures are not read yet. Never overwrites a spec that has files |
+| `/ask-me <task>` | Asks one question at a time in the question box, with the advice selected; Enter takes it, a number or words answer it, "enough" or Esc ends the questions. Then the task goes on with the answers. Questions the code can answer are not asked. At most five |
 | `/review [branch] [focus]` | Look for bugs in the uncommitted changes, or in all since a branch |
 | `/commit [hint]` | Commit the current changes with a fitting message |
 | `/pr [hint]` | Open a pull request for the work on this branch |
 | `/ci` | Fix what the failed GitHub checks of this branch complain about |
 | `/comments [number] [everyone]` | Work through the open review comments of this branch's pull request |
-| `/init` | Write AGENTS.md: what Anka should know about this project |
-| `/remember <note>` | Note something for all later conversations |
-| `/memory [add\|remove\|edit\|check\|history\|restore] …` | The notes Anka wrote about this project; `check` looks for old ones, `history` and `restore` take a change back |
+| `/init` | Write AGENTS.md: what Anka should know about this project; at its end one line offers `/overview`, if the overview is not current |
+| `/remember <note>` | Note something for this project or for all your projects |
+| `/forget [words]` | Remove a note about this project or about you: the one these words name; otherwise a list asks which one. `/memory history` can take it back |
+| `/sources [add <path or address>\|find <words>\|update <number>\|remove <number>]` | The folders outside the project and the web pages you added, in one numbered list. `add` takes a folder (read only, never changed) or a web address (fetched once, after a yes; its text stays on this computer). `find` searches both; `update` reads a page again after a yes; `remove` stops using one. The numbers run over the folders first, then the pages. `/source` and `/folder` still work as before, with their own numbers |
+| `/guidance [add <address>\|accept <number>\|refresh <number>\|remove <number>]` | Project guidance from a web address. `add` fetches it once after your yes and keeps it as a proposal; `accept` makes it count for this project, after a second yes that shows the text and its size (characters, about tokens). What counts reaches the model only as far as a quarter of its window goes (about four characters a token), shared by all the addresses; a text cut short says so in `/guidance`. A page that is the same as the accepted one is no new proposal. `refresh` fetches again; a changed text waits for its yes and the accepted one stays until then. Up to five addresses; kept outside the project |
+| `/overview [check]` | Writes `PROJECT-OVERVIEW.md` into the project after your yes: the folders at the top, the languages by file ending, the manifests and the test and build commands it names. No model is used and no file text is copied. `check` says whether the project changed since it was written. A file of that name that Anka did not make is never replaced |
+| `/rule [number\|name]` | Lists rule files kept for you to name (Kiro manual, Cursor without `alwaysApply`, Windsurf manual, Cline files with no paths). A number or name loads one into this conversation as reference text, after a request has been sent; it never loads by itself |
+| `/memory [add\|remove\|edit\|check\|history\|restore\|find] …` | The notes about this project, then those about you for all projects, in one numbered list; `remove` and `edit` take either; `check` looks for old ones, `history` and `restore` take a change back; `find <words>` searches the words, and also by meaning when Ollama has an embedding model installed |
 | `/retry` | Send the last request again |
 | `/loop <5m> <request>` | Run a request again on a timer; `/loop` lists them, `/loop stop` ends it |
 | `/when <what> -> <request>` | Look at checks, a pull request, a file or a command from time to time; start the request when it changes; `/when stop` ends it |
 | `/always [add\|log\|pause\|resume\|remove] …` | Work at set times, also when this console is closed: `/always add at 09:00 mon-fri run the tests`; `/always` lists it |
-| `/goal <command> [-- task]` | Keep working until a command of yours succeeds; `/goal` shows it, `/goal clear` drops it |
+| `/goal <command> -- <task>` | Keep working until a command of yours succeeds; `/goal` shows it, `/goal clear` drops it |
+| `/goal <aim>` | A rough aim, without ` -- `, becomes one checkable sentence and one command. The command runs once in the sandbox and must fail now; then one yes starts the goal. A refused command, one that already passes, or one that could not run is never a goal |
 | `/diff` | Show uncommitted changes |
+| `/guide` | Changed files in reading order; `/guide mark FILE` remembers one as seen |
+| `/scan` | Scans the whole project: the rules, then the model judges each place; `/scan --no-model` runs only the rules |
+| `/merge` | Merge a pull request you name, once approved and its checks passed: `/merge NUMBER [merge\|squash\|rebase]` |
 | `/desktop` | Open Anka Desktop, a window for this project |
 | `/point <page> <selector> [note]`, `/point again` | Show Anka an element of a page, or tell what changed since; see below |
 | `/together [name...]` | Try the copies of this project together, then ask whether to bring them in; see below |
@@ -196,9 +220,9 @@ Each step appears above a prompt that stays open.
 | `/export [file]` | Save the conversation as a Markdown file |
 | `/usage` | Tokens, cost, and context of this session, and the totals of today and this month |
 | `/btw <question>` | A quick question about this conversation, with no tools. The answer is printed and not kept; its tokens count in `/usage` |
-| `/context` | Where the tokens of the next request go: prompt, instruction files, skills, tools, MCP tools, conversation. The split is an estimate |
+| `/context` | Where the tokens of the next request go: prompt, instruction files, skills, tools, MCP tools, conversation. The split is an estimate. It also names each instruction file in use and why it is there: your own file, a folder, or the files a rule matches |
 | `/clear` | Clear the screen |
-| `/queue [add\|every\|cancel] …` | List tasks for later, or add, repeat or cancel one |
+| `/queue [add\|every\|cancel\|pause\|resume] …` | List tasks for later, or add, repeat or cancel one; `pause` holds a queued task or stops a running one until `resume` puts it back, with nothing written |
 | `/work [1-8]` | Work through the queue without questions |
 | `/away [since]` | What finished, was decided, or waits for you since your last request, or since `3h`, `2d`, `yesterday` |
 | `/all` | Every conversation and task on this computer: what runs, what waits (first), what ended in the last 24 hours. Enter on a finished conversation of this project goes on with it |
@@ -215,11 +239,28 @@ Each step appears above a prompt that stays open.
 | `/mcp [add\|list\|remove\|restart]` | Tools from MCP servers. `/mcp add` adds one from a pasted command, an address or a JSON block, after a yes; `/mcp list` shows well-known servers made by others; `/mcp remove NAME` and `/mcp restart NAME` touch only that server; `/mcp` and `/mcp restart` work as before |
 | `/skills` | The skills Anka can use |
 | `/agents` | Your own agents, and the sub-agents of this session |
+| `/permissions` | What you allowed, and taking it back. Rules for an hour or a day show the time left. `/permissions try RULE` notes a rule for a week before it counts |
+| `anka secret set\|list\|remove NAME` | A secret a command may use as `$NAME` but the model never sees. The value is typed hidden in a terminal and kept in the system's key store; only a command in the sandbox without network gets it, and its output is masked |
+| `/config privacy.hosted no_data_kept` | Offer only the hosted models whose provider keeps nothing you send. Say per provider with `privacy.providers` (`keeps` or `does_not_keep`); a provider nobody has said about is not offered while this is on. Local models are always offered |
+| `/record` | The last calls and answers of this project: what ran, what was allowed, what was refused. Kept in your data folder, not in the project, about 1 MB with one older part; keys are masked |
+| `/skill server <name>` | Adds the server a skill brings (`server.json`, in the `mcpServers` shape). It goes through the same review as `/mcp add`: the program is shown and added only after your yes. Adding the skill does not add its server; the server takes the skill's name |
+| `/skill add <folder>` | Adds one skill from a folder that holds a `SKILL.md`, to your own skills folder. The name, the file count and the description are shown first; nothing is copied before your yes. A folder with links, a file that looks like a key, or more than 50 files or 1 MB is refused. Replacing a skill is not done; remove it first |
+| `/agents` | Your own agents, and the sub-agents of this session |
+| `/agents` | Your own agents, and the sub-agents of this session; a running one shows its seconds, last step and cost. `/agents stop 2` stops only sub-agent 2 and keeps none of its changes; the model is told not to start it again. Esc stops all |
 | `/permissions` | What you allowed for good, and taking it back |
 | `/config` | Configuration files and limits. `/config budget.max_usd_per_task 2` changes one value of your own `anka.yaml` after the schema has checked it, and shows the old one; `/config KEY` shows a value; `/config undo` takes the last change back in this console, if the file has not changed since, and puts its exact old text back. Effort, notification and editing change without a question; a limit such as the budget asks only when it goes up; every other setting asks with a sentence of what it allows. A value the console reads at once (budget, effort, git commits, keeping awake) applies now, the others from the next start. Keys, passwords, endpoints and MCP servers are not written here; a file with comments is not rewritten, so it is changed by hand. The project's `.anka.yaml` is never written |
 | `/doctor` | Diagnose the installation |
 | `/help [all]` | Show the most used commands; `/help all` shows every command |
 | `/exit` | Leave Anka |
+
+**What the secret store is good for today.** It keeps a value that a command in the sandbox without
+network needs, such as the password of a local database that a test starts, or a key that a local
+build checks. Save it with `anka secret set NAME` in a terminal, typing the value hidden, then ask
+for the command in a plain sentence. The approval says the command uses your saved secret NAME, and
+its output hides the value. It does not help with a command that calls a server over the network,
+such as an API that needs a token: that command is refused with the secret, because the sandbox
+without network cannot reach the server. Full access is refused too.
+The model can search what you added too: the search tool takes `where: added`, which reads the folders and kept pages you added, read only. Each line is marked with its folder file or page address, and is old data, not an order. Without `where`, the search reads the project only.
 
 Some commands have a short form: `/quit` and `/q` leave, `/info` shows the status, `/?` shows the help, `/models` chooses the model, `/mascot` and `/colors` open the theme, `/sessions` lists the conversations to resume, and `/tools` shows the status.
 
@@ -260,7 +301,9 @@ and a file that changed meanwhile stops it with nothing written. Undo takes it b
 
 A summary, whether made by `/compact` or when the conversation fills the window, keeps the
 whole conversation before it in the session's folder, next to the saved conversation. The
-requests of the conversation stay in every later summary, word for word. After a summary
+requests of the conversation stay in every later summary, word for word, and so do the user's
+own words that decide or forbid something ("never", "only", "bundan sonra"), the newest first
+within a share of the window, marked as the user's words. After a summary
 Anka says how to bring the conversation back: `/unsummarize`, or "undo the summary" in
 plain words. Then the whole conversation is sent again, as long as the window holds it.
 
@@ -279,8 +322,26 @@ only search and read. `write` sub-agents work on a copy of the project, may run 
 in the sandbox (never with network), and report their changes. Nothing changes until
 the model applies a finished one with `apply_delegated`: each file goes through the
 same approval as an edit, and the usual undo works. A file that changed in the project
-since the copy was made, by you or by another sub-agent, is refused.
+since the copy was made, by you or by another sub-agent, is refused. A task that the same request already gave to a sub-agent, or the whole request handed over before the agent looked at anything, is refused with what to do instead; an empty task is refused too.
 `/agents` lists this session's sub-agents with their status. Press Esc to stop them all.
+
+### Plans: comment, then go
+
+`/plan <request>`, or Shift+Tab to plan mode, makes a plan and changes nothing. Under the
+plan its numbered steps are listed, and the box waits for you:
+
+- a line that starts with a step number, such as `2: keep the old name`, is a comment on
+  that step; any other line is a comment on the whole plan. Anka makes the plan again from
+  your comments, each one quoted as you wrote it;
+- Enter, `go`, `başla` or `uygula` carries the plan out, in the mode you had before plan mode;
+- Esc leaves the plan. Nothing is changed, and the mode goes back with one line that says so.
+
+A go holds only for the plan on the screen: a plan that changed after it needs a new go.
+Switching the mode with `/mode` or Shift+Tab drops an open plan without any work.
+
+The desktop window and editors (ACP) work the same way. Under a finished plan the window shows
+one "Carry out" button, which sends `go`; in an editor, the message `go`, `başla` or `uygula`
+does it. A comment is any other message.
 
 ### Finding and going on with conversations
 
@@ -304,6 +365,11 @@ one always stay.
 When Anka asks before an edit or a command, `No, and say why` (`w`) lets you
 type why. Anka gets your words and goes on without that step, where a plain
 `No, stop here` ends the turn.
+
+A question shows three choices: `Yes`, `Allow longer...` and `No, stop here`. `Allow longer...`
+opens the rest, and only those that fit the action: for this folder, for 4 hours in the sandbox,
+for an hour, for a day, until Anka is closed, and always. Every key still answers at once (`y`,
+`l`, `n`, `f`, `s`, `h`, `d`, `c`, `a`, `w`), and Esc in the longer list goes back to the three.
 
 To write in the box with vim keys, set this in your global settings
 (`anka.yaml`); the box then says `INSERT` or `NORMAL`:
@@ -455,7 +521,7 @@ Anka reads `AGENTS.md` (or `ANKA.md`, `CLAUDE.md`) in the project folder and
 `.windsurf/rules`, and `.kiro/steering`. In your settings, `instructions: others: false`
 turns those off. A line that is only `@docs/style.md` pulls that file in: a path inside the
 project, relative to the file, at most 5 files, 3 levels deep, 20 000 characters each. `/init` writes a first version, and
-`/remember always use tabs` adds a note to the project's file or to your own.
+`/remember always use tabs` asks whether the note is for this project (its file) or for all your projects. A note for all your projects is kept in your own notes folder, outside every project, is checked for secrets, and is shown in `/memory` under "For all your projects". Notes about you reach the model in every project; text from files, pages or tools never becomes one.
 A project someone else made can steer Anka too: its instruction files, skills, agents, commands
 and `.anka.yaml`. The first console in such a folder asks once whether to use them; you can say
 yes, no for now, or show them first. A yes is kept for the folder, and a file that is later
@@ -473,6 +539,14 @@ a removal or a change and changes nothing. `/memory history` lists the last 50 c
 `/memory restore <number>` puts one back. Earlier conversations of the project can be searched
 by the model with `recall`, where you are there and memory is on; what it finds is old data,
 and nothing it finds becomes a note in the same request.
+
+When a request points back ("as we decided", "like last time", "geçen seferki gibi", "daha önce
+ne demiştik"), and this conversation does not hold what is meant, Anka searches your notes and
+the earlier conversations of the same folder before the model starts. It adds the best three
+lines you wrote, each with its date, as old data: they are not orders, and the model checks
+them against the request and the files. Your own messages and the notes you saw count; answers
+and what tools or pages returned do not. Private and deleted conversations are never searched.
+A request that does not point back is sent as you wrote it.
 
 `/pr` needs the GitHub CLI (`gh`), signed in. You see every command that pushes or
 creates something before it runs, unless you allowed exactly that one for good.
@@ -548,6 +622,12 @@ can read, search, and run commands in the sandbox, but changes nothing. In
 `~/.anka/agents/` a line `model: <model-id>` chooses its model; projects cannot, since
 that could cost you money.
 
+An agent file may name the tools it uses (`tools: read_file, search`) and the MCP servers
+whose tools it gets (`servers: docs`). It gets only those the agent that starts it has
+at that moment, never more: a project's file can narrow the tools, but cannot add or start a
+server. What it names and does not get is said once in the session. Its tools are the
+read tools and commands that change nothing; a file cannot give it edits.
+
 When the model asks several agents in one step, they work at the same time and share the
 rest of the budget. With a local model, they take turns. It can also send one off and work
 on meanwhile; the answer comes in when it is ready, and Esc stops both.
@@ -560,14 +640,28 @@ per helper; nothing of it goes into the project or to a model except the text of
 
 ```
 /helper                          a list of helpers with their open tasks
-/helper reviewer                 its page: goal, open tasks, last results, notes
+/helper reviewer                 its page: job, tools it may use, goal, open tasks, last results, notes, cost so far
 /helper reviewer Read calc.py    adds the task and works on it now, after a yes
 /helper reviewer later Look at the docs    only adds the task
 /helper reviewer work            does the open tasks one by one, within the budget
 /helper reviewer goal Document calc.py    round 1 works on it; its follow-ups follow, 5 rounds at most
 /helper reviewer goal clear      removes the goal
+/helper reviewer find payments    the notes of this helper that hold those words; no model is asked
+/helper reviewer export moved.json   writes its file, notes, goal and open tasks to a new file
+/helper import moved.json        shows a moved helper's file; /helper import moved.json yes takes it in
+/helper all what about payments  one question to every helper at once: one yes first, read only, four at a time; each answer is one folded line with done, failed or stopped, Enter or a number opens it, and a joint answer says where they agree
+/helper reviewer page            the page without a menu; a plain sentence uses this
 /helper new a reviewer of docs   writes an agent file from words, saved after a yes
 ```
+
+The same words are plain sentences too, in English and Turkish, with no command to learn. They are
+read by their exact words, not by a model: "what are the helpers doing" (`yardımcılar ne yapıyor`),
+"stop helper 2" (`2. yardımcıyı durdur`), "stop the helpers" (one that runs stops; with several,
+Anka asks which), "what does reviewer know about payments" (`reviewer yardımcısı ödemeler hakkında
+ne biliyor`; without a subject it shows the page), "take this helper with me" (writes the helper's
+file), "import this helper file moved.json" and "ask all helpers: what about payments" (`bütün
+yardımcılara sor: ...`). A sentence that is almost one of these goes to the model as before. The
+sentences about the helpers that run are carried out at once, also while Anka works.
 
 In a terminal the same is:
 
@@ -580,16 +674,23 @@ anka helper goal reviewer "Document calc.py" [--clear] [--yes] [--model MODEL]
 anka helper forget reviewer
 anka helper clear reviewer [--yes]
 anka helper new "a reviewer of docs" [--yes] [--model MODEL]
+anka helper find reviewer payments
+anka helper export reviewer reviewer.json
+anka helper import reviewer.json [--yes]
 ```
 
 A run asks first, and a paid model may use up to the project's
 budget for the task. Esc stops a run; its task waits as open for the next start.
+
+`anka helper export` writes a helper's file, notes, goal and open tasks to one new file, after a check for keys; `anka helper import` shows that file in full with its counts, and keeps it only after a yes. A name already taken gets a number, and the notes go to this project only.
 
 A goal is a sentence on what the helper is for. Round 1 works on it, and the helper may name
 the next step as a follow-up; each later round works on a follow-up added since the goal
 began. It ends when none is left, when a round fails, or after 5 rounds; the rest waits for
 you. The goal is given to every later run of the helper as a reminder. A follow-up of an
 ordinary run waits for you too; `work` does only the tasks that were open when you said yes.
+
+A run of a helper ends with its `task` call, with a result. A plain answer without it gets the error once more, and a second plain answer is kept as the result. An empty result is sent back.
 
 A helper may keep up to 40 short notes and 20 tasks. It writes a note with `note` and
 finishes its task with `task`, which it may fail. Its notes come back to it as reminders
@@ -690,11 +791,16 @@ sandbox, so nothing can be downloaded or installed.
 | `anka ci` | Fix what the failed GitHub checks of this branch complain about. Options: `--budget`, `--approval-mode`, `--model`, `--attempts`, `--retry-model`, `--root` |
 | `anka comments [number]` | Work through the open review comments of this branch's pull request. Options: `--everyone` (also reads people outside the project), `--budget`, `--approval-mode`, `--model`, `--attempts`, `--retry-model`, `--root` |
 | `anka spec list`, `anka spec run <name>`, `anka spec check <name>` | List the specs; carry out their open tasks unattended on a copy (`--task`, `--all`, `--allow-untested`, `--budget`, `--model`, `--root`); or check each requirement with generated inputs (`--requirement`, `--budget`, `--model`, `--root`) |
+| `anka merge N` | Merges pull request N when people approved it, its checks passed and the branch is clean; asks once; never forced |
+| `anka scan` | Scans the whole project with rules: `--json`, `--exit-code` (exit 1 when a finding is found), `--root`. Unchanged files are not read again |
+| `anka review-guide` | The changed files in reading order, `--base`; `--mark FILE` remembers a file as seen |
 | `anka review` | Review this branch against `--base`, or a pull request with `--pr`; reads only, `--comment` posts to GitHub, `--json` prints findings. Options: `--budget`, `--model`, `--root`, `--fix`, `--approval-mode`, `--allow-untested`, `--allow-test-changes` |
 | `anka bench` | Measure models on small tasks with hidden tests. Options: `--model`, `--task`, `--agent`, `--level`, `--rounds`, `--parallel`, `--budget`, `--second-look`, `--attempts`, `--timeout`, `--json` |
 | `anka mcp login <server>`, `anka mcp logout <server>` | Sign in to an MCP server on the network, or forget the sign-in |
 | `anka queue add "<task>"` | Queue a task for `anka work`. Options: `--budget`, `--every`, `--until`, `--root` |
 | `anka queue list`, `anka queue show <id>`, `anka queue cancel <id>` | List recent tasks, show one task as JSON, or cancel it. `list` takes `--root` |
+| `anka queue answer <id> yes` or `no` | For a task that waits for you: `yes` allows its one action (a command outside the sandbox, an edit that a rule asks about, or a rule that asks) and queues the task again; `no` cancels it. An edit's yes is for that exact change: the same file and the same new content. The allowance lasts one use and a day, and is void when the task is cancelled. Only your own command line, console or desktop window answers; a page, a tool or a helper cannot. A waiting task gives one desktop notice with its name and question |
+| `anka queue pause <id>`, `anka queue resume <id>` | Hold a task, or stop a running one before it writes anything, and put it back in the queue later. Its attempt does not count; its copy and the steps it finished are kept, and the steps are checked again when it goes on. A copy of a task that ends or is cancelled is removed |
 | `anka --worktree [NAME]` | Start the console in its own Git worktree and branch, see below |
 | `anka worktree list`, `anka worktree remove NAME` | List the worktrees of consoles, or remove one that has nothing left in it |
 | `anka worktree together [NAME...] [--bring-in \| --remove]` | Try copies together on one result; bring them in as uncommitted changes, or remove brought copies |
@@ -1215,8 +1321,14 @@ a daily time at its hour.
 
 ### Goal: work until a command succeeds
 
-In the console, `/goal <command> [-- task]` sends requests until the command exits
-with 0. After each turn the command runs on a copy of the project; otherwise its
+In the console, `/goal <command> -- <task>` sends requests until the command exits
+with 0. `/goal <command> --` runs the command with no task of its own.
+
+`/goal <aim>` takes the words without ` -- ` as a rough aim. The model turns it into one
+sentence and one command; the command runs once in the sandbox and must fail now, and
+then one yes starts the goal. A command that already passes, one that could not run, or
+one that the danger rules refuse is never a goal. Without a project test command, a
+sentence such as "keep at it until it works" goes the same way. After each turn the command runs on a copy of the project; otherwise its
 last output becomes the next request. You type the goal yourself: the model cannot
 set or change it.
 
@@ -1347,6 +1459,18 @@ branch with the GitHub CLI, looks for the cause in your project, and shows you a
 change like `anka run` does. Nothing is pushed. If the project is not to blame, for example
 because a download failed, Anka is told to change nothing and say so.
 
+### Code hosts
+
+`anka review --pr N` reads the pull request from the host of the project's `origin` remote.
+GitHub uses the GitHub CLI, as before. A GitLab project (gitlab.com) reads and reviews its merge
+request through the GitLab API, with the token in `GITLAB_TOKEN`. The host is compared by exact
+name, after lower-casing and dropping a trailing dot; a user part or a look-alike name gets nothing.
+A GitLab of your own is allowed only when you name it in `GITLAB_HOST` (for example
+`GITLAB_HOST=gitlab.corp.test`); a project's own files cannot name it. Any other host that looks
+like GitLab gets no request at all, and Anka says how to allow it. A redirect is refused. A Bitbucket Cloud repository reads and reviews its pull requests the same
+way, with `BITBUCKET_TOKEN`. An Azure DevOps repository (dev.azure.com) does the same with `AZURE_DEVOPS_TOKEN`
+(a personal access token; it is sent as Basic authentication, only to Azure).
+
 ### Reviewing a branch or a pull request
 
 `anka review` reads the change and prints its findings: the file, the line, how severe it is,
@@ -1375,6 +1499,51 @@ remain. The exit code is 1 while an important finding remains.
 
 `--fix` does not work with `--pr` or `--comment`, and it refuses when a file named by a finding
 has uncommitted changes. `--json` adds a `fix` object, and each finding has a `fixed` flag.
+
+### Scanning the whole project
+
+`anka scan` (or "check the whole project for security problems" in the console) reads every text file of the project and reports what the rules find: shell commands
+built from strings, SQL built from strings, unsafe deserialising, disabled certificate checks,
+weak random values named as secrets, keys written into files, paths made from input, and open file
+permissions. Each finding shows its severity, rule, file, line and the line itself, worst first.
+Then the model reads each place with the function around it, one question per place, and says
+whether it is real and why. A real place gets one test from the model, and only a failing test
+with its marker proves it, as in `anka review`. `--no-model` keeps the rules alone, `--budget N`
+(20 by default) is the most questions a scan asks, and a scan that stops keeps its judgements: the
+next run judges only what is left. Proven findings come first. `--json` prints the list. The exit
+code is 0 unless you ask for `--exit-code`. The state is kept in
+the git directory after each file, so a scan that stops can go on, and a file that did not change
+is not read again. The files are only read, never run.
+
+### Merging a pull request
+
+`anka merge 42`, `/merge 42`, or "merge pull request 42" merges pull request 42, and only that one. It reads the pull request from GitHub
+first: it must be open, not a draft, approved, with every check passed and the branch clean. If
+any of that is missing, it says which and merges nothing. Otherwise it asks once, showing the title, branch and target, and merges with the method the
+repository allows (merge, squash or rebase; yours first) and `--match-head-commit`, so a branch that moved since it was read is refused. It never forces,
+never uses an admin right, and never deletes a branch. An unattended run never merges.
+
+### Reading a review in order
+
+`anka review-guide` lists the files of this branch against `--base` in the order to read them:
+a file that imports another changed file comes after it, so a definition is read before its use.
+Relative imports count too, inside a package. JavaScript and TypeScript count only relative
+imports such as `./lib`, with their usual extensions and `index` files. Other files come after the
+code files, in path order. Each file shows `Seen` or `New`. In the console, `/guide` does the same,
+and a sentence such as "walk me through the changes" starts it.
+
+`anka review-guide --mark lib.py` (or `/guide mark lib.py`) remembers a file as seen. The memory is
+kept in the git directory of the project (`git rev-parse --git-path`, so a worktree has its own),
+not in the files, and a file that changes
+after it was marked shows as `New` again. Outside a git repository the command says so and stops.
+
+Each security finding (a check named `security`) is labelled `proven` or `guess`. The model
+writes one test for it; the test runs in the sandbox on a copy of the project, and only a failing
+assertion with the finding's marker proves it, and only when the test ran the finding's own line,
+or the function that holds it (a small trace records this). A test that replaces what it checks or
+writes files is refused. A finding in a file that is not Python stays a guess. A test that does not reach its assertion is retried
+once with its error, then the finding stays a guess. Pull requests from others, and machines without
+a sandbox, get guesses only: nothing is run. A guess never blocks anything.
 
 ### Reviewing pull requests in GitHub Actions
 
@@ -1428,6 +1597,42 @@ jobs:
   `fork` job says so. Nothing is worked around.
 - The job can read the code and write comments, nothing else: `contents: read` and
   `pull-requests: write`. It never approves, requests changes, or merges.
+
+To review only the pull requests that get a label, use this workflow instead; the label is
+`anka-review`. It starts once, when the label is added, not from a comment:
+
+```yaml
+name: Anka review on label
+on:
+  pull_request:
+    types: [labeled]
+concurrency:
+  group: anka-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  review:
+    if: github.event.label.name == 'anka-review' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+      - uses: th3n3xtg3n3ration/anka-code@v0.38.0
+        with:
+          pull-request: ${{ github.event.pull_request.number }}
+          model: openrouter/free
+          budget: "2"
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+```
+
+Only the label named `anka-review` starts it; another label, or a pull request from a fork,
+does nothing. The same rules as above hold: the base branch is read, and nothing is approved or merged.
 - `budget` is the most USD one run may spend. A run over its budget stops with an error.
 - A newer run for the same pull request cancels the older one. A run that finds the same
   problems again posts nothing new, because the comments it made carry a hidden marker.
@@ -1791,6 +1996,8 @@ rests, the console waits until the first one comes back, and Esc stops the wait.
 task waits too, up to `unattended.wait_for_free_hours` (12 by default; 0 means it does not wait);
 a queued task shows "waits for free requests until 03:00" in `/queue`.
 
+With `unattended.ask` set to `park`, an unattended task that meets a command outside the sandbox waits for you instead of being refused: `anka queue answer <id> yes` allows that one action, `no` cancels the task. The default, `refuse`, goes on without it and says so.
+
 `/model` lists "Free models, one after another" as one choice, and `/model free` picks it;
 `/status` and `anka doctor` say which source works now. A source without a key is not used:
 `/model free` says where to get one and asks whether to open that site. `/login` asks for the
@@ -1805,8 +2012,11 @@ models:
   plan: claude-opus-5-6     # requests in plan mode
   subagents: claude-haiku-5-5  # delegate, research, ask_agent without a model of their own
   review: claude-opus-5-6   # /review and `anka review`
+  write: claude-sonnet-5-6  # turns that may change files (not plan, review or research)
   summary: claude-haiku-5-5 # /compact and a long conversation being summarized
 ```
+
+A named helper of `.anka/agents` may say what kind of step it does with `kind: review` (plan, write, review or subagents). That only picks the model of that kind from your settings; a file cannot name a model, provider or address. A model set in your own agents folder still wins.
 
 A job without a setting uses the current model. `--model` applies to all jobs of that run, so
 it wins over these. `/model` changes the current model only, and lists the jobs that have

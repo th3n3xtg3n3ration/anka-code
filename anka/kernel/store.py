@@ -35,6 +35,11 @@ RUNNING = "running"
 SUCCEEDED = "succeeded"
 FAILED = "failed"
 CANCELLED = "cancelled"
+# Parked: an unattended run met an action only the user may allow, and waits for an answer.
+WAITING = "waiting"
+GRANT_SECONDS = 24 * 60 * 60
+# Held by the user: waits in the queue until resumed; its files are not touched.
+PAUSED = "paused"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
@@ -56,6 +61,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     error TEXT,
     result TEXT,
     interrupted INTEGER NOT NULL DEFAULT 0,
+    pause_requested INTEGER NOT NULL DEFAULT 0,
     UNIQUE (workspace, idempotency_key)
 );
 CREATE TABLE IF NOT EXISTS schedules (
@@ -66,6 +72,13 @@ CREATE TABLE IF NOT EXISTS schedules (
     rule TEXT NOT NULL,
     next_at REAL NOT NULL,
     created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS grants (
+    task_id TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    expires_at REAL NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (task_id, fingerprint)
 );
 CREATE INDEX IF NOT EXISTS tasks_by_status ON tasks (workspace, status, sequence);
 """
@@ -154,6 +167,10 @@ class TaskRecord:
     wait_until: Optional[float] = None
     # How many times a dead worker left this task running.
     interrupted: int = 0
+    # A running task that the user asked to pause and that has not stopped yet.
+    pause_requested: bool = False
+    # What a waiting task needs the user to allow: {"kind", "text", "folder"}; else None.
+    question: Optional[Dict[str, Any]] = None
 
 
 @dataclass
@@ -216,6 +233,8 @@ class TaskStore:
             "until_command": "TEXT",
             "interrupted": "INTEGER NOT NULL DEFAULT 0",
             "wait_until": "REAL",
+            "pause_requested": "INTEGER NOT NULL DEFAULT 0",
+            "question": "TEXT",
         }
         for name, kind in added.items():
             if name in columns:
@@ -407,7 +426,7 @@ class TaskStore:
             )
             row = db.execute(
                 "SELECT 1 FROM tasks WHERE id = ? AND owner = ? AND status = ?"
-                " AND cancel_requested = 0",
+                " AND cancel_requested = 0 AND pause_requested = 0",
                 (task_id, owner, RUNNING),
             ).fetchone()
             return row is not None
@@ -437,13 +456,103 @@ class TaskStore:
                 (QUEUED, task_id, owner, RUNNING),
             )
 
-    def cancel(self, task_id: str) -> TaskRecord:
-        """Cancel a queued task now, or ask the worker to stop a running one."""
+    def pause(self, task_id: str) -> TaskRecord:
+        """Hold a queued task, or ask a running one to stop; a running one waits as paused."""
         with self._transaction() as db:
             self._fetch(db, task_id)
             db.execute(
-                "UPDATE tasks SET status = ?, finished_at = ? WHERE id = ? AND status = ?",
-                (CANCELLED, time.time(), task_id, QUEUED),
+                "UPDATE tasks SET status = ? WHERE id = ? AND status = ?",
+                (PAUSED, task_id, QUEUED),
+            )
+            db.execute(
+                "UPDATE tasks SET pause_requested = 1 WHERE id = ? AND status = ?",
+                (task_id, RUNNING),
+            )
+            return self._fetch(db, task_id)
+
+    def resume(self, task_id: str) -> TaskRecord:
+        """Put a paused task back in the queue; a pause not yet taken effect is withdrawn."""
+        with self._transaction() as db:
+            self._fetch(db, task_id)
+            db.execute(
+                "UPDATE tasks SET status = ?, pause_requested = 0 WHERE id = ? AND status = ?",
+                (QUEUED, task_id, PAUSED),
+            )
+            db.execute(
+                "UPDATE tasks SET pause_requested = 0 WHERE id = ? AND status = ?",
+                (task_id, RUNNING),
+            )
+            return self._fetch(db, task_id)
+
+    def park(self, task_id: str, owner: str) -> bool:
+        """Hold a running task that was asked to pause; its attempt does not count."""
+        with self._transaction() as db:
+            cursor = db.execute(
+                "UPDATE tasks SET status = ?, owner = NULL, attempts = attempts - 1,"
+                " pause_requested = 0 WHERE id = ? AND owner = ? AND status = ?"
+                " AND pause_requested = 1 AND cancel_requested = 0",
+                (PAUSED, task_id, owner, RUNNING),
+            )
+            return cursor.rowcount == 1
+
+    def park_for_you(self, task_id: str, owner: str, question: Dict[str, Any]) -> bool:
+        """A running task stops and waits for the user's answer to ``question``."""
+        with self._transaction() as db:
+            cursor = db.execute(
+                "UPDATE tasks SET status = ?, owner = NULL, attempts = attempts - 1,"
+                " question = ? WHERE id = ? AND owner = ? AND status = ?",
+                (WAITING, json.dumps(question, ensure_ascii=False), task_id, owner, RUNNING),
+            )
+            return cursor.rowcount == 1
+
+    def answer(self, task_id: str, allow: bool, now: Optional[float] = None) -> TaskRecord:
+        """The user's answer to a waiting task: a yes grants that one action and queues the task
+        again; a no cancels it. Only the user's own console and command line call this."""
+        from anka.execution.parking import fingerprint
+
+        moment = time.time() if now is None else now
+        with self._transaction() as db:
+            row = self._fetch(db, task_id)
+            if row.status != WAITING or row.question is None:
+                raise ValueError(t("This task does not wait for an answer"))
+            if allow:
+                db.execute(
+                    "INSERT OR REPLACE INTO grants (task_id, fingerprint, expires_at, used)"
+                    " VALUES (?, ?, ?, 0)",
+                    (task_id, fingerprint(row.question), moment + GRANT_SECONDS),
+                )
+                db.execute(
+                    "UPDATE tasks SET status = ?, question = NULL WHERE id = ? AND status = ?",
+                    (QUEUED, task_id, WAITING),
+                )
+            else:
+                db.execute(
+                    "UPDATE tasks SET status = ?, question = NULL, finished_at = ?, error = ?"
+                    " WHERE id = ? AND status = ?",
+                    (CANCELLED, moment, "Refused by you", task_id, WAITING),
+                )
+            return self._fetch(db, task_id)
+
+    def use_grant(self, task_id: str, fingerprint_text: str, now: Optional[float] = None) -> bool:
+        """Spend the grant for one exact action, once, if it is still in its day."""
+        moment = time.time() if now is None else now
+        with self._transaction() as db:
+            cursor = db.execute(
+                "UPDATE grants SET used = 1 WHERE task_id = ? AND fingerprint = ?"
+                " AND used = 0 AND expires_at > ?",
+                (task_id, fingerprint_text, moment),
+            )
+            return cursor.rowcount == 1
+
+    def cancel(self, task_id: str) -> TaskRecord:
+        """Cancel a queued, paused or waiting task now, or ask the worker to stop a running one."""
+        with self._transaction() as db:
+            self._fetch(db, task_id)
+            db.execute("DELETE FROM grants WHERE task_id = ?", (task_id,))
+            db.execute(
+                "UPDATE tasks SET status = ?, finished_at = ?, question = NULL"
+                " WHERE id = ? AND status IN (?, ?, ?)",
+                (CANCELLED, time.time(), task_id, QUEUED, PAUSED, WAITING),
             )
             db.execute(
                 "UPDATE tasks SET cancel_requested = 1 WHERE id = ? AND status = ?",
@@ -583,4 +692,8 @@ class TaskStore:
             # `anka screen` only reads, also a file made before these columns.
             wait_until=row["wait_until"] if "wait_until" in columns else None,
             interrupted=row["interrupted"] if "interrupted" in columns else 0,
+            pause_requested=bool(row["pause_requested"]) if "pause_requested" in columns else False,
+            question=json.loads(row["question"])
+            if "question" in columns and row["question"]
+            else None,
         )

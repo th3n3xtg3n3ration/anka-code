@@ -32,10 +32,11 @@ from typing import (
     Sequence,
     Set,
     Tuple,
+    Union,
 )
 from urllib.parse import urlsplit
 
-from anka.agent import packages, play, trust
+from anka.agent import hidden, packages, play, trust, vault
 from anka.agent.arguments import fitted, shape, tool_name
 from anka.agent.choices import CHOICE_SPEC, MAX_PER_TASK, Choice, from_args
 from anka.agent.danger import address_reason, locked_paths, undoable
@@ -73,7 +74,7 @@ from anka.agent.notes import (
 )
 from anka.agent.office import is_office, read_office
 from anka.agent.pages import PAGE_SUFFIXES, is_local, look, render
-from anka.agent.permissions import Permissions, command_rule, fetch_rule
+from anka.agent.permissions import SANDBOX_RULE, Permissions, command_rule, fetch_rule
 from anka.agent.policy import Policy, Verdict
 from anka.agent.profile import OPTIONAL, wanted_tools
 from anka.agent.programs import (
@@ -86,6 +87,7 @@ from anka.agent.programs import (
     Work,
     on_loop,
 )
+from anka.agent.record import Record
 from anka.agent.research import MAX_QUESTIONS, RESEARCH_SPEC, read_questions
 from anka.agent.review import CodeReviewer
 from anka.agent.skills import SKILL_SPEC, Skill
@@ -110,6 +112,7 @@ from anka.agent.typecheck import CHECK_SECONDS, Checker, detect
 from anka.agent.usages import users_of
 from anka.agent.websearch import SearchError, WebSearch
 from anka.cli import actions
+from anka.cli import other as console_other
 from anka.cli.config.manager import ConfigError, ConfigManager
 from anka.cli.language import t
 from anka.conversation.tools import (
@@ -138,6 +141,7 @@ from anka.execution.isolation import (
     run_unrestricted,
 )
 from anka.execution.netproxy import NetProxy, net_unavailable_reason
+from anka.execution.parking import ParkRequested, action, edit_action, refusal_hint
 from anka.execution.process import GIT
 from anka.execution.toolchains import build_environment
 from anka.execution.validation import ValidationStatus
@@ -153,6 +157,8 @@ MAX_LISTED_FILES = 300
 MAX_HINTED = 1_000
 MAX_MAPPED = 20_000
 MAX_COMMAND_SECONDS = 600
+# A changed file this big is not searched for a saved secret; its name is still known.
+SECRET_FILE_BYTES = 2_000_000
 MAX_USERS = 12
 MAX_CHANGED_NAMES = 4
 MAX_RENAMED_LINES = 100
@@ -207,14 +213,26 @@ def _string(description: str, **extra: Any) -> Dict[str, Any]:
 
 
 PATH = _string("File path relative to the project folder")
+
+
+def console_spec() -> Dict[str, Any]:
+    """The tool for the console's actions. Its size does not grow with their number: the actions
+    it does not name are reached through "other", resolved by Anka, not listed here."""
+    return _tool(
+        "use_console",
+        "Carry out a console command the user asked for, after this reply. "
+        + actions.description(),
+        ["action"],
+        action=_string("Which action, or other", enum=[*actions.offered(), actions.OTHER]),
+        argument=_string(
+            "One line: the text the action takes, or for other what the user wants, in plain words",
+            maxLength=actions.MAX_ARGUMENT,
+        ),
+    )
+
+
 # Offered only in the interactive console, for requests in the user's own words.
-USE_CONSOLE_SPEC = _tool(
-    "use_console",
-    "Carry out a console command the user asked for, after this reply. " + actions.description(),
-    ["action"],
-    action=_string("Which action", enum=list(actions.offered())),
-    argument=_string("One line of text, if the action takes it", maxLength=actions.MAX_ARGUMENT),
-)
+USE_CONSOLE_SPEC = console_spec()
 TOOL_SPECS: List[Dict[str, Any]] = [
     _tool(
         "list_files",
@@ -228,6 +246,11 @@ TOOL_SPECS: List[Dict[str, Any]] = [
         ["pattern"],
         pattern=_string("Regular expression or plain text"),
         files=_string('Optional glob that limits the files, such as "*.py"'),
+        where=_string(
+            'Optional: "added" searches the folders and web pages the user added to the '
+            "project instead of the project; then pattern is plain words, all on one line",
+            enum=["added"],
+        ),
     ),
     _tool(
         "read_file",
@@ -400,6 +423,11 @@ def _asked_about_data(verdict: Verdict, url: str) -> Verdict:
     return verdict
 
 
+def _folder_rule(folder: str) -> str:
+    """What "always in this folder" keeps: the files directly in one folder of the project."""
+    return f"folder:{folder}"
+
+
 @dataclass
 class ToolOutcome:
     """A tool's result for the model, and what the interface may show about it."""
@@ -492,10 +520,18 @@ class Toolbox(WorkspaceTools):
         super().__init__(root_path)
         self.events = events
         self.permissions = permissions or Permissions(self.root_path)
+        self.record = Record(self.root_path)
+        self._hidden: Optional[List[str]] = None  # The keys to hide, read on the first outcome.
+        self._vault_read = False  # Saved secrets are read once, at the first outcome of a session.
         self.reviewer = CodeReviewer()
         self.mcp = mcp
         self.web = web
         self.programs = programs
+        # Unattended runs: an action that needs the user parks the run when this is set; the
+        # grant check says whether the user has allowed that exact action once already.
+        self.park_unattended = False
+        self.grant: Optional[Callable[[Dict[str, str]], bool]] = None
+        self.parked: List[Dict[str, str]] = []
         # The foreground command that Ctrl+B may send to the background, with its way to be told.
         self._foreground: List[Tuple[Background, asyncio.Future]] = []
         # Commands that run tests or may change files; a turn does not end before they do.
@@ -517,6 +553,8 @@ class Toolbox(WorkspaceTools):
         )
         # Set by the agent; helpers have none, and only the tools named in "only".
         self.research: Optional[Callable[[List[str]], Awaitable[str]]] = None
+        # Set by the console: asks the model which console action plain words mean.
+        self.console_ask: Optional[Callable[[str], Awaitable[Optional[Tuple[str, str]]]]] = None
         self.only: Optional[Sequence[str]] = None
         self.skills: Dict[str, Skill] = {}
         self.specialists: Dict[str, Specialist] = {}
@@ -549,6 +587,8 @@ class Toolbox(WorkspaceTools):
         self.notes: Optional[Notes] = None
         # The two tools of a helper's run (anka/agent/helpers.py); None outside a helper.
         self.helper: Optional[HelperRun] = None
+        # The MCP servers a helper's file was granted; its tools are offered, nothing else.
+        self.helper_servers: frozenset = frozenset()
         self.hooks = Hooks()
         # Keeps a result that is cut, and gives it back by its id; set by the agent.
         self.keep: Optional[Callable[[str], str]] = None
@@ -608,7 +648,11 @@ class Toolbox(WorkspaceTools):
         """Every tool this request may use; a call to one left out of specs still runs."""
         if self.only is not None:
             helper_specs = self.helper.specs() if self.helper is not None else []
-            return [*(s for s in TOOL_SPECS if s["name"] in self.only), *helper_specs]
+            return [
+                *(s for s in TOOL_SPECS if s["name"] in self.only),
+                *helper_specs,
+                *self._granted_mcp_specs(),
+            ]
         mcp_specs, found = self._mcp_specs()
         return [
             *(s for s in TOOL_SPECS if s["name"] != "ask_user" or not self.nobody_there),
@@ -629,6 +673,14 @@ class Toolbox(WorkspaceTools):
             *([USE_CONSOLE_SPEC] if self.offer_console and self.only is None else []),
             # Last, so that the specs before them stay the same as more tools are found.
             *found,
+        ]
+
+    def _granted_mcp_specs(self) -> List[Dict[str, Any]]:
+        """The tools of the MCP servers a helper was granted, and of no other server."""
+        if self.mcp is None or not self.helper_servers:
+            return []
+        return [
+            tool.spec for tool in self.mcp.listed.values() if tool.server in self.helper_servers
         ]
 
     def _mcp_specs(self) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
@@ -691,6 +743,49 @@ class Toolbox(WorkspaceTools):
 
     async def call(self, call: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         """Run one call. Problems become text that the model can react to."""
+        outcome = await self._call(call, turn)
+        self._hide_outcome(outcome, str(call.get("name", "")) == "run_command")
+        self._record_call(call, outcome)
+        return outcome
+
+    def _known_values(self) -> List[str]:
+        """The values to hide: provider keys, and saved secrets, read once when first needed."""
+        if self._hidden is None:
+            self._hidden = hidden.known_values()
+        if not self._vault_read:
+            self._vault_read = True
+            try:
+                saved = vault.names()
+                if saved:
+                    self._hidden = [*self._hidden, *vault.values(saved).values()]
+            except vault.VaultError:
+                pass  # No key store here: nothing saved can be read, and nothing else fails.
+        return self._hidden
+
+    def _hide_outcome(self, outcome: ToolOutcome, command: bool) -> None:
+        """No tool's text reaches the model, the screen or a saved result with a key or secret in it.
+
+        A command's output also has its key-shaped text redacted. Other text gets only the exact
+        values, so what a file says still matches an edit of it.
+        """
+        values = self._known_values()
+        hide = hidden.hide if command else hidden.hide_exact
+        outcome.content = hide(outcome.content, values)
+        outcome.note = hide(outcome.note, values)
+        if outcome.command is not None:
+            outcome.command.output = hide(outcome.command.output, values)
+
+    def _record_call(self, call: Dict[str, Any], outcome: ToolOutcome) -> None:
+        """Keep the name and the one argument that says what the call does, never the rest."""
+        arguments = call.get("arguments")
+        arguments = arguments if isinstance(arguments, dict) else {}
+        said = next(
+            (str(arguments[key]) for key in ("command", "path", "url") if key in arguments), ""
+        )
+        answer = "refused" if outcome.declined else "failed" if outcome.failed else "done"
+        self.record.add("tool", f"{call.get('name', '')} {said}".strip(), answer, "tool")
+
+    async def _call(self, call: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         specs = self.catalog  # A tool left out of the short list still runs.
         # Before anything else: the permission and hook rules must see the real name.
         name, args = tool_name(call["name"], [item["name"] for item in specs]), call["arguments"]
@@ -787,13 +882,27 @@ class Toolbox(WorkspaceTools):
         request.needs_user = request.needs_user or bool(request.asked_by)
         said = await self.hooks.allowed(request, self.root_path)
         if said is None:
-            return await self.events.approve(request)
+            decision = await self.events.approve(request)
+            self._record_approval(request, decision, "you")
+            return decision
         allowed, reason = said
+        self._record_approval(request, Decision(allowed, reason=reason), "hook")
         if allowed:
             self.events.notice(t("A hook of the user allowed: {title}", title=request.title))
         else:
             self.events.notice(t("A hook of the user refused: {title}", title=request.title))
         return Decision(allowed, reason=reason)
+
+    def _grant(self, request: Approval, decision: Decision, rule: str) -> None:
+        """Keep an answer of "always" for the span the user chose, unless the request forbids it."""
+        if request.remember:
+            self.permissions.grant(rule, decision.span)
+
+    def _record_approval(self, request: Approval, decision: Decision, by: str) -> None:
+        answer = "allowed" if decision.allowed else "refused"
+        if decision.always:
+            answer = f"always {decision.span}".strip()
+        self.record.add(f"approval:{request.kind}", request.title, answer, by)
 
     # Rules --------------------------------------------------------------
 
@@ -806,6 +915,35 @@ class Toolbox(WorkspaceTools):
                 "or say what is missing"
             )
 
+    def _unattended_stop(self, refusal: Dict[str, str], message: str) -> None:
+        """An unattended run met an action that the user must allow. A grant lets this one exact
+        action go on; otherwise the run parks for the user when it may, or refuses as before."""
+        if self.grant is not None and self.grant(refusal):
+            return
+        if not self.park_unattended:
+            raise ToolError(message + " " + refusal_hint())
+        self.parked.append(refusal)
+        raise ParkRequested(refusal)
+
+    def _unattended_refusal(self, verdict: Verdict, approval: Approval) -> Dict[str, Any]:
+        """What an unattended run asks the user about: an edit names its change, for the project's
+        own file as it was, so that the yes holds for that exact edit; else the rule."""
+        change = approval.change
+        if approval.kind != "edit" or change is None:
+            return action("rule", verdict.said)
+        before = change.before
+        if self.project is not None:
+            try:
+                target = resolve_workspace_path(self.project, change.path)
+                before = target.read_bytes() if target.is_file() else None
+            except (OSError, RuntimeError):
+                pass
+        return edit_action(change.path, before, change.after)
+
+    @staticmethod
+    def _folder_of(args: Dict[str, Any]) -> str:
+        return str(args.get("cwd") or args.get("directory") or "")
+
     async def _rule_question(
         self, verdict: Verdict, turn: TurnContext, approval: Approval
     ) -> Optional[ToolOutcome]:
@@ -816,7 +954,11 @@ class Toolbox(WorkspaceTools):
         if verdict.level != "ask":
             return None
         if turn.mode == UNATTENDED:
-            raise ToolError(f"nobody is there to answer, and {verdict.said} wants a question first")
+            self._unattended_stop(
+                self._unattended_refusal(verdict, approval),
+                f"nobody is there to answer, and {verdict.said} wants a question first",
+            )
+            return None
         approval.rule, approval.asked_by = "", verdict.said
         decision = await self._approve(approval)
         return None if decision.allowed else _declined(approval.change, decision.reason)
@@ -983,6 +1125,8 @@ class Toolbox(WorkspaceTools):
         pattern = str(args["pattern"])
         if not pattern.strip():
             raise ToolError("pattern must not be empty")
+        if args.get("where") == "added":
+            return await self._search_added(pattern)
         # In JSON, a lone \b is a backspace; nobody looks for one.
         pattern = pattern.replace("\b", r"\b")
         files = self._globs(str(args.get("files") or ""))
@@ -997,6 +1141,22 @@ class Toolbox(WorkspaceTools):
         if len(lines) > len(shown):
             shown.append(f"[{len(lines) - len(shown)} more matches; narrow the search]")
         return ToolOutcome("\n".join(shown) or "No matches", note=note)
+
+    async def _search_added(self, words: str) -> ToolOutcome:
+        """Search the folders and pages the user added; read only, and marked as data."""
+        # Imported here: the module reads the web pages, which import this one.
+        from anka.agent.added import HEADING, added_lines, none_added
+
+        if none_added(self.root_path):
+            return ToolOutcome(
+                "The user added no folder or web page to this project.", note="0 matches"
+            )
+        lines, count = await asyncio.to_thread(added_lines, self.root_path, words)
+        if not lines:
+            return ToolOutcome(
+                f"No added folder or page has these words: {words}", note="0 matches"
+            )
+        return ToolOutcome("\n".join([HEADING, *lines]), note=_count(count, "match", "matches"))
 
     async def _tool_code_map(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         symbol = str(args.get("symbol") or "").strip()
@@ -1379,6 +1539,9 @@ class Toolbox(WorkspaceTools):
             rule="edits",
             needs_user=change.after is None,  # A deletion of data.
         )
+        folder = str(PurePosixPath(relative).parent)
+        if after is not None and folder != ".":
+            question.folder = f"{folder}/"
         review = None
         if after is not None:
             old = (before or b"").decode("utf-8", errors="replace")
@@ -1390,21 +1553,29 @@ class Toolbox(WorkspaceTools):
             )
         if review is not None and review.lines():
             question.detail = "\n".join(review.lines())
+        if verdict.level == "ask":
+            question.folder = ""  # What a rule asks about each time is not kept for a folder.
         refused = await self._rule_question(verdict, turn, question)
         if refused is not None:
             return refused
         asked = verdict.level == "ask" or (turn.mode == "ask" and verdict.level != "allow")
         flagged = review is not None and review.alerts and verdict.level != "ask"
-        if flagged:  # A look-alike or a known hole is asked about, whatever the rules allow.
+        # A look-alike or a known hole is asked about, whatever the rules allow.
+        if flagged:
+            question.folder = ""  # A warning is not kept for a folder either.
             decision = await self._approve(question)
             if not decision.allowed:
                 return _declined(change=change, reason=decision.reason)
             asked = True
+        if asked and verdict.level != "ask" and not flagged and question.folder:
+            asked = not self.permissions.allows(_folder_rule(question.folder))
         if asked:
             if verdict.level != "ask" and not flagged:
                 decision = await self._approve(question)
                 if decision.always:
                     turn.mode, turn.edits_always = "auto", True
+                if decision.folder and question.folder:
+                    self.permissions.grant(_folder_rule(question.folder))
                 if not decision.allowed:
                     return _declined(change=change, reason=decision.reason)
             target = self.root_path / relative
@@ -1534,9 +1705,10 @@ class Toolbox(WorkspaceTools):
         verdict = self.policy.command(command, access)
         self._refuse_denied(verdict)
         if access == "full" and turn.mode == UNATTENDED:
-            raise ToolError(
+            self._unattended_stop(
+                action("command", command, self._folder_of(args)),
                 "nobody is there to allow this. Commands stay in the sandbox: no network, no "
-                "installing, no Git commits. Find another way, or say what is missing"
+                "installing, no Git commits. Find another way, or say what is missing",
             )
         if access == "full":
             detail = "Outside the sandbox: with network and your own access"
@@ -1546,6 +1718,12 @@ class Toolbox(WorkspaceTools):
             detail = "In the sandbox: may change project files, no network"
         if undo := undoable(command):
             detail += "\n" + t("This cannot be taken back by /undo: {what}.", what=undo)
+        secrets = self._secrets_for(command, access)
+        if secrets:
+            detail += "\n" + t(
+                "Uses your saved secret {names}; its value stays hidden",
+                names=", ".join(secrets),
+            )
         review = await self._package_review(packages.review_command(command, self.root_path))
         if review is not None and turn.mode == UNATTENDED and review.refusal():
             raise ToolError(
@@ -1555,15 +1733,33 @@ class Toolbox(WorkspaceTools):
         if review is not None and review.lines():
             detail += "\n" + "\n".join(review.lines())
         question = Approval(
-            "command", "Run this command?", f"{command}\n{detail}", needs_user=access == "full"
+            "command",
+            "Run this command?",
+            f"{command}\n{detail}",
+            needs_user=access == "full" or bool(secrets),
         )
+        # What cannot be taken back by /undo is asked each time, never kept by "always".
+        question.remember = not undoable(command) and not secrets
+        if access == "write" and question.remember:
+            question.wide = SANDBOX_RULE  # Only in the sandbox: a full access is always asked.
         refused = await self._rule_question(verdict, turn, question)
         if refused is not None:
             return refused
         # Unattended runs get the hosts the user listed, and nobody is asked about them.
         asks = access == "full" or (access == "net" and turn.mode != UNATTENDED)
         asks = asks or (access == "write" and turn.mode == "ask")
-        if (
+        if secrets:
+            # A command with a saved secret is asked each time, by a person, in every mode: no
+            # rule, no "always", no routine sandbox right and no hook decides for it.
+            if turn.mode == UNATTENDED:
+                raise ToolError(
+                    "nobody is there to allow a command that uses a saved secret. Run it "
+                    "yourself with anka, or do without the secret and say what is missing"
+                )
+            decision = await self._approve(question)
+            if not decision.allowed:
+                return _declined(reason=decision.reason)
+        elif (
             review is not None
             and review.alerts
             and verdict.level != "ask"
@@ -1573,13 +1769,21 @@ class Toolbox(WorkspaceTools):
             decision = await self._approve(question)
             if not decision.allowed:
                 return _declined(reason=decision.reason)
+        elif asks and question.wide and self.permissions.allows(question.wide):
+            # Routine, for the hours the user set: and the time left is said each time.
+            minutes = int(self.permissions.remaining(question.wide) // 60) + 1
+            self.events.notice(
+                t("Sandbox commands are allowed for {minutes} more minutes", minutes=minutes)
+            )
         elif asks and verdict.level not in {"ask", "allow"}:
             rule = command_rule(command, access)
             if not self.permissions.allows(rule):
                 question.rule = rule
                 decision = await self._approve(question)
                 if decision.always:
-                    self.permissions.grant(rule)
+                    self._grant(question, decision, rule)
+                if decision.wide and question.wide:
+                    self.permissions.grant(question.wide, "hours")
                 if not decision.allowed:
                     return _declined(reason=decision.reason)
 
@@ -1588,7 +1792,7 @@ class Toolbox(WorkspaceTools):
         known = {*snapshot.kept, *turn.checkpoint.changed} if snapshot else set()
         before = set(turn.checkpoint.changed)
         launched = turn.revision
-        job = self._launch(command, access, float(timeout), hosts)
+        job = self._launch(command, access, float(timeout), hosts, secrets)
         turn.commands.append(command)
         notes: List[str] = []
         loop = asyncio.get_running_loop()
@@ -1604,6 +1808,7 @@ class Toolbox(WorkspaceTools):
                 turn,
                 notes,
                 launched,
+                secrets,
             )
         )
         if background:
@@ -1677,6 +1882,7 @@ class Toolbox(WorkspaceTools):
         turn: TurnContext,
         notes: List[str],
         launched: int,
+        secrets: Optional[Dict[str, str]] = None,
     ) -> None:
         """Record what a command changed, and apply the deny rules, once it has ended."""
         current = turn.revision
@@ -1684,8 +1890,13 @@ class Toolbox(WorkspaceTools):
             notes.append("")
         else:
             self._record_side_effects(snapshot, turn)
-            notes.append(self._put_back(sorted(set(turn.checkpoint.changed) - before), turn))
+            changed = sorted(set(turn.checkpoint.changed) - before)
+            notes.append(self._put_back(changed, turn))
             turn.leftovers.update(set(turn.checkpoint.changed) - known)
+            if secrets and (holding := self._files_holding(changed, secrets)):
+                # Names only: the text of the file is never shown with the value.
+                notes[0] = "\n".join(part for part in (notes[0], holding) if part)
+                self.events.notice(holding)
         if job.result is not None:
             self._note_command_result(command, job.result, turn)
         passed = job.result is not None and job.result.returncode == 0
@@ -1694,6 +1905,29 @@ class Toolbox(WorkspaceTools):
             turn.tested_revision = turn.revision
         if job.detached and notes[0]:
             self.events.notice(notes[0])
+
+    def _files_holding(self, paths: Sequence[str], secrets: Dict[str, str]) -> str:
+        """Which of these files now holds the value of a saved secret, told by the name only."""
+        lines = []
+        for relative in paths:
+            path = self.root_path / relative
+            try:
+                if not path.is_file() or path.stat().st_size > SECRET_FILE_BYTES:
+                    continue
+                data = path.read_bytes()
+            except OSError:
+                continue
+            for name, value in secrets.items():
+                if value.encode() in data:
+                    lines.append(
+                        t(
+                            "{path} now holds the value of your saved secret {name}. Its text "
+                            "is not shown: take that part out of the file.",
+                            path=relative,
+                            name=name,
+                        )
+                    )
+        return "\n".join(lines)
 
     def _adopt(self, job: Background) -> None:
         if self.programs is None:
@@ -1825,7 +2059,7 @@ class Toolbox(WorkspaceTools):
                 question.rule, question.asked_by = ("", verdict.said) if forced else (rule, "")
                 decision = await self._approve(question)
                 if decision.always and not forced:
-                    self.permissions.grant(rule)
+                    self._grant(question, decision, rule)
                 if not decision.allowed:
                     self._unwanted.add(template)
                     continue
@@ -1859,7 +2093,7 @@ class Toolbox(WorkspaceTools):
             question.rule = rule
             decision = await self._approve(question)
             if decision.always:
-                self.permissions.grant(rule)
+                self._grant(question, decision, rule)
             if not decision.allowed:
                 return _declined(reason=decision.reason)
         program = await self.programs.start(command)
@@ -1930,10 +2164,41 @@ class Toolbox(WorkspaceTools):
             )
         return hosts
 
-    def _launch(self, command: str, access: str, timeout: float, hosts: Sequence[str] = ()):
+    def _secrets_for(self, command: str, access: str) -> Dict[str, str]:
+        """The saved secrets a command names, with their values, for this one command only.
+
+        Only a command in the sandbox without network gets them: nothing there can carry them out.
+        The values are masked from then on, as the command's output is.
+        """
+        try:
+            wanted = vault.referenced(command)
+            found = vault.values(wanted) if wanted else {}
+        except vault.VaultError as exc:
+            raise ToolError(str(exc)) from exc
+        if not wanted:
+            return {}
+        if access != "write":
+            raise ToolError(
+                "a saved secret goes only to a command in the sandbox without network; "
+                "leave the secret out, or ask for write access"
+            )
+        if len(found) != len(wanted):
+            missing = ", ".join(name for name in wanted if name not in found)
+            raise ToolError(f"no value is saved for {missing}; save it with anka secret set")
+        self._hidden = [*self._known_values(), *found.values()]
+        return found
+
+    def _launch(
+        self,
+        command: str,
+        access: str,
+        timeout: float,
+        hosts: Sequence[str] = (),
+        secrets: Optional[Dict[str, str]] = None,
+    ):
         """Start a command in a thread; its sandbox and rights are the same in the background."""
         loop = asyncio.get_running_loop()
-        job = Background(command, self._worker(command, access, hosts), timeout)
+        job = Background(command, self._worker(command, access, hosts, secrets or {}), timeout)
         job.show = lambda fragment: (
             None if job.detached else on_loop(loop, self.events.tool_output, fragment)
         )
@@ -1951,7 +2216,13 @@ class Toolbox(WorkspaceTools):
             raise RuntimeError(job.failure)
         return job.result
 
-    def _worker(self, command: str, access: str, hosts: Sequence[str]) -> Work:
+    def _worker(
+        self,
+        command: str,
+        access: str,
+        hosts: Sequence[str],
+        secrets: Optional[Dict[str, str]] = None,
+    ) -> Work:
         def work(write, cancelled, limit) -> CommandResult:
             if access == "full":
                 return run_unrestricted(command, self.root_path, limit, cancelled, write)
@@ -1964,6 +2235,8 @@ class Toolbox(WorkspaceTools):
             ]
             env, caches = build_environment(self.root_path, self.project)
             env["PATH"] = os.pathsep.join([*paths, os.environ.get("PATH", os.defpath)])
+            if secrets and access == "write":  # Only here: see _secrets_for.
+                env.update(secrets)
             if access == "read":
                 env["PYTEST_ADDOPTS"] = "-p no:cacheprovider"
             options = {
@@ -2112,7 +2385,7 @@ class Toolbox(WorkspaceTools):
             question.rule = rule
             decision = await self._approve(question)
             if decision.always:
-                self.permissions.grant(rule)
+                self._grant(question, decision, rule)
             if not decision.allowed:
                 return _declined(reason=decision.reason)
         text = await asyncio.to_thread(_fetch, url, parts.hostname)
@@ -2168,7 +2441,7 @@ class Toolbox(WorkspaceTools):
                 decision = await self._approve(question)
                 asked = True
                 if decision.always:
-                    self.permissions.grant(rule)
+                    self._grant(question, decision, rule)
                 if not decision.allowed:
                     raise _NotOpened(_declined(reason=decision.reason))
             if asked and acting and turn.mode == "ask":
@@ -2368,9 +2641,10 @@ class Toolbox(WorkspaceTools):
         # A query can carry something private, so the first one is shown.
         rule = f"search:{self.web.name}"
         if not self.permissions.allows(rule):
-            decision = await self._approve(Approval("search", self.web.name, query, rule=rule))
+            request = Approval("search", self.web.name, query, rule=rule)
+            decision = await self._approve(request)
             if decision.always:
-                self.permissions.grant(rule)
+                self._grant(request, decision, rule)
             if not decision.allowed:
                 return _declined(reason=decision.reason)
         try:
@@ -2467,7 +2741,7 @@ class Toolbox(WorkspaceTools):
             question.rule = tool.rule
             decision = await self._approve(question)
             if decision.always:
-                self.permissions.grant(tool.rule)
+                self._grant(question, decision, tool.rule)
             if not decision.allowed:
                 return _declined(reason=decision.reason)
         # The program may have changed files, so tests have to look again.
@@ -2685,12 +2959,45 @@ class Toolbox(WorkspaceTools):
         if turn.action is not None:
             return ToolOutcome("Refused: one console action per request.", failed=True)
         name, argument = str(args.get("action", "")), str(args.get("argument", "")).strip()
+        if name == actions.OTHER or name not in actions.ACTIONS:
+            # A name that is no action is the user's words too: the model put them there.
+            words = argument if name == actions.OTHER else " ".join([name, argument]).strip()
+            found = await self._other_console(words)
+            if isinstance(found, ToolOutcome):
+                return found
+            name, argument = found
         problem = actions.problem(name, argument)
         if problem:
             return ToolOutcome(f"Error: {problem}", failed=True)
         turn.action = (name, argument, turn.calls == 1)
         shown = actions.describe(name, argument)
         return ToolOutcome(f"Will run when this reply ends: {shown}. Do not repeat it.")
+
+    async def _other_console(self, words: str) -> Union[ToolOutcome, Tuple[str, str]]:
+        """The action that the user's words mean, as if the model had named it; or what to say."""
+        if not words or "\n" in words or len(words) > actions.MAX_ARGUMENT:
+            return ToolOutcome(
+                "Error: other needs what the user wants, in one line of plain words", failed=True
+            )
+        # The rules first, without a model; then the route's question, which may name any action.
+        name = console_other.clear(words)
+        # Shared words alone may show something, but they start no work: that is asked first.
+        shows = bool(name) and actions.ACTIONS[name].kind == actions.SHOW
+        picked = console_other.built(name, words) if name and shows else None
+        if picked is None and self.console_ask is not None:
+            picked = await self.console_ask(words)
+        if picked is not None:
+            return picked
+        few = console_other.candidates(words) or ([name] if name else [])
+        if few:
+            return ToolOutcome(
+                f"More than one console action may mean this: {', '.join(few)}. Name the one "
+                "the user meant with use_console, or ask the user which one."
+            )
+        return ToolOutcome(
+            "No console action means this. Tell the user so, and that /help lists what the "
+            "console can do."
+        )
 
     async def _tool_ask_user(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         options = args["options"] if isinstance(args["options"], list) else []

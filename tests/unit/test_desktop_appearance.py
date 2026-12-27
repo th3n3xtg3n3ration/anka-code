@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 
 import pytest
@@ -94,6 +95,8 @@ def test_text_reaches_four_and_a_half_to_one_in_both_looks():
                 ratio = _ratio(look[text], look[back])
                 assert ratio >= 4.5, (name, text, back, round(ratio, 2))
         assert _ratio(look["yellow-ink"], look["yellow"]) >= 4.5, name
+    # Yellow is a surface, never a text: on white nobody can read it.
+    assert not re.search(r"(?<![-\w])color: var\(--yellow\)", css)
 
 
 def test_settings_open_in_the_editor_and_the_page_gives_no_path(api, config_dir, monkeypatch):
@@ -103,7 +106,8 @@ def test_settings_open_in_the_editor_and_the_page_gives_no_path(api, config_dir,
     )
     monkeypatch.setattr(api_module.sys, "platform", "linux")
     assert api.call("open_settings", {"path": "/etc/passwd"}) == {"ok": True}
-    assert opened == [["xdg-open", str(config_dir / "anka.yaml")]]
+    editor = "notepad" if os.name == "nt" else "xdg-open"
+    assert opened == [[editor, str(config_dir / "anka.yaml")]]
     assert (
         config_dir / "anka.yaml"
     ).exists()  # Made empty when there was none, so the editor has a file.
