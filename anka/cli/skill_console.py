@@ -1,0 +1,116 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
+"""/skill new and /skill remove: skills written from work or words, and moved to the trash."""
+
+from __future__ import annotations
+
+import asyncio
+import shutil
+import time
+from pathlib import Path
+from typing import Any
+
+from rich.text import Text
+
+from anka.agent import skill_writer, trust
+from anka.agent.skills import FOLDERS, find_skills
+from anka.cli.language import t
+from anka.cli.specs import make_ask
+from anka.cli.ui.palette import LOOK
+from anka.cli.ui.select import Option
+from anka.cli.ui.style import printable
+from anka.workspace import config_root
+
+RETRY = "The skill is not usable yet:\n{problems}\nWrite the whole SKILL.md again, corrected."
+TRASH = "trash"
+
+
+async def command(shell: Any, argument: str) -> None:
+    action, _sep, rest = argument.strip().partition(" ")
+    if action.lower() == "new":
+        await _new(shell, rest.strip())
+    elif action.lower() == "remove":
+        await _remove(shell, rest.strip())
+    else:
+        raise RuntimeError(t("Say /skill new [words] or /skill remove NAME"))
+
+
+async def _new(shell: Any, words: str) -> None:
+    requests, commands, files = skill_writer.facts(shell.agent.messages)
+    if not words and not requests:
+        raise RuntimeError(t("Nothing to write a skill from yet: give the words after /skill new"))
+    ask = make_ask(shell.gateway, shell._model_name())
+    prompt = skill_writer.request(words, requests, commands, files)
+    home = Path.home()
+    taken = set(find_skills(shell.root_path))
+    with shell._beside(t("Writing a skill")):
+        text, cost = await ask(skill_writer.SYSTEM, prompt)
+        shell._count(0, cost)
+        problems = skill_writer.check(text, commands, taken, home)
+        if problems:
+            wrong = "\n".join(f"- {problem}" for problem in problems)
+            text, cost = await ask(skill_writer.SYSTEM, f"{prompt}\n\n{t(RETRY, problems=wrong)}")
+            shell._count(0, cost)
+            problems = skill_writer.check(text, commands, taken, home)
+    if problems:
+        for problem in problems:
+            shell.console.print(Text(f"! {printable(problem)}", style=LOOK.warn))
+        raise RuntimeError(t("The skill was not written: its text did not pass the checks."))
+    shell.console.print(Text(printable(text), LOOK.muted))
+    options = [
+        Option("me", t("For me")),
+        Option("project", t("For this project")),
+        Option("no", t("No, do not keep it")),
+    ]
+    choice = await shell.screen.choose_async(t("Keep this skill?"), options, "no")
+    if choice not in ("me", "project"):
+        return
+    name = skill_writer.skill_name(text)
+    path = _target(shell.root_path, choice, name)
+    if path.exists():
+        raise RuntimeError(t("A skill named {name} exists already", name=name))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "x", encoding="utf-8") as handle:
+        handle.write(text if text.endswith("\n") else f"{text}\n")
+    if choice == "project":
+        trust.approve_new(shell.root_path, f"{FOLDERS[0]}/{name}/SKILL.md")
+    shell.console.print(
+        Text.assemble(("✓ ", LOOK.good), t("Skill {name} is kept at {path}", name=name, path=path))
+    )
+
+
+def _target(root: Path, scope: str, name: str) -> Path:
+    base = root / FOLDERS[0] if scope == "project" else config_root() / "skills"
+    return base / name / "SKILL.md"
+
+
+async def _remove(shell: Any, name: str) -> None:
+    skills = find_skills(shell.root_path)
+    skill = skills.get(name.lower())
+    if not name or skill is None:
+        raise RuntimeError(t("Unknown skill: {name}", name=name or "?"))
+    if ":" in skill.name:
+        raise RuntimeError(t("A skill of a plugin is removed with the plugin."))
+    question = t(
+        "Move the skill {name} to the trash? It can be put back from the trash folder.",
+        name=skill.name,
+    )
+    if not await shell._yes(question):
+        return
+    target = await asyncio.to_thread(_to_trash, skill.folder, skill.name)
+    shell.console.print(
+        Text.assemble(("✓ ", LOOK.good), t("Moved to the trash: {path}", path=target))
+    )
+
+
+def _to_trash(folder: Path, name: str) -> Path:
+    trash = config_root() / TRASH / "skills"
+    trash.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    target = trash / f"{name}-{stamp}"
+    number = 2
+    while target.exists():  # Two removals in one second keep both.
+        target = trash / f"{name}-{stamp}-{number}"
+        number += 1
+    shutil.move(str(folder), str(target))
+    return target

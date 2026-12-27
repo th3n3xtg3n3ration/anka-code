@@ -289,6 +289,12 @@ to the model with your next request. Such a command gets no terminal, so a progr
 When you leave Anka, one line says how to go on: `anka --continue` for the latest conversation
 of the folder, or `anka` and then `/resume` with the name. `/resume` by itself lists them.
 
+`/pin` keeps the open conversation first in `/resume`, marked with a star, and out of the
+clean-up below; `/pin off` lets it go. In your own settings file (not a project's),
+`keep_conversations_days: 30` removes conversations not used for 30 days. The first start after
+you set it counts them and asks; `0`, the default, keeps all. Pinned conversations and the open
+one always stay.
+
 ## What Anka may do
 
 When Anka asks before an edit or a command, `No, and say why` (`w`) lets you
@@ -493,6 +499,19 @@ Save this as `.anka/skills/release/SKILL.md` in a project, or in
 `.claude/skills` work too. `/skills` lists them, and `/release` uses one directly.
 Skills come with a repository, so read those of projects you do not trust; what
 they ask for needs the same approvals as anything else.
+
+`/skill new WORDS` writes a skill from words, and `/skill new` alone from the conversation so far:
+the requests, the commands that ran and the files written. The model drafts one `SKILL.md`; it is
+checked (front matter, a new name, at most 80 lines, no key, e-mail address or home folder path,
+and only commands that ran here or are marked `not tried` on the same line). You see it whole and
+pick: for me, for this project, or no. `/skill remove NAME` asks, then moves the skill to the
+trash folder of Anka's data, from where it can be put back.
+
+Your own commands in `.anka/commands` or the data folder's `commands` take placeholders:
+`$ARGUMENTS` is the whole argument as before, `${1}` to `${9}` a word of it (quoted words count
+as one), and `${2:default}` a default when the word is missing. A missing word without a default
+stops the command before anything is sent. A bare `$1` counts only in a file that also uses one
+of these forms, so an old file with a price such as `$5` keeps it.
 
 ## Your own agents
 

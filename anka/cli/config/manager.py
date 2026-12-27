@@ -359,6 +359,9 @@ class AnkaCLIConfig(BaseModel):
     status_line: Any = None
     # off, short, explain, teach, or a file of the user's; see anka.agent.styles.
     style: Any = "off"
+    # Conversations not used for this many days are removed at start, after asking once; 0 keeps all.
+    # Read from the global file alone; see anka.conversation.retention.
+    keep_conversations_days: int = Field(default=0, ge=0)
 
 
 # A repository must not choose where code is sent, what is spent, which programs start, or
@@ -387,6 +390,7 @@ PERSONAL_SETTINGS = (
     "keys",
     "status_line",
     "style",
+    "keep_conversations_days",
 )
 
 

@@ -76,6 +76,7 @@ from anka.cli import (
     parts_console,
     recipe_console,
     route,
+    skill_console,
     status_line,
     style_console,
     update,
@@ -137,7 +138,7 @@ from anka.cli.worktree import WorktreeError
 from anka.conversation import private as private_folder
 from anka.conversation.export import as_markdown, export_name, write_new
 from anka.conversation.forget import forget
-from anka.conversation.session import SESSION_ID, ConversationSession
+from anka.conversation.session import SESSION_ID, ConversationSession, SessionManager
 from anka.execution import autocommit, takeback
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.awake import KeepAwake
@@ -2041,10 +2042,12 @@ class AnkaInteractiveShell:
             sessions = self._earlier_sessions()
             if not sessions:
                 raise RuntimeError(t("There are no earlier conversations in this project"))
+            pinned = set(self.agent.sessions.pinned_ids())
             options = [
                 Option(
                     session.session_id,
-                    printable(session.title or " ".join(session.turns[0].user_prompt.split()))[:50],
+                    ("★ " if session.session_id in pinned else "")
+                    + printable(self._session_label(session))[:50],
                     f"{session.turns[-1].timestamp[:16].replace('T', ' ')} · "
                     + counted(len(session.turns), "{count} turn", "{count} turns"),
                 )
@@ -2208,12 +2211,30 @@ class AnkaInteractiveShell:
             return
         self._resume(choice)
 
+    @staticmethod
+    def _session_label(session: ConversationSession) -> str:
+        return session.title or " ".join(session.turns[0].user_prompt.split())
+
     def _earlier_sessions(self) -> List[ConversationSession]:
-        return [
+        manager = self.agent.sessions
+        found = [
             session
-            for session in self.agent.sessions.list_sessions(limit=50)
+            for session in manager.list_sessions(limit=50)
             if session.workspace in {"", str(self.root_path)}
         ]
+        # Pinned ones come first, also those older than the newest fifty.
+        listed = {session.session_id for session in found}
+        pinned = manager.pinned_ids()
+        for session_id in pinned:
+            if session_id in listed:
+                continue
+            try:
+                session = SessionManager(manager.storage_dir).resume(session_id)
+            except (KeyError, RuntimeError, ValueError):
+                continue
+            if session.turns and session.workspace in {"", str(self.root_path)}:
+                found.append(session)
+        return sorted(found, key=lambda session: session.session_id not in pinned)
 
     def _resume(self, session_id: str) -> None:
         self._leave_side()
@@ -2426,6 +2447,22 @@ class AnkaInteractiveShell:
             )
         )
         raise ExitConsole
+
+    async def _command_pin(self, argument: str) -> None:
+        words = argument.strip().lower()
+        if words not in ("", "off"):
+            raise RuntimeError(t("Say /pin or /pin off"))
+        session = self.agent.sessions.get_or_create_session()
+        self.agent.sessions.pin(session.session_id, on=words == "")
+        if words:
+            self.console.print(Text(t("This conversation is no longer pinned."), LOOK.muted))
+        else:
+            self.console.print(
+                Text.assemble(("✓ ", LOOK.good), t("This conversation is pinned: it stays first."))
+            )
+
+    async def _command_skill(self, argument: str) -> None:
+        await skill_console.command(self, argument)
 
     async def _command_rename(self, argument: str) -> None:
         title = " ".join(printable(argument).split())[:MAX_TITLE_CHARS]

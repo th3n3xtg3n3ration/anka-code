@@ -93,6 +93,7 @@ from anka.cli.ui.task_view import SideBySide
 from anka.cli.watch import Watcher, why_impossible
 from anka.cli.watch_comments import CommentWatch, NoKeys
 from anka.cli.worktree import WorktreeError
+from anka.conversation import retention
 from anka.conversation.forget import forget
 from anka.conversation.session import SessionManager
 from anka.execution import takeback
@@ -231,6 +232,7 @@ def run_interactive_shell(
     """Launch interactive Anka REPL shell; a copy made by /fork opens in a console of its own."""
     language.load()
     trust.ask_at_console(Path.cwd().resolve(), t, main=main)
+    retention.at_console(t)
     shell = AnkaInteractiveShell()
     shell.start(resume=resume, session_id=session_id, opening=opening, send=send)
     if shell.handoff is not None:
