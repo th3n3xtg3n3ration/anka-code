@@ -126,5 +126,6 @@ after you said yes to that file. Where it cannot hide them:
 - The screen (`anka screen`) and Anka Desktop show the diffs of changed files to you, as before.
 - `anka watch --comments` reads only the comment syntax of Python (by its tokens), and of a few
   languages with `#` or `//` at the start of a line. A comment at the end of a line is not a
-  request, and neither is a block comment. Git is asked for the history of the file; when that
+  request, and neither is a block comment. In those other languages, a line of a long string that
+  starts with the comment sign counts as a comment. Git is asked for the history of the file; when that
   takes more than 10 seconds, the comment is not started.

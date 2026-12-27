@@ -679,10 +679,11 @@ asks for a change, `AI?` asks a question. Save the file and Anka makes the chang
 `anka run` does, asks before applying it, and removes the comment; for `AI?` it answers in the
 terminal and changes nothing. `--budget` limits each request. Comments from Git (committed, or in
 the history of the file) never start one, and nor does anything saved while HEAD, the index or the
-stash changed. In a folder without Git, only comments made after watching began start one. Files
+stash changed or in the five seconds after. In a folder without Git, only comments made after watching began start one. Files
 that are ignored, private, sensitive, generated, over 1 MB, or links are never read. Without a
-terminal only questions are answered, and `--comments` does not combine with `--fix`. Another
-program writing into the folder while you watch can still start a request that you did not write.
+terminal only questions are answered, and `--comments` does not combine with `--fix`. Anything
+else that writes into the folder while you watch, such as `git apply` with a patch of someone else or
+another agent, can still start a request that you did not write; a change waits for your yes.
 
 ## In VS Code
 

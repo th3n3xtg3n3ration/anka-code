@@ -19,6 +19,7 @@ import io
 import os
 import re
 import subprocess
+import time
 import tokenize
 from dataclasses import dataclass
 from datetime import datetime
@@ -56,6 +57,10 @@ SLASH_COMMENTS = {
 }  # fmt: skip
 MARK = re.compile(r"(?<![A-Za-z0-9])AI([!?])$")
 GENERATED = re.compile(r"code generated|do not edit|@generated", re.IGNORECASE)
+# Files that Git wrote may be reported a moment after HEAD, the index or the stash moved.
+SETTLE_SECONDS = 5.0
+# What Git touches when one of them moves; looked at each time, as asking Git would be slow.
+MOVING = ("HEAD", "index", "logs/HEAD", "refs/stash", "logs/refs/stash")
 State = Optional[Tuple[str, str, str]]
 
 
@@ -113,11 +118,55 @@ def in_history(root: Path, path: str, source: str) -> bool:
     """Whether the line is in HEAD or in a commit of the file. Unknown counts as yes."""
     if not _git(root, "rev-parse", "-q", "--verify", "HEAD"):
         return False  # A repository without a commit has no history.
+    # What was fetched without a branch of its own is named by these alone.
+    heads = [
+        h for h in ("FETCH_HEAD", "MERGE_HEAD") if _git(root, "rev-parse", "-q", "--verify", h)
+    ]
     found = _git(
-        root, "log", "--all", "-S", source, "--format=%H", "-n", "1", "--", path,
+        root, "log", "--all", *heads, "-m", "--no-textconv", "--no-ext-diff", "-S", source,
+        "--format=%H", "-n", "1", "--", path,
         seconds=HISTORY_SECONDS,
     )  # fmt: skip
     return found != ""
+
+
+class GitLook:
+    """Whether Git is changing the files, or did so a moment ago."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.state = git_state(root)
+        self.places = [self._place(name) for name in MOVING] if self.state else []
+        self.lock = self._place("index.lock") if self.state else None
+        self.stamps = self._stamps()
+        self.moved_at = float("-inf")
+
+    def moving(self) -> bool:
+        """Look again. A saved file counts as Git's for some seconds after Git moved."""
+        if self.lock is None:
+            return False
+        stamps = self._stamps()
+        if stamps != self.stamps:  # An editor's own `git status` writes the index as well.
+            self.stamps = stamps
+            state = git_state(self.root)
+            if state != self.state:
+                self.state, self.moved_at = state, time.monotonic()
+        if self.lock.exists():  # A pull or a checkout is at work.
+            self.moved_at = time.monotonic()
+        return time.monotonic() - self.moved_at < SETTLE_SECONDS
+
+    def _place(self, name: str) -> Path:
+        return self.root / (_git(self.root, "rev-parse", "--git-path", name) or f".git/{name}")
+
+    def _stamps(self) -> List[Optional[Tuple[int, int]]]:
+        found: List[Optional[Tuple[int, int]]] = []
+        for place in self.places:
+            try:
+                info = place.stat()
+                found.append((info.st_mtime_ns, info.st_size))
+            except OSError:
+                found.append(None)
+        return found
 
 
 def _git(root: Path, *args: str, seconds: float = 10.0) -> Optional[str]:
@@ -184,7 +233,7 @@ class CommentWatch:
         # Without a terminal nobody can accept a change, so only questions are answered.
         self.at_terminal = at_terminal
         self.files: Optional[ProjectFiles] = None
-        self.last: State = None
+        self.git: Optional[GitLook] = None
         self.is_git = False
         # Requests seen once: started, noted, or left out. Never started a second time.
         self.seen: Set[Tuple[str, str]] = set()
@@ -197,16 +246,17 @@ class CommentWatch:
             await asyncio.sleep(self.files.pause)
             try:
                 changed = await in_thread(self.files.changed)
+                moving = await in_thread(self.git.moving)  # Each time, also when no file changed.
                 if changed:
-                    await self._found(changed)
+                    await self._found(changed, moving)
             except OSError:  # Such as a folder that is being moved: the next look tries again.
                 continue
 
     async def prepare(self) -> None:
         """What is there when watching begins: the files, Git's state, and the old comments."""
         self.files = await in_thread(lambda: ProjectFiles(self.root))
-        self.last = await in_thread(lambda: git_state(self.root))
-        self.is_git = self.last is not None
+        self.git = await in_thread(lambda: GitLook(self.root))
+        self.is_git = self.git.state is not None
         self.patterns = await in_thread(lambda: patterns_for(self.root))
         self._say(
             t("Comments on save: a line ending in AI! asks for a change, AI? asks a question")
@@ -227,11 +277,7 @@ class CommentWatch:
         text = _readable(self.root, path)
         return requests_in(path, text) if text is not None else []
 
-    async def _found(self, changed: Set[str]) -> None:
-        state = await in_thread(lambda: git_state(self.root))
-        # HEAD, the index or the stash moved since the last look: what was saved may be a commit.
-        moved = state != self.last
-        self.last = state
+    async def _found(self, changed: Set[str], moved: bool = False) -> None:
         if not trust.allowed(self.root):
             return  # The project's files do not count in this session.
         self.patterns = await in_thread(lambda: patterns_for(self.root))

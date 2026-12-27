@@ -62,8 +62,7 @@ def output(console):
 
 
 async def look(comment, changed):
-    """One save of the given files, as the watch sees it."""
-    await comment._found(set(changed))
+    await comment._found(changed, comment.git.moving())
 
 
 # Parsing ----------------------------------------------------------------
@@ -216,6 +215,61 @@ async def test_a_change_of_head_or_index_makes_the_saves_only_noted(repo, fake):
     await look(comment, {"calc.py"})
     assert fake.calls == []
     assert "Git changed since the last look" in output(console)
+
+
+async def test_a_comment_after_a_commit_of_the_user_is_started(repo, fake, monkeypatch):
+    comment, _ = watcher(repo)
+    await comment.prepare()
+    (repo / "calc.py").write_text("x = 2\n", encoding="utf-8")
+    git(repo, "commit", "-qam", "mine")
+    assert comment.git.moving()
+    monkeypatch.setattr(watch_comments, "SETTLE_SECONDS", 0.0)
+    (repo / "calc.py").write_text("x = 2\n# add a cache AI!\n", encoding="utf-8")
+    await look(comment, {"calc.py"})
+    assert len(fake.calls) == 1
+
+
+async def test_files_that_git_reports_late_or_is_still_writing_start_nothing(repo, fake):
+    comment, _ = watcher(repo)
+    await comment.prepare()
+    (repo / "calc.py").write_text("x = 1\n# from a stash AI!\n", encoding="utf-8")
+    git(repo, "stash")
+    git(repo, "stash", "pop", "-q")
+    assert comment.git.moving() in (True, False)  # The file is not reported in this look yet.
+    git(repo, "stash")
+    assert comment.git.moving()
+    git(repo, "stash", "pop", "-q")
+    assert comment.git.moving() and comment.git.moving()
+    await look(comment, {"calc.py"})
+    assert fake.calls == []
+    comment.git.moved_at = float("-inf")
+    (repo / ".git" / "index.lock").write_text("", encoding="utf-8")
+    assert comment.git.moving()
+
+
+def test_an_index_that_was_only_refreshed_is_no_move(repo):
+    watching = watch_comments.GitLook(repo)
+    os.utime(repo / ".git" / "index", (1, 1))
+    assert not watching.moving()
+
+
+def test_a_line_that_only_a_merge_or_a_fetch_brought_is_in_the_history(repo, tmp_path):
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(repo), str(other)], check=True)
+    (other / "calc.py").write_text("x = 1\n# from a fetch AI!\n", encoding="utf-8")
+    git(other, "commit", "-qam", "theirs")
+    assert not watch_comments.in_history(repo, "calc.py", "# from a fetch AI!")
+    git(repo, "fetch", "-q", str(other))
+    assert watch_comments.in_history(repo, "calc.py", "# from a fetch AI!")
+    git(repo, "checkout", "-q", "-b", "side")
+    (repo / "b.txt").write_text("b\n", encoding="utf-8")
+    git(repo, "add", "b.txt")
+    git(repo, "commit", "-qm", "side")
+    git(repo, "checkout", "-q", "-")
+    git(repo, "merge", "-q", "--no-ff", "--no-commit", "side")
+    (repo / "calc.py").write_text("x = 1\n# in the merge AI!\n", encoding="utf-8")
+    git(repo, "commit", "-qam", "merged")
+    assert watch_comments.in_history(repo, "calc.py", "# in the merge AI!")
 
 
 async def test_a_new_comment_in_a_git_project_is_started(repo, fake):
