@@ -3,6 +3,31 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.39.0 (not released yet)
+
+New for you:
+
+- **A calm screen.** The console has one line of head and one line about the work; steps that went well fold away
+  and `Ctrl+O` brings them back. The desktop window is one column, with the permission mode and the
+  answering model under the text.
+- **System, dark or light.** `/theme light`, "make it light", or **Appearance** in the window; both keep the same choice.
+- **How full the conversation is** shows under the box from half full on.
+- **Helpers you can steer.** `/agents` shows each one's seconds, last step and cost; "stop helper 2" stops one. A
+  helper has a page, its own notes, and moves to another computer in one file that is shown before it is taken in.
+  "Ask all helpers" puts one question to all of them.
+- **A model for each kind of job**, also named by a helper's own file.
+- **Security findings with proof.** `anka scan` reads the whole project. A finding is called proven only when a
+  test fails by running its own lines; the rest is called a guess.
+- **Reviews in reading order** with `/guide`, and reviews on GitLab, Bitbucket and Azure DevOps (tried against
+  stand-in servers only so far).
+- **`anka merge N`** merges the pull request you name, once people approved it and its checks passed. It asks once
+  and never forces.
+
+Better:
+
+- A task given to helpers twice, or the whole request handed over unread, is refused.
+- A question from a tool shows exactly what would be sent.
+
 ## 0.38.0 (2026-12-27)
 
 New for you:
