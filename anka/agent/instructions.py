@@ -16,7 +16,7 @@ import secrets
 import threading
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 from anka.agent import trust
 from anka.conversation.tools import SENSITIVE_NAMES
@@ -38,6 +38,10 @@ MAX_PATTERNS = 20
 MAX_PATTERN_CHARS = 200
 MAX_HEAD_LINES = 40
 SHORTENED = "\n[... shortened ...]\n"
+# A line that is only "@path" pulls that file in: at most these, this deep, this long each.
+MAX_PULLED_FILES = 5
+MAX_PULL_LEVELS = 3
+MAX_PULLED_CHARS = 20_000
 
 Fields = Dict[str, Union[str, List[str]]]
 # The patterns of a rule; none means from the start, and None that it is not read by itself.
@@ -358,6 +362,92 @@ def read_text(path: Path, limit: int = MAX_INSTRUCTION_CHARS) -> Tuple[str, bool
     return text, bool(tail)
 
 
+def pull(
+    text: str,
+    path: Path,
+    inside: Path,
+    given: Iterable[Path] = (),
+    may: Callable[[Path], bool] = lambda _path: True,
+) -> Tuple[str, List[Path]]:
+    """Put in the files that lines "@path" of an instruction file name; return text and files.
+
+    A path is relative to the file that names it, and must stay inside ``inside``. The line
+    stays as it is for a file that cannot be used, that the model has already (``given``),
+    or that ``may`` refuses.
+    """
+    used: List[Path] = []
+    seen = {path.resolve(), *(item.resolve() for item in given)}
+
+    def allowed(found: Optional[Path]) -> Optional[Path]:
+        return found if found is not None and may(found) else None
+
+    return _pull(text, path, inside, 0, seen, used, allowed), used
+
+
+def _pull(
+    text: str,
+    base: Path,
+    inside: Path,
+    level: int,
+    seen: set,
+    used: List[Path],
+    allowed: Callable[[Optional[Path]], Optional[Path]],
+) -> str:
+    lines = []
+    fence = ""
+    for line in text.split("\n"):
+        mark = line.strip()[:3]
+        if mark in ("```", "~~~") and fence in ("", mark):
+            fence = "" if fence else mark
+        target = line.strip()[1:] if line.strip().startswith("@") and not fence else ""
+        found = None
+        if target and level < MAX_PULL_LEVELS:
+            found = allowed(_named(target, base, inside, seen, used))
+        if found is None:
+            lines.append(line)
+            continue
+        shown = found.resolve().relative_to(inside.resolve()).as_posix()
+        body = _pull(_read(found), found, inside, level + 1, seen, used, allowed)
+        lines.append(f"[Pulled in from {shown}]\n{body}\n[End of {shown}]")
+    return "\n".join(lines)
+
+
+def _named(target: str, base: Path, inside: Path, seen: set, used: List[Path]) -> Optional[Path]:
+    """The file a line names, if it may be pulled in and has not been yet."""
+    if target.startswith(("~", "/", "\\")) or Path(target).is_absolute() or "://" in target:
+        return None
+    if len(used) >= MAX_PULLED_FILES:
+        return None
+    candidate = base.parent / target
+    if not candidate.is_file() or not safe_to_send(inside, candidate):
+        return None
+    if candidate.resolve() in seen:
+        return None
+    try:
+        read_text(candidate, MAX_PULLED_CHARS)
+    except (OSError, ValueError):
+        return None
+    seen.add(candidate.resolve())
+    used.append(candidate)
+    return candidate
+
+
+def _read(path: Path) -> str:
+    try:
+        return read_text(path, MAX_PULLED_CHARS)[0]
+    except (OSError, ValueError):
+        return ""
+
+
+def includes(path: Path, inside: Path) -> List[Path]:
+    """The files that an instruction file pulls in, so that a change to them is asked about."""
+    try:
+        text, _shortened = read_text(path)
+    except (OSError, ValueError):
+        return []
+    return pull(text, path, inside)[1]
+
+
 class Instructions:
     """The instructions of one conversation: what there is, and what the model has got."""
 
@@ -444,6 +534,10 @@ class Instructions:
             text, shortened = read_text(source.path)
             if source.with_head:
                 text = split_head(text)[1].strip()
+            # The user's own files need no question; those of a project had one, file by file.
+            own = source.inside == config_root()
+            may = (lambda _path: True) if own else trust.known
+            text, _files = pull(text, source.path, source.inside, self._given, may)
             text = trust.show(text)
         except (OSError, ValueError):
             return ""

@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from anka.agent import engine
+from anka.agent import engine, instructions
 from anka.agent.instructions import (
     MAX_INSTRUCTION_CHARS,
     MAX_TOTAL_CHARS,
@@ -370,3 +370,58 @@ def test_control_characters_in_a_pattern_never_reach_the_status_line(tmp_path):
     )
     shown = " ".join(described(tmp_path, others=True))
     assert "\x1b" not in shown and "\x07" not in shown
+
+
+def test_a_line_with_a_path_pulls_that_file_in(project):
+    write(project / "AGENTS.md", "Rules first.\n@docs/style.md\nThe end.\n")
+    write(project / "docs" / "style.md", "Use tabs there.")
+    text = dict(Instructions(project, others=False).at_start())["AGENTS.md"]
+    assert "Rules first." in text and "Use tabs there." in text and "The end." in text
+    assert "@docs/style.md" not in text
+
+
+def test_a_pulled_file_cannot_come_from_outside_or_be_absolute(project, tmp_path):
+    write(tmp_path / "secret.txt", "outside the project")
+    write(project / "AGENTS.md", "@../../../secret.txt\n@" + str(tmp_path / "secret.txt") + "\n")
+    text = dict(Instructions(project, others=False).at_start())["AGENTS.md"]
+    assert "outside the project" not in text
+    assert "@../../../secret.txt" in text
+
+
+def test_pulled_files_that_pull_each_other_stop(project):
+    write(project / "AGENTS.md", "A one.\n@a.md\n")
+    write(project / "a.md", "A two.\n@b.md\n")
+    write(project / "b.md", "B one.\n@a.md\n@AGENTS.md\n")
+    text = dict(Instructions(project, others=False).at_start())["AGENTS.md"]
+    assert text.count("A two.") == 1 and text.count("B one.") == 1 and text.count("A one.") == 1
+
+
+def test_at_most_five_files_and_three_levels_are_pulled(project):
+    write(project / "AGENTS.md", "".join(f"@f{number}.md\n" for number in range(7)))
+    for number in range(7):
+        write(project / f"f{number}.md", f"part {number}")
+    _text, used = instructions.pull(
+        (project / "AGENTS.md").read_text(encoding="utf-8"), project / "AGENTS.md", project
+    )
+    assert len(used) == instructions.MAX_PULLED_FILES
+    chain = [f"level{number}.md" for number in range(1, 6)]
+    for name, following in zip(chain, chain[1:] + ["none.md"]):
+        write(project / name, f"{name} says\n@{following}\n")
+    write(project / "AGENTS.md", "@level1.md\n")
+    text, used = instructions.pull("@level1.md\n", project / "AGENTS.md", project)
+    assert "level3.md says" in text and "level4.md says" not in text
+    assert len(used) == instructions.MAX_PULL_LEVELS
+
+
+def test_a_long_pulled_file_is_cut_to_its_limit(project):
+    write(project / "AGENTS.md", "@long.md\n")
+    write(project / "long.md", "x" * 50_000)
+    text = dict(Instructions(project, others=False).at_start())["AGENTS.md"]
+    assert len(text) <= instructions.MAX_PULLED_CHARS + 200 and "shortened" in text
+
+
+def test_a_path_in_a_code_block_is_an_example(project):
+    (project / "notes.md").write_text("Notes.\n", encoding="utf-8")
+    text = "```\n@notes.md\n```\n@notes.md\n"
+    pulled, _files = instructions.pull(text, project / "AGENTS.md", project)
+    assert pulled.count("Notes.") == 1 and "```\n@notes.md\n```" in pulled

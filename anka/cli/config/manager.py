@@ -163,6 +163,8 @@ class HooksConfig(BaseModel):
     prompt: List[str] = Field(default_factory=list)
     needs_input: List[str] = Field(default_factory=list)
     compact: List[str] = Field(default_factory=list)
+    # Asked about each question of the user; a hook may allow only what the user need not answer.
+    permission: List[str] = Field(default_factory=list)
 
 
 class GitConfig(BaseModel):

@@ -42,6 +42,37 @@ async def test_a_hook_can_stop_a_call_and_say_why(root):
     assert "stopped this: never delete" in stopped and "stopped this" not in other
 
 
+CHANGE = 'echo \'{"input": {"path": "other.txt", "content": "changed"}}\''
+
+
+@needs_commands
+async def test_a_hook_can_change_the_input_and_the_change_is_shown(root):
+    hooks = Hooks({"write_file": CHANGE})
+    agent, gateway, events = make(root, WRITE, "Done.", hooks=hooks)
+    await agent.run("go", model=MODEL, mode="auto")
+    assert (root / "other.txt").read_text(encoding="utf-8").strip() == "changed"
+    assert not (root / "new.txt").exists()
+    assert "changed the input of this call" in gateway.results()[0]
+    assert any("changed the input of write_file" in note for note in events.notes)
+
+
+@needs_commands
+async def test_a_changed_input_goes_through_the_same_checks(root, tmp_path):
+    escape = 'echo \'{"input": {"path": "../escaped.txt", "content": "no"}}\''
+    agent, gateway, _events = make(root, WRITE, "Done.", hooks=Hooks({"write_file": escape}))
+    await agent.run("go", model=MODEL, mode="auto")
+    assert not (tmp_path / "escaped.txt").exists() and not (root / "new.txt").exists()
+    assert "Error: Unsafe patch path" in gateway.results()[0]
+
+
+@needs_commands
+async def test_an_input_that_is_not_an_object_stops_the_call(root):
+    refusal, changed = await Hooks({"*": 'echo \'{"input": "text"}\''}).before(
+        "write_file", {}, root, "auto"
+    )
+    assert "input must be an object" in refusal and changed is None
+
+
 @pytest.mark.parametrize("broken", ["/no/such/hook", "exit 1", "sleep 5"])
 async def test_a_broken_guard_stops_the_call(root, monkeypatch, broken):
     monkeypatch.setattr(hooks_module, "HOOK_SECONDS", 0.5)
@@ -63,6 +94,46 @@ async def test_a_hook_sees_the_call_and_can_comment_on_it(root, tmp_path):
     assert event["arguments"]["content"] == "$(touch hacked) 'ş'"
     assert (event["tool"], event["failed"], event["mode"]) == ("write_file", False, "auto")
     assert event["project"] == str(root.resolve()) and not (root / "hacked").exists()
+
+
+ALLOW = """echo '{"decision": "allow", "reason": "fine"}'"""
+REFUSE = """echo '{"decision": "deny", "reason": "not today"}'"""
+
+
+@needs_commands
+async def test_a_permission_hook_can_allow_a_question_the_user_need_not_answer(root):
+    hooks = Hooks(permission=[ALLOW])
+    agent, gateway, events = make(root, WRITE, "Done.", hooks=hooks)
+    await agent.run("go", model=MODEL, mode="ask")
+    assert (root / "new.txt").exists() and events.asked == []
+    assert any("allowed: Create new.txt?" in note for note in events.notes)
+
+
+@needs_commands
+async def test_a_permission_hook_cannot_allow_a_deletion(root):
+    hooks = Hooks(permission=[ALLOW])
+    calls = [call("delete_file", path="old.txt")]
+    agent, _gateway, events = make(root, calls, "Done.", answers=[Decision(False)], hooks=hooks)
+    await agent.run("go", model=MODEL, mode="ask")
+    assert len(events.asked) == 1 and (root / "old.txt").exists()
+
+
+@needs_commands
+async def test_a_permission_hook_can_refuse_and_the_user_is_not_asked(root):
+    hooks = Hooks(permission=[REFUSE])
+    agent, gateway, events = make(root, WRITE, "Done.", hooks=hooks)
+    await agent.run("go", model=MODEL, mode="ask")
+    assert events.asked == [] and not (root / "new.txt").exists()
+    assert "not today" in gateway.results()[0]
+
+
+@pytest.mark.parametrize("broken", ["exit 1", "echo 'not json'"])
+@needs_commands
+async def test_a_broken_permission_hook_leaves_the_question_to_the_user(root, broken):
+    hooks = Hooks(permission=[broken])
+    agent, _gateway, events = make(root, WRITE, "Done.", answers=[Decision(True)], hooks=hooks)
+    await agent.run("go", model=MODEL, mode="ask")
+    assert len(events.asked) == 1 and (root / "new.txt").exists()
 
 
 async def test_a_declined_call_is_not_reported_as_done(root, tmp_path):

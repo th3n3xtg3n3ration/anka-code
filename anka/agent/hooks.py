@@ -12,10 +12,10 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from anka.execution.isolation import run_hook
 
@@ -30,6 +30,8 @@ MAX_GO_ON = 3
 ANSWER_KEYS = ("decision", "reason", "context")
 GUARD = ("allow", "deny")
 GO_ON = ("continue",)
+# A before-tool hook may answer with the input to use instead; it cannot change the name.
+INPUT = "input"
 
 
 @dataclass
@@ -41,6 +43,8 @@ class Answer:
     context: str = ""
     # Why the hook did not agree, or why its answer cannot be used.
     problem: str = ""
+    # The arguments of the call, if the hook changed them.
+    changed: Optional[Dict[str, Any]] = None
 
 
 @dataclass
@@ -73,6 +77,7 @@ class Hooks:
         prompt: Sequence[str] = (),
         needs_input: Sequence[str] = (),
         compact: Sequence[str] = (),
+        permission: Sequence[str] = (),
     ) -> None:
         self.before_tool = dict(before_tool or {})
         self.after_tool = dict(after_tool or {})
@@ -81,18 +86,24 @@ class Hooks:
         self.prompt = list(prompt)
         self.needs_input = list(needs_input)
         self.compact = list(compact)
+        self.permission = list(permission)
 
-    async def before(self, name: str, args: Dict[str, Any], root: Path, mode: str) -> str:
-        """Return why the call must not happen, or nothing.
+    async def before(
+        self, name: str, args: Dict[str, Any], root: Path, mode: str
+    ) -> Tuple[str, Optional[Dict[str, Any]]]:
+        """Return why the call must not happen, or nothing; and the input a hook changed, or None.
 
         A hook that breaks stops the call as well: it may be there to protect something.
         """
+        changed = None
         for command in _matching(self.before_tool, name):
             about = {"event": "before_tool", "project": str(root), "mode": mode, "tool": name}
             answer = await _ask(command, root, {**about, "arguments": args}, GUARD)
             if refusal := _refusal(answer):
-                return refusal
-        return ""
+                return refusal, None
+            if answer.changed is not None:
+                args = changed = answer.changed  # The next hook sees the call as changed.
+        return "", changed
 
     async def after(
         self, name: str, args: Dict[str, Any], root: Path, mode: str, failed: bool
@@ -128,6 +139,28 @@ class Hooks:
         """Tell that Anka waits for the user. The hooks cannot answer in the user's place."""
         about = {"event": "needs_input", "project": str(root), "mode": mode}
         return await self._tell(self.needs_input, root, {**about, "kind": kind, "title": title})
+
+    async def allowed(self, request: Any, root: Path) -> Optional[Tuple[bool, str]]:
+        """Ask the hooks about a question of the user; None means the user is asked.
+
+        A hook that breaks or says nothing leaves the question to the user, so it never
+        stops the work. Allowing is only for questions that the user need not answer.
+        """
+        event = {
+            "event": "permission",
+            "project": str(root),
+            "kind": request.kind,
+            "title": request.title,
+            "detail": request.detail,
+            "needs_user": request.needs_user,
+        }
+        for command in self.permission:
+            answer = await _ask(command, root, event, GUARD)
+            if answer.decision == "deny":
+                return False, answer.reason or "a hook of the user said no"
+            if answer.decision == "allow" and not request.needs_user:
+                return True, answer.reason
+        return None
 
     async def summarized(self, root: Path, automatic: bool) -> Told:
         """Tell that a summary replaced the conversation; what the hooks add follows it."""
@@ -193,7 +226,9 @@ def read_answer(output: str, decisions: Sequence[str] = ()) -> Answer:
         for answer in answers:
             if answer.problem or answer.decision == "deny":
                 return answer
-        return answers[-1] if answers else Answer()
+        given = [answer.changed for answer in answers if answer.changed is not None]
+        last = answers[-1] if answers else Answer()
+        return replace(last, changed=given[-1] if given else None)
     text = output.strip()
     if not (text.startswith("{") and text.endswith("}")):
         return Answer()
@@ -205,8 +240,13 @@ def _one_answer(text: str, decisions: Sequence[str]) -> Answer:
         said = json.loads(text)
     except (ValueError, RecursionError):  # Nested too deeply is as wrong as cut off.
         return Answer(problem="the hook's answer is not valid JSON")
-    if not isinstance(said, dict) or not any(key in said for key in ANSWER_KEYS):
+    if not isinstance(said, dict) or not any(key in said for key in (*ANSWER_KEYS, INPUT)):
         return Answer()
+    changed = None
+    if INPUT in said:
+        if not isinstance(said[INPUT], dict):
+            return Answer(problem="the hook's answer is not valid: input must be an object")
+        changed = said[INPUT]
     values = [said.get(key, "") for key in ANSWER_KEYS]
     if not all(isinstance(value, str) for value in values):
         return Answer(problem="the hook's answer is not valid: its values must be text")
@@ -217,7 +257,7 @@ def _one_answer(text: str, decisions: Sequence[str]) -> Answer:
             problem=f"the hook's answer is not valid: decision {decision[:40]!r} "
             f"does not exist here (known: {known})"
         )
-    return Answer(decision, reason, context)
+    return Answer(decision, reason, context, changed=changed)
 
 
 async def _ask(

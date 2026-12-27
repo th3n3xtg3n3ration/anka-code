@@ -415,7 +415,8 @@ Anka reads `AGENTS.md` (or `ANKA.md`, `CLAUDE.md`) in the project folder and
 `~/.anka/AGENTS.md`. Rule files of other tools are read too: `GEMINI.md`, `.cursorrules`,
 `.cursor/rules`, `.github/copilot-instructions.md`, `.github/instructions`, `.windsurfrules`,
 `.windsurf/rules`, and `.kiro/steering`. In your settings, `instructions: others: false`
-turns those off. `/init` writes a first version, and
+turns those off. A line that is only `@docs/style.md` pulls that file in: a path inside the
+project, relative to the file, at most 5 files, 3 levels deep, 20 000 characters each. `/init` writes a first version, and
 `/remember always use tabs` adds a note to the project's file or to your own.
 A project someone else made can steer Anka too: its instruction files, skills, agents, commands
 and `.anka.yaml`. The first console in such a folder asks once whether to use them; you can say
@@ -1471,6 +1472,8 @@ holds `mode`, `kind`, and `title`, and `compact` holds `trigger`.
 
 - `before_tool`: exit code 0 lets the call happen. Anything else stops it, also when
   the hook is broken or takes longer than 60 seconds, and the model reads what the hook printed.
+  A hook may print `{"input": {...}}` instead: the call then runs with that input, through the same
+  checks as the model's own input, and the console says it was changed. It cannot change the tool.
 - `after_tool`: with an exit code other than 0, the model reads what the hook printed.
 - `done` runs after each request in the console, and after each task of `anka run`,
   `anka work`, and the API.
@@ -1479,6 +1482,10 @@ holds `mode`, `kind`, and `title`, and `compact` holds `trigger`.
 - `prompt` runs for each request that is sent to the model.
 - `needs_input` runs when Anka waits for you, such as for an approval or an answer.
 - `compact` runs when a conversation is summarized, by `/compact` or to make room.
+- `permission` runs for each question Anka asks you (an edit, a command, a fetch, a search). It gets
+  `kind`, `title`, `detail`, and `needs_user`, and answers `{"decision": "allow"}` or `{"decision": "deny", "reason": "..."}`.
+  A hook may allow only what you need not answer: never a deletion, a command outside the sandbox,
+  a program, or a tool of another program. A broken hook leaves the question to you.
 
 Names of tools can hold `*`, and several are separated by commas. Hooks run
 outside the sandbox with your access, but without your model keys. They apply to

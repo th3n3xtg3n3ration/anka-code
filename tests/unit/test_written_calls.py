@@ -122,8 +122,7 @@ async def test_a_wrong_call_says_what_the_tool_takes(project):  # noqa: F811
     turn = TurnContext("auto", CheckpointStore(project, project.parent / "state").begin("t"))
     outcome = await box.call(broken, turn)
     assert (
-        outcome.failed
-        and "edit_file(path*, line*, old_text, new_text, edits)" in outcome.content
+        outcome.failed and "edit_file(path*, line*, old_text, new_text, edits)" in outcome.content
     )
 
 
