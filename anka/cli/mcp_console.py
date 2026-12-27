@@ -510,10 +510,16 @@ def _show(shell: Any, servers: Sequence[McpServer]) -> None:
 def answerer(shell: Any):
     """What a server's question does in the console: the user answers each field, or says no."""
 
-    lock = asyncio.Lock()  # The fields of two servers would mix in one box.
+    # The fields of two servers would mix in one box. Made in the running loop: Python 3.9 ties a
+    # lock to the loop that is there when it is made, and at the start there is none.
+    locks: Dict[Any, asyncio.Lock] = {}
 
     async def answer(server: str, text: str, fields: Sequence[Dict[str, Any]]) -> Any:
-        async with lock:
+        loop = asyncio.get_running_loop()
+        if loop not in locks:
+            locks.clear()
+            locks[loop] = asyncio.Lock()
+        async with locks[loop]:
             return await asked(server, text, fields)
 
     async def asked(server: str, text: str, fields: Sequence[Dict[str, Any]]) -> Any:
