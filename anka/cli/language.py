@@ -2806,6 +2806,7 @@ TURKISH: Dict[str, str] = {
     "Yes, for 4 hours: every command in the sandbox": "Evet, 4 saat boyunca: sandbox içindeki her komut",
     "Sandbox commands are allowed for {minutes} more minutes": "Sandbox komutlarına {minutes} dakika daha izin var",
     "every command in the sandbox, without asking": "sandbox içindeki her komut, sormadan",
+    "Not installed: {name} is on the list of known bad add-ons ({why}). Remove it from {file} to allow it": "Kurulmadı: {name} bilinen zararlı eklentiler listesinde ({why}). İzin vermek için {file} dosyasından çıkar",
     "{minutes} min left": "{minutes} dk kaldı",
     "on trial: {count} would have been allowed, {days} days left": "deneme: {count} kez izin verirdi, {days} gün kaldı",
     "Yes, for an hour": "Evet, bir saat için",

@@ -213,3 +213,11 @@ after you said yes to that file. Where it cannot hide them:
   sandbox, deletions and commands /undo cannot take back are still asked. Each such command shows the
   minutes left; `/permissions` shows the same time.
 
+## Known bad add-ons
+
+- An add-on whose name, source or file is on the list is not installed, and an update that brings
+  one in is refused. The list is `known-bad-add-ons.txt` in your data folder (lines `name:`,
+  `source:` or `file:` with a SHA-256), plus the entries shipped with Anka. The shipped list is empty
+  for now: Anka does not yet ship a checked list, so the check only knows what you write down.
+- Nothing is sent anywhere for this check. A bad add-on that is not on the list is not found.
+
