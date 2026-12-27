@@ -1598,6 +1598,9 @@ TURKISH: Dict[str, str] = {
     "{done} succeeded, {failed} failed": "{done} başarılı, {failed} başarısız",
     "stopping": "durduruluyor",
     "pausing": "duraklatılıyor",
+    "No news for {minutes} minutes. The model or a tool may be stuck: wait, or press Esc to stop.": (
+        "{minutes} dakikadır ses yok. Model ya da bir araç takılmış olabilir: bekle ya da durdurmak için Esc'ye bas."
+    ),
     "queued": "sırada",
     "running": "çalışıyor",
     "succeeded": "başarılı",

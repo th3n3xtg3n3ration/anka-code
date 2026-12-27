@@ -126,6 +126,7 @@ Each step appears above a prompt that stays open.
 | --- | --- |
 | `Enter` while Anka works | Add to the request |
 | `Esc` | Stop the current work |
+| (no key) | After two minutes with no news from the model or its tools, Anka says once that the run may be stuck: wait, or press `Esc`. The notice comes again only after new news and new silence |
 | `Shift+Tab` | Ask before edits, edit without asking, or plan only |
 | `/` | The most used commands; type a word after it to find one by what it does, in English or Turkish (`/back` and `/geri` find `/undo` and `/rewind`); `Tab` or `Enter` inserts, `Esc` closes |
 | `?` in an empty box | The keys, in place of the commands; any key closes the list and is kept |
