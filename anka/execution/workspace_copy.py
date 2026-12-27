@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
@@ -134,12 +135,14 @@ class WorkspaceCopy:
         copy.base = dict(base)
         return copy
 
-    def take_up(self) -> Tuple[List[str], List[str]]:
-        """Take the project's changes made since the copy started; return (taken, conflicts).
+    def take_up(self) -> Tuple[List[str], List[str], List[str]]:
+        """Take the project's changes made since the copy started; return (taken, joined, conflicts).
 
-        A file that only the project changed is copied in. A file that the task changed too is a
-        conflict and is left alone: nothing is overwritten."""
+        A file that only the project changed is copied in. A file that the task changed too is
+        joined with a three-way merge when the two changes do not touch the same lines; the
+        others are conflicts, left alone: nothing is overwritten."""
         taken: List[str] = []
+        joined: List[str] = []
         conflicts: List[str] = []
         # Files the user added: the same choice as the first copy made (ignore rules, no secrets).
         added = {path.as_posix() for path in workspace_files(self.source_root)}
@@ -168,7 +171,11 @@ class WorkspaceCopy:
             place = resolve_workspace_path(self.root, relative)
             mine = place.read_bytes() if place.is_file() else None
             if (sha256(mine) if mine is not None else None) != self.base[relative]:
-                conflicts.append(relative)
+                if current is not None and self._join(relative, current):
+                    self.base[relative] = sha256(current)
+                    joined.append(relative)
+                else:
+                    conflicts.append(relative)
                 continue
             if current is None:
                 place.unlink(missing_ok=True)
@@ -178,7 +185,7 @@ class WorkspaceCopy:
                 place.write_bytes(current)
                 self.base[relative] = now
             taken.append(relative)
-        return taken, conflicts
+        return taken, joined, conflicts
 
     def admit(self, relative: str, before: Optional[bytes], after: Optional[bytes]) -> None:
         """Let the copy know a file that Git ignores, because an earlier task worked on it.
@@ -225,12 +232,81 @@ class WorkspaceCopy:
         except (OSError, subprocess.SubprocessError):
             shutil.rmtree(self.root / ".git", ignore_errors=True)
 
-    def changes(self, written: Iterable[str] = ()) -> List[FileChange]:
+    def base_bytes(self, relative: str) -> Optional[bytes]:
+        """The file as the task started it, from the first commit of the copy's own history."""
+        env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+        try:
+            first = subprocess.run(
+                [*GIT, "rev-list", "--max-parents=0", "HEAD"],
+                cwd=self.root,
+                env=env,
+                capture_output=True,
+                timeout=30,
+                check=False,
+            ).stdout.split()
+            if not first:
+                return None
+            shown = subprocess.run(
+                [*GIT, "show", f"{first[0].decode('ascii')}:{relative}"],
+                cwd=self.root,
+                env=env,
+                capture_output=True,
+                timeout=30,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+            return None
+        return shown.stdout if shown.returncode == 0 else None
+
+    def _join(self, relative: str, current: bytes) -> bool:
+        """Three-way merge of the task's change with the project's ``current`` bytes. A clean
+        merge is written to the copy; a conflict or a file that is not text is not."""
+        base = self.base_bytes(relative)
+        mine = (self.root / relative).read_bytes()
+        if base is None or b"\0" in base + mine + current:
+            return False
+        with tempfile.TemporaryDirectory() as folder:
+            paths = []
+            for name, data in (("mine", mine), ("base", base), ("theirs", current)):
+                path = Path(folder) / name
+                path.write_bytes(data)
+                paths.append(str(path))
+            result = subprocess.run(
+                [*GIT, "merge-file", "-p", *paths],
+                cwd=folder,
+                capture_output=True,
+                timeout=30,
+                check=False,
+            )
+        if result.returncode != 0:
+            return False  # Overlapping changes, or the tool failed: both are a conflict.
+        (self.root / relative).write_bytes(result.stdout)
+        return True
+
+    def take_theirs(self, relative: str) -> None:
+        """Take the project's version of a file into the copy, as the start of the next round."""
+        source = resolve_workspace_path(self.source_root, relative)
+        current = source.read_bytes() if source.is_file() else None
+        place = resolve_workspace_path(self.root, relative)
+        if current is None:
+            place.unlink(missing_ok=True)
+            self.base.pop(relative, None)
+            return
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.write_bytes(current)
+        self.base[relative] = sha256(current)
+
+    def changes(
+        self, written: Iterable[str] = (), against_git: Iterable[str] = ()
+    ) -> List[FileChange]:
         """Compare the copy with what was copied.
 
         ``written`` names files the task wrote on purpose: they count even
-        when Git ignores them, unlike the leftovers of a build.
+        when Git ignores them, unlike the leftovers of a build. ``against_git`` names files
+        whose original is the task's own start, not the project's version, which has moved on.
         """
+        against = set(against_git)
         found = {path.as_posix() for path in workspace_files(self.root, with_env=True)}
         result: List[FileChange] = []
         size = 0
@@ -248,11 +324,10 @@ class WorkspaceCopy:
             if size > MAX_CHANGED_BYTES:
                 raise RuntimeError("The task changed more than 50 MB of files")
             executable = after is not None and path.stat().st_mode & 0o100
-            result.append(
-                FileChange(
-                    relative, self._original(relative), after, 0o755 if executable else 0o644
-                )
+            original = (
+                self.base_bytes(relative) if relative in against else self._original(relative)
             )
+            result.append(FileChange(relative, original, after, 0o755 if executable else 0o644))
         return result
 
     def _original(self, relative: str) -> Optional[bytes]:

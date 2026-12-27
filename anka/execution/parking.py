@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from anka.cli.language import t
 
@@ -60,11 +60,24 @@ def question_sentence(question: Dict[str, Any]) -> str:
     kind = str(question.get("kind", ""))
     if kind == "edit":
         return t("it wants to change {path}", path=_line(question.get("path", "")))
+    if kind == "conflict":
+        return t(
+            "both of you changed {files}: go on with yours and let the task redo its part, or stop?",
+            files=_line(question.get("text", "")),
+        )
     return t("it wants to do this: {text}", text=_line(question.get("text", "")))
 
 
 def _line(value: Any) -> str:
     return " ".join(str(value or "").split())[:120]
+
+
+def conflict_action(files: List[str]) -> Dict[str, Any]:
+    """Both the user and the task changed these files in the same lines: the user decides."""
+    refusal = dict(action("conflict", ", ".join(files), ""))
+    refusal["files"] = [str(item) for item in files]
+    refusal["path"] = refusal["files"][0] if files else ""
+    return refusal
 
 
 def fingerprint(refusal: Dict[str, Any]) -> str:

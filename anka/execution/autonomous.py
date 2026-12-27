@@ -54,7 +54,7 @@ from anka.execution.changes import FileChange, as_patch, decides_tests, is_test_
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.followup import LastTask, new_id, recall, remember
 from anka.execution.lane import Lane
-from anka.execution.parking import ParkRequested, edit_action, fingerprint
+from anka.execution.parking import ParkRequested, conflict_action, edit_action, fingerprint
 from anka.execution.schema import mismatches, read_reply
 from anka.execution.threads import in_thread
 from anka.execution.trajectory import (
@@ -1347,15 +1347,16 @@ class AutonomousExecutor:
                     outcome.mcp_problems += mcp.problems
                     await mcp.close()
 
-    def keep_changes_elsewhere(self) -> bool:
+    def keep_changes_elsewhere(self, against_git: Sequence[str] = ()) -> bool:
         """A task that ends without its changes applied keeps them as the last task of the project,
         where the next request can build on them. True when there is nothing to keep or it is kept;
-        False when they are too large to keep, and the copy must stay."""
+        False when they are too large to keep, and the copy must stay. ``against_git`` names files
+        whose project version moved on: their change is the task's, against its own start."""
         copy = self._last_copy
         if copy is None:
             return True
         try:
-            changes = copy.changes()
+            changes = copy.changes(against_git=against_git)
         except RuntimeError:
             return False
         if not changes:
@@ -1407,19 +1408,35 @@ class AutonomousExecutor:
         self.validator.project = self.project
         self._approved = [str(item) for item in record.get("approved", [])]
         pending = record.get("pending") or None
-        taken, conflicts = await in_thread(copy.take_up)
+        taken, joined, conflicts = await in_thread(copy.take_up)
+        if joined:
+            self.view.notice(t("Joined with your changes: {files}", files=", ".join(joined)))
+        redo: Set[str] = set()
         if conflicts:
-            raise RuntimeError(
-                t(
-                    "{files} changed in the project while the task waited, and the task changed "
-                    "them too. Nothing was overwritten.",
-                    files=", ".join(conflicts),
+            refusal = conflict_action(conflicts)
+            if self._granted(refusal):
+                # The user chose the project's version: the task redoes its part on those files.
+                for relative in conflicts:
+                    copy.take_theirs(relative)
+                redo = set(conflicts)
+                self.view.notice(t("Taken from the project: {files}", files=", ".join(conflicts)))
+            elif self.park_unattended:
+                self.keep_changes_elsewhere(against_git=conflicts)
+                raise ParkRequested(refusal)
+            else:
+                raise RuntimeError(
+                    t(
+                        "{files} changed in the project while the task waited, and the task "
+                        "changed them too. Nothing was overwritten.",
+                        files=", ".join(conflicts),
+                    )
                 )
-            )
         done: List[str] = []
         undone: List[str] = []
         kept_steps: List[Dict[str, Any]] = []
         for item in record["steps"]:
+            if set(item["files"]) & redo:
+                item = {**item, "passed": False}
             if item["passed"]:
                 files = set(item["files"])
                 changes = [change for change in copy.changes() if change.path in files]
@@ -1436,7 +1453,9 @@ class AutonomousExecutor:
         if taken:
             self.view.notice(t("Taken up from the project: {files}", files=", ".join(taken)))
         next_step = "finish the task"
-        if pending:
+        if redo:
+            next_step = f"do again your changes to {', '.join(sorted(redo))}, then finish the task"
+        elif pending:
             waited = str(pending.get("path") or pending.get("text") or "")
             next_step = f"do again what waited for a yes ({waited}), then finish the task"
         return kept.resume_request(user_prompt, done, undone, next_step)

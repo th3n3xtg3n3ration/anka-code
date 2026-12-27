@@ -13,7 +13,7 @@ import pytest
 from rich.console import Console
 
 from anka.agent import examples
-from anka.execution import kept
+from anka.execution import followup, kept
 from anka.execution import worker as worker_module
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.parking import GRANT_SECONDS, ParkRequested, action, fingerprint
@@ -158,15 +158,15 @@ def test_a_user_change_to_another_file_is_taken_up(world):
     assert (world.root / "calc.py").read_text(encoding="utf-8") == FIXED
 
 
-def test_a_file_both_the_user_and_the_task_changed_is_a_reported_conflict(world):
+def test_a_file_both_the_user_and_the_task_changed_waits_and_nothing_is_overwritten(world):
     task, validator, gateway = paused_task(world, ["Done."])
     write_user(world, "calc.py", "edited by a person\n")
     run(worker_for(world, gateway, validator))
     record = world.store.get(task.id)
-    assert record.status == FAILED
-    assert "calc.py changed in the project while the task waited" in record.error
+    assert record.status == WAITING
+    assert record.question["kind"] == "conflict" and record.question["files"] == ["calc.py"]
     assert (world.root / "calc.py").read_text(encoding="utf-8") == "edited by a person\n"
-    assert (world.kept / task.id).exists()  # Its work is not thrown away; see the next repair.
+    assert (world.kept / task.id).exists()  # Its copy stays until the user answers.
 
 
 @pytest.mark.parametrize("damage", ["gone", "garbage"])
@@ -378,7 +378,7 @@ def test_the_kept_folder_is_private_to_the_user(world):
 def test_a_file_the_user_added_meanwhile_is_taken_up(world, tmp_path):
     copy = WorkspaceCopy(world.root, tmp_path / "scratch")
     write_user(world, "new.txt", "added\n")
-    taken, conflicts = copy.take_up()
+    taken, _joined, conflicts = copy.take_up()
     assert "new.txt" in taken and conflicts == []
     assert (copy.root / "new.txt").read_text(encoding="utf-8") == "added\n"
 
@@ -389,7 +389,7 @@ def test_a_secret_the_user_added_is_not_taken_up(world, tmp_path):
     write_user(world, ".gitignore", ".env\n")
     write_user(world, ".env", "TOKEN=1\n")
     copy = WorkspaceCopy(world.root, tmp_path / "scratch2")
-    taken, _conflicts = copy.take_up()
+    taken, _joined, _conflicts = copy.take_up()
     assert ".env" not in taken and not (copy.root / ".env").exists()
 
 
@@ -397,7 +397,7 @@ def test_a_new_file_of_the_same_name_made_by_both_is_a_conflict(world, tmp_path)
     copy = WorkspaceCopy(world.root, tmp_path / "scratch")
     write_user(world, "new.txt", "the user\n")
     (copy.root / "new.txt").write_text("the task\n", encoding="utf-8")
-    taken, conflicts = copy.take_up()
+    taken, _joined, conflicts = copy.take_up()
     assert conflicts == ["new.txt"] and "new.txt" not in taken
     assert (world.root / "new.txt").read_text(encoding="utf-8") == "the user\n"
 
@@ -431,3 +431,65 @@ def test_a_cancelled_task_keeps_its_changes_as_the_last_task(world):
     assert world.store.get(task.id).status == CANCELLED
     assert [change.path for change in followup.recall(world.root).changes] == ["calc.py"]
     assert not (world.kept / task.id).exists()
+
+
+def test_a_file_both_changed_in_other_lines_is_joined(world, tmp_path):
+    (world.root / "notes.txt").write_text("a\nb\nc\n", encoding="utf-8")
+    copy = WorkspaceCopy(world.root, tmp_path / "scratch")
+    (copy.root / "notes.txt").write_text("A\nb\nc\n", encoding="utf-8")
+    write_user(world, "notes.txt", "a\nb\nC\n")
+    taken, joined, conflicts = copy.take_up()
+    assert joined == ["notes.txt"] and conflicts == [] and taken == []
+    assert (copy.root / "notes.txt").read_text(encoding="utf-8") == "A\nb\nC\n"
+    assert (world.root / "notes.txt").read_text(encoding="utf-8") == "a\nb\nC\n"
+    changes = copy.changes()
+    assert [(c.path, c.before, c.after) for c in changes] == [
+        ("notes.txt", b"a\nb\nC\n", b"A\nb\nC\n")
+    ]
+
+
+def test_a_file_both_changed_in_the_same_line_is_a_conflict(world, tmp_path):
+    (world.root / "notes.txt").write_text("a\nb\nc\n", encoding="utf-8")
+    copy = WorkspaceCopy(world.root, tmp_path / "scratch")
+    (copy.root / "notes.txt").write_text("a\nTASK\nc\n", encoding="utf-8")
+    write_user(world, "notes.txt", "a\nUSER\nc\n")
+    taken, joined, conflicts = copy.take_up()
+    assert conflicts == ["notes.txt"] and joined == []
+    assert (copy.root / "notes.txt").read_text(encoding="utf-8") == "a\nTASK\nc\n"
+    assert (world.root / "notes.txt").read_text(encoding="utf-8") == "a\nUSER\nc\n"
+
+
+def test_a_real_conflict_waits_for_the_user_and_nothing_is_overwritten(world):
+    task, validator, gateway = paused_task(world, ["Done."])
+    write_user(world, "calc.py", "def add(a, b):\n    return 0  # by a person\n")
+    run(worker_for(world, gateway, validator))
+    record = world.store.get(task.id)
+    assert record.status == WAITING
+    assert record.question["kind"] == "conflict" and record.question["files"] == ["calc.py"]
+    assert "calc.py" in record.question["text"]
+    assert (world.root / "calc.py").read_text(encoding="utf-8").endswith("by a person\n")
+    # The task's own version is already readable as the project's last task.
+    assert [c.path for c in followup.recall(world.root).changes] == ["calc.py"]
+
+
+def test_a_yes_takes_the_users_version_and_the_task_redoes_its_part(world):
+    task, validator, gateway = paused_task(world, ["Done."])
+    write_user(world, "calc.py", "def add(a, b):\n    return 0  # by a person\n")
+    run(worker_for(world, gateway, validator))
+    world.store.answer(task.id, True)
+    gateway = ScriptedGateway(FIX, "Done.")
+    run(worker_for(world, gateway, validator))
+    assert world.store.get(task.id).status == SUCCEEDED
+    assert (world.root / "calc.py").read_text(encoding="utf-8") == (
+        "def add(a, b):\n    return a + b  # by a person\n"
+    )
+
+
+def test_a_no_stops_the_task_and_its_changes_stay_readable(world):
+    task, validator, gateway = paused_task(world, ["Done."])
+    write_user(world, "calc.py", "def add(a, b):\n    return 0  # by a person\n")
+    run(worker_for(world, gateway, validator))
+    world.store.answer(task.id, False)
+    assert world.store.get(task.id).status == CANCELLED
+    assert (world.root / "calc.py").read_text(encoding="utf-8").endswith("by a person\n")
+    assert [c.path for c in followup.recall(world.root).changes] == ["calc.py"]
