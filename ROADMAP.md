@@ -124,10 +124,10 @@ now lead to Grok Build, Devin or Antigravity.
 
 | | Meaning | Features |
 | --- | --- | --- |
-| ✅ | Anka has it. | 232 |
-| 🔧 | Anka has it, theirs is better: improve. | 45 |
+| ✅ | Anka has it. | 242 |
+| 🔧 | Anka has it, theirs is better: improve. | 40 |
 | 🔨 | Being written. | 2 |
-| ⬜ | Open: to be built, and one step further than theirs. | 92 |
+| ⬜ | Open: to be built, and one step further than theirs. | 87 |
 
 Nothing of theirs is left out. What could do harm or crowd the screen comes in a safe form: off until you
 switch it on, shown while it runs, and stopped with one key. What needs an account or money waits for
@@ -145,16 +145,16 @@ What comes first, by its worth for one developer:
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
-| ⬜ | Shows which saved settings are outdated defaults | Kiro Crew | Anka will list saved settings that still hold an old default, so you can keep or update each one. |
+| ✅ | Shows which saved settings are outdated defaults | Kiro Crew | `/config outdated` or "are any of my settings outdated?" lists what still holds an old default. |
 | ⬜ | Runs the agent inside a container | Goose, Hermes, Kiro Crew | Anka will get a container image for a server. A plain install already works inside a dev container. |
-| 🔧 | Writes a log file with adjustable detail | Hermes, Kiro CLI | `anka log` and `/log` show what Anka wrote down; it will let you choose how much it records. |
+| ✅ | Writes a log file with adjustable detail | Hermes, Kiro CLI | "Write more to the log" sets how much Anka notes; `/log` shows it, without keys. |
 | ✅ | Starts on its own when the computer starts | Hermes, Kiro Crew | `anka always on` starts standing orders at login, after showing what it installs and a yes. |
 | 🔧 | Keeps working when its window is closed | Kiro Crew | Closing the window asks: keep working, stop, or stay; `anka desktop` brings it back. An icon in the menu bar or tray is still to come. |
 | 🔧 | Opens a desktop app that updates itself | Claude Code, Codex, Kiro Crew | Anka has its own window. It will get an installer that updates it, plus pictures, model choice and search. |
-| 🔧 | Makes a report to attach to a bug | Kiro CLI | `anka doctor` checks the setup. Anka will also make one redacted report to attach to a bug report. |
+| ✅ | Makes a report to attach to a bug | Kiro CLI | `/bugreport` makes one redacted report, shown first; nothing is sent. |
 | 🔧 | Installs with a package manager or signed installer | Claude Code, Kiro Crew | Anka will be on PyPI, Homebrew and WinGet, so it installs with one package command. |
 | 🔧 | Checks for and installs new versions | Kiro CLI, Kiro Crew | Anka checks for new versions each day and updates only when you say so. `anka update --check` only checks. |
-| 🔧 | Shows what changed in each release | Kiro CLI | Anka will add a command that prints the release notes for a version. `anka --version` shows the number. |
+| ✅ | Shows what changed in each release | Kiro CLI | "What changed in 0.38?" or `/changes` shows the notes of a release. |
 | ✅ | Answers questions about itself from its own guide | Kiro CLI | `anka help WORDS`, and the model for a question about Anka, look into the installed guide. |
 | ✅ | Removes a saved sign-in key | Kiro CLI | `/logout` and `anka auth remove` delete a saved key after a yes, and say where else one is found. |
 | ✅ | Changes one setting from a settings screen | Kiro CLI, Kiro Crew | `/config KEY VALUE` changes one value, shows the old one, asks when it loosens a guard, and `/config undo` takes it back. |
@@ -171,9 +171,9 @@ What comes first, by its worth for one developer:
 | ✅ | Works behind a company proxy | Kiro CLI | Anka uses the HTTP and HTTPS proxy settings from the environment for its requests. |
 | ✅ | Shows which sign-in sources are in use | Kiro CLI | There is no account to check; `anka status` and `/status` name the sources in use. |
 | ⬜ | Signs in with a team or work account | Claude Code, Kiro CLI, Kiro Crew | Anka will take a work sign-in where your provider offers one to other programs; keys go on working. |
-| ⬜ | Converts settings and tools from an older version | Kiro, Kiro CLI | Anka will bring settings, agents and servers of Kiro over with `anka import`, after showing what it takes. |
+| ✅ | Converts settings and tools from an older version | Kiro, Kiro CLI | `/import kiro` shows settings, servers and agents of Kiro and takes them over after one yes. |
 | ⬜ | Keeps the agent running across lost connections | Kiro Crew | Anka will keep a conversation alive when the terminal or connection closes, and `anka attach` brings it back. |
-| ⬜ | Turns experimental features on and off | Kiro CLI | New parts will come behind a switch in `/config` first, off until you try them. |
+| ✅ | Turns experimental features on and off | Kiro CLI | `experiments` in `/config`: a new part is off until you switch it on. |
 | ⬜ | Keeps agents ready so replies start at once | Kiro Crew | Anka will warm up a local model and the tool servers at start, if you switch it on. |
 
 </details>
@@ -269,7 +269,7 @@ What comes first, by its worth for one developer:
 | --- | --- | --- | --- |
 | ⬜ | Draws charts from data in an answer | Codex, Goose | Anka will draw a chart from data in an answer when a chart helps. |
 | ⬜ | Runs several tool calls from one small program | Claude Code, Goose, OpenCode | Anka will let the model batch several tool calls into one small script, instead of one call at a time. |
-| ⬜ | Tests the agent against fixed replies | Kiro Crew | Anka will offer its scripted test model, with fixed replies, for scheduled scripts too. |
+| ✅ | Tests the agent against fixed replies | Kiro Crew | `anka run --model fixed:FILE` runs with fixed replies, without a model. |
 | ⬜ | Works on several folders in one conversation | Cline | Anka will let one conversation cover several folders; today each conversation uses one folder. |
 | ✅ | Reads and edits notebooks cell by cell | Cline, Kilo Code | Anka reads a notebook as its cells, edits and adds them, and shows the cells in the diff. |
 | ✅ | Picks the edit format that suits each model | Aider | Four formats were measured with three small models; one was best for all, so Anka uses that one and made it more forgiving. |
@@ -608,7 +608,7 @@ What comes first, by its worth for one developer:
 | 🔧 | Asks a stronger model for hard decisions | Claude Code | Picks a model per job and retries with another; will let the model ask a stronger one mid-task. |
 | 🔧 | Picks a model automatically for each request | Kilo Code | `/model auto` picks a model for you, free; will also choose by the kind of request. |
 | 🔧 | Retries when the model connection goes quiet | Kiro CLI | Gives up on a silent connection and tries again; will say after a minute that the model is quiet. |
-| 🔧 | Lists the models you can choose from | Kiro CLI | `/model` lists the models; will add a command that prints them for scripts. |
+| ✅ | Lists the models you can choose from | Kiro CLI | `anka models` prints them for scripts too, with `--json`. |
 | 🔧 | Works with dozens of model providers | Goose | Works with nine providers and any OpenAI-protocol server; will add Bedrock and Vertex. |
 | ✅ | Shows usage per day, model and project | Kiro Crew | `anka usage` shows usage per day, model and project. |
 | ✅ | Keeps repeated context cheaper to send | Pi | Caches repeated context for Anthropic and OpenRouter models, but not for a long time. |
@@ -623,7 +623,7 @@ What comes first, by its worth for one developer:
 | ✅ | Uses a chosen model for each kind of job | Amp | One line in `models` for planning, writing, reviewing and small questions. |
 | ⬜ | A small model picks the next step each turn | Kiro Crew | A small model will choose the next step for clumsy models; kept on only where measurements show it helps. |
 | ⬜ | Faster answers at a paid speed | Amp, Claude Code, Codex | `/effort fast` will use the paid speed of providers that have one, with the price shown first. |
-| ⬜ | Sends use data and feedback to the maker | Kilo Code, Kiro Crew | Off, and never by itself: `anka feedback` will write a report, show every word, and send it only after a yes. |
+| ✅ | Sends use data and feedback to the maker | Kilo Code, Kiro Crew | Never by itself: `/feedback` shows every word and opens a prefilled page only after a yes. |
 | ✅ | Hosted models with no data kept by the provider | Crush | `privacy.hosted: no_data_kept` holds for every request, also down the free chain. Who keeps nothing is what you state; Anka ships no list yet. |
 
 </details>
@@ -636,7 +636,7 @@ What comes first, by its worth for one developer:
 | ⬜ | Shows diffs inside JetBrains editors | Claude Code | Will reach JetBrains through the editor protocol ACP; that path is not yet tried. |
 | 🔧 | Works inside an editor with approvals and diffs | Crush, Kiro CLI | Handles approvals, plans, diffs, modes and loading in the editor; will add a model choice. |
 | 🔧 | Lets other programs start and cancel work | Crush, Kiro Crew | Lets an editor or script submit, look at and cancel work over an API; will add streaming and conversations. |
-| 🔧 | Gives a separate exit code for each failure | Kiro CLI | Exits with 0 on success and 1 on failure; will tell apart what failed. |
+| ✅ | Gives a separate exit code for each failure | Kiro CLI | No key, over budget, tests failed and more each have their own code. |
 | 🔧 | Runs the agent from your own code | Claude Code, Cline, Codex and 3 more | `anka run` with events and a REST API; will add a library that returns promises. |
 | 🔧 | Works in your editor with diffs and a panel | Claude Code, Codex, Kilo Code | Has a VS Code panel with diffs and a light bulb; will add it to the Marketplace with plans and approvals. |
 | ✅ | Runs inside your code editor | Crush, Goose, Kiro CLI and 1 more | `anka acp` connects to editors over the standard protocol; not yet tried in a real editor. |
