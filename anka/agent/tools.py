@@ -9,14 +9,18 @@ import difflib
 import errno
 import glob
 import html.parser
+import http.client
+import ipaddress
 import json
 import os
 import re
+import socket
 import stat
 import subprocess
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -142,7 +146,7 @@ from anka.execution.isolation import (
     run_isolated,
     run_unrestricted,
 )
-from anka.execution.netproxy import NetProxy, net_unavailable_reason
+from anka.execution.netproxy import NetProxy, net_unavailable_reason, public_address
 from anka.execution.parking import ParkRequested, action, edit_action, refusal_hint
 from anka.execution.process import GIT
 from anka.execution.toolchains import build_environment
@@ -3588,10 +3592,73 @@ class _PageText(html.parser.HTMLParser):
             self.parts.append(data)
 
 
+class _NotPublic(OSError):
+    """A name whose address is not on the internet; the connection is not made."""
+
+
+def _dial_address(host: str, port: int) -> Tuple[int, Tuple[Any, ...]]:
+    """The address to connect to for this host: a name must resolve to public addresses only.
+
+    An address written as a number, or localhost, is one the user named, so it is taken as it is.
+    The address returned is the one connected to, so a second lookup cannot point elsewhere.
+    """
+    try:
+        ipaddress.ip_address(host)
+        named = True
+    except ValueError:
+        named = host.lower() == "localhost"
+    answers = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    if not answers:
+        raise OSError(f"{host} has no address")
+    if not named and not all(public_address(str(item[4][0])) for item in answers):
+        raise _NotPublic(f"{host} is not an address on the internet")
+    family, _type, _proto, _name, sockaddr = answers[0]
+    return family, sockaddr
+
+
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    def connect(self) -> None:
+        family, sockaddr = _dial_address(self.host, self.port)
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        sock.connect(sockaddr)
+        self.sock = sock
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    def connect(self) -> None:
+        family, sockaddr = _dial_address(self.host, self.port)
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        sock.connect(sockaddr)
+        # The certificate is checked for the name asked for, not for the number connected to.
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+class _PinnedHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):  # type: ignore[no-untyped-def]
+        return self.do_open(_PinnedHTTPConnection, req)
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):  # type: ignore[no-untyped-def]
+        return self.do_open(_PinnedHTTPSConnection, req)
+
+
 def _fetch(url: str, host: str) -> str:
-    opener = urllib.request.build_opener(_SameHost(host))
+    # Each redirect goes through the same checks: _SameHost keeps it to the host the user allowed.
+    opener = urllib.request.build_opener(
+        _PinnedHTTPHandler(), _PinnedHTTPSHandler(), _SameHost(host)
+    )
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; Anka)"})
-    with opener.open(request, timeout=20) as response:
+    try:
+        response = opener.open(request, timeout=20)
+    except urllib.error.URLError as exc:
+        reason = exc.reason
+        if isinstance(reason, _NotPublic):
+            raise ToolError(str(reason)) from exc
+        raise
+    with response:
         kind = response.headers.get_content_type()
         charset = response.headers.get_content_charset() or "utf-8"
         data = response.read(MAX_FETCH_BYTES)
