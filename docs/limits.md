@@ -20,7 +20,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.38.
 | Own agents | They advise and cannot change files. `tools` in files made for other programs is ignored. |
 | GitHub | `anka issue` needs the GitHub CLI and works with the remote `origin`. `anka ci` reads GitHub Actions only, not checks of other services. |
 | `anka screen` | Read-only: approvals and changes stay in the terminal. A rename shows as one deleted and one new file. |
-| Anka Desktop | Tried on macOS only. It shows what happened since the window was opened; earlier conversations are in the console. Linux needs GTK or Qt. |
+| Anka Desktop | Tried on macOS only. It shows what happened since the window was opened; earlier conversations are in the console. Linux needs GTK or Qt. The window is one column and is 420 px wide at least; the layout was checked at 420 and 1120 px in both looks, not in a real window on Windows or Linux. Settings are not in the window yet: change them in the console. A text sent while Anka works waits for the turn to end and then goes. **+** names a project file with @ and a command with / but does not list the names yet. The microphone is not there: voice input does not exist. The model that answers is shown when the engine reports it (a turn that has not started yet shows the chosen or default model). |
 | Another way | `/fork` rebuilds the files of a request from the checkpoints. A file that changed by hand or by a command after a recorded change is named and asked about; a file no checkpoint ever touched is taken as it is now. Only the 50 latest requests keep their checkpoints; an older request refuses. Ignored files, symbolic links and submodules are not copied, and `/fork` works from the top folder of the project only. A copy of a copy is not made. |
 | Plugins | Hooks and MCP servers of a plugin are left out and named. The download from Git has no size limit of its own; the plugin itself has. |
 | Language servers | They must be installed already. Not on Windows, whose sandbox runs only Python tests. |
@@ -161,6 +161,24 @@ after you said yes to that file. Where it cannot hide them:
   that a command creates and that matches a pattern is not stopped during that same command.
 - Running as administrator is detected from the process: a root process on macOS and Linux, and
   `IsUserAnAdmin` on Windows. It is only a warning; Anka still runs.
+
+## The console screen
+
+- The head is one line: the mascot, Anka, the folder and the branch. A newer version is told once
+  for each version, in one grey line under the head; `/status` has the version and the update. The hints about commands show only in a first conversation.
+- The quiet line under the box shows the permission mode on the left and the short name of the
+  configured model on the right. It names the configured model, not the one that answered: no
+  answering model is recorded yet. A `status_line:` you set replaces it.
+- The line about the work is a single line with no timer, and the steps that went well are not
+  listed; `Ctrl+T` and `Ctrl+O` show them. A timer for a long command is in the panel.
+- The time after the answer is shown as the console has always shown durations (`12.3s`, `2m 05s`),
+  not in words such as "12 sn".
+- The look `appearance` can be saved only once this version knows that key in the settings. Until
+  then `/theme light` lasts for the console session, and the console says so.
+- `system` reads the terminal background only from `COLORFGBG`, which some terminals set. Otherwise
+  it uses colors that read on both white and black, which are not the bright colors of the dark
+  look; `/theme dark` brings those back.
+- Some languages still lack the new texts of the look and the console, and show English.
 
 ## Keys, the status line and reply styles
 

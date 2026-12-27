@@ -42,6 +42,7 @@ from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
+from anka import __version__
 from anka.agent import Agent, TurnReport, choices, context_view, point, properties, specs, trust
 from anka.agent.danger import ADMIN_LINE, started_as_admin
 from anka.agent.documents import find_documents
@@ -74,6 +75,7 @@ from anka.cli import (
     keys_console,
     language,
     log_cmd,
+    look_setting,
     mcp_console,
     packages_cmd,
     parts_console,
@@ -82,6 +84,7 @@ from anka.cli import (
     skill_console,
     status_line,
     style_console,
+    terminal_background,
     update,
     ways,
     when,
@@ -129,9 +132,9 @@ from anka.cli.specs import (
 from anka.cli.ui import ComposerState
 from anka.cli.ui.activity_view import ActivityPanel
 from anka.cli.ui.agent_view import AgentView
-from anka.cli.ui.composer import MODES, Status
+from anka.cli.ui.composer import MODES, OLD_MODE_WORDS, Status
 from anka.cli.ui.diff import render_diff_lines
-from anka.cli.ui.palette import LOOK, MASCOTS, PALETTES
+from anka.cli.ui.palette import APPEARANCES, LOOK, MASCOTS, PALETTES, remember_background
 from anka.cli.ui.screen import Screen, ScreenWriter
 from anka.cli.ui.select import Option
 from anka.cli.ui.spending import totals
@@ -168,6 +171,11 @@ from anka.workspace import config_root
 logger = logging.getLogger("anka.cli.shell")
 
 PALETTES_HINTS = {name: palette.description for name, palette in PALETTES.items()}
+APPEARANCE_HINTS = {
+    "system": "the terminal's background, or colors that read on both",
+    "dark": "for a dark terminal",
+    "light": "for a white or light terminal",
+}
 MODE_ALIASES = {"safe": "ask", "autonomous": "auto", "act": "ask"}
 STATUS_COLORS = {"succeeded": "green", "failed": "red", "running": "cyan", "cancelled": "yellow"}
 MAX_DIFF_LINES = 400
@@ -246,6 +254,7 @@ class AnkaInteractiveShell:
         self.console = make_console(ScreenWriter())
         self.root_path = Path.cwd().resolve()
         self.config_mgr = ConfigManager(workspace_path=self.root_path)
+        LOOK.appearance = look_setting.read(self.config_mgr.global_config_path)
         self.cfg = self.config_mgr.load_config()
         self.cred_mgr = CredentialManager()
         self.gateway = AIGateway(credential_manager=self.cred_mgr)
@@ -280,7 +289,7 @@ class AnkaInteractiveShell:
                 "/model": lambda: [*self._usable_models(), "auto"],
                 "/mode": lambda: MODES,
                 "/effort": lambda: (*EFFORTS, "off"),
-                "/theme": lambda: [*PALETTES, *MASCOTS],
+                "/theme": lambda: [*PALETTES, *MASCOTS, *APPEARANCES],
                 "/language": lambda: language.LANGUAGES,
                 "/login": self._login_providers,
                 "/queue": lambda: ("add", "cancel"),
@@ -414,6 +423,9 @@ class AnkaInteractiveShell:
         """Run the console until /exit, Ctrl+D, or Ctrl+C twice."""
         self.agent.checkpoints.clear_abandoned()
         self._refresh_state()
+        if LOOK.appearance == "system" and not os.environ.get("COLORFGBG"):
+            # Once, before anything is drawn: "system" needs the background, and it costs little.
+            remember_background(terminal_background.background_of_terminal() or "")
         self._welcome()
         if started_as_admin():
             self.console.print(Text(t(ADMIN_LINE), LOOK.warn))
@@ -695,8 +707,14 @@ class AnkaInteractiveShell:
         self.screen.refresh_files()
 
     def _welcome(self) -> None:
+        # A warning that the user must act on keeps its line; the version and the update are in /status.
         notice = "" if self._has_model() else t("No model yet: /login openrouter, or start Ollama.")
-        self.screen.render_welcome(notice, update.notice(self.cfg.update_check))
+        active = self.agent.sessions.active_session()
+        # The hints about commands are for a first conversation only.
+        earlier = any(session.turns for session in self._earlier_sessions())
+        first = not earlier and not (active is not None and active.turns)
+        news = update.notice_once(self.cfg.update_check)
+        self.screen.render_welcome(notice, hints=first, news=news)
 
     @contextmanager
     def _busy(
@@ -864,7 +882,6 @@ class AnkaInteractiveShell:
             self.console.print(Text(f"! {printable(said)}", style=LOOK.warn))
             self.screen.outcome = Status("waiting", "Refused by a hook")
             return report
-        self._footer(report)
         self._show_choices(report.choices)
         self.notifier.turn_ended(report.seconds, of_turn(report))
         if mode == "plan" and self.state.mode == "plan" and report.text:
@@ -947,22 +964,6 @@ class AnkaInteractiveShell:
                 "Left out, not committed: {files}", files=printable(", ".join(result.left_out))
             )
             self.console.print(f"[dim]{escape(said)}[/dim]")
-
-    def _footer(self, report: TurnReport) -> None:
-        details = [duration(report.seconds)]
-        if report.usage.cost_usd:
-            details.append(f"${report.usage.cost_usd:.4f}")
-        if report.changed:
-            count = len(report.changed)
-            details.append(counted(count, "{count} file changed", "{count} files changed"))
-        # A router picks the model; say which one it was.
-        details += [
-            name
-            for name in list(report.usage.models)[-1:]
-            if name != self.state.model_name.partition("/")[2] and name != self.state.model_name
-        ]
-        hint = t("/undo takes it back") if report.changed else ""
-        self.screen.outcome = Status("happy", "Done", " · ".join(details), hint=hint)
 
     async def _offer_plan(self) -> None:
         self.console.print()
@@ -1945,6 +1946,8 @@ class AnkaInteractiveShell:
             {
                 "Project": str(self.root_path),
                 "Git": t(git) if git == "no git" else f"{git}, {t(tree)}",
+                "Anka": __version__,
+                "Update": update.notice(self.cfg.update_check) or t("none"),
                 "Model": self._model_name() + ("" if self._has_model() else t(" (not available)")),
                 "Free models": free_notes.summary(self._free_states()),
                 "Effort": self._effort_text(),
@@ -3294,9 +3297,10 @@ class AnkaInteractiveShell:
     # Commands: settings -------------------------------------------------
 
     async def _command_mode(self, argument: str) -> None:
-        mode: Optional[str] = MODE_ALIASES.get(argument.lower(), argument.lower())
+        typed = argument.lower()
+        mode: Optional[str] = MODE_ALIASES.get(typed, OLD_MODE_WORDS.get(typed, typed))
         if not mode:
-            options = [Option(name, name, t(meaning)) for name, meaning in MODES.items()]
+            options = [Option(name, t(meaning)) for name, meaning in MODES.items()]
             mode = await self.screen.choose_async(
                 t("How should changes be handled?"), options, self.state.mode
             )
@@ -3407,24 +3411,38 @@ class AnkaInteractiveShell:
         return self.effort + (t(" (not taken by this model)") if refused else "")
 
     async def _command_theme(self, argument: str) -> None:
+        """Colors, mascot and look: /theme dark, or /theme with a menu for each."""
+        saved_look = LOOK.appearance
         if argument:
             LOOK.choose(argument.lower())
         else:
-            before = LOOK.theme, LOOK.mascot
+            before = LOOK.theme, LOOK.mascot, LOOK.appearance
             try:
                 chosen = await self._try_on(t("Which colors?"), LOOK.theme, PALETTES_HINTS)
                 chosen = chosen and await self._try_on(t("Which mascot?"), LOOK.mascot, MASCOTS)
+                chosen = chosen and await self._try_on(
+                    t("Which look?"), LOOK.appearance, APPEARANCE_HINTS
+                )
             except BaseException:
-                LOOK.theme, LOOK.mascot = before
+                LOOK.theme, LOOK.mascot, LOOK.appearance = before
                 raise
             if not chosen:
-                LOOK.theme, LOOK.mascot = before
+                LOOK.theme, LOOK.mascot, LOOK.appearance = before
                 return
         LOOK.save()
+        if LOOK.appearance != saved_look:
+            try:
+                look_setting.save(self.config_mgr.global_config_path, LOOK.appearance)
+            except (
+                OSError,
+                file_settings.SettingsError,
+            ) as exc:  # It holds for this console, and says why.
+                self.console.print(Text(str(exc), LOOK.warn))
         apply_look(self.console)
         self.console.print(
             Text.assemble((t("Colors: "), LOOK.muted), (LOOK.theme, f"bold {LOOK.accent}"))
             + Text.assemble((t("  Mascot: "), LOOK.muted), (LOOK.mascot, f"bold {LOOK.accent}"))
+            + Text.assemble((t("  Look: "), LOOK.muted), (LOOK.appearance, f"bold {LOOK.accent}"))
         )
 
     async def _command_language(self, argument: str) -> None:

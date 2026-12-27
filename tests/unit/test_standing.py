@@ -458,7 +458,9 @@ def test_one_run_at_a_time_and_a_dead_one_leaves_no_lock(tmp_path):
 
 def test_the_program_of_the_login_item_exists():
     # A wrong module name would only show at the next login, as nothing at all.
-    done = subprocess.run([*program(), "--help"], capture_output=True, text=True, timeout=60)
+    done = subprocess.run(
+        [*program(), "--help"], capture_output=True, encoding="utf-8", errors="replace", timeout=60
+    )
     assert done.returncode == 0 and "30 seconds" in done.stdout
 
 
