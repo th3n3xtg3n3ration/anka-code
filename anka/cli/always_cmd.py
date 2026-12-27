@@ -454,10 +454,10 @@ async def console(shell: Any, argument: str) -> None:
             question = t(
                 "Do this without asking again, for up to {budget} dollars each time: {what}?",
                 budget=f"{order.budget:g}",
-                what=standing.describe(order),
+                what=standing.plain(order),
             )
             if order.kind == "run":
-                question = t("Run this in the sandbox: {what}?", what=standing.describe(order))
+                question = t("Run this in the sandbox: {what}?", what=standing.plain(order))
             if not await shell._yes(printable(question)):
                 shell.console.print(Text(t("Nothing was added."), LOOK.muted))
                 return
@@ -478,7 +478,10 @@ async def console(shell: Any, argument: str) -> None:
         shell.console.print(Text(t("No standing orders yet."), LOOK.muted))
         return
     for order in orders:
-        shell.console.print(Text(printable(standing.describe(order))))
+        line = Text(printable(f"{order.id}  {standing.plain(order)}"))
+        if order.paused or order.done:
+            line.append(f"  {standing.state(order)}", LOOK.muted)
+        shell.console.print(line)
     if not running():
         note = t("They run only while Anka looks at them. Start that at each login: anka always on")
         shell.console.print(Text(note, LOOK.muted))

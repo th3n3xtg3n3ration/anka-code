@@ -1278,7 +1278,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       # Install what your tests need here.
-      - uses: th3n3xtg3n3ration/anka-code@v0.37.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.38.0
         with:
           model: openrouter/free
         env:
@@ -1356,7 +1356,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
-      - uses: th3n3xtg3n3ration/anka-code@v0.37.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.38.0
         with:
           pull-request: ${{ github.event.pull_request.number }}
           model: openrouter/free
