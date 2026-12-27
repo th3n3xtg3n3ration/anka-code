@@ -398,6 +398,14 @@ def test_other_with_one_clear_meaning_runs_as_if_the_model_had_named_it(shell):
     assert shell.route_asked == [] and shell.questions == []
 
 
+def test_other_starts_no_work_from_shared_words_alone(shell):
+    asks([[call("use_console", action="other", argument="commit the changes")], "Sure."], shell)
+    shell.run("what would commit the changes?")
+    assert shell.route_asked == ["commit the changes"]  # The rules alone would have started it.
+    assert shell.ran == []
+    assert "commit" in "\n".join(shell.agent.gateway.results())
+
+
 def test_other_asks_the_route_when_the_words_do_not_decide(shell):
     shell.route_answer = ("usage", "")
     asks([[call("use_console", action="other", argument="xyzzy plugh")], "Sure."], shell)

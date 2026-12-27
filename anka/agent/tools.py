@@ -2737,7 +2737,9 @@ class Toolbox(WorkspaceTools):
             )
         # The rules first, without a model; then the route's question, which may name any action.
         name = console_other.clear(words)
-        picked = console_other.built(name, words) if name else None
+        # Shared words alone may show something, but they start no work: that is asked first.
+        shows = bool(name) and actions.ACTIONS[name].kind == actions.SHOW
+        picked = console_other.built(name, words) if name and shows else None
         if picked is None and self.console_ask is not None:
             picked = await self.console_ask(words)
         if picked is not None:
