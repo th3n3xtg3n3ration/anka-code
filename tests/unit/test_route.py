@@ -75,7 +75,7 @@ def test_the_prompt_is_the_measured_one():
     assert "loop - repeat a request every few minutes or hours; add the interval: loop 20m\n" in (
         route.PROMPT
     )
-    assert route.PROMPT.endswith("sayfaya arama kutusu ekle -> none\n")
+    assert route.PROMPT.endswith("şifremi buraya yazıyorum, sakla -> none\n")
 
 
 @pytest.mark.parametrize(
