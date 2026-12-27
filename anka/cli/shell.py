@@ -48,6 +48,7 @@ from anka.agent import (
     TurnReport,
     choices,
     context_view,
+    goal_check,
     point,
     properties,
     questions,
@@ -1463,9 +1464,49 @@ class AnkaInteractiveShell:
             return
         command, task = parse_goal(argument)
         self._require(command, "/goal")
-        goal = self.goal = Goal(command, task, budget_usd=self.cfg.budget.max_usd_per_task)
+        goal = Goal(command, task, budget_usd=self.cfg.budget.max_usd_per_task)
+        self.goal = goal
         self.console.print(escape(printable(t("Goal set: {command}", command=command))))
+        await self._go_goal(goal)
 
+    async def _command_goal_aim(self, argument: str) -> None:
+        """A rough aim becomes one sentence and one command. The command must fail now; it runs
+        once in the sandbox to show that. The user says yes before the goal starts."""
+        aim = argument.strip()
+        if not aim:
+            raise RuntimeError(t("Usage: {usage}", usage="/goal-aim <aim>"))
+        ask = make_ask(self.gateway, self._model_name())
+        reply, _cost = await ask(goal_check.SYSTEM, goal_check.request_for(aim))
+        found = goal_check.parse_goal(reply)
+        if found is None:
+            raise RuntimeError(
+                t(
+                    "The reply did not hold a goal and a command. Say it another way, or use /goal <command>"
+                )
+            )
+        why = goal_check.refused(found, str(self.root_path))
+        if why:
+            raise RuntimeError(why)
+        result = await self.validator.condition_async(found.command, [])
+        proof = goal_check.proof_from(found, result.returncode if result.ran else None)
+        if not proof.ok:
+            raise RuntimeError(proof.reason)
+        self.console.print(escape(printable(t("Goal: {sentence}", sentence=found.sentence))))
+        self.console.print(escape(printable(t("Command: {command}", command=found.command))))
+        self.console.print(escape(printable(proof.reason)), style=LOOK.muted, highlight=False)
+        picked = await self.screen.choose_async(
+            t("Start this goal?"),
+            [Option("yes", t("Yes, start it")), Option("no", t("No, leave it"))],
+            selected="yes",
+        )
+        if picked != "yes":
+            self.console.print(Text(t("Nothing was started."), LOOK.muted))
+            return
+        goal = Goal(found.command, found.sentence, budget_usd=self.cfg.budget.max_usd_per_task)
+        self.goal = goal
+        await self._go_goal(goal)
+
+    async def _go_goal(self, goal: Goal) -> None:
         def say(text: str) -> None:
             self.console.print(escape(printable(text)), style=LOOK.muted, highlight=False)
 

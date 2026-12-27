@@ -203,6 +203,12 @@ COMMAND_LIST = (
         "[question | back | drop]",
     ),
     Command(
+        "/goal-aim",
+        "Turn a rough aim into one checkable goal and its command; it runs once in the sandbox, then you say yes",
+        "Work",
+        "<aim>",
+    ),
+    Command(
         "/ask-me",
         "Ask one question at a time until the task is clear; enough ends it, then the task goes on",
         "Work",

@@ -149,6 +149,7 @@ ACTIONS: Dict[str, Action] = {
     "queue_add": Action("/queue", "add ", ASK, "task", True),
     "queue_cancel": Action("/queue", "cancel ", ASK, "number", True),
     "queue_pause": Action("/queue", "pause ", ASK, "number", True),
+    "goal_aim": Action("/goal-aim", "", ASK, "turn a rough aim into a checkable goal", True),
     "ask_me": Action(
         "/ask-me", "", ASK, "ask one question at a time until the task is clear", True
     ),

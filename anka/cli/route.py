@@ -77,6 +77,7 @@ help - what the console can do
 queue_add - do this task later, put it in the queue
 queue_list - show the queued tasks
 queue_cancel - cancel a queued task; add its number: queue_cancel 3
+goal_aim - turn a rough aim into one checkable sentence and one command, to run as a goal; the aim is the argument
 ask_me - ask one question at a time until the task is clear, then do it; the sentence is the argument
 spec_from - write a whole spec (requirements, design, tasks) from the user's sentence; the sentence is the argument
 queue_pause - hold a queued task, or stop a running one until it is resumed; add its number: queue_pause 3
@@ -164,6 +165,8 @@ hold task 3 for now -> queue_pause 3
 write the whole spec for a notes app -> spec_from
 ask me until it is clear: add a login -> ask_me
 netleşene kadar bana sor: giriş ekle -> ask_me
+make a checkable goal for the login page -> goal_aim
+hedef koy: giriş sayfası düzgün çalışsın -> goal_aim
 spec for a timer app, all three files at once -> spec_from
 pause the task number 4 -> queue_pause 4
 start task 3 again -> queue_resume 3
@@ -417,6 +420,7 @@ USER_WORDS = frozenset(
         "side",
         "spec_from",
         "ask_me",
+        "goal_aim",
     }
     | {"parts", "hook_new"}
 )
