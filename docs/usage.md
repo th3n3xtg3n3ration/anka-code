@@ -571,6 +571,23 @@ and the other files of the skill directly, so a skill can say "see `rules.md`" a
 file is found. If a skill needs to run one of its scripts, copy the script into the project
 instead.
 
+## Fresh copies that set themselves up
+
+A new copy of a project (for a console, a sub-agent or a job) is a Git worktree. Anka can give it
+files and commands of its own. In `.anka.yaml`, once you trust the project:
+
+```yaml
+copy:
+  files: [config/local.json]   # git-ignored files to copy in; secret names need your own settings
+  setup: [npm ci]              # commands run in the copy, in the sandbox, with the network hosts you allow
+```
+
+Without a setup of your own, a project with a lock file (`package-lock.json`, `uv.lock`,
+`Cargo.lock`, `go.mod`, `Gemfile.lock`, `composer.lock`) gets a proposal, which nothing runs before
+`anka copy setup --yes`. Each command has a five-minute limit; a failure
+is told in one line, and the work goes on. Commands run without network until your own settings file
+names the hosts they need in `sandbox: allowed_hosts:`.
+
 ## One task from the command line
 
 ```bash
@@ -604,6 +621,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka --worktree [NAME]` | Start the console in its own Git worktree and branch, see below |
 | `anka worktree list`, `anka worktree remove NAME` | List the worktrees of consoles, or remove one that has nothing left in it |
 | `anka worktree together [NAME...] [--bring-in \| --remove]` | Try copies together on one result; bring them in as uncommitted changes, or remove brought copies |
+| `anka copy setup`, `anka copy setup --set "CMD"`, `anka copy setup --yes`, `anka copy setup --try` | Show the setup that a fresh copy of the project gets; keep one you set or the proposed one from the lock files; make a copy, run its setup and keep it to look at |
 | `anka work` | Run queued tasks without questions. Options: `--watch`, `--total-budget`, `--parallel`, `--attempts`, `--retry-model`, `--effort`, `--allow-untested`, `--allow-test-changes`, `--model`, `--allow`, `--deny`, `--root` |
 | `anka usage` | Requests, tokens, and cost per day and per model (`--days`, `--json`) |
 | `anka sessions` | The saved conversations of this project (`--search`, `--limit`, `--root`). `--delete ID` deletes one after asking; without a terminal add `--yes` |

@@ -239,8 +239,21 @@ class LspServerConfig(BaseModel):
     extensions: List[str] = Field(default_factory=list)
 
 
+class CopyConfig(BaseModel):
+    """What a fresh copy of the project gets and runs; see ``anka.agent.setup_copy``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Commands run in the copy once it is made, such as "npm ci".
+    setup: List[str] = Field(default_factory=list)
+    # Git-ignored files to copy in, as glob patterns such as ".env.local" or "config/*.json".
+    files: List[str] = Field(default_factory=list)
+
+
 class AnkaCLIConfig(BaseModel):
     """Root configuration schema for anka.yaml."""
+
+    model_config = ConfigDict(populate_by_name=True)
 
     budget: BudgetConfig = Field(default_factory=BudgetConfig)
     validation: ValidationConfig = Field(default_factory=ValidationConfig)
@@ -260,6 +273,8 @@ class AnkaCLIConfig(BaseModel):
     # Hosts that commands with network access may reach; from the global file alone.
     sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
     hooks: HooksConfig = Field(default_factory=HooksConfig)
+    # "copy" in the file; named copy_ here because BaseModel already has a copy method.
+    copy_: CopyConfig = Field(default_factory=CopyConfig, alias="copy")
     # Keep the computer awake while Anka works; it lets go on a low battery. Global file only.
     stay_awake: bool = True
     # How Anka asks for attention when it waits for the user or ends a long turn.

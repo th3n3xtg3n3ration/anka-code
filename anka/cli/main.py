@@ -41,7 +41,7 @@ from anka.agent.plugins import installed
 from anka.agent.policy import Policy, policy_from
 from anka.bench import BenchResult, as_dict, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
-from anka.cli import acp, board, language, plugins, recipe, together, update
+from anka.cli import acp, board, copy_cmd, language, plugins, recipe, together, update
 from anka.cli import helper as helper_cli
 from anka.cli import settings as file_settings
 from anka.cli import worktree as worktrees
@@ -126,6 +126,8 @@ if HAS_TYPER:
         help="List and remove the worktrees that consoles made", no_args_is_help=True
     )
     app.add_typer(worktree_app, name="worktree")
+    copy_app = typer.Typer(help="Fresh copies of the project: their setup", no_args_is_help=True)
+    app.add_typer(copy_app, name="copy")
     mcp_app = typer.Typer(help="Sign in to MCP servers on the network", no_args_is_help=True)
     app.add_typer(mcp_app, name="mcp")
     auth_app = typer.Typer(help="Saved API keys: remove one", no_args_is_help=True)
@@ -229,10 +231,12 @@ def run_in_worktree(
     """Run the console in its own worktree, and say what became of that worktree afterwards."""
     language.load()
     try:
-        session = worktrees.start(Path.cwd(), name)
+        session = worktrees.start(Path.cwd(), name, typer.echo)
     except WorktreeError as exc:
         _worktree_failed(exc)
     console = make_console()
+    for line in session.notes:
+        console.print(line, markup=False, highlight=False)
     if (
         not session_id
     ):  # A copy of /fork does have the uncommitted changes, and has said where it is.
@@ -592,6 +596,19 @@ if HAS_TYPER:
                 agreed = False  # No answer is no.
             free.record_consent(p, agreed)
             console.print(t("Free work may use it.") if agreed else t("Free work will not use it."))
+
+    @copy_app.command("setup")
+    def copy_setup(
+        commands: Optional[List[str]] = typer.Option(
+            None, "--set", help="A command that a fresh copy runs; repeat for more"
+        ),
+        yes: bool = typer.Option(False, "--yes", help="Keep the proposed setup"),
+        try_copy: bool = typer.Option(
+            False, "--try", help="Make a copy and run its setup; the copy stays"
+        ),
+    ) -> None:
+        """Show, keep or try the setup that a fresh copy of this project gets."""
+        copy_cmd.setup_command(commands, yes, try_copy)
 
     @worktree_app.command("list")
     def worktree_list() -> None:
