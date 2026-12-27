@@ -108,12 +108,17 @@ installs what it needs after asking.
   unless you allow one.
 - `anka why app.py:12` names the request behind a line, with its tests and its choices.
 - A project someone else made is asked about before its instructions and skills count.
+- `/new private` starts a conversation that leaves nothing on this computer when it ends.
 - After a job, a card says what was tested, what was not, and what it cost.
 
 **It goes on without you**
 
 - `anka work` does queued tasks and applies only changes whose tests pass. `/goal` works until a
   command succeeds, `/loop` repeats a request.
+- `/recipe release` follows a plan of steps you can read: some look, some change files, and a command
+  proves each. A stopped run goes on where it was.
+- `/helper reviewer` works with a helper that keeps its own notes, tasks and goal for your project.
+- "Tell me when the checks are through" watches without a model, so waiting costs nothing.
 - `anka issue 12` turns a GitHub issue into a tested pull request, `anka ci` repairs failed checks,
   `anka review` reviews a pull request.
 - `anka phone` shows the work on your phone at home, and stops it. `/away` tells what you missed.
@@ -142,6 +147,8 @@ Plain words are enough for all of this. The commands are there if you like them 
 | `/review` · `/commit` · `/pr` | Check your changes, commit them, open a pull request |
 | `/goal pytest` · `/loop 5m …` | Work until a command succeeds, or repeat a request |
 | `take back what you just did` | Or anything else a command below does |
+| `/recipe` · `/helper` | Run a saved plan of steps, or give work to a helper that remembers |
+| `/find words` | Search this conversation, with the whole output of commands |
 | `/undo` · `/undo 3` · `/redo` | Take back the last request or one before it, and bring it back |
 | `/why app.py:12` | See which request wrote a line, and what tested it |
 | `/away` | See what finished and what waits for you |

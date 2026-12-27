@@ -107,12 +107,17 @@ Pencere mi istersin? `anka desktop` açar. Tarayıcıda bir sayfa değil, bir uy
 - Sen izin vermedikçe komutlar internetsiz, şifrelerine ve proje dışına erişmeden çalışır.
 - `anka why app.py:12` bir satırın arkasındaki isteği, testlerini ve seçimlerini söyler.
 - Başkasının projesindeki talimatlar ve beceriler sana sorulmadan geçerli olmaz.
+- `/new private`, bitince bu bilgisayarda hiçbir şey bırakmayan bir konuşma başlatır.
 - İş bitince bir kart neyin test edildiğini, neyin edilmediğini ve kaça mal olduğunu söyler.
 
 **Sen yokken sürdürür**
 
 - `anka work` sıradaki işleri yapar, yalnızca testleri geçen değişiklikleri uygular. `/goal` bir komut
   başarılı olana dek çalışır, `/loop` bir isteği yineler.
+- `/recipe release`, okuyabildiğin adımlardan oluşan bir planı izler: kimi adım bakar, kimi dosya
+  değiştirir, her birini bir komut kanıtlar. Yarıda kalan iş kaldığı yerden sürer.
+- `/helper reviewer`, projen için kendi notları, görevleri ve hedefi olan bir yardımcıyla çalışır.
+- "Testler bitince haber ver" modelsiz izler, beklemek para tutmaz.
 - `anka issue 12` bir GitHub sorununu test edilmiş bir pull request'e çevirir, `anka ci` başarısız
   denetimleri onarır, `anka review` bir pull request'i inceler.
 - `anka phone` işi evdeki telefonunda gösterir ve durdurur. `/away` kaçırdıklarını anlatır.
@@ -141,6 +146,8 @@ Bunların hepsi için düz cümle yeter. Komutlar, kısa yolu sevenler için dur
 | `/review` · `/commit` · `/pr` | Değişiklikleri inceler, commit eder, pull request açar |
 | `/goal pytest` · `/loop 5m …` | Bir komut başarılı olana dek çalışır ya da bir isteği yineler |
 | `son yaptığını geri al` | Komutların yaptığı her şeyi böyle de isteyebilirsin |
+| `/recipe` · `/helper` | Kayıtlı bir planı çalıştırır ya da işi hatırlayan bir yardımcıya verir |
+| `/find sözler` | Bu konuşmada, komutların tüm çıktısıyla birlikte arar |
 | `/undo` · `/undo 3` · `/redo` | Son isteği ya da daha eski birini geri alır, sonra geri getirir |
 | `/why app.py:12` | Bir satırı hangi isteğin yazdığını ve neyin sınadığını gösterir |
 | `/away` | Sen yokken ne bittiğini, neyin seni beklediğini gösterir |

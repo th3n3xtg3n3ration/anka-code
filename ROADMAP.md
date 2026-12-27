@@ -91,7 +91,7 @@ The best of each product, taken from its own pages and code in December 2026, an
 | | Claude Code, Kiro | The console says what it found and does next; steps open on demand. | Works with small models too, and a claim never counts as a result. |
 | | Kiro, Claude Code, Grok | A long command goes on in the background. | The work never ends as done while a check still runs. |
 | | Kilo Code, Grok | Go on with a conversation of another agent. | Only on your word, as data, with secrets hidden. |
-| | Kiro, Grok | Work for several agents as a recipe that can be run again. | You say it once in plain words; the recipe is a file you can read, and waiting costs no model calls. |
+| ✅ | Kiro, Grok | Work for several agents as a recipe that can be run again. | You say it once in plain words; the recipe is a file you can read, and waiting costs no model calls. |
 | | Grok, Kiro | All running conversations on one screen. | What waits for you comes first, and is answered there. |
 | | Nobody found yet | An earlier request is taken back and the later ones stay. | All or nothing, tried with the tests, and undone in one step. |
 | ✅ | Every product's users | Work goes on when a free limit is used up. | The next free source takes over in the middle of the task; never a paid one. |
