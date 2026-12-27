@@ -84,6 +84,7 @@ from anka.cli import (
     skill_console,
     status_line,
     style_console,
+    terminal_background,
     update,
     ways,
     when,
@@ -131,9 +132,9 @@ from anka.cli.specs import (
 from anka.cli.ui import ComposerState
 from anka.cli.ui.activity_view import ActivityPanel
 from anka.cli.ui.agent_view import AgentView
-from anka.cli.ui.composer import MODES, Status
+from anka.cli.ui.composer import MODES, OLD_MODE_WORDS, Status
 from anka.cli.ui.diff import render_diff_lines
-from anka.cli.ui.palette import APPEARANCES, LOOK, MASCOTS, PALETTES
+from anka.cli.ui.palette import APPEARANCES, LOOK, MASCOTS, PALETTES, remember_background
 from anka.cli.ui.screen import Screen, ScreenWriter
 from anka.cli.ui.select import Option
 from anka.cli.ui.spending import totals
@@ -422,6 +423,9 @@ class AnkaInteractiveShell:
         """Run the console until /exit, Ctrl+D, or Ctrl+C twice."""
         self.agent.checkpoints.clear_abandoned()
         self._refresh_state()
+        if LOOK.appearance == "system" and not os.environ.get("COLORFGBG"):
+            # Once, before anything is drawn: "system" needs the background, and it costs little.
+            remember_background(terminal_background.background_of_terminal() or "")
         self._welcome()
         if started_as_admin():
             self.console.print(Text(t(ADMIN_LINE), LOOK.warn))
@@ -3292,9 +3296,10 @@ class AnkaInteractiveShell:
     # Commands: settings -------------------------------------------------
 
     async def _command_mode(self, argument: str) -> None:
-        mode: Optional[str] = MODE_ALIASES.get(argument.lower(), argument.lower())
+        typed = argument.lower()
+        mode: Optional[str] = MODE_ALIASES.get(typed, OLD_MODE_WORDS.get(typed, typed))
         if not mode:
-            options = [Option(name, name, t(meaning)) for name, meaning in MODES.items()]
+            options = [Option(name, t(meaning)) for name, meaning in MODES.items()]
             mode = await self.screen.choose_async(
                 t("How should changes be handled?"), options, self.state.mode
             )

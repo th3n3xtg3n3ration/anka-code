@@ -123,25 +123,30 @@ def test_the_head_is_one_line_and_the_hints_are_for_a_first_conversation(tmp_pat
     assert len([line for line in first.stream.getvalue().splitlines() if line.strip()]) == 3
 
 
-def test_the_status_line_is_off_unless_the_user_set_one_or_the_mode_is_not_normal():
-    def line(mode: str, fields=None):
+def test_the_quiet_line_shows_mode_left_and_model_right_unless_the_user_set_one():
+    def line(mode: str, fields=None, columns=100):
         box = SimpleNamespace(
             _exit_armed_until=0,
             vim=False,
             in_private=False,
-            state=ComposerState("shop", "main", "a-model", 5.0, approval_mode="Safe"),
-            _columns=lambda: 100,
-            _room=lambda: 96,
+            state=ComposerState("shop", "main", "anka/a-model-5-6", 5.0, approval_mode="Safe"),
+            _columns=lambda: columns,
+            _room=lambda: columns - 4,
             status=lambda: SimpleNamespace(hint=""),
             status_fields=fields,
         )
         box.state.mode = mode
-        return TerminalComposer._status_line(box)
+        for name in ("_quiet_line", "_line_parts"):
+            setattr(box, name, getattr(TerminalComposer, name).__get__(box))
+        box.status_fields = fields
+        return "".join(text for _style, text in TerminalComposer._status_line(box))
 
-    assert line("ask") == []
-    shown_plan = "".join(text for _style, text in line("plan"))
-    assert shown_plan.strip() and "a-model" not in shown_plan
-    assert "a-model" in "".join(text for _style, text in line("ask", ["model"]))
+    shown = line("ask")
+    assert "Ask permission" in shown and "⇧Tab" in shown and shown.endswith("a-model-5-6")
+    assert "Plan mode" in line("plan")
+    assert "a-model" in line("ask", ["model"])  # The user's own line replaces the quiet one.
+    narrow = line("auto", columns=50)
+    assert narrow.index("a-model-5-6") < narrow.index("Accept edits automatically")
 
 
 def test_choices_sit_on_one_line_when_they_fit_and_stack_when_they_do_not():
@@ -164,7 +169,7 @@ def test_choices_sit_on_one_line_when_they_fit_and_stack_when_they_do_not():
 def _console() -> tuple[AgentView, StringIO]:
     stream = StringIO()
     console = Console(file=stream, width=100, color_system=None)
-    screen = SimpleNamespace(state=ComposerState("shop", "main", "m", 5.0))
+    screen = SimpleNamespace(state=ComposerState("shop", "main", "m", 5.0), rows=lambda: 40)
     return AgentView(console, screen), stream
 
 

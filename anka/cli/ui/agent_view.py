@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import re
 import time
@@ -35,6 +36,9 @@ from anka.cli.ui.style import (
 from anka.execution.validation import ValidationStatus
 
 QUIET_SECONDS = 8.0
+# A question's picture stays only where at least this many rows of the screen stay free.
+EMPTY_ROWS = 8
+MENU_ROWS = 3
 DIFF_LINES = 12
 OUTPUT_LINES = 6
 PREVIEW_LINES = 4
@@ -285,19 +289,25 @@ class AgentView(AgentEvents):
         added, removed = diff_stats(change)
         self.turn_files[printable(change.path)] = (added, removed, change.is_binary)
 
-    def _asked_change(self, change: FileChange) -> None:
-        """The change that a question is about: its name and its full diff, shown before the question."""
-        head = self._wish(f"{change.verb} {change.path}")
+    def _change_thing(self, change: FileChange) -> Callable[[Console], None]:
+        """The full diff of a change a question is about; Ctrl+O keeps it after the answer."""
         if change.is_binary:
-            self._block(head, Text(f"  {t('binary file')}", style=LOOK.muted))
-            return
-        added, removed = diff_stats(change)
-        head.append(f"  +{added}", style=LOOK.good)
-        head.append(f" -{removed}", style=LOOK.bad)
+            return lambda console: console.print(Text(f"  {t('binary file')}", style=LOOK.muted))
         lines = diff_lines(change)
-        self._block(head)
-        render_diff_lines(self.console, lines, limit=0)
         self._remember("\n".join(lines))
+        return lambda console: render_diff_lines(console, lines, limit=0)
+
+    def _picture(self, build: Callable[[Console], None]) -> str:
+        """What ``build`` prints, as terminal text with its colors, at the console's width."""
+        stream = io.StringIO()
+        canvas = Console(
+            file=stream,
+            width=self.console.width,
+            color_system=self.console.color_system,  # type: ignore[arg-type]
+            force_terminal=True,
+        )
+        build(canvas)
+        return stream.getvalue()
 
     def _change(self, change: FileChange, color: str = "", limit: int = DIFF_LINES) -> None:
         if self.QUIET:  # Folded into the line after the answer; the diff is behind Ctrl+O.
@@ -424,7 +434,14 @@ class AgentView(AgentEvents):
         self.mood = "thinking"
         told_why = outcome.note == "declined" and name not in {"remember", "forget"}
         if outcome.declined or told_why:  # With a reason, the work goes on.
-            self.console.print(Text("  ⎿ " + t("Declined"), style=LOOK.warn))
+            if self.QUIET:
+                what = args.get("path") or args.get("command") or args.get("url") or name
+                said = t("Refused: {what}", what=printable(str(what)))
+                self.console.print(
+                    Text(f"  ⎿ {said}", style=LOOK.warn), no_wrap=True, overflow="ellipsis"
+                )
+            else:
+                self.console.print(Text("  ⎿ " + t("Declined"), style=LOOK.warn))
         elif outcome.change is not None:
             if (
                 self.QUIET
@@ -743,10 +760,11 @@ class AgentView(AgentEvents):
         if request.kind in {"note", "note_removal"}:
             return await self._approve_note(request)
         yes, no = Option("yes", t("Yes"), key="y"), Option("no", t("No, stop here"), key="n")
+        thing: Optional[Callable[[Console], None]] = None
         if request.change is not None:
             # In full: nobody should approve lines they were not shown.
             if self.QUIET:
-                self._asked_change(request.change)
+                thing = self._change_thing(request.change)
             else:
                 self._change(request.change, limit=0)
             self._shown_change = True
@@ -766,19 +784,17 @@ class AgentView(AgentEvents):
             if request.kind == "program":
                 command = request.detail
                 meaning = "Outside the sandbox. Keeps running until it is stopped or you leave Anka"
-            # In the console the question itself says what is wanted; the header only names a tool.
-            header = (
-                []
-                if self.QUIET and request.kind in {"command", "program"}
-                else [
-                    self._wish(t(wish), request.title if request.kind in {"mcp", "search"} else "")
-                ]
-            )
-            self._block(
-                *header,
-                gutter(Text(printable(command), style="bold"), " "),
-                *([Text(f"  {t(meaning)}", style=LOOK.warn)] if meaning else []),
-            )
+            if (
+                self.QUIET
+            ):  # The question says what is wanted; the thing and its warnings come with it.
+                shown = request.title if request.kind in {"mcp", "search"} else ""
+                thing = self._command_thing(printable(shown or command), meaning)
+            else:
+                self._block(
+                    self._wish(t(wish), request.title if request.kind in {"mcp", "search"} else ""),
+                    gutter(Text(printable(command), style="bold"), " "),
+                    *([Text(f"  {t(meaning)}", style=LOOK.warn)] if meaning else []),
+                )
             covered = request.rule.partition(":")[2]
             if len(covered) > 40:
                 covered = t("exactly this")
@@ -802,7 +818,11 @@ class AgentView(AgentEvents):
             )
         choices = [yes, no] if request.asked_by else [yes, always, no]
         why = Option("why", t("No, and say why"), key="w")
-        answer = await self._question(title, [*choices, why], request.kind, request.title)
+        options = [*choices, why]
+        if self.QUIET and thing is not None:
+            answer = await self._question_with(title, options, request.kind, request.title, thing)
+        else:
+            answer = await self._question(title, options, request.kind, request.title)
         if answer == "always" and request.kind == "edit":
             self.on_always()
         if answer == "why":
@@ -814,6 +834,35 @@ class AgentView(AgentEvents):
             return Decision(False, reason=reason)
         self.step_started = self.last_output = time.monotonic()
         return Decision(answer in {"yes", "always"}, always=answer == "always")
+
+    def _command_thing(self, command: str, meaning: str) -> Callable[[Console], None]:
+        def build(console: Console) -> None:
+            console.print(gutter(Text(command, style="bold"), " "))
+            if meaning:
+                console.print(Text(f"  {t(meaning)}", style=LOOK.warn))
+
+        return build
+
+    async def _question_with(
+        self,
+        title: str,
+        options: Sequence[Option],
+        kind: str,
+        about: str,
+        thing: Callable[[Console], None],
+    ) -> Optional[str]:
+        """The sentence, then the thing, then the choices, all in the question's own region.
+
+        The region is wiped when the user answers, so nothing is left to repeat. Only when it
+        would leave less than EMPTY_ROWS rows of the screen is the thing printed as before.
+        """
+        picture = self._picture(
+            lambda console: (console.print(Text(title, style="bold")), thing(console))
+        )
+        if picture.count("\n") + len(options) + MENU_ROWS <= self.screen.rows() - EMPTY_ROWS:
+            return await self._question("", options, kind, about, preamble=picture)
+        thing(self.console)
+        return await self._question(title, options, kind, about)
 
     async def _approve_note(self, request: Approval) -> Decision:
         """Show a note in full and ask. Nothing here allows later notes without asking."""
@@ -840,14 +889,21 @@ class AgentView(AgentEvents):
         return await self._question(printable(question), choices, "question", question)
 
     async def _question(
-        self, title: str, options: Sequence[Option], kind: str, about: str
+        self,
+        title: str,
+        options: Sequence[Option],
+        kind: str,
+        about: str,
+        preamble: str = "",
     ) -> Optional[str]:
         self._flush_explored()
         self.console.print()
         self.screen.set_title(t("● Anka needs you"))
         telling = asyncio.ensure_future(self.on_waiting(kind, about)) if self.on_waiting else None
         try:
-            return await self.screen.choose_async(title, options, inline=self.QUIET)
+            return await self.screen.choose_async(
+                title, options, inline=self.QUIET, preamble=preamble
+            )
         finally:
             if telling is not None:
                 # The user is back, so nobody has to be called any more.

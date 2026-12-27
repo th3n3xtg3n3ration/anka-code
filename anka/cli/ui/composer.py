@@ -74,10 +74,21 @@ HINTS = (
     ("?", "keys"),
 )
 MODES = {
-    "ask": "asks before edits",
-    "auto": "edits without asking",
-    "plan": "only plans, changes nothing",
+    "ask": "Ask permission",
+    "auto": "Accept edits automatically",
+    "plan": "Plan mode",
 }
+# The words of earlier versions still name a mode when a user types them.
+OLD_MODE_WORDS = {
+    "asks before edits": "ask",
+    "edits without asking": "auto",
+    "only plans, changes nothing": "plan",
+}
+
+
+def short_model(name: str) -> str:
+    """The model's short name: the part after the provider, without a path."""
+    return name.rsplit("/", 1)[-1] if name else ""
 
 
 @dataclass
@@ -461,9 +472,9 @@ class TerminalComposer:
         hint = self.status().hint
         mode = t(MODES[state.mode])
         fields = getattr(self, "status_fields", None)
-        # Without the user's own choice the line stays off, except for a mode other than the normal one.
-        normal = state.mode == "ask" and fields is None and not hint
-        left = "" if normal and not self.in_private and not self.vim else hint or mode
+        if fields is None:
+            return self._quiet_line(hint, mode, width)
+        left = hint or mode
         if left and width >= 60 and not hint:
             left += "  ⇧Tab"
         if self.in_private:
@@ -485,13 +496,29 @@ class TerminalComposer:
             ]
         if not left and not right_parts:
             return []
-        right = " · ".join(right_parts)
+        return self._line_parts(left, " · ".join(right_parts), hint, state.mode)
+
+    def _quiet_line(self, hint: str, mode: str, width: int) -> StyleAndTextTuples:
+        """The one quiet line under the input: the permission mode left, the model right.
+
+        Under 60 columns the model comes first and the mode follows it, with ⇧Tab beside it.
+        """
+        model = short_model(self.state.model_name)
+        if hint:
+            return self._line_parts(hint, model, hint, self.state.mode)
+        if width < 60:
+            return self._line_parts(model, f"{mode}  ⇧Tab", "", self.state.mode)
+        return self._line_parts(f"{mode}  ⇧Tab", model, "", self.state.mode)
+
+    def _line_parts(self, left: str, right: str, hint: str, mode: str) -> StyleAndTextTuples:
+        if not left and not right:
+            return []
         gap = self._room() - cell_len(left) - cell_len(right)
         if gap < 1:
             right, gap = "", 0
         left = f"  {left}" if left else ""
         return [
-            ("class:warn" if state.mode == "auto" and not hint else "class:muted", left),
+            ("class:warn" if mode == "auto" and not hint else "class:muted", left),
             ("class:muted", " " * gap + right),
         ]
 
@@ -541,10 +568,15 @@ class TerminalComposer:
 
     @staticmethod
     def _mini_mascot() -> Text:
-        """The mascot in one line: two of its pixel rows, one cell row, eight cells wide."""
+        """The mascot in one line: the two pixel rows that hold the eyes, as half blocks.
+
+        Both the white and the dark pixel of an eye are drawn dark, so the eyes show on a black
+        and on a white terminal. Without colors there is no mascot in the line.
+        """
         rows = pixels(LOOK.mascot, "idle", 0.0)
         text = Text()
         for top, bottom in zip(rows[2][:BODY_WIDTH], rows[3][:BODY_WIDTH]):
+            top, bottom = ("k" if top == "w" else top), ("k" if bottom == "w" else bottom)
             if top == bottom == ".":
                 text.append(" ")
             elif bottom == ".":
@@ -552,10 +584,8 @@ class TerminalComposer:
             elif top == ".":
                 text.append("▄", style=getattr(LOOK, COLOR_OF[bottom]))
             else:
-                text.append(
-                    "▀",
-                    style=f"{getattr(LOOK, COLOR_OF[top])} on {getattr(LOOK, COLOR_OF[bottom])}",
-                )
+                fg, bg = getattr(LOOK, COLOR_OF[top]), getattr(LOOK, COLOR_OF[bottom])
+                text.append("▀", style=f"{fg} on {bg}")
         return text
 
     def echo(self, text: str) -> None:

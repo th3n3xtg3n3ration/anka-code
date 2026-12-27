@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from prompt_toolkit.application import Application
-from prompt_toolkit.formatted_text import StyleAndTextTuples
+from prompt_toolkit.formatted_text import ANSI, StyleAndTextTuples, to_formatted_text
 from prompt_toolkit.input.typeahead import clear_typeahead
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
@@ -49,9 +49,12 @@ class MenuView:
         on_move: Callable[[str], None] = lambda _value: None,
         columns: Callable[[], int] = lambda: 0,
         inline: bool = False,
+        preamble: str = "",
     ) -> None:
         # Room for a line; zero keeps the shortcuts next to the labels.
         self.columns = columns
+        # Terminal text drawn above the choices, in the same region: the question's own picture.
+        self.preamble = preamble
         # The choices on one line when they fit, as a question about one thing asks for.
         self.inline = inline
         self.title = title
@@ -82,8 +85,12 @@ class MenuView:
 
     def _render(self) -> StyleAndTextTuples:
         options = self.shown
-        parts: StyleAndTextTuples = [("class:title", self.title)]
-        parts.append(("class:hint", f"  {self.filter}\n" if self.filter else "\n"))
+        parts: StyleAndTextTuples = (
+            list(to_formatted_text(ANSI(self.preamble))) if self.preamble else []
+        )
+        if self.title or self.filter:
+            parts.append(("class:title", self.title))
+            parts.append(("class:hint", f"  {self.filter}\n" if self.filter else "\n"))
         line = self._inline_line(options) if self.inline else None
         if line is not None:
             parts += line

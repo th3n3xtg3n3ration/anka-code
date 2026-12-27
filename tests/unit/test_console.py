@@ -415,7 +415,8 @@ async def test_a_whole_session_by_keyboard(live_shell):
     sent = [item.content for item in shell.agent.gateway.requests[1].messages]
     assert "be brief" in sent
     text = shell.output.getvalue()
-    assert "Create made.txt  +1" in text and "All done." in text
+    # The diff was drawn in the question, which is wiped on the answer: only the reply and the grey line stay.
+    assert "Create made.txt" not in text and "All done." in text
     # The grey line after the answer says what changed; the box has no hint of its own now.
     assert "made.txt +1 -0" in text.splitlines()[-2]
 

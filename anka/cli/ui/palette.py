@@ -113,12 +113,20 @@ FLAT_TEXT = {
 }
 
 
+# What the terminal said when the console asked it once at the start; "" when it did not.
+_ASKED: Dict[str, str] = {"background": ""}
+
+
+def remember_background(value: str) -> None:
+    _ASKED["background"] = value if value in ("dark", "light") else ""
+
+
 def background() -> str:
-    """ "dark" or "light" when the terminal says so without a question; else ""."""
+    """ "dark" or "light" when the terminal says so; else "". COLORFGBG is read before any question."""
     last = os.environ.get("COLORFGBG", "").rsplit(";", 1)[-1].strip()
-    if not last.isdigit():
-        return ""
-    return "light" if int(last) in (7, 15) else "dark"
+    if last.isdigit():
+        return "light" if int(last) in (7, 15) else "dark"
+    return _ASKED["background"]
 
 
 def variant_of(appearance: str) -> str:

@@ -154,6 +154,10 @@ class Screen(TerminalComposer):
     def _working(self) -> bool:
         return self.busy
 
+    def rows(self) -> int:
+        """Rows of the terminal; a question's picture must leave room below it."""
+        return self.app.output.get_size().rows
+
     def _live_line_shown(self) -> bool:
         return self.busy and self.menu is None and self.live() is not None
 
@@ -299,6 +303,7 @@ class Screen(TerminalComposer):
         selected: Optional[str] = None,
         on_move: Callable[[str], None] = lambda _value: None,
         inline: bool = False,
+        preamble: str = "",
     ) -> Optional[str]:
         """Ask in place of the input box. What was typed there is kept."""
         if not options:
@@ -316,7 +321,7 @@ class Screen(TerminalComposer):
         # sentence and its Enter would answer it.
         while self.menu is not None or self._is_typing():
             await asyncio.sleep(0.05)
-        self.menu = MenuView(title, options, done, selected, on_move, self._room, inline)
+        self.menu = MenuView(title, options, done, selected, on_move, self._room, inline, preamble)
         shown = time.monotonic()
         self.app.layout.focus(self.menu.window)
         self.app.invalidate()
