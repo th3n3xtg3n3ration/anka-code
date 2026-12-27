@@ -1601,6 +1601,18 @@ TURKISH: Dict[str, str] = {
     "{done} succeeded, {failed} failed": "{done} başarılı, {failed} başarısız",
     "stopping": "durduruluyor",
     "pausing": "duraklatılıyor",
+    "No question waits for an answer": "Bekleyen bir soru yok",
+    "The command is refused: {why}": "Komut reddedildi: {why}",
+    "The command already passes, so it does not check the goal": "Komut zaten geçiyor, yani hedefi denetlemez",
+    "The command fails now, as it should": "Komut şu an başarısız, olması gibi",
+    "The spec folder must be inside the project": "Spec klasörü projenin içinde olmalı",
+    "A quick spec has three files": "Hızlı spec üç dosyadır",
+    "This spec already has files: {name}": "Bu spec'in zaten dosyaları var: {name}",
+    "This model cannot see pictures: give the design as text, or use a model that can": "Bu model resim göremez: tasarımı metin olarak ver ya da resim görebilen bir model kullan",
+    "A design is a text or a picture file": "Tasarım bir metin ya da resim dosyası olmalı",
+    "There is no step {number}": "{number} numaralı adım yok",
+    "A comment needs some words": "Yorum için birkaç kelime yaz",
+    "There are too many comments on this plan": "Bu plana çok fazla yorum var",
     "Answer yes or no": "Evet ya da hayır yaz",
     "Set unattended.ask to park in the settings to let the task wait for you instead.": (
         "Görevin sen gelene kadar beklemesi için ayarlarda unattended.ask değerini park yap."
