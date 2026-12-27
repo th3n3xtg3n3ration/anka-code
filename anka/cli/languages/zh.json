@@ -26,7 +26,7 @@
 "The style {name} is empty": "风格 {name} 为空",
 "The keys of the console, and whether each is yours or the default": "控制台的按键，以及每个按键是你的还是默认的",
 "Choose the fields of the line under the box": "选择输入框下方那一行的字段",
-"How answers are worded: short, explain, teach, off, or a style of your own": "回答的措辞：简短、解释、教学、off，或你自己的风格",
+"How answers are worded: short, explain, teach, off, or a style of your own": "回答的措辞：short、explain、teach、off，或你自己的风格",
 "This branch has commits not on GitHub yet; Anka waits until they are pushed.": "此分支有尚未上传到 GitHub 的提交；Anka 会等它们上传后再继续。",
 "Anka looks at pull request {number} from time to time. It repairs failed checks and answers review comments with commits on branch {branch} and pushes them there, at most {rounds} rounds, up to {budget} USD. It never merges. Start?": "Anka 会不时查看拉取请求 {number}。它会修复失败的检查，并在分支 {branch} 上用提交回复审查意见后推送到那里，最多 {rounds} 轮，至多 {budget} 美元。它从不合并。开始吗？",
 "Anka repairs pull request {number} only on its own branch {branch}, checked out here. Nothing is changed until then.": "Anka 只在它自己的分支 {branch}（已在此处检出）上修复拉取请求 {number}。在此之前不会改动任何东西。",

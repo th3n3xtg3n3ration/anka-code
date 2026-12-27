@@ -26,7 +26,7 @@
 "The style {name} is empty": "Стиль {name} пуст",
 "The keys of the console, and whether each is yours or the default": "Клавиши консоли и то, ваши они или по умолчанию",
 "Choose the fields of the line under the box": "Выберите поля строки под полем ввода",
-"How answers are worded: short, explain, teach, off, or a style of your own": "Как формулируются ответы: коротко, объясняй, учи, off или свой стиль",
+"How answers are worded: short, explain, teach, off, or a style of your own": "Как формулируются ответы: short, explain, teach, off или свой стиль",
 "This branch has commits not on GitHub yet; Anka waits until they are pushed.": "В этой ветке есть коммиты, которых ещё нет на GitHub; Anka ждёт, пока их отправят.",
 "Anka looks at pull request {number} from time to time. It repairs failed checks and answers review comments with commits on branch {branch} and pushes them there, at most {rounds} rounds, up to {budget} USD. It never merges. Start?": "Anka время от времени смотрит на запрос на слияние {number}. Он исправляет упавшие проверки и отвечает на комментарии ревью коммитами в ветке {branch}, отправляя их туда: не более {rounds} раундов, до {budget} USD. Он никогда не сливает. Начать?",
 "Anka repairs pull request {number} only on its own branch {branch}, checked out here. Nothing is changed until then.": "Anka исправляет запрос на слияние {number} только в его собственной ветке {branch}, которая открыта здесь. До этого ничего не меняется.",

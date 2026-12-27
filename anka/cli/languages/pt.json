@@ -26,7 +26,7 @@
 "The style {name} is empty": "O estilo {name} está vazio",
 "The keys of the console, and whether each is yours or the default": "As teclas do console, e se cada uma é sua ou a padrão",
 "Choose the fields of the line under the box": "Escolha os campos da linha abaixo da caixa",
-"How answers are worded: short, explain, teach, off, or a style of your own": "Como as respostas são redigidas: curta, explique, ensine, off, ou um estilo seu",
+"How answers are worded: short, explain, teach, off, or a style of your own": "Como as respostas são redigidas: short, explain, teach, off, ou um estilo seu",
 "This branch has commits not on GitHub yet; Anka waits until they are pushed.": "Este branch tem commits que ainda não estão no GitHub; o Anka espera até que sejam enviados.",
 "Anka looks at pull request {number} from time to time. It repairs failed checks and answers review comments with commits on branch {branch} and pushes them there, at most {rounds} rounds, up to {budget} USD. It never merges. Start?": "O Anka olha de tempos em tempos a pull request {number}. Ele conserta verificações com falha e responde comentários de revisão com commits no branch {branch}, enviando-os para lá: no máximo {rounds} rodadas, até {budget} USD. Nunca faz merge. Começar?",
 "Anka repairs pull request {number} only on its own branch {branch}, checked out here. Nothing is changed until then.": "O Anka conserta a pull request {number} somente no próprio branch {branch}, aberto aqui. Nada é alterado até lá.",
