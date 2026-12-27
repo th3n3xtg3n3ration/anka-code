@@ -211,7 +211,9 @@ def test_the_source_command_asks_before_fetching(console_shell, monkeypatch, tmp
 
 
 def test_the_source_command_refuses_a_bad_address_with_no_question(
-    console_shell, monkeypatch, tmp_path  # noqa: F811
+    console_shell,
+    monkeypatch,
+    tmp_path,  # noqa: F811
 ):
     monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path / "config"))
     stand_in = Stand_in()
