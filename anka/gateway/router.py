@@ -194,6 +194,7 @@ ROLE_LABELS = {
     "subagents": "sub-agents",
     "review": "review",
     "summary": "summary",
+    "write": "write",
 }
 
 

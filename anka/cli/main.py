@@ -1423,6 +1423,108 @@ if HAS_TYPER:
         if outcome.failed:
             raise typer.Exit(code=1)
 
+    @app.command("review-guide")
+    def review_guide_cmd(
+        base: Optional[str] = typer.Option(
+            None, "--base", help="Branch to compare this one with; default: the default branch"
+        ),
+        mark: Optional[List[str]] = typer.Option(
+            None, "--mark", help="Mark a changed file as seen; repeat for each file"
+        ),
+        root: Optional[Path] = ROOT_OPTION,
+    ) -> None:
+        """Show the changed files in reading order, and which of them you have seen."""
+        from anka.review_guide import changed_texts, guide, mark_seen
+        from anka.review_pr import _default_branch as default_base
+
+        workspace = resolve_workspace(root)
+        console = make_console()
+        try:
+            if mark:
+                texts = changed_texts(workspace, base or default_base(workspace))
+                chosen = {name: texts[name] for name in mark if name in texts}
+                mark_seen(workspace, chosen)
+                console.print(t("Marked as seen: {count}", count=len(chosen)))
+                return
+            rows = guide(workspace, base)
+        except (GitHubError, ReviewError) as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(code=1) from exc
+        if not rows:
+            console.print(t("Nothing changed against {base}", base=base or "the default branch"))
+            return
+        console.print(t("Reading order: {count} files", count=len(rows)))
+        for number, (path, seen) in enumerate(rows, 1):
+            state = t("Seen") if seen else t("New")
+            console.print(f"{number:>3}. {state:<5} {escape(path)}")
+
+    @app.command("merge")
+    def merge_cmd(
+        number: int = typer.Argument(..., min=1, help="Number of the pull request to merge"),
+        root: Optional[Path] = ROOT_OPTION,
+    ) -> None:
+        """Merge the pull request you name, once people approved it and its checks passed."""
+        from anka import merge_pr
+
+        console = make_console()
+        workspace = resolve_workspace(root)
+        try:
+            verdict = merge_pr.merge(
+                workspace,
+                number,
+                named_by_user=True,
+                ask=lambda question: typer.confirm(question, default=False),
+            )
+        except GitHubError as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(code=1) from exc
+        console.print(escape(verdict.reason))
+        if not verdict.merged:
+            raise typer.Exit(code=1)
+
+    @app.command("scan")
+    def scan_cmd(
+        as_json: bool = typer.Option(False, "--json", help="Print the findings as JSON"),
+        exit_code: bool = typer.Option(
+            False, "--exit-code", help="Exit 1 when a finding is found; otherwise exit 0"
+        ),
+        no_model: bool = typer.Option(
+            False, "--no-model", help="Rules only: no model judges the places found"
+        ),
+        budget: int = typer.Option(
+            20, "--budget", min=0, help="Most model questions this scan may ask"
+        ),
+        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),
+        root: Optional[Path] = ROOT_OPTION,
+    ) -> None:
+        """Scan the whole project for security problems; proven first, then worst first."""
+        from anka import scan_model
+        from anka.review_pr import ReviewError
+
+        workspace = resolve_workspace(root)
+        console = make_console(sys.stderr) if as_json else make_console()
+        try:
+            findings = scan_model.run_scan(
+                workspace, use_model=not no_model, model=model or "", max_questions=budget
+            )
+        except (GitHubError, ReviewError) as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(code=1) from exc
+        if as_json:
+            print(json.dumps([asdict(item) for item in findings], ensure_ascii=False, indent=2))
+        elif not findings:
+            console.print(t("No findings in the rules."))
+        for item in [] if as_json else findings:
+            label = "proven" if item.proven else item.verdict or "rule"
+            console.print(
+                f"{item.severity:<6} {label:<8} {escape(item.rule)} "
+                f"{escape(item.path)}:{item.line}  {escape(item.text)}"
+            )
+            if item.why:
+                console.print(f"       {escape(item.why)}")
+        if exit_code and findings:
+            raise typer.Exit(code=1)
+
     @app.command("comments")
     def comments_cmd(
         number: Optional[int] = typer.Argument(
