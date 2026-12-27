@@ -17,7 +17,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
-from anka.agent import examples, styles
+from anka.agent import examples, styles, talk
 from anka.agent.arguments import tool_name
 from anka.agent.checks import (
     LAX_TESTS,
@@ -212,6 +212,9 @@ NEXT = re.compile(
     re.IGNORECASE,
 )
 GO_ON_NOTE = "[Note: go on now with what you said. If all is done already, give your answer.]"
+# Questions typed during work that a turn answers; more than this go into the request as words.
+TALK_MAX_QUESTIONS = 8
+TALK_GO_ON = "[Note: the question above is answered. Go on with the work, if it is not done yet.]"
 LAST_STEP_NOTE = (
     "[Note: this is your last step for this request. Finish now, or say what is still open.]"
 )
@@ -447,6 +450,7 @@ class Agent:
         self.at_once = MAX_PARALLEL  # Sub-agents running side by side; see agents.at_once.
         # Per request: how often the reply was cut off, and whether the intent note was given.
         self._cut_offs = 0
+        self._questions = 0  # Questions answered during the turn, see TALK_MAX_QUESTIONS.
         self._intent_noted = False
         self._offered: Set[str] = set()  # Decisions already offered as a note to remember.
 
@@ -672,7 +676,7 @@ class Agent:
         ``into`` collects the usage, also when the request fails.
         """
         started = time.monotonic()
-        self._cut_offs, self._intent_noted = 0, False
+        self._cut_offs, self._intent_noted, self._questions = 0, False, 0
         self.gateway.check_roles()  # A job's model that cannot be used stops the work at once.
         model = self.model_for(_job_of(mode), model)
         report = TurnReport(usage=into or TaskUsage())
@@ -735,14 +739,19 @@ class Agent:
         try:
             await self._loop(request, model, turn, report)
             went_on = 0
-            while own and (reason := await self._tell_done(turn, report, went_on)):
+            while (
+                own
+                and report.status != "stopped"
+                and (reason := await self._tell_done(turn, report, went_on))
+            ):
                 went_on += 1
                 self._add(MessageRole.USER, go_on_request(reason))
                 await self._loop(request, model, turn, report)
             # Helpers still working are waited for; the agent then answers again with them.
-            while await self._helpers_before_answer():
+            while report.status != "stopped" and await self._helpers_before_answer():
                 await self._loop(request, model, turn, report)
-            await self._settle_background()
+            if report.status != "stopped":  # A stop word ends the turn at once, as Esc does.
+                await self._settle_background()
         finally:
             await self.toolbox.stop_background()  # Stopped or failed: nothing goes on writing.
             await self.background.close()
@@ -1164,7 +1173,9 @@ class Agent:
         for step in range(self.max_steps):
             if step == self.max_steps - 1:
                 self._add(MessageRole.USER, LAST_STEP_NOTE)
-            self._take_messages()
+            await self._take_talk(model, report)
+            if report.status == "stopped":
+                return
             self._take_helpers()
             await self._compact_if_needed(model, request, report)
             response = await self._request(model, report)
@@ -1246,7 +1257,10 @@ class Agent:
                     )
                 continue
 
-            if self._take_messages():
+            heard = await self._take_talk(model, report)
+            if report.status == "stopped":
+                return
+            if heard:
                 continue
             if not text and not nudged:
                 nudged = True
@@ -2030,9 +2044,58 @@ class Agent:
             is_error=failed,
         )
 
-    def _take_messages(self) -> bool:
-        """Add what the user typed meanwhile; return whether there was anything."""
+    async def _take_talk(self, model: str, report: TurnReport) -> bool:
+        """Take what the user typed meanwhile; return whether it changed the conversation.
+
+        A stop word ends the turn as Esc does, and no model is asked. A question is answered at
+        once, with no tools, and the question and the answer stay in the conversation. Anything
+        else goes into the request as it always did. Helpers and unattended work keep the old way.
+        """
+        turn = self.turn
+        if turn is None or turn.mode in {UNATTENDED, "research"} or self.depth:
+            return self._take_messages()
         typed = self.events.take_messages()
+        if any(talk.is_stop(text) for text in typed):
+            report.status = "stopped"
+            # Words typed with the stop word stay in the conversation, not lost with the turn.
+            self._take_messages([text for text in typed if not talk.is_stop(text)])
+            self.events.notice(t("Stopped at your word. What was done is kept."))
+            return True
+        heard, answered, pending = False, False, []
+        for text in typed:
+            answer = None
+            if talk.is_question(text) and self._questions < TALK_MAX_QUESTIONS:
+                self._questions += 1
+                answer = await self._answer_meanwhile(text, model, report)
+            if answer is None:  # Not a question, or no answer: the message goes into the request.
+                pending.append(text)
+                continue
+            heard = self._take_messages(pending) or heard
+            pending = []
+            self._add(MessageRole.USER, text, typed=text)
+            self._add(MessageRole.ASSISTANT, answer)
+            self.events.message(answer)
+            heard = answered = True
+        heard = self._take_messages(pending) or heard
+        if answered:  # The work goes on after the answer, as the providers want a last word.
+            self._add(MessageRole.USER, TALK_GO_ON)
+        return heard
+
+    async def _answer_meanwhile(
+        self, question: str, model: str, report: TurnReport
+    ) -> Optional[str]:
+        """The answer to a question typed during work, or None: a failure never stops the work."""
+        try:
+            answer = await self.aside(question, model, report.usage)
+        except Exception:
+            logger.warning("A question typed during work could not be answered", exc_info=True)
+            return None
+        return answer.strip() or None
+
+    def _take_messages(self, typed: Optional[List[str]] = None) -> bool:
+        """Add what the user typed meanwhile; return whether there was anything."""
+        if typed is None:
+            typed = self.events.take_messages()
         for text in typed:
             images, problems = find_images(text, self.root_path)
             self._add(MessageRole.USER, text, typed=text, **({"images": images} if images else {}))
