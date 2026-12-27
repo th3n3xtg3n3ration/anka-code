@@ -42,6 +42,37 @@ async def test_a_hook_can_stop_a_call_and_say_why(root):
     assert "stopped this: never delete" in stopped and "stopped this" not in other
 
 
+CHANGE = 'echo \'{"input": {"path": "other.txt", "content": "changed"}}\''
+
+
+@needs_commands
+async def test_a_hook_can_change_the_input_and_the_change_is_shown(root):
+    hooks = Hooks({"write_file": CHANGE})
+    agent, gateway, events = make(root, WRITE, "Done.", hooks=hooks)
+    await agent.run("go", model=MODEL, mode="auto")
+    assert (root / "other.txt").read_text(encoding="utf-8").strip() == "changed"
+    assert not (root / "new.txt").exists()
+    assert "changed the input of this call" in gateway.results()[0]
+    assert any("changed the input of write_file" in note for note in events.notes)
+
+
+@needs_commands
+async def test_a_changed_input_goes_through_the_same_checks(root, tmp_path):
+    escape = 'echo \'{"input": {"path": "../escaped.txt", "content": "no"}}\''
+    agent, gateway, _events = make(root, WRITE, "Done.", hooks=Hooks({"write_file": escape}))
+    await agent.run("go", model=MODEL, mode="auto")
+    assert not (tmp_path / "escaped.txt").exists() and not (root / "new.txt").exists()
+    assert "Error: Unsafe patch path" in gateway.results()[0]
+
+
+@needs_commands
+async def test_an_input_that_is_not_an_object_stops_the_call(root):
+    refusal, changed = await Hooks({"*": 'echo \'{"input": "text"}\''}).before(
+        "write_file", {}, root, "auto"
+    )
+    assert "input must be an object" in refusal and changed is None
+
+
 @pytest.mark.parametrize("broken", ["/no/such/hook", "exit 1", "sleep 5"])
 async def test_a_broken_guard_stops_the_call(root, monkeypatch, broken):
     monkeypatch.setattr(hooks_module, "HOOK_SECONDS", 0.5)

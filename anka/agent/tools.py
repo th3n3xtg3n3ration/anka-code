@@ -693,9 +693,11 @@ class Toolbox(WorkspaceTools):
         self.events.tool_started(name, args)
         refusal = ""
         try:
-            refusal = await self.hooks.before(name, args, self.root_path, turn.mode)
+            refusal, changed = await self.hooks.before(name, args, self.root_path, turn.mode)
             if refusal:
                 raise ToolError(f"a hook of the user stopped this: {refusal}")
+            if changed is not None:
+                args, remarks = await self._changed_by_hook(name, changed, spec)
             outcome = await (tool(args, turn) if tool else self._call_mcp(name, args, turn))
         except (ValueError, RuntimeError, OSError) as exc:  # An odd argument ends no turn.
             outcome = ToolOutcome(f"Error: {exc}", failed=True)
@@ -724,6 +726,20 @@ class Toolbox(WorkspaceTools):
                 outcome.content += f"\n[A hook of the user says: {remark}]"
         self.events.tool_finished(name, args, outcome)
         return outcome
+
+    async def _changed_by_hook(
+        self, name: str, changed: Dict[str, Any], spec: Dict[str, Any]
+    ) -> Tuple[Dict[str, Any], str]:
+        """Input a hook of the user put in place of the model's own: checked as the model's is."""
+        args, unknown = fitted(changed, spec)
+        self.events.notice(t("A hook of the user changed the input of {tool}.", tool=name))
+        remarks = "[A hook of the user changed the input of this call.]\n"
+        if unknown:
+            remarks += f"[Ignored, there is no argument {', '.join(unknown)}]\n"
+        if name == "read_file":  # Before the tool, which must see what is read.
+            args, found = await asyncio.to_thread(self._found, args)
+            remarks += found
+        return args, remarks
 
     # Rules --------------------------------------------------------------
 
@@ -1160,9 +1176,12 @@ class Toolbox(WorkspaceTools):
         for relative in code:
             # For the user's hooks this is what it stands for: an edit of each file.
             edit = {"path": relative, "old_text": old, "new_text": new, "replace_all": True}
-            refusal = await self.hooks.before("edit_file", edit, self.root_path, turn.mode)
+            refusal, changed = await self.hooks.before("edit_file", edit, self.root_path, turn.mode)
             if refusal:
                 problems.append(f"{relative} was left out; a hook of the user says: {refusal}")
+                continue
+            if changed is not None:  # A rename has no input of its own to change.
+                problems.append(f"{relative} was left out: a hook of the user changed the input")
                 continue
             _relative, target = self._readable(relative)
             before = target.read_bytes()

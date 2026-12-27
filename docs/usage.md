@@ -1472,6 +1472,8 @@ holds `mode`, `kind`, and `title`, and `compact` holds `trigger`.
 
 - `before_tool`: exit code 0 lets the call happen. Anything else stops it, also when
   the hook is broken or takes longer than 60 seconds, and the model reads what the hook printed.
+  A hook may print `{"input": {...}}` instead: the call then runs with that input, through the same
+  checks as the model's own input, and the console says it was changed. It cannot change the tool.
 - `after_tool`: with an exit code other than 0, the model reads what the hook printed.
 - `done` runs after each request in the console, and after each task of `anka run`,
   `anka work`, and the API.
