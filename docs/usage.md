@@ -1311,7 +1311,8 @@ because a download failed, Anka is told to change nothing and say so.
 `anka review --pr N` reads the pull request from the host of the project's `origin` remote.
 GitHub uses the GitHub CLI, as before. A GitLab project (gitlab.com) reads and reviews its merge
 request through the GitLab API, with the token in `GITLAB_TOKEN`; the token is sent only to that
-host, and a redirect is refused. Bitbucket and Azure are not yet supported.
+host, and a redirect is refused. A Bitbucket Cloud repository reads and reviews its pull requests the same
+way, with `BITBUCKET_TOKEN`. Azure is not yet supported.
 
 ### Reviewing a branch or a pull request
 
