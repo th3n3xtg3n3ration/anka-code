@@ -1101,6 +1101,38 @@ Tasks survive restarts. If a worker crashes, its task is retried once.
 counts as done only when that command succeeds in the sandbox, as `anka run --until`
 does. It cannot be combined with `--every`.
 
+## Standing orders that start at login
+
+`anka always` keeps orders running without an open terminal: a request at a time, every so often,
+when something changes, or a plain command on a timer.
+
+```bash
+anka always add "Summarize open pull requests in NOTES.md" --every 2h
+anka always add "Run the tests" --run "pytest -q" --at 09:00 --days mon-fri
+anka always add "Tell me the result" --when "pr 12"
+anka always add "Send the weekly note" --on 2026-01-05T09:00
+anka always list
+anka always log 1
+anka always pause 1
+anka always remove 1
+```
+
+A `--run` command runs in the sandbox without a model. The model is woken only when the command
+fails, and it gets the output as data. Three failures in a row pause the order and tell you once;
+`anka always resume N` starts it again. A request runs as `anka work` runs a task: a copy of the
+project, its tests, and a budget for each run (`--budget`). Its result waits for your word, as any
+task does. Tasks that you queued for `anka work` are left alone.
+
+`anka always run` is the program that runs the orders; it stops with Ctrl+C. `anka always on` makes a login item for your user (a LaunchAgent on macOS, a systemd user unit on
+Linux, a task at logon on Windows). It shows the file or command first and asks. `anka always off`
+removes exactly that item. The item holds no key; keys come from where Anka keeps them. A project
+whose files you have not approved runs nothing, and you are told once.
+
+Quiet hours hold back desktop notices, sounds and what would have been told, and say together what
+waited when they are over. Set them in your own settings file: `quiet_hours: "22:00-08:00"`. A question
+that blocks an open console is never held back. Times are the computer's own, so a clock change keeps
+a daily time at its hour.
+
 ### Goal: work until a command succeeds
 
 In the console, `/goal <command> [-- task]` sends requests until the command exits

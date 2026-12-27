@@ -307,7 +307,11 @@ class AnkaInteractiveShell:
         self._offered: Optional[Tuple[str, str]] = None
         self._to_send: Optional[Tuple[str, str]] = None
         self.notifier = Notifier(
-            self.cfg.notify, self.root_path, self.screen.ring, sound=self.cfg.notify_sound
+            self.cfg.notify,
+            self.root_path,
+            self.screen.ring,
+            sound=self.cfg.notify_sound,
+            quiet=self.cfg.quiet_hours,
         )
         self.view = AgentView(
             self.console, self.screen, on_always=self._stop_asking, on_waiting=self._waiting

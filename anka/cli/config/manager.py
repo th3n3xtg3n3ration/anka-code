@@ -295,6 +295,8 @@ class AnkaCLIConfig(BaseModel):
     notify: Literal["bell", "desktop", "off"] = "bell"
     # A sound with the desktop notice; where the system has none, the bell rings instead.
     notify_sound: bool = False
+    # Hours such as 22:00-08:00 when notices, sounds and news wait; a question never waits.
+    quiet_hours: str = ""
     # Closing Anka Desktop while work runs: ask, keep the work going in the background, or stop.
     desktop_close: Literal["ask", "keep", "stop"] = "ask"
     # How the input box edits: as usual, or with vim keys (the box then says INSERT or NORMAL).
@@ -321,6 +323,14 @@ class AnkaCLIConfig(BaseModel):
                 + t("Choose another name.")
             )
         return value
+
+    @field_validator("quiet_hours", mode="after")
+    @classmethod
+    def _quiet(cls, value: str) -> str:
+        from anka.cli.quiet import parse_quiet
+
+        parse_quiet(value)  # Raises a message that says how the hours look.
+        return value.strip()
 
     @field_validator("notify", mode="before")
     @classmethod
@@ -378,6 +388,7 @@ PERSONAL_SETTINGS = (
     "browser",
     "notify",
     "notify_sound",
+    "quiet_hours",
     "desktop_close",
     "editing",
     "stay_awake",

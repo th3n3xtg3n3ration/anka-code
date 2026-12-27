@@ -73,6 +73,7 @@ from anka.cli.machine import (
     known_secrets,
     stdout_for_events,
 )
+from anka.cli import always_cmd
 from anka.cli.notify import Notifier
 from anka.cli.rules import explain, parts_of, render_rules
 from anka.cli.shell import AnkaInteractiveShell
@@ -139,6 +140,7 @@ if HAS_TYPER:
         help="List and remove the worktrees that consoles made", no_args_is_help=True
     )
     app.add_typer(worktree_app, name="worktree")
+    app.add_typer(always_cmd.build(), name="always")
     copy_app = typer.Typer(help="Fresh copies of the project: their setup", no_args_is_help=True)
     app.add_typer(copy_app, name="copy")
     packages_app = typer.Typer(
@@ -1828,7 +1830,9 @@ if HAS_TYPER:
 
         settings = ConfigManager(workspace).load_config()
         together = parallel or settings.unattended.parallel
-        notifier = Notifier(settings.notify, workspace, sound=settings.notify_sound)
+        notifier = Notifier(
+            settings.notify, workspace, sound=settings.notify_sound, quiet=settings.quiet_hours
+        )
         side_by_side = SideBySide(console) if together > 1 else None
         lane = Lane()
 
