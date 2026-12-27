@@ -587,3 +587,29 @@ def test_unattended_network_access_is_off_by_default():
 @pytest.mark.parametrize("text", ["fec0::/10", "192.88.99.0/24", "64:ff9b::/96", "64:ff9b:1::/48"])
 def test_refused_ranges_are_named_in_the_code_not_left_to_python(text):
     assert ipaddress.ip_network(text) in netproxy.REFUSED_NETWORKS
+
+
+def test_a_proxy_for_the_browser_dials_any_public_host_and_refuses_the_rest():
+    dialed = []
+
+    def resolver(host, port, **_k):
+        return answer("10.0.0.7") if host == "inside.example.org" else answer(PUBLIC)
+
+    def refuse(sockaddr, family, timeout):
+        dialed.append(sockaddr)
+        raise OSError("no network in this test")
+
+    proxy = started(None, resolver=resolver, connector=refuse, ports=(443,))
+    with proxy:
+        for target, status in [
+            (
+                "any.example.org:443",
+                b"HTTP/1.1 502",
+            ),  # Dialed at the checked address, which failed.
+            ("inside.example.org:443", b"HTTP/1.1 403"),
+            ("any.example.org:8080", b"HTTP/1.1 403"),
+        ]:
+            with socket.create_connection(("127.0.0.1", proxy.port), timeout=5) as sock:
+                sock.sendall(connect_request(target, proxy.password))
+                assert sock.recv(4096).startswith(status), target
+    assert dialed == [(PUBLIC, 443)]

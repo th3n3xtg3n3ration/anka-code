@@ -146,13 +146,17 @@ class NetProxy:
 
     def __init__(
         self,
-        hosts: Sequence[str],
+        hosts: Optional[Sequence[str]],
         resolver: Resolver = socket.getaddrinfo,
         connector: Connector = _connect,
         max_connections: int = MAX_CONNECTIONS,
         idle_seconds: float = IDLE_SECONDS,
+        ports: Sequence[int] = (PORT,),
     ) -> None:
-        self.allowed = AllowList(hosts)
+        # None: every name is allowed, as the browser needs for the sites it is asked to open;
+        # the address of each name is still checked to be public.
+        self.allowed: Optional[AllowList] = None if hosts is None else AllowList(hosts)
+        self.ports = tuple(ports)
         self.password = secrets.token_urlsafe(24)
         self._resolver = resolver
         self._connector = connector
@@ -290,15 +294,15 @@ class NetProxy:
             self._refuse("a target that is not a host name")
             _reply(client, "403 Forbidden")
             return None
-        if port != PORT:
-            self._refuse(f"{host}:{port} (only port {PORT} is allowed)")
+        if port not in self.ports:
+            self._refuse(f"{host}:{port} (only port {', '.join(map(str, self.ports))} is allowed)")
             _reply(client, "403 Forbidden")
             return None
-        if not self.allowed.allows(host):
+        if self.allowed is not None and not self.allowed.allows(host):
             self._refuse(f"{host} (not in sandbox.allowed_hosts)")
             _reply(client, "403 Forbidden")
             return None
-        checked = self._checked(host)
+        checked = self._checked(host, port)
         if checked is None:
             self._refuse(f"{host} (does not resolve to public addresses only)")
             _reply(client, "403 Forbidden")
@@ -327,10 +331,10 @@ class NetProxy:
         expected = f"{PROXY_USER}:{self.password}"
         return hmac.compare_digest(given.encode("utf-8"), expected.encode("utf-8"))
 
-    def _checked(self, host: str) -> Optional[List[Tuple[int, Sockaddr]]]:
+    def _checked(self, host: str, port: int) -> Optional[List[Tuple[int, Sockaddr]]]:
         """Resolve once; every answer must be public, or the request is refused."""
         try:
-            answers = self._resolver(host, PORT, type=socket.SOCK_STREAM)
+            answers = self._resolver(host, port, type=socket.SOCK_STREAM)
         except (OSError, UnicodeError):
             return None
         found: List[Tuple[int, Sockaddr]] = []
