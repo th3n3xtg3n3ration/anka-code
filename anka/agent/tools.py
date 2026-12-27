@@ -1461,8 +1461,9 @@ class Toolbox(WorkspaceTools):
             return refused
         asked = verdict.level == "ask" or (turn.mode == "ask" and verdict.level != "allow")
         flagged = review is not None and review.alerts and verdict.level != "ask"
+        # A look-alike or a known hole is asked about, whatever the rules allow.
         if flagged:
-            question.folder = ""  # A warning is not kept for a folder either.  # A look-alike or a known hole is asked about, whatever the rules allow.
+            question.folder = ""  # A warning is not kept for a folder either.
             decision = await self._approve(question)
             if not decision.allowed:
                 return _declined(change=change, reason=decision.reason)
