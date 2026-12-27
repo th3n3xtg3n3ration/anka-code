@@ -105,6 +105,8 @@ Pencere mi istersin? `anka desktop` açar. Tarayıcıda bir sayfa değil, bir uy
 
 - Dosya değişmeden önce farkı görürsün. `Shift+Tab` serbest düzenlemeye ya da yalnızca planlamaya geçirir.
 - Sen izin vermedikçe komutlar internetsiz, şifrelerine ve proje dışına erişmeden çalışır.
+- Bilgisayarı ya da uzaktaki `main` dalını silecek komutlar, evet desen bile çalışmaz.
+  `never_write: [docs/legal]` bir yeri her değişikliğe kapatır.
 - `anka why app.py:12` bir satırın arkasındaki isteği, testlerini ve seçimlerini söyler.
 - Başkasının projesindeki talimatlar ve beceriler sana sorulmadan geçerli olmaz.
 - `/new private`, bitince bu bilgisayarda hiçbir şey bırakmayan bir konuşma başlatır.
@@ -116,6 +118,8 @@ Pencere mi istersin? `anka desktop` açar. Tarayıcıda bir sayfa değil, bir uy
   başarılı olana dek çalışır, `/loop` bir isteği yineler.
 - `/recipe release`, okuyabildiğin adımlardan oluşan bir planı izler: kimi adım bakar, kimi dosya
   değiştirir, her birini bir komut kanıtlar. Yarıda kalan iş kaldığı yerden sürer.
+- "Her sabah dokuzda testleri çalıştır" konsol kapalıyken de işler; `anka always on` bunu bilgisayarla
+  birlikte başlatır.
 - `/helper reviewer`, projen için kendi notları, görevleri ve hedefi olan bir yardımcıyla çalışır.
 - "Testler bitince haber ver" modelsiz izler, beklemek para tutmaz.
 - `anka issue 12` bir GitHub sorununu test edilmiş bir pull request'e çevirir, `anka ci` başarısız
@@ -127,7 +131,9 @@ Pencere mi istersin? `anka desktop` açar. Tarayıcıda bir sayfa değil, bir uy
 
 - Modeller: Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, Ollama ya da OpenAI protokolünü konuşan
   herhangi bir sunucu. Ücretsiz kaynaklar birbirinden devralır, ücretliler yalnızca sen adını verirsen.
-- MCP sunucuları, eklentiler (`anka plugin add sahip/depo`), beceriler, kendi ajanların ve kendi komutların.
+- Kendi bulutun: "Lagari'ye bağlan" dersen Anka, Lagari Core projelerini okur ve senin orada
+  onaylayacağın planlar hazırlar.
+- Tek cümleyle eklenen MCP sunucuları, eklentiler (`anka plugin add sahip/depo`), beceriler, kendi ajanların ve kendi komutların.
 - [VS Code](editors/vscode), betikler (`anka run --json`) ve REST API.
 - `anka bench` hangi modelin sana yettiğini ölçer, Anka'yı başka ajanlarla karşılaştırır.
 

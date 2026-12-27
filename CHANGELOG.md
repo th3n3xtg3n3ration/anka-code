@@ -3,6 +3,32 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.38.0 (2026-12-27)
+
+New for you:
+
+- **Work at set times, also when the console is closed.** "Run the tests every morning at nine", or
+  `/always add at 09:00 mon-fri !pytest -q`. A plain command needs no model, which is woken only when the command
+  fails. `anka always on` starts it with your computer, after showing what it installs. Quiet hours
+  hold notices back.
+- **Your own cloud, Lagari Core.** "Connect to Lagari": Anka reads its projects, logs and state, checks a
+  change and saves a plan. You approve the plan in Lagari, never Anka.
+- **Tool servers from a sentence.** `/mcp add` takes a pasted command, an address, the JSON of a guide, or a
+  known name; `/mcp list` shows the known ones. Keys never go into the file. A server can ask you
+  something in the middle of its work.
+- **Commands that destroy are refused, even after a yes**: wiping the computer or your home folder, formatting
+  a disk, overwriting `main` on a remote. What `/undo` cannot bring back says so in its question.
+- **Places nobody writes to.** `never_write: [docs/legal, "*.lock"]` holds for edits and for commands.
+- **Addresses that carry a secret** or a long lump of data are always asked about before they are opened.
+- **What worked becomes a skill.** `/skill new` writes one from the conversation, shows it, and keeps it
+  after your yes. `/pin` keeps a conversation at the top; old ones can be cleared after a time you choose.
+- **Your own commands take words by place**: `${1}`, `${2:default}`.
+
+Better:
+
+- `OLLAMA_HOST=127.0.0.1:11434`, as Ollama itself writes it, works.
+- The roadmap leaves none of the 358 features of the others out any more.
+
 ## 0.37.0 (2026-12-27)
 
 New for you:
