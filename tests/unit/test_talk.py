@@ -60,7 +60,8 @@ async def test_a_turn_without_messages_sends_what_it_did_before(project):
     await agent.run("go", model=MODEL)
     assert texts(gateway.requests[0]) == ["go"]
     assert all("[Note" not in text for request in gateway.requests for text in texts(request))
-    assert len(gateway.requests[1].messages) == 3  # The request, the call, its result.
+    roles = [item.role.value for item in gateway.requests[1].messages]
+    assert roles == ["user", "assistant", "tool"]  # The request, the call, its result: no notes.
 
 
 async def test_a_message_during_work_is_answered_then_work_goes_on(project):
