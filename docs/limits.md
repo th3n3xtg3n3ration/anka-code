@@ -34,6 +34,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.38.
 | `anka scan` | The model judges each place once, and a real one may get a proof test. Patterns look at one line, so a finding can be a false alarm; a model can be wrong either way. Not tried against a large real project or a real model. |
 | Code hosts (`anka/code_host.py`) | GitHub through its CLI, as before. GitLab: read a merge request and post a review, against a stand-in server only; not tried against gitlab.com. The token is read from `GITLAB_TOKEN` only, not from the key store. Bitbucket and Azure: see their rows. |
 | Bitbucket (`anka/host_bitbucket.py`) | Not tried against the real service. Reads and reviews a pull request; each comment is a separate comment, not one review; no merge. The token comes from `BITBUCKET_TOKEN` only. |
+| Azure DevOps (`anka/host_azure.py`) | Not tried against the real service. Reads and reviews a pull request as threads; no merge; the organization address is dev.azure.com only (no older visualstudio.com addresses are tested). The token comes from `AZURE_DEVOPS_TOKEN` only. |
 | GitLab (`anka/host_gitlab.py`) | Not tried against the real service. Only reviews and reads a merge request; no merge, no issues, no CI. |
 | `anka acp` | Not tried in a real editor yet. |
 | Notes | Kept by the path of the project, so a moved project starts without them. Anka 0.32 and older drop the notes that carry a proof when they write the file. |

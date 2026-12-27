@@ -67,11 +67,13 @@ def origin_host(root: Path) -> str:
 
 def for_root(root: Path) -> CodeHost:
     """The host of this project. Unknown hosts are GitHub, as they always were."""
-    from anka import host_bitbucket, host_gitlab  # Imported here: those modules import this one.
+    from anka import host_azure, host_bitbucket, host_gitlab  # Imported here: they import this one.
 
     host = origin_host(root)
     if host == "gitlab.com" or host.startswith("gitlab."):
         return host_gitlab.GitLabHost.for_origin(root)
     if host == "bitbucket.org":
         return host_bitbucket.BitbucketHost.for_origin(root)
+    if host.endswith("dev.azure.com") or host.endswith(".visualstudio.com"):
+        return host_azure.AzureHost.for_origin(root)
     return GitHubHost()
