@@ -211,7 +211,7 @@ Each step appears above a prompt that stays open.
 | `/logout provider` | Remove a saved API key from this computer, after a yes. An environment variable with the key is only named: remove it in your shell |
 | `/mcp [add\|list\|remove\|restart]` | Tools from MCP servers. `/mcp add` adds one from a pasted command, an address or a JSON block, after a yes; `/mcp list` shows well-known servers made by others; `/mcp remove NAME` and `/mcp restart NAME` touch only that server; `/mcp` and `/mcp restart` work as before |
 | `/skills` | The skills Anka can use |
-| `/agents` | Your own agents, and the sub-agents of this session |
+| `/agents` | Your own agents, and the sub-agents of this session; a running one shows its seconds, last step and cost. `/agents stop 2` stops only sub-agent 2 and keeps none of its changes; the model is told not to start it again. Esc stops all |
 | `/permissions` | What you allowed for good, and taking it back |
 | `/config` | Configuration files and limits. `/config budget.max_usd_per_task 2` changes one value of your own `anka.yaml` after the schema has checked it, and shows the old one; `/config KEY` shows a value; `/config undo` takes the last change back in this console, if the file has not changed since, and puts its exact old text back. Effort, notification and editing change without a question; a limit such as the budget asks only when it goes up; every other setting asks with a sentence of what it allows. A value the console reads at once (budget, effort, git commits, keeping awake) applies now, the others from the next start. Keys, passwords, endpoints and MCP servers are not written here; a file with comments is not rewritten, so it is changed by hand. The project's `.anka.yaml` is never written |
 | `/doctor` | Diagnose the installation |
@@ -276,7 +276,7 @@ only search and read. `write` sub-agents work on a copy of the project, may run 
 in the sandbox (never with network), and report their changes. Nothing changes until
 the model applies a finished one with `apply_delegated`: each file goes through the
 same approval as an edit, and the usual undo works. A file that changed in the project
-since the copy was made, by you or by another sub-agent, is refused.
+since the copy was made, by you or by another sub-agent, is refused. A task that the same request already gave to a sub-agent, or the whole request handed over before the agent looked at anything, is refused with what to do instead; an empty task is refused too.
 `/agents` lists this session's sub-agents with their status. Press Esc to stop them all.
 
 ### Finding and going on with conversations
@@ -545,6 +545,12 @@ can read, search, and run commands in the sandbox, but changes nothing. In
 `~/.anka/agents/` a line `model: <model-id>` chooses its model; projects cannot, since
 that could cost you money.
 
+An agent file may name the tools it uses (`tools: read_file, search`) and the MCP servers
+whose tools it gets (`servers: docs`). It gets only those the agent that starts it has
+at that moment, never more: a project's file can narrow the tools, but cannot add or start a
+server. What it names and does not get is said once in the session. Its tools are the
+read tools and commands that change nothing; a file cannot give it edits.
+
 When the model asks several agents in one step, they work at the same time and share the
 rest of the budget. With a local model, they take turns. It can also send one off and work
 on meanwhile; the answer comes in when it is ready, and Esc stops both.
@@ -557,14 +563,28 @@ per helper; nothing of it goes into the project or to a model except the text of
 
 ```
 /helper                          a list of helpers with their open tasks
-/helper reviewer                 its page: goal, open tasks, last results, notes
+/helper reviewer                 its page: job, tools it may use, goal, open tasks, last results, notes, cost so far
 /helper reviewer Read calc.py    adds the task and works on it now, after a yes
 /helper reviewer later Look at the docs    only adds the task
 /helper reviewer work            does the open tasks one by one, within the budget
 /helper reviewer goal Document calc.py    round 1 works on it; its follow-ups follow, 5 rounds at most
 /helper reviewer goal clear      removes the goal
+/helper reviewer find payments    the notes of this helper that hold those words; no model is asked
+/helper reviewer export moved.json   writes its file, notes, goal and open tasks to a new file
+/helper import moved.json        shows a moved helper's file; /helper import moved.json yes takes it in
+/helper all what about payments  one question to every helper at once: one yes first, read only, four at a time; each answer is one folded line with done, failed or stopped, Enter or a number opens it, and a joint answer says where they agree
+/helper reviewer page            the page without a menu; a plain sentence uses this
 /helper new a reviewer of docs   writes an agent file from words, saved after a yes
 ```
+
+The same words are plain sentences too, in English and Turkish, with no command to learn. They are
+read by their exact words, not by a model: "what are the helpers doing" (`yardımcılar ne yapıyor`),
+"stop helper 2" (`2. yardımcıyı durdur`), "stop the helpers" (one that runs stops; with several,
+Anka asks which), "what does reviewer know about payments" (`reviewer yardımcısı ödemeler hakkında
+ne biliyor`; without a subject it shows the page), "take this helper with me" (writes the helper's
+file), "import this helper file moved.json" and "ask all helpers: what about payments" (`bütün
+yardımcılara sor: ...`). A sentence that is almost one of these goes to the model as before. The
+sentences about the helpers that run are carried out at once, also while Anka works.
 
 In a terminal the same is:
 
@@ -577,16 +597,23 @@ anka helper goal reviewer "Document calc.py" [--clear] [--yes] [--model MODEL]
 anka helper forget reviewer
 anka helper clear reviewer [--yes]
 anka helper new "a reviewer of docs" [--yes] [--model MODEL]
+anka helper find reviewer payments
+anka helper export reviewer reviewer.json
+anka helper import reviewer.json [--yes]
 ```
 
 A run asks first, and a paid model may use up to the project's
 budget for the task. Esc stops a run; its task waits as open for the next start.
+
+`anka helper export` writes a helper's file, notes, goal and open tasks to one new file, after a check for keys; `anka helper import` shows that file in full with its counts, and keeps it only after a yes. A name already taken gets a number, and the notes go to this project only.
 
 A goal is a sentence on what the helper is for. Round 1 works on it, and the helper may name
 the next step as a follow-up; each later round works on a follow-up added since the goal
 began. It ends when none is left, when a round fails, or after 5 rounds; the rest waits for
 you. The goal is given to every later run of the helper as a reminder. A follow-up of an
 ordinary run waits for you too; `work` does only the tasks that were open when you said yes.
+
+A run of a helper ends with its `task` call, with a result. A plain answer without it gets the error once more, and a second plain answer is kept as the result. An empty result is sent back.
 
 A helper may keep up to 40 short notes and 20 tasks. It writes a note with `note` and
 finishes its task with `task`, which it may fail. Its notes come back to it as reminders
@@ -1781,8 +1808,11 @@ models:
   plan: claude-opus-5-6     # requests in plan mode
   subagents: claude-haiku-5-5  # delegate, research, ask_agent without a model of their own
   review: claude-opus-5-6   # /review and `anka review`
+  write: claude-sonnet-5-6  # turns that may change files (not plan, review or research)
   summary: claude-haiku-5-5 # /compact and a long conversation being summarized
 ```
+
+A named helper of `.anka/agents` may say what kind of step it does with `kind: review` (plan, write, review or subagents). That only picks the model of that kind from your settings; a file cannot name a model, provider or address. A model set in your own agents folder still wins.
 
 A job without a setting uses the current model. `--model` applies to all jobs of that run, so
 it wins over these. `/model` changes the current model only, and lists the jobs that have

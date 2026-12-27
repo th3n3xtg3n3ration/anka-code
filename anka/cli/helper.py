@@ -15,7 +15,7 @@ import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import typer
 from rich.console import Console
@@ -23,13 +23,30 @@ from rich.markup import escape
 from rich.text import Text
 
 from anka.agent import Agent, specialists
+from anka.agent.helper_bundle import (
+    MAX_BUNDLE_BYTES,
+    NOT_A_FILE,
+    TOO_BIG,
+    Bundle,
+    export_text,
+    free_name,
+    install,
+    place_new,
+    read_bundle,
+    write_new,
+)
 from anka.agent.helpers import (
     HelperError,
     HelperRun,
     HelperStore,
     instructions_with_notes,
 )
-from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists
+from anka.agent.specialists import (
+    SPECIALIST_TOOLS,
+    Specialist,
+    find_specialists,
+    grant,
+)
 from anka.cli import recipe as recipe_cli
 from anka.cli.language import t
 from anka.cli.specs import make_ask
@@ -50,6 +67,9 @@ PAGE_NO_GOAL = "No goal set. /helper NAME goal <sentence> sets one."
 PAGE_OPEN = "Open tasks"
 PAGE_DONE = "Last results"
 PAGE_NOTES = "Notes it wrote; they may be out of date"
+PAGE_JOB = "Job: {text}"
+PAGE_SKILLS = "Tools it may use: {text}"
+PAGE_COST = "Cost so far: {cost} USD"
 PAGE_NONE = "(none)"
 ASK_RUN = "Run {name}? A paid model may be used, up to {budget} USD in all. Type y to go on: "
 ASK_RUN_FREE = "Run {name}? Type y to go on: "
@@ -61,6 +81,11 @@ GOAL_FAILED = "A round failed, so the goal stops here."
 GOAL_LIMIT = "The goal stops after {limit} rounds. The next steps stay open for you."
 GOAL_CLEARED = "The goal of {name} is cleared."
 FOLLOW_HINT = "\n\nIf more is needed, name the next step as follow_up in the task tool."
+# Sent once more when a run ends in plain text: the task call is the form the answer must take.
+FORM_AGAIN = (
+    "Your answer did not come as a call of the task tool. Call the task tool now, once, with the "
+    "result in a few words. Do not answer in plain text."
+)
 PRIVATE = "Helpers keep notes on this computer; a private conversation keeps none. /new ends it."
 CLEARED = "Everything {name} kept about this project is removed."
 CLEAR_ASK = "Remove everything {name} kept about this project? Type y to remove: "
@@ -71,6 +96,16 @@ TASK_FAILED_LINE = "Task {number} failed: {result}"
 SHORT_CHARS = 100
 NOT_STARTED = "Task {number} was not started: the budget is used up."
 NO_GOAL = "There is no goal to work toward. Set one with goal <sentence>."
+FOUND_NONE = "No note of {name} has all of those words"
+IMPORT_CONFIRM = "Take it in with: /helper import {file} yes"
+EXPORTED = "Written {path}: {name} with its file, notes, goal and open tasks. Move that file, nothing else."
+IMPORT_HEAD = "A helper moved here: {name}. Its file, shown in full:"
+IMPORT_COUNT = "It keeps notes: {notes}, and open tasks: {tasks}, for this project."
+ASK_TAKE = (
+    "Take in {name}? It keeps notes: {notes}, and open tasks: {tasks}, here. Type y to take it in: "
+)
+NOT_TAKEN = "Nothing was taken in."
+TAKEN = "Taken in as {name}. Its file is {path}; /helper {name} shows its page."
 
 
 @dataclass
@@ -110,9 +145,27 @@ def listing(root: Path) -> List[Tuple[str, str, int, str]]:
 SHOWN_STATE = {"open": "open", "doing": "running", "done": "done", "failed": "failed"}
 
 
-def page(store: HelperStore) -> List[str]:
-    """The lines of a helper's page: goal, open tasks, last results, notes."""
-    lines: List[str] = []
+def head_of(root: Path, name: str) -> List[str]:
+    """The first lines of a helper's page: its job, and the tools and servers its file names.
+
+    The tools are what the file asks for within the helper's kind; what it gets depends on the
+    agent that starts it at that moment.
+    """
+    found = find_specialists(root).get(name.strip().lower())
+    if found is None:
+        return []
+    lines = [t(PAGE_JOB, text=found.description)]
+    tools = list(found.tools or SPECIALIST_TOOLS)
+    shown = [tool for tool in tools if tool in SPECIALIST_TOOLS] + [
+        f"server {server}" for server in found.servers
+    ]
+    lines.append(t(PAGE_SKILLS, text=", ".join(shown) or t(PAGE_NONE)))
+    return lines
+
+
+def page(store: HelperStore, head: Sequence[str] = ()) -> List[str]:
+    """The lines of a helper's page: job and tools, goal, open tasks, last results, notes, cost."""
+    lines: List[str] = list(head)
     goal = store.goal()
     if goal:
         lines.append(t(PAGE_GOAL, text=goal["text"]))
@@ -135,6 +188,7 @@ def page(store: HelperStore) -> List[str]:
         lines.append(f"  {t(PAGE_NONE)}")
     lines.append(t(PAGE_NOTES))
     lines += [f"  - {note}" for note in store.notes()] or [f"  {t(PAGE_NONE)}"]
+    lines.append(t(PAGE_COST, cost=f"{store.total_cost():.4f}"))
     return lines
 
 
@@ -211,16 +265,10 @@ def save_new(name: str, text: str) -> Path:
     A name already taken gets a number, in the file's name and in its head, so that it is found.
     """
     folder = config_root() / "agents"
-    folder.mkdir(parents=True, exist_ok=True)
-    unique, number = name, 2
-    while (folder / f"{unique}.md").exists():
-        unique, number = f"{name}-{number}", number + 1
-    path = folder / f"{unique}.md"
+    unique = free_name(folder, name)
     if unique != name:
         text = text.replace(f"name: {name}\n", f"name: {unique}\n", 1)
-    with path.open("x", encoding="utf-8") as handle:
-        handle.write(text)
-    return path
+    return place_new(folder, unique, text)
 
 
 def _file_only(text: str) -> str:
@@ -247,6 +295,27 @@ async def run_task(
     run = HelperRun(store, number)
     usage = TaskUsage()
     try:
+        return await _run_once(
+            root, specialist, store, gateway, model, budget, task, hint, usage, run
+        )
+    finally:
+        store.add_cost(number, usage.cost_usd)
+
+
+async def _run_once(
+    root: Path,
+    specialist: Specialist,
+    store: HelperStore,
+    gateway: Any,
+    model: str,
+    budget: float,
+    task: Dict[str, Any],
+    hint: str,
+    usage: TaskUsage,
+    run: HelperRun,
+) -> Result:
+    number = task["id"]
+    try:
         with tempfile.TemporaryDirectory(prefix="anka-helper-") as folder:
             agent = Agent(
                 gateway,
@@ -256,20 +325,29 @@ async def run_task(
                 max_budget_usd=budget,
                 **recipe_cli.rules_of(root),
             )
-            agent.toolbox.only = SPECIALIST_TOOLS
+            # No agent of a session stands behind a command-line run: no servers are granted here.
+            agent.toolbox.only = grant(specialist, SPECIALIST_TOOLS, [])[0]
             agent.toolbox.helper = run
             goal = store.goal()
             agent.instructions = instructions_with_notes(
                 specialist.instructions, store.notes(), goal["text"] if goal else ""
             )
             agent.effort = specialist.effort or agent.effort
+            # The file's own model, else the user's model for the kind of step it names.
+            chosen = specialist.model or (
+                gateway.role_model(specialist.kind) if specialist.kind else ""
+            )
+            chosen = chosen or model
             try:
                 found = await agent.run(
                     task["text"] + hint,
-                    model=specialist.model or model,
+                    model=chosen,
                     mode="research",
                     into=usage,
                 )
+                if run.finished is None and found.status == "done":
+                    # A plain answer does not fit the form: the model gets the error once more.
+                    found = await agent.run(FORM_AGAIN, model=chosen, mode="research", into=usage)
             finally:
                 agent.toolbox.close()
     except RuntimeError as exc:  # The budget or a provider stopped the run: the task failed.
@@ -406,9 +484,9 @@ def say_result(console: Console, result: Result) -> None:
     console.print(Text(shown, style))
 
 
-def show_page(console: Console, store: HelperStore, name: str) -> None:
+def show_page(console: Console, store: HelperStore, name: str, head: Sequence[str] = ()) -> None:
     console.print(Text(f"{name}", LOOK.muted))
-    for line in page(store):
+    for line in page(store, head):
         console.print(escape(printable(line)))
 
 
@@ -436,7 +514,7 @@ def add_commands(
         except HelperError as exc:
             console.print(Text(t(exc.template, **exc.values), LOOK.warn))
             raise typer.Exit(code=1) from exc
-        show_page(console, store_of(workspace, name.lower()), name)
+        show_page(console, store_of(workspace, name.lower()), name, head_of(workspace, name))
 
     @helper_app.command("task")
     def helper_task_cmd(
@@ -560,6 +638,26 @@ def add_commands(
         for line in goal_summary(results, ending):
             console.print(Text(printable(line)))
 
+    @helper_app.command("find")
+    def helper_find_cmd(
+        name: str,
+        words: List[str] = typer.Argument(None, help="Words the note must hold"),  # noqa: B008
+        root: Optional[Path] = root_option,
+    ) -> None:
+        """Search one helper's own notes for words; no model is asked."""
+        console, workspace = Console(), resolve_workspace(root)
+        try:
+            found = find_notes(
+                store_of(workspace, find(workspace, name).name), " ".join(words or [])
+            )
+        except HelperError as exc:
+            console.print(Text(t(exc.template, **exc.values), LOOK.warn))
+            raise typer.Exit(code=1) from exc
+        if not found:
+            console.print(Text(t(FOUND_NONE, name=name), LOOK.muted))
+        for note in found:
+            console.print(escape(printable(f"  - {note}")))
+
     @helper_app.command("forget")
     def helper_forget_cmd(
         name: str,
@@ -625,6 +723,81 @@ def add_commands(
                 return
         store.remove_all()
         console.print(Text(t(CLEARED, name=name), LOOK.good))
+
+    @helper_app.command("export")
+    def helper_export_cmd(
+        name: str,
+        file: Path = typer.Argument(..., help="A new file to write"),  # noqa: B008
+        root: Optional[Path] = root_option,
+    ) -> None:
+        """Write a helper with its notes, goal and open tasks to one file, to move it elsewhere."""
+        console, workspace = Console(), resolve_workspace(root)
+        try:
+            write_new(file, export_text(workspace, name))
+        except HelperError as exc:
+            console.print(Text(t(exc.template, **exc.values), LOOK.warn))
+            raise typer.Exit(code=1) from exc
+        console.print(Text(t(EXPORTED, name=name, path=str(file)), LOOK.good))
+
+    @helper_app.command("import")
+    def helper_import_cmd(
+        file: Path = typer.Argument(..., help="A file that helper export wrote"),  # noqa: B008
+        yes: bool = typer.Option(False, "--yes", help="Take it in without asking"),  # noqa: B008
+        root: Optional[Path] = root_option,
+    ) -> None:
+        """Take in a helper that was moved here. Its file is shown first; nothing runs."""
+        console, workspace = Console(), resolve_workspace(root)
+        try:
+            bundle = read_bundle(read_bundle_file(file))
+        except HelperError as exc:
+            console.print(Text(t(exc.template, **exc.values), LOOK.warn))
+            raise typer.Exit(code=1) from exc
+        show_bundle(console, bundle)
+        if not yes:
+            if not recipe_cli._terminal():
+                console.print(Text(t(REFUSED), LOOK.warn))
+                raise typer.Exit(code=1)
+            asked = t(ASK_TAKE, name=bundle.name, notes=len(bundle.notes), tasks=len(bundle.tasks))
+            if input(asked).strip().lower() not in ("y", "yes", "e", "evet"):
+                console.print(Text(t(NOT_TAKEN), LOOK.muted))
+                return
+        try:
+            unique, path = install(workspace, bundle)
+        except HelperError as exc:
+            console.print(Text(t(exc.template, **exc.values), LOOK.warn))
+            raise typer.Exit(code=1) from exc
+        console.print(Text(t(TAKEN, name=unique, path=str(path)), LOOK.good))
+
+
+def find_notes(store: HelperStore, words: str) -> List[str]:
+    """The notes of one helper that hold every word asked for, ignoring capitals; no model asked."""
+    wanted = [word.casefold() for word in words.split()]
+    if not wanted:
+        return []
+    return [note for note in store.notes() if all(word in note.casefold() for word in wanted)]
+
+
+def read_bundle_file(file: Path) -> str:
+    """The text of a moved helper; a link or an oversized file is refused before it is read."""
+    if file.is_symlink() or not file.is_file():
+        raise HelperError(NOT_A_FILE)
+    if file.stat().st_size > MAX_BUNDLE_BYTES:
+        raise HelperError(TOO_BIG, limit=MAX_BUNDLE_BYTES)
+    try:
+        return file.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise HelperError(NOT_A_FILE) from exc
+
+
+def show_bundle(console: Console, bundle: Bundle) -> None:
+    """What the file holds, before anything is kept: the agent file in full, then its parts."""
+    console.print(Text(t(IMPORT_HEAD, name=bundle.name), LOOK.muted))
+    console.print(Text(printable(bundle.agent), LOOK.muted))
+    if bundle.goal:
+        console.print(escape(printable(t(PAGE_GOAL, text=bundle.goal))))
+    console.print(
+        escape(printable(t(IMPORT_COUNT, notes=len(bundle.notes), tasks=len(bundle.tasks))))
+    )
 
 
 def _ask(console: Console, name: str, root: Path, gateway: Any, model: str) -> None:
