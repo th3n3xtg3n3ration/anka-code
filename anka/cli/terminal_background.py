@@ -29,6 +29,8 @@ def usable() -> bool:
     term = os.environ.get("TERM", "")
     if os.name != "posix" or term in ("", "dumb"):
         return False
+    if os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
+        return False  # An answer from far away can come after the wait and look like typed keys.
     try:
         return sys.stdin.isatty() and sys.stdout.isatty()
     except (OSError, ValueError):

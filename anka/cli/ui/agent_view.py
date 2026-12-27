@@ -784,11 +784,11 @@ class AgentView(AgentEvents):
             if request.kind == "program":
                 command = request.detail
                 meaning = "Outside the sandbox. Keeps running until it is stopped or you leave Anka"
-            if (
-                self.QUIET
-            ):  # The question says what is wanted; the thing and its warnings come with it.
-                shown = request.title if request.kind in {"mcp", "search"} else ""
-                thing = self._command_thing(printable(shown or command), meaning)
+            if self.QUIET:  # The question says what is wanted; the thing comes with it.
+                named = request.title if request.kind in {"mcp", "search"} else ""
+                # The tool and what is sent to it: nobody should approve data they did not see.
+                shown = [printable(part) for part in dict.fromkeys((named, command)) if part]
+                thing = self._command_thing("\n".join(shown), meaning)
             else:
                 self._block(
                     self._wish(t(wish), request.title if request.kind in {"mcp", "search"} else ""),

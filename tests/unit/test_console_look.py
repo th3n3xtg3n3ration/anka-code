@@ -12,7 +12,7 @@ from prompt_toolkit.output import DummyOutput
 from rich.cells import cell_len
 from rich.console import Console
 
-from anka.agent.tools import ToolOutcome
+from anka.agent.tools import Approval, ToolOutcome
 from anka.cli import look_setting
 from anka.cli.ui import palette
 from anka.cli.ui.agent_view import AgentView
@@ -209,3 +209,28 @@ def test_the_work_line_is_one_line_that_says_what_anka_does_now():
     lines = [line for line in stream.getvalue().splitlines() if line.strip()]
     assert len(lines) == 1 and lines[0].startswith("● ")
     assert cell_len(lines[0]) <= 80
+
+
+@pytest.mark.parametrize(
+    "kind, title, detail, seen",
+    [
+        ("mcp", "shop · refund", '{\n  "amount": 900\n}', ["shop · refund", "900", "sandbox"]),
+        ("search", "python dates", "python dates", ["python dates"]),
+        ("program", "npm run dev", "npm run dev", ["npm run dev", "Outside the sandbox"]),
+        ("command", "pip install x", "pip install x\nWith network", ["pip install x", "network"]),
+        ("fetch", "https://a.test/b", "https://a.test/b", ["https://a.test/b"]),
+    ],
+)
+async def test_a_question_shows_all_that_is_agreed_to(monkeypatch, kind, title, detail, seen):
+    """What a tool is given is part of the question: a yes covers it."""
+    view, _stream = _console()
+    asked = []
+
+    async def question(sentence, options, kind, about, preamble=""):
+        asked.append(sentence + preamble)
+        return "no"
+
+    monkeypatch.setattr(view, "_question", question)
+    await view.approve(Approval(kind, title, detail))
+    for part in seen:
+        assert part in asked[0], (part, asked[0])

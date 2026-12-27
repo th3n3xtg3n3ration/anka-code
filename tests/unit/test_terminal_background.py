@@ -3,7 +3,6 @@
 """The one question to the terminal about its background, against a real pseudo terminal."""
 
 import os
-import pty
 import select
 import sys
 import threading
@@ -13,7 +12,7 @@ import pytest
 
 from anka.cli import terminal_background as tb
 
-pytestmark = pytest.mark.skipif(os.name != "posix", reason="needs a pseudo terminal")
+pty = pytest.importorskip("pty")  # Windows has none.
 
 
 def test_parse_reads_dark_and_light_and_nothing_usable():
@@ -68,6 +67,18 @@ def test_nothing_is_asked_without_a_real_terminal(monkeypatch):
     assert tb.usable() is False
     monkeypatch.setenv("TERM", "xterm")
     monkeypatch.setattr(sys, "stdin", _Tty(None, tty=False))
+    assert tb.usable() is False
+
+
+def test_a_terminal_far_away_is_not_asked(monkeypatch):
+    """Its answer could come late and land in the input box."""
+    for side in ("stdin", "stdout"):
+        monkeypatch.setattr(sys, side, _Tty(None, tty=True))
+    monkeypatch.setenv("TERM", "xterm")
+    for name in ("SSH_TTY", "SSH_CONNECTION"):
+        monkeypatch.delenv(name, raising=False)
+    assert tb.usable() is True
+    monkeypatch.setenv("SSH_TTY", "/dev/pts/1")
     assert tb.usable() is False
 
 
