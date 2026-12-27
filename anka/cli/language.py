@@ -2970,6 +2970,12 @@ TURKISH: Dict[str, str] = {
     "Quiet hours look like 22:00-08:00": "Sessiz saatler 22:00-08:00 gibi görünmeli.",
     "Quiet hours need two different times": "Sessiz saatler için iki farklı saat gerekir.",
     "Held in quiet hours: {texts}": "Sessiz saatlerde bekletildi: {texts}",
+    "Reading order: {count} files": "Okuma sırası: {count} dosya",
+    "Seen": "Gördüm",
+    "New": "Yeni",
+    "Marked as seen: {count}": "Gördü olarak işaretlendi: {count}",
+    "This folder is not a git repository": "Bu klasör bir git deposu değil",
+    "Nothing changed against {base}": "{base} ile karşılaştırınca bir değişiklik yok",
 }
 
 

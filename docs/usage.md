@@ -681,6 +681,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka ci` | Fix what the failed GitHub checks of this branch complain about. Options: `--budget`, `--approval-mode`, `--model`, `--attempts`, `--retry-model`, `--root` |
 | `anka comments [number]` | Work through the open review comments of this branch's pull request. Options: `--everyone` (also reads people outside the project), `--budget`, `--approval-mode`, `--model`, `--attempts`, `--retry-model`, `--root` |
 | `anka spec list`, `anka spec run <name>`, `anka spec check <name>` | List the specs; carry out their open tasks unattended on a copy (`--task`, `--all`, `--allow-untested`, `--budget`, `--model`, `--root`); or check each requirement with generated inputs (`--requirement`, `--budget`, `--model`, `--root`) |
+| `anka review-guide` | The changed files in reading order, `--base`; `--mark FILE` remembers a file as seen |
 | `anka review` | Review this branch against `--base`, or a pull request with `--pr`; reads only, `--comment` posts to GitHub, `--json` prints findings. Options: `--budget`, `--model`, `--root`, `--fix`, `--approval-mode`, `--allow-untested`, `--allow-test-changes` |
 | `anka bench` | Measure models on small tasks with hidden tests. Options: `--model`, `--task`, `--agent`, `--level`, `--rounds`, `--parallel`, `--budget`, `--second-look`, `--attempts`, `--timeout`, `--json` |
 | `anka mcp login <server>`, `anka mcp logout <server>` | Sign in to an MCP server on the network, or forget the sign-in |
@@ -1322,6 +1323,16 @@ remain. The exit code is 1 while an important finding remains.
 
 `--fix` does not work with `--pr` or `--comment`, and it refuses when a file named by a finding
 has uncommitted changes. `--json` adds a `fix` object, and each finding has a `fixed` flag.
+
+### Reading a review in order
+
+`anka review-guide` lists the files of this branch against `--base` in the order to read them:
+a file that imports another changed file comes after it, so a definition is read before its use.
+Other files come after the Python files, in path order. Each file shows `Seen` or `New`.
+
+`anka review-guide --mark lib.py` remembers a file as seen. The memory is kept in the git
+directory of the project (`.git/anka-review-seen.json`), not in the files, and a file that changes
+after it was marked shows as `New` again. Outside a git repository the command says so and stops.
 
 ### Reviewing pull requests in GitHub Actions
 

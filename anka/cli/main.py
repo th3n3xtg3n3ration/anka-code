@@ -1423,6 +1423,41 @@ if HAS_TYPER:
         if outcome.failed:
             raise typer.Exit(code=1)
 
+    @app.command("review-guide")
+    def review_guide_cmd(
+        base: Optional[str] = typer.Option(
+            None, "--base", help="Branch to compare this one with; default: the default branch"
+        ),
+        mark: Optional[List[str]] = typer.Option(
+            None, "--mark", help="Mark a changed file as seen; repeat for each file"
+        ),
+        root: Optional[Path] = ROOT_OPTION,
+    ) -> None:
+        """Show the changed files in reading order, and which of them you have seen."""
+        from anka.review_guide import changed_texts, guide, mark_seen
+        from anka.review_pr import _default_branch as default_base
+
+        workspace = resolve_workspace(root)
+        console = make_console()
+        try:
+            if mark:
+                texts = changed_texts(workspace, base or default_base(workspace))
+                chosen = {name: texts[name] for name in mark if name in texts}
+                mark_seen(workspace, chosen)
+                console.print(t("Marked as seen: {count}", count=len(chosen)))
+                return
+            rows = guide(workspace, base)
+        except (GitHubError, ReviewError) as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(code=1) from exc
+        if not rows:
+            console.print(t("Nothing changed against {base}", base=base or "the default branch"))
+            return
+        console.print(t("Reading order: {count} files", count=len(rows)))
+        for number, (path, seen) in enumerate(rows, 1):
+            state = t("Seen") if seen else t("New")
+            console.print(f"{number:>3}. {state:<5} {escape(path)}")
+
     @app.command("comments")
     def comments_cmd(
         number: Optional[int] = typer.Argument(
