@@ -1537,6 +1537,9 @@ class Api:
         text = content.get("text", "") if isinstance(content, dict) else ""
         if kind == "user_message_chunk":
             self._emit({"type": "user", "conversation": identity, "text": str(text)})
+        elif isinstance((update.get("_meta") or {}).get("anka/working"), str):
+            words = update["_meta"]["anka/working"][:LIMIT_TEXT]
+            self._emit({"type": "working", "conversation": identity, "text": words})
         elif kind in ("agent_message_chunk", "agent_thought_chunk"):
             event = "said" if kind == "agent_message_chunk" else "thought"
             self._emit({"type": event, "conversation": identity, "text": str(text)})

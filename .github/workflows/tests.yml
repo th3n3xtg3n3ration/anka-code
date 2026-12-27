@@ -150,6 +150,7 @@ jobs:
           python -c "from anka.execution.isolation import isolation_available as ok; assert ok()"
 
       - name: Run tests
+        timeout-minutes: 21
         env:
           ANKA_TEST_PART: ${{ matrix.part }}
           ANKA_TEST_SANDBOX: "1"

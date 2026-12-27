@@ -1734,7 +1734,7 @@
 "Worked for {time}": "Работа заняла {time}",
 "{count} step": "{count} шаг",
 "{count} steps": "{count} шагов",
-"tests ran, no count shown": "тесты запускались, число не показано",
+"tests ran": "тесты запускались",
 "Now": "Сейчас",
 "Changes": "Изменения",
 "Task queue": "Очередь задач",

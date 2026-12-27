@@ -389,7 +389,11 @@ class EditorEvents(AgentEvents):
     # What else happens --------------------------------------------------
 
     def working(self, label: str) -> None:
-        self._update("agent_thought_chunk", content=_text(f"{t(label)}\n"))
+        # Our own window shows this in its line of the work, not among the model's thoughts.
+        words = t(label)
+        self._update(
+            "agent_thought_chunk", content=_text(f"{words}\n"), _meta={"anka/working": words}
+        )
 
     def notice(self, text: str) -> None:
         self._say(t(text), new=True)

@@ -29,7 +29,6 @@ TEXTS: Dict[str, str] = {
     "conv_empty_title": "What shall we do?",
     "plan": "Plan",
     "thinking": "Thinking...",
-    "turn_done": "Done.",
     "turn_stopped": "Stopped.",
     "turn_failed": "That did not work: {error}",
     "thought": "What it thought",
@@ -290,5 +289,5 @@ TEXTS: Dict[str, str] = {
     "fold_files_changed_many": "{count} files changed",
     "fold_tests_passed": "tests passed",
     "fold_step_failed": "a step failed",
-    "fold_tests_unknown": "tests ran, no count shown",
+    "fold_tests_unknown": "tests ran",
 }

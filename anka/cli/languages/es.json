@@ -1734,7 +1734,7 @@
 "Worked for {time}": "Trabajó durante {time}",
 "{count} step": "{count} paso",
 "{count} steps": "{count} pasos",
-"tests ran, no count shown": "pruebas ejecutadas, sin número mostrado",
+"tests ran": "pruebas ejecutadas",
 "Now": "Ahora",
 "Changes": "Cambios",
 "Task queue": "Cola de tareas",

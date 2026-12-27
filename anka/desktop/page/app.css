@@ -291,7 +291,8 @@ html.keys #find:focus { outline: none; border-color: var(--focus); }
 .run { padding: 16px 20px; }
 .together, .question, .review, .proof, .comment-row { margin: 0; }
 .together { padding: 16px 20px; border-top: 1px solid var(--line); }
-.review, .proof { padding: 16px 20px; border-top: 1px solid var(--line); }
+.review { padding: 16px 20px; border-top: 1px solid var(--line); }
+.proof { color: var(--sub); font-size: 14px; }
 .comment-row { padding: 4px 20px 4px 80px; }
 .map, .passages, .gaps, .waves, .content { max-width: none; }
 .detail {
@@ -512,9 +513,15 @@ code, pre { font-family: var(--mono); }
 .comment-form { display: grid; gap: 6px; }
 .comment-form textarea { width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: var(--bg); }
 .comment-actions { display: flex; gap: 8px; }
-.review, .proof { padding: 16px; border-top: 1px solid var(--line); }
-.review h3, .proof h2 { margin: 0 0 8px; font-size: 15px; }
-.comment-list, .proof ul { list-style: none; padding: 0; margin: 0 0 8px; }
+.review { padding: 16px; border-top: 1px solid var(--line); }
+.proof summary { display: block; cursor: pointer; overflow-wrap: anywhere; }
+.proof summary::-webkit-details-marker { display: none; }
+.proof summary[data-mark]::before { content: attr(data-mark) "\00a0\00a0"; }
+.proof summary::after { content: "\00a0\203a"; }
+.proof summary.warning { color: var(--warn); }
+.review h3 { margin: 0 0 8px; font-size: 15px; }
+.comment-list { list-style: none; padding: 0; margin: 0 0 8px; }
+.proof ul { list-style: none; padding: 0; margin: 8px 0; }
 .comment-list li { margin-bottom: 8px; }
 .comment-list li .comment-state { display: block; margin: 0; }
 .comment-note .btn.link { font-size: 13px; }

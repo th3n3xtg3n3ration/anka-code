@@ -1734,7 +1734,7 @@
 "Worked for {time}": "{time} 作業",
 "{count} step": "{count} ステップ",
 "{count} steps": "{count} ステップ",
-"tests ran, no count shown": "テストは実行されましたが、件数は表示されていません",
+"tests ran": "テストを実行",
 "Now": "現在",
 "Changes": "変更",
 "Task queue": "タスクキュー",
