@@ -124,3 +124,7 @@ after you said yes to that file. Where it cannot hide them:
 - The list is read when a conversation starts. A mistake in a settings file never opens the files:
   when the list cannot be read, all files are closed until the file is right again.
 - The screen (`anka screen`) and Anka Desktop show the diffs of changed files to you, as before.
+- `anka watch --comments` reads only the comment syntax of Python (by its tokens), and of a few
+  languages with `#` or `//` at the start of a line. A comment at the end of a line is not a
+  request, and neither is a block comment. Git is asked for the history of the file; when that
+  takes more than 10 seconds, the comment is not started.

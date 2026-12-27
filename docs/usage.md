@@ -674,6 +674,16 @@ ends it and stops the tests.
 Without a terminal, `anka watch` prints plain lines and asks nothing; `--fix` is not possible
 there. Tests run only in the sandbox, so on Windows outside WSL only those of Python projects do.
 
+`anka watch --comments` also starts requests from comments. A line comment that ends in `AI!`
+asks for a change, `AI?` asks a question. Save the file and Anka makes the change like
+`anka run` does, asks before applying it, and removes the comment; for `AI?` it answers in the
+terminal and changes nothing. `--budget` limits each request. Comments from Git (committed, or in
+the history of the file) never start one, and nor does anything saved while HEAD, the index or the
+stash changed. In a folder without Git, only comments made after watching began start one. Files
+that are ignored, private, sensitive, generated, over 1 MB, or links are never read. Without a
+terminal only questions are answered, and `--comments` does not combine with `--fix`. Another
+program writing into the folder while you watch can still start a request that you did not write.
+
 ## In VS Code
 
 The [extension](../editors/vscode) is not in the Marketplace yet. Download
