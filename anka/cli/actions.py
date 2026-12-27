@@ -170,6 +170,45 @@ ACTIONS: Dict[str, Action] = {
 # Asked for nothing when this is the first tool call of a request the user typed.
 FREE_FIRST = frozenset({"undo", "new", "mode_plan", "mode_ask", "loop_stop"})
 
+# The tool names these, in the order above, and every other action through OTHER: the tool's text
+# must not grow with the actions. Named: all of FREE_FIRST, and the ones a person most often
+# starts in the middle of a conversation (the examples of the console's note, and the everyday
+# checks, commits and questions about running work). Any action is still accepted by its name.
+SHORT = (
+    "status",
+    "usage",
+    "diff",
+    "scan",
+    "merge_pr",
+    "review_guide",
+    "programs",
+    "queue_list",
+    "test",
+    "plan",
+    "review",
+    "commit",
+    "pr",
+    "follow",
+    "always",
+    "ci",
+    "comments",
+    "retry",
+    "away",
+    "compact",
+    "undo",
+    "redo",
+    "why",
+    "new",
+    "loop",
+    "loop_stop",
+    "goal",
+    "watch",
+    "mode_ask",
+    "mode_plan",
+)
+# The name the tool takes for an action it does not name: the argument then says what is wanted.
+OTHER = "other"
+
 
 def problem(name: str, argument: str) -> str:
     """Why the model's call cannot run, or nothing."""
@@ -231,11 +270,15 @@ def kind_of(name: str) -> Tuple[str, bool]:
 
 
 def offered() -> Dict[str, Action]:
-    """The actions the tool names; see ``small_only``."""
-    return {name: action for name, action in ACTIONS.items() if not action.small_only}
+    """The actions the tool names; see SHORT."""
+    return {name: ACTIONS[name] for name in SHORT}
 
 
 def description() -> str:
-    """What the model reads: each action and when to use it."""
+    """What the model reads: each named action and when to use it, then how to reach the others."""
     # A name that says it all is not repeated here: the list of allowed values has it.
-    return "; ".join(f"{name}: {action.when}" for name, action in offered().items() if action.when)
+    hints = "; ".join(f"{name}: {ACTIONS[name].when}" for name in SHORT if ACTIONS[name].when)
+    return (
+        f"{hints}. {OTHER}: any other console action; its argument says in plain words what "
+        "the user wants, as they said it"
+    )

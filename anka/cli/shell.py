@@ -376,6 +376,7 @@ class AnkaInteractiveShell:
         self.agent.effort = self.effort
         self.agent.style = self.cfg.style if isinstance(self.cfg.style, str) else "off"
         self.agent.toolbox.offer_console = True
+        self.agent.toolbox.console_ask = self._ask_console
         self.agent.toolbox.browser = find_browser(self.cfg.browser)
         # How many steps show progress now; Escape reaches them while there is one.
         self._at_work = 0
@@ -712,6 +713,22 @@ class AnkaInteractiveShell:
             return False  # The small model may have misread it: the text goes on as a request.
         await self._console_action(name, argument, True, asked=True)
         return True
+
+    async def _ask_console(self, words: str) -> Optional[Tuple[str, str]]:
+        """The route's question for the words of the tool's "other"; None when it is not clear."""
+        model = await asyncio.to_thread(self._model_name)
+        usage = TaskUsage()
+        try:
+            return await route.route(
+                self.agent.gateway,
+                model,
+                words,
+                tests=self.validator.test_command,
+                usage=usage,
+                helpers=lambda: list(find_specialists(self.root_path)),
+            )
+        finally:
+            self._count(usage.total_tokens, usage.cost_usd)
 
     def _refresh_state(self) -> None:
         self.state.git_branch = self.detector.detect().git_branch

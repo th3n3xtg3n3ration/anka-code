@@ -32,6 +32,7 @@ from typing import (
     Sequence,
     Set,
     Tuple,
+    Union,
 )
 from urllib.parse import urlsplit
 
@@ -110,6 +111,7 @@ from anka.agent.typecheck import CHECK_SECONDS, Checker, detect
 from anka.agent.usages import users_of
 from anka.agent.websearch import SearchError, WebSearch
 from anka.cli import actions
+from anka.cli import other as console_other
 from anka.cli.config.manager import ConfigError, ConfigManager
 from anka.cli.language import t
 from anka.conversation.tools import (
@@ -207,14 +209,26 @@ def _string(description: str, **extra: Any) -> Dict[str, Any]:
 
 
 PATH = _string("File path relative to the project folder")
+
+
+def console_spec() -> Dict[str, Any]:
+    """The tool for the console's actions. Its size does not grow with their number: the actions
+    it does not name are reached through "other", resolved by Anka, not listed here."""
+    return _tool(
+        "use_console",
+        "Carry out a console command the user asked for, after this reply. "
+        + actions.description(),
+        ["action"],
+        action=_string("Which action, or other", enum=[*actions.offered(), actions.OTHER]),
+        argument=_string(
+            "One line: the text the action takes, or for other what the user wants, in plain words",
+            maxLength=actions.MAX_ARGUMENT,
+        ),
+    )
+
+
 # Offered only in the interactive console, for requests in the user's own words.
-USE_CONSOLE_SPEC = _tool(
-    "use_console",
-    "Carry out a console command the user asked for, after this reply. " + actions.description(),
-    ["action"],
-    action=_string("Which action", enum=list(actions.offered())),
-    argument=_string("One line of text, if the action takes it", maxLength=actions.MAX_ARGUMENT),
-)
+USE_CONSOLE_SPEC = console_spec()
 TOOL_SPECS: List[Dict[str, Any]] = [
     _tool(
         "list_files",
@@ -517,6 +531,8 @@ class Toolbox(WorkspaceTools):
         )
         # Set by the agent; helpers have none, and only the tools named in "only".
         self.research: Optional[Callable[[List[str]], Awaitable[str]]] = None
+        # Set by the console: asks the model which console action plain words mean.
+        self.console_ask: Optional[Callable[[str], Awaitable[Optional[Tuple[str, str]]]]] = None
         self.only: Optional[Sequence[str]] = None
         self.skills: Dict[str, Skill] = {}
         self.specialists: Dict[str, Specialist] = {}
@@ -2699,12 +2715,43 @@ class Toolbox(WorkspaceTools):
         if turn.action is not None:
             return ToolOutcome("Refused: one console action per request.", failed=True)
         name, argument = str(args.get("action", "")), str(args.get("argument", "")).strip()
+        if name == actions.OTHER or name not in actions.ACTIONS:
+            # A name that is no action is the user's words too: the model put them there.
+            words = argument if name == actions.OTHER else " ".join([name, argument]).strip()
+            found = await self._other_console(words)
+            if isinstance(found, ToolOutcome):
+                return found
+            name, argument = found
         problem = actions.problem(name, argument)
         if problem:
             return ToolOutcome(f"Error: {problem}", failed=True)
         turn.action = (name, argument, turn.calls == 1)
         shown = actions.describe(name, argument)
         return ToolOutcome(f"Will run when this reply ends: {shown}. Do not repeat it.")
+
+    async def _other_console(self, words: str) -> Union[ToolOutcome, Tuple[str, str]]:
+        """The action that the user's words mean, as if the model had named it; or what to say."""
+        if not words or "\n" in words or len(words) > actions.MAX_ARGUMENT:
+            return ToolOutcome(
+                "Error: other needs what the user wants, in one line of plain words", failed=True
+            )
+        # The rules first, without a model; then the route's question, which may name any action.
+        name = console_other.clear(words)
+        picked = console_other.built(name, words) if name else None
+        if picked is None and self.console_ask is not None:
+            picked = await self.console_ask(words)
+        if picked is not None:
+            return picked
+        few = console_other.candidates(words) or ([name] if name else [])
+        if few:
+            return ToolOutcome(
+                f"More than one console action may mean this: {', '.join(few)}. Name the one "
+                "the user meant with use_console, or ask the user which one."
+            )
+        return ToolOutcome(
+            "No console action means this. Tell the user so, and that /help lists what the "
+            "console can do."
+        )
 
     async def _tool_ask_user(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         options = args["options"] if isinstance(args["options"], list) else []
