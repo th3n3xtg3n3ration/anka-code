@@ -1458,6 +1458,30 @@ if HAS_TYPER:
             state = t("Seen") if seen else t("New")
             console.print(f"{number:>3}. {state:<5} {escape(path)}")
 
+    @app.command("merge")
+    def merge_cmd(
+        number: int = typer.Argument(..., min=1, help="Number of the pull request to merge"),
+        root: Optional[Path] = ROOT_OPTION,
+    ) -> None:
+        """Merge the pull request you name, once people approved it and its checks passed."""
+        from anka import merge_pr
+
+        console = make_console()
+        workspace = resolve_workspace(root)
+        try:
+            verdict = merge_pr.merge(
+                workspace,
+                number,
+                named_by_user=True,
+                ask=lambda question: typer.confirm(question, default=False),
+            )
+        except GitHubError as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(code=1) from exc
+        console.print(escape(verdict.reason))
+        if not verdict.merged:
+            raise typer.Exit(code=1)
+
     @app.command("comments")
     def comments_cmd(
         number: Optional[int] = typer.Argument(

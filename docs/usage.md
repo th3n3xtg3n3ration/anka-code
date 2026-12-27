@@ -681,6 +681,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka ci` | Fix what the failed GitHub checks of this branch complain about. Options: `--budget`, `--approval-mode`, `--model`, `--attempts`, `--retry-model`, `--root` |
 | `anka comments [number]` | Work through the open review comments of this branch's pull request. Options: `--everyone` (also reads people outside the project), `--budget`, `--approval-mode`, `--model`, `--attempts`, `--retry-model`, `--root` |
 | `anka spec list`, `anka spec run <name>`, `anka spec check <name>` | List the specs; carry out their open tasks unattended on a copy (`--task`, `--all`, `--allow-untested`, `--budget`, `--model`, `--root`); or check each requirement with generated inputs (`--requirement`, `--budget`, `--model`, `--root`) |
+| `anka merge N` | Merges pull request N when people approved it, its checks passed and the branch is clean; asks once; never forced |
 | `anka review-guide` | The changed files in reading order, `--base`; `--mark FILE` remembers a file as seen |
 | `anka review` | Review this branch against `--base`, or a pull request with `--pr`; reads only, `--comment` posts to GitHub, `--json` prints findings. Options: `--budget`, `--model`, `--root`, `--fix`, `--approval-mode`, `--allow-untested`, `--allow-test-changes` |
 | `anka bench` | Measure models on small tasks with hidden tests. Options: `--model`, `--task`, `--agent`, `--level`, `--rounds`, `--parallel`, `--budget`, `--second-look`, `--attempts`, `--timeout`, `--json` |
@@ -1323,6 +1324,14 @@ remain. The exit code is 1 while an important finding remains.
 
 `--fix` does not work with `--pr` or `--comment`, and it refuses when a file named by a finding
 has uncommitted changes. `--json` adds a `fix` object, and each finding has a `fixed` flag.
+
+### Merging a pull request
+
+`anka merge 42` merges pull request 42, and only that one. It reads the pull request from GitHub
+first: it must be open, not a draft, approved, with every check passed and the branch clean. If
+any of that is missing, it says which and merges nothing. Otherwise it asks once, and merges with
+`--match-head-commit`, so a branch that moved since it was read is refused. It never forces,
+never uses an admin right, and never deletes a branch.
 
 ### Reading a review in order
 
