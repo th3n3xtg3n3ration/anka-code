@@ -252,6 +252,12 @@ def _merge(scratch: Path, copy: Copy) -> Verdict:
     return Verdict(copy.name, False, conflicts, reason)
 
 
+def join(scratch: Path, source: Path, name: str) -> Verdict:
+    """Merge the changes of one copy into another copy, as a trial does; a failed merge is undone."""
+    head = worktrees._done(source, "rev-parse", "HEAD")
+    return _merge(scratch, Copy(name, source, "", "", _snapshot(source, head, name), ()))
+
+
 def _test(scratch: Path, timeout: float) -> ValidationReport:
     return WorkspaceValidator(scratch, timeout_seconds=timeout).validate([], whole=True)
 
