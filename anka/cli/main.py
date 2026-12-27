@@ -81,7 +81,6 @@ from anka.cli.machine import (
     known_secrets,
     stdout_for_events,
 )
-from anka.cli.mcp_console import _shown as mcp_console_shown
 from anka.cli.notify import Notifier
 from anka.cli.rules import explain, parts_of, render_rules
 from anka.cli.shell import AnkaInteractiveShell
@@ -2311,30 +2310,24 @@ if HAS_TYPER:
             raise typer.BadParameter(t("Only kiro can be imported for now."))
         home = from_folder or Path.home()
         manager = ConfigManager()
-        plan = kiro_import.read(home, Path.cwd())
-        for problem in plan.skipped:
-            typer.echo(printable(t("Left out: {problem}", problem=problem)))
-        if not plan.drafts:
+        plan, agents, lines = kiro_import.overview(home, Path.cwd())
+        for line in lines:
+            typer.echo(printable(line))
+        if not plan.drafts and not agents.agents:
             typer.echo(t("Nothing to import from Kiro in {folder}", folder=printable(str(home))))
             return
-        for draft in plan.drafts:
-            typer.echo(
-                printable(f"{draft.name}: {'; '.join(mcp_console_shown(draft, Path.cwd()))}")
-            )
-        key = (
-            "Import one server into {file}?"
-            if len(plan.drafts) == 1
-            else "Import {count} servers into {file}?"
-        )
-        question = t(key, count=len(plan.drafts), file=str(manager.global_config_path))
+        count = len(plan.drafts) + len(agents.agents)
+        key = "Import one item into {file}?" if count == 1 else "Import {count} items into {file}?"
+        question = t(key, count=count, file=str(manager.global_config_path))
         if not yes and not typer.confirm(question, default=False):
             typer.echo(t("Nothing was imported."))
             return
         existing = list(manager.load_config().mcp_servers)
         added, left = kiro_import.take(plan, manager.global_config_path, existing)
-        for name in added:
+        saved, agent_left = kiro_import.take_agents(agents)
+        for name in added + saved:
             typer.echo(t("Imported {name}.", name=printable(name)))
-        for line in left:
+        for line in left + agent_left:
             typer.echo(printable(t("Left out: {problem}", problem=line)), err=True)
 
     @app.command("feedback")
@@ -2354,7 +2347,9 @@ if HAS_TYPER:
             raise typer.Exit(1) from None
         typer.echo(t("Feedback written, nothing sent: {path}", path=target))
         words = " ".join(words)
-        question = t("Open a new issue with these words on the project's GitHub page? Only the words, the version and the system name go there.")
+        question = t(
+            "Open a new issue with these words on the project's GitHub page? Only the words, the version and the system name go there."
+        )
         if typer.confirm(question, default=False):
             webbrowser.open(feedback.issue_url(words))
             typer.echo(t("Opened in your browser. Check it there and press send yourself."))
@@ -2380,7 +2375,11 @@ if HAS_TYPER:
         """Parts still being tried, and whether each is on. Turn one on with `/config experiments.NAME on`."""
         found = experiments.rows(ConfigManager().load_config())
         if not found:
-            typer.echo(t("There are no experiments in progress now. A new one would be listed here, switched off."))
+            typer.echo(
+                t(
+                    "There are no experiments in progress now. A new one would be listed here, switched off."
+                )
+            )
         for name, on, text in found:
             typer.echo(f"{name}: {t('on') if on else t('off')}  {t(text)}")
 

@@ -76,6 +76,7 @@ from anka.cli import (
     hooks_console,
     import_session,
     keys_console,
+    kiro_import,
     language,
     log_cmd,
     look_setting,
@@ -1126,6 +1127,34 @@ class AnkaInteractiveShell:
             raise RuntimeError(str(exc)) from exc
         for line in backup_cmd.backup_lines(report):
             self.console.print(Text(printable(line)))
+
+    async def _command_import(self, argument: str) -> None:
+        # Shows everything Kiro's settings would give, then asks once; nothing changes before a yes.
+        if argument.strip() != "kiro":
+            raise RuntimeError(t("Only kiro can be imported for now."))
+        home = Path.home()
+        plan, agents, lines = await asyncio.to_thread(kiro_import.overview, home, self.root_path)
+        if not plan.drafts and not agents.agents:
+            for line in lines or [t("Nothing to import from Kiro in {folder}", folder=str(home))]:
+                self.console.print(Text(printable(line)))
+            return
+        question = t("Import these from Kiro into Anka?")
+        if not await mcp_console._yes(self, question, [printable(line) for line in lines]):
+            self.console.print(Text(t("Nothing was imported."), LOOK.muted))
+            return
+        existing = list(self.cfg.mcp_servers)
+        added, left = await asyncio.to_thread(
+            kiro_import.take, plan, self.config_mgr.global_config_path, existing
+        )
+        saved, agent_left = await asyncio.to_thread(kiro_import.take_agents, agents)
+        if added:
+            self._reload_settings("mcp_servers")
+        for name in added + saved:
+            self.console.print(Text(printable(t("Imported {name}.", name=name))))
+        for line in left + agent_left:
+            self.console.print(
+                Text(printable(t("Left out: {problem}", problem=line)), style="yellow")
+            )
 
     async def _command_feedback(self, argument: str) -> None:
         # Shown first and written; the browser opens only after a yes, and only with the words.

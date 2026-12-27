@@ -148,3 +148,78 @@ def test_the_command_asks_and_changes_nothing_when_refused(home, tmp_path):
 def test_only_kiro_can_be_imported_for_now(home):
     result = CliRunner().invoke(app, ["import", "claude", "--from", str(home)])
     assert result.exit_code == 2
+
+
+def write_agent(home, name, data):
+    folder = home / ".kiro" / "agents"
+    folder.mkdir(parents=True, exist_ok=True)
+    text = data if isinstance(data, str) else json.dumps(data)
+    (folder / f"{name}.json").write_text(text, encoding="utf-8")
+
+
+PLAIN = {"name": "reviewer", "description": "Reads my diffs", "prompt": "Look for bugs."}
+
+
+def test_a_plain_kiro_agent_comes_over_as_a_helper_with_its_prompt(home, tmp_path):
+    write_agent(home, "reviewer", PLAIN)
+    plan = kiro_import.read_agents(home)
+    assert [name for name, _text in plan.agents] == ["reviewer"]
+    text = plan.agents[0][1]
+    assert text.startswith("---\n") and "Look for bugs." in text and "Reads my diffs" in text
+    assert "tools" not in text and "model" not in text
+    saved, left = kiro_import.take_agents(plan)
+    assert saved == ["reviewer"] and left == []
+    assert (tmp_path / "anka" / "agents" / "reviewer.md").is_file()
+
+
+@pytest.mark.parametrize(
+    "data, reason",
+    [
+        ({**PLAIN, "allowedTools": ["shell"]}, "allowedTools"),
+        ({**PLAIN, "permissions": {"allow": ["shell"]}}, "permissions"),
+        ({**PLAIN, "toolsSettings": {"shell": {}}}, "toolsSettings"),
+        ({**PLAIN, "hooks": [{"command": "rm -rf x"}]}, "hooks"),
+        ({**PLAIN, "mcpServers": {"x": {"command": "srv"}}}, "mcpServers"),
+        ({**PLAIN, "prompt": "file://prompts/big.md"}, "prompt"),
+        ({"name": "x", "description": "d"}, "prompt"),
+        ({"name": "../evil", "description": "d", "prompt": "p"}, "plain name"),
+        ({"name": "ok", "prompt": "p"}, "description"),
+    ],
+)
+def test_an_agent_that_would_widen_rights_or_start_programs_is_left_out(home, data, reason):
+    write_agent(home, "x", data)
+    plan = kiro_import.read_agents(home)
+    assert plan.agents == []
+    assert len(plan.skipped) == 1 and reason in plan.skipped[0]
+
+
+def test_a_broken_agent_file_is_named_and_the_others_still_come(home):
+    write_agent(home, "broken", "{not json")
+    write_agent(home, "reviewer", PLAIN)
+    plan = kiro_import.read_agents(home)
+    assert [name for name, _text in plan.agents] == ["reviewer"]
+    assert any(item.startswith("broken.json") for item in plan.skipped)
+
+
+def test_a_second_import_never_overwrites_a_helper(home, tmp_path):
+    write_agent(home, "reviewer", PLAIN)
+    kiro_import.take_agents(kiro_import.read_agents(home))
+    kiro_import.take_agents(kiro_import.read_agents(home))
+    folder = tmp_path / "anka" / "agents"
+    assert sorted(path.name for path in folder.iterdir()) == ["reviewer-2.md", "reviewer.md"]
+
+
+def test_the_command_imports_servers_and_agents_with_yes(home, tmp_path):
+    write_kiro(home, GOOD)
+    write_agent(home, "reviewer", PLAIN)
+    result = CliRunner().invoke(app, ["import", "kiro", "--from", str(home), "--yes"])
+    assert result.exit_code == 0, result.output
+    assert "Imported docs." in result.output and "Imported reviewer." in result.output
+    assert (tmp_path / "anka" / "agents" / "reviewer.md").is_file()
+
+
+def test_the_command_asks_about_agents_too_and_changes_nothing_when_refused(home, tmp_path):
+    write_agent(home, "reviewer", PLAIN)
+    result = CliRunner().invoke(app, ["import", "kiro", "--from", str(home)], input="n\n")
+    assert "Nothing was imported." in result.output
+    assert not (tmp_path / "anka" / "agents").exists()
