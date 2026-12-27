@@ -252,8 +252,13 @@ after you said yes to that file. Where it cannot hide them:
 
 - Anka does not know what a provider keeps. The answer is what you write in `privacy.providers`;
   the shipped table is empty, so a provider is "unknown" until you say so.
-- The setting filters the choice in `/model` and the models it offers. An `ANKA_MODEL` variable or a
-  model picked automatically is not checked against it yet.
+- The setting is checked for every request, wherever it comes from: the console, helpers, `anka run`,
+  reviews, the editor and the desktop. A model it refuses is not sent to, including each source the
+  free chain may move to. The refusal says which setting it is.
+- The setting is read from your own settings file only; a project's file cannot loosen it. A file
+  that cannot be read counts as `no_data_kept`.
+- The desktop still lists the models of all your keys; the list is not yet filtered, but a request
+  to a refused model is refused.
 
 ## Saved secrets
 

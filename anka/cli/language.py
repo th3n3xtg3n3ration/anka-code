@@ -1423,6 +1423,7 @@ TURKISH: Dict[str, str] = {
     "Anka does not know a rule called {rule}.": "{rule} diye bir kuralı Anka tanımıyor.",
     "{rule} is already allowed for good; take it back first, then try it.": "{rule} zaten kalıcı izinli; önce geri al, sonra dene.",
     "Allow longer...": "Daha uzun...",
+    "{model} is not used: its provider ({provider}) may keep what is sent to it, and your setting privacy.hosted is no_data_kept. Use a provider you said keeps nothing (privacy.providers in /config), or set privacy.hosted to any": "{model} kullanılmaz: sağlayıcısı ({provider}) gönderilen şeyi saklayabilir, ayarınız privacy.hosted no_data_kept. Sen veri tutmadığını söylediğin bir sağlayıcı kullan (/config içindeki privacy.providers), ya da privacy.hosted değerini any yap.",
     "Try this rule for a week first: Anka notes it and still asks. After the week, one yes makes it count.": "Bu kuralı önce bir hafta dene: Anka onu not eder ve yine sorar. Haftanın sonunda bir kez evet dersen sayılır.",
     "What you allowed for good, and taking it back": "Kalıcı izinlerin; geri de alabilirsin",
     "Configuration files and limits": "Ayar dosyaları ve sınırlar",

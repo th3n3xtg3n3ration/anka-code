@@ -11,7 +11,10 @@ need this: nothing leaves the computer for them.
 
 from __future__ import annotations
 
-from typing import Mapping, Optional
+from pathlib import Path
+from typing import Dict, Mapping, Optional, Tuple
+
+import yaml
 
 KEEPS = "keeps"
 DOES_NOT_KEEP = "does_not_keep"
@@ -35,6 +38,34 @@ def allowed(provider: str, hosted: str, settings: Mapping[str, str]) -> bool:
     if hosted != "no_data_kept" or provider in LOCAL:
         return True
     return stated(provider, settings) == DOES_NOT_KEEP
+
+
+def from_file(path: Path) -> Tuple[str, Dict[str, str]]:
+    """The user's own choice, read from the user's settings file alone; a project's file says nothing.
+
+    A file that cannot be read gives "no_data_kept": when the choice cannot be seen, nothing is
+    sent to a provider that may keep it.
+    """
+    try:
+        if not path.exists():
+            return "any", {}
+        parsed = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return "no_data_kept", {}
+    privacy = parsed.get("privacy") if isinstance(parsed, dict) else None
+    if not isinstance(privacy, dict):
+        return "any", {}
+    hosted = privacy.get("hosted", "any")
+    if hosted not in ("any", "no_data_kept"):
+        hosted = "no_data_kept"  # Something not understood is treated as the stricter choice.
+    providers = privacy.get("providers") or {}
+    if not isinstance(providers, dict):
+        providers = {}
+    return hosted, {
+        str(name): str(answer)
+        for name, answer in providers.items()
+        if answer in (KEEPS, DOES_NOT_KEEP)
+    }
 
 
 def label(provider: str, settings: Mapping[str, str]) -> str:
