@@ -2342,11 +2342,15 @@ nothing; a broken settings file is named and the command exits with 1.
 `anka feedback WORDS` writes what you say, with the facts of a bug report, to a file in your Anka folder.
 It shows every word first. Nothing is sent by itself. If you then say yes, your browser opens a new issue on the project's GitHub page, filled with your words, the version and the name of your system only (cut to 1,000 characters). You press send there yourself. `/feedback WORDS` does the same in the console. Anka keeps no usage data and sends no telemetry; see docs/limits.md.
 
-`anka import kiro` brings the tool servers of Kiro over: the ones in `~/.kiro/settings/mcp.json` of your home
-folder, read with the rules of `/mcp add`. Each server is shown with its program and asked about once for all
-of them (`--yes` skips the question). A server with a key in its environment, or a field Anka does not know,
-is left out and named. Kiro's agents and a project's own Kiro file are not imported.
-`--from FOLDER` reads another home folder.
+`anka import kiro` (`/import kiro` in the console) brings Kiro's settings of your home folder over, after showing
+each item and asking once (`--yes` skips the question). Checked against Kiro's public documentation, July 2026:
+servers from `~/.kiro/settings/mcp.json` (the `mcpServers` object) become Anka tool servers, read with the rules of
+`/mcp add`; agents from `~/.kiro/agents/*.json` become Anka helpers, each with its name, description and its
+plain prompt. A server or an agent that carries `allowedTools`, `permissions`, `toolsSettings`, `hooks`,
+`mcpServers` (for an agent), a `file://` prompt, or a key in its environment is left out and named: those would
+widen rights or start programs. An agent's tools and model are not copied; a helper keeps the rights of the
+session. Kiro's Markdown agents, the workspace's `.kiro` folder and `disabled` servers are not read. `--from FOLDER`
+reads another home folder.
 
 `anka models` lists the models `/model` offers: those of providers with a saved key, of the servers in your
 settings, and of Ollama. `anka models --json` prints one object `{"models": [{id, provider, source}]}` for
