@@ -388,4 +388,13 @@ def words(name: str, args: Dict[str, Any]) -> str:
         return _say("Looking at a page", "Looking at {obj}", _object(args, "path"))
     if name == "use_page":
         return t("Working on a page")
+    if name == "browse":
+        action = str(args.get("action") or "")
+        if action == "open":
+            return _say("Opening a page", "Opening the page {obj}", _object(args, "url"))
+        if action == "click":
+            return _say("Clicking", "Clicking item {obj}", _object(args, "number"))
+        if action == "type":
+            return _say("Typing", "Typing into item {obj}", _object(args, "number"))
+        return t("Reading the page")
     return t("Working")
