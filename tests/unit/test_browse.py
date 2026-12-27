@@ -198,3 +198,33 @@ async def test_a_file_address_of_another_copy_names_the_page_here(shop):
         assert not opened.failed and "Things to use, by number" in opened.content
     finally:
         await box._browse({"action": "close"}, turn)
+
+
+def test_a_request_names_a_page_to_use_and_an_edit_is_no_visit():
+    def is_page(name):
+        return name == "shop.html"
+
+    assert browse.page_named("Open shop.html in the browser and click Add", is_page) == "shop.html"
+    assert browse.page_named("shop.html dosyasını aç ve tıkla", is_page) == "shop.html"
+    assert browse.page_named("Go to https://example.com/a and read", is_page) == (
+        "https://example.com/a"
+    )
+    assert browse.page_named("open shop.html and change the title", is_page) is None
+    assert browse.page_named("fix the button on shop.html", is_page) is None
+    assert browse.page_named("open missing.html", is_page) is None
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
+async def test_the_page_a_request_names_is_opened_before_the_first_answer(shop):
+    box = Toolbox(shop, Answer(allowed=True))
+    box.browser = BROWSER
+    turn = _turn(shop)
+    try:
+        shown = await box.open_for_request("Open shop.html and click Add to cart", turn)
+        assert shown and "Things to use, by number" in shown
+        assert box.open_for_request is not None
+        assert await box.open_for_request("open shop.html and change the title", turn) is None
+        assert box.click_missing("Open shop.html and click Add to cart")
+        assert not box.click_missing("Open shop.html and read it")
+    finally:
+        await box._browse({"action": "close"}, turn)
