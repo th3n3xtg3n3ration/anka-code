@@ -227,6 +227,7 @@ after you said yes to that file. Where it cannot hide them:
 - `/sources` lists folders first and pages after them, and numbers them in that order; the old `/source` and `/folder` keep their own numbers.
 - The plain sentences (`/sources`, `/forget`, `/memory about`, `/memory personal`, `/rule`, `/skill`, `/overview`, `/guidance`) are matched by fixed patterns in English and Turkish only, and not in the other languages. Other wordings go to the model, which cannot run these commands: it is not told about them.
 - `/forget` matches words against each note's text; when several notes hold the words, it asks which one. A note can be taken back with `/memory history`.
+- Guidance is fitted to a quarter of the model's window, in characters at four to a token; the window of a model that does not report one is taken as 32,000 tokens. The instruction files keep their own fixed limit of 60,000 characters, which does not depend on the window.
 
 ## Web pages as sources
 

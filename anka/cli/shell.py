@@ -58,7 +58,7 @@ from anka.agent.danger import ADMIN_LINE, started_as_admin
 from anka.agent.documents import find_documents
 from anka.agent.excerpts import find_excerpts
 from anka.agent.goal import Goal, describe_goal, parse_goal, run_goal
-from anka.agent.guidance import GuidanceStore
+from anka.agent.guidance import GuidanceStore, fitted, room_chars, size_text
 from anka.agent.hooks import Hooks
 from anka.agent.images import find_images, image_names
 from anka.agent.instructions import Source, described
@@ -1341,6 +1341,10 @@ class AnkaInteractiveShell:
 
     async def _command_init(self, _argument: str) -> None:
         await self._run_agent(INIT_REQUEST)
+        # One line at the end: the standing overview is what /init's text is for, and no model is asked.
+        if overview.status(self.root_path) != "current":
+            offer = t("Also write a standing overview of the project: /overview")
+            self.console.print(Text(offer, LOOK.muted))
 
     async def _command_remember(self, argument: str) -> None:
         self._require(argument, "/remember")
@@ -1468,10 +1472,18 @@ class AnkaInteractiveShell:
                     )
                 else:
                     item = next(i for i in store.all() if i.url == url)
-                    shown = printable((item.proposed or "")[:600])
+                    if not item.proposed:
+                        raise RuntimeError(t("Nothing new is waiting for a yes for this address"))
+                    # The size is shown before the yes; the model gets at most a share of its window.
+                    room = room_chars(self.agent.window_tokens)
+                    shown = t(
+                        "{size}; with the other guidance, at most {room} characters reach the model",
+                        size=size_text(item.proposed),
+                        room=f"{room:,}",
+                    )
                     if (
                         not await self.screen.choose_async(
-                            t("Let this text count for this project?"),
+                            t("Let this text count for this project? {page}", page=printable(url)),
                             [Option("yes", t("Yes, it counts"), shown), Option("no", t("No"), "")],
                         )
                         == "yes"
@@ -1501,10 +1513,15 @@ class AnkaInteractiveShell:
             )
             self.console.print(Text(none, LOOK.muted))
             return
+        _given, cut = fitted(known, self.agent.window_tokens)
         for number, item in enumerate(known, start=1):
             state = t("counts") if item.accepted else t("waiting for your yes")
+            if item.url in cut:  # Said, so that the user knows the model does not get all of it.
+                state += t("; shortened: the model's window is too small for all of it")
             if item.proposed is not None and item.accepted:
                 state = t("counts; a change waits for your yes")
+            if item.accepted:
+                state += f", {size_text(item.accepted)}"
             self.console.print(
                 Text.assemble(
                     (f"{number:>3}  ", LOOK.muted), printable(item.url), (f"  {state}", LOOK.muted)

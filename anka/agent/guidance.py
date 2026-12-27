@@ -12,14 +12,62 @@ import time
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from anka.agent.sources import MAX_PAGE_CHARS, SourceError, checked_url
 from anka.agent.tools import _fetch
+from anka.cli.language import t
 from anka.workspace import atomic_write, config_root
 
 MAX_GUIDANCE = 5
+# What all the accepted texts may hold together: five pages of the largest size.
+MAX_GUIDANCE_CHARS = MAX_GUIDANCE * MAX_PAGE_CHARS
+# Share of the model's window that the guidance may fill, in tokens (about four characters each).
+GUIDANCE_SHARE = 0.25
+CHARS_PER_TOKEN = 4
+# Used when the window is not known yet; small enough for every model Anka runs with.
+DEFAULT_WINDOW = 32_000
+CUT = "[shortened: the rest of this guidance is not given to the model; the window is too small]"
+
+
+def room_chars(window_tokens: int) -> int:
+    """How many characters of guidance the model's window can take, at most the total limit."""
+    window = window_tokens if window_tokens > 0 else DEFAULT_WINDOW
+    return min(MAX_GUIDANCE_CHARS, int(window * CHARS_PER_TOKEN * GUIDANCE_SHARE))
+
+
+def size_text(text: str) -> str:
+    """The size of a text as the user reads it before a yes: characters and about tokens."""
+    return t(
+        "{count} characters, about {tokens} tokens",
+        count=f"{len(text):,}",
+        tokens=f"{len(text) // CHARS_PER_TOKEN:,}",
+    )
+
+
+def fitted(items: List["Guidance"], window_tokens: int) -> Tuple[List[Tuple[str, str]], List[str]]:
+    """The accepted texts that fit the window, in the order kept, and the addresses cut short.
+
+    A text cut short says so in the text; one with no room left is not given at all, and its
+    address is returned so that the user can be told.
+    """
+    room = room_chars(window_tokens)
+    given: List[Tuple[str, str]] = []
+    cut: List[str] = []
+    for item in items:
+        text = item.accepted or ""
+        if not text:
+            continue
+        if len(text) <= room:
+            given.append((item.url, text))
+            room -= len(text)
+            continue
+        cut.append(item.url)
+        if room > 0:
+            given.append((item.url, text[: room - len(CUT) - 1] + "\n" + CUT))
+        room = 0
+    return given, cut
 
 
 @dataclass(frozen=True)
@@ -81,7 +129,9 @@ class GuidanceStore:
         known = self.all()
         current = self._find(known, url)
         fresh = self._read(url, fetch)
-        item = Guidance(url, current.accepted, fresh, time.time())
+        # The same text as the accepted one is no new proposal: nothing waits for a yes.
+        proposed = None if fresh == current.accepted else fresh
+        item = Guidance(url, current.accepted, proposed, time.time())
         self._save([item if other.url == url else other for other in known])
         return item
 

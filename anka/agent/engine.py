@@ -34,7 +34,7 @@ from anka.agent.choices import Choice, settle
 from anka.agent.delegation import PooledUsage, SharedBudget, run_batch
 from anka.agent.earlier import add_earlier_words
 from anka.agent.events import AgentEvents
-from anka.agent.guidance import GuidanceStore
+from anka.agent.guidance import GuidanceStore, fitted
 from anka.agent.helpers import goal_for_run, instructions_with_notes, notes_for_run
 from anka.agent.hooks import MAX_GO_ON, Hooks
 from anka.agent.images import find_images, image_names
@@ -367,6 +367,8 @@ class Agent:
         self.clock: Callable[[], float] = time.time
         self.pause: Callable[[float], Awaitable[Any]] = _pause
         self.sessions = session_manager or SessionManager()
+        # The model's window in tokens, once a request names the model; guidance is fitted to it.
+        self.window_tokens = 0
         self.validator = validator
         self.max_repairs = max_repairs
         self.max_budget_usd = max_budget_usd
@@ -678,7 +680,8 @@ class Agent:
         self.sessions.mark_open(self.toolbox.conversation)
         self.toolbox.recall_search = self._recall_source(mode)
         self.toolbox.nobody_there = mode == UNATTENDED
-        small = _is_local(model) and self.gateway.context_window(model) <= SMALL_WINDOW
+        self.window_tokens = self.gateway.context_window(model)
+        small = _is_local(model) and self.window_tokens <= SMALL_WINDOW
         self.toolbox.request_profile = (request, mode) if small else None
         if not self.system_prompt:
             self._write_system_prompt()
@@ -1939,9 +1942,8 @@ class Agent:
             Notes.about_user(read_only=True).shown() if self.toolbox.notes is not None else []
         )
         # Only what the user accepted: a fetched text waits for a yes first.
-        guidance = [
-            (item.url, item.accepted or "") for item in GuidanceStore(self.root_path).active()
-        ]
+        # Fitted to the model's window: a long page is shortened, and the model is told so.
+        guidance, _cut = fitted(GuidanceStore(self.root_path).active(), self.window_tokens)
         self.system_prompt = build_system_prompt(
             self.root_path,
             self.toolbox._files(),
