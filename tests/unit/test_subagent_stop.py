@@ -66,9 +66,9 @@ async def test_one_sub_agent_stops_and_the_others_go_on(project):  # noqa: F811
     # Providers refuse a message between a tool call and its result.
     messages = gateway.requests[-1].messages
     for before, after in zip(messages, messages[1:]):
-        if getattr(before, "tool_calls", None):
+        if before.metadata.get("tool_calls"):
             assert after.role is MessageRole.TOOL
-    assert any(getattr(message, "tool_calls", None) for message in messages)
+    assert any(message.metadata.get("tool_calls") for message in messages)
 
 
 async def test_stopping_a_number_that_is_not_running_says_so(project):  # noqa: F811

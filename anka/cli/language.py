@@ -3012,7 +3012,6 @@ TURKISH: Dict[str, str] = {
     "or write what you want instead": "ya da ne istediğini yaz",
     "You can write while Anka works": "Çalışırken de yazabilirsin",
     "Goes when Anka is done: {text}": "Anka bitince gidecek: {text}",
-    "Close": "Kapat",
     "More options": "Diğer seçenekler",
     "a step failed": "bir adım başarısız",
     "Choose one of the answers above": "Yukarıdaki yanıtlardan birini seç",
