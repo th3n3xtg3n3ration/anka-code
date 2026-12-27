@@ -53,7 +53,6 @@ def test_look_alikes_of_well_known_names_are_found():
     assert similar("pip install requets") == ["requests"]  # One letter missing.
     assert similar("pip install reqeusts") == ["requests"]  # Two letters swapped.
     assert similar("pip install requ3sts") == ["requests"]  # A digit for a letter.
-    assert similar("pip install scikit_learn") == ["scikit-learn"]  # Only punctuation differs.
     assert similar("pip install pyrequests") == ["requests"]  # A prefix added.
     assert similar("npm i lodsh") == ["lodash"]
     assert similar("cargo add serdee") == ["serde"]
@@ -116,7 +115,7 @@ def test_online_check_sends_only_name_and_version(osv):
     url, seen, _ = osv
     found = [packages.Install("PyPI", "requests", "2.31"), packages.Install("npm", "react")]
     holes, unchecked = packages.check_online(found, url)
-    assert seen == [
+    assert sorted(seen, key=lambda body: body["package"]["name"], reverse=True) == [
         {"package": {"name": "requests", "ecosystem": "PyPI"}, "version": "2.31"},
         {"package": {"name": "react", "ecosystem": "npm"}},
     ]
@@ -201,7 +200,7 @@ async def test_nobody_is_asked_unattended_so_a_look_alike_is_refused(project):  
         project, call("run_command", command="pip install requets"), "Stopped."
     )
     await agent.run("add it", model=MODEL, mode="unattended")
-    assert "nobody is there to check this" in gateway.results()[0]
+    assert "nobody is there to check this package" in gateway.results()[0]
     assert events.asked == []
 
 
@@ -215,3 +214,90 @@ async def test_a_requirements_edit_with_a_look_alike_is_asked(project):  # noqa:
     await agent.run("add it", model=MODEL)
     assert "requets looks like requests" in events.asked[0].detail
     assert not (project / "requirements.txt").exists()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git add $(git ls-files -m)",
+        "for i in *.py; do python $i; done",
+        "npm install",
+        "pip install -r requirements.txt",
+        "pip install scikit_learn python_dateutil",  # The same packages for PyPI.
+        "go build ./... && make install PREFIX=$HOME",
+    ],
+)
+def test_nothing_is_said_about_ordinary_commands(command):
+    review = packages.review_command(command, Path("/nonexistent"))
+    assert review is None or review.lines() == []
+
+
+@pytest.mark.parametrize(
+    "command, known",
+    [
+        ("npx expresss", "express"),
+        ("pnpm dlx --silent expresss@latest init", "express"),
+        ("uvx requets", "requests"),
+        ("uv tool install requets", "requests"),
+    ],
+)
+def test_a_package_that_is_fetched_and_run_at_once_is_looked_at(command, known):
+    assert similar(command) == [known]
+
+
+def test_a_name_that_cannot_be_read_is_said_but_asks_no_extra_question():
+    review = packages.review_command("pip install $PKG", Path("/nonexistent"))
+    assert review.lines() and not review.alerts and not review.refusal()
+
+
+def test_without_a_version_only_holes_that_are_still_open_count(osv):
+    url, _, answers = osv
+    old = {
+        "id": "OLD",
+        "affected": [{"ranges": [{"events": [{"introduced": "0"}, {"fixed": "2"}]}]}],
+    }
+    still = {"id": "OPEN", "affected": [{"ranges": [{"events": [{"introduced": "0"}]}]}]}
+    evil = {"id": "MAL-2026-1", "affected": [{"versions": ["1.0"]}]}
+    answers["django"] = {"vulns": [old]}
+    answers["left"] = {"vulns": [old, still, evil]}
+    found = [packages.Install("PyPI", "django"), packages.Install("PyPI", "left")]
+    holes, unchecked = packages.check_online(found, url)
+    assert unchecked == [] and list(holes) == ["PyPI left"]
+    assert [hole.ident for hole in holes["PyPI left"]] == ["MAL-2026-1", "OPEN"]
+    # What was made to do harm is not installed when nobody is there to ask.
+    review = packages.Review(new=found, holes=holes)
+    assert "MAL-2026-1" in review.refusal() and "OPEN" not in review.refusal()
+
+
+def test_more_packages_than_are_checked_are_said(osv, monkeypatch):
+    url, _, _ = osv
+    monkeypatch.setattr(packages, "MAX_CHECKED", 1)
+    found = [packages.Install("npm", name) for name in ("a", "b", "c")]
+    assert packages.check_online(found, url)[1] == ["2 more packages"]
+
+
+def test_odd_manifests_do_not_stop_an_edit(tmp_path):
+    for text in ("[1]", '{"dependencies": ["react"]}', '{"dependencies": 3}'):
+        (tmp_path / "package.json").write_text(text, encoding="utf-8")
+        (tmp_path / "package-lock.json").write_text(text, encoding="utf-8")
+        assert packages.review_manifest("package.json", "{}", text, tmp_path) is None
+
+
+def test_only_manifests_and_locks_are_opened(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text("KEY=1", encoding="utf-8")
+    (tmp_path / "requirements.txt").write_text("numpy==1.0\n", encoding="utf-8")
+    opened = []
+    real = Path.read_text
+    monkeypatch.setattr(
+        Path, "read_text", lambda self, *a, **k: opened.append(self.name) or real(self, *a, **k)
+    )
+    assert packages.project_names(tmp_path) == {("PyPI", "numpy")}
+    assert opened == ["requirements.txt"]
+
+
+def test_nothing_checked_is_never_told_as_no_holes(tmp_path, monkeypatch, capsys):
+    (tmp_path / "requirements.txt").write_text("numpy==1.0\n", encoding="utf-8")
+    monkeypatch.setattr(packages, "OSV_URL", "http://127.0.0.1:9/v1/query")
+    packages_cmd.check_command(True, tmp_path)
+    out = capsys.readouterr().out
+    assert "Not checked: PyPI numpy 1.0" in out and "no known holes" not in out

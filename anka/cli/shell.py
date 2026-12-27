@@ -71,6 +71,7 @@ from anka.cli import (
     import_session,
     language,
     log_cmd,
+    packages_cmd,
     parts_console,
     recipe_console,
     route,
@@ -1085,6 +1086,9 @@ class AnkaInteractiveShell:
     async def _command_log(self, _argument: str) -> None:
         for line in log_cmd.lines(30) or [log_cmd.empty_text()]:
             self.console.print(Text(printable(line)))
+
+    async def _command_packages(self, argument: str) -> None:
+        await packages_cmd.command(self, argument)
 
     async def _command_parts(self, argument: str) -> None:
         await parts_console.command(self, argument)

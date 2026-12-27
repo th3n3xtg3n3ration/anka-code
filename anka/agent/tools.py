@@ -1332,14 +1332,10 @@ class Toolbox(WorkspaceTools):
         if after is not None:
             old = (before or b"").decode("utf-8", errors="replace")
             review = packages.review_manifest(relative, old, text or "", self.root_path)
-        if review is not None and turn.mode == UNATTENDED and review.similar:
-            names = ", ".join(f"{item.name} ({known})" for item, known in review.similar)
+        if review is not None and turn.mode == UNATTENDED and review.refusal():
             raise ToolError(
-                t(
-                    "nobody is there to check {path}. It adds a name that looks like a well-known one: {names}",
-                    path=relative,
-                    names=names,
-                )
+                f"nobody is there to check {relative}, which adds: {review.refusal()}. "
+                "Correct the name, or do without it and say what is missing"
             )
         if review is not None and review.lines():
             question.detail = "\n".join(review.lines())
@@ -1498,14 +1494,10 @@ class Toolbox(WorkspaceTools):
         else:
             detail = "In the sandbox: may change project files, no network"
         review = await self._package_review(packages.review_command(command, self.root_path))
-        if review is not None and turn.mode == UNATTENDED and review.similar:
-            names = ", ".join(f"{item.name} ({known})" for item, known in review.similar)
+        if review is not None and turn.mode == UNATTENDED and review.refusal():
             raise ToolError(
-                t(
-                    "nobody is there to check this. A package name looks like a well-known one: "
-                    "{names}. Check the names, or say what is missing",
-                    names=names,
-                )
+                f"nobody is there to check this package: {review.refusal()}. "
+                "Correct the name, or do without it and say what is missing"
             )
         if review is not None and review.lines():
             detail += "\n" + "\n".join(review.lines())
@@ -1518,7 +1510,12 @@ class Toolbox(WorkspaceTools):
         # Unattended runs get the hosts the user listed, and nobody is asked about them.
         asks = access == "full" or (access == "net" and turn.mode != UNATTENDED)
         asks = asks or (access == "write" and turn.mode == "ask")
-        if review is not None and review.alerts and verdict.level != "ask":
+        if (
+            review is not None
+            and review.alerts
+            and verdict.level != "ask"
+            and turn.mode != UNATTENDED
+        ):
             # A look-alike or a known hole is asked about, whatever the rules allow.
             decision = await self._approve(question)
             if not decision.allowed:

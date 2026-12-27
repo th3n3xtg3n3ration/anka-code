@@ -9,11 +9,12 @@ Never says a package is safe. A name that cannot be read or checked is said so.
 from __future__ import annotations
 
 import functools
+import http.client
 import json
 import re
 import time
-import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
@@ -25,7 +26,9 @@ from anka.cli.language import t
 OSV_URL = "https://api.osv.dev/v1/query"
 OSV_SECONDS = 10  # For one name.
 OSV_TOTAL_SECONDS = 60  # For all names of one check; the rest is then not checked.
+OSV_AT_ONCE = 8
 MAX_CHECKED = 300  # Lock files with more entries are cut short, and the report says so.
+MALWARE = "MAL-"  # So osv.dev names what was made to do harm.
 ECOSYSTEMS = ("PyPI", "npm", "crates.io", "Go", "RubyGems", "Packagist")
 
 # Flags that take the next word as their value: that word is no package name.
@@ -52,7 +55,11 @@ VALUE_FLAGS = {
     "-p",
     "--package",
 }
-INSTALL_WORD = re.compile(r"\b(install|add|get|require|i)\b")
+# An install in a command that the shell rules cannot take apart; "git add" and "for i in" are none.
+INSTALL_WORD = re.compile(
+    r"\b(?:pip3?|pipx|uv|poetry|npm|pnpm|yarn|bun|cargo|go|gem|composer)\s[^;&|\n]*?"
+    r"\b(?:install|add|get|require|i)\s"
+)
 INSTALLS = {
     "pip": ("install",),
     "pip3": ("install",),
@@ -67,6 +74,18 @@ INSTALLS = {
     "go": ("get",),
     "gem": ("install",),
     "composer": ("require",),
+}
+# These fetch a package and run it at once: the first word that is no flag names it.
+RUNS = {
+    ("npx",): "npm",
+    ("bunx",): "npm",
+    ("npm", "exec"): "npm",
+    ("pnpm", "dlx"): "npm",
+    ("yarn", "dlx"): "npm",
+    ("uvx",): "PyPI",
+    ("pipx", "run"): "PyPI",
+    ("uv", "tool", "run"): "PyPI",
+    ("uv", "tool", "install"): "PyPI",
 }
 ECOSYSTEM_OF = {
     "pip": "PyPI",
@@ -111,7 +130,21 @@ class Review:
 
     @property
     def alerts(self) -> bool:
-        return bool(self.similar or self.holes or self.unchecked)
+        """Whether the user is asked whatever the rules allow. What was not checked is only said."""
+        return bool(self.similar or self.holes)
+
+    def refusal(self) -> str:
+        """Why this is not installed when nobody is there to ask; empty when it may be."""
+        bad = [
+            f"{item.name} ({t('looks like {known}', known=known)})" for item, known in self.similar
+        ]
+        bad += [
+            f"{key} ({hole.ident})"
+            for key, holes in self.holes.items()
+            for hole in holes
+            if hole.ident.startswith(MALWARE)
+        ]
+        return _plain(", ".join(bad))
 
     def lines(self) -> List[str]:
         """The lines a question or a result shows, in the user's language."""
@@ -147,6 +180,14 @@ class Review:
 def _plain(text: object) -> str:
     """Text from a registry or a file, shown as plain words: no control characters, no escapes."""
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", str(text))
+
+
+def _same(name: str, ecosystem: str) -> str:
+    """The name as its registry compares it: PyPI and crates.io take "-" and "_" for the same."""
+    lower = name.lower()
+    if ecosystem == "PyPI":
+        return re.sub(r"[-_.]+", "-", lower)
+    return lower.replace("_", "-") if ecosystem == "crates.io" else lower
 
 
 def _squash(name: str) -> str:
@@ -195,7 +236,7 @@ def similar_to(name: str, ecosystem: str) -> Optional[str]:
     """The well-known name that ``name`` looks like, or None: nothing is said about it then."""
     lower = name.lower()
     known = _known(ecosystem)
-    if not known or lower in {word for word, _ in known}:
+    if not known or _same(name, ecosystem) in {_same(word, ecosystem) for word, _ in known}:
         return None
     squash = _squash(lower)
     for word, key in known:
@@ -249,6 +290,10 @@ def installs(command: str) -> Tuple[List[Install], bool]:
     found: List[Install] = []
     unsure = False
     for words in taken.tried:
+        run = _run_words(words)
+        if run is not None:
+            found.append(run)
+            continue
         parsed = _install_words(words)
         if parsed is None:
             continue
@@ -277,6 +322,18 @@ def _install_words(words: Sequence[str]) -> Optional[Tuple[str, List[str]]]:
     if not rest or rest[0] not in INSTALLS[program]:
         return None
     return ECOSYSTEM_OF[program], rest[1:]
+
+
+def _run_words(words: Sequence[str]) -> Optional[Install]:
+    """The package that a command such as npx fetches and runs."""
+    if not words:
+        return None
+    program = re.sub(r"\.(exe|cmd)$", "", PurePosixPath(words[0].replace("\\", "/")).name.lower())
+    for start, ecosystem in RUNS.items():
+        if (program, *words[1 : len(start)]) == start:
+            found = _names(ecosystem, words[len(start) :])
+            return found[0] if found else None
+    return None
 
 
 def _names(ecosystem: str, rest: Sequence[str]) -> List[Install]:
@@ -328,21 +385,22 @@ def declared(relative: str, text: str) -> Set[Tuple[str, str]]:
         for line in text.splitlines():
             spec = _spec("PyPI", line.split("#")[0].strip().split(" ")[0])
             if spec:
-                out.add((spec.ecosystem, _squash(spec.name)))
+                out.add((spec.ecosystem, _same(spec.name, spec.ecosystem)))
     elif kind == "pyproject":
         for word in re.findall(r"[\"']([A-Za-z0-9][A-Za-z0-9._-]*)", text):
-            out.add(("PyPI", _squash(word)))
+            out.add(("PyPI", _same(word, "PyPI")))
     elif kind == "package":
         try:
             data = json.loads(text)
         except ValueError:
             return out
         for key in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"):
-            for word in data.get(key) or {}:
+            listed = data.get(key) if isinstance(data, dict) else None
+            for word in listed if isinstance(listed, dict) else ():
                 out.add(("npm", word.lower()))
     elif kind == "cargo":
         for word in re.findall(r"^([A-Za-z0-9_-]+)\s*=", text, re.M):
-            out.add(("crates.io", _squash(word)))
+            out.add(("crates.io", _same(word, "crates.io")))
     elif kind == "go":
         for word in re.findall(r"^\s*(?:require\s+)?(\S+)\s+v\d", text, re.M):
             out.add(("Go", word.lower()))
@@ -357,46 +415,60 @@ LOCKS = {
 }
 
 
-def lock_entries(root: Path) -> List[Install]:
-    """Packages with versions in the lock files and pinned requirements of a project folder."""
-    out: List[Install] = []
+def _texts(root: Path) -> List[Tuple[str, str]]:
+    """The manifests and lock files of a folder, by name; no other file is opened."""
+    out: List[Tuple[str, str]] = []
     for path in sorted(root.glob("*")):
         name = path.name.lower()
-        if not path.is_file() or path.stat().st_size > 5_000_000:
+        if name not in LOCKS and _manifest_kind(name) is None:
             continue
-        text = path.read_text(encoding="utf-8", errors="replace")
-        if name in LOCKS and name != "package-lock.json":
-            for block in re.split(r"^\[\[package\]\]\s*$", text, flags=re.M)[1:]:
-                found = re.search(r'^name = "([^"]+)"', block, re.M)
-                ver = re.search(r'^version = "([^"]+)"', block, re.M)
-                if found:
-                    out.append(
-                        Install(LOCKS[name], found.group(1).lower(), ver.group(1) if ver else "")
-                    )
-        elif name == "package-lock.json":
+        try:
+            if path.is_file() and path.stat().st_size <= 5_000_000:
+                out.append((name, path.read_text(encoding="utf-8", errors="replace")))
+        except OSError:
+            continue
+    return out
+
+
+def lock_entries(root: Path) -> List[Install]:
+    """Packages with versions in the lock files and pinned requirements of a project folder."""
+    return _locked(_texts(root))
+
+
+def _locked(texts: Sequence[Tuple[str, str]]) -> List[Install]:
+    out: List[Install] = []
+    for name, text in texts:
+        if name == "package-lock.json":
             try:
-                packages = json.loads(text).get("packages") or {}
+                data = json.loads(text)
             except ValueError:
                 continue
-            for key, info in packages.items():
-                if key.startswith("node_modules/"):
-                    pkg = key.rsplit("node_modules/", 1)[1].lower()
-                    out.append(Install("npm", pkg, str((info or {}).get("version", ""))))
+            entries = data.get("packages") if isinstance(data, dict) else None
+            for key, info in entries.items() if isinstance(entries, dict) else ():
+                if "node_modules/" in key and isinstance(info, dict) and not info.get("link"):
+                    package = str(info.get("name") or key.rsplit("node_modules/", 1)[1]).lower()
+                    out.append(Install("npm", package, str(info.get("version", ""))))
+        elif name in LOCKS:
+            for block in re.split(r"^\[\[package\]\]\s*$", text, flags=re.M)[1:]:
+                found = re.search(r'^name = "([^"]+)"', block, re.M)
+                version = re.search(r'^version = "([^"]+)"', block, re.M)
+                if found:
+                    number = version.group(1) if version else ""
+                    out.append(Install(LOCKS[name], found.group(1).lower(), number))
         elif _manifest_kind(name) == "requirements":
             for line in text.splitlines():
                 spec = _spec("PyPI", line.split("#")[0].strip().split(" ")[0])
                 if spec:
                     out.append(spec)
-    return out
+    return list(dict.fromkeys(out))
 
 
 def project_names(root: Path) -> Set[Tuple[str, str]]:
     """Names the project already has in its manifests and lock files: those are not new."""
-    known: Set[Tuple[str, str]] = set()
-    for path in root.glob("*"):
-        if path.is_file() and path.stat().st_size <= 5_000_000:
-            known |= declared(path.name, path.read_text(encoding="utf-8", errors="replace"))
-    known |= {(item.ecosystem, _squash(item.name)) for item in lock_entries(root)}
+    texts = _texts(root)
+    known = {(item.ecosystem, _same(item.name, item.ecosystem)) for item in _locked(texts)}
+    for name, text in texts:
+        known |= declared(name, text)
     return known
 
 
@@ -408,7 +480,7 @@ def review_names(
 ) -> Review:
     review = Review()
     for install in found:
-        if (install.ecosystem, _squash(install.name)) in known:
+        if (install.ecosystem, _same(install.name, install.ecosystem)) in known:
             continue
         review.new.append(install)
         near = similar_to(install.name, install.ecosystem)
@@ -435,7 +507,9 @@ def review_manifest(relative: str, before: str, after: str, root: Path) -> Optio
     added = declared(relative, after) - declared(relative, before)
     if not added:
         return None
-    known = project_names(root)  # The file on disk is still the one before the edit.
+    # The file on disk is still the one before the edit. A new file that is a copy of what the
+    # project has elsewhere brings nothing new either.
+    known = project_names(root)
     found = [Install(eco, name) for eco, name in sorted(added)]
     review = review_names(found, known)
     return review if review.similar else None  # Only a look-alike is asked about from a manifest.
@@ -475,6 +549,21 @@ def _hole(vuln: dict) -> Hole:
     )
 
 
+def _still_open(vuln: dict) -> bool:
+    """Whether a hole can be in the newest version, which an install without a version gets.
+
+    osv.dev then lists every hole the package ever had; those with a fix are not news.
+    """
+    if str(vuln.get("id", "")).startswith(MALWARE):
+        return True
+    for affected in vuln.get("affected") or []:
+        for item in (affected.get("ranges") or []) if isinstance(affected, dict) else []:
+            events = [event for event in item.get("events") or [] if isinstance(event, dict)]
+            if events and not any("fixed" in event or "last_affected" in event for event in events):
+                return True
+    return False
+
+
 def check_online(
     found: Iterable[Install], url: Optional[str] = None
 ) -> Tuple[Dict[str, List[Hole]], List[str]]:
@@ -483,24 +572,33 @@ def check_online(
     Returns the holes by "ecosystem name", and the names that could not be checked. A failed
     request is "not checked", never "no holes".
     """
-    holes: Dict[str, List[Hole]] = {}
-    unchecked: List[str] = []
     url = url or OSV_URL
     deadline = time.monotonic() + OSV_TOTAL_SECONDS
-    for install in list(found)[:MAX_CHECKED]:
-        key = f"{install.ecosystem} {install.name}" + (
-            f" {install.version}" if install.version else ""
-        )
+    items = list(dict.fromkeys(found))
+
+    def ask(install: Install) -> Optional[List[Hole]]:
+        """The holes of one package; None when it could not be checked."""
         if time.monotonic() > deadline or install.ecosystem not in ECOSYSTEMS:
-            unchecked.append(key)
-            continue
+            return None
         try:
-            vulns = _osv(install.ecosystem, install.name, install.version, url)
-        except (urllib.error.URLError, OSError, ValueError, TimeoutError):
+            found = _osv(install.ecosystem, install.name, install.version, url)
+            vulns = [vuln for vuln in found if isinstance(vuln, dict)]
+            return [_hole(vuln) for vuln in vulns if install.version or _still_open(vuln)]
+        except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException):
+            return None
+
+    with ThreadPoolExecutor(max_workers=OSV_AT_ONCE) as pool:
+        answers = list(pool.map(ask, items[:MAX_CHECKED]))
+    holes: Dict[str, List[Hole]] = {}
+    unchecked: List[str] = []
+    for install, answer in zip(items, answers):
+        key = f"{install.ecosystem} {install.name} {install.version}".rstrip()
+        if answer is None:
             unchecked.append(key)
-            continue
-        if vulns:
-            holes[key] = [_hole(vuln) for vuln in vulns if isinstance(vuln, dict)]
+        elif answer:
+            holes[key] = sorted(answer, key=lambda hole: not hole.ident.startswith(MALWARE))
+    if len(items) > MAX_CHECKED:
+        unchecked.append(t("{count} more packages", count=len(items) - MAX_CHECKED))
     return holes, unchecked
 
 

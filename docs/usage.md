@@ -397,8 +397,12 @@ osv.dev for known holes, once per new name, sending only the name and, when it i
 exact version. A failed check says "not checked", never "safe". A project's own file can only
 switch the online check off.
 
-`anka packages check` looks at every package of the project's lock files. It first shows the
-names that look like well-known ones, then asks before anything is sent; `--yes` skips the
+A package that is fetched and run at once (`npx`, `bunx`, `uvx`, `pipx run`) is looked at as well.
+What osv.dev lists as made to do harm is not installed when nobody is there to ask.
+
+`/packages`, or a sentence such as "are the packages of this project safe?", looks at every package
+of the lock files. It first shows the names that look like well-known ones, then asks before
+anything is sent. `anka packages check` does the same outside the console; `--yes` skips the
 question.
 
 ## What Anka decided for you

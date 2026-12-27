@@ -139,4 +139,7 @@ after you said yes to that file. Where it cannot hide them:
   `anka packages check`.
 - A name that is written with a variable or a pattern cannot be read; the question says it is not
   checked. Code run by an interpreter, such as `python -c`, is not looked into.
+- Without an exact version, only holes that have no fix yet are shown: the newest version is what
+  would be installed.
+- With `online`, the names are sent before the question whether the command may run.
 - Lock files are read with simple text rules, not with full parsers.
