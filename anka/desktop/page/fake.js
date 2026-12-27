@@ -304,6 +304,7 @@
         return { ok: true }
       }
       if (name === 'set_appearance') return { ok: true, appearance: args.appearance }
+      if (name === 'models') return { ok: true, models: [], current: '', default: 'gemini-flash', vision: true }
       if (name === 'stop' || name === 'set_mode' || name === 'open_link') return { ok: true }
       if (name === 'undo') return { ok: true }
       if (name === 'point_look' || name === 'point_mark' || name === 'point_again' || name === 'point_clear') {
@@ -374,7 +375,7 @@
         }
       }
       if (name === 'open_conversation') return { ok: true, conversation: { id: args.session, title: args.title, state: 'idle' } }
-      return { ok: false, error: 'Bu komut bilinmiyor.' }
+      return { ok: true } // Every other call the page makes is answered, so no error shows in the pictures.
     },
   }
   window.pywebview = { api }
@@ -417,6 +418,8 @@
   if (location.hash.includes('list')) later(300, () => document.getElementById('title-button').click())
   if (location.hash.includes('more')) later(300, () => document.getElementById('more-button').click())
   if (location.hash.includes('changes')) later(300, () => document.getElementById('changes-pill').click())
+  if (location.hash.includes('plus')) later(300, () => document.getElementById('plus-button').click())
+  if (location.hash.includes('modepop')) later(300, () => document.getElementById('mode-button').click())
   if (location.hash.includes('newjob') || location.hash.includes('new-')) {
     later(300, () => document.getElementById('new-job').click())
   }

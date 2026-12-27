@@ -34,6 +34,9 @@
     queued: {}, // conversation id -> {text, files}: written while Anka works, sent when it is done
     planOpen: false, // the plan card of a new job is shown
     appearance: 'system', // 'system', 'dark' or 'light': the user's own setting
+    answering: {}, // conversation -> the model that really answers its last turn
+    modelInfo: {}, // conversation -> what the window knows of its models (default, vision)
+    rowPop: '', // '', 'plus' or 'mode': the small menu over the row under the text
     modelOpenFor: '',
     modelFilter: '',
     draftModel: '', // the model picked for a new job, sent once its conversation exists
@@ -170,10 +173,6 @@
     for (const element of document.querySelectorAll('[data-tp]')) {
       element.setAttribute('placeholder', t(element.dataset.tp))
     }
-    const mode = $('mode')
-    mode.replaceChildren(
-      ...MODES.map((value) => node('option', { value, text: t(`mode_${value}`) })),
-    )
   }
 
   const logOf = (id) => {
@@ -182,7 +181,7 @@
   }
 
   const project = (root) => state.data[root] || {}
-  const isWaiting = (conversation) => Boolean(state.logs[conversation.id]?.pending.length)
+  const isWaiting = (conversation) => Boolean(state.logs[conversation.id]?.pending.length) || conversation.state === 'waiting'
   const isRunning = (conversation) =>
     conversation.state === 'working' || Boolean(state.logs[conversation.id]?.running)
 
@@ -283,6 +282,7 @@
       updateDone(event)
       return
     }
+    if (event.type === 'model') state.answering[event.conversation] = event.model
     if (event.type === 'mode') {
       state.modes[event.conversation] = event.mode
       return
@@ -634,7 +634,7 @@
     const items = log ? groupItems(log.items, log) : []
     if (log && log.running && id) {
       const from = log.items.map((item) => item.type).lastIndexOf('user')
-      items.splice(from < 0 ? 0 : groupItems(log.items.slice(0, from + 1), log).length, 0, activityBlock(log, id))
+      items.push(activityBlock(log, id))
     }
     if (!items.length) {
       // A new job says what it is for and nothing more; planning is one click away.
@@ -949,7 +949,7 @@
       'button',
       { type: 'button', class: 'activity-line', 'aria-expanded': String(open), 'data-key': key, onclick: () => toggle(key, false) },
       node('span', { class: 'dot', 'aria-hidden': 'true' }),
-      node('span', { class: 'parts', text: now ? actionWords(now) : t('thinking') }),
+      node('span', { class: 'parts', text: log.pending.length ? t('state_waiting') : now ? actionWords(now) : t('thinking') }),
     )
     if (!open) return node('div', { class: 'activity' }, line)
     const groups = groupSteps(steps, log.plan || [], true, `${id}:${from}`)
@@ -1873,7 +1873,7 @@
   const takeBackButton = (root, path, part) =>
     node('button', {
       type: 'button',
-      class: part === null ? 'btn' : 'btn link',
+      class: part === null ? 'btn quiet' : 'btn link',
       text: t(part === null ? 'take_back_file' : 'take_back_hunk'),
       onclick: async () => {
         const args = part === null ? { root, path } : { root, path, hunk: part }
@@ -2584,11 +2584,110 @@
     $('queue-line').hidden = !queue
     $('cost-line').textContent = state.projects.length ? t('spent_today', { amount: money(cost) }) : ''
     $('page-item').hidden = !sel
-    $('attach').hidden = !composing
-    $('model-button').hidden = !composing
-    $('mode').closest('label').hidden = !composing
-    $('mode').value = composing ? state.modes[sel.id || ''] || 'ask' : 'ask'
     renderLook()
+  }
+
+  // The row under the text: "+" (file, picture, @, /), the mode, the model and send. The microphone
+  // will go between the model and send, and is shown only where voice input works.
+  const ALL_FILES = 'image/png,image/jpeg,image/gif,image/webp,application/pdf,.docx,.xlsx,.pptx'
+  const shortModel = (name) => String(name || '').split('/').pop()
+  const modelFor = () => {
+    const id = modelKey()
+    const chosen = id ? (state.models[id] || {}).current || '' : state.draftModel
+    const info = state.modelInfo[`${id}|${chosen}`] || {}
+    return { chosen, answering: id ? state.answering[id] || '' : '', info }
+  }
+  // Asked once per conversation and model: the default model and whether the one that answers sees pictures.
+  const ensureModelInfo = async () => {
+    const id = modelKey()
+    const { chosen } = modelFor()
+    const key = `${id}|${chosen}`
+    if (key in state.modelInfo) return
+    state.modelInfo[key] = {}
+    const args = { model: chosen }
+    if (id) args.conversation = id
+    const answer = await call('models', args)
+    if (answer.ok) state.modelInfo[key] = { default: answer.default || '', vision: Boolean(answer.vision) }
+    else delete state.modelInfo[key]
+    render()
+  }
+  const renderRow = () => {
+    const mode = modeNow()
+    const { chosen, answering, info } = modelFor()
+    const name = shortModel(answering || chosen || info.default) || t('model_auto')
+    $('mode-button').textContent = MODE_WORDS[mode]().short
+    $('mode-button').setAttribute('aria-label', `${t('mode_label')}: ${MODE_WORDS[mode]().name}`)
+    const model = $('model-button')
+    model.replaceChildren(
+      node('span', { class: 'name', text: name }),
+      chosen ? '' : node('span', { class: 'auto', text: t('automatic') }),
+    )
+    model.setAttribute('aria-label', t('model_label', { model: name }))
+    ensureModelInfo()
+    renderRowPop(mode, Boolean(info.vision))
+  }
+  const rowItem = (name, line, action) => node(
+    'button',
+    {
+      type: 'button',
+      class: 'row-item',
+      role: state.rowPop === 'mode' ? 'menuitemradio' : 'menuitem',
+      'aria-disabled': String(!action),
+      onclick: () => {
+        if (!action) return
+        state.rowPop = ''
+        action()
+        render()
+      },
+    },
+    node('span', { class: 'name', text: name }),
+    line ? node('span', { class: 'line', text: line }) : '',
+  )
+  const insertAtCaret = (text) => {
+    const box = $('ask')
+    const start = box.selectionStart
+    box.value = box.value.slice(0, start) + text + box.value.slice(box.selectionEnd)
+    box.setSelectionRange(start + text.length, start + text.length)
+    box.focus()
+    fitBox(box)
+    updateSend()
+  }
+  const attachAs = (accept) => {
+    $('attach-file').accept = accept
+    $('attach-file').click()
+  }
+  const renderRowPop = (mode, vision) => {
+    const pop = $('row-pop')
+    const which = state.rowPop
+    pop.hidden = !which
+    $('plus-button').setAttribute('aria-expanded', String(which === 'plus'))
+    $('mode-button').setAttribute('aria-expanded', String(which === 'mode'))
+    if (!which) return pop.replaceChildren()
+    if (which === 'mode') {
+      return pop.replaceChildren(...MODES.map((value) => {
+        const words = MODE_WORDS[value]()
+        return rowItem(words.name, words.line, () => setMode(value))
+      }))
+    }
+    pop.replaceChildren(
+      rowItem(t('add_file'), '', () => attachAs(ALL_FILES)),
+      rowItem(t('add_picture'), vision ? '' : t('picture_no'), vision ? () => attachAs('image/*') : null),
+      rowItem(t('name_file'), '', () => insertAtCaret('@')),
+      rowItem(t('command_item'), '', () => insertAtCaret('/')),
+    )
+  }
+  const closeRowPop = (back = true) => {
+    const was = state.rowPop
+    state.rowPop = ''
+    if (back && was) $(was === 'plus' ? 'plus-button' : 'mode-button').focus()
+    render()
+  }
+  const toggleRowPop = (name, event) => {
+    state.rowPop = state.rowPop === name ? '' : name
+    state.pop = ''
+    render()
+    // Opened from the keyboard, the first item takes the focus; a pointer does not move it.
+    if (state.rowPop && event && event.detail === 0) $('row-pop').querySelector('button').focus()
   }
 
   // The list, the menu and the sheets sit over the page. One of them is open at a time; Esc closes
@@ -2658,10 +2757,28 @@
       ...last.map((item) => lastChangeFile(root, item)),
       ...elsewhere.flatMap(diffFile),
     ]
+    // The files come first; copies brought together are one line at the end that opens on a click.
+    const togetherKey = `together-${root}`
+    const togetherOpen = isOpen(togetherKey, false)
+    const together = shownTogether(root)
+      ? [node(
+          'div',
+          { class: 'together-line' },
+          node('button', {
+            type: 'button',
+            class: 'link-button',
+            'aria-expanded': String(togetherOpen),
+            'data-key': togetherKey,
+            text: t('together_title'),
+            onclick: () => toggle(togetherKey, false),
+          }),
+          togetherOpen ? togetherCard(root) : '',
+        )]
+      : []
     $('aside-body').replaceChildren(
-      ...(shownTogether(root) ? [togetherCard(root)] : []),
-      ...reviewPanel(data, conversationOf(root)),
       ...(sections.length ? sections : [node('p', { class: 'empty-note', text: t('changes_none') })]),
+      ...reviewPanel(data, conversationOf(root)),
+      ...together,
     )
     $('aside-note').textContent = data.ok === false ? data.error : ''
   }
@@ -2720,6 +2837,7 @@
     renderTitle()
     renderPill()
     renderMore()
+    renderRow()
     $('title-button').setAttribute('aria-expanded', String(state.pop === 'list'))
     $('more-button').setAttribute('aria-expanded', String(state.pop === 'more'))
     $('list-pop').hidden = state.pop !== 'list'
@@ -2776,7 +2894,7 @@
   // The box grows with its text, up to about eight lines.
   const fitBox = (box) => {
     box.style.height = 'auto'
-    box.style.height = `${Math.min(box.scrollHeight, 168)}px`
+    box.style.height = `${Math.min(box.scrollHeight, 208)}px`
   }
 
   const readAsBase64 = (file) => new Promise((resolve, reject) => {
@@ -2890,7 +3008,7 @@
       }
       await refresh(root)
       // The mode was chosen before there was a conversation; without it nothing may start.
-      const mode = $('mode').value
+      const mode = state.modes[''] || 'ask'
       const set = await call('set_mode', { conversation: id, mode })
       if (!set.ok) return sendError(set.error)
       state.modes[id] = mode
@@ -3062,9 +3180,7 @@
     const empty = $('model-empty')
     empty.hidden = shown.length > 0
     empty.textContent = state.modelList.length ? t('model_none') : t('model_empty')
-    const name = current || t('model_auto')
-    $('model-button').textContent = t('model_button', { model: name })
-    $('model-button').setAttribute('aria-label', t('model_label', { model: name }))
+    renderRow()
     // A sheet of another conversation's models is closed: its choice would go to the wrong one.
     if (state.sheet === 'models' && state.modelOpenFor !== modelKey()) state.sheet = ''
   }
@@ -3076,16 +3192,24 @@
     if (!answer.ok) sendError(answer.error)
   }
 
-  const changeMode = async (event) => {
-    const id = state.selected ? state.selected.id : null
-    const mode = event.currentTarget.value
+  // The mode of the conversation in view; before a conversation exists, the mode chosen for the new one.
+  const modeNow = () => state.modes[modelKey()] || state.modes[''] || 'ask'
+  // The words of each mode, with the keys written out so that every text can be found by its key.
+  const MODE_WORDS = {
+    ask: () => ({ name: t('mode_ask'), short: t('mode_ask_short'), line: t('mode_ask_line') }),
+    auto: () => ({ name: t('mode_auto'), short: t('mode_auto_short'), line: t('mode_auto_line') }),
+    plan: () => ({ name: t('mode_plan'), short: t('mode_plan_short'), line: t('mode_plan_line') }),
+  }
+  const setMode = async (mode) => {
+    const id = modelKey()
     if (!id) {
       state.modes[''] = mode
-      return
+      return render()
     }
     const answer = await call('set_mode', { conversation: id, mode })
     if (answer.ok) state.modes[id] = mode
     else sendError(answer.error)
+    render()
   }
 
   const undo = async () => {
@@ -3294,11 +3418,6 @@
       drawFind()
     }
   })
-  $('attach').addEventListener('click', () => {
-    state.pop = ''
-    render()
-    $('attach-file').click()
-  })
   $('attach-file').addEventListener('change', (event) => {
     addFiles(event.target.files)
     event.target.value = ''
@@ -3333,7 +3452,22 @@
       stop()
     }
   })
-  $('mode').addEventListener('change', changeMode)
+  $('mode-button').addEventListener('click', (event) => toggleRowPop('mode', event))
+  $('plus-button').addEventListener('click', (event) => toggleRowPop('plus', event))
+  // Shift+Tab goes to the next mode, as the row shows it; the box keeps its other keys.
+  $('ask').addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab' || !event.shiftKey) return
+    event.preventDefault()
+    setMode(MODES[(MODES.indexOf(modeNow()) + 1) % MODES.length])
+  })
+  // The settings file opens in the user's editor; the page names no path.
+  $('settings-item').addEventListener('click', async () => {
+    const answer = await call('open_settings', {})
+    if (!answer.ok) sendError(answer.error)
+  })
+  // Focus rings show for the keyboard only: a pointer press turns them off.
+  document.addEventListener('keydown', () => document.documentElement.classList.add('keys'), true)
+  document.addEventListener('pointerdown', () => document.documentElement.classList.remove('keys'), true)
   for (const button of document.querySelectorAll('[data-look]')) {
     button.addEventListener('click', () => setLook(button.dataset.look))
   }
@@ -3345,11 +3479,13 @@
     } else if (event.key === 'Escape') {
       if (state.sheet) closeSheet()
       else if (state.pop) closePop()
+      else if (state.rowPop) closeRowPop()
     } else if (event.key === 'Tab' && state.sheet) {
       keepFocusInSheet(event)
     }
   })
   document.addEventListener('pointerdown', (event) => {
+    if (state.rowPop && event.target.closest && !event.target.closest('#row-pop, #plus-button, #mode-button')) closeRowPop(false)
     if (!state.pop || !event.target.closest) return
     if (event.target.closest('#list-pop, #more-pop, #title-button, #more-button')) return
     closePop(false)

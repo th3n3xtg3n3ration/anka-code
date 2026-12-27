@@ -21,6 +21,7 @@ APP_CALLS = {
     "start",
     "close_answer",
     "set_appearance",
+    "open_settings",
     "update_state",
     "update_now",
     "restart",

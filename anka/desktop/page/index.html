@@ -46,9 +46,7 @@
 </span>
 </div>
 <button type="button" class="menu-item" id="page-item" data-t="point_title"></button>
-<button type="button" class="menu-item" id="attach" data-t="attach"></button>
-<button type="button" class="menu-item" id="model-button" aria-haspopup="dialog"></button>
-<label class="menu-row"><span data-t="mode_label"></span><select id="mode"></select></label>
+<button type="button" class="menu-item" id="settings-item" data-t="settings"></button>
 <p class="info" id="queue-line"></p>
 <p class="info" id="cost-line"></p>
 <fieldset class="where" id="where" hidden></fieldset>
@@ -63,6 +61,7 @@
 <div class="body" id="body" tabindex="-1" aria-live="polite"><p class="loading">Loading...</p></div>
 <div class="detail" id="detail" hidden></div>
 <div class="foot" id="foot">
+<div class="row-pop" id="row-pop" role="menu" hidden></div>
 <div class="box" id="box" hidden>
 <section class="approvals" id="approvals"></section>
 <form class="composer" id="composer" hidden>
@@ -72,7 +71,11 @@
 <label class="sr" for="ask" data-t="composer_label"></label>
 <textarea id="ask" rows="1" data-tp="composer_placeholder"></textarea>
 <div class="composer-row">
+<button type="button" class="row-btn plus" id="plus-button" aria-haspopup="menu" aria-expanded="false" data-tl="add_menu"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg></button>
+<button type="button" class="row-btn mode" id="mode-button" aria-haspopup="menu" aria-expanded="false"></button>
 <span class="grow"></span>
+<!-- A microphone goes here once voice input exists. It is shown only where voice input works. -->
+<button type="button" class="row-btn model" id="model-button" aria-haspopup="dialog"></button>
 <button type="submit" class="go" id="send" data-tl="send">
 <svg id="go-send" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
 <svg id="go-stop" aria-hidden="true" focusable="false" viewBox="0 0 16 16" hidden><rect x="4.5" y="4.5" width="7" height="7" rx="1" fill="currentColor"></rect></svg>

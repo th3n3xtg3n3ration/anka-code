@@ -999,8 +999,9 @@ while Anka is not running are not answered. Groups, forwarded and edited message
 the answers to what Anka asks. The top bar's **▾** opens the list of all your projects and their
 conversations (the ones waiting for you first; type to search; **New job** and **Open a folder**
 are at the bottom). When files changed, one pill shows "2 dosya +13 −1"; it opens the changes,
-with **Undo** and the copies. The **…** button holds the page preview, the queue, the cost, the
-mode, the model and **Appearance**. It is an app, not a page in the browser:
+with **Undo** and the copies. The **…** button holds the page preview, the queue, the cost,
+**Appearance** and **Settings** (which opens your settings file in your editor). It is an app,
+not a page in the browser:
 
 ```bash
 anka desktop ~/my-project   # the folder opens first; leave it out to pick one in the window
@@ -1010,6 +1011,13 @@ Each open project runs its own engine, the same one as `anka acp`, so approval, 
 the budget and the hiding of secrets work as in the console. Undo is the console's `/undo`.
 Spec runs are `anka spec run`. The folders you open are remembered in the Anka folder; a
 folder that no longer exists is dropped. In the console, `/desktop` opens the window too.
+
+Under the text is one row: **+** (add a file or a picture, name a project file with @, or
+a command with /), the permission mode (**Ask permission**, **Accept edits automatically** or
+**Plan mode**; a click opens them with one line each, and Shift+Tab goes to the next), the model
+in use (with **automatic** when Anka chose it), and send or stop. A picture is not offered when the
+model in use cannot see pictures. The model shown is the one that really answers, which can be
+another one when a free source took over.
 
 Finished steps fold into one grey line ("2 dosya değişti, testler geçti"); while Anka works one
 line with a dot says what it is doing. A question from Anka sits in the box, with its buttons.

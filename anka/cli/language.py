@@ -2983,6 +2983,21 @@ TURKISH: Dict[str, str] = {
     "System": "Sistem",
     "Dark": "Koyu",
     "Light": "Açık",
+    "Ask permission": "İzin iste",
+    "Ask": "İzin",
+    "Asks before changes and commands, unless a rule already allows them.": "Değişikliklerden ve komutlardan önce sorar; bir kural izin veriyorsa sormaz.",
+    "Accept edits automatically": "Düzenlemeleri otomatik kabul et",
+    "Accept edits": "Düzenlemeleri kabul et",
+    "Makes changes without asking. Commands are still asked unless a rule allows them.": "Değişiklikleri sormadan yapar. Komutlar bir kural izin vermedikçe yine sorulur.",
+    "Plan mode": "Plan modu",
+    "Changes nothing. Plans first, then asks whether to carry the plan out.": "Hiçbir şeyi değiştirmez. Önce plan yapar, sonra planın uygulansın mı diye sorar.",
+    "Add to the message": "Mesaja ekle",
+    "Add a file": "Dosya ekle",
+    "Add a picture": "Resim ekle",
+    "This model cannot see pictures": "Bu model resim göremez",
+    "Name a project file (@)": "Proje dosyasını adıyla anacak (@)",
+    "Commands (/)": "Komutlar (/)",
+    "automatic": "otomatik",
 }
 
 
