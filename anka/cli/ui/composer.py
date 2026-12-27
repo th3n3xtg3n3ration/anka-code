@@ -106,6 +106,8 @@ class ComposerState:
     queued: int = 0
     # How full the model's context is, from 0 to 1.
     context: float = 0.0
+    # The mode that plan mode was entered from: a go or Esc returns to it.
+    before_plan: str = "ask"
 
     @property
     def mode(self) -> str:
@@ -116,6 +118,8 @@ class ComposerState:
 
     @mode.setter
     def mode(self, value: str) -> None:
+        if value == "plan" and self.mode != "plan":
+            self.before_plan = self.mode
         self.interaction_mode = InteractionMode.PLAN if value == "plan" else InteractionMode.ACT
         self.approval_mode = "Autonomous" if value == "auto" else "Safe"
 

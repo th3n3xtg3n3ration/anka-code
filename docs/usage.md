@@ -283,6 +283,20 @@ same approval as an edit, and the usual undo works. A file that changed in the p
 since the copy was made, by you or by another sub-agent, is refused.
 `/agents` lists this session's sub-agents with their status. Press Esc to stop them all.
 
+### Plans: comment, then go
+
+`/plan <request>`, or Shift+Tab to plan mode, makes a plan and changes nothing. Under the
+plan its numbered steps are listed, and the box waits for you:
+
+- a line that starts with a step number, such as `2: keep the old name`, is a comment on
+  that step; any other line is a comment on the whole plan. Anka makes the plan again from
+  your comments, each one quoted as you wrote it;
+- Enter, `go`, `başla` or `uygula` carries the plan out, in the mode you had before plan mode;
+- Esc leaves the plan. Nothing is changed, and the mode goes back with one line that says so.
+
+A go holds only for the plan on the screen: a plan that changed after it needs a new go.
+Switching the mode with `/mode` or Shift+Tab drops an open plan without any work.
+
 ### Finding and going on with conversations
 
 `!command` runs on your terminal, as before, so editors and other full-screen programs work; its output

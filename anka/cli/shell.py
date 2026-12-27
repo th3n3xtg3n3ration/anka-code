@@ -49,6 +49,7 @@ from anka.agent import (
     choices,
     context_view,
     goal_check,
+    plan_comments,
     point,
     properties,
     questions,
@@ -197,6 +198,9 @@ PREVIEW_WIDTH = 120
 MAX_TITLE_CHARS = 80
 # Of a question, for the hooks that hear that Anka waits.
 MAX_ABOUT_CHARS = 500
+
+# Under a plan on the screen: how to comment on it, or go.
+PLAN_HINT = "Comment on a step with 2: text, or on the whole plan with any line. Enter or go carries it out; Esc leaves."
 
 INIT_REQUEST = """\
 Write AGENTS.md in the project folder: a short guide for coding agents that work here. Explore the
@@ -412,6 +416,9 @@ class AnkaInteractiveShell:
         # The /pr follow watches, and the repair turns they wait for by their request text.
         self._follows: List[Tuple[Any, asyncio.Future[None]]] = []
         self._follow_turns: Dict[str, Tuple[asyncio.Future[Any], float]] = {}
+        # A plan on the screen, waiting for comments or the go; and whether it is being made again.
+        self.open_plan: Optional[plan_comments.OpenPlan] = None
+        self._plan_revising = False
         self.last_report: Any = None
         # The goal of /goal, kept after it ends so that /goal can show how it went.
         self.goal: Optional[Goal] = None
@@ -464,6 +471,8 @@ class AnkaInteractiveShell:
         self.screen.on_background = self.agent.toolbox.background_now
         self.screen.on_details = self.view.show_details
         self.screen.on_mode = self._mode_changed
+        self.screen.plan_open = lambda: self.open_plan is not None
+        self.screen.on_plan_leave = self._plan_leave
         self.screen.set_title(f"Anka · {self.root_path.name}")
         try:
             asyncio.run(self._run_screen())
@@ -550,7 +559,11 @@ class AnkaInteractiveShell:
         if self._work is None:
             self._inbox.put_nowait(text)
             return
-        if self.agent.turn is not None and not text.startswith(("/", "!")):
+        if (
+            self.agent.turn is not None
+            and not self._plan_revising
+            and not text.startswith(("/", "!"))
+        ):
             self.screen.waiting.append(text)  # The agent picks it up.
         else:
             self._inbox.put_nowait(text)
@@ -558,7 +571,8 @@ class AnkaInteractiveShell:
 
     async def _handle_and_report(self, text: str) -> None:
         self.screen.outcome = Status()
-        self.screen.echo(text)
+        if text:  # An empty Enter only carries out an open plan.
+            self.screen.echo(text)
         self.console.print()
         self.last_report = None
         waiting = self._follow_turns.pop(text, None)  # A repair of /pr follow, and its budget.
@@ -618,6 +632,14 @@ class AnkaInteractiveShell:
         if text.lower() in {"exit", "quit", ":q"}:
             if await self._may_leave():
                 raise ExitConsole
+            return
+        if self.open_plan is not None:
+            if self.state.mode != "plan":  # Left by a mode change: nothing is carried out.
+                self.open_plan = None
+            elif not text.startswith(("/", "!")):
+                await self._plan_line(text)
+                return
+        if not text:  # Only an open plan takes an empty Enter.
             return
         if text.startswith("!"):
             await self._run_shell(text[1:].strip())
@@ -897,7 +919,7 @@ class AnkaInteractiveShell:
         self._show_choices(report.choices)
         self.notifier.turn_ended(report.seconds, of_turn(report))
         if mode == "plan" and self.state.mode == "plan" and report.text:
-            await self._offer_plan()
+            self._open_plan(report.text)
         skill_console.suggest(self, report)
         if report.console is not None and report.status == "done":
             # "Try again" and "copy that" are about what came before this request.
@@ -977,19 +999,54 @@ class AnkaInteractiveShell:
             )
             self.console.print(f"[dim]{escape(said)}[/dim]")
 
-    async def _offer_plan(self) -> None:
-        self.console.print()
-        choice = await self.screen.choose_async(
-            t("Carry out this plan?"),
-            [
-                Option("ask", t("Yes, and ask before each edit"), key="y"),
-                Option("auto", t("Yes, edit without asking"), key="a"),
-                Option("", t("Not yet, keep planning"), key="n"),
-            ],
-        )
-        if choice:
-            self.state.mode = choice
-            await self._run_agent("Carry out the plan.", mode=choice)
+    def _open_plan(self, text: str) -> None:
+        """The plan waits on the screen: its steps are listed, and the box takes comments or the go."""
+        self.open_plan = plan_comments.OpenPlan(text, self.state.before_plan)
+        for number, step in enumerate(self.open_plan.steps, start=1):
+            self.console.print(Text(f"  {number}. {printable(step)}", LOOK.muted))
+        self.console.print(Text(t(PLAN_HINT), LOOK.muted))
+
+    async def _plan_line(self, text: str) -> None:
+        """A line while a plan is open: the go, or a comment that makes the plan again."""
+        if text.strip().lower() in plan_comments.GO_WORDS:
+            await self._plan_go()
+            return
+        plan = self.open_plan
+        assert plan is not None
+        step, body = plan_comments.parse_comment(text)
+        try:
+            plan.add(step, body)
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
+        self.console.print(Text(t("Making the plan again with your comments."), LOOK.muted))
+        self._plan_revising = True
+        try:
+            await self._run_agent(plan.request(), mode="plan", typed="")
+        finally:
+            self._plan_revising = False
+
+    async def _plan_go(self) -> None:
+        """The go: the plan is carried out in the mode the user had before plan mode."""
+        plan = self.open_plan
+        assert plan is not None
+        self.open_plan = None
+        plan.approve()
+        if not plan.may_run():
+            raise RuntimeError(
+                t("The plan changed after your go, so nothing was carried out. Say go again")
+            )
+        self.state.mode = plan.return_mode
+        self.console.print(Text(t("Carrying out the plan."), LOOK.muted))
+        await self._run_agent("Carry out the plan.", mode=plan.return_mode)
+
+    def _plan_leave(self) -> None:
+        """Esc: the plan is dropped and nothing was changed; the mode goes back as well."""
+        plan = self.open_plan
+        if plan is None:
+            return
+        self.open_plan = None
+        self.state.mode = plan.return_mode
+        self.console.print(Text(t("Plan left. Nothing was changed."), LOOK.muted))
 
     def _stop_asking(self) -> None:
         self.state.mode = "auto"

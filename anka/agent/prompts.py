@@ -93,8 +93,9 @@ MODE_NOTES = {
     "searching and reading this project; you cannot change or run anything. Answer in a few "
     "sentences or a short list, with path:line for every fact, and say what you could not find. "
     "Nobody can answer questions.]",
-    "plan": "[Plan mode is on: change nothing. Explore the project, then present a short plan of "
-    "the steps and files, and end by asking whether to carry it out.]",
+    "plan": "[Plan mode is on: change nothing. Explore the project, then present a short plan: "
+    "numbered steps, one line each, with the files they touch. Do not ask whether to carry it "
+    "out: the user comments on the steps, or says go.]",
     "unattended": "[Nobody can answer questions during this task: decide yourself and finish it. "
     "You work on a copy of the project without its Git history. Commands run in the sandbox, so "
     "there is no network and nothing can be installed. When you are done, your changes are tested "
