@@ -2599,7 +2599,9 @@ TURKISH: Dict[str, str] = {
     "… {count} characters before are left out": "… öncesindeki {count} karakter gösterilmiyor",
     "… {count} characters after are left out": "… sonrasındaki {count} karakter gösterilmiyor",
 
-    # Backup (anka/cli/backup_cmd.py)
+    # Backup and log (anka/cli/backup_cmd.py, log_cmd.py)
+    "No error is recorded in {path}": "Şurada kayıtlı bir hata yok: {path}",
+    "Anka has recorded nothing yet in {path}": "Anka {path} içine henüz hiçbir şey kaydetmedi",
     "Backup of {when}:": "{when} tarihli yedek:",
     "Backup written: {path}": "Yedek yazıldı: {path}",
     "{count} in it, about {size}.": "İçinde {count}, yaklaşık {size}.",
