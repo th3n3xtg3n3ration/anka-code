@@ -2030,6 +2030,26 @@ These environment variables change the settings and files:
 
 Provider keys can be given by variable too; see [Models and keys](#models-and-keys).
 
+### Backup and the log
+
+`anka backup [FILE]` writes one zip file with your settings, notes, helpers, recipes, own agents,
+commands, skills and conversations. `--no-conversations` leaves the conversations out. The file never
+holds keys, tokens, credential files, lock files or the trust you gave to projects; a file whose text
+holds something that looks like a key is left out, and the command names it. Conversations may hold
+private text, so keep the file as private as they are. The file is 0600 and is never written over.
+
+`anka backup --restore FILE` shows which files would be added or changed, asks, and first saves the
+present state as a backup in `backups/` of your Anka folder. A backup from elsewhere is checked before
+anything is written: names that climb out of the folder, links, unknown names, wrong checksums and
+zip bombs are refused. Settings that make Anka run something or send data (hooks, MCP servers,
+sandbox hosts, language servers, checks and commands, endpoints, search) are listed by name and set
+only after a separate yes, default no. `--yes` skips the question about files only.
+
+`anka log [--errors] [--lines N]` shows what Anka recorded about its runs: when each run started and
+ended with its exit code, and the warnings and errors of its own parts. It holds no requests, answers,
+file contents, command arguments or keys, and no tracebacks. The file is `anka.log` in your Anka
+folder, kept at 1 MB with one older part. Send it with a bug report.
+
 ## REST API
 
 Install the API dependencies:
