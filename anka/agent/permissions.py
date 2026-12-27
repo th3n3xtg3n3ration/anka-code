@@ -72,8 +72,22 @@ SPANS = {"": 0, "hour": 3600, "day": 86400, "hours": 4 * 3600, "chat": 0}
 SANDBOX_RULE = "sandbox:write"
 # Time never runs back in the record: a clock set back gives no rule a longer life.
 SAVE_EVERY = 60.0
-# A new rule for good is noted for this long before it counts; see Permissions.allows.
+# A rule the user chooses to try first is noted for this long before it counts; see try_rule.
 TRIAL_SECONDS = 7 * 86400
+# The kinds of rule that command_rule, fetch_rule and the other builders make.
+KINDS = {
+    "read",
+    "write",
+    "net",
+    "full",
+    "fetch",
+    "mcp",
+    "program",
+    "format",
+    "search",
+    "folder",
+    "sandbox",
+}
 
 
 def clock() -> float:
@@ -151,25 +165,27 @@ class Permissions:
         self._load()  # Another window may have taken it back.
         if rule not in self.rules:
             return False
+        ends = self.until.get(rule)
+        # A timed yes counts even while the rule is on trial: the user said yes just now.
+        if ends is not None and ends > self._now():
+            return True
         if rule in self.trial:
             if self._now() < self.trial[rule]:
                 # Noted, not allowed: the user sees what the rule would have done.
                 self.shadow[rule] = self.shadow.get(rule, 0) + 1
                 self._save()
-                return False
-            return False  # Its trial is over: the user is asked, and a yes again makes it count.
-        ends = self.until.get(rule)
-        return ends is None or ends > self._now()
+            return False  # On trial, or its trial is over: the user is asked, and a yes counts.
+        return ends is None
 
     def remaining(self, rule: str) -> float:
         """Seconds left for a rule that ends; 0 for one that is forever or gone."""
         ends = self.until.get(rule)
         return max(0.0, ends - self._now()) if ends is not None and self.allows(rule) else 0.0
 
-    def grant(self, rule: str, span: str = "", trial: bool = True) -> None:
+    def grant(self, rule: str, span: str = "") -> None:
         """Remember a rule: forever (""), for an hour, a day, or until this run of Anka ends.
 
-        A rule for good is on trial for a week, unless the user chose it as a whole folder.
+        A yes counts at once. A rule the user wants tried first goes through try_rule.
         """
         if span not in SPANS:
             raise ValueError(f"unknown span {span!r}")
@@ -181,28 +197,43 @@ class Permissions:
             return
         self._load()
         if span == "":
-            self._grant_for_good(rule, trial)
+            self._grant_for_good(rule)
+        elif rule in self.rules and rule not in self.until and rule not in self.trial:
+            return  # Forever already: a shorter span must not take it back.
         else:
-            if rule in self.trial or (rule in self.rules and rule not in self.until):
-                return  # Forever already, or on trial: a shorter span must not take it back.
-            self.until[rule] = self._now() + SPANS[span]
+            # Never shorter than a timed grant already kept.
+            self.until[rule] = max(self.until.get(rule, 0.0), self._now() + SPANS[span])
         if rule not in self.rules:
             self.rules.append(rule)
         self._save()
 
-    def _grant_for_good(self, rule: str, trial: bool) -> None:
-        """A new rule for good is tried for a week first; a yes after that makes it count."""
+    def _grant_for_good(self, rule: str) -> None:
         if rule in self.trial:
-            if self._now() >= self.trial[rule]:  # The trial is over: this yes is the confirmation.
+            # Still on trial: nothing changes. Once it is over, this yes is what makes it count.
+            if self._now() >= self.trial[rule]:
                 del self.trial[rule]
                 self.shadow.pop(rule, None)
             self.until.pop(rule, None)
             return
         if rule in self.rules and rule not in self.until:
-            return  # Already for good, and not on trial.
+            return  # Already for good.
         self.until.pop(rule, None)
-        if trial:
-            self.trial[rule] = self._now() + TRIAL_SECONDS
+
+    def try_rule(self, rule: str) -> None:
+        """The user chooses to try a rule for a week first: it is noted, asked about, and counts after a yes."""
+        if not rule or rule.partition(":")[0] not in KINDS or ":" not in rule:
+            raise ValueError("not a rule Anka knows")
+        self._load()
+        if rule in self.rules and rule not in self.until and rule not in self.trial:
+            raise ValueError("already allowed for good")
+        if rule in self.trial:
+            return
+        self.until.pop(rule, None)
+        if rule not in self.rules:
+            self.rules.append(rule)
+        self.trial[rule] = self._now() + TRIAL_SECONDS
+        self.shadow.pop(rule, None)
+        self._save()
 
     def trial_state(self, rule: str) -> Optional[Tuple[int, float]]:
         """While a new rule is on trial: how many steps it would have allowed, and days left."""

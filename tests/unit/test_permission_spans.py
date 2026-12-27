@@ -22,7 +22,7 @@ from anka.execution.checkpoint import CheckpointStore
 HOUR = 3600
 DAY = 86400
 TRIAL = permissions.TRIAL_SECONDS
-RULE = "command:pytest -q"
+RULE = "write:pytest -q"
 
 
 class Clock:
@@ -65,8 +65,8 @@ def test_a_rule_granted_for_a_day_counts_for_a_day(clock, project):
 
 
 def confirmed(clock, project, rule):
-    """A rule for good, past its week of trial: the user says yes again, after the week."""
-    Permissions(project).grant(rule)
+    """A rule the user tried for a week: after the week, a yes makes it count."""
+    Permissions(project).try_rule(rule)
     clock.now += TRIAL + 1
     Permissions(project).grant(rule)
     return Permissions(project)
@@ -79,13 +79,12 @@ def test_a_rule_for_good_stays_after_a_shorter_grant_for_the_same_rule(clock, pr
     assert Permissions(project).allows(RULE)
 
 
-def test_a_forever_grant_after_a_timed_one_is_tried_for_a_week_first(clock, project):
+def test_a_forever_yes_after_a_timed_one_counts_at_once(clock, project):
     Permissions(project).grant(RULE, "hour")
     Permissions(project).grant(RULE)
     clock.now += 2 * HOUR
-    assert not Permissions(project).allows(RULE)  # The hour is over, and the trial has begun.
-    clock.now += TRIAL
-    assert not Permissions(project).allows(RULE)  # Then the user is asked once more.
+    assert Permissions(project).allows(RULE)
+    assert Permissions(project).trial_state(RULE) is None
 
 
 def test_for_this_run_is_kept_in_memory_only(clock, project):
@@ -149,8 +148,8 @@ def test_broken_rules_in_the_file_count_for_nothing(clock, project):
         json.dumps(
             {
                 "project": permitted.key,
-                "rules": [RULE, "command:ls"],
-                "until": {RULE: "soon", "command:ls": True},
+                "rules": [RULE, "read:ls"],
+                "until": {RULE: "soon", "read:ls": True},
                 "seen": "later",
             }
         ),
@@ -180,7 +179,7 @@ def test_an_interrupted_write_keeps_the_old_file_whole(clock, project, monkeypat
     breaking = pytest.MonkeyPatch()
     breaking.setattr(permissions, "atomic_write", broken)
     with pytest.raises(OSError):
-        permitted.grant("command:ls", "day")
+        permitted.grant("read:ls", "day")
     breaking.undo()
     assert permitted.path.read_bytes() == before
     assert Permissions(project).allows(RULE)
@@ -190,8 +189,8 @@ def test_the_time_left_is_shown_for_a_timed_rule(clock, project):
     Permissions(project).grant(RULE, "hour")
     clock.now += 600
     assert Permissions(project).remaining(RULE) == HOUR - 600
-    confirmed(clock, project, "command:ls")
-    assert Permissions(project).remaining("command:ls") == 0.0
+    confirmed(clock, project, "read:ls")
+    assert Permissions(project).remaining("read:ls") == 0.0
 
 
 class Answers(AgentEvents):
@@ -225,9 +224,9 @@ async def test_a_request_that_cannot_be_taken_back_is_never_kept(clock, project)
     assert not Permissions(project).allows(RULE)
 
 
-def test_a_new_rule_for_good_is_noted_for_a_week_and_does_not_count(clock, project):
+def test_a_rule_tried_first_is_noted_for_a_week_and_does_not_count(clock, project):
     permitted = Permissions(project)
-    permitted.grant(RULE)
+    permitted.try_rule(RULE)
     for _ in range(3):
         assert not Permissions(project).allows(RULE)
     shadow, days = Permissions(project).trial_state(RULE)
@@ -237,7 +236,7 @@ def test_a_new_rule_for_good_is_noted_for_a_week_and_does_not_count(clock, proje
 
 
 def test_a_yes_during_the_trial_changes_nothing(clock, project):
-    Permissions(project).grant(RULE)
+    Permissions(project).try_rule(RULE)
     before = Permissions(project).trial[RULE]
     clock.now += DAY
     Permissions(project).grant(RULE)
@@ -245,7 +244,7 @@ def test_a_yes_during_the_trial_changes_nothing(clock, project):
 
 
 def test_after_the_trial_the_rule_waits_for_a_yes(clock, project):
-    Permissions(project).grant(RULE)
+    Permissions(project).try_rule(RULE)
     clock.now += TRIAL + 1
     assert not Permissions(project).allows(RULE)  # Asked, not allowed: the user decides.
     assert Permissions(project).trial_state(RULE) == (0, 0.0)
@@ -265,7 +264,7 @@ def test_a_rule_kept_before_trials_existed_still_counts(clock, project):
 
 def test_a_trial_that_a_clock_set_back_does_not_end_early(clock, project):
     start = clock.now
-    Permissions(project).grant(RULE)
+    Permissions(project).try_rule(RULE)
     clock.now -= 3 * DAY  # Set back: the week is still measured from the last time seen.
     assert not Permissions(project).allows(RULE)
     clock.now = start + TRIAL - 10
@@ -284,14 +283,37 @@ def test_a_broken_trial_time_is_over_and_asks_again(clock, project):
 
 def test_revoking_a_rule_on_trial_removes_its_trial(clock, project):
     permitted = Permissions(project)
-    permitted.grant(RULE)
+    permitted.try_rule(RULE)
     permitted.revoke(RULE)
     assert RULE not in Permissions(project).trial and not Permissions(project).allows(RULE)
 
 
-async def test_an_always_for_a_command_starts_its_trial(clock, project):
+async def test_an_always_for_a_command_counts_at_once(clock, project):
     box = Toolbox(project, AgentEvents())
     request = Approval("command", "Run this command?", "pytest -q", rule=RULE)
     box._grant(request, Decision(True, always=True), RULE)
+    assert Permissions(project).allows(RULE)
+    assert Permissions(project).trial_state(RULE) is None
+
+
+def test_a_timed_yes_counts_beside_a_trial_and_the_trial_goes_on(clock, project):
+    Permissions(project).try_rule(RULE)
+    Permissions(project).grant(RULE, "hour")
+    assert Permissions(project).allows(RULE)
+    clock.now += HOUR + 1
     assert not Permissions(project).allows(RULE)
-    assert Permissions(project).trial_state(RULE) == (1, 7.0)  # The check above is one step.
+    assert Permissions(project).trial_state(RULE) is not None
+
+
+def test_trying_a_rule_that_is_allowed_for_good_is_refused(clock, project):
+    Permissions(project).grant(RULE)
+    with pytest.raises(ValueError):
+        Permissions(project).try_rule(RULE)
+    assert Permissions(project).allows(RULE)
+
+
+def test_trying_something_that_is_no_rule_is_refused(clock, project):
+    with pytest.raises(ValueError):
+        Permissions(project).try_rule("nonsense:x")
+    with pytest.raises(ValueError):
+        Permissions(project).try_rule("")

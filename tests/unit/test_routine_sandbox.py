@@ -61,7 +61,7 @@ def turn_for(root):
 
 
 def test_a_few_hours_last_four_hours(clock, project):
-    Permissions(project).grant(SANDBOX_RULE, "hours", trial=False)
+    Permissions(project).grant(SANDBOX_RULE, "hours")
     clock.now += HOURS - 1
     assert Permissions(project).allows(SANDBOX_RULE)
     clock.now += 2
@@ -69,13 +69,13 @@ def test_a_few_hours_last_four_hours(clock, project):
 
 
 def test_the_time_left_is_known_for_the_notice(clock, project):
-    Permissions(project).grant(SANDBOX_RULE, "hours", trial=False)
+    Permissions(project).grant(SANDBOX_RULE, "hours")
     clock.now += 3600
     assert Permissions(project).remaining(SANDBOX_RULE) == HOURS - 3600
 
 
 def test_the_routine_grant_is_for_this_project_only(clock, project, tmp_path):
-    Permissions(project).grant(SANDBOX_RULE, "hours", trial=False)
+    Permissions(project).grant(SANDBOX_RULE, "hours")
     other = tmp_path / "other"
     other.mkdir()
     assert not Permissions(other).allows(SANDBOX_RULE)
@@ -111,7 +111,7 @@ async def test_a_yes_for_the_routine_answer_keeps_it_for_the_hours_and_skips_the
 
 
 async def test_a_full_access_command_is_asked_even_with_the_routine_rule(clock, project):
-    Permissions(project).grant(SANDBOX_RULE, "hours", trial=False)
+    Permissions(project).grant(SANDBOX_RULE, "hours")
     events = Answers(Decision(False, reason="no"))
     box = Toolbox(project, events)
     await box.call(
@@ -132,7 +132,7 @@ async def test_a_command_that_cannot_be_taken_back_is_asked_each_time(clock, pro
 
 
 async def test_after_the_hours_the_question_comes_back(clock, project):
-    Permissions(project).grant(SANDBOX_RULE, "hours", trial=False)
+    Permissions(project).grant(SANDBOX_RULE, "hours")
     clock.now += HOURS + 1
     events = Answers(Decision(False, reason="no"))
     box = Toolbox(project, events)
@@ -145,7 +145,7 @@ async def test_after_the_hours_the_question_comes_back(clock, project):
 
 def test_a_routine_rule_is_not_taken_by_a_clock_set_back(clock, project):
     start = clock.now
-    Permissions(project).grant(SANDBOX_RULE, "hours", trial=False)
+    Permissions(project).grant(SANDBOX_RULE, "hours")
     clock.now = start + HOURS + 1
     assert not Permissions(project).allows(SANDBOX_RULE)
     clock.now = start  # Set back: the time already seen still counts.

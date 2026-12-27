@@ -203,9 +203,7 @@ async def test_always_is_remembered_outside_the_project_and_modes_apply(project,
     editor.choose(question, "always")
     assert (await editor.answer(turn))["result"] == {"stopReason": "end_turn"}
     store = Permissions(project)
-    # A new "always" is kept, but tried for a week before it counts (see permissions.py).
-    assert store.trial_state("full:echo hi") is not None
-    assert not store.allows("full:echo hi")
+    assert store.allows("full:echo hi")
     assert config_root() in store.path.parents and project not in store.path.parents
     assert not [path for path in project.rglob("*") if "permission" in path.name]
 
