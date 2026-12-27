@@ -2132,7 +2132,7 @@ TURKISH: Dict[str, str] = {
     "Worked for {time}": "{time} çalıştı",
     "{count} step": "{count} adım",
     "{count} steps": "{count} adım",
-    "tests ran, no count shown": "testler çalıştı, sayı gösterilmedi",
+    "tests ran": "testler çalıştı",
     "Now": "Şu an",
     "Changes": "Değişiklikler",
     "Task queue": "Görev sırası",

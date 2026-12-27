@@ -1722,7 +1722,7 @@
 "Worked for {time}": "{time} 동안 작업함",
 "{count} step": "{count}단계",
 "{count} steps": "{count}단계",
-"tests ran, no count shown": "테스트가 실행됨, 개수 표시 없음",
+"tests ran": "테스트 실행됨",
 "Now": "지금",
 "Changes": "변경 사항",
 "Task queue": "작업 대기열",

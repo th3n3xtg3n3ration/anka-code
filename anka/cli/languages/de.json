@@ -1722,7 +1722,7 @@
 "Worked for {time}": "Gearbeitet: {time}",
 "{count} step": "{count} Schritt",
 "{count} steps": "{count} Schritte",
-"tests ran, no count shown": "Tests liefen, keine Anzahl angezeigt",
+"tests ran": "Tests liefen",
 "Now": "Jetzt",
 "Changes": "Änderungen",
 "Task queue": "Aufgabenwarteschlange",

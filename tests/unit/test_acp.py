@@ -16,6 +16,7 @@ import pytest
 from anka.agent import Approval
 from anka.agent.permissions import Permissions
 from anka.cli import acp
+from anka.desktop.api import Api
 from anka.workspace import config_root
 from tests.scripted import MODEL, ScriptedGateway, call
 from tests.unit.test_agent import needs_sandbox
@@ -547,3 +548,21 @@ async def test_a_question_during_an_editor_turn_is_answered_without_tools(projec
     assert "Because the edit was asked for." in said
     assert editor.gateway.requests[1].tools == []  # The answer is words only.
     assert "return sum(items)" in (project / "cart.py").read_text(encoding="utf-8")
+
+
+def test_what_anka_does_between_words_is_told_apart_from_a_thought(monkeypatch):
+    sent, shown = [], []
+    listener = SimpleNamespace(notify=lambda _method, params: sent.append(params["update"]))
+    events = acp.EditorEvents(listener, Path("/project"))
+    events.session = SimpleNamespace(id="s", mode="ask")
+    events.working("Checking the code")
+    events.stream("reasoning", "hm")
+    # Another editor shows it as before; our window takes it as its line of the work.
+    assert [item["sessionUpdate"] for item in sent] == ["agent_thought_chunk"] * 2
+    window = SimpleNamespace(_emit=shown.append)
+    for update in sent:
+        Api._update(window, "c", update)
+    assert [(item["type"], item["text"]) for item in shown] == [
+        ("working", "Checking the code"),
+        ("thought", "hm"),
+    ]

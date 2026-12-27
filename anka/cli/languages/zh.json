@@ -1722,7 +1722,7 @@
 "Worked for {time}": "工作了 {time}",
 "{count} step": "{count} 步",
 "{count} steps": "{count} 步",
-"tests ran, no count shown": "已运行测试，未显示数量",
+"tests ran": "已运行测试",
 "Now": "当前",
 "Changes": "更改",
 "Task queue": "任务队列",

@@ -299,6 +299,8 @@
       return
     }
     const log = logOf(event.conversation)
+    // What Anka does between the model's words, such as checking the code; the next event ends it.
+    log.working = event.type === 'working' ? event.text : ''
     switch (event.type) {
       case 'user':
         log.items.push({ type: 'user', text: event.text })
@@ -511,7 +513,8 @@
       )
     }
     if (item.type === 'end') {
-      return node('p', { class: 'end', text: item.reason === 'end_turn' ? t('turn_done') : t('turn_stopped') })
+      // An answer that is there needs no "done" under it; a stop is said.
+      return item.reason === 'end_turn' ? null : node('p', { class: 'end', text: t('turn_stopped') })
     }
     if (item.type === 'failed') {
       return node('p', { class: 'error', role: 'alert', text: t('turn_failed', { error: item.error }) })
@@ -809,6 +812,11 @@
   // What a test run said at its end. Only a number the output shows is counted.
   const testCounts = (step) => {
     const text = step.result || step.output || ''
+    const ran = /^Ran (\d+) tests? in /m.exec(text) // Python's unittest says it in its own way.
+    if (ran) {
+      const wrong = [...text.matchAll(/\b(?:failures|errors)=(\d+)/g)].reduce((sum, found) => sum + Number(found[1]), 0)
+      return { passed: Number(ran[1]) - wrong, failed: wrong, known: true }
+    }
     const passed = countIn(text, 'passed')
     const failed = countIn(text, 'failed')
     return { passed: passed || 0, failed: failed || 0, known: passed !== null || failed !== null }
@@ -961,7 +969,7 @@
       'button',
       { type: 'button', class: 'activity-line', 'aria-expanded': String(open), 'data-key': key, onclick: () => toggle(key, false) },
       node('span', { class: 'dot', 'aria-hidden': 'true' }),
-      node('span', { class: 'parts', text: log.pending.length ? t('state_waiting') : now ? actionWords(now) : t('thinking') }),
+      node('span', { class: 'parts', text: log.pending.length ? t('state_waiting') : now ? actionWords(now) : log.working || t('thinking') }),
     )
     // A question in the input box already says what is waited for.
     if (!open && log.pending.length) return ''
@@ -1860,7 +1868,8 @@
     const root = currentRoot()
     list.forEach((line, index) => {
       if (line.kind === '@') {
-        rows.push(node('div', { class: 'diff-line hunk' }, node('span', { class: 'n' }), node('span', { class: 'sign' }), node('span', { class: 'code', text: line.text })))
+        if (!index) return // The line numbers say where it begins.
+        rows.push(node('div', { class: 'diff-line hunk' }, node('span', { class: 'n' }), node('span', { class: 'sign' }), node('span', { class: 'code', text: '\u22ef' })))
         return
       }
       const kind = line.kind === '+' || line.kind === '-' ? line.kind : ' '
@@ -2152,11 +2161,15 @@
     ]
   }
 
-  const proofCard = (proof) =>
-    node(
-      'section',
-      { class: 'proof', 'aria-label': t('proof_title') },
-      node('h2', { text: t('proof_title') }),
+  // One line that says the most important thing; a click shows all that was checked.
+  const proofCard = (proof) => {
+    const first = proof.items.find((item) => item.state === 'warning') || proof.items[0]
+    return node(
+      'details',
+      { class: 'proof', 'aria-label': t('proof_title'), ...remembered('proof') },
+      first
+        ? node('summary', { class: first.state, 'data-mark': PROOF_MARKS[first.state] || '', text: first.text })
+        : node('summary', { text: t('proof_title') }),
       node(
         'ul',
         {},
@@ -2196,6 +2209,7 @@
           )
         : '',
     )
+  }
 
   // The proof of a conversation that ended is asked for once, when it is shown.
   const ensureProof = (id, log) => {
