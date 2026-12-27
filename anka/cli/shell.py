@@ -79,6 +79,7 @@ from anka.cli import (
     log_cmd,
     look_setting,
     mcp_console,
+    outdated,
     packages_cmd,
     parts_console,
     recipe_console,
@@ -3696,6 +3697,15 @@ class AnkaInteractiveShell:
         if words == "undo":
             await self._config_undo_now()
             return
+        if words == "outdated":
+            lines, problems = await asyncio.to_thread(outdated.scan)
+            for line in lines or [t("No saved setting holds an old default.")]:
+                self.console.print(Text(printable(line)))
+            for problem in problems:
+                self.console.print(Text(printable(problem), style="red"))
+            return
+        if words:
+            key, _, text = words.partition(" ")
         if words:
             key, _, text = words.partition(" ")
             if not text.strip():

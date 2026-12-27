@@ -287,7 +287,7 @@ COMMAND_LIST = (
         "/config",
         "Configuration files and limits; a setting changes with its new value, undo takes it back",
         "Settings",
-        "[KEY [VALUE] | undo]",
+        "[KEY [VALUE] | undo | outdated]",
         anytime=True,
     ),
     Command("/doctor", "Diagnose the installation", "Settings"),

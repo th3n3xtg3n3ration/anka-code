@@ -2828,6 +2828,7 @@ TURKISH: Dict[str, str] = {
     "No release is listed in the changelog": "Değişiklik günlüğünde hiçbir sürüm listelenmiyor",
     "No notes for version {version}. Listed: {known}": "{version} sürümü için not yok. Listelenenler: {known}",
     "report for a bug": "hata için rapor",
+    "No saved setting holds an old default.": "Kayıtlı hiçbir ayar eski bir varsayılanı tutmuyor.",
     "Backup of {when}:": "{when} tarihli yedek:",
     "Backup written: {path}": "Yedek yazıldı: {path}",
     "{count} in it, about {size}.": "İçinde {count}, yaklaşık {size}.",

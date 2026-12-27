@@ -208,6 +208,7 @@ Each step appears above a prompt that stays open.
 | `/theme [name]` | Colors, mascot and look (`system`, `dark` or `light`), with a preview. `system` follows the terminal's background when the terminal says it, else it uses colors that read on white and on black. `/theme light` or "make it light" changes the look only; a look that this version cannot save lasts for the console's session |
 | `/language [code]` | Language of the console: `en`, `tr`, `de`, `es`, `fr`, `it`, `pt`, `ru`, `zh`, `ja`, `ko` |
 | `/login [provider]` | Save a provider API key |
+| `/config outdated` | Saved settings that still hold a default an earlier version had; each is named with the version that changed it |
 | `/changes [VERSION]` | What changed in a release, from the changelog; the newest by default. Only a copy with its repository has the changelog; otherwise it names where it is published |
 | `/bugreport [FILE]` | A redacted report to attach to a bug: shown first, written to a file, nothing sent |
 | `/logout provider` | Remove a saved API key from this computer, after a yes. An environment variable with the key is only named: remove it in your shell |
@@ -2308,6 +2309,11 @@ home folder unless you name a file.
 bug: the version, the system, whether git is found, and the last lines of `anka.log`. Keys are masked
 and your home folder shows as `~`. The text is shown in full first, then written to a file in your
 Anka folder, or to FILE. Nothing is sent: you attach the file to the bug report yourself.
+
+`anka config outdated` (and `/config outdated`) lists the saved settings, in your file and the project's, that
+still hold a default an earlier version had. Only an exact match counts, so `true` is not taken for `1`.
+The list is empty today: no default of a current setting has changed yet. It lists nothing else and changes
+nothing; a broken settings file is named and the command exits with 1.
 
 `anka changes [VERSION]` prints the notes of one release, `0.38.0` or `v0.38.0`, or of the newest one
 when no version is given. It exits with 1 for an unknown version and lists the known ones. The notes come

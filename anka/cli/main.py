@@ -50,6 +50,7 @@ from anka.cli import (
     copy_cmd,
     language,
     log_cmd,
+    outdated,
     packages_cmd,
     plugins,
     recipe,
@@ -491,6 +492,16 @@ def _config_set_cli(words: List[str]) -> None:
     make_console().print(Text(f"{key}: {change.old} → {change.new}"))
 
 
+def _config_outdated_cli() -> None:
+    lines, problems = outdated.scan()
+    for line in lines or [t("No saved setting holds an old default.")]:
+        typer.echo(printable(line))
+    for problem in problems:
+        typer.echo(printable(problem), err=True)
+    if problems:
+        raise typer.Exit(1)
+
+
 def _config_show_cli(key: str) -> None:
     try:
         file_settings.check_key(key)
@@ -853,6 +864,9 @@ if HAS_TYPER:
         ),
     ) -> None:
         """Show which settings and files are in use, or change one of them."""
+        if words and words[0] == "outdated":
+            _config_outdated_cli()
+            return
         if words and words[0] == "set":
             _config_set_cli(words[1:])
             return
