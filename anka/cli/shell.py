@@ -3649,15 +3649,24 @@ class AnkaInteractiveShell:
             "program": t("keeps running, outside the sandbox"),
             "format": t("formats changed files"),
             "search": t("web search"),
+            "folder": t("files directly in this folder, without asking"),
         }
         options = [
-            Option(rule, rule.partition(":")[2][:60], t(meanings.get(rule.partition(":")[0], "")))
+            Option(rule, rule.partition(":")[2][:60], self._rule_hint(rule, meanings))
             for rule in self.permissions.rules
         ]
         rule = await self.screen.choose_async(t("Allowed without asking. Take one back?"), options)
         if rule:
             self.permissions.revoke(rule)
             self.console.print(f"[green]✓[/green] {t('Anka will ask again.')}")
+
+    def _rule_hint(self, rule: str, meanings: Dict[str, str]) -> str:
+        """What a kept rule allows, and how long it has left if it is not for good."""
+        hint = t(meanings.get(rule.partition(":")[0], ""))
+        minutes = int(self.permissions.remaining(rule) // 60) + 1
+        if self.permissions.remaining(rule):
+            hint = f"{hint} · {t('{minutes} min left', minutes=minutes)}".strip(" ·")
+        return hint
 
     async def _command_config(self, argument: str) -> None:
         words = argument.strip()

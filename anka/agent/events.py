@@ -27,6 +27,8 @@ class Approval:
     needs_user: bool = False
     # Whether "always" may be kept at all: not for what cannot be taken back.
     remember: bool = True
+    # The folder of the file, when "always in this folder" may be offered; empty otherwise.
+    folder: str = ""
 
 
 @dataclass
@@ -37,6 +39,8 @@ class Decision:
     always: bool = False
     # How long "always" lasts: "" for good, "hour", "day", or "chat" for this run of Anka.
     span: str = ""
+    # The user said yes for every file in the folder of the request, from now on.
+    folder: bool = False
     # Why the user said no, in their own words; the work goes on with it.
     reason: str = ""
 

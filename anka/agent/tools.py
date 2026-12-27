@@ -401,6 +401,11 @@ def _asked_about_data(verdict: Verdict, url: str) -> Verdict:
     return verdict
 
 
+def _folder_rule(folder: str) -> str:
+    """What "always in this folder" keeps: the files directly in one folder of the project."""
+    return f"folder:{folder}"
+
+
 @dataclass
 class ToolOutcome:
     """A tool's result for the model, and what the interface may show about it."""
@@ -1421,6 +1426,9 @@ class Toolbox(WorkspaceTools):
             rule="edits",
             needs_user=change.after is None,  # A deletion of data.
         )
+        folder = str(PurePosixPath(relative).parent)
+        if after is not None and folder != ".":
+            question.folder = f"{folder}/"
         review = None
         if after is not None:
             old = (before or b"").decode("utf-8", errors="replace")
@@ -1432,21 +1440,28 @@ class Toolbox(WorkspaceTools):
             )
         if review is not None and review.lines():
             question.detail = "\n".join(review.lines())
+        if verdict.level == "ask":
+            question.folder = ""  # What a rule asks about each time is not kept for a folder.
         refused = await self._rule_question(verdict, turn, question)
         if refused is not None:
             return refused
         asked = verdict.level == "ask" or (turn.mode == "ask" and verdict.level != "allow")
         flagged = review is not None and review.alerts and verdict.level != "ask"
-        if flagged:  # A look-alike or a known hole is asked about, whatever the rules allow.
+        if flagged:
+            question.folder = ""  # A warning is not kept for a folder either.  # A look-alike or a known hole is asked about, whatever the rules allow.
             decision = await self._approve(question)
             if not decision.allowed:
                 return _declined(change=change, reason=decision.reason)
             asked = True
+        if asked and verdict.level != "ask" and not flagged and question.folder:
+            asked = not self.permissions.allows(_folder_rule(question.folder))
         if asked:
             if verdict.level != "ask" and not flagged:
                 decision = await self._approve(question)
                 if decision.always:
                     turn.mode, turn.edits_always = "auto", True
+                if decision.folder and question.folder:
+                    self.permissions.grant(_folder_rule(question.folder))
                 if not decision.allowed:
                     return _declined(change=change, reason=decision.reason)
             target = self.root_path / relative

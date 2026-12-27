@@ -748,6 +748,13 @@ class AgentView(AgentEvents):
             choices = [yes, no]
         else:
             choices = [yes, always, *timed, no] if request.change is None else [yes, always, no]
+        if request.change is not None and request.folder and not request.asked_by:
+            folder = Option(
+                "folder",
+                t("Yes, and stop asking about files in {folder}", folder=request.folder),
+                key="f",
+            )
+            choices = [yes, always, folder, no]
         why = Option("why", t("No, and say why"), key="w")
         answer = await self._question(title, [*choices, why], request.kind, request.title)
         if answer == "always" and request.kind == "edit":
@@ -762,6 +769,8 @@ class AgentView(AgentEvents):
         self.step_started = self.last_output = time.monotonic()
         if answer in SPANS_BY_ANSWER:
             return Decision(True, always=True, span=SPANS_BY_ANSWER[answer])
+        if answer == "folder":
+            return Decision(True, folder=True)
         return Decision(answer in {"yes", "always"}, always=answer == "always")
 
     async def _approve_note(self, request: Approval) -> Decision:

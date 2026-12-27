@@ -2801,6 +2801,9 @@ TURKISH: Dict[str, str] = {
     "… {count} characters after are left out": "… sonrasındaki {count} karakter gösterilmiyor",
     # What was allowed or refused (anka/agent/record.py)
     "What was allowed, refused and run in this project": "Bu projede neye izin verildi, neyi reddedildi ve neyin çalıştırıldığı",
+    "Yes, and stop asking about files in {folder}": "Evet, ve {folder} içindeki dosyalar için artık sorma",
+    "files directly in this folder, without asking": "bu klasördeki dosyalar, sormadan",
+    "{minutes} min left": "{minutes} dk kaldı",
     "Yes, for an hour": "Evet, bir saat için",
     "Yes, for a day": "Evet, bir gün için",
     "Yes, until Anka is closed": "Evet, Anka kapanana kadar",

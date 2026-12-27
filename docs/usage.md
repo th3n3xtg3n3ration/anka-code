@@ -212,7 +212,7 @@ Each step appears above a prompt that stays open.
 | `/mcp [add\|list\|remove\|restart]` | Tools from MCP servers. `/mcp add` adds one from a pasted command, an address or a JSON block, after a yes; `/mcp list` shows well-known servers made by others; `/mcp remove NAME` and `/mcp restart NAME` touch only that server; `/mcp` and `/mcp restart` work as before |
 | `/skills` | The skills Anka can use |
 | `/agents` | Your own agents, and the sub-agents of this session |
-| `/permissions` | What you allowed for good, and taking it back |
+| `/permissions` | What you allowed, and taking it back. Rules for an hour or a day show the time left |
 | `/record` | The last calls and answers of this project: what ran, what was allowed, what was refused. Kept in your data folder, not in the project, about 1 MB with one older part; keys are masked |
 | `/config` | Configuration files and limits. `/config budget.max_usd_per_task 2` changes one value of your own `anka.yaml` after the schema has checked it, and shows the old one; `/config KEY` shows a value; `/config undo` takes the last change back in this console, if the file has not changed since, and puts its exact old text back. Effort, notification and editing change without a question; a limit such as the budget asks only when it goes up; every other setting asks with a sentence of what it allows. A value the console reads at once (budget, effort, git commits, keeping awake) applies now, the others from the next start. Keys, passwords, endpoints and MCP servers are not written here; a file with comments is not rewritten, so it is changed by hand. The project's `.anka.yaml` is never written |
 | `/doctor` | Diagnose the installation |

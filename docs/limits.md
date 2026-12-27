@@ -193,3 +193,15 @@ after you said yes to that file. Where it cannot hide them:
 - Only the name of a call and its command, path or address are written, cut short and masked. A
   command that hides a key in its own text, or a key that no name shows, may still appear once.
 - A line cut off by a crash is skipped by the reader. Nothing is sent anywhere.
+
+## Answers that last
+
+- "Yes, for an hour", "for a day" and "until Anka is closed" are kept by your data folder, judged
+  by the latest time Anka has seen, so a clock set back does not extend them. A clock set forward
+  ends them early; nothing is extended by it.
+- "Yes, and stop asking about files in a folder" covers only the files directly in that folder, not
+  its subfolders. It never covers a deletion, a file a rule of your settings asks about, or a file
+  with a warning from the package check. Edits in a folder stop being asked about in ask mode only.
+- A request that /undo cannot take back, such as a reset of Git, is asked each time: no "always" is
+  offered for it.
+
