@@ -22,8 +22,8 @@ class Approval:
     rule: str = ""
     # The rule of the user or the project that wants this question each time.
     asked_by: str = ""
-    # Only the user answers these: a deletion, a command outside the sandbox, a program or a
-    # tool of another program. A hook of the user may refuse them, never allow them.
+    # Only the user answers these: a deletion, a command outside the sandbox, a program, a tool
+    # of another program, a click on a page, a note that stays. A hook of the user may refuse them, never allow them.
     needs_user: bool = False
 
 

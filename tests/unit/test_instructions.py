@@ -418,3 +418,10 @@ def test_a_long_pulled_file_is_cut_to_its_limit(project):
     write(project / "long.md", "x" * 50_000)
     text = dict(Instructions(project, others=False).at_start())["AGENTS.md"]
     assert len(text) <= instructions.MAX_PULLED_CHARS + 200 and "shortened" in text
+
+
+def test_a_path_in_a_code_block_is_an_example(project):
+    (project / "notes.md").write_text("Notes.\n", encoding="utf-8")
+    text = "```\n@notes.md\n```\n@notes.md\n"
+    pulled, _files = instructions.pull(text, project / "AGENTS.md", project)
+    assert pulled.count("Notes.") == 1 and "```\n@notes.md\n```" in pulled

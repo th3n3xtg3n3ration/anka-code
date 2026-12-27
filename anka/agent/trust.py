@@ -133,13 +133,18 @@ def _steering(root: Path) -> Dict[str, List[Path]]:
     from anka.agent import instructions, skills, specialists
 
     found: Dict[str, List[Path]] = {}
+    pulled: List[Path] = []
     for source in instructions.find(root, True, project=True):
         if source.inside != config_root():
-            found[source.name] = [source.path, *instructions.includes(source.path, source.inside)]
+            found[source.name] = [source.path]
+            pulled += instructions.includes(source.path, source.inside)
     for name in _below(root):
         path = root / name
         if path.is_file() and instructions.safe_to_send(root, path):
-            found.setdefault(name, [path, *instructions.includes(path, root)])
+            found.setdefault(name, [path])
+            pulled += instructions.includes(path, root)
+    for path in pulled:  # Each under its own name, so that the user sees and answers for it.
+        found.setdefault(Path(os.path.relpath(path, root)).as_posix(), [path])
     for name in skills.FOLDERS:
         place = root / name
         for folder in sorted(place.iterdir()) if place.is_dir() else []:

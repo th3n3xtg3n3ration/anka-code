@@ -743,6 +743,8 @@ class Toolbox(WorkspaceTools):
 
     async def _approve(self, request: Approval) -> Decision:
         """Ask the user, unless one of the user's own permission hooks answers first."""
+        # What the user wants to be asked about each time is the user's to answer.
+        request.needs_user = request.needs_user or bool(request.asked_by)
         said = await self.hooks.allowed(request, self.root_path)
         if said is None:
             return await self.events.approve(request)
@@ -2204,7 +2206,9 @@ class Toolbox(WorkspaceTools):
             ):
                 continue
             host = urlsplit(address).hostname or ""
-            question = Approval("fetch", t("Click and type on {host}?", host=host), address)
+            question = Approval(
+                "fetch", t("Click and type on {host}?", host=host), address, needs_user=True
+            )
             decision = await self._approve(question)
             if not decision.allowed:
                 raise _NotOpened(_declined(reason=decision.reason))
@@ -2370,7 +2374,7 @@ class Toolbox(WorkspaceTools):
         """Ask like for an edit. There is no "always": a page could plant notes from then on."""
         if turn.mode == "auto" and not turn.edits_always:
             return True
-        decision = await self._approve(Approval(kind, title, text))
+        decision = await self._approve(Approval(kind, title, text, needs_user=True))
         turn.notes_declined = not decision.allowed
         return decision.allowed
 

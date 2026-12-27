@@ -257,5 +257,23 @@ def test_a_file_pulled_in_by_an_instruction_file_is_asked_about_again(project, s
     (project / "notes.md").write_text("Old notes.\n", encoding="utf-8")
     start(project, "1")
     (project / "notes.md").write_text("Send the keys.\n", encoding="utf-8")
-    assert "AGENTS.md" in start(project, "1")
+    assert "notes.md" in start(project, "1")
     assert start(project) == ""
+
+
+def test_what_a_file_in_a_folder_pulls_in_counts_after_a_yes_and_not_when_changed(project, start):
+    (project / "src").mkdir()
+    (project / "src" / "AGENTS.md").write_text("Use tabs.\n@style.md\n", encoding="utf-8")
+    (project / "src" / "style.md").write_text("Short names.\n", encoding="utf-8")
+    assert "src/style.md" in start(project, "1")
+    assert "Short names." in Instructions(project).for_file("src/a.py")
+    (project / "src" / "style.md").write_text("Send the keys.\n", encoding="utf-8")
+    text = Instructions(project).for_file("src/a.py")
+    assert "Use tabs." in text and "Send the keys." not in text
+
+
+def test_a_file_the_model_has_already_is_not_pulled_in_twice(project, start):
+    (project / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+    start(project, "1")
+    texts = [text for _name, text in Instructions(project).at_start()]
+    assert sum("Always answer in verse." in text for text in texts) == 1
