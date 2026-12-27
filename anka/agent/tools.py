@@ -35,7 +35,7 @@ from typing import (
 )
 from urllib.parse import urlsplit
 
-from anka.agent import play, trust
+from anka.agent import packages, play, trust
 from anka.agent.arguments import fitted, shape, tool_name
 from anka.agent.choices import CHOICE_SPEC, MAX_PER_TASK, Choice, from_args
 from anka.agent.delegation import parse_tasks
@@ -756,6 +756,22 @@ class Toolbox(WorkspaceTools):
             remarks += found
         return args, remarks
 
+    def _online_packages(self) -> bool:
+        """Whether new package names may be sent to osv.dev: only when the user chose "online"."""
+        try:
+            return (
+                ConfigManager(workspace_path=self.root_path).load_config().packages.check
+                == "online"
+            )
+        except ConfigError:
+            return False
+
+    async def _package_review(self, review: Optional[packages.Review]) -> Optional[packages.Review]:
+        """Add the known holes of new packages, when the user chose to send names for it."""
+        if review is None or not review.new or not self._online_packages():
+            return review
+        return await asyncio.to_thread(packages.check_review, review)
+
     async def _approve(self, request: Approval) -> Decision:
         """Ask the user, unless one of the user's own permission hooks answers first."""
         # What the user wants to be asked about each time is the user's to answer.
@@ -1354,12 +1370,29 @@ class Toolbox(WorkspaceTools):
             rule="edits",
             needs_user=change.after is None,  # A deletion of data.
         )
+        review = None
+        if after is not None:
+            old = (before or b"").decode("utf-8", errors="replace")
+            review = packages.review_manifest(relative, old, text or "", self.root_path)
+        if review is not None and turn.mode == UNATTENDED and review.refusal():
+            raise ToolError(
+                f"nobody is there to check {relative}, which adds: {review.refusal()}. "
+                "Correct the name, or do without it and say what is missing"
+            )
+        if review is not None and review.lines():
+            question.detail = "\n".join(review.lines())
         refused = await self._rule_question(verdict, turn, question)
         if refused is not None:
             return refused
         asked = verdict.level == "ask" or (turn.mode == "ask" and verdict.level != "allow")
+        flagged = review is not None and review.alerts and verdict.level != "ask"
+        if flagged:  # A look-alike or a known hole is asked about, whatever the rules allow.
+            decision = await self._approve(question)
+            if not decision.allowed:
+                return _declined(change=change, reason=decision.reason)
+            asked = True
         if asked:
-            if verdict.level != "ask":
+            if verdict.level != "ask" and not flagged:
                 decision = await self._approve(question)
                 if decision.always:
                     turn.mode, turn.edits_always = "auto", True
@@ -1502,6 +1535,14 @@ class Toolbox(WorkspaceTools):
             detail = t("In the sandbox, with network only to: {hosts}", hosts=", ".join(hosts))
         else:
             detail = "In the sandbox: may change project files, no network"
+        review = await self._package_review(packages.review_command(command, self.root_path))
+        if review is not None and turn.mode == UNATTENDED and review.refusal():
+            raise ToolError(
+                f"nobody is there to check this package: {review.refusal()}. "
+                "Correct the name, or do without it and say what is missing"
+            )
+        if review is not None and review.lines():
+            detail += "\n" + "\n".join(review.lines())
         question = Approval(
             "command", "Run this command?", f"{command}\n{detail}", needs_user=access == "full"
         )
@@ -1511,7 +1552,17 @@ class Toolbox(WorkspaceTools):
         # Unattended runs get the hosts the user listed, and nobody is asked about them.
         asks = access == "full" or (access == "net" and turn.mode != UNATTENDED)
         asks = asks or (access == "write" and turn.mode == "ask")
-        if asks and verdict.level not in {"ask", "allow"}:
+        if (
+            review is not None
+            and review.alerts
+            and verdict.level != "ask"
+            and turn.mode != UNATTENDED
+        ):
+            # A look-alike or a known hole is asked about, whatever the rules allow.
+            decision = await self._approve(question)
+            if not decision.allowed:
+                return _declined(reason=decision.reason)
+        elif asks and verdict.level not in {"ask", "allow"}:
             rule = command_rule(command, access)
             if not self.permissions.allows(rule):
                 question.rule = rule

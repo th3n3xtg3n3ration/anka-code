@@ -385,6 +385,27 @@ of Python projects run in an AppContainer, without a setting and without an admi
 there; it runs in the Bash of Git for Windows, or in PowerShell if there is none. `anka doctor`
 shows whether the sandbox works. Inside WSL, Anka works as on Linux.
 
+## New packages are looked at first
+
+When a command installs a package by name, or a manifest edit adds one (requirements files,
+`pyproject.toml`, `package.json`, `Cargo.toml`, `go.mod`), Anka compares each new name with a
+built-in list of well-known names. A name that looks like one of them (`requets` for `requests`)
+is shown in the question, and that question is always asked, even where a rule allows the command.
+Unattended, such an install is refused with the reason, so the model can correct the name.
+
+This check sends nothing. With `packages: check: online` in your own settings, Anka also asks
+osv.dev for known holes, once per new name, sending only the name and, when it is written, the
+exact version. A failed check says "not checked", never "safe". A project's own file can only
+switch the online check off.
+
+A package that is fetched and run at once (`npx`, `bunx`, `uvx`, `pipx run`) is looked at as well.
+What osv.dev lists as made to do harm is not installed when nobody is there to ask.
+
+`/packages`, or a sentence such as "are the packages of this project safe?", looks at every package
+of the lock files. It first shows the names that look like well-known ones, then asks before
+anything is sent. `anka packages check` does the same outside the console; `--yes` skips the
+question.
+
 ## What Anka decided for you
 
 A request often leaves something open: what an empty value means, or which name a

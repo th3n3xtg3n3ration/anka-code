@@ -139,3 +139,18 @@ after you said yes to that file. Where it cannot hide them:
 - Hints on the screen, such as "Ctrl+O shows all", name the default keys; `/keys` names yours.
 - A reply style changes the answers to you and `/btw` only. Helpers, checks and compaction do not
   get it. A style is wording, not a rule: it cannot give a right, and the model may still ignore it.
+
+## Packages
+
+- The well-known lists are written by hand: about 300 names each for PyPI and npm, 100 for
+  crates.io. A look-alike is a guess from spelling. A correct name that is close to a known one
+  (a real package next to a famous one) is asked about too.
+- Go, RubyGems and Packagist have no look-alike list; only the online check looks at them.
+- Manifest edits are checked for look-alikes only. Known holes come from installs and from
+  `anka packages check`.
+- A name that is written with a variable or a pattern cannot be read; the question says it is not
+  checked. Code run by an interpreter, such as `python -c`, is not looked into.
+- Without an exact version, only holes that have no fix yet are shown: the newest version is what
+  would be installed.
+- With `online`, the names are sent before the question whether the command may run.
+- Lock files are read with simple text rules, not with full parsers.

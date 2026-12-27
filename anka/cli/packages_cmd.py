@@ -1,0 +1,80 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
+"""anka packages check, and /packages in the console: look at every package of this project."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any, List
+
+import typer
+from rich.text import Text
+
+from anka.agent import packages
+from anka.cli.language import t
+from anka.cli.ui.palette import LOOK
+from anka.cli.ui.style import printable
+
+NONE_FOUND = "No lock file or pinned requirements with package names were found here."
+NO_IMITATION = "No name in the lock files looks like a well-known one."
+
+
+def _known(review: packages.Review) -> List[str]:
+    """What osv.dev said, in lines. What could not be checked is said, and never called safe."""
+    lines = packages.Review(holes=review.holes).lines()
+    checked = len(review.new) - len(review.unchecked)
+    if checked > 0 and not review.holes:
+        lines.append(
+            t("osv.dev lists no known holes for these packages. That does not mean they are safe.")
+        )
+    if review.unchecked:
+        shown = ", ".join(review.unchecked[:10]) + (" …" if len(review.unchecked) > 10 else "")
+        lines.append(t("Not checked: {what}", what=shown))
+    return lines
+
+
+def check_command(yes: bool, root: Path) -> None:
+    """Show look-alike names offline; then, after asking, what osv.dev knows about each one."""
+    entries = packages.lock_entries(root)
+    if not entries:
+        typer.echo(t(NONE_FOUND))
+        return
+    review = packages.review_names(entries, set())
+    for line in review.lines() or [t(NO_IMITATION)]:
+        typer.echo(line)
+    typer.echo(
+        t(
+            "To check {count} packages, the name and version of each one are sent to "
+            "api.osv.dev, one request each, with a 10 second limit. Nothing else is sent.",
+            count=min(len(entries), packages.MAX_CHECKED),
+        )
+    )
+    if not yes and not typer.confirm(t("Send them now?"), default=False):
+        typer.echo(t("Nothing was sent."))
+        return
+    for line in _known(packages.check_review(review)):
+        typer.echo(line)
+
+
+async def command(shell: Any, _argument: str) -> None:
+    """/packages: the same in the console; nothing is sent before a yes."""
+    entries = await asyncio.to_thread(packages.lock_entries, shell.root_path)
+    if not entries:
+        shell.console.print(Text(t(NONE_FOUND), LOOK.muted))
+        return
+    review = packages.review_names(entries, set())
+    for line in review.lines():
+        shell.console.print(Text(printable(line), LOOK.warn))
+    if not review.similar:
+        shell.console.print(Text(t(NO_IMITATION), LOOK.muted))
+    question = t(
+        "Look at {count} packages: their names and versions go to api.osv.dev, nothing else",
+        count=min(len(entries), packages.MAX_CHECKED),
+    )
+    if not await shell._confirmed(question):
+        return
+    with shell._beside(t("Asking osv.dev")):
+        review = await asyncio.to_thread(packages.check_review, review)
+    for line in _known(review):
+        shell.console.print(Text(printable(line), LOOK.warn if review.holes else LOOK.muted))

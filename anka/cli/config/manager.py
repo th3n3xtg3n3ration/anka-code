@@ -181,6 +181,13 @@ class GitConfig(BaseModel):
     auto_commit: bool = False
 
 
+class PackagesConfig(BaseModel):
+    """Whether new packages are checked against osv.dev; see ``anka.agent.packages``."""
+
+    # "names" looks at names only, offline. "online" also sends name and version to osv.dev.
+    check: Literal["names", "online"] = "names"
+
+
 class UnattendedConfig(BaseModel):
     """How hard Anka tries when nobody watches."""
 
@@ -293,6 +300,7 @@ class AnkaCLIConfig(BaseModel):
     # How the input box edits: as usual, or with vim keys (the box then says INSERT or NORMAL).
     editing: Literal["normal", "vim"] = "normal"
     unattended: UnattendedConfig = Field(default_factory=UnattendedConfig)
+    packages: PackagesConfig = Field(default_factory=PackagesConfig)
     agents: AgentsConfig = Field(default_factory=AgentsConfig)
     git: GitConfig = Field(default_factory=GitConfig)
     # How hard the model thinks. Empty sends nothing about it, and the model decides.
@@ -455,6 +463,9 @@ class ConfigManager:
             config.validation.examples = own.validation.examples
             # Sub-agents may run side by side only as many as the user allows; a project lowers it.
             config.agents.at_once = min(own.agents.at_once, config.agents.at_once)
+            # Sending names to osv.dev is the user's choice: a project may turn that off, not on.
+            if own.packages.check == "names":
+                config.packages.check = "names"
             self._config = config
         except ValidationError as exc:
             problems = "; ".join(

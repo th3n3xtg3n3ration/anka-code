@@ -35,6 +35,11 @@ COMMAND_LIST = (
         "/review", "Look for bugs in your changes, or since a branch", "Work", "[branch] [focus]"
     ),
     Command(
+        "/packages",
+        "Look at the packages of this project: names that imitate others, and known holes",
+        "Work",
+    ),
+    Command(
         "/hooks",
         "Your hooks: the list, one off or on, or one written from words",
         "Work",
