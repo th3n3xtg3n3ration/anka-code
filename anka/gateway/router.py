@@ -348,12 +348,9 @@ class AIGateway:
         """Accept registered models and any locally installed Ollama tag."""
         if model_name.startswith(FIXED_PREFIX):
             return model_name == self.fixed_model
-        return (
-            model_name in self.SUPPORTED_MODELS
-            or (
-                bool(model_name)
-                and self.resolve_provider_for_model(model_name) in {"ollama", *self.endpoints}
-            )
+        return model_name in self.SUPPORTED_MODELS or (
+            bool(model_name)
+            and self.resolve_provider_for_model(model_name) in {"ollama", *self.endpoints}
         )
 
     def resolve_provider_for_model(self, model_name: str) -> str:
