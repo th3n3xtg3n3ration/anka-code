@@ -8,13 +8,14 @@ command that only mentions a dangerous one, such as ``echo "rm -rf /"``, is no m
 
 from __future__ import annotations
 
+import itertools
 import os
 import re
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence
 from urllib.parse import unquote, urlsplit
 
-from anka.agent.policy import Taken, take_apart
+from anka.agent.policy import take_apart
 from anka.cli.language import t
 from anka.private_files import is_private
 from anka.screen.privacy import redact
@@ -23,13 +24,13 @@ REMOVE_REASON = "it deletes or changes all of the root, the home folder or a sys
 DISK_REASON = "it formats or wipes a disk"
 DEVICE_REASON = "it writes straight onto a disk device"
 SHUTDOWN_REASON = "it turns the computer off"
-PUSH_REASON = "it force-pushes or mirrors a repository, or deletes its main branch on a remote"
+PUSH_REASON = "it overwrites or deletes the main branch of a repository on a remote"
 FORK_REASON = "it is a fork bomb"
 
 # Long enough that it carries data rather than a page: base64, hex or percent-encoded.
 LONG_LUMP = re.compile(r"[A-Za-z0-9+/=_-]{201,}|(?:%[0-9A-Fa-f]{2}){67,}")
 DISK = re.compile(r"/dev/(r?disk|[shv]d|xvd|nvme|mmcblk|loop|md|mapper/|cd|sr)", re.IGNORECASE)
-HOME_WORDS = ("~", "$home", "${home}", "%userprofile%", "$env:userprofile", "${env:userprofile}")
+HOME_WORDS = ("~", "$home", "%userprofile%", "$env:userprofile", "${env:userprofile}")
 SYSTEM_FOLDERS = {
     "/",
     "/bin",
@@ -56,11 +57,12 @@ SYSTEM_FOLDERS = {
     "/cores",
 }
 WINDOWS_FOLDERS = {"/windows", "/users", "/program files", "/program files (x86)", "/programdata"}
+WILD = re.compile(r"[*?\[]")
 DEFAULT_BRANCHES = {"main", "master"}
 REMOVERS = {"rd", "rmdir", "del", "erase", "remove-item"}
 ROOT_TOOLS = {"chmod", "chown", "chgrp"}
 DATABASES = {"psql", "mysql", "mariadb", "sqlite3"}
-DISK_TOOLS = {"mkfs", "newfs", "diskpart", "format", "format-volume", "clear-disk"}
+DISK_TOOLS = {"mkfs", "newfs", "diskpart", "format-volume", "clear-disk"}
 ERASE_VERBS = {"erasedisk", "erasevolume", "partitiondisk", "zerodisk", "secureerase"}
 PLAIN_PAIRS = {
     "terraform": ["destroy"],
@@ -69,7 +71,9 @@ PLAIN_PAIRS = {
     "pnpm": ["publish"],
     "twine": ["upload"],
 }
-MAX_LOCKED = 20_000
+MAX_LOCKED = 200_000
+# Words of find that choose nothing: with only these, it takes everything it finds.
+FIND_ALL = {"-delete", "-exec", "-execdir", "-ok", "-depth", "-xdev", "-mount", "-print", "-print0"}
 
 
 def _name(word: str) -> str:
@@ -106,6 +110,7 @@ def _operands(words: Sequence[str]) -> List[str]:
 def _resolved(word: str, cwd: Optional[str], home: str) -> str:
     """Where a path word leads: home for "~" and its variables, absolute, with no . or .. parts."""
     text = str(word).replace("\\", "/")
+    text = re.sub(r"^\$\{HOME[^}]*\}", "~", text)  # Also ${HOME:?}, which stops when it is empty.
     lowered = text.lower()
     for prefix in HOME_WORDS:
         if lowered == prefix or lowered.startswith(prefix + "/"):
@@ -165,12 +170,21 @@ def _removes_whole_computer(words: Sequence[str], cwd: Optional[str], home: str)
         if not any(w == "/s" or w.startswith("-recurse") for w in lowered):
             return False
     elif name == "find":
-        if "-delete" not in words:
+        given = [str(w) for w in words]
+        removes = "-delete" in given or any(_name(w) == "rm" for w in given[1:])
+        if not removes or any(w.startswith("-") and w not in FIND_ALL for w in _before_exec(given)):
             return False
+        targets = list(itertools.takewhile(lambda w: not w.startswith("-"), given[1:]))
+        return any(_whole_computer(_resolved(w, cwd, home), home) for w in targets)
     else:
         return False
     targets = [w for w in _operands(words) if not _is_windows_flag(w)]
     return any(_whole_computer(_resolved(w, cwd, home), home) for w in targets)
+
+
+def _before_exec(words: Sequence[str]) -> List[str]:
+    """The words of find itself, without the program it starts."""
+    return list(itertools.takewhile(lambda w: w not in ("-exec", "-execdir", "-ok"), words[1:]))
 
 
 def _recursive_rights(words: Sequence[str], cwd: Optional[str], home: str) -> bool:
@@ -195,23 +209,20 @@ def _git_sub(words: Sequence[str]) -> List[str]:
 
 
 def _forced_push(sub: Sequence[str]) -> bool:
-    """A push that forces, mirrors, or deletes the main branch of a remote. ``sub[0]`` is push."""
+    """A push that overwrites or deletes the main branch of a remote. ``sub[0]`` is push.
+
+    Forcing a branch of one's own is everyday work after a rebase: that is asked about instead.
+    """
     options = _options(sub)
-    if "--mirror" in options or "--force" in options:
+    if "--mirror" in options:
         return True
-    if any(not opt.startswith("--") and "f" in opt[1:] for opt in options):
-        return True
-    operands = _operands(sub)  # Remote first, then the refs.
-    refs = operands[1:]
-    if any(ref.startswith("+") and len(ref) > 1 for ref in refs):
-        return True
-    names = {ref.lstrip(":").replace("refs/heads/", "", 1) for ref in refs}
-    if any(ref.startswith(":") for ref in refs) and names & DEFAULT_BRANCHES:
-        return True
-    deleting = "--delete" in options or any(
-        not opt.startswith("--") and "d" in opt[1:] for opt in options
-    )
-    return deleting and bool(set(refs) & DEFAULT_BRANCHES)
+    letters = "".join(opt[1:] for opt in options if not opt.startswith("--"))
+    whole = "--force" in options or "--delete" in options or "f" in letters or "d" in letters
+    for ref in _operands(sub)[1:]:  # The remote comes first, then the refs.
+        target = ref.lstrip("+").rpartition(":")[2].replace("refs/heads/", "", 1)
+        if target in DEFAULT_BRANCHES and (whole or ref.startswith(("+", ":"))):
+            return True
+    return False
 
 
 def _refusal(words: Sequence[str], cwd: Optional[str], home: str) -> str:
@@ -222,6 +233,8 @@ def _refusal(words: Sequence[str], cwd: Optional[str], home: str) -> str:
     args = [str(w) for w in words[1:]]
     if name in DISK_TOOLS or name.startswith("mkfs."):
         return DISK_REASON
+    if name in ("format", "format.com") and any(re.match(r"[A-Za-z]:", w) for w in args):
+        return DISK_REASON  # A program named format without a drive is a tool of a project.
     if name == "diskutil" and any(w.lower() in ERASE_VERBS for w in args):
         return DISK_REASON
     if name == "dd" and any(w.startswith("of=") and DISK.match(w[3:]) for w in args):
@@ -251,13 +264,24 @@ def refusal(command: str, cwd: Optional[str] = None, home: Optional[str] = None)
     taken = take_apart(text)
     home_folder = (home if home is not None else str(Path.home())).replace("\\", "/")
     for words in taken.tried:
+        if words and _name(words[0]) in ("cd", "pushd", "set-location"):
+            # "cd / && rm -rf *": what follows starts there.
+            target = (_operands(words) or ["~"])[0]
+            cwd = _resolved(target, cwd, home_folder)
+            continue
         reason = _refusal(words, cwd, home_folder)
+        if not reason and words and _name(words[0]).partition(".")[0] in ("powershell", "pwsh"):
+            inner = [str(w) for w in words[1:]]
+            flags = [i for i, w in enumerate(inner) if w.lower() in ("-command", "-c")]
+            said = refusal(" ".join(inner[flags[0] + 1 :]), cwd, home) if flags else ""
+            if said:
+                return said
         if reason:
             return _said(reason)
     for target in taken.outputs:
         if DISK.match(target.replace("\\", "/")) or "physicaldrive" in target.lower():
             return _said(DEVICE_REASON)
-    if _fork_bomb(text, taken):
+    if _fork_bomb(text):
         return _said(FORK_REASON)
     return ""
 
@@ -270,15 +294,10 @@ def _said(reason: str) -> str:
     )
 
 
-def _fork_bomb(command: str, taken: Taken) -> bool:
+def _fork_bomb(command: str) -> bool:
     """A function that starts itself twice in a pipe, as in ":(){ :|:& };:"."""
-    if not re.search(r"\S\s*\(\s*\)\s*\{", command):
-        return False
-    counts: dict = {}
-    for words in taken.simple:
-        if len(words) == 1:
-            counts[words[0]] = counts.get(words[0], 0) + 1
-    return any(count >= 3 for count in counts.values())
+    bare = re.sub(r"'[^']*'|\"[^\"]*\"", "", command)  # In quotes it is only a mention.
+    return bool(re.search(r"([^\s;&|(){}]+)\s*\(\s*\)\s*\{\s*\1\s*\|\s*\1\s*&", bare))
 
 
 # Commands that /undo cannot take back -----------------------------------------
@@ -360,16 +379,20 @@ def address_reason(url: str) -> str:
 def locked_paths(root: Path, patterns: Iterable[str]) -> List[Path]:
     """The files and folders of the project that match the never_write patterns."""
     globs = [str(pattern) for pattern in patterns]
+    # A plain name needs no search, so it holds in a project of any size.
+    found = [root / glob for glob in globs if not WILD.search(glob) and (root / glob).exists()]
     if not globs:
         return []
-    found: List[Path] = []
     seen = 0
     for folder, names, files in os.walk(root):
+        if ".git" in names:
+            names.remove(".git")  # Commands never write there anyway.
         for name in [*names, *files]:
             seen += 1
             path = Path(folder) / name
             if is_private(path.relative_to(root).as_posix(), globs):
-                found.append(path)
+                if path not in found:
+                    found.append(path)
                 if name in names:
                     names.remove(name)  # Everything under a locked folder is covered by it.
         if seen > MAX_LOCKED:

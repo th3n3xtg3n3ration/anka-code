@@ -40,7 +40,7 @@ TURKISH: Dict[str, str] = {
     "it formats or wipes a disk": "bir diski biçimlendirir ya da siler",
     "it writes straight onto a disk device": "doğrudan bir disk aygıtının üzerine yazar",
     "it turns the computer off": "bilgisayarı kapatır",
-    "it force-pushes or mirrors a repository, or deletes its main branch on a remote": "bir depoyu zorla gönderir ya da aynalar, ya da uzaktaki ana dalını siler",
+    "it overwrites or deletes the main branch of a repository on a remote": "uzaktaki bir deponun ana dalının üzerine yazar ya da onu siler",
     "it is a fork bomb": "bu bir çatal bombasıdır",
     "the address holds a secret, which would be sent to the site": "adres bir gizli bilgi taşıyor, bu bilgi siteye gönderilir",
     "the address holds a long encoded lump of data, which would be sent to the site": "adres uzun ve kodlanmış bir veri taşıyor, bu veri siteye gönderilir",

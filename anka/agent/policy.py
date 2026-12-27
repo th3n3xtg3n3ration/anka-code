@@ -223,7 +223,8 @@ class Policy:
         allowed = _covering(self._of("command", "allow"), taken, access)
         # What /undo cannot take back is asked about, unless the user named that exact command.
         undo = danger.undoable(command)
-        if undo and not (allowed is not None and not WILDCARD.search(allowed.pattern)):
+        named = [allowed, _covering(self.only, taken, access)]
+        if undo and not any(rule and not WILDCARD.search(rule.pattern) for rule in named):
             return Verdict(
                 "ask", allowed, t("this cannot be taken back by /undo: {what}", what=undo)
             )

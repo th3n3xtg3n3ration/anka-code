@@ -139,8 +139,10 @@ after you said yes to that file. Where it cannot hide them:
   whose value is not known (`rm -rf $DIR` with `DIR=/`) is not seen either.
 - A relative path such as `../..` is read only with the folder it starts from; the command rules
   do not know that folder, so there it is not refused.
-- A forced or mirrored push, or the deletion of a branch, is refused for `main` and `master`
-  only. Other default branch names (such as `trunk`) are not recognised.
+- A forced push or the deletion of a branch is refused when the command names `main` or `master`.
+  Forcing another branch is asked about, and so is `git push --force` without a branch name.
+  Other default branch names (such as `trunk`) are not recognised.
+- What a pipe hands over is not seen: `echo / | xargs rm -rf`.
 - `reboot` is not refused; it is not a turning off.
 - The words that /undo cannot take back are listed; a command that destroys work another way is
   not named.

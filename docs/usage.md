@@ -2262,7 +2262,7 @@ Your list cannot be replaced by a project's `.anka.yaml`, which can only add to 
 Some commands destroy a computer or cannot be meant. Anka refuses these in every mode, even
 when a rule allows them, and says that you can run one yourself in your own terminal: deleting
 the root, your home folder or a system folder; formatting or wiping a disk; writing straight onto
-a disk device; a fork bomb; forcing or mirroring a push, or deleting the main branch on a remote;
+a disk device; a fork bomb; overwriting or deleting the main branch on a remote;
 turning the computer off. A command that only mentions one, such as `echo "rm -rf /"` or a commit
 message, is not refused.
 
