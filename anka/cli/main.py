@@ -2243,6 +2243,40 @@ if HAS_TYPER:
         for line in backup_lines(report):
             typer.echo(line)
 
+    @app.command("secret")
+    def secret_cmd(
+        action: str = typer.Argument(..., help="set, list or remove"),
+        name: str = typer.Argument("", help="The name a command uses as $NAME"),
+    ) -> None:
+        """Save, list or remove a secret that a command may use but the model never sees.
+
+        The value is typed hidden, here in the terminal; it is never in the console or the chat.
+        """
+        from anka.agent import vault
+
+        try:
+            if action == "list":
+                for saved in vault.names() or [t("No secret is saved.")]:
+                    typer.echo(saved)
+            elif action == "set" and name:
+                value = typer.prompt(t("Value for {name}", name=name), hide_input=True)
+                vault.save(name, value)
+                typer.echo(
+                    t("Saved {name}. Commands in the sandbox can use it as ${name}.", name=name)
+                )
+            elif action == "remove" and name:
+                gone = vault.remove(name)
+                typer.echo(
+                    t("Removed {name}.", name=name)
+                    if gone
+                    else t("No secret named {name}.", name=name)
+                )
+            else:
+                raise typer.BadParameter(t("Use: anka secret set|list|remove NAME"))
+        except vault.VaultError as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(1) from exc
+
     @app.command("log")
     def log_command(
         errors: bool = typer.Option(

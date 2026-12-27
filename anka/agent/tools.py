@@ -35,7 +35,7 @@ from typing import (
 )
 from urllib.parse import urlsplit
 
-from anka.agent import hidden, packages, play, trust
+from anka.agent import hidden, packages, play, trust, vault
 from anka.agent.arguments import fitted, shape, tool_name
 from anka.agent.choices import CHOICE_SPEC, MAX_PER_TASK, Choice, from_args
 from anka.agent.danger import address_reason, locked_paths, undoable
@@ -1603,6 +1603,12 @@ class Toolbox(WorkspaceTools):
             detail = "In the sandbox: may change project files, no network"
         if undo := undoable(command):
             detail += "\n" + t("This cannot be taken back by /undo: {what}.", what=undo)
+        secrets = self._secrets_for(command, access)
+        if secrets:
+            detail += "\n" + t(
+                "Uses your saved secret {names}; its value stays hidden",
+                names=", ".join(secrets),
+            )
         review = await self._package_review(packages.review_command(command, self.root_path))
         if review is not None and turn.mode == UNATTENDED and review.refusal():
             raise ToolError(
@@ -1657,7 +1663,7 @@ class Toolbox(WorkspaceTools):
         known = {*snapshot.kept, *turn.checkpoint.changed} if snapshot else set()
         before = set(turn.checkpoint.changed)
         launched = turn.revision
-        job = self._launch(command, access, float(timeout), hosts)
+        job = self._launch(command, access, float(timeout), hosts, secrets)
         turn.commands.append(command)
         notes: List[str] = []
         loop = asyncio.get_running_loop()
@@ -1999,10 +2005,43 @@ class Toolbox(WorkspaceTools):
             )
         return hosts
 
-    def _launch(self, command: str, access: str, timeout: float, hosts: Sequence[str] = ()):
+    def _secrets_for(self, command: str, access: str) -> Dict[str, str]:
+        """The saved secrets a command names, with their values, for this one command only.
+
+        Only a command in the sandbox without network gets them: nothing there can carry them out.
+        The values are masked from then on, as the command's output is.
+        """
+        try:
+            wanted = vault.referenced(command)
+            found = vault.values(wanted) if wanted else {}
+        except vault.VaultError as exc:
+            raise ToolError(str(exc)) from exc
+        if not wanted:
+            return {}
+        if access != "write":
+            raise ToolError(
+                "a saved secret goes only to a command in the sandbox without network; "
+                "leave the secret out, or ask for write access"
+            )
+        if len(found) != len(wanted):
+            missing = ", ".join(name for name in wanted if name not in found)
+            raise ToolError(f"no value is saved for {missing}; save it with anka secret set")
+        if self._hidden is None:
+            self._hidden = hidden.known_values()
+        self._hidden = [*self._hidden, *found.values()]
+        return found
+
+    def _launch(
+        self,
+        command: str,
+        access: str,
+        timeout: float,
+        hosts: Sequence[str] = (),
+        secrets: Optional[Dict[str, str]] = None,
+    ):
         """Start a command in a thread; its sandbox and rights are the same in the background."""
         loop = asyncio.get_running_loop()
-        job = Background(command, self._worker(command, access, hosts), timeout)
+        job = Background(command, self._worker(command, access, hosts, secrets or {}), timeout)
         job.show = lambda fragment: (
             None if job.detached else on_loop(loop, self.events.tool_output, fragment)
         )
@@ -2020,7 +2059,13 @@ class Toolbox(WorkspaceTools):
             raise RuntimeError(job.failure)
         return job.result
 
-    def _worker(self, command: str, access: str, hosts: Sequence[str]) -> Work:
+    def _worker(
+        self,
+        command: str,
+        access: str,
+        hosts: Sequence[str],
+        secrets: Optional[Dict[str, str]] = None,
+    ) -> Work:
         def work(write, cancelled, limit) -> CommandResult:
             if access == "full":
                 return run_unrestricted(command, self.root_path, limit, cancelled, write)
@@ -2033,6 +2078,8 @@ class Toolbox(WorkspaceTools):
             ]
             env, caches = build_environment(self.root_path, self.project)
             env["PATH"] = os.pathsep.join([*paths, os.environ.get("PATH", os.defpath)])
+            if secrets and access == "write":  # Only here: see _secrets_for.
+                env.update(secrets)
             if access == "read":
                 env["PYTEST_ADDOPTS"] = "-p no:cacheprovider"
             options = {

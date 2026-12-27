@@ -228,3 +228,15 @@ after you said yes to that file. Where it cannot hide them:
 - The setting filters the choice in `/model` and the models it offers. An `ANKA_MODEL` variable or a
   model picked automatically is not checked against it yet.
 
+## Saved secrets
+
+- A value is saved only in the system's key store. Without one, nothing is saved, and
+  `anka secret` says so. The shipped check runs on macOS, Linux and Windows key stores as the
+  `keyring` package reaches them; it was tried here with the null store only.
+- Only a sandboxed command without network gets a secret; a command that needs the network, or runs
+  with full access, is refused with the secret. The model sees the name, never the value.
+- Saving a value is a terminal command, `anka secret set NAME`, not a sentence in the console: a
+  typed value would be shown in the input and in the history.
+- What a command prints is masked, but a value split across two pieces of output can show in part
+  while it is printed.
+
