@@ -69,6 +69,7 @@ from anka.cli import (
     hooks_console,
     import_session,
     language,
+    parts_console,
     recipe_console,
     route,
     update,
@@ -1067,6 +1068,9 @@ class AnkaInteractiveShell:
 
     async def _command_recipe(self, argument: str) -> None:
         await recipe_console.command(self, argument)
+
+    async def _command_parts(self, argument: str) -> None:
+        await parts_console.command(self, argument)
 
     async def _command_helper(self, argument: str) -> None:
         await helper_console.command(self, argument)

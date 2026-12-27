@@ -252,6 +252,25 @@ def _merge(scratch: Path, copy: Copy) -> Verdict:
     return Verdict(copy.name, False, conflicts, reason)
 
 
+def unsaved(cwd: Path) -> bool:
+    """Whether the main folder has changes that a new copy would not have."""
+    return bool(_lines(worktrees._repository(cwd), *STATUS))
+
+
+def snapshot(path: Path, name: str) -> str:
+    """The commit of a copy's files as they are now; the copy itself stays as it is."""
+    return _snapshot(path, worktrees._done(path, "rev-parse", "HEAD"), name)
+
+
+def join(folder: Path, commit: str, name: str) -> Verdict:
+    """Merge a snapshot of one copy into another copy; a failed merge is undone.
+
+    The same commit must serve every copy that starts from it: Git then knows their common part,
+    and the copies do not conflict over it later.
+    """
+    return _merge(folder, Copy(name, folder, "", "", commit, ()))
+
+
 def _test(scratch: Path, timeout: float) -> ValidationReport:
     return WorkspaceValidator(scratch, timeout_seconds=timeout).validate([], whole=True)
 

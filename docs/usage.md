@@ -589,6 +589,19 @@ Without a setup of your own, a project with a lock file (`package-lock.json`, `u
 is told in one line, and the work goes on. Commands run without network until your own settings file
 names the hosts they need in `sandbox: allowed_hosts:`.
 
+## Parts of one goal
+
+`/parts GOAL` asks the model to split a goal into two to six parts, and shows them in plain lines. Nothing
+starts before one yes; the yes names the most the parts may spend together. Each part runs in a copy of
+its own, as an unattended conversation that `/resume` can open. A part that needs another starts from that
+part's changes. Parts that name the same file are put one after the other.
+
+When every part is done, the changes of all of them are tried and tested together. The result is offered
+as a whole or not at all, never when a test fails, and goes in after a yes as uncommitted changes that
+`/undo` takes back. `/parts` shows the state of the last plan. `/parts again` does what is not done yet; a
+part that conflicts with the others is then done anew from their result, and its old copy stays. The parts
+work under the same rules as you set for the console, and start from your last commit. The state is kept per project, outside the project.
+
 ## One task from the command line
 
 ```bash
