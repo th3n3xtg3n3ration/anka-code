@@ -236,3 +236,8 @@ after you said yes to that file. Where it cannot hide them:
 
 - `/skill add` takes a local folder only. Adding a skill from a repository address is not done yet; `anka plugin add` still takes a whole repository.
 - The skill's scripts run only as the agent's own commands run, under the same permissions. Adding a skill does not run anything.
+
+## A skill's own server
+
+- The server is asked for with `/skill server` only; nothing starts when a skill is loaded or added.
+- A skill of a plugin takes the plugin's name with a colon, which a server name cannot have; such a skill is refused for a server.

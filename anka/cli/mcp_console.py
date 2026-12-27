@@ -387,8 +387,10 @@ async def command(shell: Any, argument: str) -> bool:
     return True
 
 
-async def _add(shell: Any, text: str) -> None:
+async def _add(shell: Any, text: str, name: str = "") -> None:
     draft = parse(text, shell.root_path)
+    if name:  # Named by the caller, such as a skill; a name inside the text does not count.
+        draft.name = name
     if draft.name in shell.cfg.mcp_servers:
         raise RuntimeError(
             t("There is a server named {name} already. /mcp remove {name} first.", name=draft.name)

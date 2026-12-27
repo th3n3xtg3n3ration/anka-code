@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 import shutil
 import time
 from pathlib import Path
@@ -14,6 +16,7 @@ from rich.text import Text
 
 from anka.agent import skill_install, skill_writer, trust
 from anka.agent.skills import FOLDERS, find_skills
+from anka.cli import mcp_console
 from anka.cli.language import t
 from anka.cli.specs import make_ask
 from anka.cli.ui.palette import LOOK
@@ -21,6 +24,8 @@ from anka.cli.ui.select import Option
 from anka.cli.ui.style import printable
 from anka.workspace import config_root
 
+SERVER_FILE = "server.json"
+MAX_SERVER_BYTES = 20_000
 RETRY = "The skill is not usable yet:\n{problems}\nWrite the whole SKILL.md again, corrected."
 TRASH = "trash"
 
@@ -33,8 +38,32 @@ async def command(shell: Any, argument: str) -> None:
         await _remove(shell, rest.strip())
     elif action.lower() == "add":
         await _add(shell, rest.strip())
+    elif action.lower() == "server":
+        await _server(shell, rest.strip())
     else:
-        raise RuntimeError(t("Say /skill new [words], /skill add FOLDER or /skill remove NAME"))
+        raise RuntimeError(
+            t("Say /skill new [words], /skill add FOLDER, /skill server NAME or /skill remove NAME")
+        )
+
+
+async def _server(shell: Any, name: str) -> None:
+    """Add the server that a skill brings, through /mcp add: its program is shown, and a yes is asked."""
+    skill = find_skills(shell.root_path).get(name.lower()) if name else None
+    if skill is None:
+        raise RuntimeError(t("Unknown skill: {name}", name=name or "?"))
+    path = skill.folder / SERVER_FILE
+    if path.is_symlink() or not path.is_file():
+        raise RuntimeError(t("This skill brings no server"))
+    if path.stat().st_size > MAX_SERVER_BYTES:
+        raise RuntimeError(t("The server file of this skill is too large"))
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", skill.name):
+        raise RuntimeError(t("A name is lowercase letters, digits and dashes: use --as NAME."))
+    text = path.read_text(encoding="utf-8")
+    try:
+        json.loads(text)
+    except ValueError as exc:
+        raise RuntimeError(t("This JSON cannot be read.")) from exc
+    await mcp_console._add(shell, text, skill.name)
 
 
 async def _add(shell: Any, folder: str) -> None:

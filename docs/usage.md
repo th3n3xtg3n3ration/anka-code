@@ -214,6 +214,7 @@ Each step appears above a prompt that stays open.
 | `/logout provider` | Remove a saved API key from this computer, after a yes. An environment variable with the key is only named: remove it in your shell |
 | `/mcp [add\|list\|remove\|restart]` | Tools from MCP servers. `/mcp add` adds one from a pasted command, an address or a JSON block, after a yes; `/mcp list` shows well-known servers made by others; `/mcp remove NAME` and `/mcp restart NAME` touch only that server; `/mcp` and `/mcp restart` work as before |
 | `/skills` | The skills Anka can use |
+| `/skill server <name>` | Adds the server a skill brings (`server.json`, in the `mcpServers` shape). It goes through the same review as `/mcp add`: the program is shown and added only after your yes. Adding the skill does not add its server; the server takes the skill's name |
 | `/skill add <folder>` | Adds one skill from a folder that holds a `SKILL.md`, to your own skills folder. The name, the file count and the description are shown first; nothing is copied before your yes. A folder with links, a file that looks like a key, or more than 50 files or 1 MB is refused. Replacing a skill is not done; remove it first |
 | `/agents` | Your own agents, and the sub-agents of this session |
 | `/permissions` | What you allowed for good, and taking it back |
