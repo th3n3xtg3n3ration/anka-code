@@ -217,6 +217,7 @@ after you said yes to that file. Where it cannot hide them:
 - Notes about you (all your projects) are listed, changed and removed in `/memory`, but `/memory check` does not look at them: nothing in a project shows that one is gone or doubled.
 - `/memory history` and `/memory restore` cover the project's notes only.
 - They are not searched by meaning; the whole list is in the model's instructions, up to 20 notes.
+- Pointing back finds words by shared word beginnings, not by meaning: "the price" does not find "cost". Only the newest 200 conversations of the folder are searched, and a conversation over 20 MB is skipped. Turkish endings are cut by the first five letters, so a short word can match a different one.
 
 ## Folders outside the project
 

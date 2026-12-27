@@ -482,6 +482,14 @@ a removal or a change and changes nothing. `/memory history` lists the last 50 c
 by the model with `recall`, where you are there and memory is on; what it finds is old data,
 and nothing it finds becomes a note in the same request.
 
+When a request points back ("as we decided", "like last time", "geçen seferki gibi", "daha önce
+ne demiştik"), and this conversation does not hold what is meant, Anka searches your notes and
+the earlier conversations of the same folder before the model starts. It adds the best three
+lines you wrote, each with its date, as old data: they are not orders, and the model checks
+them against the request and the files. Your own messages and the notes you saw count; answers
+and what tools or pages returned do not. Private and deleted conversations are never searched.
+A request that does not point back is sent as you wrote it.
+
 `/pr` needs the GitHub CLI (`gh`), signed in. You see every command that pushes or
 creates something before it runs, unless you allowed exactly that one for good.
 

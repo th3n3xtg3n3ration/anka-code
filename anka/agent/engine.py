@@ -32,6 +32,7 @@ from anka.agent.checks import (
 )
 from anka.agent.choices import Choice, settle
 from anka.agent.delegation import PooledUsage, SharedBudget, run_batch
+from anka.agent.earlier import add_earlier_words
 from anka.agent.events import AgentEvents
 from anka.agent.guidance import GuidanceStore
 from anka.agent.helpers import goal_for_run, instructions_with_notes, notes_for_run
@@ -670,6 +671,7 @@ class Agent:
         await self._start_mcp()
         # Before the turn exists: what the user types from then on belongs to it.
         hints = hint_block(await self.toolbox.request_hints(request))
+        hints = await add_earlier_words(hints, self, request, mode)  # Earlier words, if pointed to.
         checkpoint = self.checkpoints.begin(" ".join(request.split())[:200])
         turn = self.turn = TurnContext(mode=mode, checkpoint=checkpoint, console=console)
         self.toolbox.conversation = self.sessions.get_or_create_session().session_id
