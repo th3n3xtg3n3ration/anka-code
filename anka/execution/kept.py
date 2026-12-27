@@ -35,7 +35,7 @@ def root() -> Path:
 
 def folder_for(task_id: str) -> Path:
     """The folder of one task; a name that could leave the kept folder is refused."""
-    if not _NAME.match(task_id) or task_id in (".", ".."):
+    if not _NAME.fullmatch(task_id) or task_id in (".", ".."):
         raise ValueError(f"Not a task name: {task_id!r}")
     return root() / task_id
 
@@ -123,7 +123,7 @@ def sweep(store: TaskStore) -> None:
     if not root().is_dir():
         return
     for folder in root().iterdir():
-        if not folder.is_dir() or not _NAME.match(folder.name):
+        if not folder.is_dir() or not _NAME.fullmatch(folder.name):
             continue
         try:
             status = store.get(folder.name).status
