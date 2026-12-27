@@ -96,6 +96,46 @@ async def test_a_hook_sees_the_call_and_can_comment_on_it(root, tmp_path):
     assert event["project"] == str(root.resolve()) and not (root / "hacked").exists()
 
 
+ALLOW = """echo '{"decision": "allow", "reason": "fine"}'"""
+REFUSE = """echo '{"decision": "deny", "reason": "not today"}'"""
+
+
+@needs_commands
+async def test_a_permission_hook_can_allow_a_question_the_user_need_not_answer(root):
+    hooks = Hooks(permission=[ALLOW])
+    agent, gateway, events = make(root, WRITE, "Done.", hooks=hooks)
+    await agent.run("go", model=MODEL, mode="ask")
+    assert (root / "new.txt").exists() and events.asked == []
+    assert any("allowed: Create new.txt?" in note for note in events.notes)
+
+
+@needs_commands
+async def test_a_permission_hook_cannot_allow_a_deletion(root):
+    hooks = Hooks(permission=[ALLOW])
+    calls = [call("delete_file", path="old.txt")]
+    agent, _gateway, events = make(root, calls, "Done.", answers=[Decision(False)], hooks=hooks)
+    await agent.run("go", model=MODEL, mode="ask")
+    assert len(events.asked) == 1 and (root / "old.txt").exists()
+
+
+@needs_commands
+async def test_a_permission_hook_can_refuse_and_the_user_is_not_asked(root):
+    hooks = Hooks(permission=[REFUSE])
+    agent, gateway, events = make(root, WRITE, "Done.", hooks=hooks)
+    await agent.run("go", model=MODEL, mode="ask")
+    assert events.asked == [] and not (root / "new.txt").exists()
+    assert "not today" in gateway.results()[0]
+
+
+@pytest.mark.parametrize("broken", ["exit 1", "echo 'not json'"])
+@needs_commands
+async def test_a_broken_permission_hook_leaves_the_question_to_the_user(root, broken):
+    hooks = Hooks(permission=[broken])
+    agent, _gateway, events = make(root, WRITE, "Done.", answers=[Decision(True)], hooks=hooks)
+    await agent.run("go", model=MODEL, mode="ask")
+    assert len(events.asked) == 1 and (root / "new.txt").exists()
+
+
 async def test_a_declined_call_is_not_reported_as_done(root, tmp_path):
     hooks = Hooks(after_tool={"*": f"touch {(tmp_path / 'ran').as_posix()}"})
     agent, _gateway, _events = make(root, WRITE, answers=[Decision(False)], hooks=hooks)

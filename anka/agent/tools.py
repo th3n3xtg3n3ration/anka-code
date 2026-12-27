@@ -41,7 +41,7 @@ from anka.agent.choices import CHOICE_SPEC, MAX_PER_TASK, Choice, from_args
 from anka.agent.delegation import parse_tasks
 from anka.agent.documents import read_pdf
 from anka.agent.edits import AlreadyThere, Edit, edited, edited_all
-from anka.agent.events import AgentEvents, Approval, FileChange
+from anka.agent.events import AgentEvents, Approval, Decision, FileChange
 from anka.agent.guide import ANKA_HELP_SPEC
 from anka.agent.guide import answer as guide_answer
 from anka.agent.helpers import HelperRun
@@ -741,6 +741,18 @@ class Toolbox(WorkspaceTools):
             remarks += found
         return args, remarks
 
+    async def _approve(self, request: Approval) -> Decision:
+        """Ask the user, unless one of the user's own permission hooks answers first."""
+        said = await self.hooks.allowed(request, self.root_path)
+        if said is None:
+            return await self.events.approve(request)
+        allowed, reason = said
+        if allowed:
+            self.events.notice(t("A hook of the user allowed: {title}", title=request.title))
+        else:
+            self.events.notice(t("A hook of the user refused: {title}", title=request.title))
+        return Decision(allowed, reason=reason)
+
     # Rules --------------------------------------------------------------
 
     @staticmethod
@@ -764,7 +776,7 @@ class Toolbox(WorkspaceTools):
         if turn.mode == UNATTENDED:
             raise ToolError(f"nobody is there to answer, and {verdict.said} wants a question first")
         approval.rule, approval.asked_by = "", verdict.said
-        decision = await self.events.approve(approval)
+        decision = await self._approve(approval)
         return None if decision.allowed else _declined(approval.change, decision.reason)
 
     def _put_back(self, changed: Sequence[str], turn: TurnContext) -> str:
@@ -1284,14 +1296,20 @@ class Toolbox(WorkspaceTools):
             raise ToolError(
                 f"{turn.mode} mode: files cannot be changed. Describe the change instead"
             )
-        question = Approval("edit", f"{change.verb} {relative}?", change=change, rule="edits")
+        question = Approval(
+            "edit",
+            f"{change.verb} {relative}?",
+            change=change,
+            rule="edits",
+            needs_user=change.after is None,  # A deletion of data.
+        )
         refused = await self._rule_question(verdict, turn, question)
         if refused is not None:
             return refused
         asked = verdict.level == "ask" or (turn.mode == "ask" and verdict.level != "allow")
         if asked:
             if verdict.level != "ask":
-                decision = await self.events.approve(question)
+                decision = await self._approve(question)
                 if decision.always:
                     turn.mode, turn.edits_always = "auto", True
                 if not decision.allowed:
@@ -1426,7 +1444,9 @@ class Toolbox(WorkspaceTools):
             detail = t("In the sandbox, with network only to: {hosts}", hosts=", ".join(hosts))
         else:
             detail = "In the sandbox: may change project files, no network"
-        question = Approval("command", "Run this command?", f"{command}\n{detail}")
+        question = Approval(
+            "command", "Run this command?", f"{command}\n{detail}", needs_user=access == "full"
+        )
         refused = await self._rule_question(verdict, turn, question)
         if refused is not None:
             return refused
@@ -1437,7 +1457,7 @@ class Toolbox(WorkspaceTools):
             rule = command_rule(command, access)
             if not self.permissions.allows(rule):
                 question.rule = rule
-                decision = await self.events.approve(question)
+                decision = await self._approve(question)
                 if decision.always:
                     self.permissions.grant(rule)
                 if not decision.allowed:
@@ -1679,7 +1699,7 @@ class Toolbox(WorkspaceTools):
                 detail = "In the sandbox: may change project files, no network"
                 question = Approval("command", "Run this command?", f"{command}\n{detail}")
                 question.rule, question.asked_by = ("", verdict.said) if forced else (rule, "")
-                decision = await self.events.approve(question)
+                decision = await self._approve(question)
                 if decision.always and not forced:
                     self.permissions.grant(rule)
                 if not decision.allowed:
@@ -1706,14 +1726,14 @@ class Toolbox(WorkspaceTools):
             raise ToolError("command must not be empty")
         verdict = self.policy.command(command, "full")
         self._refuse_denied(verdict)
-        question = Approval("program", "Start this program?", command)
+        question = Approval("program", "Start this program?", command, needs_user=True)
         refused = await self._rule_question(verdict, turn, question)
         if refused is not None:
             return refused
         rule = command_rule(command, "program")
         if verdict.level not in {"ask", "allow"} and not self.permissions.allows(rule):
             question.rule = rule
-            decision = await self.events.approve(question)
+            decision = await self._approve(question)
             if decision.always:
                 self.permissions.grant(rule)
             if not decision.allowed:
@@ -1963,7 +1983,7 @@ class Toolbox(WorkspaceTools):
         rule = fetch_rule(url)
         if verdict.level not in {"ask", "allow"} and not self.permissions.allows(rule):
             question.rule = rule
-            decision = await self.events.approve(question)
+            decision = await self._approve(question)
             if decision.always:
                 self.permissions.grant(rule)
             if not decision.allowed:
@@ -2018,7 +2038,7 @@ class Toolbox(WorkspaceTools):
                 and not known
             ):
                 question.rule = rule
-                decision = await self.events.approve(question)
+                decision = await self._approve(question)
                 asked = True
                 if decision.always:
                     self.permissions.grant(rule)
@@ -2185,7 +2205,7 @@ class Toolbox(WorkspaceTools):
                 continue
             host = urlsplit(address).hostname or ""
             question = Approval("fetch", t("Click and type on {host}?", host=host), address)
-            decision = await self.events.approve(question)
+            decision = await self._approve(question)
             if not decision.allowed:
                 raise _NotOpened(_declined(reason=decision.reason))
             self._acted_pages.add(address)
@@ -2219,9 +2239,7 @@ class Toolbox(WorkspaceTools):
         # A query can carry something private, so the first one is shown.
         rule = f"search:{self.web.name}"
         if not self.permissions.allows(rule):
-            decision = await self.events.approve(
-                Approval("search", self.web.name, query, rule=rule)
-            )
+            decision = await self._approve(Approval("search", self.web.name, query, rule=rule))
             if decision.always:
                 self.permissions.grant(rule)
             if not decision.allowed:
@@ -2307,7 +2325,7 @@ class Toolbox(WorkspaceTools):
         if turn.mode in READ_ONLY_MODES and not tool.read_only:
             raise ToolError(f"{turn.mode} mode: this tool may change something")
         detail = json.dumps(args, indent=2, ensure_ascii=False)
-        question = Approval("mcp", f"{tool.server} · {tool.name}", detail)
+        question = Approval("mcp", f"{tool.server} · {tool.name}", detail, needs_user=True)
         refused = await self._rule_question(verdict, turn, question)
         if refused is not None:
             return refused
@@ -2318,7 +2336,7 @@ class Toolbox(WorkspaceTools):
             and not self.mcp.approves(tool)
         ):
             question.rule = tool.rule
-            decision = await self.events.approve(question)
+            decision = await self._approve(question)
             if decision.always:
                 self.permissions.grant(tool.rule)
             if not decision.allowed:
@@ -2352,7 +2370,7 @@ class Toolbox(WorkspaceTools):
         """Ask like for an edit. There is no "always": a page could plant notes from then on."""
         if turn.mode == "auto" and not turn.edits_always:
             return True
-        decision = await self.events.approve(Approval(kind, title, text))
+        decision = await self._approve(Approval(kind, title, text))
         turn.notes_declined = not decision.allowed
         return decision.allowed
 

@@ -1482,6 +1482,10 @@ holds `mode`, `kind`, and `title`, and `compact` holds `trigger`.
 - `prompt` runs for each request that is sent to the model.
 - `needs_input` runs when Anka waits for you, such as for an approval or an answer.
 - `compact` runs when a conversation is summarized, by `/compact` or to make room.
+- `permission` runs for each question Anka asks you (an edit, a command, a fetch, a search). It gets
+  `kind`, `title`, `detail`, and `needs_user`, and answers `{"decision": "allow"}` or `{"decision": "deny", "reason": "..."}`.
+  A hook may allow only what you need not answer: never a deletion, a command outside the sandbox,
+  a program, or a tool of another program. A broken hook leaves the question to you.
 
 Names of tools can hold `*`, and several are separated by commas. Hooks run
 outside the sandbox with your access, but without your model keys. They apply to

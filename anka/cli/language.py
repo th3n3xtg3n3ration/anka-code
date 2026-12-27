@@ -35,6 +35,8 @@ LANGUAGES = {
 FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
+    "A hook of the user allowed: {title}": "Senin bir kancan şunu onayladı: {title}",
+    "A hook of the user refused: {title}": "Senin bir kancan şunu reddetti: {title}",
     "A hook of the user changed the input of {tool}.": "Senin bir kancan {tool} aracının girdisini değiştirdi.",
     "Say what the helper is for": "Yardımcının ne için olduğunu yaz",
     "Save the helper {name} in your own agents folder? Type y to save: ": "{name} yardımcısı kendi ajan klasörüne kaydedilsin mi? Kaydetmek için y yaz: ",

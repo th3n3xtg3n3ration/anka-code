@@ -77,6 +77,7 @@ class Hooks:
         prompt: Sequence[str] = (),
         needs_input: Sequence[str] = (),
         compact: Sequence[str] = (),
+        permission: Sequence[str] = (),
     ) -> None:
         self.before_tool = dict(before_tool or {})
         self.after_tool = dict(after_tool or {})
@@ -85,6 +86,7 @@ class Hooks:
         self.prompt = list(prompt)
         self.needs_input = list(needs_input)
         self.compact = list(compact)
+        self.permission = list(permission)
 
     async def before(
         self, name: str, args: Dict[str, Any], root: Path, mode: str
@@ -137,6 +139,28 @@ class Hooks:
         """Tell that Anka waits for the user. The hooks cannot answer in the user's place."""
         about = {"event": "needs_input", "project": str(root), "mode": mode}
         return await self._tell(self.needs_input, root, {**about, "kind": kind, "title": title})
+
+    async def allowed(self, request: Any, root: Path) -> Optional[Tuple[bool, str]]:
+        """Ask the hooks about a question of the user; None means the user is asked.
+
+        A hook that breaks or says nothing leaves the question to the user, so it never
+        stops the work. Allowing is only for questions that the user need not answer.
+        """
+        event = {
+            "event": "permission",
+            "project": str(root),
+            "kind": request.kind,
+            "title": request.title,
+            "detail": request.detail,
+            "needs_user": request.needs_user,
+        }
+        for command in self.permission:
+            answer = await _ask(command, root, event, GUARD)
+            if answer.decision == "deny":
+                return False, answer.reason or "a hook of the user said no"
+            if answer.decision == "allow" and not request.needs_user:
+                return True, answer.reason
+        return None
 
     async def summarized(self, root: Path, automatic: bool) -> Told:
         """Tell that a summary replaced the conversation; what the hooks add follows it."""

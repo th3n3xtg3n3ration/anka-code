@@ -56,7 +56,7 @@ _asks(
         "lint",
         "lsp",
         *(f"hooks.{name}" for name in ("before_tool", "after_tool", "done", "session_start")),
-        *(f"hooks.{name}" for name in ("prompt", "needs_input", "compact")),
+        *(f"hooks.{name}" for name in ("prompt", "needs_input", "compact", "permission")),
     ],
     "Anka will start these programs itself: {value}.",
 )
