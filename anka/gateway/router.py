@@ -270,6 +270,9 @@ class AIGateway:
         self._installed_models: Set[str] = set()
         self._slow_until: Dict[str, float] = {}
         self._fixed_readers: Dict[str, FixedAdapter] = {}
+        # The one fixed:FILE that `anka run --model` named on its own command line. Nothing else
+        # (a project file, a saved choice, the console) may speak as a fixed model.
+        self.fixed_model = ""
         # Models that refused an effort setting; it is not sent to them again.
         self.no_effort: Set[str] = set()
         # The free model the last request used; a task that goes on keeps it.
@@ -343,9 +346,10 @@ class AIGateway:
 
     def is_known_model(self, model_name: str) -> bool:
         """Accept registered models and any locally installed Ollama tag."""
+        if model_name.startswith(FIXED_PREFIX):
+            return model_name == self.fixed_model
         return (
-            model_name.startswith(FIXED_PREFIX)
-            or model_name in self.SUPPORTED_MODELS
+            model_name in self.SUPPORTED_MODELS
             or (
                 bool(model_name)
                 and self.resolve_provider_for_model(model_name) in {"ollama", *self.endpoints}
@@ -355,7 +359,8 @@ class AIGateway:
     def resolve_provider_for_model(self, model_name: str) -> str:
         """Resolve provider name for a given model string."""
         if model_name.startswith(FIXED_PREFIX):
-            return "fixed"
+            # Refused unless the run command named it: no key, no adapter, no fallback to it.
+            return "fixed" if model_name == self.fixed_model else "refused"
         source = free.source_of(model_name)
         if source is not None:
             return source.provider

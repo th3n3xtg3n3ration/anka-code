@@ -1185,6 +1185,8 @@ if HAS_TYPER:
             # Standard input or output has another purpose then.
             input_reader=_ask_terminal if stdin or is_piped or machine else None,
         )
+        # Only this command line may name a fixed replies file; see AIGateway.fixed_model.
+        executor.gateway.gateway.fixed_model = model if (model or "").startswith("fixed:") else ""
         executor.second_look = executor.second_look or second_look
         executor.policy = _narrowed(executor.policy, deny, allow)
         executor.secrets = known_secrets()  # What a saved task keeps must not hold them.
