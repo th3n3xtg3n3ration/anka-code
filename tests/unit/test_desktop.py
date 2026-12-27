@@ -1296,3 +1296,13 @@ def test_a_conversation_open_in_another_console_is_refused_with_a_sentence(proje
     finally:
         other.kill()
         other.wait()
+
+
+def test_a_message_during_work_that_the_work_refuses_stays_with_the_page(project, desk):
+    api = desk(project, "Hello there.")
+    conversation = start_conversation(api, project)
+    api._projects[str(project)].conversations[conversation]["state"] = "working"
+    # Nothing runs: the engine refuses the message, and the page keeps it to send when done.
+    refused = api.call("send", {"conversation": conversation, "text": "why this change?"})
+    assert refused["ok"] is False and "not working" in refused["error"]
+    api._projects[str(project)].conversations[conversation]["state"] = "done"

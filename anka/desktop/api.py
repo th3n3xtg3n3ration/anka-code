@@ -1274,6 +1274,8 @@ class Api:
         request = "\n\n".join(part for part in (text, *documents) if part.strip())
         if not request.strip() and not pictures:
             raise Refused(t("The message is empty"))
+        if record["state"] == "working" and not pictures and not documents:
+            return self._during_work(project, record, text)
         with self._cond:
             if record["state"] in WORKING:
                 raise Refused(t("This conversation is still working on the last message"))
@@ -1306,6 +1308,19 @@ class Api:
         if pointed is not None:
             pointed.attach = False
         return {}
+
+    def _during_work(self, project: _Project, record: Dict[str, Any], text: str) -> Dict[str, Any]:
+        """A message typed while Anka works: a stop word stops it, the rest the work takes at its
+        next step. A refusal leaves the message with the page, which keeps it and sends it later."""
+        identity = record["id"]
+        try:
+            answer = self._engine(project).call(
+                "session/message",
+                {"sessionId": _engine_id(project, identity), "text": text},
+            )
+        except EngineError as exc:
+            raise Refused(str(exc)) from exc
+        return {"outcome": answer.get("outcome", "taken")}
 
     def _resume(self, project: _Project, record: Dict[str, Any]) -> None:
         """A conversation from before the engine restarted goes on in the new one: its stored
