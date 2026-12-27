@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 
 import pytest
@@ -105,7 +106,8 @@ def test_settings_open_in_the_editor_and_the_page_gives_no_path(api, config_dir,
     )
     monkeypatch.setattr(api_module.sys, "platform", "linux")
     assert api.call("open_settings", {"path": "/etc/passwd"}) == {"ok": True}
-    assert opened == [["xdg-open", str(config_dir / "anka.yaml")]]
+    editor = "notepad" if os.name == "nt" else "xdg-open"
+    assert opened == [[editor, str(config_dir / "anka.yaml")]]
     assert (
         config_dir / "anka.yaml"
     ).exists()  # Made empty when there was none, so the editor has a file.

@@ -24,7 +24,8 @@ VERSION = 1
 MAX_RESULT_CHARS = 4_000
 MAX_ARGUMENT_CHARS = 2_000
 MAX_DEPTH = 30
-# 2 is what the command line itself uses for options it cannot accept.
+# 2 is what the command line itself uses for options it cannot accept. Every other failure is
+# 1 or a code of its own in EXIT_CODES; the table is listed in docs/usage.md.
 BAD_INPUT = 2
 EXIT_CODES = {
     "error": 1,
@@ -34,6 +35,8 @@ EXIT_CODES = {
     "overtaken": 6,
     "timeout": 7,
     "schema": 8,
+    "interrupted": 9,
+    "no_model": 10,
 }
 # A part of the name ends like this: OPENAI_API_KEY and AUTHTOKEN, but not KEYBOARD_LAYOUT.
 SECRET_NAME = re.compile(

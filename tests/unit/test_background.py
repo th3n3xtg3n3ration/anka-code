@@ -172,6 +172,7 @@ def test_the_context_warns_when_instruction_files_take_a_tenth(
         mcp=0,
         conversation=0,
         total=35_010,
+        files=[],
     )
     monkeypatch.setattr(shell_module.context_view, "split", lambda _agent: parts)
     monkeypatch.setattr(console_shell.gateway, "context_window", lambda _model: 100_000)

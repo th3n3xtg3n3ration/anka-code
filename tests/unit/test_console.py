@@ -20,6 +20,7 @@ from prompt_toolkit.output import DummyOutput
 from rich.console import Console
 
 from anka.agent.engine import RewindPoint
+from anka.agent.notes import Notes
 from anka.agent.tools import ToolOutcome
 from anka.cli import shell as shell_module
 from anka.cli import ways, worktree
@@ -84,7 +85,8 @@ def test_every_command_has_a_handler_and_help(console_shell):
     for command in COMMAND_LIST:
         assert callable(console_shell.handlers[command.name])
         assert command.name in help_text
-    assert len(COMMANDS) == len(COMMAND_LIST)
+    # The old names /source and /folder are typed still, and not listed.
+    assert set(COMMANDS) - {command.name for command in COMMAND_LIST} == {"/source", "/folder"}
 
 
 def test_short_help_lists_the_common_commands_and_says_how_many_more(console_shell):
@@ -232,6 +234,21 @@ def test_queue_round_trip(console_shell):
     assert "cancelled" in console_shell.run(f"/queue cancel {task.id}")
     with pytest.raises(RuntimeError, match="Unknown task"):
         console_shell.run("/queue cancel nope")
+
+
+def test_queue_pause_and_resume(console_shell):
+    console_shell.run("/queue add [bold]later[/bold] it")
+    task = console_shell.store.list(Path.cwd())[0]
+    assert "paused" in console_shell.run(f"/queue pause {task.id}")
+    assert console_shell.store.get(task.id).status == "paused"
+    assert "queued" in console_shell.run(f"/queue resume {task.id}")
+    assert console_shell.store.get(task.id).status == "queued"
+    with pytest.raises(RuntimeError, match="Unknown task"):
+        console_shell.run("/queue pause nope")
+    with pytest.raises(RuntimeError, match="Unknown task"):
+        console_shell.run("/queue resume nope")
+    with pytest.raises(RuntimeError, match="needs a value|value"):
+        console_shell.run("/queue pause")
 
 
 def test_unavailable_model_is_refused(console_shell):
@@ -762,7 +779,8 @@ def test_notes_go_into_the_file_the_project_has(console_shell, monkeypatch):
     text = Path("CLAUDE.md").read_text(encoding="utf-8")
     assert text == "# Rules\n\nBe kind.\n\n## Notes\n\n- use tabs\n- run make check\n"
     console_shell.run("/remember answer briefly")
-    assert "- answer briefly" in (config_root() / "AGENTS.md").read_text(encoding="utf-8")
+    assert "answer briefly" in Notes.about_user().all()
+    assert not (config_root() / "AGENTS.md").exists()
     assert not Path("AGENTS.md").exists()
     with pytest.raises(RuntimeError, match="Usage"):
         console_shell.run("/remember")
@@ -1139,3 +1157,23 @@ def test_the_real_console_gives_a_helper_its_task(console_shell, monkeypatch):
     monkeypatch.setattr(console_shell, "_confirmed", yes)
     subprocess.run(["git", "init", "-q"], check=True)
     assert "Task 1 is done: all fine" in console_shell.run("/helper reviewer Check calc.py")
+
+
+def test_permissions_try_notes_a_rule_for_a_week_and_says_so(console_shell):
+    shown = console_shell.run("/permissions try write:pytest -q")
+    assert "Try this rule for a week first" in shown
+    shadow, days = console_shell.permissions.trial_state("write:pytest -q")
+    assert shadow == 0 and round(days) == 7
+    assert not console_shell.permissions.allows("write:pytest -q")
+
+
+def test_permissions_try_refuses_what_is_no_rule_or_already_for_good(console_shell):
+    assert "does not know a rule called nonsense" in console_shell.run("/permissions try nonsense")
+    console_shell.permissions.grant("write:pytest -q")
+    shown = console_shell.run("/permissions try write:pytest -q")
+    assert "already allowed for good" in shown
+    assert console_shell.permissions.allows("write:pytest -q")
+
+
+def test_permissions_try_without_a_rule_shows_an_example(console_shell):
+    assert "/permissions try write:pytest -q" in console_shell.run("/permissions try")

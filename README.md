@@ -17,7 +17,7 @@ broke. You see every step, and saying "take that back" undoes it all.
 
 ![Anka finds a bug, asks before editing, fixes it, and runs the test](docs/assets/demo.gif)
 
-<p align="center"><sub>A real session with a free model, in real time.</sub></p>
+<p align="center"><sub>The real console. The answers come from a script, so that the picture stays the same.</sub></p>
 
 ## Why Anka
 
@@ -73,11 +73,17 @@ anka
 Prefer a window? `anka desktop` opens one. It is an app, not a page in your browser, and
 installs what it needs after asking.
 
-![Anka Desktop: jobs on the left, the conversation with a question in the middle, the changes on the right](docs/assets/desktop.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/desktop-dark.png">
+  <img src="docs/assets/desktop-light.png" alt="Anka Desktop: one column with the request, the answer and a question in the box, and the changed files as one small button">
+</picture>
 
 <p align="center"><sub>Anka Desktop with example data.</sub></p>
 
-![A plan in Anka Desktop: a missing case, two tasks finished with the old text, and each requirement with its state](docs/assets/spec.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/spec-dark.png">
+  <img src="docs/assets/spec-light.png" alt="A plan in Anka Desktop: what is unclear, what is missing, a finished task whose text changed, and each requirement with its state">
+</picture>
 
 <p align="center"><sub>What you did not say, and which finished work a changed sentence touches. Example data.</sub></p>
 

@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
-from anka.cli import update
+from anka.cli import acp, update
 from anka.desktop import api as api_module
 from anka.desktop.api import Api
 from tests.unit.test_agent import needs_sandbox
@@ -124,9 +125,9 @@ def test_a_model_update_from_the_engine_reaches_the_page(tmp_path, monkeypatch):
     monkeypatch.setattr(api_module.notify.Notifier, "window_kept", lambda self: None)
     api = Api(folder=None)
     try:
-        api._update(
-            "conv-1", {"sessionUpdate": "current_model_update", "modelId": "free/some-model"}
-        )
+        told = {"sessionId": "engine-1", "modelId": "free/some-model"}
+        project = SimpleNamespace(alias={"engine-1": "conv-1"}, muted=set())
+        api._from_engine(project, {"method": acp.MODEL_ANSWERS, "params": told})
         events = api.call("events", {})["events"]
     finally:
         api._shutdown()

@@ -17,7 +17,7 @@ bozduğunu düzeltir. Her adımı görürsün, "bunu geri al" dersen hepsi geri 
 
 ![Anka bir hatayı buluyor, düzenlemeden önce soruyor, düzeltiyor ve testi çalıştırıyor](docs/assets/demo.gif)
 
-<p align="center"><sub>Ücretsiz bir modelle gerçek bir oturum, gerçek hızında.</sub></p>
+<p align="center"><sub>Ekran gerçek. Görsel hep aynı kalsın diye cevaplar hazır bir metinden geliyor.</sub></p>
 
 ## Neden Anka
 
@@ -73,11 +73,17 @@ anka
 
 Pencere mi istersin? `anka desktop` açar. Tarayıcıda bir sayfa değil, bir uygulamadır; gerekeni sorup kurar.
 
-![Anka Desktop: solda işler, ortada konuşma ve bir soru, sağda değişiklikler](docs/assets/desktop.tr.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/desktop-dark.tr.png">
+  <img src="docs/assets/desktop-light.tr.png" alt="Anka Desktop: tek sütunda istek, cevap ve kutunun içindeki soru; değişen dosyalar küçük bir düğmede">
+</picture>
 
 <p align="center"><sub>Örnek verilerle Anka Desktop.</sub></p>
 
-![Anka Desktop içinde bir plan: eksik bir durum, eski metinle bitmiş iki görev ve her gereksinimin durumu](docs/assets/spec.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/spec-dark.tr.png">
+  <img src="docs/assets/spec-light.tr.png" alt="Anka Desktop içinde bir plan: belirsiz ve eksik noktalar, metni değişmiş bitmiş bir görev ve her gereksinimin durumu">
+</picture>
 
 <p align="center"><sub>Söylemeyi unuttuğun durum ve değişen bir cümlenin hangi bitmiş işe dokunduğu. Örnek verilerle.</sub></p>
 

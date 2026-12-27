@@ -4,6 +4,7 @@
 
 import shutil
 import sys
+from dataclasses import replace
 
 import pytest
 
@@ -89,10 +90,12 @@ def in_python(root, monkeypatch):
     return code, test
 
 
-async def unnoticed(root, changes):
+async def unnoticed(root, changes, took=None):
     validator = WorkspaceValidator(root)
     report = await validator.validate_async(changes)
     assert report.status is ValidationStatus.PASSED, report.output
+    if took is not None:  # A busy computer must not decide how long a try may take.
+        report = replace(report, duration_seconds=took)
     known = dict(validator._seconds)
     found = await validator.unnoticed_async(changes, report)
     assert validator._seconds == known
@@ -113,12 +116,14 @@ async def test_a_default_nobody_decided_is_found_until_a_test_does(tmp_path, mon
 
 @needs_commands
 @pytest.mark.skipif(not shutil.which("npm"), reason="npm is not installed")
-async def test_a_javascript_default_is_found(tmp_path):
+async def test_a_javascript_default_is_found(tmp_path, monkeypatch):
+    monkeypatch.setattr(validation, "TWIST_SECONDS", 120)
+    monkeypatch.setattr(validation, "MAX_TWISTED_SECONDS", 120)
     (tmp_path / "package.json").write_text('{"scripts": {"test": "node p.test.js"}}')
     code = "module.exports = (one) => one.price * (one.quantity || 1)\n"
     test = "require('assert').equal(require('./p')({ price: 2 }), 2)\n"
     changes = [change("p.js", code), change("p.test.js", test)]
-    assert await unnoticed(tmp_path, changes) == [("p.js", 1)]
+    assert await unnoticed(tmp_path, changes, took=15) == [("p.js", 1)]
 
 
 @needs_sandbox

@@ -17,11 +17,12 @@ from typing import Any, Awaitable, Dict, List, Optional, Set, Tuple
 from anka.cli.config.manager import ConfigManager, EndpointConfig
 from anka.cli.credentials import CredentialManager
 from anka.cli.language import t
-from anka.gateway import free, ledger
+from anka.gateway import free, ledger, retention
 from anka.gateway.base import EFFORTS, GatewayRequest, GatewayResponse
 from anka.models.adapters.anthropic import AnthropicAdapter
 from anka.models.adapters.compatible import CompatibleAdapter, is_local, list_endpoint_models
 from anka.models.adapters.deepseek import DeepSeekAdapter
+from anka.models.adapters.fixed import FixedAdapter
 from anka.models.adapters.google import GoogleAdapter
 from anka.models.adapters.http import EmptyReplyError, ProviderError
 from anka.models.adapters.local_ollama import LOCAL_PREFIX, OllamaAdapter, list_local_models
@@ -35,6 +36,8 @@ logger = logging.getLogger("anka.gateway.router")
 
 MAX_RETRY_AFTER_SECONDS = 30.0
 FREE_MODEL = "openrouter/free"
+# fixed:FILE answers from the replies of a JSON file; see anka/models/adapters/fixed.py.
+FIXED_PREFIX = "fixed:"
 # A watched request must show signs of life. Shared free capacity gets less
 # patience than a provider the user pays for or a model loading from disk.
 FIRST_OUTPUT_SECONDS = {"openrouter/free": 20.0}
@@ -194,6 +197,7 @@ ROLE_LABELS = {
     "subagents": "sub-agents",
     "review": "review",
     "summary": "summary",
+    "write": "write",
 }
 
 
@@ -218,6 +222,21 @@ class UnreachableError(RuntimeError):
 
 class NoOutputError(ProviderError):
     """A model accepted the request but produced nothing in time."""
+
+
+class PrivacyError(RuntimeError):
+    """A model that the user's privacy setting does not allow: nothing is sent to its provider."""
+
+    def __init__(self, model: str, provider: str) -> None:
+        super().__init__(
+            t(
+                "{model} is not used: its provider ({provider}) may keep what is sent to it, and "
+                "your setting privacy.hosted is no_data_kept. Use a provider you said keeps "
+                "nothing (privacy.providers in /config), or set privacy.hosted to any",
+                model=model,
+                provider=provider,
+            )
+        )
 
 
 class NoProviderError(RuntimeError):
@@ -266,6 +285,10 @@ class AIGateway:
         self.project = ""
         self._installed_models: Set[str] = set()
         self._slow_until: Dict[str, float] = {}
+        self._fixed_readers: Dict[str, FixedAdapter] = {}
+        # The one fixed:FILE that `anka run --model` named on its own command line. Nothing else
+        # (a project file, a saved choice, the console) may speak as a fixed model.
+        self.fixed_model = ""
         # Models that refused an effort setting; it is not sent to them again.
         self.no_effort: Set[str] = set()
         # The free model the last request used; a task that goes on keeps it.
@@ -339,6 +362,8 @@ class AIGateway:
 
     def is_known_model(self, model_name: str) -> bool:
         """Accept registered models and any locally installed Ollama tag."""
+        if model_name.startswith(FIXED_PREFIX):
+            return model_name == self.fixed_model
         return model_name in self.SUPPORTED_MODELS or (
             bool(model_name)
             and self.resolve_provider_for_model(model_name) in {"ollama", *self.endpoints}
@@ -346,6 +371,9 @@ class AIGateway:
 
     def resolve_provider_for_model(self, model_name: str) -> str:
         """Resolve provider name for a given model string."""
+        if model_name.startswith(FIXED_PREFIX):
+            # Refused unless the run command named it: no key, no adapter, no fallback to it.
+            return "fixed" if model_name == self.fixed_model else "refused"
         source = free.source_of(model_name)
         if source is not None:
             return source.provider
@@ -387,6 +415,17 @@ class AIGateway:
         if request.allow_fallbacks:
             attempted_models.extend(self._fallbacks(request.model_name, creds))
         attempted_models = list(dict.fromkeys(attempted_models))
+        # Every request comes here: the setting is checked for the model asked for and for each
+        # model the chain may move to. A refused one is never sent to.
+        hosted, providers = retention.from_file(config_root() / "anka.yaml")
+        refused = [
+            model
+            for model in attempted_models
+            if not retention.allowed(self.resolve_provider_for_model(model), hosted, providers)
+        ]
+        attempted_models = [model for model in attempted_models if model not in refused]
+        if refused and not attempted_models:
+            raise PrivacyError(refused[0], self.resolve_provider_for_model(refused[0]))
         # Some just kept the user waiting; do not repeat that for every request.
         rested = [m for m in attempted_models if self._slow_until.get(m, 0) <= time.time()]
         # The others are only asked if none of these can be used at all.
@@ -417,7 +456,8 @@ class AIGateway:
                 and not creds.ollama_configured
                 and self._is_installed(model, creds.ollama_host)
             )
-            own_endpoint = provider_name in self.endpoints
+            # A fixed reply file needs no key: it never leaves the computer.
+            own_endpoint = provider_name in self.endpoints or provider_name == "fixed"
             if not (is_local_choice or own_endpoint) and not creds.is_provider_configured(
                 provider_name
             ):
@@ -621,6 +661,8 @@ class AIGateway:
 
     def _stays_here(self, model: str) -> bool:
         provider = self.resolve_provider_for_model(model)
+        if provider == "fixed":
+            return True
         endpoint = self.endpoints.get(provider)
         if endpoint is not None:
             return is_local(endpoint)
@@ -637,7 +679,8 @@ class AIGateway:
             local = list_local_models(creds.ollama_host)
             self._installed_models.update(local)
             return local[:1]
-        if self.resolve_provider_for_model(model) in {"ollama", *self.endpoints}:
+        # A fixed reply file never hands over to a model that is paid for.
+        if self.resolve_provider_for_model(model) in {"ollama", "fixed", *self.endpoints}:
             return []
         return [name for name in self.FALLBACK_CHAIN if name != model]
 
@@ -687,6 +730,12 @@ class AIGateway:
         if provider_name in self.endpoints:
             endpoint = self.endpoints[provider_name]
             return CompatibleAdapter(model.partition("/")[2], provider_name, endpoint)
+        if provider_name == "fixed":
+            # One reader per file, so that its next reply is the next one, not the first again.
+            path = model[len(FIXED_PREFIX) :]
+            if path not in self._fixed_readers:
+                self._fixed_readers[path] = FixedAdapter(Path(path))
+            return self._fixed_readers[path]
         if provider_name == "ollama":
             return OllamaAdapter(model_name=model, host=creds.ollama_host)
         if provider_name == "openai":

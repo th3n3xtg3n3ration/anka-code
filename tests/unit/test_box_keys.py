@@ -77,3 +77,14 @@ async def test_ctrl_z_suspends_and_the_box_is_drawn_again(tmp_path):
         pipe.send_text("\x04")
         with pytest.raises(EOFError):
             await asyncio.wait_for(reading, timeout=5)
+
+
+async def test_a_command_typed_right_after_escape_keeps_its_slash(tmp_path):
+    with create_pipe_input() as pipe:
+        composer = make_composer(tmp_path, pipe)
+        reading = asyncio.ensure_future(composer.read_async())
+        await asyncio.sleep(0.1)
+        pipe.send_text("\x1b")
+        await asyncio.sleep(0.15)  # Longer than a key sequence of the terminal takes.
+        pipe.send_text("/plan\r")
+        assert await asyncio.wait_for(reading, timeout=5) == "/plan"

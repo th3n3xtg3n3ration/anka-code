@@ -111,3 +111,48 @@ def test_the_command_says_when_nothing_is_recorded(tmp_path):
     result = CliRunner().invoke(app, ["log"])
     assert result.exit_code == 0
     assert "nothing yet" in result.output
+
+
+def _settings(tmp_path, text):
+    log_cmd.path().parent.mkdir(parents=True, exist_ok=True)
+    (log_cmd.path().parent / "anka.yaml").write_text(text, encoding="utf-8")
+
+
+def test_the_default_detail_is_warnings_and_info_is_not_written(tmp_path):
+    log_cmd.install()
+    logging.getLogger("anka.x").info("routine step")
+    logging.getLogger("anka.x").warning("a warning")
+    text = log_cmd.path().read_text(encoding="utf-8")
+    assert "routine step" not in text
+    assert "a warning" in text
+
+
+def test_info_detail_writes_routine_steps_of_anka_too(tmp_path):
+    _settings(tmp_path, "log_detail: info\n")
+    log_cmd.install()
+    logging.getLogger("anka.x").info("routine step")
+    assert "routine step" in log_cmd.path().read_text(encoding="utf-8")
+
+
+def test_errors_detail_leaves_out_warnings(tmp_path):
+    _settings(tmp_path, "log_detail: errors\n")
+    log_cmd.install()
+    logging.getLogger("anka.x").warning("a warning")
+    logging.getLogger("anka.x").error("an error")
+    text = log_cmd.path().read_text(encoding="utf-8")
+    assert "a warning" not in text
+    assert "an error" in text
+
+
+@pytest.mark.parametrize(
+    "text", ["log_detail: loud\n", "log_detail: [1]\n", "[unclosed\n", "- a list\n"]
+)
+def test_a_wrong_or_broken_setting_keeps_the_default(tmp_path, text):
+    _settings(tmp_path, text)
+    assert log_cmd.detail() == logging.WARNING
+
+
+def test_the_setting_is_read_from_the_anka_folder_only(tmp_path):
+    assert log_cmd.detail() == logging.WARNING
+    _settings(tmp_path, "log_detail: info\n")
+    assert log_cmd.detail() == logging.INFO

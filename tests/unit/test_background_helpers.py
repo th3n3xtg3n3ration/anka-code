@@ -76,7 +76,10 @@ async def test_a_helper_that_fails_gives_a_short_answer(project):  # noqa: F811
 
 async def test_no_more_helpers_than_the_limit_run_at_once(project, monkeypatch):  # noqa: F811
     monkeypatch.setattr(engine, "_is_local", lambda _model: False)
-    scripts = {PARENT: [[LATER, LATER], "Two asked.", "Done."], "quick task": ["one", "two"]}
+    # Two different tasks: a repeated task is refused, as the next test shows.
+    asks = [call("ask_agent", agent="reviewer", task="quick task", wait=False)]
+    asks.append(call("ask_agent", agent="reviewer", task="quick task again", wait=False))
+    scripts = {PARENT: [asks, "Two asked.", "Done."], "quick task": ["one", "two"]}
     (Path(os.environ["ANKA_CONFIG_DIR"]) / "anka.yaml").write_text(
         "agents:\n  at_once: 1\n", encoding="utf-8"
     )

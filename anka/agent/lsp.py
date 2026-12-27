@@ -486,6 +486,10 @@ class LspServer:
             await asyncio.wait_for(self._start(), START_SECONDS)
         except asyncio.TimeoutError:
             self.fail("it did not answer in time")
+        except asyncio.CancelledError:  # Its run ended first; the next one starts it anew.
+            self.close()
+            self.dead = False
+            raise
         except ServerFailure as exc:
             self.fail(str(exc))
         except (OSError, RuntimeError) as exc:
@@ -740,6 +744,7 @@ class LanguageServers:
         self._found: Optional[List[Tuple[ServerSpec, List[str]]]] = None
         self._servers: Dict[str, LspServer] = {}
         self._gave_up: Set[str] = set()
+        self._warming: Optional[asyncio.Task] = None
         self._lock: Optional[asyncio.Lock] = None
         self._lock_loop: Optional[asyncio.AbstractEventLoop] = None
 
@@ -788,8 +793,25 @@ class LanguageServers:
 
     def _failed(self, name: str, reason: str) -> None:
         self._gave_up.add(name)
+        if any(spec.name == name and spec in KNOWN_SERVERS for spec, _program in self._found or []):
+            return  # Anka found it by itself: the user did not ask for it, and the work goes on.
         text = "{name} language server gave up: {reason}; Anka does not use it in this session"
         self.notice(t(text, name=name, reason=reason))
+
+    def warm(self, relative: str) -> None:
+        """Start the server of a file that is about to change, so its check waits less later."""
+        found = self._for(relative)
+        if found is None or (self._warming is not None and not self._warming.done()):
+            return
+        server = self._server(*found)
+        if server.dead or (server.ready and server.loop is asyncio.get_running_loop()):
+            return
+
+        async def start() -> None:
+            async with self._guard():
+                await server.ensure()
+
+        self._warming = asyncio.ensure_future(start())
 
     def _guard(self) -> asyncio.Lock:
         # Made inside the loop that uses it; each asyncio.run has a loop of its own.
@@ -969,6 +991,9 @@ class LanguageServers:
 
     def close(self) -> None:
         """End every server, with what it started; called when the session ends."""
+        warming, self._warming = self._warming, None
+        if warming is not None and not warming.done() and not warming.get_loop().is_closed():
+            warming.cancel()
         servers, self._servers = list(self._servers.values()), {}
         for server in servers:
             server.close()

@@ -19,6 +19,8 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Iterator, List, Optional
 
+import yaml
+
 from anka import __version__
 from anka.cli.language import t
 from anka.screen.privacy import clean_text, redact
@@ -60,8 +62,22 @@ def path() -> Path:
     return config_root() / NAME
 
 
+# The words of the setting log_detail, and the level each one writes.
+DETAIL = {"errors": logging.ERROR, "warnings": logging.WARNING, "info": logging.INFO}
+
+
+def detail() -> int:
+    """The level set by log_detail in the user's own settings file; warnings when unset or wrong."""
+    try:
+        with open(config_root() / "anka.yaml", "r", encoding="utf-8") as handle:
+            words = (yaml.safe_load(handle) or {}).get("log_detail")
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, AttributeError):
+        return logging.WARNING  # A broken file is reported by the settings themselves.
+    return DETAIL.get(words, logging.WARNING) if isinstance(words, str) else logging.WARNING
+
+
 def install() -> None:
-    """Write the warnings and errors of Anka's own loggers to the file; once per process."""
+    """Write Anka's own warnings and errors to the file, or more with log_detail; once per process."""
     global _HANDLER
     if _HANDLER is not None:
         return
@@ -73,13 +89,14 @@ def install() -> None:
         handler = _Private(target, maxBytes=MAX_BYTES, backupCount=1, encoding="utf-8")
     except OSError:
         return  # A record is not worth stopping a run for.
-    handler.setLevel(logging.WARNING)
+    level = detail()
+    handler.setLevel(level)
     handler.setFormatter(_Terse())
     logger = logging.getLogger(LOGGER)
     logger.addHandler(handler)
     if logging.lastResort is not None:  # With a handler of ours Python would show them no more.
         logger.addHandler(logging.lastResort)
-    logger.setLevel(min(logger.level or logging.WARNING, logging.WARNING))
+    logger.setLevel(min(logger.level or logging.WARNING, level))
     _HANDLER = handler
 
 

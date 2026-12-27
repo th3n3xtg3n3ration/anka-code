@@ -25,6 +25,12 @@ class Approval:
     # Only the user answers these: a deletion, a command outside the sandbox, a program, a tool
     # of another program, a click on a page, a note that stays. A hook of the user may refuse them, never allow them.
     needs_user: bool = False
+    # Whether "always" may be kept at all: not for what cannot be taken back.
+    remember: bool = True
+    # The folder of the file, when "always in this folder" may be offered; empty otherwise.
+    folder: str = ""
+    # The rule for "for a few hours, every command in the sandbox", when it may be offered.
+    wide: str = ""
 
 
 @dataclass
@@ -33,6 +39,12 @@ class Decision:
 
     allowed: bool
     always: bool = False
+    # How long "always" lasts: "" for good, "hour", "day", or "chat" for this run of Anka.
+    span: str = ""
+    # The user said yes for every file in the folder of the request, from now on.
+    folder: bool = False
+    # The user said yes for a few hours to every command in the sandbox.
+    wide: bool = False
     # Why the user said no, in their own words; the work goes on with it.
     reason: str = ""
 

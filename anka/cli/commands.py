@@ -86,10 +86,40 @@ COMMAND_LIST = (
     Command("/init", "Write AGENTS.md: what Anka should know about this project", "Work"),
     Command("/remember", "Note something for all later conversations", "Work", "<note>"),
     Command(
+        "/overview",
+        "A standing overview of the project, made without a model; check says when it is old",
+        "Work",
+        "[check]",
+    ),
+    Command(
+        "/guidance",
+        "Project guidance from web addresses: fetched once; a text counts only after your yes",
+        "Work",
+        "[add <address>|accept <number>|refresh <number>|remove <number>]",
+    ),
+    Command(
+        "/rule",
+        "Rule files kept for you to name: list them, or load one into this conversation",
+        "Work",
+        "[number|name]",
+    ),
+    Command(
+        "/sources",
+        "Your sources: folders outside the project and web pages you added; list, add a path or an address, find, update, remove",
+        "Work",
+        "[add <path or address>|find <words>|update <number>|remove <number>]",
+    ),
+    Command(
+        "/forget",
+        "Remove a note that these words name, or ask which one",
+        "Work",
+        "[words]",
+    ),
+    Command(
         "/memory",
         "Notes Anka wrote about this project, and removing or changing them",
         "Work",
-        "[add|remove|edit] …",
+        "[add|remove|edit|find] …",
     ),
     Command("/retry", "Send the last request again", "Work"),
     Command(
@@ -129,11 +159,30 @@ COMMAND_LIST = (
     ),
     Command(
         "/goal",
-        "Keep working until a command of yours succeeds",
+        "Keep working until a command of yours succeeds, or until a rough aim is met: it becomes one checkable goal first",
         "Work",
-        "[command] [-- task] | clear",
+        "[command -- task | aim | clear]",
     ),
     Command("/diff", "Show uncommitted changes", "Project", anytime=True),
+    Command(
+        "/scan",
+        "Scan the whole project for security problems, the rules and then the model",
+        "Project",
+        "[--no-model]",
+    ),
+    Command(
+        "/merge",
+        "Merge a pull request you name, once it is approved and its checks passed",
+        "Project",
+        "NUMBER [merge|squash|rebase]",
+    ),
+    Command(
+        "/guide",
+        "Changed files in reading order; mark: remember files as seen",
+        "Project",
+        "[mark FILE...]",
+        anytime=True,
+    ),
     Command("/desktop", "Open Anka Desktop, a window for this project", "Project"),
     Command(
         "/point",
@@ -201,6 +250,12 @@ COMMAND_LIST = (
         "Ask on the side with all that is known; /side back returns, /side drop leaves nothing",
         "Conversation",
         "[question | back | drop]",
+    ),
+    Command(
+        "/ask-me",
+        "Ask one question at a time until the task is clear; enough ends it, then the task goes on",
+        "Work",
+        "[task]",
     ),
     Command("/ways", "Compare the two ways: the main folder and the copy", "Conversation"),
     Command("/keep", "Bring the copy's result into the main folder", "Conversation"),
@@ -282,12 +337,16 @@ COMMAND_LIST = (
         "Settings",
         anytime=True,
     ),
-    Command("/permissions", "What you allowed for good, and taking it back", "Settings"),
+    Command(
+        "/permissions",
+        "What you allowed for good, taking one back, or trying a rule for a week first",
+        "Settings",
+    ),
     Command(
         "/config",
         "Configuration files and limits; a setting changes with its new value, undo takes it back",
         "Settings",
-        "[KEY [VALUE] | undo]",
+        "[KEY [VALUE] | undo | outdated]",
         anytime=True,
     ),
     Command("/doctor", "Diagnose the installation", "Settings"),
@@ -295,6 +354,36 @@ COMMAND_LIST = (
     Command("/exit", "Leave Anka", "Settings", anytime=True),
     Command("/backup", "Your settings, notes and conversations in one file", "Settings", "[FILE]"),
     Command("/log", "What Anka wrote down about its last runs and errors", "Settings"),
+    Command("/record", "What was allowed, refused and run in this project", "Project"),
+    Command(
+        "/models",
+        "The models you can choose, as /model lists them",
+        "Settings",
+    ),
+    Command(
+        "/import",
+        "Bring Kiro's tool servers and agents over, after showing each one",
+        "Settings",
+        "kiro",
+    ),
+    Command(
+        "/feedback",
+        "Your words to the maker: shown and written to a file; a browser issue opens only on your yes",
+        "Settings",
+        "WORDS",
+    ),
+    Command(
+        "/changes",
+        "What changed in a release, from the changelog; the newest one by default",
+        "Settings",
+        "[VERSION]",
+    ),
+    Command(
+        "/bugreport",
+        "A redacted report to attach to a bug; shown first, written to a file, nothing sent",
+        "Settings",
+        "[FILE]",
+    ),
     Command(
         "/keys", "The keys of the console, and whether each is yours or the default", "Settings"
     ),
@@ -311,7 +400,12 @@ COMMAND_LIST = (
     ),
 )
 
-COMMANDS: Dict[str, Command] = {command.name: command for command in COMMAND_LIST}
+# Older names that still work when typed, and are not listed: /sources replaces both.
+OLD_NAMES = (
+    Command("/source", "Same as /sources, for web pages", "Work"),
+    Command("/folder", "Same as /sources, for folders", "Work"),
+)
+COMMANDS: Dict[str, Command] = {command.name: command for command in (*COMMAND_LIST, *OLD_NAMES)}
 # The keys of the console, for /help and for "?" in the empty box.
 KEYS = (
     ("Enter while Anka works", "Add to the request; Anka reads it at the next step"),

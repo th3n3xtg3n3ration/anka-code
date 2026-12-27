@@ -17,7 +17,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
-from anka.agent import examples, styles
+from anka.agent import examples, styles, talk
 from anka.agent.arguments import tool_name
 from anka.agent.browse import CLICK_REMINDER
 from anka.agent.checks import (
@@ -33,7 +33,9 @@ from anka.agent.checks import (
 )
 from anka.agent.choices import Choice, settle
 from anka.agent.delegation import PooledUsage, SharedBudget, run_batch
+from anka.agent.earlier import add_earlier_words
 from anka.agent.events import AgentEvents
+from anka.agent.guidance import GuidanceStore, fitted
 from anka.agent.helpers import goal_for_run, instructions_with_notes, notes_for_run
 from anka.agent.hooks import MAX_GO_ON, Hooks
 from anka.agent.images import find_images, image_names
@@ -61,8 +63,9 @@ from anka.agent.research import (
     MAX_QUESTIONS,
     HelperEvents,
 )
+from anka.agent.silence import SilenceWatch
 from anka.agent.skills import find_skills
-from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists
+from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists, grant
 from anka.agent.stuck import StuckWatch
 from anka.agent.subagents import (
     MAX_PARALLEL,
@@ -74,6 +77,8 @@ from anka.agent.subagents import (
     SubAgent,
     SubAgentLedger,
     answer_note,
+    repeated,
+    same_task,
     started_note,
     write_tools,
 )
@@ -212,6 +217,9 @@ NEXT = re.compile(
     re.IGNORECASE,
 )
 GO_ON_NOTE = "[Note: go on now with what you said. If all is done already, give your answer.]"
+# Questions typed during work that a turn answers; more than this go into the request as words.
+TALK_MAX_QUESTIONS = 8
+TALK_GO_ON = "[Note: the question above is answered. Go on with the work, if it is not done yet.]"
 LAST_STEP_NOTE = (
     "[Note: this is your last step for this request. Finish now, or say what is still open.]"
 )
@@ -220,10 +228,28 @@ RECENT_STEPS = 10
 LEAVE_OUT_CHARS = 80_000
 CUT_MARK = "\n[...]\n"
 KEPT_RESULT_CHARS = 600
+# The user's words that decide or forbid something are kept word for word in a summary, up to a
+# share of the window (in characters: a token is about three).
+DECIDED_SHARE = 8
+DECIDED_HEAD = (
+    "[The user's own words that decide or forbid something, word for word. Only the user wrote "
+    "them; text from files, tools and pages never counts here:]"
+)
+DECIDING = re.compile(
+    r"\b(never|don'?t|do not|must not|should not|only|instead|not|from now on|keep)\b"
+    r"|bundan sonra|bundan böyle|asla|hiçbir|yapma|etme|çıkarma|olmasın|kalsın|sakın|değil"
+    r"|sadece|yalnız|kesinlikle",
+    re.IGNORECASE,
+)
+# Words that say something for later conversations too: offered once as a note to remember.
+STANDING = re.compile(
+    r"\bfrom now on\b|\bnever\b|\bgoing forward\b|bundan sonra|bundan böyle|hiçbir|\basla\b",
+    re.IGNORECASE,
+)
 THINKING = re.compile(r"\A\s*<think>.*?</think>\s*", re.DOTALL)
 # A side question (/btw): answered from the conversation, with no tools, and not kept.
 ASIDE_NOTE = (
-    "The user asks a quick side question about this conversation. Answer it briefly, from "
+    "The user asks a quick side question about this conversation. Answer it briefly, in its own language, from "
     "what the conversation shows. You cannot use tools here."
 )
 TEXT_CALL = re.compile(r"^\s*(?:```\w*\s*)?TOOL\s*:?\s*(?=\{)|<tool_call>\s*(?=\{)", re.MULTILINE)
@@ -262,6 +288,15 @@ IMAGE_TOKENS = 1_500
 CHANGED_HISTORY = "bound to a different conversation"
 # The modes whose requests take the model the user set for them; see ModelRolesConfig.
 MODE_JOBS = {"plan": "plan", "review": "review"}
+# The jobs whose model the user may set (see models in the settings): every turn that may write.
+WRITE_EXEMPT = {UNATTENDED, "research"}
+
+
+def _job_of(mode: str) -> str:
+    """The job of a turn, for the model the user set for it; "" when no job applies."""
+    if mode in MODE_JOBS:
+        return MODE_JOBS[mode]
+    return "" if mode in WRITE_EXEMPT else "write"
 
 
 @dataclass
@@ -356,6 +391,8 @@ class Agent:
         self.clock: Callable[[], float] = time.time
         self.pause: Callable[[float], Awaitable[Any]] = _pause
         self.sessions = session_manager or SessionManager()
+        # The model's window in tokens, once a request names the model; guidance is fitted to it.
+        self.window_tokens = 0
         self.validator = validator
         self.max_repairs = max_repairs
         self.max_budget_usd = max_budget_usd
@@ -413,10 +450,16 @@ class Agent:
         self.subagents = SubAgentLedger()
         # Reading helpers that work while the agent goes on; see ask_agent's wait.
         self.background = Background()
+        # What the user asked in this request, and where its messages begin: see _pointless.
+        self._request_text, self._request_from = "", 0
+        self._said_missing: set = set()
+        self._request_tasks: set = set()
         self.at_once = MAX_PARALLEL  # Sub-agents running side by side; see agents.at_once.
         # Per request: how often the reply was cut off, and whether the intent note was given.
         self._cut_offs = 0
+        self._questions = 0  # Questions answered during the turn, see TALK_MAX_QUESTIONS.
         self._intent_noted = False
+        self._offered: Set[str] = set()  # Decisions already offered as a note to remember.
 
     # Conversation -------------------------------------------------------
 
@@ -640,9 +683,9 @@ class Agent:
         ``into`` collects the usage, also when the request fails.
         """
         started = time.monotonic()
-        self._cut_offs, self._intent_noted = 0, False
+        self._cut_offs, self._intent_noted, self._questions = 0, False, 0
         self.gateway.check_roles()  # A job's model that cannot be used stops the work at once.
-        model = self.model_for(MODE_JOBS.get(mode, ""), model)
+        model = self.model_for(_job_of(mode), model)
         report = TurnReport(usage=into or TaskUsage())
         # Whoever starts helpers and unattended work runs the hooks around them.
         own = mode not in {UNATTENDED, "research"}
@@ -656,13 +699,15 @@ class Agent:
         await self._start_mcp()
         # Before the turn exists: what the user types from then on belongs to it.
         hints = hint_block(await self.toolbox.request_hints(request))
+        hints = await add_earlier_words(hints, self, request, mode)  # Earlier words, if pointed to.
         checkpoint = self.checkpoints.begin(" ".join(request.split())[:200])
         turn = self.turn = TurnContext(mode=mode, checkpoint=checkpoint, console=console)
         self.toolbox.conversation = self.sessions.get_or_create_session().session_id
         self.sessions.mark_open(self.toolbox.conversation)
         self.toolbox.recall_search = self._recall_source(mode)
         self.toolbox.nobody_there = mode == UNATTENDED
-        small = _is_local(model) and self.gateway.context_window(model) <= SMALL_WINDOW
+        self.window_tokens = self.gateway.context_window(model)
+        small = _is_local(model) and self.window_tokens <= SMALL_WINDOW
         self.toolbox.request_profile = (request, mode) if small else None
         if not self.system_prompt:
             self._write_system_prompt()
@@ -685,6 +730,8 @@ class Agent:
             self.toolbox.ask_specialist = lambda agent, task, wait=True: self._ask_specialist(
                 agent, task, model, report, wait
             )
+        self._request_text, self._request_from = request, len(self.messages)
+        self._request_tasks = set()
         note = MODE_NOTES.get(mode)
         content = f"{note}\n\n{request}" if note else request
         if hints:  # Kept with the request, so that every later step sees the same text.
@@ -698,23 +745,31 @@ class Agent:
             f"{content}\n\n{hook_note(added)}" if added else content,
             typed=request,
             **({"images": list(images)} if images else {}),
+            **({} if own else {"unattended": True}),  # Not the user's own words: no decisions.
         )
+        if own:
+            self._offer_remember(request)
         try:
-            await self._loop(request, model, turn, report)
+            await self._watched(request, model, turn, report)
             if self.toolbox.click_missing(
                 request
             ):  # Once: the answer skipped a click it was asked for.
                 self._add(MessageRole.USER, CLICK_REMINDER)
-                await self._loop(request, model, turn, report)
+                await self._watched(request, model, turn, report)
             went_on = 0
-            while own and (reason := await self._tell_done(turn, report, went_on)):
+            while (
+                own
+                and report.status != "stopped"
+                and (reason := await self._tell_done(turn, report, went_on))
+            ):
                 went_on += 1
                 self._add(MessageRole.USER, go_on_request(reason))
-                await self._loop(request, model, turn, report)
+                await self._watched(request, model, turn, report)
             # Helpers still working are waited for; the agent then answers again with them.
-            while await self._helpers_before_answer():
-                await self._loop(request, model, turn, report)
-            await self._settle_background()
+            while report.status != "stopped" and await self._helpers_before_answer():
+                await self._watched(request, model, turn, report)
+            if report.status != "stopped":  # A stop word ends the turn at once, as Esc does.
+                await self._settle_background()
         finally:
             await self.toolbox.stop_background()  # Stopped or failed: nothing goes on writing.
             await self.background.close()
@@ -791,6 +846,12 @@ class Agent:
         for problem in problems:
             self.events.notice(t("A hook failed: {problem}", problem=problem))
 
+    def kind_model(self, kind: str, model: str) -> str:
+        """The model for a named helper's kind of step, when its file names one and the user set it."""
+        if not kind or self.model_pinned:
+            return model
+        return self.gateway.role_model(kind) or model
+
     def model_for(self, job: str, model: str) -> str:
         """Return the model the user set for a job; ``model`` if none is set or one was named."""
         if self.model_pinned or not job:
@@ -826,6 +887,7 @@ class Agent:
         self, agent: Specialist, task: str, model: str, report: TurnReport, wait: bool = True
     ) -> str:
         model = self.model_for("subagents", model)
+        self._refuse_repeat(task)
         left = None
         if self.max_budget_usd is not None:
             left = max(0.0, self.max_budget_usd - report.usage.cost_usd) / self._asked
@@ -867,6 +929,47 @@ class Agent:
         for item in self.background.take():
             self._add(MessageRole.USER, answer_note(item))
 
+    def _refuse_repeat(self, text: str) -> None:
+        """ask_agent refuses a task this request already gave, as delegate does."""
+        key = same_task(text)
+        if key in self._request_tasks:
+            raise ToolError(
+                "This task was already given to a helper in this request. "
+                "Use its answer, or give a different task"
+            )
+        self._request_tasks.add(key)
+
+    def stop_background(self, key: str) -> str:
+        """Stop one background helper alone; its answer tells the model not to start it again."""
+        item = self.background.stop(key)
+        return f"Stopped background helper {item.name}."
+
+    def stop_subagent(self, number: int) -> str:
+        """Stop one running sub-agent. Its answer tells the model: a message now would come between
+        a tool call and its result, which providers refuse."""
+        item = self.subagents.stop(number)
+        return f"Stopped sub-agent {item.number}."
+
+    def _grant_to(
+        self, helper: "Agent", specialist: Specialist, ceiling: Sequence[str] = SPECIALIST_TOOLS
+    ) -> None:
+        """Give a named helper its file's tools and servers, within what this agent has now."""
+        have = [spec["name"] for spec in self.toolbox.catalog]
+        mcp = self.toolbox.mcp
+        servers = [server.name for server in mcp.servers] if mcp is not None else []
+        tools, names, missing = grant(specialist, have, servers, ceiling)
+        helper.toolbox.only = tools  # Possibly none: never more than this agent has.
+        helper.toolbox.helper_servers = frozenset(names)
+        if missing and specialist.name not in self._said_missing:
+            self._said_missing.add(specialist.name)  # Said once per session, not on every run.
+            self.events.notice(
+                t(
+                    "Helper {name} asked for {what}, which is not here: it works without them",
+                    name=specialist.name,
+                    what=", ".join(missing),
+                )
+            )
+
     async def _helpers_before_answer(self) -> bool:
         """Wait for the helpers still working; True when their answers were added."""
         await self.background.wait()
@@ -884,6 +987,8 @@ class Agent:
         specialist: Optional[Specialist] = None,
     ) -> str:
         """Let another agent with a conversation of its own answer."""
+        if specialist is not None and not specialist.model:
+            model = self.kind_model(specialist.kind, model)
         with tempfile.TemporaryDirectory(prefix="anka-helper-") as folder:
             helper = Agent(
                 self.gateway,
@@ -898,7 +1003,9 @@ class Agent:
                 policy=self.toolbox.policy,
                 other_rules=self.other_rules,
             )
-            helper.toolbox.only = SPECIALIST_TOOLS if specialist else HELPER_TOOLS
+            helper.toolbox.only = HELPER_TOOLS
+            if specialist:
+                self._grant_to(helper, specialist)
             # A helper's own notes are read here, never written; a private conversation reads none.
             notes_of = notes_for_run(self.root_path, specialist.name) if specialist else []
             goal_of = goal_for_run(self.root_path, specialist.name) if specialist else ""
@@ -939,12 +1046,38 @@ class Agent:
         """Run one sub-agent; the same as a batch of one."""
         return await self._delegate_batch([{"task": task, "mode": mode}], model, report)
 
+    def _pointless(self, text: str) -> str:
+        """Why a task would be wasted, or "" when it is not clearly pointless.
+
+        Only the plain cases are refused: a task already given in this request, and the user's
+        whole request handed over before the agent has done anything itself. Both say what to do.
+        """
+        earlier = repeated(self.subagents, text)
+        if earlier is not None:
+            return (
+                f"Sub-agent {earlier.number} already had this task in this request ({earlier.status}). "
+                "Use its answer, or give a different task"
+            )
+        nothing_done = not any(
+            message.role is MessageRole.TOOL for message in self.messages[self._request_from :]
+        )
+        if nothing_done and same_task(text) == same_task(self._request_text):
+            return (
+                "This task is the whole request, and you have not looked at anything yet. "
+                "Do the first look yourself, then give a sub-agent one part of the work"
+            )
+        return ""
+
     async def _delegate_batch(
         self, tasks: List[Dict[str, Any]], model: str, report: TurnReport
     ) -> str:
         """Run the sub-agents of one call at the same time, within one shared budget."""
         if self.depth:
             raise ToolError("a sub-agent cannot start another sub-agent; do the task yourself")
+        for task in tasks:
+            problem = self._pointless(task["task"])
+            if problem:
+                raise ToolError(problem)
         if not self.subagents.has_room(len(tasks)):
             raise ToolError(
                 f"the limit is {MAX_SUBAGENTS_PER_TURN} sub-agents per request, "
@@ -959,7 +1092,7 @@ class Agent:
         limit = 1 if _is_local(model) else self.at_once
 
         async def runner(item, task, pool, events):
-            usage = PooledUsage(pool)
+            usage = PooledUsage(pool, item)
             try:
                 return await self._run_subagent(item, task, model, usage, events)
             finally:
@@ -1002,13 +1135,18 @@ class Agent:
             )
             sub.depth = 1
             sub.toolbox.only = READ_TOOLS if mode == "read" else write_tools()
+            if specialist is not None and mode == "read":
+                self._grant_to(sub, specialist, READ_TOOLS)
             sub.toolbox.project = self.toolbox.project
             sub.toolbox.private = list(self.toolbox.private)
             sub.max_steps = MAX_SUBAGENT_STEPS
             # A specialist adds its instructions; it gets no tool or right of its own.
             sub.instructions = specialist.instructions if specialist is not None else ""
             sub.effort = (specialist.effort if specialist is not None else "") or self.effort
-            sub_model = (specialist.model if specialist is not None else "") or model
+            kind = specialist.kind if specialist is not None else ""
+            sub_model = (specialist.model if specialist is not None else "") or self.kind_model(
+                kind, model
+            )
             sub.model_pinned = self.model_pinned
             sub._tell = self._tell
             sub._text_models = self._text_models
@@ -1039,6 +1177,19 @@ class Agent:
         for problem in await hub.start():
             self.events.notice(f"MCP server {problem}")
 
+    async def _watched(
+        self, request: str, model: str, turn: TurnContext, report: TurnReport
+    ) -> None:
+        """The loop, with a watch that tells the user when nothing has come for a long time."""
+        quiet = SilenceWatch(self.events)
+        real, self.events = self.events, quiet.view()
+        notice = asyncio.ensure_future(quiet.run())
+        try:
+            await self._loop(request, model, turn, report)
+        finally:
+            notice.cancel()
+            self.events = real
+
     async def _loop(self, request: str, model: str, turn: TurnContext, report: TurnReport) -> None:
         repeats: Dict[str, int] = {}
         watch = StuckWatch()
@@ -1053,7 +1204,9 @@ class Agent:
         for step in range(self.max_steps):
             if step == self.max_steps - 1:
                 self._add(MessageRole.USER, LAST_STEP_NOTE)
-            self._take_messages()
+            await self._take_talk(model, report)
+            if report.status == "stopped":
+                return
             self._take_helpers()
             await self._compact_if_needed(model, request, report)
             response = await self._request(model, report)
@@ -1135,7 +1288,10 @@ class Agent:
                     )
                 continue
 
-            if self._take_messages():
+            heard = await self._take_talk(model, report)
+            if report.status == "stopped":
+                return
+            if heard:
                 continue
             if not text and not nudged:
                 nudged = True
@@ -1708,8 +1864,12 @@ class Agent:
         asked = _asked(self.messages)
         requests = _requests_text(asked, window)
         text = f"{SUMMARY_HEAD}\n{summary}"
+        decided = _decided(self.messages, window)
         if requests:
             text = f"{requests}\n\n{text}"
+        if decided:
+            listed = "\n".join(f"- {words}" for words in decided)
+            text = f"{DECIDED_HEAD}\n{listed}\n\n{text}"
         if self.turn is None or self.turn.mode not in {UNATTENDED, "research"}:
             told = await self.toolbox.hooks.summarized(self.root_path, bool(current_request))
             self._tell_failed(told.problems)
@@ -1725,7 +1885,7 @@ class Agent:
         self._full_again = False  # A summary happened: the usual threshold applies again.
         self._save_compactions()
         # The requests stay in the summary's metadata, so that later summaries keep them too.
-        kept = {**metadata, "summary": True, "asked": asked}
+        kept = {**metadata, "summary": True, "asked": asked, "decided": decided}
         self.messages = [AnkaMessage(MessageRole.USER, text, kept)]
         self.points = []  # Kept in the compaction above, for /rewind.
         self._left_out_before = 0
@@ -1844,11 +2004,20 @@ class Agent:
             self.root_path, self.other_rules, self.toolbox.project
         )
         notes = self.toolbox.notes.shown() if self.toolbox.notes is not None else []
+        # Off together with the project's notes: a private conversation keeps none.
+        user_notes = (
+            Notes.about_user(read_only=True).shown() if self.toolbox.notes is not None else []
+        )
+        # Only what the user accepted: a fetched text waits for a yes first.
+        # Fitted to the model's window: a long page is shortened, and the model is told so.
+        guidance, _cut = fitted(GuidanceStore(self.root_path).active(), self.window_tokens)
         self.system_prompt = build_system_prompt(
             self.root_path,
             self.toolbox._files(),
             self.toolbox.skills,
             notes=notes,
+            user_notes=user_notes,
+            guidance=guidance,
             instructions=self.toolbox.instructions,
         )
         self.toolbox.tell_about_instructions()
@@ -1917,19 +2086,82 @@ class Agent:
             is_error=failed,
         )
 
-    def _take_messages(self) -> bool:
-        """Add what the user typed meanwhile; return whether there was anything."""
+    async def _take_talk(self, model: str, report: TurnReport) -> bool:
+        """Take what the user typed meanwhile; return whether it changed the conversation.
+
+        A stop word ends the turn as Esc does, and no model is asked. A question is answered at
+        once, with no tools, and the question and the answer stay in the conversation. Anything
+        else goes into the request as it always did. Helpers and unattended work keep the old way.
+        """
+        turn = self.turn
+        if turn is None or turn.mode in {UNATTENDED, "research"} or self.depth:
+            return self._take_messages()
         typed = self.events.take_messages()
+        if any(talk.is_stop(text) for text in typed):
+            report.status = "stopped"
+            # Words typed with the stop word stay in the conversation, not lost with the turn.
+            self._take_messages([text for text in typed if not talk.is_stop(text)])
+            self.events.notice(t("Stopped at your word. What was done is kept."))
+            return True
+        heard, answered, pending = False, False, []
+        for text in typed:
+            answer = None
+            if talk.is_question(text) and self._questions < TALK_MAX_QUESTIONS:
+                self._questions += 1
+                answer = await self._answer_meanwhile(text, model, report)
+            if answer is None:  # Not a question, or no answer: the message goes into the request.
+                pending.append(text)
+                continue
+            heard = self._take_messages(pending) or heard
+            pending = []
+            self._add(MessageRole.USER, text, typed=text)
+            self._add(MessageRole.ASSISTANT, answer)
+            self.events.message(answer)
+            heard = answered = True
+        heard = self._take_messages(pending) or heard
+        if answered:  # The work goes on after the answer, as the providers want a last word.
+            self._add(MessageRole.USER, TALK_GO_ON)
+        return heard
+
+    async def _answer_meanwhile(
+        self, question: str, model: str, report: TurnReport
+    ) -> Optional[str]:
+        """The answer to a question typed during work, or None: a failure never stops the work."""
+        try:
+            answer = await self.aside(question, model, report.usage)
+        except Exception:
+            logger.warning("A question typed during work could not be answered", exc_info=True)
+            return None
+        # No tools here: a call written as text is not an answer, and the text before it is kept.
+        names = [item["name"] for item in self.toolbox.catalog]
+        cut, _calls = _text_calls_at(answer, names)
+        return answer[:cut].strip() or None
+
+    def _take_messages(self, typed: Optional[List[str]] = None) -> bool:
+        """Add what the user typed meanwhile; return whether there was anything."""
+        if typed is None:
+            typed = self.events.take_messages()
         for text in typed:
             images, problems = find_images(text, self.root_path)
             self._add(MessageRole.USER, text, typed=text, **({"images": images} if images else {}))
             for problem in problems:
                 self.events.notice(problem)
+            self._offer_remember(text)
         # Program notes carry the program's text, so they never attach images.
         notes = self.toolbox.programs.take_notes() if self.toolbox.programs is not None else []
         for note in notes:
             self._add(MessageRole.USER, note)
         return bool(typed or notes)
+
+    def _offer_remember(self, text: str) -> None:
+        """Say once how to keep a decision for later conversations; nothing is kept here."""
+        if text in self._offered or not STANDING.search(text):
+            return
+        self._offered.add(text)
+        note = " ".join(text.split())[:200]
+        self.events.notice(
+            t("To keep this for all later conversations, use /remember with it: {note}", note=note)
+        )
 
     def _answer_open_calls(self) -> None:
         """Providers reject a conversation in which a call has no result."""
@@ -2019,6 +2251,29 @@ def _transcript(messages: Sequence[AnkaMessage], level: str, limit: int) -> str:
         tail = limit - head - len(CUT_MARK)
         transcript = transcript[:head] + CUT_MARK + transcript[len(transcript) - tail :]
     return transcript
+
+
+def _decided(messages: Sequence[AnkaMessage], window: int) -> List[str]:
+    """The user's own words that decide or forbid something, the newest first within a share."""
+    found: List[str] = []
+    for item in messages:
+        if item.metadata.get("summary"):
+            found += item.metadata.get("decided", [])
+        elif item.metadata.get("typed") and not item.metadata.get("unattended"):
+            words = item.metadata["typed"]
+            if DECIDING.search(words):
+                found.append(words)
+    budget = max(window, 1_000) // DECIDED_SHARE * 3
+    kept: List[str] = []
+    used = 0
+    for words in reversed(dict.fromkeys(found)):
+        if used + len(words) > budget:
+            if not kept:
+                kept.append(words[:budget])
+            break
+        kept.append(words)
+        used += len(words)
+    return list(reversed(kept))
 
 
 def _asked(messages: Sequence[AnkaMessage]) -> List[str]:

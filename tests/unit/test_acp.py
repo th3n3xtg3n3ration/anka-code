@@ -166,7 +166,7 @@ async def test_a_whole_turn_with_an_approval_and_a_cancel(project, editors):
     turn = editor.prompt(session, "one more file")
     question = await editor.permission()
     busy = await editor.answer(editor.prompt(session, "and another"))
-    assert busy["error"]["code"] == acp.INVALID_REQUEST  # One prompt at a time.
+    assert busy["result"] == {"stopReason": "end_turn"}  # Taken by the work at its next step.
     editor.send(method="session/cancel", params={"sessionId": session})
     assert (await editor.answer(turn))["result"] == {"stopReason": "cancelled"}
     assert not (project / "new.py").exists()
@@ -333,11 +333,14 @@ async def test_idle_sessions_make_room_for_new_ones(project, editors, monkeypatc
 
 
 def test_streamed_text_comes_by_lines_without_reasoning_or_calls_written_as_text():
-    sent = []
+    sent, models = [], []
 
     class Listener:
-        def notify(self, _method, params):
-            sent.append(params["update"])
+        def notify(self, method, params):
+            if method == acp.MODEL_ANSWERS:
+                models.append(params["modelId"])
+            else:
+                sent.append(params["update"])
 
     events = acp.EditorEvents(Listener(), Path("/project"))
     events.session = SimpleNamespace(id="s", mode="ask")
@@ -351,6 +354,7 @@ def test_streamed_text_comes_by_lines_without_reasoning_or_calls_written_as_text
     for piece in ("It sums.\nThat ", "is all."):
         events.stream("text", piece)
     events.message("It sums.\nThat is all.")
+    assert models == ["model"]  # Told once, under a name that is not one of the protocol's.
     assert [item["sessionUpdate"] for item in sent][0] == "agent_thought_chunk"
     assert [item["content"]["text"] for item in sent[1:]] == [
         "Let me look.\n",
@@ -514,3 +518,32 @@ async def test_a_stored_conversation_without_messages_shows_its_requests_and_ans
     users = [item["content"]["text"] for item in editor.updates("user_message_chunk")]
     said = [item["content"]["text"] for item in editor.updates("agent_message_chunk")]
     assert users == ["Round the tax"] and said == ["Done, per line."]
+
+
+@needs_sandbox
+async def test_a_stop_word_during_an_editor_turn_stops_it_and_writes_nothing(project, editors):
+    editor = editors(EDIT, "Never asked.")
+    session = await editor.start(project)
+    turn = editor.prompt(session, "fix it")
+    await editor.permission()
+    stopped = await editor.answer(editor.prompt(session, "enough"))
+    assert stopped["result"] == {"stopReason": "cancelled"}
+    assert (await editor.answer(turn))["result"] == {"stopReason": "cancelled"}
+    assert "return 0" in (project / "cart.py").read_text(encoding="utf-8")
+    assert len(editor.gateway.requests) == 1  # No model is asked after the stop word.
+
+
+@needs_sandbox
+async def test_a_question_during_an_editor_turn_is_answered_without_tools(project, editors):
+    editor = editors(EDIT, "Because the edit was asked for.", "Fixed.")
+    session = await editor.start(project)
+    turn = editor.prompt(session, "fix it")
+    question = await editor.permission()
+    taken = await editor.answer(editor.prompt(session, "why this change?"))
+    assert taken["result"] == {"stopReason": "end_turn"}
+    editor.choose(question, "yes")
+    assert (await editor.answer(turn))["result"] == {"stopReason": "end_turn"}
+    said = "".join(item["content"]["text"] for item in editor.updates("agent_message_chunk"))
+    assert "Because the edit was asked for." in said
+    assert editor.gateway.requests[1].tools == []  # The answer is words only.
+    assert "return sum(items)" in (project / "cart.py").read_text(encoding="utf-8")

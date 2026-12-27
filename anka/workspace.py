@@ -5,8 +5,10 @@
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 from pathlib import Path
+from typing import Any
 
 # Compared case-insensitively and at any depth: macOS and Windows treat ".GIT"
 # as ".git", and a nested repository's hooks are as dangerous as the root's.
@@ -74,3 +76,19 @@ def atomic_write(target: Path, data: bytes) -> None:
             os.unlink(temp_name)
         except FileNotFoundError:
             pass
+
+
+def remove_tree(folder: Path) -> None:
+    """Remove a folder of Anka's own with all it holds; what cannot go is left, without an error.
+
+    Windows removes no read-only file, and Git writes its objects read-only: such a file is
+    opened and tried once more."""
+
+    def unlocked(remove: Any, path: str, _error: Any) -> None:
+        try:
+            os.chmod(path, 0o700)
+            remove(path)
+        except OSError:
+            pass
+
+    shutil.rmtree(folder, onerror=unlocked)

@@ -106,6 +106,9 @@ class Screen(TerminalComposer):
         # Ctrl+B with an empty box: the command that runs goes on in the background.
         self.on_background: Callable[[], bool] = lambda: False
         self.on_mode: Callable[[], None] = lambda: None
+        # A plan that waits for the user's comments or go; Esc leaves it.
+        self.plan_open: Callable[[], bool] = lambda: False
+        self.on_plan_leave: Callable[[], None] = lambda: None
         self.on_details: Callable[[], None] = lambda: None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._scheduled = False
@@ -372,6 +375,8 @@ class Screen(TerminalComposer):
             self._reason.set_result(" ".join(text.split())[:MAX_REASON])
             return
         if not text.strip():
+            if self.plan_open():  # An empty Enter is the go of an open plan.
+                self.on_submit("")
             return
         self.buffer.append_to_history()
         self.buffer.reset()
@@ -409,6 +414,17 @@ class Screen(TerminalComposer):
         @bindings.add("escape", filter=panel & ~listing & ~asking_reason)
         def _close_panel(_event) -> None:
             self.activity.close()
+
+        plan_waiting = (
+            Condition(lambda: self.plan_open() and not self.busy and self.menu is None)
+            & ~listing
+            & ~panel
+            & ~asking_reason
+        )
+
+        @bindings.add("escape", filter=plan_waiting)
+        def _leave_plan(_event) -> None:
+            self.on_plan_leave()
 
         @bindings.add(
             "c-t", filter=Condition(lambda: self.activity is not None and self.menu is None)

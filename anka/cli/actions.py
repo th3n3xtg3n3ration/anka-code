@@ -43,13 +43,24 @@ ACTIONS: Dict[str, Action] = {
     "point_again": Action("/point", "again", SHOW, "", small_only=True),
     "context": Action("/context", "", SHOW, ""),
     "diff": Action("/diff", "", SHOW, "uncommitted changes"),
+    "scan": Action(
+        "/scan",
+        "",
+        WORK,
+        "scan the whole project for security problems; no-model: rules only",
+        True,
+    ),
+    "merge_pr": Action("/merge", "", WORK, "merge a pull request: number, method", True),
+    "review_guide": Action(
+        "/guide", "", SHOW, "changed files in reading order; mark FILE: seen", True
+    ),
     "programs": Action("/programs", "", SHOW, "still running"),
     "queue_list": Action("/queue", "", SHOW, ""),
     "memory_list": Action("/memory", "", SHOW, "project notes"),
     "all": Action("/all", "", SHOW, "all projects"),
     "memory_check": Action("/memory", "check", SHOW, "old notes"),
     "skills": Action("/skills", "", SHOW, ""),
-    "agents": Action("/agents", "", SHOW, "sub-agents"),
+    "agents": Action("/agents", "", SHOW, "sub-agents", True),
     "config": Action("/config", "", SHOW, ""),
     "help": Action("/help", "", SHOW, "commands"),
     "test": Action("/test", "", SHOW, "run tests"),
@@ -102,7 +113,7 @@ ACTIONS: Dict[str, Action] = {
     "style": Action("/style", "", WORK, "answers: short, explain, teach, off", True),
     "shortcuts": Action("/keys", "", SHOW, ""),
     "statusline": Action("/statusline", "", SHOW, ""),
-    "theme": Action("/theme", "", WORK, "colors, mascot or look: name", True),
+    "theme": Action("/theme", "", WORK, "colors or look: name", True),
     "effort": Action("/effort", "", WORK, "effort: low, medium, high, off", True),
     "export": Action("/export", "", WORK, "save as Markdown"),
     "together": Action("/together", "", SHOW, "copies: names", True),
@@ -129,7 +140,7 @@ ACTIONS: Dict[str, Action] = {
     "watch": Action("/when", "", ASK, "on news: checks, pr 12, file x -> request", True),
     "watch_do": Action("/when", "", ASK, "", True, small_only=True),
     "watch_stop": Action("/when", "stop", ASK, "", small_only=True),
-    "goal": Action("/goal", "", ASK, "work until command passes: cmd -- task", True),
+    "goal": Action("/goal", "", ASK, "work until a command passes: cmd -- task, or an aim", True),
     "recipe": Action("/recipe", "", ASK, "", True),
     "recipe_new": Action("/recipe", "new ", ASK, "", True, small_only=True),
     "recipe_go_on": Action("/recipe", "continue", ASK, "", small_only=True),
@@ -138,8 +149,24 @@ ACTIONS: Dict[str, Action] = {
     "hook_new": Action("/hooks", "new ", ASK, "", True, small_only=True),
     "backup": Action("/backup", "", ASK, "Anka's settings, chats"),
     "log": Action("/log", "", SHOW, "Anka's errors"),
+    "outdated": Action(
+        "/config", "outdated", SHOW, "saved settings with an old default", small_only=True
+    ),
+    "models": Action("/models", "", SHOW, "models you can choose", small_only=True),
+    "kiro_import": Action(
+        "/import", "kiro", ASK, "take over Kiro settings and agents", small_only=True
+    ),
+    "feedback": Action(
+        "/feedback", "", ASK, "send feedback to the maker: words", True, small_only=True
+    ),
+    "changes": Action(
+        "/changes", "", SHOW, "what changed in a release: version", True, small_only=True
+    ),
+    "bug_report": Action("/bugreport", "", SHOW, "report for a bug", small_only=True),
+    "record": Action("/record", "", SHOW, "what was allowed or refused here"),
     "helper": Action("/helper", "", ASK, "name, task", True),
     "helper_new": Action("/helper", "new ", ASK, "", True, small_only=True),
+    "helper_all": Action("/helper", "all ", ASK, "", True, small_only=True),
     "helper_show": Action("/helper", "", SHOW, "", True, small_only=True),
     "find": Action("/find", "", SHOW, "words in this chat", True),
     "setting": Action("/config", "", ASK, "change: key value", True),
@@ -148,15 +175,72 @@ ACTIONS: Dict[str, Action] = {
     "work": Action("/work", "", ASK, "run queued tasks: how many", True),
     "queue_add": Action("/queue", "add ", ASK, "task", True),
     "queue_cancel": Action("/queue", "cancel ", ASK, "number", True),
+    "queue_pause": Action("/queue", "pause ", ASK, "number", True),
+    "ask_me": Action(
+        "/ask-me", "", ASK, "ask one question at a time until the task is clear", True
+    ),
+    "spec_from": Action("/spec", "from ", ASK, "a whole spec from one sentence", True),
+    "queue_resume": Action("/queue", "resume ", ASK, "number", True),
     "remember": Action("/remember", "", ASK, "note", True),
     "model": Action("/model", "", ASK, "model: id or free", True),
     "mode_ask": Action("/mode", "ask", ASK, "ask before edits"),
     "mode_plan": Action("/mode", "plan", ASK, ""),
     "mode_auto": Action("/mode", "auto", ASK, "auto edits"),
+    # Plain sentences only (anka/cli/plain_words.py): none of these is named to the model.
+    "sources_add": Action("/sources", "add ", SHOW, "", True, small_only=True),
+    "sources_find": Action("/sources", "find ", SHOW, "", True, small_only=True),
+    "sources_list": Action("/sources", "", SHOW, "", small_only=True),
+    "memory_about": Action("/memory", "about", SHOW, "", small_only=True),
+    # Asks which note when the words do not name one; it removes only what the user chose.
+    "memory_forget": Action("/forget", "", SHOW, "", True, small_only=True),
+    "remember_all": Action("/memory", "personal ", ASK, "", True, small_only=True),
+    "rule": Action("/rule", "", SHOW, "", True, small_only=True),
+    "skill_add": Action("/skill", "add ", SHOW, "", True, small_only=True),
+    "overview": Action("/overview", "", SHOW, "", small_only=True),
+    "guidance_add": Action("/guidance", "add ", SHOW, "", True, small_only=True),
 }
 
 # Asked for nothing when this is the first tool call of a request the user typed.
 FREE_FIRST = frozenset({"undo", "new", "mode_plan", "mode_ask", "loop_stop"})
+
+# The tool names these, in the order above, and every other action through OTHER: the tool's text
+# must not grow with the actions. Named: all of FREE_FIRST, and the ones a person most often
+# starts in the middle of a conversation (the examples of the console's note, and the everyday
+# checks, commits and questions about running work). Any action is still accepted by its name.
+SHORT = (
+    "status",
+    "usage",
+    "diff",
+    "scan",
+    "merge_pr",
+    "review_guide",
+    "programs",
+    "queue_list",
+    "test",
+    "plan",
+    "review",
+    "commit",
+    "pr",
+    "follow",
+    "always",
+    "ci",
+    "comments",
+    "retry",
+    "away",
+    "compact",
+    "undo",
+    "redo",
+    "why",
+    "new",
+    "loop",
+    "loop_stop",
+    "goal",
+    "watch",
+    "mode_ask",
+    "mode_plan",
+)
+# The name the tool takes for an action it does not name: the argument then says what is wanted.
+OTHER = "other"
 
 
 def problem(name: str, argument: str) -> str:
@@ -165,8 +249,10 @@ def problem(name: str, argument: str) -> str:
         return f"unknown action {name!r}; choose one of the listed actions"
     if "\n" in argument or "\r" in argument:
         return "the argument must be one line"
-    if name == "goal" and not all(part.strip() for part in argument.partition(" -- ")):
-        return "goal needs the command that must pass, then the task: pytest -q -- fix the tests"
+    if name == "goal":  # Words without " -- " are an aim; a separator needs its command first.
+        padded = f" {argument.strip()} "
+        if not argument.strip() or (" -- " in padded and not padded.partition(" -- ")[0].strip()):
+            return "goal needs what must be true, such as the tests pass, or: pytest -q -- fix them"
     if name == "loop":
         interval, _, request = argument.partition(" ")
         try:
@@ -219,11 +305,15 @@ def kind_of(name: str) -> Tuple[str, bool]:
 
 
 def offered() -> Dict[str, Action]:
-    """The actions the tool names; see ``small_only``."""
-    return {name: action for name, action in ACTIONS.items() if not action.small_only}
+    """The actions the tool names; see SHORT."""
+    return {name: ACTIONS[name] for name in SHORT}
 
 
 def description() -> str:
-    """What the model reads: each action and when to use it."""
+    """What the model reads: each named action and when to use it, then how to reach the others."""
     # A name that says it all is not repeated here: the list of allowed values has it.
-    return "; ".join(f"{name}: {action.when}" for name, action in offered().items() if action.when)
+    hints = "; ".join(f"{name}: {ACTIONS[name].when}" for name in SHORT if ACTIONS[name].when)
+    return (
+        f"{hints}. {OTHER}: any other console action; its argument says in plain words what "
+        "the user wants, as they said it"
+    )

@@ -106,6 +106,8 @@ class ComposerState:
     queued: int = 0
     # How full the model's context is, from 0 to 1.
     context: float = 0.0
+    # The mode that plan mode was entered from: a go or Esc returns to it.
+    before_plan: str = "ask"
 
     @property
     def mode(self) -> str:
@@ -116,6 +118,8 @@ class ComposerState:
 
     @mode.setter
     def mode(self, value: str) -> None:
+        if value == "plan" and self.mode != "plan":
+            self.before_plan = self.mode
         self.interaction_mode = InteractionMode.PLAN if value == "plan" else InteractionMode.ACT
         self.approval_mode = "Autonomous" if value == "auto" else "Safe"
 
@@ -333,6 +337,7 @@ class TerminalComposer:
         )
         # A lone Escape closes the list; the default wait feels broken.
         self.app.ttimeoutlen = 0.05
+        self.app.timeoutlen = 0.4  # Time for a second Escape; a single one acts after it.
         self.app.key_processor.before_key_press += self._close_keys
 
     def _layout(self) -> HSplit:
@@ -747,6 +752,12 @@ class TerminalComposer:
         @bindings.add("escape", filter=Condition(lambda: buffer.complete_state is not None))
         def _close_list(_event) -> None:
             buffer.cancel_completion()
+
+        @bindings.add("escape", "/", filter=Condition(lambda: not self.vim))
+        def _slash(_event) -> None:
+            # Escape and then a command, typed fast: Emacs takes the pair for one key and drops it.
+            buffer.cancel_completion()
+            buffer.insert_text("/")
 
         @bindings.add("?", filter=Condition(lambda: not buffer.text and not self.keys_open))
         def _keys(_event) -> None:

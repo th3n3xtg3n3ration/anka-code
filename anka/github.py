@@ -262,6 +262,8 @@ class PullRequest:
     base: str
     head_sha: str
     cross_repository: bool
+    # The ref that holds the pull request's commits, for a checkout; empty means the GitHub default.
+    head_ref: str = ""
 
 
 def read_pull_request(root: Path, number: int) -> PullRequest:
@@ -278,6 +280,7 @@ def read_pull_request(root: Path, number: int) -> PullRequest:
         data["baseRefName"],
         data["headRefOid"],
         bool(data["isCrossRepository"]),
+        f"pull/{data['number']}/head",
     )
 
 

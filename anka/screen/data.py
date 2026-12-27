@@ -24,6 +24,7 @@ from anka.cli.language import t
 from anka.conversation.session import SessionManager
 from anka.execution.followup import kept as kept_tasks
 from anka.execution.followup import recall
+from anka.execution.parking import question_sentence
 from anka.execution.process import pid_alive
 from anka.kernel.store import TaskStore
 from anka.screen.changes import collect as collect_changes
@@ -48,6 +49,7 @@ MAX_SPEC_FILE_BYTES = 1024 * 1024
 # Queue statuses, as the page shows them in four columns.
 COLUMNS = {
     "queued": "waiting",
+    "waiting": "waiting",
     "running": "working",
     "succeeded": "done",
     "cancelled": "done",
@@ -218,6 +220,9 @@ class ScreenData:
                     "finished_at": _iso(record.finished_at),
                     "error": _shown(record.error, 300),
                     "repeated": bool(record.repeated),
+                    "question": _shown(question_sentence(record.question), 200)
+                    if record.question
+                    else "",
                 }
             )
         return {"available": True, "columns": columns, "note": ""}

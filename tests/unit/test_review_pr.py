@@ -48,6 +48,14 @@ BASE_CHECK = (
 BASE_AGENTS = "# Rules\n\n## Review\nReport every wrong sum as important.\n\n## Other\nNothing.\n"
 
 
+@pytest.fixture(autouse=True)
+def no_proof_runs(monkeypatch):
+    """These tests check the review itself; a security finding is then a guess, nothing runs."""
+    import anka.execution.isolation as isolation
+
+    monkeypatch.setattr(isolation, "isolation_available", lambda: False)
+
+
 def git(root, *arguments):
     done = subprocess.run(["git", *arguments], cwd=root, capture_output=True, check=True)
     return done.stdout.decode().strip()

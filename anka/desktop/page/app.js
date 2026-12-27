@@ -285,6 +285,13 @@
     if (event.type === 'model') state.answering[event.conversation] = event.model
     if (event.type === 'mode') {
       state.modes[event.conversation] = event.mode
+      logOf(event.conversation).planReady = false // A mode change drops the plan.
+      return
+    }
+    if (event.type === 'planned') {
+      const planLog = logOf(event.conversation)
+      planLog.planReady = true
+      changed.add(planLog.root)
       return
     }
     if (event.type === 'failed' && !event.conversation) {
@@ -636,6 +643,10 @@
       const from = log.items.map((item) => item.type).lastIndexOf('user')
       const block = activityBlock(log, id)
       if (block) items.push(block)
+    }
+    // A finished plan waits for the go: the same message as typing "go" in the box.
+    if (log && log.planReady && !log.running && id) {
+      items.push(node('div', { class: 'plan-go' }, node('button', { type: 'button', class: 'btn', onclick: () => sendText('go') }, t('plan_go'))))
     }
     if (!items.length) {
       // A new job says what it is for and nothing more; planning is one click away.
@@ -2973,6 +2984,7 @@
     log.root = root
     const message = { type: 'user', text: text || files.map((file) => file.name).join(', ') }
     log.items.push(message)
+    log.planReady = false
     log.running = true
     log.turnStarted = Date.now()
     render()
@@ -3035,6 +3047,14 @@
     if (input.value.trim() === text) input.value = ''
     fitBox(input)
     if (log.running) {
+      // Anka takes a message during its work: a stop word stops it, a question is answered at its
+      // next step, the rest goes into the request. Only a message it refuses waits here, as before.
+      const message = { type: 'user', text: text || files.map((file) => file.name).join(', ') }
+      log.items.push(message)
+      render()
+      const taken = await call('send', { conversation: id, text, attachments: files })
+      if (taken.ok) return render()
+      log.items = log.items.filter((item) => item !== message)
       const item = state.queued[id] || { text: '', files: [] }
       state.queued[id] = {
         text: [item.text, text].filter(Boolean).join('\n\n'),

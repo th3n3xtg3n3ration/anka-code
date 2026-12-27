@@ -12,7 +12,7 @@ import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, List, Tuple
 
-from anka.agent.instructions import find
+from anka.agent.instructions import Source, find
 from anka.agent.mcp_find import FIND_TOOLS
 from anka.agent.skills import find_skills
 
@@ -30,6 +30,8 @@ class ContextSplit:
 
     system: int = 0
     instructions: List[Tuple[str, int]] = field(default_factory=list)
+    # Every instruction file in use, also those sent later, so /context can say why.
+    files: List[Source] = field(default_factory=list)
     skills: int = 0
     tools: int = 0
     mcp: int = 0
@@ -51,6 +53,7 @@ def split(agent: "Agent") -> ContextSplit:
     """Estimate each part of the next request; the parts add up to the total."""
     found = ContextSplit()
     for source in find(agent.root_path, agent.other_rules):
+        found.files.append(source)
         if source.patterns:
             continue  # Sent later, with the tool results that need them.
         try:

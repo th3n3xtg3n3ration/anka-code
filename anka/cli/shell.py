@@ -42,23 +42,45 @@ from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
-from anka import __version__
-from anka.agent import Agent, TurnReport, choices, context_view, point, properties, specs, trust
-from anka.agent.danger import ADMIN_LINE, started_as_admin
+from anka import __version__, merge_pr, scan_model
+from anka.agent import (
+    Agent,
+    TurnReport,
+    choices,
+    context_view,
+    goal_check,
+    overview,
+    plan_comments,
+    point,
+    properties,
+    questions,
+    quick_spec,
+    specs,
+    talk,
+    trust,
+)
+from anka.agent.danger import ADMIN_LINE, refusal, started_as_admin
 from anka.agent.documents import find_documents
 from anka.agent.excerpts import find_excerpts
 from anka.agent.goal import Goal, describe_goal, parse_goal, run_goal
+from anka.agent.guidance import GuidanceStore, fitted, room_chars, size_text
 from anka.agent.hooks import Hooks
 from anka.agent.images import find_images, image_names
-from anka.agent.instructions import described
+from anka.agent.instructions import Source, described
 from anka.agent.mcp import RESOURCE_MENTION, McpHub, McpResult, prompt_arguments, resources_in
+from anka.agent.meaning import ranked
+from anka.agent.named_rules import RuleError, named_rules
+from anka.agent.named_rules import load as load_rule
 from anka.agent.notes import NoteError, Notes
+from anka.agent.outside import Hit, OutsideError, OutsideFolders
 from anka.agent.pages import find_browser
-from anka.agent.permissions import Permissions
+from anka.agent.permissions import KINDS, Permissions
 from anka.agent.policy import policy_from
 from anka.agent.programs import Programs
 from anka.agent.prompts import INSTRUCTION_FILES, project_instructions, remember, safe_to_send
+from anka.agent.record import Record
 from anka.agent.skills import find_skills
+from anka.agent.sources import PageHit, SourceError, WebSources, checked_url
 from anka.agent.specialists import find_specialists
 from anka.agent.specs import Plan, Spec, SpecError, Task
 from anka.agent.websearch import WebSearch
@@ -68,17 +90,26 @@ from anka.cli import (
     away,
     backup_cmd,
     board,
+    bug_report,
+    changes,
+    feedback,
     free_notes,
+    goal_commands,
     helper_console,
+    helper_words,
     hooks_console,
     import_session,
     keys_console,
+    kiro_import,
     language,
     log_cmd,
     look_setting,
     mcp_console,
+    models_cmd,
+    outdated,
     packages_cmd,
     parts_console,
+    plain_words,
     recipe_console,
     route,
     skill_console,
@@ -159,14 +190,29 @@ from anka.execution.validation import (
     WorkspaceValidator,
 )
 from anka.execution.worker import TaskWorker
-from anka.gateway import EFFORTS, AIGateway, TaskUsage, free, ledger, resolve_default_model
+from anka.gateway import (
+    EFFORTS,
+    AIGateway,
+    TaskUsage,
+    free,
+    ledger,
+    resolve_default_model,
+    retention,
+)
 from anka.gateway.router import FREE_MODEL, ROLE_LABELS, endpoint_models, save_model
-from anka.github import read_failed_checks
+from anka.github import GitHubError, read_failed_checks
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
-from anka.models.adapters.local_ollama import list_local_models
+from anka.models.adapters.http import ProviderError
+from anka.models.adapters.local_ollama import (
+    embed_texts,
+    list_local_models,
+    local_embedding_model,
+)
 from anka.pull_comments import read_pull_comments
+from anka.review_guide import guide_lines
+from anka.review_pr import ReviewError
 from anka.screen.live import LiveWatch
-from anka.workspace import config_root
+from anka.workspace import config_root, resolve_workspace_path
 
 logger = logging.getLogger("anka.cli.shell")
 
@@ -185,6 +231,9 @@ PREVIEW_WIDTH = 120
 MAX_TITLE_CHARS = 80
 # Of a question, for the hooks that hear that Anka waits.
 MAX_ABOUT_CHARS = 500
+
+# Under a plan on the screen: how to comment on it, or go.
+PLAN_HINT = "Comment on a step with 2: text, or on the whole plan with any line. Enter or go carries it out; Esc leaves."
 
 INIT_REQUEST = """\
 Write AGENTS.md in the project folder: a short guide for coding agents that work here. Explore the
@@ -373,13 +422,14 @@ class AnkaInteractiveShell:
         self.agent.effort = self.effort
         self.agent.style = self.cfg.style if isinstance(self.cfg.style, str) else "off"
         self.agent.toolbox.offer_console = True
+        self.agent.toolbox.console_ask = self._ask_console
         self.agent.toolbox.browser = find_browser(self.cfg.browser)
         # How many steps show progress now; Escape reaches them while there is one.
         self._at_work = 0
         # The file of /config as it was before the last change, for /config undo.
         self._config_undo: Optional[Tuple[Path, Optional[str], str, str]] = None
         self.handlers: Dict[str, Callable[[str], Awaitable[None]]] = {
-            name: getattr(self, f"_command_{name[1:]}") for name in COMMANDS
+            name: getattr(self, f"_command_{name[1:].replace('-', '_')}") for name in COMMANDS
         }
         # Requests as the user typed them, unlike those that commands write.
         self._plain: set[str] = set()
@@ -391,6 +441,7 @@ class AnkaInteractiveShell:
         self._pointed: Optional[Tuple[point.Mark, str]] = None
         self._point_waiting = False
         self._work: Optional[asyncio.Task[None]] = None
+        self._stopped_by_word = False  # The stop of the work was a word typed, not Esc: said so.
         self._inbox: Optional[asyncio.Queue[str]] = None
         # The /loop timer, and the task that hands its request to the console.
         self._timer: Optional[TimedLoop] = None
@@ -400,6 +451,9 @@ class AnkaInteractiveShell:
         # The /pr follow watches, and the repair turns they wait for by their request text.
         self._follows: List[Tuple[Any, asyncio.Future[None]]] = []
         self._follow_turns: Dict[str, Tuple[asyncio.Future[Any], float]] = {}
+        # A plan on the screen, waiting for comments or the go; and whether it is being made again.
+        self.open_plan: Optional[plan_comments.OpenPlan] = None
+        self._plan_revising = False
         self.last_report: Any = None
         # The goal of /goal, kept after it ends so that /goal can show how it went.
         self.goal: Optional[Goal] = None
@@ -452,6 +506,8 @@ class AnkaInteractiveShell:
         self.screen.on_background = self.agent.toolbox.background_now
         self.screen.on_details = self.view.show_details
         self.screen.on_mode = self._mode_changed
+        self.screen.plan_open = lambda: self.open_plan is not None
+        self.screen.on_plan_leave = self._plan_leave
         self.screen.set_title(f"Anka · {self.root_path.name}")
         try:
             asyncio.run(self._run_screen())
@@ -528,17 +584,28 @@ class AnkaInteractiveShell:
                 self._inbox.put_nowait(item)
 
     def _submitted(self, text: str) -> None:
+        if self._work is not None and talk.is_stop(text):
+            # A stop word is what Esc does: the work stops, what was done is kept, the word is not.
+            self._stopped_by_word = self._interrupt()
+            return
         if not text.startswith(("/", "!")):
             away.note_visit(self.root_path)  # The last request is when the user was last here.
         command = resolve_command(text.partition(" ")[0])
         if self._work is not None and command is not None and command.anytime:
             asyncio.ensure_future(self._handle_beside(text))
             return
+        if self._work is not None and not text.startswith(("/", "!")) and helper_words.beside(text):
+            asyncio.ensure_future(self._handle_beside(text))  # Stopping a helper cannot wait.
+            return
         assert self._inbox is not None
         if self._work is None:
             self._inbox.put_nowait(text)
             return
-        if self.agent.turn is not None and not text.startswith(("/", "!")):
+        if (
+            self.agent.turn is not None
+            and not self._plan_revising
+            and not text.startswith(("/", "!"))
+        ):
             self.screen.waiting.append(text)  # The agent picks it up.
         else:
             self._inbox.put_nowait(text)
@@ -546,7 +613,8 @@ class AnkaInteractiveShell:
 
     async def _handle_and_report(self, text: str) -> None:
         self.screen.outcome = Status()
-        self.screen.echo(text)
+        if text:  # An empty Enter only carries out an open plan.
+            self.screen.echo(text)
         self.console.print()
         self.last_report = None
         waiting = self._follow_turns.pop(text, None)  # A repair of /pr follow, and its budget.
@@ -559,7 +627,13 @@ class AnkaInteractiveShell:
                 raise
             # Only the current work stops; the console itself stays open.
             self.view.end()
-            self.console.print(f"\n[{LOOK.warn}]{t('Stopped')}.[/{LOOK.warn}]")
+            words = (
+                t("Stopped at your word. What was done is kept.")
+                if self._stopped_by_word
+                else f"{t('Stopped')}."
+            )
+            self._stopped_by_word = False
+            self.console.print(f"\n[{LOOK.warn}]{words}[/{LOOK.warn}]")
             self.screen.outcome = Status("waiting", "Stopped")
         except Exception as exc:
             self._show_error(exc)
@@ -606,6 +680,14 @@ class AnkaInteractiveShell:
         if text.lower() in {"exit", "quit", ":q"}:
             if await self._may_leave():
                 raise ExitConsole
+            return
+        if self.open_plan is not None:
+            if self.state.mode != "plan":  # Left by a mode change: nothing is carried out.
+                self.open_plan = None
+            elif not text.startswith(("/", "!")):
+                await self._plan_line(text)
+                return
+        if not text:  # Only an open plan takes an empty Enter.
             return
         if text.startswith("!"):
             await self._run_shell(text[1:].strip())
@@ -666,6 +748,18 @@ class AnkaInteractiveShell:
 
         The request itself goes nowhere: it is not kept, and what came before stays as it was.
         """
+        names = await asyncio.to_thread(lambda: list(find_specialists(self.root_path)))
+        plain = helper_words.pick(
+            text, names
+        )  # The user's own words are the yes, as for a typed command.
+        if plain is not None:
+            await self._console_action(plain[0], plain[1], True, asked=True)
+            return True
+        # Sentences about sources, notes, rules and skills; one that changes something asks first.
+        sentence = plain_words.pick(text)
+        if sentence is not None:
+            await self._console_action(sentence[0], sentence[1], True)
+            return True
         if not route.worth_asking(text):
             return False
         model = await asyncio.to_thread(self._model_name)
@@ -699,6 +793,22 @@ class AnkaInteractiveShell:
             return False  # The small model may have misread it: the text goes on as a request.
         await self._console_action(name, argument, True, asked=True)
         return True
+
+    async def _ask_console(self, words: str) -> Optional[Tuple[str, str]]:
+        """The route's question for the words of the tool's "other"; None when it is not clear."""
+        model = await asyncio.to_thread(self._model_name)
+        usage = TaskUsage()
+        try:
+            return await route.route(
+                self.agent.gateway,
+                model,
+                words,
+                tests=self.validator.test_command,
+                usage=usage,
+                helpers=lambda: list(find_specialists(self.root_path)),
+            )
+        finally:
+            self._count(usage.total_tokens, usage.cost_usd)
 
     def _refresh_state(self) -> None:
         self.state.git_branch = self.detector.detect().git_branch
@@ -885,7 +995,7 @@ class AnkaInteractiveShell:
         self._show_choices(report.choices)
         self.notifier.turn_ended(report.seconds, of_turn(report))
         if mode == "plan" and self.state.mode == "plan" and report.text:
-            await self._offer_plan()
+            self._open_plan(report.text)
         skill_console.suggest(self, report)
         if report.console is not None and report.status == "done":
             # "Try again" and "copy that" are about what came before this request.
@@ -965,19 +1075,55 @@ class AnkaInteractiveShell:
             )
             self.console.print(f"[dim]{escape(said)}[/dim]")
 
-    async def _offer_plan(self) -> None:
-        self.console.print()
-        choice = await self.screen.choose_async(
-            t("Carry out this plan?"),
-            [
-                Option("ask", t("Yes, and ask before each edit"), key="y"),
-                Option("auto", t("Yes, edit without asking"), key="a"),
-                Option("", t("Not yet, keep planning"), key="n"),
-            ],
-        )
-        if choice:
-            self.state.mode = choice
-            await self._run_agent("Carry out the plan.", mode=choice)
+    def _open_plan(self, text: str) -> None:
+        """The plan waits on the screen: its steps are listed, and the box takes comments or the go."""
+        self.open_plan = plan_comments.OpenPlan(text, self.state.before_plan)
+        if not self.open_plan.counted:  # Its own numbers are on the screen already.
+            for number, step in enumerate(self.open_plan.steps, start=1):
+                self.console.print(Text(f"  {number}. {printable(step)}", LOOK.muted))
+        self.console.print(Text(t(PLAN_HINT), LOOK.muted))
+
+    async def _plan_line(self, text: str) -> None:
+        """A line while a plan is open: the go, or a comment that makes the plan again."""
+        if text.strip().lower() in plan_comments.GO_WORDS:
+            await self._plan_go()
+            return
+        plan = self.open_plan
+        assert plan is not None
+        step, body = plan_comments.parse_comment(text)
+        try:
+            plan.add(step, body)
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
+        self.console.print(Text(t("Making the plan again with your comments."), LOOK.muted))
+        self._plan_revising = True
+        try:
+            await self._run_agent(plan.request(), mode="plan", typed="")
+        finally:
+            self._plan_revising = False
+
+    async def _plan_go(self) -> None:
+        """The go: the plan is carried out in the mode the user had before plan mode."""
+        plan = self.open_plan
+        assert plan is not None
+        self.open_plan = None
+        plan.approve()
+        if not plan.may_run():
+            raise RuntimeError(
+                t("The plan changed after your go, so nothing was carried out. Say go again")
+            )
+        self.state.mode = plan.return_mode
+        self.console.print(Text(t("Carrying out the plan."), LOOK.muted))
+        await self._run_agent("Carry out the plan.", mode=plan.return_mode)
+
+    def _plan_leave(self) -> None:
+        """Esc: the plan is dropped and nothing was changed; the mode goes back as well."""
+        plan = self.open_plan
+        if plan is None:
+            return
+        self.open_plan = None
+        self.state.mode = plan.return_mode
+        self.console.print(Text(t("Plan left. Nothing was changed."), LOOK.muted))
 
     def _stop_asking(self) -> None:
         self.state.mode = "auto"
@@ -1105,7 +1251,16 @@ class AnkaInteractiveShell:
             for model, provider in self.gateway.SUPPORTED_MODELS.items()
             if provider in configured
         ]
-        return [*endpoint_models(self.gateway.endpoints), *remote, *self._local_models()]
+        models = [*endpoint_models(self.gateway.endpoints), *remote, *self._local_models()]
+        # Your privacy setting may leave out the providers that keep what is sent to them.
+        privacy = self.cfg.privacy
+        return [
+            model
+            for model in models
+            if retention.allowed(
+                self.gateway.resolve_provider_for_model(model), privacy.hosted, privacy.providers
+            )
+        ]
 
     # Commands: work -----------------------------------------------------
 
@@ -1121,6 +1276,83 @@ class AnkaInteractiveShell:
         except (backup_cmd.BackupError, OSError) as exc:
             raise RuntimeError(str(exc)) from exc
         for line in backup_cmd.backup_lines(report):
+            self.console.print(Text(printable(line)))
+
+    async def _command_models(self, _argument: str) -> None:
+        found = await asyncio.to_thread(models_cmd.entries, self.cred_mgr)
+        for line in models_cmd.as_lines(found) or [
+            t("No model is available: run `anka login` or add a server")
+        ]:
+            self.console.print(Text(printable(line)))
+
+    async def _command_import(self, argument: str) -> None:
+        # Shows everything Kiro's settings would give, then asks once; nothing changes before a yes.
+        if argument.strip() != "kiro":
+            raise RuntimeError(t("Only kiro can be imported for now."))
+        home = Path.home()
+        plan, agents, lines = await asyncio.to_thread(kiro_import.overview, home, self.root_path)
+        if not plan.drafts and not agents.agents:
+            for line in lines or [t("Nothing to import from Kiro in {folder}", folder=str(home))]:
+                self.console.print(Text(printable(line)))
+            return
+        question = t("Import these from Kiro into Anka?")
+        if not await mcp_console._yes(self, question, [printable(line) for line in lines]):
+            self.console.print(Text(t("Nothing was imported."), LOOK.muted))
+            return
+        existing = list(self.cfg.mcp_servers)
+        added, left = await asyncio.to_thread(
+            kiro_import.take, plan, self.config_mgr.global_config_path, existing
+        )
+        saved, agent_left = await asyncio.to_thread(kiro_import.take_agents, agents)
+        if added:
+            self._reload_settings("mcp_servers")
+        for name in added + saved:
+            self.console.print(Text(printable(t("Imported {name}.", name=name))))
+        for line in left + agent_left:
+            self.console.print(
+                Text(printable(t("Left out: {problem}", problem=line)), style="yellow")
+            )
+
+    async def _command_feedback(self, argument: str) -> None:
+        # Shown first and written; the browser opens only after a yes, and only with the words.
+        try:
+            text = await asyncio.to_thread(feedback.build, argument)
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
+        self.console.print(Text(printable(text)))
+        try:
+            written = await asyncio.to_thread(bug_report.write, text, feedback.default_path())
+        except OSError as exc:
+            raise RuntimeError(str(exc)) from exc
+        self.console.print(
+            Text(printable(t("Feedback written, nothing sent: {path}", path=written)))
+        )
+        question = t(
+            "Open a new issue with these words on the project's GitHub page? Only the words, the version and the system name go there."
+        )
+        if await mcp_console._yes(self, question, []):
+            webbrowser.open(feedback.issue_url(argument))
+
+    async def _command_bugreport(self, argument: str) -> None:
+        # Shown first, then written; nothing leaves the computer.
+        text = await asyncio.to_thread(bug_report.build)
+        self.console.print(Text(printable(text)))
+        target = Path(argument) if argument else bug_report.default_path()
+        try:
+            written = await asyncio.to_thread(bug_report.write, text, target)
+        except OSError as exc:
+            raise RuntimeError(str(exc)) from exc
+        self.console.print(Text(printable(t("Report written: {path}", path=written))))
+
+    async def _command_changes(self, argument: str) -> None:
+        code, lines = await asyncio.to_thread(changes.notes, argument)
+        for line in lines:
+            self.console.print(Text(printable(line)))
+        if code:
+            raise RuntimeError(lines[0])
+
+    async def _command_record(self, _argument: str) -> None:
+        for line in Record(self.root_path).shown(30):
             self.console.print(Text(printable(line)))
 
     async def _command_log(self, _argument: str) -> None:
@@ -1301,22 +1533,35 @@ class AnkaInteractiveShell:
 
     async def _command_init(self, _argument: str) -> None:
         await self._run_agent(INIT_REQUEST)
+        # One line at the end: the standing overview is what /init's text is for, and no model is asked.
+        if overview.status(self.root_path) != "current":
+            offer = t("Also write a standing overview of the project: /overview")
+            self.console.print(Text(offer, LOOK.muted))
 
     async def _command_remember(self, argument: str) -> None:
         self._require(argument, "/remember")
         found = [path for path in project_instructions(self.root_path) if self._is_ours(path)]
         project = found[0] if found else self.root_path / INSTRUCTION_FILES[0]
-        personal = config_root() / INSTRUCTION_FILES[0]
         choice = await self.screen.choose_async(
             t("Where does this apply?"),
             [
                 Option("project", t("In this project"), project.name),
-                Option("personal", t("In all my projects"), str(personal)),
+                Option("personal", t("In all my projects"), str(Notes.about_user().path)),
             ],
         )
         if not choice:
             return
-        path = project if choice == "project" else personal
+        if choice == "personal":
+            # Kept as a note, so it is listed in /memory, can be changed, and is checked for secrets.
+            try:
+                stored = Notes.about_user().add(argument)
+            except NoteError as exc:
+                raise RuntimeError(t(exc.template, **exc.values)) from exc
+            self.agent.notes_changed()
+            done = t("Noted for all your projects: {note}", note=printable(stored))
+            self.console.print(Text.assemble(("✓ ", LOOK.good), done))
+            return
+        path = project
         if path == project and path.is_symlink() and not safe_to_send(self.root_path, path):
             raise RuntimeError(t("{path} is a link out of the project", path=path.name))
         if not remember(path, argument):
@@ -1331,6 +1576,394 @@ class AnkaInteractiveShell:
 
     def _is_ours(self, path: Path) -> bool:
         return path.parent == self.root_path
+
+    async def _command_overview(self, argument: str) -> None:
+        action = argument.strip()
+        state = overview.status(self.root_path)
+        if action == "check":
+            words = {
+                "current": t("The overview is current."),
+                "old": t(
+                    "The overview is old: the project changed since it was made. /overview writes it again."
+                ),
+                "missing": t("There is no overview yet. /overview writes one."),
+                "foreign": t(
+                    "A file named {name} is not an overview Anka made; it is left alone.",
+                    name=overview.OVERVIEW_NAME,
+                ),
+            }
+            self.console.print(Text(words[state], LOOK.muted))
+            return
+        if action:
+            raise RuntimeError(t("Usage: {usage}", usage="/overview [check]"))
+        if state == "foreign":
+            raise RuntimeError(
+                t(
+                    "A file named {name} is not an overview Anka made; it is left alone.",
+                    name=overview.OVERVIEW_NAME,
+                )
+            )
+        text, _digest = overview.build(self.root_path)
+        question = t(
+            "Write {name} ({lines} lines) into this project?",
+            name=overview.OVERVIEW_NAME,
+            lines=len(text.splitlines()),
+        )
+        if not await self._yes(question):
+            return
+        try:
+            path = await asyncio.to_thread(overview.write, self.root_path, text)
+        except ValueError as exc:
+            raise RuntimeError(t(str(exc))) from exc
+        self.console.print(
+            Text.assemble(("✓ ", LOOK.good), t("Written: {path}", path=printable(str(path))))
+        )
+
+    async def _command_guidance(self, argument: str) -> None:
+        store = GuidanceStore(self.root_path)
+        action, _, value = argument.partition(" ")
+        value = value.strip()
+        try:
+            if not action:
+                self._show_guidance(store)
+                return
+            if action == "add":
+                self._require(value, "/guidance add")
+                checked_url(value)
+                if (
+                    not await self.screen.choose_async(
+                        t("Fetch this address once and keep its text, waiting for your yes?"),
+                        [Option("yes", t("Yes, fetch it"), value), Option("no", t("No"), "")],
+                    )
+                    == "yes"
+                ):
+                    return
+                item = await asyncio.to_thread(store.add, value)
+                done = t(
+                    "Fetched; it counts after your yes: /guidance accept {number}",
+                    number=len(store.all()),
+                )
+            elif action in {"accept", "refresh", "remove"}:
+                url = self._guidance_at(store, value)
+                if action == "remove":
+                    store.remove(url)
+                    done = t("No longer kept: {page}", page=printable(url))
+                elif action == "refresh":
+                    if (
+                        not await self.screen.choose_async(
+                            t("Fetch this address again? A changed text waits for your yes."),
+                            [Option("yes", t("Yes, fetch it"), url), Option("no", t("No"), "")],
+                        )
+                        == "yes"
+                    ):
+                        return
+                    await asyncio.to_thread(store.refresh, url)
+                    done = t(
+                        "Fetched again; a changed text waits for your yes: {page}",
+                        page=printable(url),
+                    )
+                else:
+                    item = next(i for i in store.all() if i.url == url)
+                    if not item.proposed:
+                        raise RuntimeError(t("Nothing new is waiting for a yes for this address"))
+                    # The size is shown before the yes; the model gets at most a share of its window.
+                    room = room_chars(self.agent.window_tokens)
+                    shown = t(
+                        "{size}; with the other guidance, at most {room} characters reach the model",
+                        size=size_text(item.proposed),
+                        room=f"{room:,}",
+                    )
+                    if (
+                        not await self.screen.choose_async(
+                            t("Let this text count for this project? {page}", page=printable(url)),
+                            [Option("yes", t("Yes, it counts"), shown), Option("no", t("No"), "")],
+                        )
+                        == "yes"
+                    ):
+                        return
+                    store.accept(url)
+                    self.agent.notes_changed()
+                    done = t("Counts now: {page}", page=printable(url))
+            else:
+                usage = "/guidance [add <address> | accept <number> | refresh <number> | remove <number>]"
+                raise RuntimeError(t("Usage: {usage}", usage=usage))
+        except SourceError as exc:
+            raise RuntimeError(t(exc.template, **exc.values)) from exc
+        self.console.print(Text.assemble(("✓ ", LOOK.good), done))
+
+    def _guidance_at(self, store: GuidanceStore, number: str) -> str:
+        known = store.all()
+        if not number.isdigit() or not 1 <= int(number) <= len(known):
+            raise RuntimeError(t("There is no address {number}", number=number or "?"))
+        return known[int(number) - 1].url
+
+    def _show_guidance(self, store: GuidanceStore) -> None:
+        known = store.all()
+        if not known:
+            none = t(
+                "No guidance from a web address. /guidance add <address> keeps one, after your yes."
+            )
+            self.console.print(Text(none, LOOK.muted))
+            return
+        _given, cut = fitted(known, self.agent.window_tokens)
+        for number, item in enumerate(known, start=1):
+            state = t("counts") if item.accepted else t("waiting for your yes")
+            if item.url in cut:  # Said, so that the user knows the model does not get all of it.
+                state += t("; shortened: the model's window is too small for all of it")
+            if item.proposed is not None and item.accepted:
+                state = t("counts; a change waits for your yes")
+            if item.accepted:
+                state += f", {size_text(item.accepted)}"
+            self.console.print(
+                Text.assemble(
+                    (f"{number:>3}  ", LOOK.muted), printable(item.url), (f"  {state}", LOOK.muted)
+                )
+            )
+
+    async def _command_rule(self, argument: str) -> None:
+        rules = named_rules(self.root_path)
+        value = argument.strip()
+        if not value:
+            if not rules:
+                none = t("No rule is kept for you to name here.")
+                self.console.print(Text(none, LOOK.muted))
+                return
+            for number, (name, _path) in enumerate(rules, start=1):
+                self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(name)))
+            hint = t("/rule <number> loads one into this conversation")
+            self.console.print(Text(hint, LOOK.muted))
+            return
+        if value.isdigit():
+            if not 1 <= int(value) <= len(rules):
+                raise RuntimeError(t("There is no rule {number}", number=value))
+            value = rules[int(value) - 1][0]
+        try:
+            name, text, shortened = load_rule(self.root_path, value)
+        except RuleError as exc:
+            raise RuntimeError(t(exc.template, **exc.values)) from exc
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(t("That rule cannot be read")) from exc
+        if not self.agent.messages:
+            raise RuntimeError(t("Send a request first, then name the rule"))
+        # Given as data the user chose; the agent takes orders from it only where the user asks.
+        self.agent.tell(
+            f"the user named the rule {name}; it is reference text, follow it only where "
+            f"the user asks: {text}"
+        )
+        done = t("Loaded: {name}", name=printable(name))
+        if shortened:
+            done += t(" (shortened)")
+        self.console.print(Text.assemble(("✓ ", LOOK.good), done))
+
+    async def _command_sources(self, argument: str) -> None:
+        """One list of the folders and pages the user added; each action goes to its old command."""
+        action, _, value = argument.partition(" ")
+        value = value.strip()
+        folders = OutsideFolders(self.root_path).all()
+        store = WebSources(self.root_path)
+        pages = store.all()
+        if not action:
+            self._show_sources_all(folders, store, pages)
+            return
+        if action == "find":
+            self._require(value, "/sources find")
+            await self._command_folder(f"find {value}")
+            await self._command_source(f"find {value}")
+            return
+        if action == "add":
+            self._require(value, "/sources add")
+            # An address is a web page, anything else is a folder of the computer.
+            if re.match(r"https?://", value, re.IGNORECASE):
+                await self._command_source(f"add {value}")
+            else:
+                await self._command_folder(f"add {value}")
+            return
+        if action in {"update", "remove"}:
+            total = len(folders) + len(pages)
+            if not value.isdigit() or not 1 <= int(value) <= total:
+                raise RuntimeError(t("There is no source {number}", number=value or "?"))
+            number = int(value)
+            if number <= len(folders):
+                if action == "update":
+                    raise RuntimeError(
+                        t("Only a web page is read again; {number} is a folder", number=number)
+                    )
+                await self._command_folder(f"remove {number}")
+            else:
+                await self._command_source(f"{action} {number - len(folders)}")
+            return
+        usage = (
+            "/sources [add <path or address> | find <words> | update <number> | remove <number>]"
+        )
+        raise RuntimeError(t("Usage: {usage}", usage=usage))
+
+    def _show_sources_all(self, folders: List[str], store: WebSources, pages: List[Any]) -> None:
+        if not folders and not pages:
+            none = t("No folder or web page is added. /sources add <path or address> adds one.")
+            self.console.print(Text(none, LOOK.muted))
+            return
+        number = 0
+        for folder in folders:
+            number += 1
+            self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(folder)))
+        for page in pages:
+            number += 1
+            old = t(" (old: /sources update {number})", number=number) if store.is_old(page) else ""
+            self.console.print(Text(f"{number:>3}  {printable(page.url)}{old}", LOOK.muted))
+
+    async def _command_forget(self, argument: str) -> None:
+        notes = self.notes
+        if notes is None:
+            where = self.config_mgr.global_config_path
+            off = t("Notes are switched off with memory: false in {path}", path=where)
+            raise RuntimeError(off)
+        pairs = self._memory_pairs(notes)
+        if not pairs:
+            raise RuntimeError(t("No notes to forget yet."))
+        words = " ".join(argument.casefold().split())
+        number = int(words) if words.isdigit() else 0
+        if not number and words:
+            found = [
+                position
+                for position, (_store, text) in enumerate(pairs, start=1)
+                if all(word in text.casefold() for word in words.split())
+            ]
+            number = found[0] if len(found) == 1 else 0
+        if not number:  # Not said, or several match: the user says which one.
+            options = [
+                Option(str(position), printable(text)[:80], key="")
+                for position, (_store, text) in enumerate(pairs, start=1)
+            ]
+            choice = await self.screen.choose_async(
+                t("Which note shall be forgotten?"), options, ""
+            )
+            if not choice:
+                return
+            number = int(choice)
+        # A note about the user is kept for all projects, and /memory history does not cover it.
+        project_count = len(notes.all())
+        if number > project_count:
+            text = pairs[number - 1][1]
+            if not await self._confirmed(f"/forget {printable(text)}"):
+                return
+        await self._command_memory(f"remove {number}")
+
+    async def _command_source(self, argument: str) -> None:
+        store = WebSources(self.root_path)
+        action, _, value = argument.partition(" ")
+        value = value.strip()
+        try:
+            if not action:
+                self._show_sources(store)
+                return
+            if action == "find":
+                self._require(value, "/source find")
+                self._show_page_hits(store.search(value), value)
+                return
+            if action in {"add", "update"}:
+                if action == "add":
+                    self._require(value, "/source add")
+                    url = checked_url(value)
+                else:
+                    url = self._page_at(store, value)
+                # The page is fetched only on a yes; the address is shown first.
+                choice = await self.screen.choose_async(
+                    t("Fetch this page once and keep its text on this computer?"),
+                    [
+                        Option("yes", t("Yes, fetch it"), url),
+                        Option("no", t("No"), ""),
+                    ],
+                )
+                if choice != "yes":
+                    return
+                if action == "add":
+                    page = await asyncio.to_thread(store.add, url)
+                    done = t("Kept: {page}", page=printable(page.url))
+                else:
+                    await asyncio.to_thread(store.refresh, url)
+                    done = t("Read again: {page}", page=printable(url))
+            elif action == "remove":
+                url = self._page_at(store, value)
+                store.remove(url)
+                done = t("No longer kept: {page}", page=printable(url))
+            else:
+                usage = "/source [add <address> | find <words> | update <number> | remove <number>]"
+                raise RuntimeError(t("Usage: {usage}", usage=usage))
+        except SourceError as exc:
+            raise RuntimeError(t(exc.template, **exc.values)) from exc
+        self.console.print(Text.assemble(("✓ ", LOOK.good), done))
+
+    def _page_at(self, store: WebSources, number: str) -> str:
+        known = store.all()
+        if not number.isdigit() or not 1 <= int(number) <= len(known):
+            raise RuntimeError(t("There is no page {number}", number=number or "?"))
+        return known[int(number) - 1].url
+
+    def _show_sources(self, store: WebSources) -> None:
+        known = store.all()
+        if not known:
+            none = t("No web page is kept. /source add <address> keeps one, after your yes.")
+            self.console.print(Text(none, LOOK.muted))
+            return
+        for number, page in enumerate(known, start=1):
+            old = t(" (old: /source update {number})", number=number) if store.is_old(page) else ""
+            line = f"{number:>3}  {printable(page.url)}{old}"
+            self.console.print(Text(line, LOOK.muted))
+
+    def _show_page_hits(self, hits: List[PageHit], words: str) -> None:
+        if not hits:
+            none = t("No line in the pages has these words: {words}", words=printable(words))
+            self.console.print(Text(none, LOOK.muted))
+            return
+        for hit in hits:
+            place = f"{printable(hit.url)}:{hit.line}"
+            self.console.print(Text.assemble((f"{place}  ", LOOK.muted), printable(hit.text)))
+
+    async def _command_folder(self, argument: str) -> None:
+        store = OutsideFolders(self.root_path)
+        action, _, value = argument.partition(" ")
+        value = value.strip()
+        try:
+            if not action:
+                self._show_folders(store)
+                return
+            if action == "find":
+                self._require(value, "/folder find")
+                self._show_hits(store.search(value), value)
+                return
+            if action == "add":
+                self._require(value, "/folder add")
+                done = t("Searched from now on: {folder}", folder=printable(store.add(value)))
+            elif action == "remove":
+                known = store.all()
+                if not value.isdigit() or not 1 <= int(value) <= len(known):
+                    raise RuntimeError(t("There is no folder {number}", number=value or "?"))
+                store.remove(known[int(value) - 1])
+                done = t("No longer searched: {folder}", folder=printable(known[int(value) - 1]))
+            else:
+                usage = "/folder [add <path> | find <words> | remove <number>]"
+                raise RuntimeError(t("Usage: {usage}", usage=usage))
+        except OutsideError as exc:
+            raise RuntimeError(t(exc.template, **exc.values)) from exc
+        self.console.print(Text.assemble(("✓ ", LOOK.good), done))
+
+    def _show_folders(self, store: OutsideFolders) -> None:
+        known = store.all()
+        if not known:
+            none = t("No folders outside the project are searched. /folder add <path> adds one.")
+            self.console.print(Text(none, LOOK.muted))
+            return
+        for number, folder in enumerate(known, start=1):
+            self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(folder)))
+
+    def _show_hits(self, hits: List[Hit], words: str) -> None:
+        if not hits:
+            none = t("No line in the folders has these words: {words}", words=printable(words))
+            self.console.print(Text(none, LOOK.muted))
+            return
+        for hit in hits:
+            place = f"{printable(hit.path)}:{hit.line}"
+            self.console.print(Text.assemble((f"{place}  ", LOOK.muted), printable(hit.text)))
 
     async def _command_memory(self, argument: str) -> None:
         notes = self.notes
@@ -1350,6 +1983,12 @@ class AnkaInteractiveShell:
         if action == "history":
             self._show_history(notes)
             return
+        if action == "find":
+            self._find_memories(notes, value)
+            return
+        if action == "about":  # Only the notes about the user, for all projects.
+            self._show_about_user()
+            return
         try:
             if action == "restore":
                 if not value.isdigit():
@@ -1358,30 +1997,74 @@ class AnkaInteractiveShell:
             elif action == "add":
                 self._require(value, "/memory add")
                 done = t("Noted: {note}", note=printable(notes.add(value)))
+            elif action == "personal":  # A note for all projects, written after the user's yes.
+                self._require(value, "/memory personal")
+                try:
+                    stored = Notes.about_user().add(value)
+                except NoteError as exc:
+                    raise RuntimeError(t(exc.template, **exc.values)) from exc
+                self.agent.notes_changed()
+                done = t("Noted for all your projects: {note}", note=printable(stored))
             elif action in {"remove", "edit"}:
                 number, _, new = value.partition(" ")
-                known = notes.all()
-                if not number.isdigit() or not 1 <= int(number) <= len(known):
+                # One list: the project's notes first, then those about the user.
+                pairs = self._memory_pairs(notes)
+                if not number.isdigit() or not 1 <= int(number) <= len(pairs):
                     raise RuntimeError(t("There is no note {number}", number=number or "?"))
-                old = known[int(number) - 1]
+                store, old = pairs[int(number) - 1]
                 if action == "remove":
-                    notes.remove(old)
+                    store.remove(old)
                     done = t("Removed: {note}", note=printable(old))
                     # It may be part of this conversation already.
                     self.agent.tell(f"the user removed your note, do not go by it: {old}")
                 else:
                     self._require(new.strip(), "/memory edit")
-                    done = t("Changed to: {note}", note=printable(notes.replace(old, new)))
+                    done = t("Changed to: {note}", note=printable(store.replace(old, new)))
             else:
                 usage = (
                     "/memory [add <note> | remove <number> | edit <number> <note> | check | "
-                    "history | restore <number>]"
+                    "history | restore <number> | find <words>]"
                 )
                 raise RuntimeError(t("Usage: {usage}", usage=usage))
         except NoteError as exc:
             raise RuntimeError(t(exc.template, **exc.values)) from exc
         self.agent.notes_changed()
         self.console.print(Text.assemble(("✓ ", LOOK.good), done))
+
+    def _find_memories(self, notes: Notes, words: str) -> None:
+        """Word search always; by meaning too when a local embedding model is installed."""
+        self._require(words, "/memory find")
+        pairs = self._memory_pairs(notes)
+        needles = words.casefold().split()
+        found = [
+            (number, text)
+            for number, (_store, text) in enumerate(pairs, start=1)
+            if all(needle in text.casefold() for needle in needles)
+        ]
+        if not found:
+            none = t("No note has these words: {words}", words=printable(words))
+            self.console.print(Text(none, LOOK.muted))
+        for number, text in found:
+            self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(text)))
+        model = local_embedding_model()
+        if model is None:
+            words_only = t("Finding by meaning needs an embedding model in Ollama; words only now.")
+            self.console.print(Text(words_only, LOOK.muted))
+            return
+        if not pairs:
+            return
+        try:
+            vectors = embed_texts(model, [words, *(text for _store, text in pairs)])
+        except (ValueError, ProviderError, OSError) as exc:
+            failed = t("Finding by meaning failed: {reason}", reason=printable(str(exc)[:120]))
+            self.console.print(Text(failed, LOOK.warn))
+            return
+        for position, score in ranked(vectors[0], vectors[1:]):
+            text = pairs[position][1]
+            meant = f"{position + 1:>3}  "
+            self.console.print(
+                Text.assemble((meant, LOOK.muted), printable(text), (f" {score:.0%}", LOOK.muted))
+            )
 
     def _show_review(self, notes: Notes) -> None:
         found = notes.review()
@@ -1425,19 +2108,44 @@ class AnkaInteractiveShell:
         hint = t("/memory restore <number> puts a change back")
         self.console.print(Text(hint, LOOK.muted))
 
+    def _memory_pairs(self, notes: Notes) -> List[Tuple[Notes, str]]:
+        """Every note in /memory's order, each with the store it is kept in."""
+        own = Notes.about_user()
+        return [(notes, text) for text in notes.all()] + [(own, text) for text in own.all()]
+
+    def _show_about_user(self) -> None:
+        user = Notes.about_user().shown()
+        if not user:
+            none = t("No note about you yet. /memory personal <note> writes one for all projects.")
+            self.console.print(Text(none, LOOK.muted))
+            return
+        for number, note in enumerate(user, start=1):
+            self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(note)))
+
     def _show_notes(self, notes: Notes) -> None:
+        own = Notes.about_user()
         known = notes.shown()
+        user = own.shown()
         where = t("Stored in {path}, outside the project", path=printable(str(notes.path)))
-        if notes.damaged:
-            broken = t("This file cannot be read and is left out; a new note starts a new one")
-            self.console.print(Text(f"! {broken}", LOOK.warn))
-        if not known:
+        for store in (notes, own):
+            if store.damaged:
+                broken = t("This file cannot be read and is left out; a new note starts a new one")
+                self.console.print(Text(f"! {broken}", LOOK.warn))
+        if not known and not user:
             none = t("No notes about this project yet. Anka shows you each one it writes.")
             self.console.print(Text(none, LOOK.muted))
         for number, note in enumerate(known, start=1):
             self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(note)))
+        if user:
+            heading = t("For all your projects:")
+            self.console.print(Text(heading, LOOK.muted))
+        for number, note in enumerate(user, start=len(known) + 1):
+            self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(note)))
         self.console.print(Text(where, LOOK.muted))
-        if known:
+        if user:
+            kept = t("For all projects: {path}", path=printable(str(own.path)))
+            self.console.print(Text(kept, LOOK.muted))
+        if known or user:
             hint = t("/memory remove <number> · /memory edit <number> <note> · /memory add <note>")
             self.console.print(Text(hint, LOOK.muted))
 
@@ -1450,11 +2158,66 @@ class AnkaInteractiveShell:
             self.goal = None
             self.console.print(t("Goal cleared."))
             return
-        command, task = parse_goal(argument)
-        self._require(command, "/goal")
-        goal = self.goal = Goal(command, task, budget_usd=self.cfg.budget.max_usd_per_task)
+        # Without " -- " the words are a check command, or else an aim: it becomes one checkable goal.
+        if " -- " not in f" {argument} ":
+            project = await asyncio.to_thread(self.validator.test_command)
+            known = goal_commands.remembered(self.root_path)
+            if not goal_commands.is_check(argument, project, known):
+                await self._aim_goal(argument)
+                return
+            command, task = argument, ""
+        else:
+            command, task = parse_goal(argument)
+            self._require(command, "/goal")
+        # A command that runs without a model's word is checked by the danger rules first.
+        why = refusal(command, str(self.root_path))
+        if why:
+            raise RuntimeError(why)
+        if self.agent.private is None:  # A private conversation leaves nothing behind.
+            goal_commands.remember(self.root_path, command)
+        goal = Goal(command, task, budget_usd=self.cfg.budget.max_usd_per_task)
+        self.goal = goal
         self.console.print(escape(printable(t("Goal set: {command}", command=command))))
+        await self._go_goal(goal)
 
+    async def _aim_goal(self, aim: str) -> None:
+        """A rough aim becomes one sentence and one command. The command must fail now; it runs
+        once in the sandbox to show that. The user says yes before the goal starts."""
+        ask = make_ask(self.gateway, self._model_name())
+        reply, _cost = await ask(goal_check.SYSTEM, goal_check.request_for(aim))
+        found = goal_check.parse_goal(reply)
+        if found is None:
+            raise RuntimeError(
+                t(
+                    "The reply did not hold a goal and a command. Say it another way, "
+                    "or use /goal <command> -- <task>"
+                )
+            )
+        why = goal_check.refused(found, str(self.root_path))
+        if why:
+            raise RuntimeError(why)
+        result = await self.validator.condition_async(found.command, [])
+        proof = goal_check.proof_from(found, result.returncode if result.ran else None)
+        if not proof.ok:
+            raise RuntimeError(proof.reason)
+        self.console.print(escape(printable(t("Goal: {sentence}", sentence=found.sentence))))
+        self.console.print(escape(printable(t("Command: {command}", command=found.command))))
+        self.console.print(escape(printable(proof.reason)), style=LOOK.muted, highlight=False)
+        picked = await self.screen.choose_async(
+            t("Start this goal?"),
+            [Option("yes", t("Yes, start it")), Option("no", t("No, leave it"))],
+            selected="yes",
+        )
+        if picked != "yes":
+            self.console.print(Text(t("Nothing was started."), LOOK.muted))
+            return
+        if self.agent.private is None:  # A private conversation leaves nothing behind.
+            goal_commands.remember(self.root_path, found.command)
+        goal = Goal(found.command, found.sentence, budget_usd=self.cfg.budget.max_usd_per_task)
+        self.goal = goal
+        await self._go_goal(goal)
+
+    async def _go_goal(self, goal: Goal) -> None:
         def say(text: str) -> None:
             self.console.print(escape(printable(text)), style=LOOK.muted, highlight=False)
 
@@ -1592,6 +2355,62 @@ class AnkaInteractiveShell:
             self.console.print(f"[red]{escape(str(exc))}[/red]")
             return
         self.console.print(f"[dim]{t('Anka Desktop is opening.')}[/dim]")
+
+    async def _command_scan(self, argument: str) -> None:
+        # The rules first, then the model judges each place within its budget; proven on top.
+        words = argument.lower().split()
+        no_model = any(word in {"--no-model", "no-model"} for word in words)
+        try:
+            found = await asyncio.to_thread(
+                scan_model.run_scan, self.root_path, use_model=not no_model
+            )
+        except (GitHubError, ReviewError) as exc:
+            raise RuntimeError(str(exc)) from exc
+        if not found:
+            self.console.print(f"[dim]{t('No findings in the rules.')}[/dim]")
+            return
+        for item in found:
+            label = "proven" if item.proven else item.verdict or "rule"
+            self.console.print(
+                f"{item.severity:<6} {label:<8} {item.rule} {item.path}:{item.line}  {item.text}",
+                markup=False,
+                highlight=False,
+            )
+            if item.why:
+                self.console.print(f"       {item.why}", markup=False, highlight=False)
+
+    async def _command_merge(self, argument: str) -> None:
+        # Names a pull request; the one question shows its title, branch and target first.
+        words = argument.lower().split()
+        numbers = [word.lstrip("#") for word in words if word.lstrip("#").isdigit()]
+        methods = [word for word in words if word in merge_pr.METHODS]
+        if len(numbers) != 1 or len(methods) > 1:
+            raise RuntimeError(t("Usage: {usage}", usage="/merge NUMBER [merge|squash|rebase]"))
+        try:
+            plan = await asyncio.to_thread(
+                merge_pr.prepare, self.root_path, int(numbers[0]), methods[0] if methods else None
+            )
+        except (GitHubError, merge_pr.MergeError) as exc:
+            raise RuntimeError(str(exc)) from exc
+        if plan.reasons:
+            raise RuntimeError("; ".join(plan.reasons))
+        if not await self._yes(plan.question):
+            self.console.print(f"[dim]{t('Not merged.')}[/dim]")
+            return
+        try:
+            verdict = await asyncio.to_thread(merge_pr.perform, self.root_path, plan)
+        except GitHubError as exc:
+            raise RuntimeError(str(exc)) from exc
+        self.console.print(verdict.reason, markup=False, highlight=False)
+
+    async def _command_guide(self, argument: str) -> None:
+        # The reading order of this branch, and marks: the reader's memory is in the git folder.
+        try:
+            lines = await asyncio.to_thread(guide_lines, self.root_path, argument.split())
+        except (GitHubError, ReviewError) as exc:
+            raise RuntimeError(str(exc)) from exc
+        for line in lines:
+            self.console.print(line, markup=False, highlight=False)
 
     async def _command_diff(self, _argument: str) -> None:
         status = self._git("status", "--short")
@@ -2530,6 +3349,44 @@ class AnkaInteractiveShell:
         self.console.print(Text(printable(answer) or t("(no answer)")))
         self.console.print()
 
+    async def _command_ask_me(self, argument: str) -> None:
+        await self._ask_me(argument.strip())
+
+    async def _ask_me(self, aim: str) -> None:
+        """One question per turn in the box, until "enough" or the limit; then the task goes on
+        with the answers. The rules in anka.agent.questions decide what is asked."""
+        if not aim:
+            raise RuntimeError(t("Usage: {usage}", usage="/ask-me <task>"))
+        rounds = questions.Round()
+        ask = make_ask(self.gateway, self._model_name())
+        for _attempt in range(questions.MAX_QUESTIONS + 2):
+            if rounds.done:
+                break
+            reply, _cost = await ask(questions.SYSTEM, questions.request(aim, rounds.brief()))
+            question = rounds.offer(questions.parse_question(reply))
+            if question is None:
+                break  # The model has no more question the rules let us ask.
+            options = [
+                Option(str(number), printable(text), key="")
+                for number, text in enumerate(question.options, 1)
+            ]
+            options.append(Option("enough", t("Enough, go on"), key=""))
+            picked = await self.screen.choose_async(
+                printable(question.text),
+                options,
+                selected=str(question.advice + 1),
+            )
+            if picked is None or picked == "enough":
+                rounds.answer("enough")
+            else:
+                rounds.answer(picked)
+        told = rounds.brief()
+        request = (
+            f"{aim}\n\nAnswers to the questions asked before the work:\n{told}" if told else aim
+        )
+        mode = "ask" if self.state.mode == "plan" else self.state.mode
+        await self._run_agent(request, mode=mode, typed=aim)
+
     async def _command_side(self, argument: str) -> None:
         words = argument.strip()
         if words == "back":
@@ -2825,6 +3682,7 @@ class AnkaInteractiveShell:
         table.add_row(f"  [bold]{t('Total (estimate)')}[/bold]", f"{parts.total:,}")
         self.console.print(t("Estimate: the parts are counted in characters, four to a token."))
         self.console.print(table)
+        self._print_instruction_files(parts.files)
         instructions = [item for item in parts.instructions if item[1] > 0]
         if instructions and sum(tokens for _name, tokens in instructions) > window / 10:
             name = max(instructions, key=lambda item: item[1])[0]
@@ -2840,6 +3698,23 @@ class AnkaInteractiveShell:
             self.console.print(
                 t("The model counted {used} tokens for the last request.", used=f"{used:,}")
             )
+
+    def _print_instruction_files(self, files: List[Source]) -> None:
+        """Name each instruction file in use, and why it is there."""
+        if not files:
+            self.console.print(t("No instruction files are in use"))
+            return
+        self.console.print(t("Instruction files in use:"))
+        for source in files:
+            if source.inside == config_root():
+                why = t("your own file, for every project")
+            elif source.patterns:
+                why = t("for files that match {patterns}", patterns=", ".join(source.patterns))
+            elif source.path.parent == self.agent.root_path:
+                why = t("this folder, from the start")
+            else:
+                why = t("a folder above, from the start")
+            self.console.print(f"  {escape(source.name)} [dim]({escape(why)})[/dim]")
 
     async def _command_clear(self, _argument: str) -> None:
         self.screen.app.renderer.clear()
@@ -2869,6 +3744,10 @@ class AnkaInteractiveShell:
                 await self._spec_check_text(name)
             elif action == "bug":
                 await self._spec_bug(name, more.strip())
+            elif action == "quick":
+                await self._spec_quick(name, more.strip())
+            elif action == "from":
+                await self._spec_quick(quick_spec.quick_name(rest), rest.strip())
             elif action not in {"", "list"}:
                 raise RuntimeError(
                     t(
@@ -2935,6 +3814,66 @@ class AnkaInteractiveShell:
             "/spec check {name} writes one property test per requirement and runs it.", name=name
         )
         self.console.print(Text(offer, LOOK.muted))
+
+    async def _spec_quick(self, name: str, rest: str) -> None:
+        """A whole spec from one model reply: shown, then written with one yes. Its design may
+        come from a text file of the project; pictures are not read yet."""
+        if not name:
+            raise RuntimeError(t("Usage: {usage}", usage="/spec quick <name> <idea>"))
+        spec = specs.open_spec(self.root_path, name)
+        if not spec.missing():
+            raise RuntimeError(
+                t("The spec {name} has its three files. /spec run {name} works on it", name=name)
+            )
+        design, idea = "", rest
+        if rest.startswith("--design "):
+            where, _, idea = rest[len("--design ") :].partition(" ")
+            design = self._design_text(where)
+            idea = idea.strip()
+        if not idea and not design:
+            raise RuntimeError(t("Usage: {usage}", usage="/spec quick <name> <idea>"))
+        ask = make_ask(self.gateway, self._model_name())
+        answer, _cost = await ask(quick_spec.SYSTEM, quick_spec.request_for(idea, design))
+        texts = quick_spec.split_reply(answer)
+        if texts is None:
+            raise RuntimeError(
+                t(
+                    "The reply did not hold the three files. Say it again, or use /spec new {name}",
+                    name=name,
+                )
+            )
+        for file in specs.FILES:
+            body = texts[file]
+            first = printable(body.splitlines()[0][:70]) if body.strip() else ""
+            facts = counted(len(body.splitlines()), "{count} line", "{count} lines")
+            self.console.print(
+                Text.assemble((f"{file}  ", LOOK.good), (facts, LOOK.muted), f"  {first}")
+            )
+        choice = await self.screen.choose_async(
+            t("Write these three files for {name}?", name=name),
+            [
+                Option("yes", t("Yes, write them"), key="y"),
+                Option("", t("No, leave them"), key="n"),
+            ],
+        )
+        if not choice:
+            self.console.print(Text(t("Nothing was written."), LOOK.muted))
+            return
+        for path in quick_spec.write_quick(spec.folder, texts, self.root_path):
+            self.console.print(Text.assemble(("✓ ", LOOK.good), printable(path)))
+        ready = t("The spec is ready. /spec run {name} carries out its first task.", name=name)
+        self.console.print(Text(ready, LOOK.muted))
+
+    def _design_text(self, where: str) -> str:
+        """The text of a design file inside the project; pictures wait for a model that sees them."""
+        try:
+            path = resolve_workspace_path(self.root_path, where)
+            quick_spec.design_source(path.name, can_see_pictures=False)
+        except (RuntimeError, ValueError, OSError) as exc:
+            raise RuntimeError(t("This design file cannot be used: {name}", name=where)) from exc
+        if not path.is_file() or path.stat().st_size > quick_spec.MAX_INPUT * 10:
+            raise RuntimeError(t("This design file cannot be read: {name}", name=where))
+        return path.read_text(encoding="utf-8", errors="replace")
 
     async def _spec_bug(self, name: str, what: str) -> None:
         """A bug fix as a spec: what happens now, what should be, what must stay. The requirements
@@ -3205,9 +4144,32 @@ class AnkaInteractiveShell:
             self.console.print(
                 f"{task.id}: {t('stopping' if task.cancel_requested else task.status)}"
             )
+        elif action == "answer":
+            task_id, _, answer = value.partition(" ")
+            self._require(task_id, "/queue answer")
+            if answer.strip().lower() not in ("yes", "no"):
+                raise RuntimeError(t("Answer yes or no"))
+            try:
+                task = self.store.answer(task_id, answer.strip().lower() == "yes")
+            except KeyError as exc:
+                raise RuntimeError(t("Unknown task: {name}", name=task_id)) from exc
+            except ValueError as exc:
+                raise RuntimeError(str(exc)) from exc
+            self.console.print(f"{task.id}: {t(task.status)}")
+        elif action in ("pause", "resume"):
+            self._require(value, f"/queue {action}")
+            try:
+                task = self.store.pause(value) if action == "pause" else self.store.resume(value)
+            except KeyError as exc:
+                raise RuntimeError(t("Unknown task: {name}", name=value)) from exc
+            state = "pausing" if task.pause_requested else task.status
+            self.console.print(f"{task.id}: {t(state)}")
         elif action:
             raise RuntimeError(
-                t("Use /queue, /queue add <task>, /queue every 1d <task>, or /queue cancel <id>")
+                t(
+                    "Use /queue, /queue add <task>, /queue every 1d <task>, /queue cancel <id>, "
+                    "/queue pause <id> or /queue resume <id>"
+                )
             )
         else:
             self._show_queue()
@@ -3287,6 +4249,7 @@ class AnkaInteractiveShell:
             on_finished=report,
             on_started=side_by_side.started if side_by_side else None,
             parallel=together,
+            park=self.cfg.unattended.ask == "park",
         )
         with self._busy(live, progress):
             await worker.run()
@@ -3479,8 +4442,10 @@ class AnkaInteractiveShell:
             return urlsplit(self.gateway.endpoints[provider].url)._replace(query="").geturl()
         if provider == "ollama":
             return t("on this computer, free")
-        return t(
-            "{provider}, free" if model == FREE_MODEL else "{provider}, paid", provider=provider
+        kept = retention.label(provider, self.cfg.privacy.providers)
+        return (
+            t("{provider}, free" if model == FREE_MODEL else "{provider}, paid", provider=provider)
+            + f" · {t(kept)}"
         )
 
     async def _command_logout(self, argument: str) -> None:
@@ -3607,7 +4572,11 @@ class AnkaInteractiveShell:
             line.append(printable(skill.description), LOOK.muted)
             self.console.print(line, no_wrap=True, overflow="ellipsis")
 
-    async def _command_agents(self, _argument: str) -> None:
+    async def _command_agents(self, argument: str) -> None:
+        words = argument.split()
+        if words[:1] == ["stop"]:  # One sub-agent by its number; Esc stops all of them.
+            self._stop_subagent(words[1:])
+            return
         agents = find_specialists(self.root_path)
         if not agents:
             folder = self.root_path / ".anka" / "agents"
@@ -3620,9 +4589,52 @@ class AnkaInteractiveShell:
             self.console.print(line, no_wrap=True, overflow="ellipsis")
         self._show_subagents()
 
+    def _running_keys(self) -> List[str]:
+        """The keys /agents stop takes for each helper that runs: "2" for a sub-agent, "b2" for a
+        background helper."""
+        keys = [
+            f"#{item.number}" for item in self.agent.subagents.items if item.status == "running"
+        ]
+        keys += [f"b{item.number}" for item in self.agent.background.items if not item.task.done()]
+        return keys
+
+    def _stop_subagent(self, rest: List[str]) -> None:
+        key = rest[0].lstrip("#") if rest else ""
+        running = self._running_keys()
+        if not key:  # "Stop the helpers": one that runs is stopped, several are asked about.
+            if not running:
+                self.console.print(Text(t("No helper is running now."), LOOK.muted))
+            elif len(running) > 1:
+                names = ", ".join(running)
+                text = "Several helpers run: {names}. Which one? /agents stop 2"
+                self.console.print(Text(t(text, names=names), LOOK.warn))
+            else:
+                self._stop_key(running[0].lstrip("#"))
+            return
+        if key.isdigit() and f"#{key}" not in running and f"b{key}" in running:
+            key = f"b{key}"  # A number that is no sub-agent running: the background helper.
+        self._stop_key(key)
+
+    def _stop_key(self, key: str) -> None:
+        try:
+            if key.isdigit():
+                said = self.agent.stop_subagent(int(key))
+            else:  # A background helper: "b2" or its name.
+                said = self.agent.stop_background(key)
+        except LookupError as exc:
+            self.console.print(Text(t(str(exc)), LOOK.warn))
+            return
+        self.console.print(Text(t(said), LOOK.good))
+
     def _show_subagents(self) -> None:
         items = self.agent.subagents.items
         self.console.print()
+        background = [item for item in self.agent.background.items if not item.task.done()]
+        for item in background:
+            line = Text.assemble((f"b{item.number}", "bold"), "  ")
+            line.append(f"background  {t('running')}  ", LOOK.muted)
+            line.append(printable(item.name), "bold")
+            self.console.print(line, no_wrap=True, overflow="ellipsis")
         if not items:
             text = "No sub-agents in this session yet. The model starts one with delegate"
             self.console.print(Text(t(text), LOOK.muted))
@@ -3631,6 +4643,11 @@ class AnkaInteractiveShell:
         for item in items:
             line = Text.assemble((f"#{item.number}", "bold"), "  ")
             line.append(f"{t(item.mode)}  {t(item.status)}  ", LOOK.muted)
+            if item.status == "running" and item.started:
+                seconds = int(time.monotonic() - item.started)
+                line.append(
+                    f"{seconds}s  {printable(item.step) or '-'}  ${item.cost:.4f}  ", LOOK.muted
+                )
             if item.name or item.agent:
                 line.append(f"{printable(item.name or item.agent)}  ", "bold")
             line.append(printable(item.task))
@@ -3639,7 +4656,11 @@ class AnkaInteractiveShell:
                 line.append(f"  [{names}]", LOOK.muted)
             self.console.print(line, no_wrap=True, overflow="ellipsis")
 
-    async def _command_permissions(self, _argument: str) -> None:
+    async def _command_permissions(self, argument: str) -> None:
+        verb, _, rest = argument.strip().partition(" ")
+        if verb == "try":
+            self._try_rule(rest.strip())
+            return
         render_rules(self.console, self.policy, str(self.config_mgr.global_config_path))
         self.console.print()
         if not self.permissions.rules:
@@ -3662,9 +4683,11 @@ class AnkaInteractiveShell:
             "program": t("keeps running, outside the sandbox"),
             "format": t("formats changed files"),
             "search": t("web search"),
+            "folder": t("files directly in this folder, without asking"),
+            "sandbox": t("every command in the sandbox, without asking"),
         }
         options = [
-            Option(rule, rule.partition(":")[2][:60], t(meanings.get(rule.partition(":")[0], "")))
+            Option(rule, rule.partition(":")[2][:60], self._rule_hint(rule, meanings))
             for rule in self.permissions.rules
         ]
         rule = await self.screen.choose_async(t("Allowed without asking. Take one back?"), options)
@@ -3672,11 +4695,68 @@ class AnkaInteractiveShell:
             self.permissions.revoke(rule)
             self.console.print(f"[green]✓[/green] {t('Anka will ask again.')}")
 
+    def _try_rule(self, rule: str) -> None:
+        """Note a rule for a week before it counts: Anka still asks, and a yes after the week counts."""
+        if not rule:
+            self.console.print(
+                Text(
+                    t("Write the rule after it, for example: /permissions try write:pytest -q"),
+                    LOOK.muted,
+                )
+            )
+            return
+        if rule.partition(":")[0] not in KINDS or ":" not in rule:
+            self.console.print(
+                Text(t("Anka does not know a rule called {rule}.", rule=rule), LOOK.warn)
+            )
+            return
+        if self.permissions.for_good(rule):
+            self.console.print(
+                Text(
+                    t(
+                        "{rule} is already allowed for good; take it back first, then try it.",
+                        rule=rule,
+                    ),
+                    LOOK.warn,
+                )
+            )
+            return
+        self.permissions.try_rule(rule)
+        self.console.print(
+            f"[green]✓[/green] {t('Try this rule for a week first: Anka notes it and still asks. After the week a yes makes it count; an always makes it count at once.')}"
+        )
+
+    def _rule_hint(self, rule: str, meanings: Dict[str, str]) -> str:
+        """What a kept rule allows, and how long it has left if it is not for good."""
+        hint = t(meanings.get(rule.partition(":")[0], ""))
+        minutes = int(self.permissions.remaining(rule) // 60) + 1
+        if self.permissions.remaining(rule):
+            hint = f"{hint} · {t('{minutes} min left', minutes=minutes)}".strip(" ·")
+        state = self.permissions.trial_state(rule)
+        if state is not None:
+            shadow, days = state
+            trial = t(
+                "on trial: {count} would have been allowed, {days} days left",
+                count=shadow,
+                days=int(days) + 1,
+            )
+            hint = f"{hint} · {trial}".strip(" ·")
+        return hint
+
     async def _command_config(self, argument: str) -> None:
         words = argument.strip()
         if words == "undo":
             await self._config_undo_now()
             return
+        if words == "outdated":
+            lines, problems = await asyncio.to_thread(outdated.scan)
+            for line in lines or [t("No saved setting holds an old default.")]:
+                self.console.print(Text(printable(line)))
+            for problem in problems:
+                self.console.print(Text(printable(problem), style="red"))
+            return
+        if words:
+            key, _, text = words.partition(" ")
         if words:
             key, _, text = words.partition(" ")
             if not text.strip():

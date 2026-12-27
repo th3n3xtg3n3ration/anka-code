@@ -257,6 +257,54 @@ def test_a_hanging_server_is_given_up_once(tmp_path, monkeypatch):
     servers.close()
 
 
+def test_a_server_anka_found_by_itself_is_left_out_without_a_word(tmp_path, monkeypatch):
+    monkeypatch.setattr(lsp, "START_SECONDS", 0.5)
+    (tmp_path / "lib.fake").write_text("x\n")
+    notices = []
+    servers = servers_for(tmp_path, "hang", notices)
+    assert servers.offered()
+    monkeypatch.setattr(lsp, "KNOWN_SERVERS", [spec for spec, _program in servers._candidates()])
+    assert asyncio.run(servers.problems({"lib.fake": None})) == ("", "")
+    assert notices == [] and not servers.offered()
+    servers.close()
+
+
+def test_the_server_starts_while_the_edit_is_still_asked_about(tmp_path):
+    (tmp_path / "lib.fake").write_text("ERROR: broken\n")
+    servers = servers_for(tmp_path, "normal", [])
+
+    async def edit():
+        servers.warm("lib.fake")
+        servers.warm("lib.fake")  # A second edit starts nothing more.
+        await servers._warming
+        server = servers._servers["fake"]
+        process = server.process
+        assert server.ready
+        _name, found = await servers.problems({"lib.fake": b"fine\n"})
+        assert "broken" in found and server.process is process
+
+    asyncio.run(edit())
+    servers.close()
+
+
+def test_a_start_that_its_run_leaves_behind_ends_and_the_next_run_starts_anew(tmp_path):
+    (tmp_path / "lib.fake").write_text("ERROR: broken\n")
+    servers = servers_for(tmp_path, "normal", [])
+    started = []
+
+    async def left():
+        servers.warm("lib.fake")
+        while servers._servers["fake"].process is None:
+            await asyncio.sleep(0)
+        started.append(servers._servers["fake"].process)
+
+    asyncio.run(left())
+    assert started[0].process.wait(5) is not None
+    _name, found = asyncio.run(servers.problems({"lib.fake": b"fine\n"}))
+    assert "broken" in found
+    servers.close()
+
+
 def test_a_crashing_server_gives_up_and_its_check_says_nothing(tmp_path):
     (tmp_path / "lib.fake").write_text("ERROR: broken\n")
     notices = []

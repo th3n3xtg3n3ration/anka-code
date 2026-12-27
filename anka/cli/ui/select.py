@@ -19,19 +19,23 @@ from rich.cells import cell_len
 
 from anka.cli.language import t
 from anka.cli.ui.palette import LOOK
-from anka.cli.ui.style import pad
+from anka.cli.ui.style import clip, pad
 
 VISIBLE = 10
 
 
 @dataclass(frozen=True)
 class Option:
-    """One menu entry; ``key`` selects it directly."""
+    """One menu entry; ``key`` selects it directly.
+
+    An option that is not ``listed`` is not drawn and cannot be moved to, but its key still answers.
+    """
 
     value: str
     label: str
     hint: str = ""
     key: str = ""
+    listed: bool = True
 
 
 class MenuView:
@@ -64,7 +68,7 @@ class MenuView:
         self.on_done = on_done
         self.filter = ""
         self.filterable = len(self.options) > 4 and not any(item.key for item in self.options)
-        values = [option.value for option in self.options]
+        values = [option.value for option in self.options if option.listed]
         self.index = values.index(selected) if selected in values else 0
         self.window = Window(
             FormattedTextControl(
@@ -80,7 +84,8 @@ class MenuView:
         return [
             option
             for option in self.options
-            if all(word in f"{option.label} {option.hint}".casefold() for word in words)
+            if option.listed
+            and all(word in f"{option.label} {option.hint}".casefold() for word in words)
         ]
 
     def _render(self) -> StyleAndTextTuples:
@@ -97,12 +102,20 @@ class MenuView:
             parts.append(("class:hint", f"{t('↑↓ choose · Enter confirm · Esc cancel')}"))
             return parts
         first = min(max(0, self.index - VISIBLE // 2), max(0, len(options) - VISIBLE))
-        width = max((cell_len(option.label) for option in options), default=0)
+        # A label longer than the row is cut, so that its key stays on the same row.
+        room = self.columns()
+        labels = [
+            clip(option.label, max(12, room - 6 - len(option.key) - cell_len(option.hint)))
+            if room
+            else option.label
+            for option in options
+        ]
+        width = max((cell_len(label) for label in labels), default=0)
         for position in range(first, min(first + VISIBLE, len(options))):
             option = options[position]
             current = position == self.index
             style = "class:band class:current" if current else "class:option"
-            label = f"{'❯' if current else ' '} {pad(option.label, width)}"
+            label = f"{'❯' if current else ' '} {pad(labels[position], width)}"
             hint = f"   {option.hint}" if option.hint else ""
             gap = max(3, self.columns() - cell_len(label) - cell_len(hint) - len(option.key))
             band = "class:band " if current and self.columns() else ""
