@@ -237,7 +237,8 @@ def test_office_files_named_in_a_request_come_along(tmp_path):
 
 
 async def test_the_model_reads_an_office_file_and_cannot_change_it(project):  # noqa: F811
-    (project / "plan.docx").write_bytes(docx())
+    before = docx()  # Once: a zip carries the time it was made.
+    (project / "plan.docx").write_bytes(before)
     agent, gateway, events = make(
         project,
         call("read_file", path="plan.docx"),
@@ -250,4 +251,4 @@ async def test_the_model_reads_an_office_file_and_cannot_change_it(project):  # 
     assert "## Plan" in first
     assert "read only" in second
     assert not events.asked
-    assert (project / "plan.docx").read_bytes() == docx()
+    assert (project / "plan.docx").read_bytes() == before

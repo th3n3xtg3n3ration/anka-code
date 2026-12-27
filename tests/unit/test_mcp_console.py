@@ -7,6 +7,7 @@ import json
 import shlex
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -400,3 +401,22 @@ def test_the_cloud_of_the_user_is_added_by_its_name(tmp_path):
     assert kept["env"] == {"LAGARI_TOKEN": "${LAGARI_TOKEN}"}
     assert "plan" not in kept["reads"] and "state" in kept["reads"]
     assert any("without a question" in line for line in mcp_console._shown(draft, tmp_path))
+
+
+def test_the_answerer_is_made_before_any_loop_runs():
+    """The console is built before its loop, and each request may run in a new one."""
+    asyncio.run(asyncio.sleep(0))  # Afterwards Python 3.9 has no loop to offer.
+    said = []
+    shell = SimpleNamespace(
+        console=SimpleNamespace(print=lambda *words, **more: said.append(words))
+    )
+    answer = mcp_console.answerer(shell)
+    for _ in range(2):
+        assert asyncio.run(answer("files", "Ready?", [])) == "decline"
+    assert len(said) == 4
+
+
+def test_a_name_before_the_command_is_the_name(tmp_path):
+    draft = mcp_console.parse("echo npx -y @example/echo-server", tmp_path)
+    assert draft.name == "echo"
+    assert "npx" in str(draft) and mcp_console.parse("npx -y foo", tmp_path).name != "npx -y"

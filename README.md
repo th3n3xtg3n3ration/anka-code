@@ -108,6 +108,8 @@ installs what it needs after asking.
   unless you allow one.
 - A fake package is caught before it is installed: `requets` for `requests` is always asked about, and
   `/packages` looks for known holes.
+- Commands that would wipe the computer, or `main` on a remote, are refused even after a yes, and
+  `never_write: [docs/legal]` closes places to every change.
 - `anka why app.py:12` names the request behind a line, with its tests and its choices.
 - A project someone else made is asked about before its instructions and skills count.
 - `private_files: [customers, "*.csv"]` names what no model may read, in tools, search, Git and commands.
@@ -120,6 +122,8 @@ installs what it needs after asking.
   command succeeds, `/loop` repeats a request.
 - `/recipe release` follows a plan of steps you can read: some look, some change files, and a command
   proves each. A stopped run goes on where it was, and `/recipe release again` repeats what failed.
+- "Run the tests every morning at nine" works also when no console is open; `anka always on` starts it
+  with your computer.
 - `/parts build the shop: login, search, cart` works on the parts side by side, each in a copy of its own,
   and brings in all of them or none, only when the tests of all together pass.
 - `anka watch --comments` starts from your editor: save `# use a cache here AI!` and the change is made.
@@ -137,7 +141,9 @@ installs what it needs after asking.
 
 - Models: Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, Ollama, or any server that speaks the
   OpenAI protocol. Free sources take over from each other; paid ones only if you name them.
-- MCP servers, plugins (`anka plugin add owner/repo`), skills, your own agents, and hooks.
+- Your own cloud: "connect to Lagari" lets Anka read your Lagari Core projects and prepare plans that you
+  approve there.
+- MCP servers from a sentence, plugins (`anka plugin add owner/repo`), skills, your own agents, and hooks.
 - [VS Code](editors/vscode), scripts (`anka run --json`), and a REST API.
 - `anka bench` measures which model is good enough for you, and compares Anka with other agents.
 

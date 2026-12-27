@@ -56,6 +56,22 @@ in [published measurements](docs/research.md). A part stays only if paired runs 
 | | **Shows its proof** | Every finished task says what was tested, what was not, and how to see it for yourself. |
 | | **Open numbers** | Anyone can repeat the comparison with one command, and the tasks we lose are listed too. |
 
+## When every feature is in: making it excellent
+
+More features do not make a good product. When the list below is built, no new ones come in until these rounds
+are done. Each round starts with a measurement, repairs the worst thing first, and measures again; what does not
+help goes out, also when it was much work.
+
+| | Round | How it goes | Done when |
+| --- | --- | --- | --- |
+| | **As its user** | Thirty everyday jobs, from the first start to the merged change, in the window and in the console, by someone who knows no command. Every moment of waiting, guessing or being stuck is written down. | Every job is finished without reading a guide, and none needs more questions than it did before. |
+| | **Fewer things** | Every screen, question, setting and command has to show what it is for. What two things do, one does. | The screens show no more than in the plain design, and nothing that people use is lost. |
+| | **Small models** | The harder tasks with a small local model and with free ones, three rounds each. The causes of the lost tasks are repaired one at a time. | More tasks solved than each measured agent with the same model. |
+| | **Papers** | New papers on coding agents, small models, memory and testing are read; an idea becomes a small trial with numbers in [research](docs/research.md), also when it fails. | Every idea that was kept has a before and an after. |
+| | **Breaking it** | Power cuts, full disks, lost networks, hostile pages and projects, two consoles at once, many hours of work. | No lost work, no leaked secret and no wider right in any of them. |
+| | **Quick and light** | Start, first answer, memory and length of the requests are measured on an old computer too. | None is slower or larger than before the features came in. |
+| | **Clean code** | Parts that do the same are joined, files that grew too long are split, unused code goes. | A stranger finds the place of a change in minutes, and all tests stay green. |
+
 ## The best of the others, one step further
 
 What people like most in other agents, and what Anka adds to it. Each part is done when its last column
@@ -102,15 +118,16 @@ The best of each product, taken from its own pages and code in December 2026, an
 
 In December 2026 the guides of Kiro, Kiro CLI, Kiro Crew, Claude Code, Codex, OpenCode, Kilo Code, Grok Build,
 Amp, Qwen Code, Cline, Goose, Aider, Crush, Pi, Hermes and OpenClaw were read, and Kiro Crew's source. What they offer comes
-down to 358 features. This list says for each what Anka does. Nothing of theirs was run for it, some of their pages were
-not read, and Cursor, Windsurf, Antigravity, Devin and Gemini CLI are still to be read.
+down to 371 features. This list says for each what Anka does. Nothing of theirs was run for it, some of their pages were
+not read. Of Cursor, Windsurf, Antigravity, Devin and Gemini CLI the guides were read in part; several of those pages
+now lead to Grok Build, Devin or Antigravity.
 
 | | Meaning | Features |
 | --- | --- | --- |
-| ✅ | Anka has it. | 181 |
-| 🔧 | Anka has it, theirs is better: improve. | 62 |
+| ✅ | Anka has it. | 194 |
+| 🔧 | Anka has it, theirs is better: improve. | 58 |
 | 🔨 | Being written. | 3 |
-| ⬜ | Open: to be built, and one step further than theirs. | 112 |
+| ⬜ | Open: to be built, and one step further than theirs. | 116 |
 
 Nothing of theirs is left out. What could do harm or crowd the screen comes in a safe form: off until you
 switch it on, shown while it runs, and stopped with one key. What needs an account or money waits for
@@ -119,20 +136,19 @@ your word.
 What comes first, by its worth for one developer:
 
 1. A window that installs and updates itself, and stays reachable when it is closed.
-2. Watching that starts with the computer, without a terminal left open.
-3. A review of a pull request that starts by itself when you ask for it once.
-4. Long work in your own cloud, Lagari Core, or on a computer of yours, while your own is closed.
-5. Mail, tickets and documents, connected from a sentence.
+2. A review of a pull request that starts by itself when you ask for it once.
+3. Long work in your own cloud, Lagari Core, or on a computer of yours, while your own is closed.
+4. Mail, tickets and documents, connected from a sentence.
 
 <details>
-<summary><b>Install, update, always on</b> · ✅ 15, 🔧 7, ⬜ 8</summary>
+<summary><b>Install, update, always on</b> · ✅ 16, 🔧 7, ⬜ 7</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
 | ⬜ | Shows which saved settings are outdated defaults | Kiro Crew | Anka will list saved settings that still hold an old default, so you can keep or update each one. |
 | ⬜ | Runs the agent inside a container | Goose, Hermes, Kiro Crew | Anka will get a container image for a server. A plain install already works inside a dev container. |
 | 🔧 | Writes a log file with adjustable detail | Hermes, Kiro CLI | `anka log` and `/log` show what Anka wrote down; it will let you choose how much it records. |
-| ⬜ | Starts on its own when the computer starts | Hermes, Kiro Crew | Anka will start its watching at login, so it does not need a terminal left open. |
+| ✅ | Starts on its own when the computer starts | Hermes, Kiro Crew | `anka always on` starts standing orders at login, after showing what it installs and a yes. |
 | 🔧 | Keeps working when its window is closed | Kiro Crew | Closing the window asks: keep working, stop, or stay; `anka desktop` brings it back. An icon in the menu bar or tray is still to come. |
 | 🔧 | Opens a desktop app that updates itself | Claude Code, Codex, Kiro Crew | Anka has its own window. It will get an installer that updates it, plus pictures, model choice and search. |
 | 🔧 | Makes a report to attach to a bug | Kiro CLI | `anka doctor` checks the setup. Anka will also make one redacted report to attach to a bug report. |
@@ -163,7 +179,7 @@ What comes first, by its worth for one developer:
 </details>
 
 <details>
-<summary><b>Console and window</b> · ✅ 25, 🔧 5, 🔨 2, ⬜ 11</summary>
+<summary><b>Console and window</b> · ✅ 26, 🔧 4, 🔨 2, ⬜ 13</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
@@ -177,7 +193,7 @@ What comes first, by its worth for one developer:
 | ⬜ | Tidies up a prompt before it is sent | Kilo Code, Kiro Crew | Anka will offer to rewrite a rough request before it is sent. `/plan` is the nearest today. |
 | ⬜ | Shows occasional tips for unused features | Kiro Crew | Anka will show one tip at a time, at most three times each, and no videos. |
 | 🔧 | Attaches files and pictures to a message | Kiro Crew | Pictures, PDF, Word, Excel and PowerPoint attach with @ or by dropping them; audio and video are to come. |
-| 🔧 | Holds notices back during set hours | Kiro Crew | Anka will add quiet hours; until then notices can be turned off only in settings. |
+| ✅ | Holds notices back during set hours | Kiro Crew | `quiet_hours` holds notices and sounds back and tells together what waited. |
 | 🔧 | Previews tables, notebooks and Office files | Kiro Crew | The diff of a notebook shows its cells; Anka will add table copy and Office previews. |
 | 🔧 | Adds a message while work is running | Amp, Grok Build, Hermes and 5 more | Enter while Anka works adds to the request. Anka will let you choose steer or wait, and reorder. |
 | 🔧 | Gives several answers to compare | Kiro Crew | `/retry` asks again, and `/fork` and `/ways` compare; Anka will keep answer variants in place. |
@@ -210,17 +226,19 @@ What comes first, by its worth for one developer:
 | ⬜ | Shares a reply as a picture | Kiro Crew | `/copy picture` will make a clean picture of an answer, on this computer. |
 | ⬜ | Splits and arranges panes with keys | Kiro CLI | Two conversations side by side will open with one key, and close with it. |
 | ⬜ | Offers ready-made prompt buttons to start | Kiro Crew | An empty conversation will offer three starts that fit the project; typing hides them. |
+| ⬜ | Suggests your next edit while you type | Grok Build | In VS Code only and off until switched on, with a model on your own computer. |
+| ⬜ | Answers with a small interactive page | Antigravity | One page without network in the window, drawn again when its data changes. |
 
 </details>
 
 <details>
-<summary><b>Conversations, undo, export</b> · ✅ 14, 🔧 2, ⬜ 7</summary>
+<summary><b>Conversations, undo, export</b> · ✅ 15, 🔧 2, ⬜ 6</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
 | ⬜ | Keeps every version of a made page | Kiro Crew | Anka will keep earlier versions of the pages it makes and let you revert to one. |
-| ⬜ | Pins, colours and marks conversations | Kiro Crew, Pi | Anka will let you pin, colour and mark conversations as unread, and order them by hand. |
-| ⬜ | Deletes old conversations automatically | Kilo Code | Anka will add a setting to remove old conversations after a time you choose. |
+| ⬜ | Pins, colours and marks conversations | Kiro Crew, Pi | `/pin` keeps a conversation at the top; colours, unread marks and an order by hand are to come. |
+| ✅ | Deletes old conversations automatically | Kilo Code | `keep_conversations_days` clears them after a yes; pinned ones stay. |
 | ⬜ | Summarizes from a chosen point onward | Claude Code | `/compact` shortens the whole conversation; Anka will let you pick the point to summarize from. |
 | 🔧 | Saves a conversation to a file | Grok Build, Kiro CLI, Pi | `/export` saves a conversation as Markdown; Anka will add a file that Anka can open again. |
 | 🔧 | Warns before a request is too large | Claude Code, Kiro CLI, Kiro Crew | `/context` shows the usage, and Anka summarizes at 70 percent; it will warn before a too-large request is sent. |
@@ -245,7 +263,7 @@ What comes first, by its worth for one developer:
 </details>
 
 <details>
-<summary><b>Tools and code understanding</b> · ✅ 14, 🔧 2, ⬜ 5</summary>
+<summary><b>Tools and code understanding</b> · ✅ 14, 🔧 2, ⬜ 7</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
@@ -270,11 +288,13 @@ What comes first, by its worth for one developer:
 | ✅ | Offers a short tool list to small models | Kiro, Kiro Crew, Pi | Small models get a short tool list, and deny rules block tools you do not want. |
 | ✅ | Searches the web and reads pages, asking per site | Codex, Kiro, OpenCode | Anka searches the web and fetches pages, asking you first for each site. |
 | ⬜ | Generates and edits images | Amp, Codex, OpenCode and 1 more | Anka will make and edit pictures with a provider or local model you choose, with the price shown first. |
+| ⬜ | Draws a map of the project for people | Windsurf, Devin | Anka will draw it from its own index, keep it with its commit, and say when it is out of date. |
+| ⬜ | Knows what you just edited in your editor | Windsurf | The last edits and open errors will come with a request, cut to what the model can hold. |
 
 </details>
 
 <details>
-<summary><b>Plan, specs, long tasks</b> · ✅ 12, 🔧 7, ⬜ 3</summary>
+<summary><b>Plan, specs, long tasks</b> · ✅ 12, 🔧 7, ⬜ 5</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
@@ -300,11 +320,13 @@ What comes first, by its worth for one developer:
 | ✅ | Runs all tasks of a spec in waves | Kiro, Kiro Crew | Anka runs all of a spec's tasks in waves with `anka spec run --all`. |
 | ✅ | Runs a multi-step spec file unattended, retrying failed steps | Codex, Kiro Crew | Anka runs queued work unattended with `anka work`, and `anka spec run` runs a spec. |
 | ⬜ | Grants routine approvals automatically for several hours | Kiro Crew | You will allow named kinds of steps for a time you set, in the sandbox only, with the time left on screen. |
+| ⬜ | Asks one question at a time until the task is clear | Antigravity | Anka will ask only what the code cannot answer, its own advice first, and stop when you say so. |
+| ⬜ | Splits long work into stages with a fresh conversation each | Antigravity | Each stage will read only the plan and the notes of the last one, so a stopped run goes on. |
 
 </details>
 
 <details>
-<summary><b>Tests, review, Git and GitHub</b> · ✅ 13, 🔧 1, ⬜ 3</summary>
+<summary><b>Tests, review, Git and GitHub</b> · ✅ 13, 🔧 1, ⬜ 5</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
@@ -325,11 +347,13 @@ What comes first, by its worth for one developer:
 | ✅ | Reviews pull requests and comments on changed lines | Claude Code | Anka has `anka review --pr --comment`, but it is not yet tried on a real pull request. |
 | ✅ | Runs your tests after each change | Aider | Anka runs the project's tests, and a new test must fail on the old code. |
 | ⬜ | Merges approved pull requests by itself | several | Anka will merge a pull request you named, once people approved it and the checks pass, never on its own idea. |
+| ⬜ | Guides you through a review in reading order | Devin | Anka will order changed files by code, definitions before their uses, and remember what you have seen. |
+| ⬜ | Counts a security finding only when a test shows it | Devin | A finding will count as proven only when a test fails because of it; the rest is listed as a guess. |
 
 </details>
 
 <details>
-<summary><b>Sub-agents, bots, side by side</b> · ✅ 16, 🔧 4, 🔨 1, ⬜ 6</summary>
+<summary><b>Sub-agents, bots, side by side</b> · ✅ 16, 🔧 4, 🔨 1, ⬜ 7</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
@@ -360,22 +384,23 @@ What comes first, by its worth for one developer:
 | ⬜ | Lets one chat open, stop or rename other chats | Kilo Code, Kiro Crew, OpenCode | A conversation will open or stop others after your yes; what they write stays data. |
 | ⬜ | Lets chats send messages to each other | Claude Code, Kiro, Kiro CLI and 2 more | Conversations will pass notes to each other as data that never gives an order; you see each one. |
 | ⬜ | Lets agents talk to each other as a team | Claude Code, Cline, Kilo Code and 1 more | A team mode will let helpers ask each other, with a limit on rounds and money; measured before it is advised. |
+| ⬜ | Holds helpers to a fixed form of answer | Antigravity | A helper whose answer does not fit will get the error once more, which small models need most. |
 
 </details>
 
 <details>
-<summary><b>Schedules, watches, triggers, hooks</b> · ✅ 15, 🔧 2, ⬜ 7</summary>
+<summary><b>Schedules, watches, triggers, hooks</b> · ✅ 17, 🔧 1, ⬜ 7</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
 | ✅ | Starts changes from comments written in your editor | Aider | `anka watch --comments`: `AI!` asks for a change, `AI?` a question. A comment that Git brought along starts nothing. |
-| ⬜ | Runs a plain command on a schedule | Kiro Crew | Today every repeated task asks a model; Anka will add a plain command that wakes it only on failure. |
+| ✅ | Runs a plain command on a schedule | Kiro Crew | `/always add at 09:00 !pytest -q` runs in the sandbox without a model, which is woken only on failure. |
 | ⬜ | Lets outside services start work by a web call | Amp, Kiro Crew | Today only a GitHub label and the API start work; Anka will accept web calls from other services too. |
 | ✅ | Runs your scripts at more points in a session | Kiro | Hooks also run when a conversation ends, a helper starts or ends, and a file has changed. |
 | ✅ | Lets a script answer routine permission prompts | Kiro | A `permission` hook allows or refuses, but never answers what only you may: deletions, or commands outside the sandbox. |
 | ✅ | Lets a hook change a tool call before running | Kiro | A `before_tool` hook may send another input; it passes the same checks, and the console says so. |
 | ⬜ | Tells about each step in the chat app you use | Kiro Crew | Will send news of finished work to your chat app, once one is connected. |
-| 🔧 | Schedules by cron, interval, one-time run and time zone | Kiro Crew | Anka schedules by intervals, times and days; it will add calendar dates, single times and time zones. |
+| ✅ | Schedules by cron, interval, one-time run and time zone | Kiro Crew | Every so often, at times and days, or once on a date, in the time of the computer. |
 | 🔧 | Repeats a task under a budget or end condition | Kiro Crew | Anka has a budget and `until` for repeated tasks; it will add pausing a task that keeps failing and skipping dates. |
 | ✅ | Creates hooks from a sentence in chat | Kiro | `/hooks new WHAT` or a plain sentence writes one and shows it before it is kept; `/hooks off done` switches one off. |
 | ✅ | Watches a file or address without any model cost | Grok Build, Kiro, Kiro Crew | `/when file x` or `command y` looks without a model and wakes only on news; web addresses are still open. |
@@ -392,6 +417,7 @@ What comes first, by its worth for one developer:
 | ⬜ | Wakes the model on a timer to find work | Kiro Crew | A standing order will look for work in places you name, with a limit per day, and proposes before it starts. |
 | ⬜ | Lets a project add its own hooks and servers | Kiro Crew | A project may propose hooks and servers; each is shown whole and runs only after your yes, again after a change. |
 | ⬜ | Lets a hook add a prompt to the conversation | Kiro | A hook of your own will add words to a request, marked as such, within the budget of the task. |
+| ⬜ | Restarts a program that crashed | Antigravity | A development server will be started again a few times at most, seen and stopped in `/programs`. |
 
 </details>
 
@@ -422,16 +448,16 @@ What comes first, by its worth for one developer:
 </details>
 
 <details>
-<summary><b>Instructions, skills, plugins, apps</b> · ✅ 7, 🔧 4, ⬜ 8</summary>
+<summary><b>Instructions, skills, plugins, apps</b> · ✅ 10, 🔧 3, ⬜ 7</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
 | ✅ | Pulls the live content of a file into instructions | Kiro | A line `@docs/style.md` pulls that file in; you are asked again when a pulled-in file changes. |
-| ⬜ | Turns good past work into reusable skills | Grok Build, Qwen Code | Anka does not turn work that went well into a skill yet; it will suggest skills from past sessions. |
+| ✅ | Turns good past work into reusable skills | Grok Build, Qwen Code | `/skill new` writes a skill from the conversation, only from commands that worked, and keeps it after a yes. |
 | ⬜ | Loads instructions by name or when a request fits | Kiro | Anka will load skills on demand instead of copying the rule modes of other tools. |
 | ⬜ | Shows a list of plugins to pick and install | Claude Code, OpenClaw, Roo Code | Anka has no list to choose from, so you must know the repository; it will add a browsable list. |
-| ⬜ | Proposes skills for you to approve or dismiss | Kiro Crew | Anka does not propose skills yet; it will suggest new ones for you to approve or dismiss. |
-| 🔧 | Fills numbered placeholders in a custom command | Kiro CLI | Anka's custom commands take `$ARGUMENTS` only; it will also take numbered placeholders, `${1}` to `${10}`. |
+| ✅ | Proposes skills for you to approve or dismiss | Kiro Crew | After a request that took several tries, one line offers it, at most once a day. |
+| ✅ | Fills numbered placeholders in a custom command | Kiro CLI | `${1}` to `${9}` and `${2:default}` in your own commands. |
 | 🔧 | Installs bundles of skills, hooks and servers | Claude Code, Codex, Kiro and 1 more | Anka's plugins bring commands, skills and agents; it will add the hooks and MCP servers that they carry. |
 | 🔧 | Adds one skill from a folder or a repository | Kiro, Kiro Crew, OpenCode | Anka's `anka plugin add` takes a whole repository, not one skill; it will also take a single skill. |
 | 🔧 | A skill can bring its own server | Amp | Anka's plugin skill scripts cannot run where they are; it will let a skill bring its own server. |
@@ -445,17 +471,18 @@ What comes first, by its worth for one developer:
 | ⬜ | Generates standing overview documents of a project | Kiro | `/init` will offer an overview of the project that is checked against the code and says when it is old. |
 | ⬜ | Adds project guidance from web addresses | OpenCode | An address will be fetched once and kept; a change there is shown and counts only after your yes. |
 | ⬜ | Extra panels and commands from third-party code | Claude Code | Plugins will bring panels and commands as data that Anka draws, without running their code in the console. |
+| ⬜ | Lists which instruction files are in use | Grok Build | `/context` will name each loaded file and why it was loaded. |
 
 </details>
 
 <details>
-<summary><b>MCP</b> · ✅ 7, 🔧 2, ⬜ 5</summary>
+<summary><b>MCP</b> · ✅ 10, 🔧 2, ⬜ 3</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
-| ⬜ | Adds a tool server from one sentence | Kiro CLI | Will add a tool server from one sentence, so no one edits the config file by hand. |
-| ⬜ | Lets a tool server ask you for input mid-task | Kiro CLI | Will let a server ask you for input in the middle of a call. |
-| ⬜ | Lists known tool servers to pick from | Goose, Kiro Crew | Will show known tool servers to add, and one page for connections with health badges. |
+| ✅ | Adds a tool server from one sentence | Kiro CLI | A sentence, a pasted command, an address or JSON; shown and asked about before it is kept. |
+| ✅ | Lets a tool server ask you for input mid-task | Kiro CLI | The question shows who asks; passwords are refused. |
+| ✅ | Lists known tool servers to pick from | Goose, Kiro Crew | `/mcp list` shows known servers with what each needs, Lagari Core first. |
 | ⬜ | Uses skills that a tool server provides | Kiro, Kiro CLI, OpenCode | Will read skills that a tool server offers, asking first, and a local skill wins. |
 | 🔧 | Signs in to tool servers that need a login | Kiro CLI | Signs in by itself or with a client ID; will add issuer, resource and redirect settings. |
 | 🔧 | Reloads tool servers after a settings change | Kiro CLI | Restarts all tool servers with `/mcp restart`; will restart only the one that changed. |
@@ -467,22 +494,23 @@ What comes first, by its worth for one developer:
 | ✅ | Stops a tool call that takes too long | Kiro CLI | Sets a startup time limit and a time limit for each tool call. |
 | ✅ | Loads tool server functions only when needed | Kiro, Kiro CLI | Looks tools up on demand once a server's list grows past about 3,000 tokens. |
 | ⬜ | Tool server settings kept in the project folder | Kiro CLI | A project's server file will be read as a proposal; nothing starts before your yes. |
+| ⬜ | Shows interactive views of a tool server | Antigravity | A view will be shown only to you and only after a yes; the model gets the text. |
 
 </details>
 
 <details>
-<summary><b>Permissions, sandbox, secrets</b> · ✅ 14, 🔧 10, ⬜ 4</summary>
+<summary><b>Permissions, sandbox, secrets</b> · ✅ 16, 🔧 9, ⬜ 4</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
 | ✅ | Blocks the model from reading chosen files | Kiro | `private_files` closes files and folders to tools, search, Git and the sandbox, and a mistake in the settings never opens them. |
 | ⬜ | Checks add-ons against known bad packages | Goose | Add-ons show their content and run nothing; will add a check for known bad packages. |
-| ⬜ | Warns when the program runs as administrator | Kiro CLI | Will warn when Anka is started as root or administrator. |
+| ✅ | Warns when the program runs as administrator | Kiro CLI | One line at the start and in `anka doctor` says when Anka runs as root or administrator. |
 | 🔧 | Keeps a record of every tool call and approval | Kiro Crew | Keeps the run history with `/why`; will keep a lasting list of allowed and refused actions. |
 | 🔧 | Approves routine actions without asking each time | Cline, Kiro CLI, Kiro Crew | Auto mode or a rule skips routine prompts; will let you allow a folder right at the question. |
 | 🔧 | Lets you approve once, or always for a project | Kiro, Kiro CLI, Kiro Crew | Allows once or always for this project; will add trust for an hour, a day or a chat. |
 | 🔧 | Warns about steps that cannot be taken back | Kiro Crew | Hides credentials in the sandbox and asks before full access; will mark actions that cannot be taken back. |
-| 🔧 | Refuses the most dangerous commands, even when allowed | Hermes, Kiro, Kiro Crew | Asks before anything outside the sandbox; will add a built-in list that refuses some commands even after a yes. |
+| ✅ | Refuses the most dangerous commands, even when allowed | Hermes, Kiro, Kiro Crew | Commands that wipe the computer, a disk or the main branch of a remote are refused in every mode; what `/undo` cannot bring back says so. |
 | 🔧 | Checks each outside site before it opens | Kiro Crew | Asks for each site and refuses redirects; will warn when an address carries your data. |
 | 🔧 | Hides secret keys on screen and in saved results | Kiro Crew | Hides keys on screen, on the phone and in stored results; will also hide them in outputs. |
 | 🔧 | Blocks writes to folders you name | Kiro Crew | While Anka asks, everything is read only; will add a list of folders it never writes to. |
@@ -503,6 +531,7 @@ What comes first, by its worth for one developer:
 | ✅ | Unattended jobs never ask; they refuse instead | Kiro, Kiro Crew | Unattended work asks nothing and refuses what needs a yes; project files can only narrow the rules. |
 | ⬜ | A model decides which tool calls to approve | Claude Code, Codex, Grok Build and 3 more | On request, a second model will answer routine questions in the sandbox; deletions, network and money stay yours. |
 | ⬜ | Uses your own SSH login in full-access mode | Kiro Crew | Full access will use your SSH sign-in for hosts you name, and says so on screen. |
+| ⬜ | Tries a permission rule before it counts | Devin | Anka will note for a week what a new rule would have allowed, show it, and then ask. |
 
 </details>
 

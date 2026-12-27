@@ -258,16 +258,28 @@ def describe(order: Order) -> str:
     """One line for `anka always list`: what it is, when it runs, and in which folder."""
     if order.kind == "when":
         when = f"when {order.text}"
-        return f"{order.id}  {_state(order)}  {when}  {order.request}  [{order.folder}]"
+        return f"{order.id}  {state(order)}  {when}  {order.request}  [{order.folder}]"
     elif order.once:
         when = "on " + datetime.fromtimestamp(order.once).strftime("%Y-%m-%d %H:%M")
     else:
         when = f"every {order.rule}"
     what = f"--run {order.text}" if order.kind == "run" else order.text
-    return f"{order.id}  {_state(order)}  {when}  {what}  [{order.folder}]"
+    return f"{order.id}  {state(order)}  {when}  {what}  [{order.folder}]"
 
 
-def _state(order: Order) -> str:
+def plain(order: Order) -> str:
+    """The same for the console, in signs that need no translation: what, when, where."""
+    if order.kind == "when":
+        parts = [f"{order.text} → {order.request}"]
+    elif order.once:
+        when = datetime.fromtimestamp(order.once).strftime("%Y-%m-%d %H:%M")
+        parts = [order.text, when]
+    else:
+        parts = [order.text, f"↻ {order.rule}"]
+    return " · ".join([*parts, Path(order.folder).name])
+
+
+def state(order: Order) -> str:
     if order.paused:
         return t("paused")
     return t("done") if order.done else t("active")

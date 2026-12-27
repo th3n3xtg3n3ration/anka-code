@@ -130,6 +130,9 @@ def parse(text: str, root: Path) -> Draft:
             draft = _from_known(entry, words[1:])
         elif words[:3] in (["claude", "mcp", "add"], ["codex", "mcp", "add"]):
             draft = _from_cli(words[3:])
+        elif len(words) > 2 and words[1] in LAUNCHERS and NAME.fullmatch(words[0]):
+            draft = _from_command(words[1:])  # "echo npx ...", as other tools write it.
+            draft.name = words[0]
         elif URL.fullmatch(body):
             draft = Draft(url=body, name=_url_name(body))
         elif server_in(body) and server_in(body) != body:  # "connect this: npx ..."
@@ -510,10 +513,16 @@ def _show(shell: Any, servers: Sequence[McpServer]) -> None:
 def answerer(shell: Any):
     """What a server's question does in the console: the user answers each field, or says no."""
 
-    lock = asyncio.Lock()  # The fields of two servers would mix in one box.
+    # The fields of two servers would mix in one box. Made in the running loop: Python 3.9 ties a
+    # lock to the loop that is there when it is made, and at the start there is none.
+    locks: Dict[Any, asyncio.Lock] = {}
 
     async def answer(server: str, text: str, fields: Sequence[Dict[str, Any]]) -> Any:
-        async with lock:
+        loop = asyncio.get_running_loop()
+        if loop not in locks:
+            locks.clear()
+            locks[loop] = asyncio.Lock()
+        async with locks[loop]:
             return await asked(server, text, fields)
 
     async def asked(server: str, text: str, fields: Sequence[Dict[str, Any]]) -> Any:

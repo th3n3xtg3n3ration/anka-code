@@ -6,6 +6,7 @@ Only the functions that read commands are used here: no dangerous command is eve
 toolbox test needs a refusal, the command is one that does no harm if the refusal failed.
 """
 
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -13,11 +14,10 @@ import pytest
 from anka.agent import danger
 from anka.agent.danger import address_reason, locked_paths, refusal, undoable
 from anka.agent.policy import USER, Policy, Verdict, parse_rule, policy_from
-from anka.execution.isolation import isolation_available, run_isolated
+from anka.execution.isolation import commands_isolated, run_isolated
 from tests.scripted import MODEL, call
-from tests.unit.test_agent import make, project  # noqa: F401
+from tests.unit.test_agent import make, needs_commands, project  # noqa: F401
 
-needs_sandbox = pytest.mark.skipif(not isolation_available(), reason="no sandbox")
 HOME = "/Users/tester"
 PROJECT = "/Users/tester/proj"
 
@@ -241,7 +241,9 @@ def test_a_fork_bomb_is_found_by_its_shape_and_not_by_a_mention():
 
 async def test_a_refused_command_runs_in_no_mode(project):  # noqa: F811
     # "git push --mirror" with no remote does nothing if the refusal failed, so this is safe.
-    for mode in ("ask", "auto", "unattended"):
+    # Without a sandbox for commands an unattended run refuses every one of them earlier.
+    modes = ("ask", "auto", "unattended") if commands_isolated() else ("ask", "auto")
+    for mode in modes:
         agent, gateway, events = make(
             project,
             call("run_command", command="git push --mirror origin"),
@@ -304,7 +306,7 @@ def test_locked_paths_find_files_and_folders_of_the_patterns(project):  # noqa: 
     assert locked_paths(project, []) == []
 
 
-@needs_sandbox
+@needs_commands
 def test_a_sandboxed_command_cannot_write_a_locked_folder(tmp_path):
     project_root = tmp_path / "project"
     (project_root / "legal").mkdir(parents=True)
@@ -322,6 +324,7 @@ def test_a_sandboxed_command_cannot_write_a_locked_folder(tmp_path):
     assert (project_root / "free.txt").exists(), result.output
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no root")
 def test_a_user_is_told_when_started_as_root(monkeypatch):
     monkeypatch.setattr(danger.os, "geteuid", lambda: 0, raising=False)
     assert danger.started_as_admin()

@@ -458,7 +458,9 @@ def test_one_run_at_a_time_and_a_dead_one_leaves_no_lock(tmp_path):
 
 def test_the_program_of_the_login_item_exists():
     # A wrong module name would only show at the next login, as nothing at all.
-    done = subprocess.run([*program(), "--help"], capture_output=True, text=True, timeout=60)
+    done = subprocess.run(
+        [*program(), "--help"], capture_output=True, encoding="utf-8", errors="replace", timeout=60
+    )
     assert done.returncode == 0 and "30 seconds" in done.stdout
 
 
@@ -603,3 +605,8 @@ def test_a_change_made_during_a_run_is_kept(tmp_path):
     assert [o.id for o in saved] == [1, 2]
     assert saved[0].paused is True  # The user's pause is not undone by the runner.
     assert saved[0].next_at > clock.now  # The runner's own time is kept.
+
+
+def test_the_console_names_an_order_in_plain_signs(tmp_path):
+    order = standing.from_words("at 09:00 !pytest -q", tmp_path)
+    assert standing.plain(order) == f"pytest -q · ↻ {order.rule} · {tmp_path.name}"
