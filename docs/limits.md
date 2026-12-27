@@ -214,3 +214,9 @@ after you said yes to that file. Where it cannot hide them:
 - `/folder` searches text only, and only the folders you add. Office files, PDFs and documents are not read yet.
 - The model does not search these folders; only you do, with `/folder find`.
 - Up to 2,000 files and 300 KB a file are read per search; `find` shows at most 50 lines.
+
+## Web pages as sources
+
+- A page is read as text only (scripts and styles are left out); pictures, tables and logins are not. Redirects to another address are not followed.
+- Pages are not read again on their own; `/source update` needs your yes.
+- The model does not search them; only you do, with `/source find`.

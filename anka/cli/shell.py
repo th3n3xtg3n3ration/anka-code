@@ -60,6 +60,7 @@ from anka.agent.policy import policy_from
 from anka.agent.programs import Programs
 from anka.agent.prompts import INSTRUCTION_FILES, project_instructions, remember, safe_to_send
 from anka.agent.skills import find_skills
+from anka.agent.sources import PageHit, SourceError, WebSources, checked_url
 from anka.agent.specialists import find_specialists
 from anka.agent.specs import Plan, Spec, SpecError, Task
 from anka.agent.websearch import WebSearch
@@ -1341,6 +1342,77 @@ class AnkaInteractiveShell:
 
     def _is_ours(self, path: Path) -> bool:
         return path.parent == self.root_path
+
+    async def _command_source(self, argument: str) -> None:
+        store = WebSources(self.root_path)
+        action, _, value = argument.partition(" ")
+        value = value.strip()
+        try:
+            if not action:
+                self._show_sources(store)
+                return
+            if action == "find":
+                self._require(value, "/source find")
+                self._show_page_hits(store.search(value), value)
+                return
+            if action in {"add", "update"}:
+                if action == "add":
+                    self._require(value, "/source add")
+                    url = checked_url(value)
+                else:
+                    url = self._page_at(store, value)
+                # The page is fetched only on a yes; the address is shown first.
+                choice = await self.screen.choose_async(
+                    t("Fetch this page once and keep its text on this computer?"),
+                    [
+                        Option("yes", t("Yes, fetch it"), url),
+                        Option("no", t("No"), ""),
+                    ],
+                )
+                if choice != "yes":
+                    return
+                if action == "add":
+                    page = await asyncio.to_thread(store.add, url)
+                    done = t("Kept: {page}", page=printable(page.url))
+                else:
+                    await asyncio.to_thread(store.refresh, url)
+                    done = t("Read again: {page}", page=printable(url))
+            elif action == "remove":
+                url = self._page_at(store, value)
+                store.remove(url)
+                done = t("No longer kept: {page}", page=printable(url))
+            else:
+                usage = "/source [add <address> | find <words> | update <number> | remove <number>]"
+                raise RuntimeError(t("Usage: {usage}", usage=usage))
+        except SourceError as exc:
+            raise RuntimeError(t(exc.template, **exc.values)) from exc
+        self.console.print(Text.assemble(("✓ ", LOOK.good), done))
+
+    def _page_at(self, store: WebSources, number: str) -> str:
+        known = store.all()
+        if not number.isdigit() or not 1 <= int(number) <= len(known):
+            raise RuntimeError(t("There is no page {number}", number=number or "?"))
+        return known[int(number) - 1].url
+
+    def _show_sources(self, store: WebSources) -> None:
+        known = store.all()
+        if not known:
+            none = t("No web page is kept. /source add <address> keeps one, after your yes.")
+            self.console.print(Text(none, LOOK.muted))
+            return
+        for number, page in enumerate(known, start=1):
+            old = t(" (old: /source update {number})", number=number) if store.is_old(page) else ""
+            line = f"{number:>3}  {printable(page.url)}{old}"
+            self.console.print(Text(line, LOOK.muted))
+
+    def _show_page_hits(self, hits: List[PageHit], words: str) -> None:
+        if not hits:
+            none = t("No line in the pages has these words: {words}", words=printable(words))
+            self.console.print(Text(none, LOOK.muted))
+            return
+        for hit in hits:
+            place = f"{printable(hit.url)}:{hit.line}"
+            self.console.print(Text.assemble((f"{place}  ", LOOK.muted), printable(hit.text)))
 
     async def _command_folder(self, argument: str) -> None:
         store = OutsideFolders(self.root_path)
