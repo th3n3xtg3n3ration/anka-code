@@ -103,11 +103,11 @@ class Keeper:
             if not isinstance(token, str) or not hmac.compare_digest(token, self._token):
                 return
             folder = asked.get("folder")
-            try:
-                self._on_show(folder if isinstance(folder, str) else "")
+            try:  # Answered first: opening a folder may take longer than the other start waits.
                 conn.sendall(b'{"ok": true}\n')
             except OSError:
-                pass
+                return
+        self._on_show(folder if isinstance(folder, str) else "")
 
 
 def ask_shown(folder: str = "") -> bool:

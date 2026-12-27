@@ -9,11 +9,15 @@ the sandbox are the engine's. pywebview is an optional extra; `anka desktop` off
 
 from __future__ import annotations
 
+import os
 import shlex
+import sys
+import threading
+import time
 from pathlib import Path
 from typing import Optional
 
-from anka.cli import language
+from anka.cli import language, update
 from anka.cli.language import t
 from anka.desktop.install import install_command
 from anka.desktop.single import Keeper
@@ -57,6 +61,7 @@ def run(folder: Optional[Path] = None) -> None:
     except OSError:
         pass  # Without the lock a second start opens a second window: the old behaviour.
     api.watch_idle()
+    update.look_in_background(update.personal_setting(), window=True)
     try:
         webview.start()
     except webview.errors.WebViewException as exc:  # Linux without GTK or Qt, for one.
@@ -66,4 +71,20 @@ def run(folder: Optional[Path] = None) -> None:
         keeper.stop()
 
 
-__all__ = ["DesktopError", "run"]
+def end_process(wait: float = 2.0) -> None:
+    """End the process of a closed window, also when pywebview still waits for its page.
+
+    A call of the page that ends while the window goes away waits for ever for an answer, in a
+    thread that would keep the process alive. Everything of ours has ended in ``run`` by then.
+    """
+    deadline = time.monotonic() + wait
+    for thread in threading.enumerate():
+        if thread is not threading.current_thread() and not thread.daemon:
+            thread.join(max(0.0, deadline - time.monotonic()))
+            if thread.is_alive():
+                sys.stdout.flush()
+                sys.stderr.flush()
+                os._exit(0)
+
+
+__all__ = ["DesktopError", "end_process", "run"]

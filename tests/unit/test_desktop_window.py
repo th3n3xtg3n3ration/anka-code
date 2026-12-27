@@ -6,6 +6,7 @@ No window is opened: pywebview is replaced by a small fake, and the asks of `ank
 over the real loopback socket of this machine.
 """
 
+import subprocess
 import sys
 import types
 
@@ -36,6 +37,7 @@ class FakeWindow:
 def api(tmp_path, monkeypatch):
     monkeypatch.setattr(update, "notice", lambda setting: "")
     monkeypatch.setattr(update, "personal_setting", lambda: True)
+    monkeypatch.setattr(api_module.notify.Notifier, "window_kept", lambda self: None)
     window = FakeWindow()
     instance = Api(folder=None)
     instance._window = window
@@ -274,3 +276,27 @@ def test_the_closing_choice_is_the_users_own_setting_never_a_projects():
 
     assert "desktop_close" in PERSONAL_SETTINGS
     assert api_module._personal_close() in ("ask", "keep", "stop")
+
+
+def test_a_page_that_is_stuck_does_not_keep_the_window_open(api, tmp_path):
+    with_work(api, tmp_path)
+    assert api.on_closing() is False
+    api._polled -= api_module.DEAF_SECONDS + 1
+    assert api.on_closing() is True
+
+
+def test_quitting_a_hidden_window_brings_it_back_with_the_question(api, monkeypatch, tmp_path):
+    with_work(api, tmp_path)
+    monkeypatch.setattr(api_module, "_personal_close", lambda: "keep")
+    assert api.on_closing() is False and api._hidden
+    api._events.clear()
+    assert api.on_closing() is False and not api._hidden
+    assert [event["type"] for event in api._events] == ["close_ask"]
+
+
+def test_a_thread_that_waits_for_a_gone_page_does_not_keep_the_process():
+    code = (
+        "import threading; from anka.desktop import end_process; "
+        "threading.Thread(target=threading.Event().wait).start(); end_process(0.1)"
+    )
+    assert subprocess.run([sys.executable, "-c", code], timeout=60).returncode == 0

@@ -90,6 +90,9 @@ EVENT_WAIT_SECONDS = 20.0
 # A window hidden with no work running ends after this long without being opened again.
 IDLE_SECONDS = 600.0
 IDLE_STEP_SECONDS = 5.0
+LEAVE_SECONDS = 0.3
+# The page asks for events without a pause; one that has not for this long is stuck.
+DEAF_SECONDS = 3 * EVENT_WAIT_SECONDS
 CLOSE_CHOICES = ("keep", "stop", "cancel")
 EVENT_LIMIT = 2_000
 LIMIT_TEXT = 20_000
@@ -560,6 +563,7 @@ class Api:
         self._hidden = False
         self._leaving = False
         self._seen = time.monotonic()  # When the window was last shown, or work last ended.
+        self._polled = time.monotonic()  # When the page last asked for events.
         self._updating = False
         self._keeper: Optional[Keeper] = None  # Set by run(): answers `anka desktop` starts.
         self._methods: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
@@ -790,6 +794,7 @@ class Api:
 
     def _events_call(self, _args: Dict[str, Any]) -> Dict[str, Any]:
         with self._cond:
+            self._polled = time.monotonic()
             self._cond.wait_for(lambda: bool(self._events) or self._closed, EVENT_WAIT_SECONDS)
             news = list(self._events)
             self._events.clear()
@@ -819,7 +824,7 @@ class Api:
                     for project in self._projects.values()
                     if event.get("conversation") in project.conversations
                 ),
-                Path.home(),
+                Path("/"),  # No project is named then.
             )
         notifier = notify.Notifier("desktop", root)
         if kind == "approval":
@@ -845,7 +850,12 @@ class Api:
         """Asked by the window before it closes: True lets it close, False keeps it open."""
         if self._leaving or not self.working():
             return True
-        choice = _personal_close()
+        if time.monotonic() - self._polled > DEAF_SECONDS:
+            return True  # The page shows no question any more: a window must stay closable.
+        # Quitting a hidden window is no wish to hide it again: it comes back and asks.
+        choice = "ask" if self._hidden else _personal_close()
+        if self._hidden:
+            self.show()
         if choice == "stop":
             self._leave(close_window=False)  # The window is closing already: it must not be asked.
             return True
@@ -862,7 +872,7 @@ class Api:
         if choice == "keep":
             self._keep()
         elif choice == "stop":
-            self._leave()
+            self._leave_soon()
         return {}
 
     def _keep(self) -> None:
@@ -872,6 +882,9 @@ class Api:
             self._seen = time.monotonic()
         if self._window is not None:
             self._window.hide()
+        with self._cond:
+            root = next(iter(self._projects.values())).root if self._projects else Path("/")
+        notify.Notifier("desktop", root).window_kept()
 
     def show(self, folder: str = "") -> None:
         """Show the window again, for `anka desktop` in another start; it may open a folder."""
@@ -880,11 +893,11 @@ class Api:
                 return
             self._hidden = False
             self._seen = time.monotonic()
+        if self._window is not None:
+            self._window.show()
         if folder and os.path.isabs(folder) and os.path.isdir(folder):
             self._open(Path(folder))
             self._emit({"type": "projects", "projects": self._summary()})
-        if self._window is not None:
-            self._window.show()
 
     def watch_idle(self, limit: float = IDLE_SECONDS, step: float = IDLE_STEP_SECONDS) -> None:
         """Start the thread that ends a hidden window once its work is over and nobody came back."""
@@ -907,9 +920,9 @@ class Api:
             if self._leaving:
                 return
             self._leaving = True
-        self._shutdown()
         if self._keeper is not None:
-            self._keeper.stop()  # Before a restart starts the next window.
+            self._keeper.stop()  # First: a start from now on makes a window of its own.
+        self._shutdown()
         if restart:
             subprocess.Popen(
                 anka_command("desktop"),
@@ -954,8 +967,14 @@ class Api:
     def _restart(self, _args: Dict[str, Any]) -> Dict[str, Any]:
         if self.working():
             raise Refused(t("Work is still running: restart when it is done"))
-        self._leave(restart=True)
+        self._leave_soon(restart=True)
         return {}
+
+    def _leave_soon(self, restart: bool = False) -> None:
+        """End after the page has its answer: pywebview waits for a page that is gone for ever."""
+        timer = threading.Timer(LEAVE_SECONDS, self._leave, kwargs={"restart": restart})
+        timer.daemon = True
+        timer.start()
 
     # Conversations ---------------------------------------------------------
 

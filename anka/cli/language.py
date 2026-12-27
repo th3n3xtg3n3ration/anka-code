@@ -441,6 +441,7 @@ TURKISH: Dict[str, str] = {
     "The update is already running": "Güncelleme zaten çalışıyor",
     "Work is still running: update when it is done": "İş hâlâ çalışıyor: iş bitince güncelle",
     "Work is still running: restart when it is done": "İş hâlâ çalışıyor: iş bitince yeniden başlat",
+    "Anka goes on working. Bring the window back with: anka desktop": "Anka çalışmaya devam ediyor. Pencereyi geri getirmek için: anka desktop",
     "Choose keep, stop or cancel": "Sürdür, durdur veya vazgeç seçin",
     "Work is still running. Keep it going in the background, or stop it?": "İş hâlâ çalışıyor. Arka planda sürdürelim mi, yoksa durduralım mı?",
     "Keep working": "Çalışmaya devam et",

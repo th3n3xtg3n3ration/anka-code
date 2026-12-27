@@ -178,6 +178,10 @@ class Notifier:
         """The window is hidden and Anka waits for an approval or an answer."""
         self._send(t("Anka needs you"), terminal=False)
 
+    def window_kept(self) -> None:
+        """The window was hidden while work runs: how to get it back."""
+        self._send(t("Anka goes on working. Bring the window back with: anka desktop"), False)
+
     def window_ended(self, result: Result = DONE) -> None:
         """The window is hidden and a turn or a task ended: the notice is always sent."""
         self._send(sentence(result), terminal=False)
