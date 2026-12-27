@@ -33,10 +33,13 @@ from anka.cli.ui.palette import LOOK
 from anka.cli.ui.style import printable
 from anka.conversation.session import SessionManager
 from anka.execution.checkpoint import CheckpointStore
-from anka.execution.validation import ValidationStatus
+from anka.execution.validation import ValidationStatus, WorkspaceValidator
+from anka.execution.workspace_copy import workspace_files
 from anka.gateway import TaskUsage
+from anka.private_files import is_private, patterns_for
 
 DEFAULT_AT_ONCE = 1
+MAX_NAMES = 300  # File names the model sees when it splits a goal.
 RETRY = "The plan you wrote has this error: {error}\nWrite the whole JSON again, corrected."
 
 
@@ -49,6 +52,10 @@ async def command(shell: Any, argument: str) -> None:
         await _again(shell)
     else:
         await _start(shell, argument.strip())
+
+
+def _line(plan: Plan, part: Part) -> str:
+    return plan_lines(plan)[part.number - 1]
 
 
 def plan_lines(plan: Plan) -> List[str]:
@@ -64,7 +71,7 @@ def plan_lines(plan: Plan) -> List[str]:
             state = _state_word(part.state)
         line = f"{part.number}. {part.title}: {state}"
         if part.reason:
-            line += f". {part.reason}"
+            line += f". {t(part.reason) if part.reason == plans.STOPPED else part.reason}"
         lines.append(line)
     return lines
 
@@ -87,26 +94,49 @@ def _show(shell: Any) -> None:
         shell.console.print(Text(printable(line)))
 
 
+def _files_of(root: Any) -> str:
+    """The project's files by name, so that the model can say what each part touches."""
+    hidden = patterns_for(root)
+    names = [
+        path.as_posix() for path in workspace_files(root) if not is_private(path.as_posix(), hidden)
+    ]
+    more = f"\n(and {len(names) - MAX_NAMES} more)" if len(names) > MAX_NAMES else ""
+    return "\n".join(sorted(names, key=lambda name: (name.count("/"), name))[:MAX_NAMES]) + more
+
+
+def _refuse_two(plan: Any) -> None:
+    if plans.at_work_elsewhere(plan):
+        raise RuntimeError(t("Another window works on the parts of this project now"))
+
+
+def _money(shell: Any, usd: float) -> str:
+    """What to add to a question: the most it may cost, or nothing when it costs no money."""
+    if not recipe_cli.money_matters(shell.gateway, shell._model_name()):
+        return ""
+    return t(", up to {budget} USD in all", budget=f"{usd:.2f}")
+
+
 async def _ask_plan(shell: Any, goal: str) -> List[Part]:
     """The model's split; one more try, with the error of the first, when it is not usable."""
     ask = make_ask(shell.gateway, shell._model_name())
+    names = await asyncio.to_thread(_files_of, shell.root_path)
+    request = f"Goal: {goal}\n\nFiles of the project:\n{names}"
     with shell._beside(t("Splitting the goal into parts")):
-        text, cost = await ask(plans.PLAN_SYSTEM, goal)
+        text, cost = await ask(plans.PLAN_SYSTEM, request)
         shell._count(0, cost)
         try:
-            return plans.serialize(plans.parse_plan(text))
+            return plans.parse_plan(text)
         except PartsError as first:
-            text, cost = await ask(
-                plans.PLAN_SYSTEM,
-                f"{goal}\n\n" + t(RETRY, error=t(first.key, **first.values)),
-            )
+            wrong = first.key.format(**first.values)
+            text, cost = await ask(plans.PLAN_SYSTEM, f"{request}\n\n{RETRY.format(error=wrong)}")
             shell._count(0, cost)
-            return plans.serialize(plans.parse_plan(text))
+            return plans.parse_plan(text)
 
 
 async def _start(shell: Any, goal: str) -> None:
     if shell.state.mode == "plan":
         raise RuntimeError(t(PLAN_MODE))
+    _refuse_two(plans.load(shell.root_path))
     try:
         parts = await _ask_plan(shell, goal)
     except PartsError as error:
@@ -129,10 +159,11 @@ async def _start(shell: Any, goal: str) -> None:
     )
     for line in plan_lines(plan):
         shell.console.print(Text(printable(line)))
-    model = shell._model_name()
-    shown = t("parts for {goal}, up to {budget} USD in all", goal=goal, budget=f"{plan.budget:.2f}")
-    if not recipe_cli.money_matters(shell.gateway, model):
-        shown = t("parts for {goal}", goal=goal)
+    if await asyncio.to_thread(copies.unsaved, shell.root_path):
+        shell.console.print(
+            Text(t("Your uncommitted changes are not in the copies: commit them first"), LOOK.warn)
+        )
+    shown = t("parts for {goal}", goal=goal) + _money(shell, plan.budget)
     if not await shell._confirmed(shown):
         return
     plans.save(shell.root_path, plan)
@@ -143,15 +174,22 @@ async def _again(shell: Any) -> None:
     plan = plans.load(shell.root_path)
     if plan is None:
         raise RuntimeError(t("No parts yet. Say /parts with the goal."))
-    failed = plan.failed()
-    if not failed:
-        shell.console.print(Text(t("No part failed: nothing to do again"), LOOK.good))
+    if shell.state.mode == "plan":
+        raise RuntimeError(t(PLAN_MODE))
+    _refuse_two(plan)
+    if plan.brought:
+        shell.console.print(Text(t("These parts are in your project already"), LOOK.good))
         return
-    if not await shell._confirmed(t("the failed parts again")):
+    todo = [part for part in plan.parts if part.state != plans.DONE]
+    if not todo:  # Such as after a No, or a repair by hand in one of the copies.
+        await _finish(shell, plan)
         return
-    for part in plan.parts:
-        if part.number in failed:
-            part.state, part.reason, part.pid = plans.WAITING, "", 0
+    share = plan.budget / len(plan.parts)
+    shown = t("the parts that are not done") + _money(shell, share * len(todo))
+    if not await shell._confirmed(shown):
+        return
+    for part in todo:
+        part.state, part.reason, part.pid = plans.WAITING, "", 0
     plans.save(shell.root_path, plan)
     await _run(shell, plan)
 
@@ -187,6 +225,7 @@ async def _run(shell: Any, plan: Plan) -> None:
     except BaseException:  # Esc or a stop: what is done stays; the rest waits for /parts again.
         for future in running.values():
             future.cancel()
+        await asyncio.gather(*running.values(), return_exceptions=True)
         raise
     finally:
         plans.save(root, plan)
@@ -201,10 +240,11 @@ async def _one(
         part.state, part.reason, part.pid = plans.WORKING, "", os.getpid()
         part.worktree = part.worktree or f"part{part.number}-{plan.key}"
         plans.save(root, plan)
+        shell.console.print(Text(printable(_line(plan, part)), LOOK.muted))
         try:
             ok, reason = await _work(shell, plan, part, model, share)
         except asyncio.CancelledError:
-            part.state, part.reason, part.pid = plans.FAILED, t("stopped before it finished"), 0
+            part.state, part.reason, part.pid = plans.FAILED, plans.STOPPED, 0
             plans.save(root, plan)
             raise
         except Exception as error:  # One part's failure is its own; the others go on.
@@ -214,17 +254,10 @@ async def _one(
         plans.save(root, plan)
 
 
-def _path_of(root: Any, name: str) -> Any:
-    for entry_name, _branch, path, _changed in worktrees.listing(root):
-        if entry_name == name:
-            return path
-    raise RuntimeError(t("No worktree named {name} was made by Anka here", name=name))
-
-
-def _join_needs(plan: Plan, part: Part, folder: Any, root: Any) -> None:
+def _join_needs(plan: Plan, part: Part, folder: Any) -> None:
     for number in part.needs:
         source = plan.part(number)
-        verdict = copies.join(folder, _path_of(root, source.worktree), source.worktree)
+        verdict = copies.join(folder, source.commit, source.worktree)
         if not verdict.clean:
             raise RuntimeError(
                 t(
@@ -250,21 +283,60 @@ def _request(plan: Plan, part: Part) -> str:
 async def _work(shell: Any, plan: Plan, part: Part, model: str, share: Any) -> tuple:
     root = shell.root_path
     session = await asyncio.to_thread(worktrees.start, root, part.worktree)
-    await asyncio.to_thread(_join_needs, plan, part, session.path, root)
+    await asyncio.to_thread(_join_needs, plan, part, session.path)
+    mine, validation = shell.agent, shell.cfg.validation
     agent = Agent(
         shell.gateway,
         session.path,
         session_manager=SessionManager(),
+        validator=WorkspaceValidator(session.path, validation.commands, validation.timeout_seconds),
+        max_repairs=validation.max_repairs,
         checkpoints=CheckpointStore(session.path),
         max_budget_usd=share,
+        # The rules of the console: a part is never allowed more than the user's own agent.
+        permissions=mine.toolbox.permissions,
+        policy=mine.toolbox.policy,
+        hooks=mine.toolbox.hooks,
+        notes=mine.toolbox.notes.reader() if mine.toolbox.notes is not None else None,
+        formatters=mine.formatters,
+        linters=mine.linters,
+        other_rules=mine.other_rules,
     )
+    agent.toolbox.private = list(mine.toolbox.private)
+    agent.toolbox.project = root  # A private file is known by its place in the project too.
+    agent.effort = mine.effort
+    agent.model_pinned = mine.model_pinned
+    # Nobody watches a part: it waits for the free sources as the console does.
+    agent.free_wait_limit = mine.free_wait_limit
     usage = TaskUsage()
     try:
         report = await agent.run(_request(plan, part), model=model, mode=UNATTENDED, into=usage)
     finally:
         shell._count(0, usage.cost_usd)
         part.session = agent.sessions.get_or_create_session().session_id
-    return report.status == "done", "" if report.status == "done" else report.status
+        agent.toolbox.close()
+    if report.status != "done":
+        return False, report.status
+    part.commit = await asyncio.to_thread(copies.snapshot, session.path, part.worktree)
+    return True, ""
+
+
+def _start_later(plan: Plan, result: Any) -> bool:
+    """Let each part that conflicts with the others wait for them, and begin in a new copy."""
+    before = {part.number for part in plan.last() if part.worktree in result.included}
+    found = False
+    for part in plan.last():
+        verdict = result.combined.get(part.worktree)
+        if verdict is None:
+            continue
+        part.needs = tuple(sorted({*part.needs, *before}))
+        # The old copy stays: what it holds may be wanted.
+        part.worktree, part.commit = f"part{part.number}-{plan.key}-{len(part.needs)}", ""
+        part.state = plans.FAILED
+        part.reason = t("conflicts in {files}", files=", ".join(verdict.conflicts))
+        before.add(part.number)
+        found = True
+    return found
 
 
 async def _finish(shell: Any, plan: Plan) -> None:
@@ -276,16 +348,37 @@ async def _finish(shell: Any, plan: Plan) -> None:
             Text(t("The copies of the failed parts stay. /parts again does them again."), LOOK.warn)
         )
         return
+    names = [part.worktree for part in plan.last()]
     try:
-        result = await asyncio.to_thread(copies.check, root, [p.worktree for p in plan.parts])
+        with shell._beside(t("Trying the parts together")):
+            result = await asyncio.to_thread(copies.check, root, names)
     except worktrees.WorktreeError as error:
         raise RuntimeError(str(error)) from error
     for line in copies.describe(result):
         shell.console.print(Text(printable(line)))
-    passed = result.tests is not None and result.tests.status == ValidationStatus.PASSED
-    if not (result.included and passed):
+    if set(result.included) != set(names):
+        # Never only some of them: half a goal is not what the user said yes to.
+        if _start_later(plan, result):
+            plans.save(root, plan)
+            shell.console.print(
+                Text(
+                    t(
+                        "/parts again does a part that conflicts anew, from the result of the others."
+                    ),
+                    LOOK.warn,
+                )
+            )
         return
-    if not await shell._confirmed(t("bringing in the result of all parts")):
+    status = result.tests.status if result.tests is not None else ValidationStatus.NOT_RUN
+    if status == ValidationStatus.FAILED:
+        shell.console.print(
+            Text(t("Repair it in the copy that brings it, then say /parts again."), LOOK.warn)
+        )
+        return
+    shown = t("bringing in the result of all parts")
+    if status != ValidationStatus.PASSED:
+        shown = t("bringing in the result of all parts, which no test has checked")
+    if not await shell._confirmed(shown):
         shell.console.print(Text(t("Nothing was brought in."), LOOK.muted))
         return
     try:

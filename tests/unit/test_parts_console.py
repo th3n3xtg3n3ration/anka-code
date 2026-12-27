@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """/parts end to end: two parts in their own copies, a yes, and nothing brought in without tests."""
 
+import asyncio
 import contextlib
 import json
 import os
@@ -12,7 +13,9 @@ from types import SimpleNamespace
 import pytest
 from rich.console import Console
 
+from anka.agent import Agent
 from anka.agent import parts as plans
+from anka.agent.policy import Policy, parse_rule
 from anka.cli import parts_console
 from anka.cli import worktree as worktrees
 from anka.execution.checkpoint import CheckpointStore
@@ -36,6 +39,11 @@ def item(title, file):
     return {"title": title, "task": f"Write {file}.", "files": [file], "needs": []}
 
 
+def agent_of(root, policy=None):
+    """The console's own agent, whose rules the parts work under."""
+    return Agent(ScriptedGateway(), root, policy=policy)
+
+
 class Shell(SimpleNamespace):
     """What the console uses of the shell, and nothing else."""
 
@@ -48,7 +56,11 @@ class Shell(SimpleNamespace):
     def _beside(self, _text):
         return contextlib.nullcontext()
 
-    async def _confirmed(self, _shown, no=""):
+    async def _confirmed(self, shown, no=""):
+        self.asked.append(shown)
+        return self.says(shown)
+
+    def says(self, _shown):
         return True
 
 
@@ -68,7 +80,15 @@ def shell_for(root, *replies):
     gateway = ScriptedGateway(*replies)
     console = Console(file=StringIO(), width=120, color_system=None)
     return Shell(
-        root_path=root, gateway=gateway, console=console, state=SimpleNamespace(mode="ask")
+        root_path=root,
+        gateway=gateway,
+        console=console,
+        state=SimpleNamespace(mode="ask"),
+        agent=agent_of(root),
+        cfg=SimpleNamespace(
+            validation=SimpleNamespace(commands=[], timeout_seconds=60.0, max_repairs=0)
+        ),
+        asked=[],
     ), console
 
 
@@ -100,10 +120,11 @@ async def test_two_parts_side_by_side_each_in_its_copy_and_nothing_in_the_projec
         return f"{name} done."
 
     shell, console = shell_for(project, plan, answer, answer, answer, answer)
+    shell.says = lambda shown: "no test has checked" not in shown
     await parts_console.command(shell, "make two files")
     text = console.file.getvalue()
+    assert "no test has checked" in shell.asked[-1]
     assert "1. one: done" in text and "2. two: done" in text, text
-    # Nothing was tested, so nothing is offered to the project.
     assert "The tests did not run" in text
     assert "one.txt" in text and "two.txt" in text  # Each copy's change is shown.
     assert not (project / "one.txt").exists() and not (project / "two.txt").exists()
@@ -196,3 +217,115 @@ async def test_parts_naming_the_same_file_run_one_after_the_other(project):
     await parts_console.command(shell, "one file twice")
     saved = plans.load(project)
     assert saved.part(2).needs == (1,)
+
+
+def writer(files, seen, contents=None):
+    """Each part writes its file once, then says it is done."""
+
+    def answer(request):
+        name = part_named(request)
+        seen[name] = seen.get(name, 0) + 1
+        if name and seen[name] % 2 == 1:
+            text = (contents or {}).get((name, seen[name]), name)
+            return call("write_file", path=files[name], content=text)
+        return "Done."
+
+    return answer
+
+
+async def test_a_part_that_changes_what_an_earlier_one_wrote_does_not_conflict_with_it(project):
+    first, second = item("one", "shared.txt"), item("two", "shared.txt")
+    contents = {("one", 1): "a\nb\n", ("two", 1): "a\nB\nc\n"}
+    answer = writer({"one": "shared.txt", "two": "shared.txt"}, {}, contents)
+    reads = {"left": 1}
+
+    def reading(request):
+        # The tools want a file read before it is written over.
+        if part_named(request) == "two" and reads["left"]:
+            reads["left"] = 0
+            return call("read_file", path="shared.txt")
+        return answer(request)
+
+    shell, console = shell_for(
+        project, json.dumps({"parts": [first, second]}), *[reading for _ in range(8)]
+    )
+    await parts_console.command(shell, "one file twice")
+    text = console.file.getvalue()
+    assert "conflicts" not in text, text
+    assert (project / "shared.txt").read_text(encoding="utf-8") == "a\nB\nc\n", text
+
+
+async def test_a_part_that_conflicts_is_never_left_out_and_is_done_again_from_the_others(project):
+    # The model said the parts touch different files, and both wrote the same one.
+    plan = json.dumps({"parts": [item("one", "one.txt"), item("two", "two.txt")]})
+    seen = {}
+    answer = writer({"one": "same.txt", "two": "same.txt"}, seen)
+    shell, console = shell_for(project, plan, *[answer for _ in range(4)])
+    await parts_console.command(shell, "two things")
+    text = console.file.getvalue()
+    assert "conflicts in same.txt" in text and "/parts again" in text, text
+    assert not (project / "same.txt").exists() and len(shell.asked) == 1
+    saved = plans.load(project)
+    assert saved.part(2).state == plans.FAILED and saved.part(2).needs == (1,)
+
+    shell.gateway = ScriptedGateway(*[writer({"two": "other.txt"}, {}) for _ in range(1)], "Done.")
+    await parts_console.command(shell, "again")
+    assert (project / "same.txt").read_text(encoding="utf-8").strip() == "one"
+    assert (project / "other.txt").read_text(encoding="utf-8").strip() == "two"
+    # The first try of part two is still there.
+    assert len([name for name, *_ in worktrees.listing(project) if name.startswith("part2")]) == 2
+
+
+async def test_a_part_works_under_the_rules_of_the_console(project):
+    plan = json.dumps({"parts": [item("one", "one.txt"), item("two", "two.txt")]})
+    answer = writer({"one": "one.txt", "two": "two.txt"}, {})
+    shell, console = shell_for(project, plan, *[answer for _ in range(6)])
+    shell.agent = agent_of(project, Policy([parse_rule("edit:two.txt", "deny", "user")]))
+    await parts_console.command(shell, "two things")
+    assert (project / "one.txt").exists() and not (project / "two.txt").exists()
+
+
+async def test_a_no_at_the_end_can_be_taken_back_with_again(project):
+    plan = json.dumps({"parts": [item("one", "one.txt"), item("two", "two.txt")]})
+    seen = {}
+    answer = writer({"one": "one.txt", "two": "two.txt"}, seen)
+    shell, _console = shell_for(project, plan, *[answer for _ in range(4)])
+    shell.says = lambda shown: "bringing" not in shown
+    await parts_console.command(shell, "two things")
+    assert not (project / "one.txt").exists()
+    shell.says = lambda _shown: True
+    await parts_console.command(shell, "again")
+    assert (project / "one.txt").exists() and seen == {"one": 2, "two": 2}
+
+
+async def test_esc_stops_the_parts_and_again_goes_on(project):
+    plan = json.dumps({"parts": [item("one", "one.txt"), item("two", "two.txt")]})
+    shell, _console = shell_for(project, plan)
+    begun = asyncio.Event()
+
+    async def slow(*_args):
+        begun.set()
+        await asyncio.sleep(60)
+
+    real, parts_console._work = parts_console._work, slow
+    try:
+        work = asyncio.ensure_future(parts_console.command(shell, "two things"))
+        await asyncio.wait_for(begun.wait(), 20)
+        work.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await work
+    finally:
+        parts_console._work = real
+    saved = plans.load(project)
+    assert saved.part(1).state == plans.FAILED and saved.part(1).reason == plans.STOPPED
+    assert not any(part.state == plans.WORKING for part in saved.parts)
+
+
+async def test_two_windows_do_not_work_on_the_same_parts(project, monkeypatch):
+    plan = plans.make_plan("x", plans.parse_plan(json.dumps({"parts": [item("one", "a")]})), 1, 1)
+    plan.parts[0].state, plan.parts[0].pid = plans.WORKING, os.getppid()
+    plans.save(project, plan)
+    shell, _console = shell_for(project)
+    for words in ("again", "a new goal"):
+        with pytest.raises(RuntimeError, match="Another window"):
+            await parts_console.command(shell, words)
