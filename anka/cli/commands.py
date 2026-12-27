@@ -101,7 +101,7 @@ COMMAND_LIST = (
         "/memory",
         "Notes Anka wrote about this project, and removing or changing them",
         "Work",
-        "[add|remove|edit] …",
+        "[add|remove|edit|find] …",
     ),
     Command("/retry", "Send the last request again", "Work"),
     Command(

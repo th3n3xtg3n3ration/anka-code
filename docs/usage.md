@@ -161,7 +161,7 @@ Each step appears above a prompt that stays open.
 | `/remember <note>` | Note something for this project or for all your projects |
 | `/source [add <address>\|find <words>\|update <number>\|remove <number>]` | A web page kept as a searchable source. `add` fetches it once, after a yes; its text stays on this computer, outside the project, and is never put into the model's instructions. `find` searches the kept text without fetching; `update` reads it again, after a yes. Up to ten pages; a page older than a week is marked |
 | `/folder [add <path>\|find <words>\|remove <number>]` | Folders outside the project to search as text, read only; up to five, named by you, never changed. `find` lists each line with its file and number. Links, binary files, hidden folders and files that look like keys are skipped |
-| `/memory [add\|remove\|edit\|check\|history\|restore] …` | The notes about this project, then those about you for all projects, in one numbered list; `remove` and `edit` take either; `check` looks for old ones, `history` and `restore` take a change back |
+| `/memory [add\|remove\|edit\|check\|history\|restore\|find] …` | The notes about this project, then those about you for all projects, in one numbered list; `remove` and `edit` take either; `check` looks for old ones, `history` and `restore` take a change back; `find <words>` searches the words, and also by meaning when Ollama has an embedding model installed |
 | `/retry` | Send the last request again |
 | `/loop <5m> <request>` | Run a request again on a timer; `/loop` lists them, `/loop stop` ends it |
 | `/when <what> -> <request>` | Look at checks, a pull request, a file or a command from time to time; start the request when it changes; `/when stop` ends it |

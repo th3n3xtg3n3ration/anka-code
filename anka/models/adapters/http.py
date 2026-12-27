@@ -305,6 +305,13 @@ async def stream_chat_completion(
     return result
 
 
+def post_json_now(
+    url: str, headers: Dict[str, str], payload: Dict[str, Any], *, timeout: float
+) -> Dict[str, Any]:
+    """POST a JSON document synchronously; for a caller that has no event loop, such as a console."""
+    return _request_json(url, headers, payload, timeout)
+
+
 def get_json(
     url: str, headers: Optional[Dict[str, str]] = None, *, timeout: float
 ) -> Dict[str, Any]:

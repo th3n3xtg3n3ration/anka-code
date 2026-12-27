@@ -52,6 +52,7 @@ from anka.agent.hooks import Hooks
 from anka.agent.images import find_images, image_names
 from anka.agent.instructions import Source, described
 from anka.agent.mcp import RESOURCE_MENTION, McpHub, McpResult, prompt_arguments, resources_in
+from anka.agent.meaning import ranked
 from anka.agent.notes import NoteError, Notes
 from anka.agent.outside import Hit, OutsideError, OutsideFolders
 from anka.agent.pages import find_browser
@@ -165,7 +166,12 @@ from anka.gateway import EFFORTS, AIGateway, TaskUsage, free, ledger, resolve_de
 from anka.gateway.router import FREE_MODEL, ROLE_LABELS, endpoint_models, save_model
 from anka.github import read_failed_checks
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
-from anka.models.adapters.local_ollama import list_local_models
+from anka.models.adapters.http import ProviderError
+from anka.models.adapters.local_ollama import (
+    embed_texts,
+    list_local_models,
+    local_embedding_model,
+)
 from anka.pull_comments import read_pull_comments
 from anka.screen.live import LiveWatch
 from anka.workspace import config_root
@@ -1478,6 +1484,9 @@ class AnkaInteractiveShell:
         if action == "history":
             self._show_history(notes)
             return
+        if action == "find":
+            self._find_memories(notes, value)
+            return
         try:
             if action == "restore":
                 if not value.isdigit():
@@ -1504,13 +1513,48 @@ class AnkaInteractiveShell:
             else:
                 usage = (
                     "/memory [add <note> | remove <number> | edit <number> <note> | check | "
-                    "history | restore <number>]"
+                    "history | restore <number> | find <words>]"
                 )
                 raise RuntimeError(t("Usage: {usage}", usage=usage))
         except NoteError as exc:
             raise RuntimeError(t(exc.template, **exc.values)) from exc
         self.agent.notes_changed()
         self.console.print(Text.assemble(("✓ ", LOOK.good), done))
+
+    def _find_memories(self, notes: Notes, words: str) -> None:
+        """Word search always; by meaning too when a local embedding model is installed."""
+        self._require(words, "/memory find")
+        pairs = self._memory_pairs(notes)
+        needles = words.casefold().split()
+        found = [
+            (number, text)
+            for number, (_store, text) in enumerate(pairs, start=1)
+            if all(needle in text.casefold() for needle in needles)
+        ]
+        if not found:
+            none = t("No note has these words: {words}", words=printable(words))
+            self.console.print(Text(none, LOOK.muted))
+        for number, text in found:
+            self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(text)))
+        model = local_embedding_model()
+        if model is None:
+            words_only = t("Finding by meaning needs an embedding model in Ollama; words only now.")
+            self.console.print(Text(words_only, LOOK.muted))
+            return
+        if not pairs:
+            return
+        try:
+            vectors = embed_texts(model, [words, *(text for _store, text in pairs)])
+        except (ValueError, ProviderError, OSError) as exc:
+            failed = t("Finding by meaning failed: {reason}", reason=printable(str(exc)[:120]))
+            self.console.print(Text(failed, LOOK.warn))
+            return
+        for position, score in ranked(vectors[0], vectors[1:]):
+            text = pairs[position][1]
+            meant = f"{position + 1:>3}  "
+            self.console.print(
+                Text.assemble((meant, LOOK.muted), printable(text), (f" {score:.0%}", LOOK.muted))
+            )
 
     def _show_review(self, notes: Notes) -> None:
         found = notes.review()

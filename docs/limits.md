@@ -220,3 +220,9 @@ after you said yes to that file. Where it cannot hide them:
 - A page is read as text only (scripts and styles are left out); pictures, tables and logins are not. Redirects to another address are not followed.
 - Pages are not read again on their own; `/source update` needs your yes.
 - The model does not search them; only you do, with `/source find`.
+
+## Finding memories by meaning
+
+- Only with an embedding model that Ollama on this computer has installed; without one, `/memory find` is word search only.
+- The vectors are made again on every search (no cache). The score cut-off is set by hand and not measured yet.
+- Only the notes are searched, not conversations or files.
