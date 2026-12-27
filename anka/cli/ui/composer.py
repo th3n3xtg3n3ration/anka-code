@@ -337,6 +337,7 @@ class TerminalComposer:
         )
         # A lone Escape closes the list; the default wait feels broken.
         self.app.ttimeoutlen = 0.05
+        self.app.timeoutlen = 0.4  # Time for a second Escape; a single one acts after it.
         self.app.key_processor.before_key_press += self._close_keys
 
     def _layout(self) -> HSplit:
@@ -751,6 +752,12 @@ class TerminalComposer:
         @bindings.add("escape", filter=Condition(lambda: buffer.complete_state is not None))
         def _close_list(_event) -> None:
             buffer.cancel_completion()
+
+        @bindings.add("escape", "/", filter=Condition(lambda: not self.vim))
+        def _slash(_event) -> None:
+            # Escape and then a command, typed fast: Emacs takes the pair for one key and drops it.
+            buffer.cancel_completion()
+            buffer.insert_text("/")
 
         @bindings.add("?", filter=Condition(lambda: not buffer.text and not self.keys_open))
         def _keys(_event) -> None:
