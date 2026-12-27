@@ -162,6 +162,52 @@ def test_the_real_rule_for_decisions_matches_turkish_and_english():
 
 def test_the_decisions_stay_within_their_share_of_the_window():
     words = "never remove " * 200
-    messages = [engine.AnkaMessage(MessageRole.USER, words, {"said": True, "typed": words})] * 3
+    messages = [engine.AnkaMessage(MessageRole.USER, words, {"typed": words})] * 3
     kept = engine._decided(messages, window=8_000)
     assert sum(len(text) for text in kept) <= 8_000 // engine.DECIDED_SHARE * 3
+
+
+@pytest.mark.parametrize(
+    "words",
+    ["stop", "enough for now", "leave it", "dur", "yeter artık", "bunu bırak", "boşver"],
+)
+async def test_a_message_that_stops_the_work_gets_no_reminder(project, words):
+    agent, gateway, _events = make(
+        project,
+        call("list_files"),
+        "Here is the answer.",
+        "Okay.",
+        batches=[[], [words]],
+    )
+    await agent.run("list the files and read cart.py", model=MODEL)
+    sent = [text for request in gateway.requests for text in texts(request)]
+    assert not any(text.startswith("[Note: the user's earlier request") for text in sent)
+    assert any(text.startswith("[Note: the user wrote this") for text in sent)
+    assert "unless the user said to stop or leave it" in engine.MID_WORK_NOTE
+
+
+@pytest.mark.parametrize("words", ["why did you leave those out?", "bunu da ekle"])
+async def test_a_question_or_addition_still_gets_the_reminder(project, words):
+    agent, gateway, _events = make(
+        project,
+        call("list_files"),
+        "Those were left out on purpose.",
+        "Still on it.",
+        batches=[[], [words]],
+    )
+    await agent.run("list the files and read cart.py", model=MODEL)
+    sent = [text for request in gateway.requests for text in texts(request)]
+    assert any(text.startswith("[Note: the user's earlier request") for text in sent)
+
+
+async def test_each_part_of_a_talk_can_be_switched_off(project, monkeypatch):
+    monkeypatch.setitem(engine.TALK_SWITCHES, "note", False)
+    monkeypatch.setitem(engine.TALK_SWITCHES, "pointer", False)
+    monkeypatch.setitem(engine.TALK_SWITCHES, "reminder", False)
+    agent, gateway, _events = make(
+        project, call("list_files"), "Those were left out.", "Done.", batches=[[], ["why?"]]
+    )
+    await agent.run("list the files", model=MODEL)
+    sent = [text for request in gateway.requests for text in texts(request)]
+    assert "why?" in sent
+    assert not any(text.startswith("[Note:") for text in sent)

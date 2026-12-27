@@ -231,7 +231,16 @@ POINTING_START = frozenset(
 )
 MID_WORK_NOTE = (
     "[Note: the user wrote this while you were working. Answer it in one or two sentences "
-    "first, then go on with the open work. If it changes the work, say so and change the plan.]"
+    "first, then go on with the open work. If it changes the work, say so and change the plan, "
+    "unless the user said to stop or leave it; then stop and say what is left.]"
+)
+# Which of the three parts of a talk while working are on; a measurement turns them off one by one.
+TALK_SWITCHES = {"note": True, "pointer": True, "reminder": True}
+# Words that end or change the work: the open request is not pushed on after them.
+STOP_WORDS = re.compile(
+    r"\b(stop|enough|leave it|never mind|cancel|forget it|drop it|that's all|"
+    r"dur|yeter|bırak|bırakın|boşver|vazgeç|iptal)\b",
+    re.IGNORECASE,
 )
 POINTS_BACK_NOTE = (
     "[Note: a short message may point back to these. Your last answer: {answer}\n"
@@ -458,6 +467,7 @@ class Agent:
         self._cut_offs = 0
         self._intent_noted = False
         self._typed_now = False  # Whether the last take of messages had some.
+        self._stop_now = False  # Whether the last take of messages said to stop or leave it.
         self._offered: Set[str] = set()  # Decisions already offered as a note to remember.
 
     # Conversation -------------------------------------------------------
@@ -736,7 +746,7 @@ class Agent:
             f"{content}\n\n{hook_note(added)}" if added else content,
             typed=request,
             **({"images": list(images)} if images else {}),
-            **({"said": True} if own else {}),
+            **({} if own else {"unattended": True}),  # Not the user's own words: no decisions.
         )
         if own:
             self._offer_remember(request)
@@ -1087,12 +1097,13 @@ class Agent:
         plays_at_start, played_asked, kept_at = self.toolbox.page_plays, False, -1
         kept_sent: Set[str] = set()
         # A message typed meanwhile was answered, but the work may still be open.
-        answered_meanwhile = reminded_open = False
+        answered_meanwhile = reminded_open = stopped_meanwhile = False
         for step in range(self.max_steps):
             if step == self.max_steps - 1:
                 self._add(MessageRole.USER, LAST_STEP_NOTE)
             self._take_messages(request)
             answered_meanwhile = answered_meanwhile or self._typed_now
+            stopped_meanwhile = stopped_meanwhile or self._stop_now
             self._take_helpers()
             await self._compact_if_needed(model, request, report)
             response = await self._request(model, report)
@@ -1177,8 +1188,14 @@ class Agent:
 
             if self._take_messages(request):
                 answered_meanwhile = answered_meanwhile or self._typed_now
+                stopped_meanwhile = stopped_meanwhile or self._stop_now
                 continue
-            if answered_meanwhile and not reminded_open:
+            if (
+                TALK_SWITCHES["reminder"]
+                and answered_meanwhile
+                and not reminded_open
+                and not stopped_meanwhile
+            ):
                 reminded_open = True
                 self._add(
                     MessageRole.USER, OPEN_REMINDER.format(request=request[:POINTS_BACK_CHARS])
@@ -1970,21 +1987,22 @@ class Agent:
         """Add what the user typed meanwhile; return whether there was anything."""
         typed = self.events.take_messages()
         self._typed_now = bool(typed)
+        self._stop_now = any(STOP_WORDS.search(text) for text in typed)
         for text in typed:
             images, problems = find_images(text, self.root_path)
             self._add(
                 MessageRole.USER,
                 text,
                 typed=text,
-                said=True,
                 **({"images": images} if images else {}),
             )
             for problem in problems:
                 self.events.notice(problem)
             self._offer_remember(text)
-        if typed:
+        if typed and TALK_SWITCHES["note"]:
             self._add(MessageRole.USER, MID_WORK_NOTE)
-            if request and any(points_back(text) for text in typed):
+        if typed and request and TALK_SWITCHES["pointer"]:
+            if any(points_back(text) for text in typed):
                 answer = next(
                     (
                         item.content.strip()
@@ -2119,8 +2137,8 @@ def _decided(messages: Sequence[AnkaMessage], window: int) -> List[str]:
     for item in messages:
         if item.metadata.get("summary"):
             found += item.metadata.get("decided", [])
-        elif item.metadata.get("said"):
-            words = item.metadata.get("typed") or item.content
+        elif item.metadata.get("typed") and not item.metadata.get("unattended"):
+            words = item.metadata["typed"]
             if DECIDING.search(words):
                 found.append(words)
     budget = max(window, 1_000) // DECIDED_SHARE * 3
