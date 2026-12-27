@@ -103,7 +103,8 @@ The best of each product, taken from its own pages and code in December 2026, an
 In December 2026 the guides of Kiro, Kiro CLI, Kiro Crew, Claude Code, Codex, OpenCode, Kilo Code, Grok Build,
 Amp, Qwen Code, Cline, Goose, Aider, Crush, Pi, Hermes and OpenClaw were read, and Kiro Crew's source. What they offer comes
 down to 371 features. This list says for each what Anka does. Nothing of theirs was run for it, some of their pages were
-not read, and Cursor, Windsurf, Antigravity, Devin and Gemini CLI are still to be read.
+not read. Of Cursor, Windsurf, Antigravity, Devin and Gemini CLI the guides were read in part; several of those pages
+now lead to Grok Build, Devin or Antigravity.
 
 | | Meaning | Features |
 | --- | --- | --- |
