@@ -53,6 +53,12 @@ COMMAND_LIST = (
         "[NAME words | continue [NAME] | check NAME | new <what>]",
     ),
     Command(
+        "/parts",
+        "Split a goal into parts, each in a copy of its own, then check them together",
+        "Work",
+        "[GOAL | again]",
+    ),
+    Command(
         "/spec",
         "Requirements, design, and tasks as files, and working through them",
         "Work",
