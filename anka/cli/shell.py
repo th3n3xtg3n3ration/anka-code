@@ -69,6 +69,7 @@ from anka.cli import (
     backup_cmd,
     board,
     bug_report,
+    changes,
     free_notes,
     helper_console,
     hooks_console,
@@ -1134,6 +1135,13 @@ class AnkaInteractiveShell:
         except OSError as exc:
             raise RuntimeError(str(exc)) from exc
         self.console.print(Text(printable(t("Report written: {path}", path=written))))
+
+    async def _command_changes(self, argument: str) -> None:
+        code, lines = await asyncio.to_thread(changes.notes, argument)
+        for line in lines:
+            self.console.print(Text(printable(line)))
+        if code:
+            raise RuntimeError(lines[0])
 
     async def _command_log(self, _argument: str) -> None:
         for line in log_cmd.lines(30) or [log_cmd.empty_text()]:

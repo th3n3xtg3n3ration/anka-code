@@ -46,6 +46,7 @@ from anka.cli import (
     always_cmd,
     board,
     bug_report,
+    changes,
     copy_cmd,
     language,
     log_cmd,
@@ -2275,6 +2276,17 @@ if HAS_TYPER:
             typer.echo(printable(str(exc)), err=True)
             raise typer.Exit(1) from None
         typer.echo(t("Report written: {path}", path=target))
+
+    @app.command("changes")
+    def changes_cmd(
+        version: str = typer.Argument("", help="A version such as 0.38.0; the newest by default"),
+    ) -> None:
+        """What changed in a release, from the changelog; the newest one when no version is given."""
+        code, lines = changes.notes(version)
+        for line in lines:
+            typer.echo(line)
+        if code:
+            raise typer.Exit(code=code)
 
     @app.command("acp")
     def acp_cmd() -> None:

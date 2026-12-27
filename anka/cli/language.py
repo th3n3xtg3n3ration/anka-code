@@ -2821,6 +2821,12 @@ TURKISH: Dict[str, str] = {
     "A redacted report to attach to a bug; shown first, written to a file, nothing sent": (
         "Bir hataya eklenecek, gizlenmiş rapor; önce gösterilir, dosyaya yazılır, hiçbir şey gönderilmez"
     ),
+    "What changed in a release, from the changelog; the newest one by default": (
+        "Bir sürümde neyin değiştiği, değişiklik günlüğünden; belirtilmezse en yenisi"
+    ),
+    "The release notes are not in this copy of Anka: {url}": "Bu Anka kopyasında sürüm notları yok: {url}",
+    "No release is listed in the changelog": "Değişiklik günlüğünde hiçbir sürüm listelenmiyor",
+    "No notes for version {version}. Listed: {known}": "{version} sürümü için not yok. Listelenenler: {known}",
     "report for a bug": "hata için rapor",
     "Backup of {when}:": "{when} tarihli yedek:",
     "Backup written: {path}": "Yedek yazıldı: {path}",

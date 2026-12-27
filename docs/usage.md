@@ -208,6 +208,7 @@ Each step appears above a prompt that stays open.
 | `/theme [name]` | Colors, mascot and look (`system`, `dark` or `light`), with a preview. `system` follows the terminal's background when the terminal says it, else it uses colors that read on white and on black. `/theme light` or "make it light" changes the look only; a look that this version cannot save lasts for the console's session |
 | `/language [code]` | Language of the console: `en`, `tr`, `de`, `es`, `fr`, `it`, `pt`, `ru`, `zh`, `ja`, `ko` |
 | `/login [provider]` | Save a provider API key |
+| `/changes [VERSION]` | What changed in a release, from the changelog; the newest by default. Only a copy with its repository has the changelog; otherwise it names where it is published |
 | `/bugreport [FILE]` | A redacted report to attach to a bug: shown first, written to a file, nothing sent |
 | `/logout provider` | Remove a saved API key from this computer, after a yes. An environment variable with the key is only named: remove it in your shell |
 | `/mcp [add\|list\|remove\|restart]` | Tools from MCP servers. `/mcp add` adds one from a pasted command, an address or a JSON block, after a yes; `/mcp list` shows well-known servers made by others; `/mcp remove NAME` and `/mcp restart NAME` touch only that server; `/mcp` and `/mcp restart` work as before |
@@ -2307,6 +2308,10 @@ home folder unless you name a file.
 bug: the version, the system, whether git is found, and the last lines of `anka.log`. Keys are masked
 and your home folder shows as `~`. The text is shown in full first, then written to a file in your
 Anka folder, or to FILE. Nothing is sent: you attach the file to the bug report yourself.
+
+`anka changes [VERSION]` prints the notes of one release, `0.38.0` or `v0.38.0`, or of the newest one
+when no version is given. It exits with 1 for an unknown version and lists the known ones. The notes come
+from `CHANGELOG.md` of the repository; an installed copy without it names the web page instead.
 
 ## REST API
 
