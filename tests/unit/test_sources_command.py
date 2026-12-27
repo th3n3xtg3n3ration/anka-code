@@ -106,3 +106,13 @@ def test_forget_asks_when_the_words_name_several_notes(console_shell, monkeypatc
     console_shell.run("/forget invoice")
     listed = console_shell.run("/memory")
     assert "net of tax" in listed and "due monthly" not in listed
+
+
+def test_forgetting_a_note_about_the_user_asks_first(console_shell, monkeypatch):  # noqa: F811
+    console_shell.run("/memory personal I like short answers")
+    choosing(monkeypatch, console_shell, "")  # No: the note stays
+    console_shell.run("/forget short answers")
+    assert "I like short answers" in console_shell.run("/memory about")
+    choosing(monkeypatch, console_shell, "yes")
+    console_shell.run("/forget short answers")
+    assert "No note about you yet" in console_shell.run("/memory about")

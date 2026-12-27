@@ -1648,6 +1648,12 @@ class AnkaInteractiveShell:
             if not choice:
                 return
             number = int(choice)
+        # A note about the user is kept for all projects, and /memory history does not cover it.
+        project_count = len(notes.all())
+        if number > project_count:
+            text = pairs[number - 1][1]
+            if not await self._confirmed(f"/forget {printable(text)}"):
+                return
         await self._command_memory(f"remove {number}")
 
     async def _command_source(self, argument: str) -> None:
