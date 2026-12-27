@@ -22,7 +22,8 @@ GO_WORDS = frozenset({"", "go", "başla", "uygula"})
 # A numbered line of the plan: a top-level step, not an indented sub-item.
 STEP = re.compile(r"^(?:#+\s*)?(?:\*\*)?(?:step\s+)?(\d{1,2})(?:[.)]|:)(?:\*\*)?\s+(\S.*)$", re.I)
 # A line the user types about a step: "2: keep the old name", "2. keep the old name".
-COMMENT = re.compile(r"^(\d{1,2})(?::\s*|[.)]\s+)(\S.*)$")
+# French writes "2 : text", Chinese and Japanese "2：text".
+COMMENT = re.compile(r"^(\d{1,2})(?:\s?[:：]\s*|[.)]\s+)(\S.*)$")
 
 
 def plan_steps(plan: str) -> List[str]:

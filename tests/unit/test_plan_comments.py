@@ -24,6 +24,8 @@ def test_numbered_lines_are_the_steps_and_sub_items_are_not():
         ("2. keep the old name", (2, "keep the old name")),
         ("12) keep it", (12, "keep it")),
         ("2:keep it", (2, "keep it")),
+        ("2 : garde le nom", (2, "garde le nom")),
+        ("2：保留旧名称", (2, "保留旧名称")),
         ("2.5 MB is too much", (None, "2.5 MB is too much")),
         ("keep it small", (None, "keep it small")),
         ("  3: spaces around", (3, "spaces around")),
