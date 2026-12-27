@@ -11,6 +11,8 @@
 "{command}: no sandbox is available, so it did not run": "{command}：没有可用的沙箱，因此未运行",
 "{command}: {problem}": "{command}：{problem}",
 "Preparing the copy: {command}": "正在准备副本：{command}",
+"The recipe stopped at step {number}. How should it go on?": "配方停在第 {number} 步。要如何继续？",
+"Take back the changes of that step and of the later ones, and do them again": "撤回该步骤及之后步骤的更改，并重新执行",
 "It ran without network; name the hosts it needs in sandbox.allowed_hosts.": "该命令在没有网络的情况下运行；请在 sandbox.allowed_hosts 中写明所需的主机。",
 "{command}: stopped after {minutes} minutes": "{command}：{minutes} 分钟后已停止",
 "{command}: failed with code {code}; output in {log}": "{command}：以代码 {code} 失败；输出见 {log}",

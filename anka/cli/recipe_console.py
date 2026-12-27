@@ -30,6 +30,8 @@ ASK_INPUT = "Value for {name}?"
 WHICH = "Which recipe?"
 AGAIN = "This recipe stopped with steps done. What now?"
 START_AGAIN = "Start again"
+STOPPED_AT = "The recipe stopped at step {number}. How should it go on?"
+REPEAT = "Take back the changes of that step and of the later ones, and do them again"
 GO_ON = "Go on from the first step not done"
 SAVE_QUESTION = "Save the recipe {name} in .anka/recipes?"
 NOTHING = "Nothing was done."
@@ -103,7 +105,19 @@ async def _continue(shell: Any, name: str) -> None:
     stored = recipes.load_progress(shell.root_path, name)
     if stored is None:
         raise RuntimeError(t(cli.NOTHING_TO_CONTINUE, name=name))
-    await _go(shell, recipe, stored, from_stored=True)
+    # Going on keeps every change made so far; only the user knows whether the failed step's are
+    # worth keeping. Where nothing was kept, both are the same and nothing is asked.
+    redo = recipes.plan_again(recipe, stored) if stored.failed else []
+    again = False
+    if any(number in stored.done or number in stored.checkpoints for number in redo):
+        choice = await shell.screen.choose_async(
+            t(STOPPED_AT, number=stored.failed),
+            [Option("on", t(GO_ON), key="g"), Option("again", t(REPEAT), key="r")],
+        )
+        if not choice:
+            return
+        again = choice == "again"
+    await _go(shell, recipe, stored, from_stored=True, again=again)
 
 
 async def _again(shell: Any, name: str) -> None:

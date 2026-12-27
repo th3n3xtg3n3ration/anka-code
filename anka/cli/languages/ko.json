@@ -11,6 +11,8 @@
 "{command}: no sandbox is available, so it did not run": "{command}: 사용할 수 있는 샌드박스가 없어 실행하지 않음",
 "{command}: {problem}": "{command}: {problem}",
 "Preparing the copy: {command}": "복사본 준비 중: {command}",
+"The recipe stopped at step {number}. How should it go on?": "레시피가 {number}단계에서 멈췄습니다. 어떻게 계속할까요?",
+"Take back the changes of that step and of the later ones, and do them again": "그 단계와 이후 단계의 변경을 되돌리고 다시 실행",
 "It ran without network; name the hosts it needs in sandbox.allowed_hosts.": "네트워크 없이 실행했습니다. 필요한 호스트를 sandbox.allowed_hosts에 적어 주세요.",
 "{command}: stopped after {minutes} minutes": "{command}: {minutes}분 후 중지됨",
 "{command}: failed with code {code}; output in {log}": "{command}: 코드 {code}로 실패함. 출력은 {log}에 있음",

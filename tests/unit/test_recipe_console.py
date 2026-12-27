@@ -314,3 +314,26 @@ def test_again_without_a_failed_step_says_so(tmp_path):
     shell.gateway = again
     asyncio.run(recipe_console.command(shell, "review-change again"))
     assert again.requests == []
+
+
+@pytest.mark.parametrize("answer, asked", [("again", 2), ("on", 1), ("", 0)])
+def test_going_on_asks_what_becomes_of_a_failed_step(tmp_path, monkeypatch, answer, asked):
+    root = project(tmp_path)
+    shutil.copy(DOCS / "review-change.md", root / ".anka" / "recipes" / "review-change.md")
+    shell = shell_for(root, ScriptedGateway("a", "b", "c"), Screen())
+    asyncio.run(recipe_console.command(shell, "review-change the change"))
+    stored = recipes.load_progress(root, "review-change")
+    stored.done.pop("2")  # Step 3 was done before step 2 failed.
+    stored.failed = "2"
+    recipes.save_progress(root, stored)
+    shown = []
+
+    async def choose(title, options, **_more):
+        shown.extend(option.value for option in options)
+        return answer
+
+    monkeypatch.setattr(shell.screen, "choose_async", choose)
+    shell.gateway = ScriptedGateway("b2", "c2")
+    asyncio.run(recipe_console.command(shell, "continue review-change"))
+    assert shown == ["on", "again"]
+    assert len(shell.gateway.requests) == asked

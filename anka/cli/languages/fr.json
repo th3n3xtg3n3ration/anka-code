@@ -11,6 +11,8 @@
 "{command}: no sandbox is available, so it did not run": "{command} : aucun bac à sable disponible, donc non exécuté",
 "{command}: {problem}": "{command} : {problem}",
 "Preparing the copy: {command}": "Préparation de la copie : {command}",
+"The recipe stopped at step {number}. How should it go on?": "La recette s'est arrêtée à l'étape {number}. Comment continuer ?",
+"Take back the changes of that step and of the later ones, and do them again": "Annuler les changements de cette étape et des suivantes, puis les refaire",
 "It ran without network; name the hosts it needs in sandbox.allowed_hosts.": "Elle s'est exécutée sans réseau ; indique les hôtes nécessaires dans sandbox.allowed_hosts.",
 "{command}: stopped after {minutes} minutes": "{command} : arrêté après {minutes} minutes",
 "{command}: failed with code {code}; output in {log}": "{command} : échec avec le code {code} ; sortie dans {log}",

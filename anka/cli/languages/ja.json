@@ -11,6 +11,8 @@
 "{command}: no sandbox is available, so it did not run": "{command}: 利用できるサンドボックスがないため、実行しませんでした",
 "{command}: {problem}": "{command}: {problem}",
 "Preparing the copy: {command}": "コピーを準備中: {command}",
+"The recipe stopped at step {number}. How should it go on?": "レシピは手順 {number} で止まりました。どのように続けますか？",
+"Take back the changes of that step and of the later ones, and do them again": "その手順と以降の手順の変更を取り消して、やり直す",
 "It ran without network; name the hosts it needs in sandbox.allowed_hosts.": "ネットワークなしで実行しました。必要なホストを sandbox.allowed_hosts に指定してください。",
 "{command}: stopped after {minutes} minutes": "{command}: {minutes} 分で停止しました",
 "{command}: failed with code {code}; output in {log}": "{command}: コード {code} で失敗しました。出力は {log} にあります",
