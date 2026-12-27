@@ -2695,6 +2695,7 @@ TURKISH: Dict[str, str] = {
     "Another window works on the parts of this project now": "Bu projenin parçaları üzerinde şu an başka bir pencere çalışıyor",
     "These parts are in your project already": "Bu parçalar zaten projende",
     "Your uncommitted changes are not in the copies: commit them first": "Commit edilmemiş değişikliklerin kopyalarda yok: önce onları commit et",
+    "Working on the parts": "Parçalar üzerinde çalışılıyor",
     "Trying the parts together": "Parçalar birlikte deneniyor",
     "/parts again does a part that conflicts anew, from the result of the others.": "/parts again, çakışan parçayı ötekilerin sonucundan başlayarak yeniden yapar.",
     "Repair it in the copy that brings it, then say /parts again.": "Hatayı getiren kopyada düzelt, sonra /parts again yaz.",

@@ -2284,6 +2284,7 @@
 "Another window works on the parts of this project now": "另一个窗口正在处理此项目的各部分",
 "These parts are in your project already": "这些部分已经在你的项目中",
 "Your uncommitted changes are not in the copies: commit them first": "你未提交的更改不在副本中：请先提交",
+"Working on the parts": "正在处理各部分",
 "Trying the parts together": "正在一起测试各部分",
 "/parts again does a part that conflicts anew, from the result of the others.": "/parts again 会根据其他部分的结果，重新处理出现冲突的部分。",
 "Repair it in the copy that brings it, then say /parts again.": "在带来它的副本中修复，然后输入 /parts again。",

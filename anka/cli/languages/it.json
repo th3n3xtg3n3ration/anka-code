@@ -2284,6 +2284,7 @@
 "Another window works on the parts of this project now": "Un'altra finestra sta lavorando ora sulle parti di questo progetto",
 "These parts are in your project already": "Queste parti sono già nel tuo progetto",
 "Your uncommitted changes are not in the copies: commit them first": "Le tue modifiche non committate non sono nelle copie: falle prima un commit",
+"Working on the parts": "Lavoro sulle parti",
 "Trying the parts together": "Prova delle parti insieme",
 "/parts again does a part that conflicts anew, from the result of the others.": "/parts again rifà una parte in conflitto, a partire dal risultato delle altre.",
 "Repair it in the copy that brings it, then say /parts again.": "Riparalo nella copia che lo porta, poi scrivi /parts again.",

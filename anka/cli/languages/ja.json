@@ -2284,6 +2284,7 @@
 "Another window works on the parts of this project now": "別のウィンドウが現在このプロジェクトのパートを処理しています",
 "These parts are in your project already": "これらのパートはすでにプロジェクトにあります",
 "Your uncommitted changes are not in the copies: commit them first": "コミットしていない変更はコピーに含まれていません。先にコミットしてください",
+"Working on the parts": "各パートを作業中",
 "Trying the parts together": "パートをまとめて試しています",
 "/parts again does a part that conflicts anew, from the result of the others.": "/parts again は、ほかのパートの結果から、衝突したパートをやり直します。",
 "Repair it in the copy that brings it, then say /parts again.": "それを持ち込んだコピーで直してから /parts again と入力してください。",

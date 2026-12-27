@@ -2284,6 +2284,7 @@
 "Another window works on the parts of this project now": "Другое окно сейчас работает над частями этого проекта",
 "These parts are in your project already": "Эти части уже есть в вашем проекте",
 "Your uncommitted changes are not in the copies: commit them first": "Ваших незакоммиченных изменений нет в копиях: сначала сделайте коммит",
+"Working on the parts": "Работа над частями",
 "Trying the parts together": "Пробуем части вместе",
 "/parts again does a part that conflicts anew, from the result of the others.": "/parts again заново делает часть с конфликтом, исходя из результата остальных.",
 "Repair it in the copy that brings it, then say /parts again.": "Исправьте его в копии, которая его принесла, затем напишите /parts again.",

@@ -219,7 +219,9 @@ async def _run(shell: Any, plan: Plan) -> None:
                     )
             if not running:
                 break
-            await asyncio.wait(list(running.values()), return_when=asyncio.FIRST_COMPLETED)
+            # Shows that work goes on, and lets Esc stop it.
+            with shell._beside(t("Working on the parts")):
+                await asyncio.wait(list(running.values()), return_when=asyncio.FIRST_COMPLETED)
             for number in [n for n, future in running.items() if future.done()]:
                 del running[number]
     except BaseException:  # Esc or a stop: what is done stays; the rest waits for /parts again.
@@ -252,6 +254,7 @@ async def _one(
         part.state = plans.DONE if ok else plans.FAILED
         part.reason, part.pid = ("" if ok else reason), 0
         plans.save(root, plan)
+        shell.console.print(Text(printable(_line(plan, part)), LOOK.good if ok else LOOK.warn))
 
 
 def _join_needs(plan: Plan, part: Part, folder: Any) -> None:
