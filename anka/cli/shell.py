@@ -713,7 +713,8 @@ class AnkaInteractiveShell:
         # The hints about commands are for a first conversation only.
         earlier = any(session.turns for session in self._earlier_sessions())
         first = not earlier and not (active is not None and active.turns)
-        self.screen.render_welcome(notice, hints=first)
+        news = update.notice_once(self.cfg.update_check)
+        self.screen.render_welcome(notice, hints=first, news=news)
 
     @contextmanager
     def _busy(

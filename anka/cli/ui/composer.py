@@ -531,7 +531,7 @@ class TerminalComposer:
             and self.console.width >= MASCOT_COLUMNS
         )
 
-    def render_welcome(self, notice: str = "", hints: bool = False) -> None:
+    def render_welcome(self, notice: str = "", hints: bool = False, news: str = "") -> None:
         """One line says where Anka is; a warning the user must act on gets a line of its own.
 
         The version, the model and the update notice are in /status. The hints about commands
@@ -552,6 +552,8 @@ class TerminalComposer:
             head.append(f" · {clip(branch, max(8, room - cell_len(place)))}", style=LOOK.muted)
         self.console.print()
         self.console.print(head, no_wrap=True, overflow="ellipsis", highlight=False)
+        if news:  # A newer version, told once: one grey line under the head.
+            self.console.print(Text(news, style=LOOK.muted), no_wrap=True, overflow="ellipsis")
         self.console.print()
         if notice:
             self.console.print(Text(notice, LOOK.warn))
