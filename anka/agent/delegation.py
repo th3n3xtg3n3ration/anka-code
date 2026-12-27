@@ -19,6 +19,7 @@ from anka.agent.specialists import Specialist
 from anka.agent.subagents import (
     MAX_PARALLEL,
     MODES,
+    STOPPED_BY_USER,
     SubAgent,
     SubAgentLedger,
     clip,
@@ -197,7 +198,7 @@ async def run_batch(
                 item.status = "cancelled"
                 raise
             # The user stopped this one alone: nothing of it is kept, the others go on.
-            item.status, answer, changes = "stopped", "(stopped by the user)", []
+            item.status, answer, changes = "stopped", STOPPED_BY_USER, []
         finally:
             board.update(item.number, t(item.status))
             parent.notice(

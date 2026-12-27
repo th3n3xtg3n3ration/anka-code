@@ -891,23 +891,14 @@ class Agent:
         self._request_tasks.add(key)
 
     def stop_background(self, key: str) -> str:
-        """Stop one background helper alone; the model is told not to start it again."""
+        """Stop one background helper alone; its answer tells the model not to start it again."""
         item = self.background.stop(key)
-        self._add(
-            MessageRole.USER,
-            f"The user stopped the background helper {item.name} (#{item.number}). Do not start "
-            "it again; go on without its answer.",
-        )
         return f"Stopped background helper {item.name}."
 
     def stop_subagent(self, number: int) -> str:
-        """Stop one running sub-agent; the model is told, so that it does not start it again."""
+        """Stop one running sub-agent. Its answer tells the model: a message now would come between
+        a tool call and its result, which providers refuse."""
         item = self.subagents.stop(number)
-        self._add(
-            MessageRole.USER,
-            f"The user stopped sub-agent {item.number} ({item.task}). Do not start it again; "
-            "go on without its answer.",
-        )
         return f"Stopped sub-agent {item.number}."
 
     def _grant_to(

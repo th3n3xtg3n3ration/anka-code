@@ -62,10 +62,13 @@ async def test_one_sub_agent_stops_and_the_others_go_on(project):  # noqa: F811
     assert statuses == {1: "stopped", 2: "done"}
     answers = " ".join(tool_results(gateway.requests[-1]))
     assert "stopped by the user" in answers and "fast answer" in answers
-    told = [m.content for m in gateway.requests[-1].messages if m.role is MessageRole.USER]
-    assert any(
-        "The user stopped sub-agent 1" in text and "Do not start it again" in text for text in told
-    )
+    assert "do not start it again" in answers
+    # Providers refuse a message between a tool call and its result.
+    messages = gateway.requests[-1].messages
+    for before, after in zip(messages, messages[1:]):
+        if getattr(before, "tool_calls", None):
+            assert after.role is MessageRole.TOOL
+    assert any(getattr(message, "tool_calls", None) for message in messages)
 
 
 async def test_stopping_a_number_that_is_not_running_says_so(project):  # noqa: F811

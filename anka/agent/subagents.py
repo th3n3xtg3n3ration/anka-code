@@ -222,6 +222,10 @@ class SubAgentLedger:
             self.release(victim)
 
 
+# The answer of a helper the user stopped; it is all the model hears about it.
+STOPPED_BY_USER = "(stopped by the user; do not start it again, go on without its answer)"
+
+
 def same_task(text: str) -> str:
     """A task as compared with another: spaces and capitals do not count."""
     return " ".join(str(text).split()).casefold()
@@ -322,7 +326,7 @@ def answer_note(item: Helper) -> str:
     """A finished helper's answer, as data for the agent, marked with the helper's name."""
     failed = item.task.cancelled() or item.task.exception() is not None
     if item.stop_asked:
-        answer = "(stopped by the user)"
+        answer = STOPPED_BY_USER
     else:
         answer = "(failed)" if failed else item.task.result()
     return (

@@ -53,8 +53,7 @@ async def test_one_background_helper_stops_alone_and_the_model_is_told(project):
     seen = " ".join(
         m.content for r in gateway.requests for m in r.messages if m.role is MessageRole.USER
     )
-    assert "(stopped by the user)" in seen
-    assert "The user stopped the background helper reviewer" in seen
+    assert "stopped by the user; do not start it again" in seen
 
 
 async def test_stopping_a_helper_that_is_not_running_says_so(project):  # noqa: F811
