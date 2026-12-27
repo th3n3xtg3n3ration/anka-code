@@ -1482,6 +1482,32 @@ if HAS_TYPER:
         if not verdict.merged:
             raise typer.Exit(code=1)
 
+    @app.command("scan")
+    def scan_cmd(
+        as_json: bool = typer.Option(False, "--json", help="Print the findings as JSON"),
+        exit_code: bool = typer.Option(
+            False, "--exit-code", help="Exit 1 when a finding is found; otherwise exit 0"
+        ),
+        root: Optional[Path] = ROOT_OPTION,
+    ) -> None:
+        """Scan the whole project for security problems; worst first, with file and line."""
+        from anka import scan
+
+        workspace = resolve_workspace(root)
+        console = make_console(sys.stderr) if as_json else make_console()
+        findings = scan.scan_project(workspace, scan.state_file(workspace))
+        if as_json:
+            print(json.dumps([asdict(item) for item in findings], ensure_ascii=False, indent=2))
+        elif not findings:
+            console.print(t("No findings in the rules."))
+        for item in [] if as_json else findings:
+            console.print(
+                f"{item.severity:<6} {escape(item.rule)} {escape(item.path)}:{item.line}  "
+                f"{escape(item.text)}"
+            )
+        if exit_code and findings:
+            raise typer.Exit(code=1)
+
     @app.command("comments")
     def comments_cmd(
         number: Optional[int] = typer.Argument(

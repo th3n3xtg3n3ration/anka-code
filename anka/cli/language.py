@@ -2988,6 +2988,7 @@ TURKISH: Dict[str, str] = {
     "Not merged.": "Birleştirilmedi.",
     "Merge a pull request you name, once it is approved and its checks passed": "Adını verdiğin çekme isteğini, onaylanıp kontrolleri geçince birleştirir",
     "merge a pull request: number, method": "çekme isteğini birleştir: numara, yöntem",
+    "No findings in the rules.": "Kurallarda bulgu yok.",
     "This folder is not a git repository": "Bu klasör bir git deposu değil",
     "Nothing changed against {base}": "{base} ile karşılaştırınca bir değişiklik yok",
 }

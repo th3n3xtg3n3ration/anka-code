@@ -690,6 +690,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka comments [number]` | Work through the open review comments of this branch's pull request. Options: `--everyone` (also reads people outside the project), `--budget`, `--approval-mode`, `--model`, `--attempts`, `--retry-model`, `--root` |
 | `anka spec list`, `anka spec run <name>`, `anka spec check <name>` | List the specs; carry out their open tasks unattended on a copy (`--task`, `--all`, `--allow-untested`, `--budget`, `--model`, `--root`); or check each requirement with generated inputs (`--requirement`, `--budget`, `--model`, `--root`) |
 | `anka merge N` | Merges pull request N when people approved it, its checks passed and the branch is clean; asks once; never forced |
+| `anka scan` | Scans the whole project with rules: `--json`, `--exit-code` (exit 1 when a finding is found), `--root`. Unchanged files are not read again |
 | `anka review-guide` | The changed files in reading order, `--base`; `--mark FILE` remembers a file as seen |
 | `anka review` | Review this branch against `--base`, or a pull request with `--pr`; reads only, `--comment` posts to GitHub, `--json` prints findings. Options: `--budget`, `--model`, `--root`, `--fix`, `--approval-mode`, `--allow-untested`, `--allow-test-changes` |
 | `anka bench` | Measure models on small tasks with hidden tests. Options: `--model`, `--task`, `--agent`, `--level`, `--rounds`, `--parallel`, `--budget`, `--second-look`, `--attempts`, `--timeout`, `--json` |
@@ -1332,6 +1333,16 @@ remain. The exit code is 1 while an important finding remains.
 
 `--fix` does not work with `--pr` or `--comment`, and it refuses when a file named by a finding
 has uncommitted changes. `--json` adds a `fix` object, and each finding has a `fixed` flag.
+
+### Scanning the whole project
+
+`anka scan` reads every text file of the project and reports what the rules find: shell commands
+built from strings, SQL built from strings, unsafe deserialising, disabled certificate checks,
+weak random values named as secrets, keys written into files, paths made from input, and open file
+permissions. Each finding shows its severity, rule, file, line and the line itself, worst first.
+`--json` prints the list. The exit code is 0 unless you ask for `--exit-code`. The state is kept in
+the git directory after each file, so a scan that stops can go on, and a file that did not change
+is not read again. The files are only read, never run.
 
 ### Merging a pull request
 
