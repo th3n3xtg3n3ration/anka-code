@@ -1633,10 +1633,13 @@ class Toolbox(WorkspaceTools):
         if review is not None and review.lines():
             detail += "\n" + "\n".join(review.lines())
         question = Approval(
-            "command", "Run this command?", f"{command}\n{detail}", needs_user=access == "full"
+            "command",
+            "Run this command?",
+            f"{command}\n{detail}",
+            needs_user=access == "full" or bool(secrets),
         )
         # What cannot be taken back by /undo is asked each time, never kept by "always".
-        question.remember = not undoable(command)
+        question.remember = not undoable(command) and not secrets
         if access == "write" and question.remember:
             question.wide = SANDBOX_RULE  # Only in the sandbox: a full access is always asked.
         refused = await self._rule_question(verdict, turn, question)
@@ -1645,7 +1648,18 @@ class Toolbox(WorkspaceTools):
         # Unattended runs get the hosts the user listed, and nobody is asked about them.
         asks = access == "full" or (access == "net" and turn.mode != UNATTENDED)
         asks = asks or (access == "write" and turn.mode == "ask")
-        if (
+        if secrets:
+            # A command with a saved secret is asked each time, by a person, in every mode: no
+            # rule, no "always", no routine sandbox right and no hook decides for it.
+            if turn.mode == UNATTENDED:
+                raise ToolError(
+                    "nobody is there to allow a command that uses a saved secret. Run it "
+                    "yourself with anka, or do without the secret and say what is missing"
+                )
+            decision = await self._approve(question)
+            if not decision.allowed:
+                return _declined(reason=decision.reason)
+        elif (
             review is not None
             and review.alerts
             and verdict.level != "ask"

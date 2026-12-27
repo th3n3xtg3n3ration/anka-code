@@ -189,7 +189,7 @@ def test_the_value_is_never_in_the_record_of_the_call(project):
 def test_a_sandbox_command_gets_the_value_in_its_environment(project):
     if not isolation_available():
         pytest.skip("no sandbox on this system")
-    box = Toolbox(project, Quiet())
+    box = Toolbox(project, Asking())
     arguments = {"command": 'echo "held:$GITHUB_TOKEN"', "access": "write"}
     result = asyncio.run(
         box.call({"name": "run_command", "arguments": arguments}, turn_for(project))
@@ -209,3 +209,50 @@ def test_a_store_that_accepts_a_value_and_keeps_none_saves_nothing(monkeypatch, 
     with pytest.raises(vault.VaultError):
         vault.save("GITHUB_TOKEN", VALUE)
     assert vault.names() == []
+
+
+class Asking(AgentEvents):
+    """Answers yes, and keeps each question it was asked."""
+
+    def __init__(self):
+        self.asked = []
+
+    async def approve(self, request):
+        from anka.agent.events import Decision
+
+        self.asked.append(request)
+        return Decision(True)
+
+
+def turn_in(root, mode):
+    return TurnContext(mode, CheckpointStore(root, root.parent / "state").begin("t"))
+
+
+@pytest.mark.parametrize("mode", ["auto", "ask"])
+async def test_a_command_with_a_saved_secret_is_asked_every_time(project, mode):
+    if not isolation_available():
+        pytest.skip("no sandbox on this system")
+    from anka.agent.permissions import SANDBOX_RULE, Permissions
+
+    events = Asking()
+    box = Toolbox(project, events)
+    # Even with a routine sandbox right for hours, the question comes each time.
+    Permissions(project).grant(SANDBOX_RULE, "hours")
+    arguments = {"command": 'echo "$GITHUB_TOKEN" | wc -c', "access": "write"}
+    for _ in range(2):
+        await box.call({"name": "run_command", "arguments": arguments}, turn_in(project, mode))
+    assert len(events.asked) == 2
+    assert all(request.needs_user and not request.remember for request in events.asked)
+    assert all(request.wide == "" and request.rule == "" for request in events.asked)
+
+
+async def test_a_secret_command_is_refused_unattended_with_a_plain_reason(project):
+    if not isolation_available():
+        pytest.skip("no sandbox on this system")
+    box = Toolbox(project, Asking())
+    outcome = await box.call(
+        {"name": "run_command", "arguments": {"command": "echo $GITHUB_TOKEN", "access": "write"}},
+        turn_in(project, "unattended"),
+    )
+    assert outcome.failed and "saved secret" in outcome.content
+    assert VALUE not in outcome.content
