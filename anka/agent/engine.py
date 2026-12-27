@@ -45,6 +45,7 @@ from anka.agent.policy import Policy
 from anka.agent.profile import SMALL_WINDOW
 from anka.agent.programs import Programs
 from anka.agent.prompts import (
+    BROWSE_NOTE,
     COMPACT_PROMPT,
     CONSOLE_NOTE,
     MODE_NOTES,
@@ -1581,6 +1582,8 @@ class Agent:
                 system = f"{system}\n\n{CONSOLE_NOTE}"
             if any(spec["name"] == "look_at_page" for spec in tools):
                 system = f"{system}\n\n{PAGE_NOTE}"
+            if any(spec["name"] == "browse" for spec in tools):
+                system = f"{system}\n\n{BROWSE_NOTE}"
             if as_text:
                 system = f"{system}\n\n{text_protocol(tools)}"
             system = self._styled(system)
