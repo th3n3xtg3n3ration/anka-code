@@ -243,3 +243,18 @@ def test_a_number_written_as_target_or_a_value_is_taken_as_the_number_and_text()
     assert _browse_number({"number": "4"}) == 4
     with pytest.raises(browse.BrowseError, match="give the number"):
         _browse_number({"target": "Your name"})
+
+
+def test_a_name_that_one_listed_field_has_is_its_number():
+    def thing(number, name, field=False):
+        return {"id": number, "name": name, "field": field, "interactive": True, "tag": "x"}
+
+    session = browse.Browsing("/nowhere", lambda path: True)
+    session.items = [
+        thing(2, "Your name", field=True),
+        thing(3, "Your name", field=True),
+        thing(4, "Add to cart"),
+    ]
+    assert session.number_named("Your name", fields=True) is None  # Two of them: not chosen.
+    assert session.number_named("Add to cart", fields=False) == 4
+    assert session.number_named("Add to cart", fields=True) is None

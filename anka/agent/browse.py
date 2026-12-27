@@ -129,6 +129,19 @@ class Browsing:
             f"There is no thing with number {number}. Use a number from the last listing."
         )
 
+    def number_named(self, name: str, fields: bool) -> Optional[int]:
+        """The number of the one listed thing with exactly this name; None when there is not one."""
+        wanted = " ".join(name.split()).lower()
+        if not wanted:
+            return None
+        found = [
+            item["id"]
+            for item in self.items
+            if " ".join(str(item.get("name") or "").split()).lower() == wanted
+            and (item.get("field") if fields else item.get("interactive"))
+        ]
+        return found[0] if len(found) == 1 else None
+
     def perform(
         self, action: str, number: int = 0, text: str = ""
     ) -> Tuple[str, Optional[Dict[str, str]]]:

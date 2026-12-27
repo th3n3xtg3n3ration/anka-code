@@ -2445,7 +2445,7 @@ class Toolbox(WorkspaceTools):
             if action != "read" and not session.is_open:
                 raise browse.BrowseError("No page is open. Open an address first.")
             if action in {"click", "type"}:
-                number = _browse_number(args)
+                number = _browse_number_or_name(session, action, args)
                 await self._browse_acting(session, action, number, turn)
             if action == "type" and not text:
                 raise browse.BrowseError("type needs the text to type")
@@ -3091,6 +3091,18 @@ def _same(before: Content, after: Content) -> bool:
     if not (isinstance(before, Path) and isinstance(after, Path)):
         return before == after
     return before.stat().st_size == after.stat().st_size and digest(before) == digest(after)
+
+
+def _browse_number_or_name(session: browse.Browsing, action: str, args: Dict[str, Any]) -> int:
+    """The number of the thing; a name that only one listed thing has is taken as its number."""
+    try:
+        return _browse_number(args)
+    except browse.BrowseError:
+        label = str(args.get("name") or args.get("target") or args.get("field") or "")
+        found = session.number_named(label, fields=action == "type")
+        if found is None:
+            raise
+        return found
 
 
 def _browse_number(args: Dict[str, Any]) -> int:
