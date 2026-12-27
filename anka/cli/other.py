@@ -89,6 +89,8 @@ def candidates(text: str) -> List[str]:
         return []
     top = found[0][1]
     names = [name for name, score in found if score == top]
+    if len(names) > FEW[1]:  # The variants of a command make a tie long: the commands stay.
+        names = [name for name in names if not actions.ACTIONS[name].small_only]
     return names if FEW[0] <= len(names) <= FEW[1] else []
 
 
