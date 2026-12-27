@@ -296,6 +296,12 @@ COMMAND_LIST = (
     Command("/backup", "Your settings, notes and conversations in one file", "Settings", "[FILE]"),
     Command("/log", "What Anka wrote down about its last runs and errors", "Settings"),
     Command(
+        "/feedback",
+        "Your words to the maker: shown and written to a file; a browser issue opens only on your yes",
+        "Settings",
+        "WORDS",
+    ),
+    Command(
         "/changes",
         "What changed in a release, from the changelog; the newest one by default",
         "Settings",

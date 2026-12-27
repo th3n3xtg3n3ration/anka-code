@@ -12,6 +12,10 @@ import datetime as dt
 from pathlib import Path
 from typing import Optional
 
+import platform
+from urllib.parse import urlencode
+
+from anka import __version__
 from anka.cli import bug_report
 from anka.screen.privacy import clean_text
 from anka.workspace import config_root
@@ -26,6 +30,21 @@ def build(message: str, now: Optional[dt.datetime] = None) -> str:
     if not words:
         raise ValueError('feedback needs words: anka feedback "what you think"')
     return f"Anka Code feedback\n\n{words}\n\n---\n{bug_report.build(now)}"
+
+
+ISSUES = "https://github.com/th3n3xtg3n3ration/anka-code/issues/new"
+URL_WORDS_MAX = 1_000
+
+
+def issue_url(message: str) -> str:
+    """A new issue on the project's page, filled in with the words, the version and the system name.
+
+    Only what the user wrote goes in, cut to a safe length, and the version and the name of the
+    system (such as Darwin or Linux). No log, no paths, no keys. Used only after the user's yes.
+    """
+    words = bug_report._tidy(clean_text(message.strip(), URL_WORDS_MAX))
+    body = f"{words}\n\nAnka Code {__version__} on {platform.system() or 'unknown system'}"
+    return f"{ISSUES}?{urlencode({'title': 'Feedback on Anka Code', 'body': body})}"
 
 
 def default_path(now: Optional[dt.datetime] = None) -> Path:

@@ -57,7 +57,7 @@ def test_a_hostile_control_character_is_removed():
 
 
 def test_the_command_shows_and_writes_without_sending(tmp_path):
-    result = CliRunner().invoke(app, ["feedback", "nice", "work"])
+    result = CliRunner().invoke(app, ["feedback", "nice", "work"], input="n\n")
     assert result.exit_code == 0, result.output
     assert "Feedback written, nothing sent" in result.output
     written = list((tmp_path / "anka" / "feedback").glob("feedback-*.txt"))
@@ -73,5 +73,37 @@ def test_the_command_without_words_is_refused(tmp_path):
 def test_an_unwritable_folder_is_a_failure(tmp_path):
     (tmp_path / "anka").mkdir()
     (tmp_path / "anka" / "feedback").write_text("in the way", encoding="utf-8")
-    result = CliRunner().invoke(app, ["feedback", "hello"])
+    result = CliRunner().invoke(app, ["feedback", "hello"], input="n\n")
     assert result.exit_code == 1
+
+
+def test_the_issue_holds_only_the_words_the_version_and_the_system_name(tmp_path, monkeypatch):
+    import platform
+    from urllib.parse import parse_qs, urlparse
+
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    url = feedback.issue_url(
+        f"great tool, log says {tmp_path / 'home'}/x.log api_key=sk-ant-api03-SECRETVALUE1"
+    )
+    query = parse_qs(urlparse(url).query)
+    body = query["body"][0]
+    assert urlparse(url).netloc == "github.com"
+    assert "SECRETVALUE" not in body and str(tmp_path / "home") not in body
+    assert "great tool" in body and "Linux" in body
+    assert "Traceback" not in body and "anka.log" not in body.lower().replace("x.log", "")
+
+
+def test_the_issue_words_are_cut_to_a_safe_length():
+    url = feedback.issue_url("a" * 5_000)
+    assert len(url) < 2_500
+
+
+def test_a_yes_opens_the_browser_and_a_no_does_not(tmp_path, monkeypatch):
+    import webbrowser
+
+    opened = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or True)
+    assert CliRunner().invoke(app, ["feedback", "hello"], input="n\n").exit_code == 0
+    assert opened == []
+    assert CliRunner().invoke(app, ["feedback", "hello"], input="y\n").exit_code == 0
+    assert len(opened) == 1 and opened[0].startswith(feedback.ISSUES)

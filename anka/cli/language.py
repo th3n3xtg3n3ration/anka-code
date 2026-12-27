@@ -2837,6 +2837,16 @@ TURKISH: Dict[str, str] = {
     "Imported {name}.": "{name} içe aktarıldı.",
     "Import one server into {file}?": "Bir sunucu {file} dosyasına içe aktarılsın mı?",
     "Nothing was imported.": "Hiçbir şey içe aktarılmadı.",
+    "Your words to the maker: shown and written to a file; a browser issue opens only on your yes": (
+        "Sözlerin yapımcıya: gösterilir ve bir dosyaya yazılır; tarayıcıda konu yalnız senin onayınla açılır"
+    ),
+    "send feedback to the maker: words": "yapımcıya geri bildirim gönder: sözler",
+    "Open a new issue with these words on the project's GitHub page? Only the words, the version and the system name go there.": (
+        "Bu sözlerle projenin GitHub sayfasında yeni bir konu açılsın mı? Oraya yalnız sözler, sürüm ve sistem adı gider."
+    ),
+    "Opened in your browser. Check it there and press send yourself.": (
+        "Tarayıcında açıldı. Orada kontrol et ve göndermeyi kendin yap."
+    ),
     "There are no experiments in progress now. A new one would be listed here, switched off.": (
         "Şu an denenmekte olan bir deney yok. Yenisi çıkarsa burada kapalı olarak listelenir."
     ),

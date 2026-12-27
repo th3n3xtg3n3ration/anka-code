@@ -2353,6 +2353,11 @@ if HAS_TYPER:
             typer.echo(printable(str(exc)), err=True)
             raise typer.Exit(1) from None
         typer.echo(t("Feedback written, nothing sent: {path}", path=target))
+        words = " ".join(words)
+        question = t("Open a new issue with these words on the project's GitHub page? Only the words, the version and the system name go there.")
+        if typer.confirm(question, default=False):
+            webbrowser.open(feedback.issue_url(words))
+            typer.echo(t("Opened in your browser. Check it there and press send yourself."))
 
     @app.command("models")
     def models_cmd(

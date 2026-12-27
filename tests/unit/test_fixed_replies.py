@@ -157,7 +157,9 @@ def test_without_the_run_switch_a_fixed_model_is_refused_everywhere(tmp_path, ad
     assert gateway.resolve_provider_for_model(name) == "refused"
     assert gateway.fixed_model == ""
     with pytest.raises(RuntimeError):
-        asyncio.run(gateway.execute_request(GatewayRequest(prompt="x", model_name=name, max_attempts=1)))
+        asyncio.run(
+            gateway.execute_request(GatewayRequest(prompt="x", model_name=name, max_attempts=1))
+        )
     assert adapter_made == []
 
 
@@ -168,7 +170,11 @@ def test_the_run_switch_names_one_file_and_no_other(tmp_path, adapter_made):
     assert gateway.is_known_model(f"fixed:{mine}") is True
     assert gateway.is_known_model(f"fixed:{other}") is False
     with pytest.raises(RuntimeError):
-        asyncio.run(gateway.execute_request(GatewayRequest(prompt="x", model_name=f"fixed:{other}", max_attempts=1)))
+        asyncio.run(
+            gateway.execute_request(
+                GatewayRequest(prompt="x", model_name=f"fixed:{other}", max_attempts=1)
+            )
+        )
     assert adapter_made == []
 
 

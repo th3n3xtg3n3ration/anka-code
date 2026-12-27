@@ -2340,7 +2340,7 @@ The list is empty today: no default of a current setting has changed yet. It lis
 nothing; a broken settings file is named and the command exits with 1.
 
 `anka feedback WORDS` writes what you say, with the facts of a bug report, to a file in your Anka folder.
-It shows every word first. Nothing is sent: Anka has no address of the maker, so you send the file yourself.
+It shows every word first. Nothing is sent by itself. If you then say yes, your browser opens a new issue on the project's GitHub page, filled with your words, the version and the name of your system only (cut to 1,000 characters). You press send there yourself. `/feedback WORDS` does the same in the console. Anka keeps no usage data and sends no telemetry; see docs/limits.md.
 
 `anka import kiro` brings the tool servers of Kiro over: the ones in `~/.kiro/settings/mcp.json` of your home
 folder, read with the rules of `/mcp add`. Each server is shown with its program and asked about once for all

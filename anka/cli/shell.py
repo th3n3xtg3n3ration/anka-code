@@ -70,6 +70,7 @@ from anka.cli import (
     board,
     bug_report,
     changes,
+    feedback,
     free_notes,
     helper_console,
     hooks_console,
@@ -1125,6 +1126,26 @@ class AnkaInteractiveShell:
             raise RuntimeError(str(exc)) from exc
         for line in backup_cmd.backup_lines(report):
             self.console.print(Text(printable(line)))
+
+    async def _command_feedback(self, argument: str) -> None:
+        # Shown first and written; the browser opens only after a yes, and only with the words.
+        try:
+            text = await asyncio.to_thread(feedback.build, argument)
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
+        self.console.print(Text(printable(text)))
+        try:
+            written = await asyncio.to_thread(bug_report.write, text, feedback.default_path())
+        except OSError as exc:
+            raise RuntimeError(str(exc)) from exc
+        self.console.print(
+            Text(printable(t("Feedback written, nothing sent: {path}", path=written)))
+        )
+        question = t(
+            "Open a new issue with these words on the project's GitHub page? Only the words, the version and the system name go there."
+        )
+        if await mcp_console._yes(self, question, []):
+            webbrowser.open(feedback.issue_url(argument))
 
     async def _command_bugreport(self, argument: str) -> None:
         # Shown first, then written; nothing leaves the computer.
