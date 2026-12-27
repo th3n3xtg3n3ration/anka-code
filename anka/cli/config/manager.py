@@ -406,6 +406,7 @@ PERSONAL_SETTINGS = (
     "sandbox",
     "hooks",
     "unattended",
+    "privacy",
     "git",
     "effort",
     "lsp",
