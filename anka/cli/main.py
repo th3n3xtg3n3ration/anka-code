@@ -41,10 +41,11 @@ from anka.agent.plugins import installed
 from anka.agent.policy import Policy, policy_from
 from anka.bench import BenchResult, as_dict, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
-from anka.cli import acp, board, copy_cmd, language, plugins, recipe, together, update
+from anka.cli import acp, board, copy_cmd, language, log_cmd, plugins, recipe, together, update
 from anka.cli import helper as helper_cli
 from anka.cli import settings as file_settings
 from anka.cli import worktree as worktrees
+from anka.cli.backup_cmd import BackupError, backup_lines, run_backup, run_restore
 from anka.cli.comments import show_answers, show_found
 from anka.cli.config import ConfigManager
 from anka.cli.config.manager import ConfigError, McpServerConfig
@@ -2168,6 +2169,51 @@ if HAS_TYPER:
         for text in board.lines(items, now):
             typer.echo(text)
 
+    @app.command("backup")
+    def backup_command(
+        file: Optional[Path] = typer.Argument(
+            None, help="The zip file to write; by default a dated one in this folder"
+        ),
+        no_conversations: bool = typer.Option(
+            False, "--no-conversations", help="Leave the conversations out"
+        ),
+        restore: Optional[Path] = typer.Option(
+            None, "--restore", help="Restore this backup: shows what changes, then asks"
+        ),
+        yes: bool = typer.Option(
+            False,
+            "--yes",
+            help="With --restore: skip the question about files; settings that run things still ask",
+        ),
+    ) -> None:
+        """Keep your settings, notes, helpers, recipes, agents, skills and conversations in one zip file. It never holds keys, tokens or credential files. Conversations may hold private text."""
+        try:
+            if restore is not None:
+                run_restore(restore, yes, _at_terminal(), typer.echo)
+                return
+            report = run_backup(file, no_conversations)
+        except BackupError as exc:
+            typer.echo(printable(str(exc)), err=True)
+            raise typer.Exit(1) from None
+        for line in backup_lines(report):
+            typer.echo(line)
+
+    @app.command("log")
+    def log_command(
+        errors: bool = typer.Option(
+            False, "--errors", help="Only the errors, and the runs that ended with an error"
+        ),
+        lines: int = typer.Option(
+            50, "--lines", "-n", min=1, max=2000, help="How many lines at most"
+        ),
+    ) -> None:
+        """What Anka recorded about its runs: starts, ends with their exit codes, warnings and errors. It holds no requests, answers, file contents, arguments or keys; send it with a bug report."""
+        found = log_cmd.lines(lines, errors)
+        if not found:
+            typer.echo(log_cmd.empty_text(errors))
+        for line in found:
+            typer.echo(line)
+
     @app.command("acp")
     def acp_cmd() -> None:
         """Serve an editor over the Agent Client Protocol, on stdin and stdout."""
@@ -2229,7 +2275,8 @@ def main() -> None:
     if HAS_TYPER and app is not None:
         sys.argv[1:] = _worktree_names(sys.argv[1:])
         try:
-            app()
+            with log_cmd.run():
+                app()
         except ConfigError as exc:
             sys.exit(f"anka: {exc}")
     else:
