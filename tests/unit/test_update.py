@@ -305,7 +305,7 @@ def test_the_console_and_doctor_show_one_line(monkeypatch, outside_tests, tmp_pa
     composer = TerminalComposer(
         ComposerState("x", "main", "m", 5.0), tmp_path, Console(file=stream, width=100)
     )
-    composer.render_welcome("", NEWER)
+    composer.render_welcome("", news=NEWER)
     assert stream.getvalue().count(NEWER) == 1
     monkeypatch.setenv("COLUMNS", "200")
     assert "is out" not in CliRunner().invoke(app, ["doctor"]).output
