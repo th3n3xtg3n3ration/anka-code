@@ -2333,6 +2333,9 @@ still hold a default an earlier version had. Only an exact match counts, so `tru
 The list is empty today: no default of a current setting has changed yet. It lists nothing else and changes
 nothing; a broken settings file is named and the command exits with 1.
 
+`anka feedback WORDS` writes what you say, with the facts of a bug report, to a file in your Anka folder.
+It shows every word first. Nothing is sent: Anka has no address of the maker, so you send the file yourself.
+
 `anka models` lists the models `/model` offers: those of providers with a saved key, of the servers in your
 settings, and of Ollama. `anka models --json` prints one object `{"models": [{id, provider, source}]}` for
 scripts. With no model at all it says so and exits with 1. Only a local Ollama server is asked.

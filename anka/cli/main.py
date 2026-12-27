@@ -49,6 +49,7 @@ from anka.cli import (
     changes,
     copy_cmd,
     experiments,
+    feedback,
     language,
     log_cmd,
     outdated,
@@ -2292,6 +2293,23 @@ if HAS_TYPER:
             typer.echo(printable(str(exc)), err=True)
             raise typer.Exit(1) from None
         typer.echo(t("Report written: {path}", path=target))
+
+    @app.command("feedback")
+    def feedback_cmd(
+        words: List[str] = typer.Argument(..., help="What you want to say to the maker"),
+    ) -> None:
+        """Write your words and the bug report's facts to a file, and show every word first. Nothing is sent."""
+        try:
+            text = feedback.build(" ".join(words))
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        typer.echo(text, nl=False)
+        try:
+            target = bug_report.write(text, feedback.default_path())
+        except OSError as exc:
+            typer.echo(printable(str(exc)), err=True)
+            raise typer.Exit(1) from None
+        typer.echo(t("Feedback written, nothing sent: {path}", path=target))
 
     @app.command("models")
     def models_cmd(
