@@ -249,7 +249,12 @@ COMMAND_LIST = (
     Command("/language", "Language of the console", "Settings", "[code]", anytime=True),
     Command("/login", "Save a provider API key", "Settings", "[provider]"),
     Command("/logout", "Remove a saved provider API key, after a yes", "Settings", "<provider>"),
-    Command("/mcp", "Tools from MCP servers, and starting them again", "Settings", "[restart]"),
+    Command(
+        "/mcp",
+        "Tools from MCP servers, and starting them again",
+        "Settings",
+        "[add|list|remove|restart]",
+    ),
     Command(
         "/skills", "Instructions for certain tasks that Anka can use", "Settings", anytime=True
     ),
