@@ -11,6 +11,7 @@ from typing import Any, Callable, Optional
 
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
+from anka.execution.parking import fingerprint
 from anka.kernel.store import CANCELLED, FAILED, SUCCEEDED, TaskRecord, TaskStore, owner_name
 
 HEARTBEAT_SECONDS = 2.0
@@ -29,6 +30,7 @@ class TaskWorker:
         on_started: Optional[Callable[[TaskRecord, Any], None]] = None,
         parallel: int = 1,
         notifier: Optional[Any] = None,
+        park: bool = False,
     ) -> None:
         self.store = store
         self.workspace = workspace.resolve()
@@ -40,6 +42,8 @@ class TaskWorker:
         self.on_started = on_started
         self.parallel = parallel
         self.notifier = notifier  # Told when a task ends; see anka.cli.notify.
+        # An action that needs the user parks the task instead of being refused.
+        self.park = park
         # What running tasks may still spend.
         self.reserved_usd = 0.0
         self.owner = owner_name(os.getpid())
@@ -112,6 +116,8 @@ class TaskWorker:
         executor.until = task.until  # Set by the user's own command line, when queued.
         executor.on_free_wait = lambda until: self.store.set_wait(task.id, self.owner, until)
         executor.task_id = task.id
+        executor.park_unattended = self.park
+        executor.grant = lambda refusal: self.store.use_grant(task.id, fingerprint(refusal))
         if self.on_started is not None:
             self.on_started(task, executor)
         execution = asyncio.ensure_future(
@@ -140,6 +146,15 @@ class TaskWorker:
             raise
 
         error: Optional[str] = None
+        parked = getattr(executor, "parked", None)
+        if parked and not self._applied(executor):
+            if self.store.park_for_you(task.id, self.owner, parked):
+                self.spent_usd += self._spent(executor)
+                return self.store.get(task.id)
+        if stopped and not self._applied(executor) and self.store.park(task.id, self.owner):
+            # Paused by the user: nothing was written, so the task waits and runs again on resume.
+            self.spent_usd += self._spent(executor)
+            return self.store.get(task.id)
         if self._applied(executor):
             status = SUCCEEDED
         elif stopped or execution.cancelled():
@@ -168,6 +183,11 @@ class TaskWorker:
         if self.notifier is not None:
             self.notifier.task_ended(record)
         return record
+
+    def _spent(self, executor: Any) -> float:
+        """What the attempt cost so far, so that a paused task still counts in the budget."""
+        outcome = self._outcome(executor)
+        return float(outcome.to_dict().get("cost_usd", 0.0)) if outcome is not None else 0.0
 
     @staticmethod
     def _outcome(executor: Any) -> Any:

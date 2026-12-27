@@ -140,7 +140,7 @@ ACTIONS: Dict[str, Action] = {
     "watch": Action("/when", "", ASK, "on news: checks, pr 12, file x -> request", True),
     "watch_do": Action("/when", "", ASK, "", True, small_only=True),
     "watch_stop": Action("/when", "stop", ASK, "", small_only=True),
-    "goal": Action("/goal", "", ASK, "work until command passes: cmd -- task", True),
+    "goal": Action("/goal", "", ASK, "work until a command passes: cmd -- task, or an aim", True),
     "recipe": Action("/recipe", "", ASK, "", True),
     "recipe_new": Action("/recipe", "new ", ASK, "", True, small_only=True),
     "recipe_go_on": Action("/recipe", "continue", ASK, "", small_only=True),
@@ -160,6 +160,12 @@ ACTIONS: Dict[str, Action] = {
     "work": Action("/work", "", ASK, "run queued tasks: how many", True),
     "queue_add": Action("/queue", "add ", ASK, "task", True),
     "queue_cancel": Action("/queue", "cancel ", ASK, "number", True),
+    "queue_pause": Action("/queue", "pause ", ASK, "number", True),
+    "ask_me": Action(
+        "/ask-me", "", ASK, "ask one question at a time until the task is clear", True
+    ),
+    "spec_from": Action("/spec", "from ", ASK, "a whole spec from one sentence", True),
+    "queue_resume": Action("/queue", "resume ", ASK, "number", True),
     "remember": Action("/remember", "", ASK, "note", True),
     "model": Action("/model", "", ASK, "model: id or free", True),
     "mode_ask": Action("/mode", "ask", ASK, "ask before edits"),
@@ -177,8 +183,10 @@ def problem(name: str, argument: str) -> str:
         return f"unknown action {name!r}; choose one of the listed actions"
     if "\n" in argument or "\r" in argument:
         return "the argument must be one line"
-    if name == "goal" and not all(part.strip() for part in argument.partition(" -- ")):
-        return "goal needs the command that must pass, then the task: pytest -q -- fix the tests"
+    if name == "goal":  # Words without " -- " are an aim; a separator needs its command first.
+        padded = f" {argument.strip()} "
+        if not argument.strip() or (" -- " in padded and not padded.partition(" -- ")[0].strip()):
+            return "goal needs what must be true, such as the tests pass, or: pytest -q -- fix them"
     if name == "loop":
         interval, _, request = argument.partition(" ")
         try:

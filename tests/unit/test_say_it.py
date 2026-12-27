@@ -280,8 +280,8 @@ def test_a_coding_turn_in_the_console_is_unchanged(project):  # noqa: F811
     assert "return sum(items)" in (project / "cart.py").read_text(encoding="utf-8")
 
 
-def test_a_goal_needs_its_command():
-    assert actions.problem("goal", "keep going until the tests pass")
+def test_a_goal_needs_what_must_be_true_or_its_command():
+    assert not actions.problem("goal", "keep going until the tests pass")
     assert actions.problem("goal", " -- fix them") and actions.problem("goal", "")
     assert not actions.problem("goal", "pytest -q -- fix them")
 

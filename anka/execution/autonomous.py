@@ -53,6 +53,7 @@ from anka.execution.changes import FileChange, as_patch, decides_tests, is_test_
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.followup import LastTask, new_id, recall, remember
 from anka.execution.lane import Lane
+from anka.execution.parking import ParkRequested
 from anka.execution.schema import mismatches, read_reply
 from anka.execution.threads import in_thread
 from anka.execution.trajectory import (
@@ -364,6 +365,10 @@ class Try:
                 self.outcome, request, unattended, self.model
             )
             self.grade, self.why = self.executor._grade(self.outcome, self.changes)
+        except (
+            ParkRequested
+        ):  # The run waits for the user; no handler may turn that into a failure.
+            raise
         except Exception as exc:  # Such as the budget: the other tries go on without it.
             self.error = exc
         finally:
@@ -466,6 +471,10 @@ class AutonomousExecutor:
         self.strict = False
         # A repeated task, such as "fix what broke", often finds nothing to do.
         self.nothing_is_fine = False
+        # Set by the worker: an action that needs the user parks the run, and a grant lets one go.
+        self.park_unattended = False
+        self.grant: Optional[Callable[[Dict[str, str]], bool]] = None
+        self.parked: Optional[Dict[str, str]] = None  # What the user must allow, when parked.
         self.attempts = config.unattended.attempts
         # Takes over from the second attempt on; empty means the same model again.
         self.retry_model = config.unattended.retry_model
@@ -542,6 +551,13 @@ class AutonomousExecutor:
             return await self._run_task(
                 user_prompt, approval_mode, max_budget_usd, images, follow_up
             )
+        except ParkRequested as exc:
+            # The work of this attempt is not applied; the run waits for the user's answer.
+            self.parked = exc.refusal
+            if self.last_outcome is not None:
+                self.last_outcome.status, self.last_outcome.failure = "waiting", "waiting"
+                self.last_outcome.error = "Waiting for you: " + exc.refusal.get("text", "")[:200]
+            return False
         except (
             BaseException
         ):  # Ctrl+C, a cancelled timeout: the steps file still says how it ended.
@@ -579,6 +595,10 @@ class AutonomousExecutor:
             if told.context:
                 user_prompt = f"{user_prompt}\n\n{hook_note(told.context)}"
             await self._in_time(self._execute(outcome, user_prompt, approval_mode.lower()))
+        except (
+            ParkRequested
+        ):  # The run waits for the user; no handler may turn that into a failure.
+            raise
         except Exception as exc:
             outcome.status = "failed"
             outcome.error = str(exc) or type(exc).__name__
@@ -828,6 +848,10 @@ class AutonomousExecutor:
                 if not left and best is None:
                     raise
                 changes, grade, why, gave_up = [], "fails", str(exc), True
+            except (
+                ParkRequested
+            ):  # The run waits for the user; no handler may turn that into a failure.
+                raise
             except Exception as exc:
                 # A try that cannot run ends the tries; a kept try that did not fail is delivered.
                 if best is None or best[0] == GRADES.index("fails"):
@@ -910,6 +934,10 @@ class AutonomousExecutor:
         else:
             try:
                 winner, reason = await self._best_try(tries, known)
+            except (
+                ParkRequested
+            ):  # The run waits for the user; no handler may turn that into a failure.
+                raise
             except Exception:  # Nothing is delivered, but the table still says what happened.
                 outcome.race = {"tries": [item.row() for item in tries], "delivered": None}
                 self.console.print(self._race_table(tries))
@@ -1272,6 +1300,8 @@ class AutonomousExecutor:
             # A model named on the command line stays for every job of this run.
             agent.model_pinned = bool(self.model_name)
             agent.toolbox.project = self.project
+            agent.toolbox.park_unattended = self.park_unattended
+            agent.toolbox.grant = self.grant
             # What the project itself hides may be in a file that the copy does not have.
             agent.toolbox.private += patterns_for(self.project)
             self.validator.project = self.project
@@ -1331,6 +1361,10 @@ class AutonomousExecutor:
         while True:
             try:
                 turn = await agent.run(request, model=model, mode=UNATTENDED, images=self.images)
+            except (
+                ParkRequested
+            ):  # The run waits for the user; no handler may turn that into a failure.
+                raise
             except Exception as exc:
                 if good is None:
                     raise
@@ -1494,6 +1528,10 @@ class AutonomousExecutor:
 
         try:
             found = await examples.check(self.validator, changes, asked, ask)
+        except (
+            ParkRequested
+        ):  # The run waits for the user; no handler may turn that into a failure.
+            raise
         except Exception:
             return None
         if found.tried:

@@ -59,6 +59,7 @@ from anka.agent.research import (
     MAX_QUESTIONS,
     HelperEvents,
 )
+from anka.agent.silence import SilenceWatch
 from anka.agent.skills import find_skills
 from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists, grant
 from anka.agent.stuck import StuckWatch
@@ -733,15 +734,15 @@ class Agent:
         if own:
             self._offer_remember(request)
         try:
-            await self._loop(request, model, turn, report)
+            await self._watched(request, model, turn, report)
             went_on = 0
             while own and (reason := await self._tell_done(turn, report, went_on)):
                 went_on += 1
                 self._add(MessageRole.USER, go_on_request(reason))
-                await self._loop(request, model, turn, report)
+                await self._watched(request, model, turn, report)
             # Helpers still working are waited for; the agent then answers again with them.
             while await self._helpers_before_answer():
-                await self._loop(request, model, turn, report)
+                await self._watched(request, model, turn, report)
             await self._settle_background()
         finally:
             await self.toolbox.stop_background()  # Stopped or failed: nothing goes on writing.
@@ -1149,6 +1150,19 @@ class Agent:
         self.events.working("Starting MCP servers")
         for problem in await hub.start():
             self.events.notice(f"MCP server {problem}")
+
+    async def _watched(
+        self, request: str, model: str, turn: TurnContext, report: TurnReport
+    ) -> None:
+        """The loop, with a watch that tells the user when nothing has come for a long time."""
+        quiet = SilenceWatch(self.events)
+        real, self.events = self.events, quiet.view()
+        notice = asyncio.ensure_future(quiet.run())
+        try:
+            await self._loop(request, model, turn, report)
+        finally:
+            notice.cancel()
+            self.events = real
 
     async def _loop(self, request: str, model: str, turn: TurnContext, report: TurnReport) -> None:
         repeats: Dict[str, int] = {}

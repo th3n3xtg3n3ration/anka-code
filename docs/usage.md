@@ -126,6 +126,7 @@ Each step appears above a prompt that stays open.
 | --- | --- |
 | `Enter` while Anka works | Add to the request, read at Anka's next step. A message that says something for later conversations ("from now on", "never", "bundan sonra") is offered once as `/remember` |
 | `Esc` | Stop the current work |
+| (no key) | After two minutes with no news from the model or its tools, Anka says once that the run may be stuck: wait, or press `Esc`. The notice comes again only after new news and new silence |
 | `Shift+Tab` | Ask before edits, edit without asking, or plan only |
 | `/` | The most used commands; type a word after it to find one by what it does, in English or Turkish (`/back` and `/geri` find `/undo` and `/rewind`); `Tab` or `Enter` inserts, `Esc` closes |
 | `?` in an empty box | The keys, in place of the commands; any key closes the list and is kept |
@@ -152,6 +153,8 @@ Each step appears above a prompt that stays open.
 | --- | --- |
 | `/plan [request]` | Think a change through first, without touching files |
 | `/spec [new\|list\|run\|check] …` | Requirements, design, and tasks as files, and working through them; `check` tests each requirement; see below |
+| `/spec quick <name> <idea>` or `/spec from <sentence>` | Write the whole spec (requirements, design, tasks) in one model reply. Anka shows the three files and asks once; yes writes them, no writes nothing. `/spec from` takes the name from the first plain words of the sentence, such as "write the whole spec for a notes app" gives `notes-app`. `--design <file>` gives a text design file of the project as data; pictures are not read yet. Never overwrites a spec that has files |
+| `/ask-me <task>` | Asks one question at a time in the question box, with the advice selected; Enter takes it, a number or words answer it, "enough" or Esc ends the questions. Then the task goes on with the answers. Questions the code can answer are not asked. At most five |
 | `/review [branch] [focus]` | Look for bugs in the uncommitted changes, or in all since a branch |
 | `/commit [hint]` | Commit the current changes with a fitting message |
 | `/pr [hint]` | Open a pull request for the work on this branch |
@@ -164,7 +167,8 @@ Each step appears above a prompt that stays open.
 | `/loop <5m> <request>` | Run a request again on a timer; `/loop` lists them, `/loop stop` ends it |
 | `/when <what> -> <request>` | Look at checks, a pull request, a file or a command from time to time; start the request when it changes; `/when stop` ends it |
 | `/always [add\|log\|pause\|resume\|remove] …` | Work at set times, also when this console is closed: `/always add at 09:00 mon-fri run the tests`; `/always` lists it |
-| `/goal <command> [-- task]` | Keep working until a command of yours succeeds; `/goal` shows it, `/goal clear` drops it |
+| `/goal <command> -- <task>` | Keep working until a command of yours succeeds; `/goal` shows it, `/goal clear` drops it |
+| `/goal <aim>` | A rough aim, without ` -- `, becomes one checkable sentence and one command. The command runs once in the sandbox and must fail now; then one yes starts the goal. A refused command, one that already passes, or one that could not run is never a goal |
 | `/diff` | Show uncommitted changes |
 | `/guide` | Changed files in reading order; `/guide mark FILE` remembers one as seen |
 | `/scan` | Scans the whole project: the rules, then the model judges each place; `/scan --no-model` runs only the rules |
@@ -201,7 +205,7 @@ Each step appears above a prompt that stays open.
 | `/btw <question>` | A quick question about this conversation, with no tools. The answer is printed and not kept; its tokens count in `/usage` |
 | `/context` | Where the tokens of the next request go: prompt, instruction files, skills, tools, MCP tools, conversation. The split is an estimate |
 | `/clear` | Clear the screen |
-| `/queue [add\|every\|cancel] …` | List tasks for later, or add, repeat or cancel one |
+| `/queue [add\|every\|cancel\|pause\|resume] …` | List tasks for later, or add, repeat or cancel one; `pause` holds a queued task or stops a running one until `resume` puts it back, with nothing written |
 | `/work [1-8]` | Work through the queue without questions |
 | `/away [since]` | What finished, was decided, or waits for you since your last request, or since `3h`, `2d`, `yesterday` |
 | `/all` | Every conversation and task on this computer: what runs, what waits (first), what ended in the last 24 hours. Enter on a finished conversation of this project goes on with it |
@@ -283,6 +287,24 @@ the model applies a finished one with `apply_delegated`: each file goes through 
 same approval as an edit, and the usual undo works. A file that changed in the project
 since the copy was made, by you or by another sub-agent, is refused. A task that the same request already gave to a sub-agent, or the whole request handed over before the agent looked at anything, is refused with what to do instead; an empty task is refused too.
 `/agents` lists this session's sub-agents with their status. Press Esc to stop them all.
+
+### Plans: comment, then go
+
+`/plan <request>`, or Shift+Tab to plan mode, makes a plan and changes nothing. Under the
+plan its numbered steps are listed, and the box waits for you:
+
+- a line that starts with a step number, such as `2: keep the old name`, is a comment on
+  that step; any other line is a comment on the whole plan. Anka makes the plan again from
+  your comments, each one quoted as you wrote it;
+- Enter, `go`, `başla` or `uygula` carries the plan out, in the mode you had before plan mode;
+- Esc leaves the plan. Nothing is changed, and the mode goes back with one line that says so.
+
+A go holds only for the plan on the screen: a plan that changed after it needs a new go.
+Switching the mode with `/mode` or Shift+Tab drops an open plan without any work.
+
+The desktop window and editors (ACP) work the same way. Under a finished plan the window shows
+one "Carry out" button, which sends `go`; in an editor, the message `go`, `başla` or `uygula`
+does it. A comment is any other message.
 
 ### Finding and going on with conversations
 
@@ -727,6 +749,8 @@ sandbox, so nothing can be downloaded or installed.
 | `anka mcp login <server>`, `anka mcp logout <server>` | Sign in to an MCP server on the network, or forget the sign-in |
 | `anka queue add "<task>"` | Queue a task for `anka work`. Options: `--budget`, `--every`, `--until`, `--root` |
 | `anka queue list`, `anka queue show <id>`, `anka queue cancel <id>` | List recent tasks, show one task as JSON, or cancel it. `list` takes `--root` |
+| `anka queue answer <id> yes` or `no` | For a task that waits for you: `yes` allows its one action (a command outside the sandbox, or a rule that asks) and queues the task again; `no` cancels it. The allowance lasts one use and a day, and is void when the task is cancelled. Only your own command line and console answer; a page, a tool or a helper cannot |
+| `anka queue pause <id>`, `anka queue resume <id>` | Hold a task, or stop a running one before it writes anything, and put it back in the queue later. Its attempt does not count; the steps it finished are not kept, so it starts again from the beginning |
 | `anka --worktree [NAME]` | Start the console in its own Git worktree and branch, see below |
 | `anka worktree list`, `anka worktree remove NAME` | List the worktrees of consoles, or remove one that has nothing left in it |
 | `anka worktree together [NAME...] [--bring-in \| --remove]` | Try copies together on one result; bring them in as uncommitted changes, or remove brought copies |
@@ -1226,8 +1250,14 @@ a daily time at its hour.
 
 ### Goal: work until a command succeeds
 
-In the console, `/goal <command> [-- task]` sends requests until the command exits
-with 0. After each turn the command runs on a copy of the project; otherwise its
+In the console, `/goal <command> -- <task>` sends requests until the command exits
+with 0. `/goal <command> --` runs the command with no task of its own.
+
+`/goal <aim>` takes the words without ` -- ` as a rough aim. The model turns it into one
+sentence and one command; the command runs once in the sandbox and must fail now, and
+then one yes starts the goal. A command that already passes, one that could not run, or
+one that the danger rules refuse is never a goal. Without a project test command, a
+sentence such as "keep at it until it works" goes the same way. After each turn the command runs on a copy of the project; otherwise its
 last output becomes the next request. You type the goal yourself: the model cannot
 set or change it.
 
@@ -1894,6 +1924,8 @@ are used up until 03:00. Going on with Google Gemini, also free." When every agr
 rests, the console waits until the first one comes back, and Esc stops the wait. An unattended
 task waits too, up to `unattended.wait_for_free_hours` (12 by default; 0 means it does not wait);
 a queued task shows "waits for free requests until 03:00" in `/queue`.
+
+With `unattended.ask` set to `park`, an unattended task that meets a command outside the sandbox waits for you instead of being refused: `anka queue answer <id> yes` allows that one action, `no` cancels the task. The default, `refuse`, goes on without it and says so.
 
 `/model` lists "Free models, one after another" as one choice, and `/model free` picks it;
 `/status` and `anka doctor` say which source works now. A source without a key is not used:

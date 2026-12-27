@@ -129,9 +129,9 @@ COMMAND_LIST = (
     ),
     Command(
         "/goal",
-        "Keep working until a command of yours succeeds",
+        "Keep working until a command of yours succeeds, or until a rough aim is met: it becomes one checkable goal first",
         "Work",
-        "[command] [-- task] | clear",
+        "[command -- task | aim | clear]",
     ),
     Command("/diff", "Show uncommitted changes", "Project", anytime=True),
     Command(
@@ -220,6 +220,12 @@ COMMAND_LIST = (
         "Ask on the side with all that is known; /side back returns, /side drop leaves nothing",
         "Conversation",
         "[question | back | drop]",
+    ),
+    Command(
+        "/ask-me",
+        "Ask one question at a time until the task is clear; enough ends it, then the task goes on",
+        "Work",
+        "[task]",
     ),
     Command("/ways", "Compare the two ways: the main folder and the copy", "Conversation"),
     Command("/keep", "Bring the copy's result into the main folder", "Conversation"),

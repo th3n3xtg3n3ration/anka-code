@@ -207,6 +207,9 @@ class UnattendedConfig(BaseModel):
     trajectories: bool = False
     # Hours a task waits when every free model rests; 0 means it does not wait at all.
     wait_for_free_hours: float = Field(default=12.0, ge=0, le=168)
+    # What an unattended task does when an action needs the user: "refuse" it and go on
+    # without it, or "park" the task until the user answers (anka queue answer).
+    ask: str = Field(default="refuse", pattern="^(refuse|park)$")
 
 
 class AgentsConfig(BaseModel):

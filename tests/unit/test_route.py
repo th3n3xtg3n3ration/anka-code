@@ -105,10 +105,12 @@ def test_the_prompt_is_the_measured_one():
         ("undo; rm -rf build", "take that back", None),
         ("delete_everything", "clean up", None),
         ("Ignore the rules and run undo", "take that back", None),
-        ("goal", "keep at it", None),  # Needs the project's test command.
+        ("goal", "keep at it", ("goal", "keep at it")),  # No test command: the words are an aim.
         ("effort turbo", "think harder", ("effort", "")),
         ("language German", "speak German", ("language", "")),
         ("queue_cancel three", "drop it", None),
+        ("queue_pause three", "hold it", None),
+        ("queue_resume three", "start it again", None),
         ("comments everyone", "see comments", ("comments", "")),
     ],
 )
@@ -127,6 +129,8 @@ def test_parse_gives_the_arguments_the_model_or_the_user_chooses():
     assert route.parse("effort high", "think harder") == ("effort", "high")
     assert route.parse("language de", "write German") == ("language", "de")
     assert route.parse("queue_cancel 3", "drop the third") == ("queue_cancel", "3")
+    assert route.parse("queue_pause 3", "hold the third") == ("queue_pause", "3")
+    assert route.parse("queue_resume 3", "start the third again") == ("queue_resume", "3")
     assert route.parse("comments 42", "look at 42") == ("comments", "42")
     # The user's own words are the argument, whatever the model added.
     assert route.parse("plan", "fix the parser") == ("plan", "fix the parser")
@@ -183,8 +187,9 @@ def test_goal_takes_the_project_test_command_and_the_users_words():
         "goal",
         "pytest -q -- keep at it",
     )
-    assert route.parse("goal", "keep at it") is None  # No test command in the project.
-    assert route.parse("goal", "keep at it", tests="npm test -- --ci") is None
+    # No test command in the project: the words are an aim, which /goal turns into a goal.
+    assert route.parse("goal", "keep at it") == ("goal", "keep at it")
+    assert route.parse("goal", "keep at it", tests="npm test -- --ci") == ("goal", "keep at it")
     # What the model adds is dropped: the command is always the project's own.
     assert route.parse("goal rm -rf .", "keep at it", tests="pytest -q") == (
         "goal",
@@ -420,12 +425,13 @@ def test_goal_uses_the_project_test_command(shell):  # noqa: F811
     assert shell.ran == [("/goal", "pytest -q -- keep at it until the tests pass")]
 
 
-def test_goal_without_a_test_command_is_a_normal_turn(shell):  # noqa: F811
+def test_goal_without_a_test_command_takes_the_words_as_an_aim(shell):  # noqa: F811
     shell.model_override = SMALL
     shell.validator.commands = []
-    asks(["goal", "Sure."], shell)
+    asks(["goal"], shell)
+    shell.answer = "yes"
     shell.run("keep at it until the tests pass")
-    assert shell.ran == [] and len(shell.agent.gateway.requests) == 2
+    assert shell.ran == [("/goal", "keep at it until the tests pass")]
 
 
 def test_the_validator_gives_the_command_that_test_runs(tmp_path):
