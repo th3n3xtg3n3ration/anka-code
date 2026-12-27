@@ -496,7 +496,7 @@ class Toolbox(WorkspaceTools):
         self.only: Optional[Sequence[str]] = None
         self.skills: Dict[str, Skill] = {}
         self.specialists: Dict[str, Specialist] = {}
-        self.ask_specialist: Optional[Callable[[Specialist, str], Awaitable[str]]] = None
+        self.ask_specialist: Optional[Callable[[Specialist, str, bool], Awaitable[str]]] = None
         # Starts a sub-agent and returns its report; only the top-level agent has one.
         self.delegate: Optional[Callable[[List[Dict[str, Any]]], Awaitable[str]]] = None
         # How many tasks one call may give; the agent sets it from the user's agents.at_once.
@@ -2448,7 +2448,10 @@ class Toolbox(WorkspaceTools):
             raise ToolError(f"there is no agent {args['agent']}")
         if not task:
             raise ToolError("the task must not be empty")
-        return ToolOutcome(await self.ask_specialist(agent, task), note=f"{agent.name}: {task}")
+        # false, no and 0 (small models write them so) ask for the answer later; the rest waits.
+        wait = str(args.get("wait", True)).strip().lower() not in ("false", "no", "0")
+        answer = await self.ask_specialist(agent, task, wait)
+        return ToolOutcome(answer, note=f"{agent.name}: {task}")
 
     async def _delegate_task(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         tasks = parse_tasks(args, self.specialists, self.task_limit)

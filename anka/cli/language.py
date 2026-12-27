@@ -684,6 +684,8 @@ TURKISH: Dict[str, str] = {
     "No sub-agents in this session yet. The model starts one with delegate": "Bu oturumda henüz alt ajan yok. Model bunu delegate ile başlatır",
     "Sub-agent {number} started ({mode}): {task}": "Alt ajan {number} başladı ({mode}): {task}",
     "Sub-agent {number} finished: {status}": "Alt ajan {number} bitti: {status}",
+    "{name} is working in the background": "{name} arka planda çalışıyor",
+    "{name} is done": "{name} bitti",
     "read": "oku",
     "write": "yaz",
     "done": "bitti",

@@ -93,6 +93,11 @@ def specialist_spec(agents: Sequence[Specialist]) -> Dict[str, Any]:
             "properties": {
                 "agent": {"type": "string", "enum": [item.name for item in agents]},
                 "task": {"type": "string", "description": "What to do, with all it must know"},
+                "wait": {
+                    "type": "boolean",
+                    "description": "false: keep working meanwhile; the answer comes as a message "
+                    "when ready. Default true: wait for the answer now.",
+                },
             },
             "required": ["agent", "task"],
         },
