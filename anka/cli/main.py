@@ -48,6 +48,7 @@ from anka.cli import (
     bug_report,
     changes,
     copy_cmd,
+    experiments,
     language,
     log_cmd,
     outdated,
@@ -2290,6 +2291,15 @@ if HAS_TYPER:
             typer.echo(printable(str(exc)), err=True)
             raise typer.Exit(1) from None
         typer.echo(t("Report written: {path}", path=target))
+
+    @app.command("experiments")
+    def experiments_cmd() -> None:
+        """Parts still being tried, and whether each is on. Turn one on with `/config experiments.NAME on`."""
+        found = experiments.rows(ConfigManager().load_config())
+        if not found:
+            typer.echo(t("No experiment is in progress."))
+        for name, on, text in found:
+            typer.echo(f"{name}: {t('on') if on else t('off')}  {t(text)}")
 
     @app.command("changes")
     def changes_cmd(

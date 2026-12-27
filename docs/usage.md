@@ -2318,6 +2318,9 @@ still hold a default an earlier version had. Only an exact match counts, so `tru
 The list is empty today: no default of a current setting has changed yet. It lists nothing else and changes
 nothing; a broken settings file is named and the command exits with 1.
 
+`anka experiments` lists the parts still being tried and whether each is on. A part is off until you turn it on
+with `/config experiments.NAME on`; a name that is not listed is refused. Today no part is in progress.
+
 `anka changes [VERSION]` prints the notes of one release, `0.38.0` or `v0.38.0`, or of the newest one
 when no version is given. It exits with 1 for an unknown version and lists the known ones. The notes come
 from `CHANGELOG.md` of the repository; an installed copy without it names the web page instead.

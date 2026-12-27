@@ -266,6 +266,13 @@ class CopyConfig(BaseModel):
     files: List[str] = Field(default_factory=list)
 
 
+class ExperimentsConfig(BaseModel):
+    """Parts still being tried. Each one is a field with a description and is off until the user
+    turns it on with `/config experiments.NAME on`; a new part is added here first."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class AnkaCLIConfig(BaseModel):
     """Root configuration schema for anka.yaml."""
 
@@ -305,6 +312,7 @@ class AnkaCLIConfig(BaseModel):
     appearance: Literal["system", "dark", "light"] = "system"
     # How much Anka writes to anka.log: errors, warnings (the default) or info; read at each start.
     log_detail: Literal["errors", "warnings", "info"] = "warnings"
+    experiments: ExperimentsConfig = Field(default_factory=ExperimentsConfig)
     # How the input box edits: as usual, or with vim keys (the box then says INSERT or NORMAL).
     editing: Literal["normal", "vim"] = "normal"
     unattended: UnattendedConfig = Field(default_factory=UnattendedConfig)
@@ -390,6 +398,7 @@ class AnkaCLIConfig(BaseModel):
 PERSONAL_SETTINGS = (
     "endpoints",
     "log_detail",
+    "experiments",
     "fallback_models",
     "models",
     "mcp_servers",

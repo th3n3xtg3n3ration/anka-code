@@ -144,7 +144,9 @@ def test_errors_detail_leaves_out_warnings(tmp_path):
     assert "an error" in text
 
 
-@pytest.mark.parametrize("text", ["log_detail: loud\n", "log_detail: [1]\n", "[unclosed\n", "- a list\n"])
+@pytest.mark.parametrize(
+    "text", ["log_detail: loud\n", "log_detail: [1]\n", "[unclosed\n", "- a list\n"]
+)
 def test_a_wrong_or_broken_setting_keeps_the_default(tmp_path, text):
     _settings(tmp_path, text)
     assert log_cmd.detail() == logging.WARNING
