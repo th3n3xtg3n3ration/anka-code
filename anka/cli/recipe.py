@@ -35,6 +35,10 @@ from anka.gateway import free as free_models
 from anka.gateway.router import FREE_MODEL
 
 NOTHING_TO_CONTINUE = "Nothing was run of {name} in this folder: run it first"
+AGAIN_PLAN = (
+    "Run again: steps {steps}. Their kept changes are taken back first; the others stay done."
+)
+NOTHING_AGAIN = "No step failed or changed since it was done: nothing to run again."
 CHANGED = (
     "The recipe's text or its files changed since the last run; the steps done keep their results."  # noqa: E501
 )
@@ -225,6 +229,7 @@ async def carry_out(
     require_tests: bool = True,
     gateway: Any = None,
     runner: Optional[Runner] = None,
+    again: bool = False,
 ) -> Report:
     """Run the steps that are not done; the console and the command line both come here."""
     agents = check_agents(recipe, workspace)
@@ -255,6 +260,12 @@ async def carry_out(
         else:
             console.print(Text(t(RETRY, number=step.number), LOOK.warn))
 
+    if again:
+        try:
+            recipes.again(recipe, progress, runner)
+        except RecipeError:
+            recipes.save_progress(workspace, progress)  # What was taken back stays taken back.
+            raise
     recipes.save_progress(workspace, progress)
     return await recipes.run(recipe, progress, runner, budget, save, announce)
 
@@ -392,7 +403,7 @@ async def write_recipe(ask: Callable[[str, str], Any], what: str, root: Path) ->
 
 
 # Words that mean something else after /recipe.
-RESERVED = ("list", "check", "continue", "new")
+RESERVED = ("list", "check", "continue", "new", "again")
 
 
 def _slug(words: str) -> str:
@@ -504,6 +515,22 @@ def add_commands(
         """Carry out a recipe's steps after you say yes to the plan; a stopped run may go on."""
         _run(name, given, yes, budget, model, allow_untested, root, resume=False)
 
+    @recipe_app.command("again")
+    def recipe_again_cmd(
+        name: str,
+        yes: bool = typer.Option(False, "--yes", help="Go on without asking"),  # noqa: B008
+        budget: Optional[float] = typer.Option(  # noqa: B008
+            None, "--budget", "-b", help="Max budget in USD for the run"
+        ),
+        allow_untested: bool = typer.Option(  # noqa: B008
+            False, "--allow-untested", help="Apply what no test checks"
+        ),
+        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),  # noqa: B008
+        root: Optional[Path] = root_option,
+    ) -> None:
+        """Run again the failed step and the steps after it or waiting for it; passed steps stay."""
+        _run(name, [], yes, budget, model, allow_untested, root, resume=True, again=True)
+
     @recipe_app.command("continue")
     def recipe_continue_cmd(
         name: str,
@@ -529,6 +556,7 @@ def add_commands(
         allow_untested: bool,
         root: Optional[Path],
         resume: bool,
+        again: bool = False,
     ) -> None:
         console, workspace = Console(), resolve_workspace(root)
         try:
@@ -538,6 +566,12 @@ def add_commands(
             recipe, progress = prepare(console, workspace, name, given, resume, yes)
             check_agents(recipe, workspace)
             show_plan(console, recipe, progress)
+            if again:
+                planned = recipes.plan_again(recipe, progress)
+                if not planned:
+                    console.print(Text(t(NOTHING_AGAIN), LOOK.good))
+                    return
+                console.print(Text(t(AGAIN_PLAN, steps=", ".join(planned)), LOOK.warn))
             gateway = make_gateway()
             shown = model or gateway.default_model()
             money = recipe_money(gateway, recipe, shown, workspace)
@@ -553,6 +587,7 @@ def add_commands(
                     model=model,
                     require_tests=not allow_untested,
                     gateway=gateway,
+                    again=again,
                 )
             )
         except RecipeError as exc:

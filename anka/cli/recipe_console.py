@@ -49,6 +49,8 @@ async def command(shell: Any, argument: str) -> None:
         await _continue(shell, words[1] if len(words) > 1 else "")
     elif head == "new":
         await _new(shell, argument.strip()[len("new") :].strip())
+    elif len(words) == 2 and words[1] == "again":
+        await _again(shell, head)
     elif head.startswith(("/", "-")):
         raise RuntimeError(t(USAGE))
     else:
@@ -104,6 +106,14 @@ async def _continue(shell: Any, name: str) -> None:
     await _go(shell, recipe, stored, from_stored=True)
 
 
+async def _again(shell: Any, name: str) -> None:
+    recipe = _load(shell, name)
+    stored = recipes.load_progress(shell.root_path, name)
+    if stored is None:
+        raise RuntimeError(t(cli.NOTHING_TO_CONTINUE, name=name))
+    await _go(shell, recipe, stored, from_stored=True, again=True)
+
+
 async def _start(shell: Any, name: str, words: List[str]) -> None:
     recipe = _load(shell, name)
     stored = recipes.load_progress(shell.root_path, name)
@@ -138,15 +148,27 @@ async def _inputs(shell: Any, recipe: Recipe, words: List[str]) -> Optional[dict
     return values
 
 
-async def _go(shell: Any, recipe: Recipe, progress: Progress, from_stored: bool) -> None:
+async def _go(
+    shell: Any, recipe: Recipe, progress: Progress, from_stored: bool, again: bool = False
+) -> None:
     stale = progress.digest != recipe.digest or recipes.files_changed(shell.root_path, progress)
     if from_stored and stale:
         shell.console.print(Text(t(cli.CHANGED), LOOK.warn))
         progress.digest = recipe.digest
-    writers = any(not step.reader for step in recipe.steps if step.number not in progress.done)
+    planned = recipes.plan_again(recipe, progress) if again else []
+    if again and not planned:
+        shell.console.print(Text(t(cli.NOTHING_AGAIN), LOOK.good))
+        return
+    writers = any(
+        not step.reader
+        for step in recipe.steps
+        if step.number not in progress.done or step.number in planned
+    )
     if writers and shell.state.mode == "plan":
         raise RuntimeError(t(PLAN_MODE))
     _show(shell, recipe, progress)
+    if planned:
+        shell.console.print(Text(t(cli.AGAIN_PLAN, steps=", ".join(planned)), LOOK.warn))
     model = shell._model_name()
     money = cli.recipe_money(shell.gateway, recipe, model, shell.root_path)
     budget = cli.budget_of(shell.root_path)
@@ -168,6 +190,7 @@ async def _go(shell: Any, recipe: Recipe, progress: Progress, from_stored: bool)
             require_tests=True,
             gateway=shell.gateway,
             runner=console_runner(shell),
+            again=again,
         )
     except BaseException:  # Esc stops here as well: what was done stays kept, nothing more.
         recipes.save_progress(shell.root_path, progress)

@@ -286,3 +286,31 @@ def test_a_small_model_names_only_recipes_that_the_user_named():
         "recipe_new",
         "write a recipe that builds the docs",
     )
+
+
+def test_again_runs_only_the_failed_step_and_those_after_it(tmp_path):
+    root = project(tmp_path)
+    shutil.copy(DOCS / "review-change.md", root / ".anka" / "recipes" / "review-change.md")
+    shell = shell_for(root, ScriptedGateway("a", "b", "c"), Screen())
+    asyncio.run(recipe_console.command(shell, "review-change the change"))
+    stored = recipes.load_progress(root, "review-change")
+    stored.done.pop("2")
+    stored.done.pop("3")
+    stored.failed = "2"
+    recipes.save_progress(root, stored)
+    again = ScriptedGateway("b2", "c2")
+    shell.gateway = again
+    asyncio.run(recipe_console.command(shell, "review-change again"))
+    assert len(again.requests) == 2  # Step 1 passed and is not started again.
+    assert set(recipes.load_progress(root, "review-change").done) == {"1", "2", "3"}
+
+
+def test_again_without_a_failed_step_says_so(tmp_path):
+    root = project(tmp_path)
+    shutil.copy(DOCS / "review-change.md", root / ".anka" / "recipes" / "review-change.md")
+    shell = shell_for(root, ScriptedGateway("a", "b", "c"), Screen())
+    asyncio.run(recipe_console.command(shell, "review-change the change"))
+    again = ScriptedGateway()
+    shell.gateway = again
+    asyncio.run(recipe_console.command(shell, "review-change again"))
+    assert again.requests == []
