@@ -56,6 +56,7 @@ from anka.agent import (
     questions,
     quick_spec,
     specs,
+    talk,
     trust,
 )
 from anka.agent.danger import ADMIN_LINE, refusal, started_as_admin
@@ -440,6 +441,7 @@ class AnkaInteractiveShell:
         self._pointed: Optional[Tuple[point.Mark, str]] = None
         self._point_waiting = False
         self._work: Optional[asyncio.Task[None]] = None
+        self._stopped_by_word = False  # The stop of the work was a word typed, not Esc: said so.
         self._inbox: Optional[asyncio.Queue[str]] = None
         # The /loop timer, and the task that hands its request to the console.
         self._timer: Optional[TimedLoop] = None
@@ -582,6 +584,10 @@ class AnkaInteractiveShell:
                 self._inbox.put_nowait(item)
 
     def _submitted(self, text: str) -> None:
+        if self._work is not None and talk.is_stop(text):
+            # A stop word is what Esc does: the work stops, what was done is kept, the word is not.
+            self._stopped_by_word = self._interrupt()
+            return
         if not text.startswith(("/", "!")):
             away.note_visit(self.root_path)  # The last request is when the user was last here.
         command = resolve_command(text.partition(" ")[0])
@@ -621,7 +627,13 @@ class AnkaInteractiveShell:
                 raise
             # Only the current work stops; the console itself stays open.
             self.view.end()
-            self.console.print(f"\n[{LOOK.warn}]{t('Stopped')}.[/{LOOK.warn}]")
+            words = (
+                t("Stopped at your word. What was done is kept.")
+                if self._stopped_by_word
+                else f"{t('Stopped')}."
+            )
+            self._stopped_by_word = False
+            self.console.print(f"\n[{LOOK.warn}]{words}[/{LOOK.warn}]")
             self.screen.outcome = Status("waiting", "Stopped")
         except Exception as exc:
             self._show_error(exc)

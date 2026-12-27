@@ -3047,6 +3047,14 @@
     if (input.value.trim() === text) input.value = ''
     fitBox(input)
     if (log.running) {
+      // Anka takes a message during its work: a stop word stops it, a question is answered at its
+      // next step, the rest goes into the request. Only a message it refuses waits here, as before.
+      const message = { type: 'user', text: text || files.map((file) => file.name).join(', ') }
+      log.items.push(message)
+      render()
+      const taken = await call('send', { conversation: id, text, attachments: files })
+      if (taken.ok) return render()
+      log.items = log.items.filter((item) => item !== message)
       const item = state.queued[id] || { text: '', files: [] }
       state.queued[id] = {
         text: [item.text, text].filter(Boolean).join('\n\n'),
