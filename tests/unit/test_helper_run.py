@@ -555,3 +555,26 @@ def test_a_cost_is_only_added_to_its_task_and_a_damaged_one_counts_as_none(root)
         document["tasks"][0]["cost"] = damaged
         store.path.write_text(json.dumps(document), encoding="utf-8")
         assert store.total_cost() == 0.0
+
+
+def test_each_helper_keeps_its_own_notes_apart_from_the_project_and_the_others(root, monkeypatch):
+    from anka.agent.notes import Notes
+
+    (root / ".anka" / "agents" / "writer.md").write_text(
+        "---\nname: writer\ndescription: Writes short notes about the project\n---\nWrite.\n",
+        encoding="utf-8",
+    )
+    HelperStore(root, "reviewer").add_note("calc.py has no tests")
+    # The project's own notes and another helper's notes do not hold it.
+    assert Notes(root).all() == []
+    assert HelperStore(root, "writer").notes() == []
+    assert HelperStore(root, "reviewer").path != Notes(root).path
+    # The reviewer's run gets its note; the writer's run does not.
+    gateway = ScriptedGateway("Checked.", "Checked.")
+    use(monkeypatch, gateway)
+    assert invoke(root, "task", "reviewer", "Check", "--yes").exit_code == 0
+    assert "calc.py has no tests" in str(gateway.requests[0])
+    gateway = ScriptedGateway("Written.", "Written.")
+    use(monkeypatch, gateway)
+    assert invoke(root, "task", "writer", "Write", "--yes").exit_code == 0
+    assert "calc.py has no tests" not in str(gateway.requests[0])
