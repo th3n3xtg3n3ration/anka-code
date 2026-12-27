@@ -15,8 +15,9 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tup
 from rich.console import Console, Group, RenderableType
 from rich.text import Text
 
-from anka.agent import hidden
+from anka.agent import answer_page, hidden
 from anka.agent.events import AgentEvents, Approval, Decision, FileChange
+from anka.agent.for_people import for_people
 from anka.agent.mcp import PREFIX
 from anka.agent.tools import ToolOutcome
 from anka.cli.free_notes import show_move
@@ -56,6 +57,8 @@ MOODS = {
     "research": "searching",
     "web_search": "searching",
     "edit_file": "writing",
+    "edit_files": "writing",
+    "rewrite_code": "writing",
     "write_file": "writing",
     "delete_file": "writing",
     "rename_symbol": "writing",
@@ -77,7 +80,12 @@ TEXT_CALL = re.compile(
     r"^\s*(?:```\w*\s*)?TOOL\s*:?\s*\{.*|<tool_call>.*|^\s*<[\u200b\s]*\uff5cDSML\uff5c.*",
     re.DOTALL | re.MULTILINE,
 )
-EDITING = {"edit_file": "Editing", "write_file": "Writing", "delete_file": "Deleting"}
+EDITING = {
+    "edit_file": "Editing",
+    "edit_files": "Editing",
+    "write_file": "Writing",
+    "delete_file": "Deleting",
+}
 KEPT = ("passed", "failed", "not run")
 PROGRAM_VERBS = {
     "start_program": "Started",
@@ -116,6 +124,12 @@ def _counted_note(note: str) -> str:
 class AgentView(AgentEvents):
     """Print finished steps above the prompt and draw the current one live."""
 
+    # Set by the console for plain_text: no bar drawn beside a diff or a question.
+    plain = False
+
+    def bar(self) -> str:
+        return "  " if self.plain else "  │ "
+
     # What the user can do meanwhile; empty where it does not apply.
     STOP_HINT = "esc stops"
     SWITCH_HINT = "/model switches"
@@ -145,6 +159,8 @@ class AgentView(AgentEvents):
         # What runs now, and what the activity line and its panel show.
         self.activity = Activity()
         self.begin()
+        # A failed check stays failed across turns, so that a later pass can say it is mended.
+        self.failed_check = False
 
     def begin(self) -> None:
         """Start showing a new turn."""
@@ -163,7 +179,11 @@ class AgentView(AgentEvents):
         # The files changed in this turn (path -> added, removed, binary), and the tests' verdict.
         self.turn_files: Dict[str, Tuple[int, int, bool]] = {}
         self.turn_tests: Tuple[str, str] = ("", "")
+        # Asked at the end of a turn for the step to offer on its line: (label, request) or None.
+        self.pick_step: Optional[Callable[[bool, bool], Optional[Tuple[str, str]]]] = None
         self.feeling, self.feeling_until = "", 0.0
+        # A quiet mood chosen by an event (done, mended), only while the user has moods on.
+        self.event, self.event_until = "", 0.0
         self._shown_change = self._shown_note = False
         self._first = True
         self._after_step = False  # Steps that follow each other stand close together.
@@ -179,6 +199,7 @@ class AgentView(AgentEvents):
         self._flush_explored()
         if self.QUIET:
             self._summary()
+        self._event("done", t("Done."))
         self.activity.end_turn()
 
     def _summary(self) -> None:
@@ -197,6 +218,9 @@ class AgentView(AgentEvents):
             return  # An answer with nothing changed or tested needs no line of its own.
         if tests:
             parts += [(" · ", LOOK.faint), (t(tests), color or LOOK.muted)]
+        step = self.pick_step(bool(self.turn_files), bool(tests)) if self.pick_step else None
+        if step:  # Tab takes the request behind the label.
+            parts += [(" · ", LOOK.faint), (t("Tab: {step}", step=step[0]), LOOK.muted)]
         parts += [(" · ", LOOK.faint), (duration(time.monotonic() - self.started), LOOK.muted)]
         self.console.print(Text.assemble(*parts), no_wrap=True, overflow="ellipsis")
 
@@ -336,7 +360,8 @@ class AgentView(AgentEvents):
         self._remember("\n".join(lines))
 
     def _remember(self, text: str) -> None:
-        self.details = [*self.details[-9:], text]
+        # What a person reads: the words written for the model are left out.
+        self.details = [*self.details[-9:], for_people(text)]
 
     def show_details(self) -> None:
         """Print the last shortened result in full."""
@@ -405,6 +430,8 @@ class AgentView(AgentEvents):
     def _print_text(self, block: str, first: bool) -> None:
         if not block.strip():
             return
+        if answer_page.has_page(block):  # A page is shown with /page, not printed as code.
+            block = answer_page.without_pages(block, t("This answer has a page: /page opens it"))
         if self.QUIET:
             rendered: RenderableType = AnswerMarkdown(block.strip("\n"))
         else:
@@ -494,7 +521,7 @@ class AgentView(AgentEvents):
                 self._headline(
                     "Researched", counted(len(questions), "{count} question", "{count} questions")
                 ),
-                *(Text(f"  │ {printable(item)}", style=LOOK.muted) for item in questions),
+                *(Text(f"{self.bar()}{printable(item)}", style=LOOK.muted) for item in questions),
             )
             self._remember(outcome.content)
         elif name in PROGRAM_VERBS and not outcome.content.startswith("Error:"):
@@ -525,13 +552,19 @@ class AgentView(AgentEvents):
                 "ask_agent": "Asked agent",
             }.get(name, name)
             if outcome.failed:
-                reason = outcome.content.splitlines()[0].replace("Error: ", "")
                 self._block(
                     self._headline(verb, subject, color=LOOK.muted, limit=100),
-                    Text(f"  ⎿ {printable(reason)}", style=LOOK.muted),
+                    *_reason_texts(outcome.content),
                 )
             elif not self.QUIET:
                 self._step(self._headline(verb, subject, limit=100))
+            self._picture_lines(outcome)
+
+    def _picture_lines(self, outcome: ToolOutcome) -> None:
+        """A picture a tool returned: its name and size. The bytes stay in the window, not on disk."""
+        for ref in outcome.picture_refs:
+            line = t("{name}, {size} bytes", name=ref["name"], size=ref["size"])
+            self._line((self.bar(), LOOK.faint), (printable(str(line)), LOOK.muted))
 
     def _finished_in_activity(self, name: str, outcome: ToolOutcome) -> None:
         detail = ""
@@ -582,12 +615,12 @@ class AgentView(AgentEvents):
             return
         lines = [line for line in printable(plain(text)).splitlines() if line.strip()]
         for line in lines[:OUTPUT_LINES]:
-            self._line(("  │ ", LOOK.faint), (line, LOOK.muted))
+            self._line((self.bar(), LOOK.faint), (line, LOOK.muted))
         hidden = len(lines) - OUTPUT_LINES
         if hidden > 0:
             hint = f" · {t(self.DETAILS_HINT)}" if self.DETAILS_HINT else ""
             more = t("… {count} more lines", count=hidden)
-            self.console.print(Text(f"  │ {more}{hint}", style=LOOK.faint))
+            self.console.print(Text(f"{self.bar()}{more}{hint}", style=LOOK.faint))
             self._remember(text)
 
     @staticmethod
@@ -640,9 +673,9 @@ class AgentView(AgentEvents):
         if hidden:
             hint = f" · {t(self.DETAILS_HINT)}" if self.DETAILS_HINT else ""
             above = t("… {count} more above", count=hidden)
-            self.console.print(Text(f"  │ {above}{hint}", style=LOOK.faint))
+            self.console.print(Text(f"{self.bar()}{above}{hint}", style=LOOK.faint))
         for line in shown:
-            self._line(("  │ ", LOOK.faint), (line, LOOK.muted))
+            self._line((self.bar(), LOOK.faint), (line, LOOK.muted))
         state = (
             t("stopped: time limit")
             if result.timed_out
@@ -697,6 +730,8 @@ class AgentView(AgentEvents):
 
     def current_mood(self, now: float) -> str:
         """What the mascot shows: a fresh result, silence, or the step in progress."""
+        if LOOK.moods and now < self.event_until:
+            return self.event
         if now < self.feeling_until:
             return self.feeling
         if self.mood in {"thinking", "writing"} and now - self.last_output > QUIET_SECONDS:
@@ -708,7 +743,19 @@ class AgentView(AgentEvents):
     def notice(self, text: str) -> None:
         self._block(Text(f"! {printable(t(text))}", style=LOOK.warn))
 
+    def _event(self, mood: str, line: str) -> None:
+        """A quiet mood and one line, when the user has moods on; nothing otherwise."""
+        if not LOOK.moods:
+            return
+        self.event, self.event_until = mood, time.monotonic() + 4 * FEELING_SECONDS
+        self.console.print(Text(line, style=LOOK.muted), no_wrap=True, overflow="ellipsis")
+
     def tests(self, report: Any, attempt: int) -> None:
+        if report.status is ValidationStatus.FAILED:
+            self.failed_check = True
+        elif report.status is ValidationStatus.PASSED and self.failed_check:
+            self.failed_check = False
+            self._event("mended", t("Mended: the check passes again."))
         if report.status in {ValidationStatus.PASSED, ValidationStatus.FAILED}:
             self._feel(report.status is ValidationStatus.PASSED)
         if report.status is ValidationStatus.FAILED and self.QUIET:
@@ -723,7 +770,7 @@ class AgentView(AgentEvents):
             self._block(self._headline("Tests failed", note=report.reason, color=LOOK.bad))
             lines = printable(plain(report.output)).strip().splitlines()
             for line in lines[-OUTPUT_LINES:]:
-                self._line(("  │ ", LOOK.faint), (line, LOOK.muted))
+                self._line((self.bar(), LOOK.faint), (line, LOOK.muted))
             if report.affected_only:
                 note = t("Only tests the change affects ran; all tests run once these pass")
                 self._line((f"  {note}", LOOK.muted))
@@ -740,6 +787,9 @@ class AgentView(AgentEvents):
         else:
             text, color = "The changed tests also pass without this change", LOOK.warn
         self.console.print(Text(f"  ⎿ {t(text)}", style=color))
+
+    def site_check(self, result) -> None:
+        """The head line is said by the console itself; the proof card keeps the rest."""
 
     def kept_tests(self, results) -> None:
         counts = {status: sum(1 for item in results if item.status == status) for status in KEPT}
@@ -762,6 +812,21 @@ class AgentView(AgentEvents):
 
     # Questions ----------------------------------------------------------
 
+    async def _approve_steps(self, request, yes, no, each, always, thing) -> Decision:
+        title = t("Change {count} files?", count=len(request.changes))
+        first = [yes, each, no]
+        answer = (
+            await self._question_with(title, [*first, always], request.kind, request.title, thing)
+            if self.QUIET and thing is not None
+            else await self._question(title, [*first, always], request.kind, request.title)
+        )
+        if answer == "always":
+            self.on_always()
+            return Decision(True, always=True)
+        if answer == "each":
+            return Decision(False, each=True)
+        return Decision(answer == "yes")
+
     async def approve(self, request: Approval) -> Decision:
         if request.kind == "edit" and self.screen.state.mode == "auto" and not request.asked_by:
             return Decision(True, always=True)  # Switched with Shift+Tab meanwhile.
@@ -769,6 +834,17 @@ class AgentView(AgentEvents):
             return await self._approve_note(request)
         yes, no = Option("yes", t("Yes"), key="y"), Option("no", t("No, stop here"), key="n")
         thing: Optional[Callable[[Console], None]] = None
+        if len(request.changes) > 1:  # Several files of one step: all are shown, one answer.
+            for change in request.changes:
+                if self.QUIET:
+                    part = self._change_thing(change)
+                    thing = part if thing is None else _both(thing, part)
+                else:
+                    self._change(change, limit=0)
+            self._shown_change = True
+            each = Option("each", t("Ask about each file"), key="f")
+            always = Option("always", t("Yes, and stop asking about edits"), "⇧Tab", key="a")
+            return await self._approve_steps(request, yes, no, each, always, thing)
         if request.change is not None:
             # In full: nobody should approve lines they were not shown.
             if self.QUIET:
@@ -788,7 +864,8 @@ class AgentView(AgentEvents):
                 "program": "Wants to start",
             }.get(request.kind, "Wants to fetch")
             if request.kind == "mcp":
-                command, meaning = request.detail, "Outside the sandbox: this program is your own"
+                command = request.detail
+                meaning = request.where or "Outside the sandbox: this program is your own"
             if request.kind == "program":
                 command = request.detail
                 meaning = "Outside the sandbox. Keeps running until it is stopped or you leave Anka"
@@ -825,6 +902,8 @@ class AgentView(AgentEvents):
                 "mcp": "Use this tool?",
                 "search": "Search for this?",
                 "program": "Start this program?",
+                "knowledge": "Search the knowledge base?",
+                "server": "Start this server?",
             }
             title = t(question.get(request.kind, "Fetch this page?"))
         if request.asked_by:
@@ -1002,7 +1081,7 @@ class AgentView(AgentEvents):
         for line in lines[-PREVIEW_LINES:]:
             rows.append(
                 Text.assemble(
-                    ("  │ ", LOOK.faint), (line, LOOK.muted), no_wrap=True, overflow="ellipsis"
+                    (self.bar(), LOOK.faint), (line, LOOK.muted), no_wrap=True, overflow="ellipsis"
                 )
             )
         if self.reasoning.strip() and not pending.strip() and not self.tool:
@@ -1055,3 +1134,30 @@ class AgentView(AgentEvents):
             return printable(json.loads(f'"{raw}"')).splitlines()
         except json.JSONDecodeError:
             return []
+
+
+def _both(
+    first: Callable[[Console], None], second: Callable[[Console], None]
+) -> Callable[[Console], None]:
+    def show(console: Console) -> None:
+        first(console)
+        second(console)
+
+    return show
+
+
+MAX_REASON_LINES = 12
+
+
+def _reason_texts(content: str) -> List[Text]:
+    """Every line of why a step failed, the first after the mark; a step of several files shows each file's reason."""
+    lines = [
+        printable(line) for line in content.replace("Error: ", "", 1).splitlines() if line.strip()
+    ]
+    shown = [
+        Text(f"  ⎿ {line}" if index == 0 else f"    {line}", style=LOOK.muted)
+        for index, line in enumerate(lines[:MAX_REASON_LINES])
+    ]
+    if len(lines) > MAX_REASON_LINES:
+        shown.append(Text(f"    … {len(lines) - MAX_REASON_LINES} more", style=LOOK.muted))
+    return shown or [Text("  ⎿ ", style=LOOK.muted)]

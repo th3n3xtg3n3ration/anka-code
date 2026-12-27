@@ -1177,3 +1177,29 @@ def test_permissions_try_refuses_what_is_no_rule_or_already_for_good(console_she
 
 def test_permissions_try_without_a_rule_shows_an_example(console_shell):
     assert "/permissions try write:pytest -q" in console_shell.run("/permissions try")
+
+
+async def test_each_command_typed_exactly_runs_itself(tmp_path):
+    """Every command name, typed in full and Enter: it is that command, never a longer one."""
+    from anka.cli.commands import COMMANDS, is_hidden
+
+    names = [name for name in COMMANDS if not is_hidden(name)]
+    assert "/chat" in names and "/chats" in names  # The pair that must not be mixed up.
+    with create_pipe_input() as pipe:
+        composer = make_composer(tmp_path, pipe)
+        for name in names:
+            reading = asyncio.ensure_future(composer.read_async())
+            pipe.send_text(name)
+            await asyncio.sleep(0.05)
+            pipe.send_text("\r")
+            usage = COMMANDS[name].usage
+            if usage and not usage.startswith("["):
+                # A command whose words are needed takes a space here, and the name stays as typed.
+                await asyncio.sleep(0.05)
+                assert not reading.done()
+                assert composer.buffer.text == name + " "
+                pipe.send_text("\x15\x04")
+                with pytest.raises(EOFError):
+                    await asyncio.wait_for(reading, timeout=5)
+            else:
+                assert await asyncio.wait_for(reading, timeout=5) == name

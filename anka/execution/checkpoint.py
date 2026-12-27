@@ -26,6 +26,16 @@ MAX_FORGOTTEN = 5_000
 FORGOTTEN = "Restore points of the oldest requests are gone, so the files cannot go back that far"
 
 
+def _target(
+    root: Path, entry_path: str, folder: Optional[str] = None, kept_test: bool = False
+) -> Path:
+    """The file a change names: in the project, or in a folder the user let Anka change for one
+    conversation, named as "alias:path" and recorded with its real folder in the manifest."""
+    if folder:
+        return resolve_workspace_path(Path(folder), entry_path.partition(":")[2], kept_test)
+    return resolve_workspace_path(root, entry_path, kept_test)
+
+
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -44,6 +54,10 @@ class CheckpointStore:
     def begin(self, description: str, task: str = "") -> RollingCheckpoint:
         """Start a checkpoint that grows while an agent works; ``task`` names the queued task."""
         return RollingCheckpoint(self, description, task)
+
+    def ids(self) -> List[str]:
+        """The ids of the restore points kept, oldest first."""
+        return [path.name for path in self._list()]
 
     def tagged(self, task: str) -> List[str]:
         """The checkpoints that a queued task wrote, oldest first."""
@@ -94,13 +108,15 @@ class CheckpointStore:
         if set(checkpoint_ids) & _forgotten(self.directory):
             raise RuntimeError(t(FORGOTTEN))
         chosen = sorted((name for name in set(checkpoint_ids) if name in available), reverse=True)
+        for name in chosen:
+            self._refuse_locked(available[name])
         state: Dict[str, Optional[str]] = {}
         for name in chosen:
             manifest = json.loads((available[name] / "manifest.json").read_text(encoding="utf-8"))
             for entry in manifest["files"]:
                 relative = entry["path"]
                 if relative not in state:
-                    path = resolve_workspace_path(self.root_path, relative, kept_test=True)
+                    path = _target(self.root_path, relative, entry.get("folder"), True)
                     state[relative] = _state(path)
                 before = _before(entry, available[name])
                 if entry.get("mixed") or state[relative] not in (entry["after"], before):
@@ -114,12 +130,30 @@ class CheckpointStore:
             # The record of a take back that these files have left behind would only block /undo.
             if chosen and directory.name > chosen[-1] and takeback.is_record(directory):
                 if any(
-                    _state(resolve_workspace_path(self.root_path, relative, kept_test=True))
-                    != after
-                    for relative, after in self.written(directory.name).items()
+                    _state(_target(self.root_path, entry["path"], entry.get("folder"), True))
+                    != entry["after"]
+                    for entry in self._entries_of(directory.name)
                 ):
                     shutil.rmtree(directory, ignore_errors=True)
         return sorted(state)
+
+    def _refuse_locked(self, directory: Path) -> None:
+        """Undo writes files back; none may be in a folder of never_write. Checked before any write."""
+        from anka.private_files import never_written
+
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+        for entry in manifest["files"]:
+            if entry.get("folder"):
+                refused = never_written(Path(entry["folder"]), entry["path"].partition(":")[2])
+            else:
+                refused = never_written(self.root_path, entry["path"])
+            if refused:
+                raise RuntimeError(
+                    t(
+                        "{path} is in a folder that is never written to; undo it by hand",
+                        path=entry["path"],
+                    )
+                )
 
     def undo(self, checkpoint_id: Optional[str] = None) -> Dict[str, Any]:
         """Revert one checkpoint (the latest by default) unless files changed since."""
@@ -134,12 +168,13 @@ class CheckpointStore:
                 raise RuntimeError(
                     t("Unknown checkpoint: {checkpoint_id}", checkpoint_id=checkpoint_id)
                 )
+        self._refuse_locked(directory)
         manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
         takeback.taken_ok(directory, self.directory)
 
         waiting = []
         for entry in manifest["files"]:
-            path = resolve_workspace_path(self.root_path, entry["path"], kept_test=True)
+            path = _target(self.root_path, entry["path"], entry.get("folder"), True)
             current = _state(path)
             if entry.get("mixed"):
                 raise RuntimeError(
@@ -180,7 +215,7 @@ class CheckpointStore:
         manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
         files = []
         for entry in manifest["files"]:
-            path = resolve_workspace_path(self.root_path, entry["path"])
+            path = _target(self.root_path, entry["path"], entry.get("folder"))
             item: Dict[str, Any] = {"path": entry["path"], "state": "ok", "hunks": []}
             if entry.get("mixed"):
                 item["state"] = "mixed"
@@ -217,7 +252,7 @@ class CheckpointStore:
             raise RuntimeError(
                 t("{path} was also changed by someone else during the task", path=relative)
             )
-        path = resolve_workspace_path(self.root_path, relative)
+        path = _target(self.root_path, relative, entry.get("folder"))
         if _state(path) != entry["after"]:
             raise RuntimeError(
                 t("{path} changed after the task, so it is not taken back here", path=relative)
@@ -288,7 +323,7 @@ class CheckpointStore:
         earlier: Set[str] = set()
         found: Dict[str, Tuple[Optional[bytes], int]] = {}
         for relative, entry in last.items():
-            path = resolve_workspace_path(self.root_path, relative)
+            path = _target(self.root_path, relative, entry.get("folder"))
             if _state(path) != entry["after"]:
                 (since if relative in first else earlier).add(relative)
         for relative, (entry, directory) in first.items():
@@ -306,9 +341,23 @@ class CheckpointStore:
 
     def written(self, checkpoint_id: str) -> Dict[str, Optional[str]]:
         """Return the hash of each file as the checkpoint's changes left it."""
+        return {entry["path"]: entry["after"] for entry in self._entries_of(checkpoint_id)}
+
+    def real_paths(self, checkpoint_id: Optional[str] = None) -> List[Path]:
+        """The real files of a checkpoint (the latest by default) that lie in folders outside the project."""
+        listed = self._list()
+        if not listed:
+            return []
+        directory = listed[-1] if checkpoint_id is None else self._path(checkpoint_id)
+        return [
+            Path(entry["folder"]) / entry["path"].partition(":")[2]
+            for entry in self._entries_of(directory.name)
+            if entry.get("folder")
+        ]
+
+    def _entries_of(self, checkpoint_id: str) -> List[Dict[str, Any]]:
         manifest = self._path(checkpoint_id) / "manifest.json"
-        files = json.loads(manifest.read_text(encoding="utf-8"))["files"]
-        return {entry["path"]: entry["after"] for entry in files}
+        return json.loads(manifest.read_text(encoding="utf-8"))["files"]
 
     def _path(self, checkpoint_id: str) -> Path:
         if not re.fullmatch(r"[0-9]+-[0-9a-f]+", checkpoint_id):
@@ -410,6 +459,7 @@ class RollingCheckpoint:
         mode: int = 0o644,
         *,
         save: bool = True,
+        folder: Optional[str] = None,
     ) -> None:
         """Note a change; None stands for "does not exist", and a path for large content.
 
@@ -418,6 +468,10 @@ class RollingCheckpoint:
         new_state = digest(after)
         if relative not in self._entries:
             entry: Dict[str, Any] = {"path": relative, "blob": None, "before": digest(before)}
+            if folder:
+                entry["folder"] = (
+                    folder  # The real folder of "alias:path"; the project's own have none.
+                )
             if before is not None:
                 self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
                 kind = "large" if isinstance(before, Path) else "blob"
@@ -453,7 +507,9 @@ class RollingCheckpoint:
 
     def set_mode(self, relative: str, mode: int) -> None:
         """Change only the permission of a file, the executable bit included, after recording it."""
-        path = resolve_workspace_path(self.store.root_path, relative)
+        path = _target(
+            self.store.root_path, relative, self._entries.get(relative, {}).get("folder")
+        )
         current = path.stat().st_mode & 0o777
         if current == mode:
             return
@@ -469,15 +525,19 @@ class RollingCheckpoint:
         content: Optional[bytes],
         new_mode: int = 0o644,
         kept_test: bool = False,
+        folder: Optional[str] = None,
     ) -> None:
-        """Change one file (None deletes it) after recording what it held."""
-        path = resolve_workspace_path(self.store.root_path, relative, kept_test)
+        """Change one file (None deletes it) after recording what it held.
+
+        folder: the real folder when the path is "alias:path" of a folder the user let Anka change.
+        """
+        path = _target(self.store.root_path, relative, folder, kept_test)
         exists = path.is_file()
         before = path.read_bytes() if exists else None
         mode = path.stat().st_mode & 0o777 if exists else new_mode
         known, earlier = relative in self._entries, self.after.get(relative)
         entry = dict(self._entries.get(relative, {}))
-        self.record(relative, before, content, mode)
+        self.record(relative, before, content, mode, folder=folder)
         try:
             self._put(path, content, mode)
         except OSError:
@@ -508,7 +568,9 @@ class RollingCheckpoint:
     def roll_back(self) -> None:
         """Put everything back at once, after a change could not be completed."""
         for relative, before in self.before.items():
-            path = resolve_workspace_path(self.store.root_path, relative)
+            path = _target(
+                self.store.root_path, relative, self._entries.get(relative, {}).get("folder")
+            )
             if before is not None:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 atomic_write(path, before)

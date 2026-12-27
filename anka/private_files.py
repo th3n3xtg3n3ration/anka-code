@@ -89,3 +89,15 @@ def pathspecs(patterns: Optional[Sequence[str]]) -> List[str]:
             if spec not in specs:
                 specs.append(spec)
     return specs
+
+
+def never_written(root: Path, relative: str) -> bool:
+    """Whether a change to this project path is refused: it is in a folder of never_write.
+
+    The user's list and the project's own (which can only add to it) both count. Undo and
+    restore ask here too, since they write files without the agent's edit tools.
+    """
+    from anka.cli.config.manager import ConfigManager
+
+    globs = list(ConfigManager(workspace_path=root).load_config().never_write)
+    return is_private(relative, globs)

@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from anka.cli.language import t
 from anka.workspace import atomic_write
 
 try:
@@ -45,8 +46,8 @@ SUPPORTED_PROVIDERS = {
 }
 # Not for models: their keys are only used for web searches.
 SEARCH_SERVICES = ("brave", "tavily")
-# Stored by `anka telegram setup` only; not offered as a key to set by hand.
-BOT_SERVICES = ("telegram",)
+# Stored by `anka telegram setup` and `anka chat setup` only; not offered as keys to set by hand.
+BOT_SERVICES = ("telegram", "slack_app", "slack_bot", "discord")
 # The system may ask in a window whether this program may read a key. A person needs time to
 # answer; with nobody there, the window would hold the work for ever.
 KEYRING_SECONDS = 60.0
@@ -112,6 +113,14 @@ class Credentials:
             return bool(getattr(self, f"{p}_api_key"))
         elif p == "ollama":
             return self.ollama_configured
+        elif p == "vertex":  # Google Cloud's variables with a token from gcloud; none is stored.
+            from anka.models.adapters.google import vertex_from_environment
+
+            return vertex_from_environment() is not None
+        elif p == "bedrock":  # The standard AWS variables; Anka stores none of them.
+            from anka.models.adapters.bedrock import keys_from_environment
+
+            return keys_from_environment() is not None
         return False
 
 
@@ -301,7 +310,11 @@ class CredentialManager:
         except Exception as e:
             if to_change:  # Saving one key now would delete all others.
                 raise CredentialError(
-                    f"{self.credentials_file} is damaged; repair or delete it first: {e}"
+                    t(
+                        "{path} is damaged; repair or delete it first: {error}",
+                        path=self.credentials_file,
+                        error=e,
+                    )
                 ) from e
             logger.error("Failed to parse credentials file %s: %s", self.credentials_file, e)
             return {}

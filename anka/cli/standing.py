@@ -19,10 +19,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
+from anka.cli import checkin as checkins
+from anka.cli import look as looking
 from anka.cli.language import t
 from anka.cli.quiet import is_quiet, parse_quiet  # noqa: F401  (re-exported for the runner)
 from anka.cli.when import LOOK_ERRORS, Look, Watch, prompt_for
 from anka.cli.when import parse as parse_watch
+from anka.company import rules as company_rules
 from anka.execution.filelock import exclusive
 from anka.kernel.schedule import DAYS, next_time
 from anka.workspace import config_root
@@ -40,8 +43,10 @@ _TIME = re.compile(r"^(\d{1,2}):(\d{2})$")
 class Order:
     id: int
     folder: str  # The project folder the order works in.
-    kind: str  # request, run (a command on a timer), or when (a watch that starts a request).
-    text: str  # The request, the command, or the watch, as the user wrote it.
+    kind: str  # request, run (a command on a timer), when (a watch that starts a request), or look.
+    text: (
+        str  # The request, the command, the watch, or for look the places, as the user wrote them.
+    )
     request: str = ""  # For a watch: the request that the news starts.
     rule: str = ""  # A rule of time for schedule.next_time, such as 2h or "mon,fri 09:00".
     once: float = 0.0  # Seconds since 1970 of a one-time order; 0 when it repeats or watches.
@@ -51,6 +56,10 @@ class Order:
     failures: int = 0  # In a row.
     budget: float = DEFAULT_BUDGET
     told: str = ""  # The last thing the user was told about, so that it is not told twice.
+    # For a look: the digest of the lines at the last look, and how many model looks this day used.
+    digest: str = ""
+    day: str = ""
+    looks: int = 0
 
 
 def _days(text: str) -> str:
@@ -87,6 +96,8 @@ def make(
     days: str = "",
     on: str = "",
     when: str = "",
+    look: str = "",
+    checkin: str = "",
     budget: float = DEFAULT_BUDGET,
     now: Optional[float] = None,
 ) -> Order:
@@ -98,22 +109,36 @@ def make(
     ]
     if len(chosen) != 1:
         raise ValueError(t("Give one time: --every, --at, --on or --when"))
+    if look:
+        if run or request or when:
+            raise ValueError(
+                t("A look takes places and a time, not a request, a command or --when")
+            )
+        return _look_order(folder, look, every, at, days, on, now, budget)
     if days and not at:
         raise ValueError(t("--days goes with --at, as in --at 09:00 --days mon-fri"))
     if budget <= 0:
         raise ValueError(t("Budget must be greater than zero"))
-    if run and request:
-        raise ValueError(t("Give a request or a --run command, not both"))
-    if not (run or request):
-        raise ValueError(t("Say what to do: a request in quotes, or --run COMMAND"))
-    if run and when:
-        raise ValueError(t("--run goes with a time, not with --when"))
-    if when and not request:
-        raise ValueError(t("A --when watch needs the request it starts, in quotes"))
-    if when:
+    if checkin:
+        # A check-in reads the records of the project and asks no model, so it takes no request.
+        if run or request or when:
+            raise ValueError(t("A check-in takes no request or command"))
+        if checkin not in checkins.PERIODS:
+            raise ValueError(t("A check-in is day or week"))
+        kind, text = "checkin", checkin
+    else:
+        if run and request:
+            raise ValueError(t("Give a request or a --run command, not both"))
+        if not (run or request):
+            raise ValueError(t("Say what to do: a request in quotes, or --run COMMAND"))
+        if run and when:
+            raise ValueError(t("--run goes with a time, not with --when"))
+        if when and not request:
+            raise ValueError(t("A --when watch needs the request it starts, in quotes"))
+    if when and not checkin:
         parse_watch(when, folder)  # Raises for a watch that is not one of the kinds.
         kind, text = "when", when.strip()
-    else:
+    elif not checkin:
         kind, text = ("run", run.strip()) if run else ("request", request.strip())
     order = Order(0, str(folder.resolve()), kind, text, request=request.strip(), budget=budget)
     if on:
@@ -128,6 +153,22 @@ def make(
         rule = every.strip() if every else _clock(at, days)
         order.rule = " ".join(rule.lower().split())
         order.next_at = next_time(order.rule, now)
+    return order
+
+
+def _look_order(
+    folder: Path, look: str, every: str, at: str, days: str, on: str, now: float, budget: float
+) -> Order:
+    """A look at the named places on a time rule; it never starts work, only proposes it."""
+    from anka.cli import look as looking
+
+    if on:
+        raise ValueError(t("A look repeats: give --every or --at, not --on"))
+    places = " ".join(looking.places_of(look))
+    rule = every.strip() if every else _clock(at, days)
+    order = Order(0, str(folder.resolve()), "look", places, budget=budget)
+    order.rule = " ".join(rule.lower().split())
+    order.next_at = next_time(order.rule, now)
     return order
 
 
@@ -147,7 +188,10 @@ def from_words(text: str, folder: Path) -> Order:
         except ValueError:
             pass  # No days: the word belongs to the request.
     what = rest.strip()
-    kind = {"run": what[1:].strip()} if what.startswith("!") else {"request": what}
+    if what.lower().split(" ")[0] == "checkin":  # "at 18:00 checkin day": a check-in.
+        kind = {"checkin": what.lower()[len("checkin") :].strip()}
+    else:
+        kind = {"run": what[1:].strip()} if what.startswith("!") else {"request": what}
     return make(folder, **given, **kind)
 
 
@@ -251,11 +295,15 @@ def log_of(path: Path, order_id: int, count: int = 20) -> List[str]:
 
 def default_paths() -> Dict[str, Path]:
     root = config_root()
-    return {"orders": root / FILE, "log": root / LOG}
+    return {"orders": root / FILE, "log": root / LOG, "proposals": root / looking.PROPOSALS}
 
 
 def describe(order: Order) -> str:
     """One line for `anka always list`: what it is, when it runs, and in which folder."""
+    if order.kind == "look":
+        return (
+            f"{order.id}  {state(order)}  every {order.rule}  look {order.text}  [{order.folder}]"
+        )
     if order.kind == "when":
         when = f"when {order.text}"
         return f"{order.id}  {state(order)}  {when}  {order.request}  [{order.folder}]"
@@ -264,16 +312,22 @@ def describe(order: Order) -> str:
     else:
         when = f"every {order.rule}"
     what = f"--run {order.text}" if order.kind == "run" else order.text
+    if order.kind == "checkin":
+        what = t("check-in {period}", period=order.text)
     return f"{order.id}  {state(order)}  {when}  {what}  [{order.folder}]"
 
 
 def plain(order: Order) -> str:
     """The same for the console, in signs that need no translation: what, when, where."""
-    if order.kind == "when":
+    if order.kind == "look":
+        parts = [f"look: {order.text}", f"↻ {order.rule}"]
+    elif order.kind == "when":
         parts = [f"{order.text} → {order.request}"]
     elif order.once:
         when = datetime.fromtimestamp(order.once).strftime("%Y-%m-%d %H:%M")
         parts = [order.text, when]
+    elif order.kind == "checkin":
+        parts = [t("check-in {period}", period=order.text), f"↻ {order.rule}"]
     else:
         parts = [order.text, f"↻ {order.rule}"]
     return " · ".join([*parts, Path(order.folder).name])
@@ -293,6 +347,8 @@ BUSY_SECONDS = 300.0
 
 Ask = Callable[[Path, str, float, str], bool]  # Runs a request; True when it ended well.
 Command = Callable[[Path, str], Tuple[Optional[int], str]]  # Exit code (None: no end), output.
+Find = Callable[[Path, str], List[str]]  # The marked lines of the places a look names.
+Propose = Callable[[Path, List[str]], List[str]]  # One model call: the tasks it proposes.
 
 
 class Runner:
@@ -313,9 +369,13 @@ class Runner:
         tell: Callable[[str], None],
         clock: Callable[[], float] = time.time,
         release: Callable[[], None] = lambda: None,
+        find: Optional[Find] = None,
+        propose: Optional[Propose] = None,
     ) -> None:
         self.paths = paths
         self.release = release
+        self.find = find or (lambda folder, places: looking.findings(folder, places.split()))
+        self.propose = propose
         self.ask = ask
         self.command = command
         self.look = look
@@ -326,6 +386,12 @@ class Runner:
 
     def tick(self) -> None:
         """Look at every order once. Each change is written at once, into the latest file."""
+        refusal = company_rules.unattended_refusal(t("standing orders"))
+        if refusal:  # Nothing runs, and the user is told once, not at every look.
+            if not getattr(self, "_refusal_said", False):
+                self._refusal_said = True
+                self.tell(refusal)
+            return
         now = self.clock()
         orders = load(self.paths["orders"])
         for order in orders:
@@ -388,6 +454,20 @@ class Runner:
         if order.kind == "request":
             self._request(order, folder, order.text, now)
             return
+        if order.kind == "look":
+            self._look(order, folder, now)
+        if order.kind == "checkin":  # Reads the records only: no model, nothing sent.
+            try:
+                self.tell(checkins.page(folder, order.text, now))
+            except (OSError, ValueError) as exc:
+                note(
+                    self.paths["log"], order, t("The check-in failed: {error}", error=str(exc)), now
+                )
+                outcome(order, False)
+                return
+            note(self.paths["log"], order, t("The check-in was made."), now)
+            outcome(order, True)
+            return
         code, output = self._command(folder, order.text)
         if code == 0:
             note(self.paths["log"], order, t("The command ran."), now)
@@ -399,6 +479,57 @@ class Runner:
         self._count(order, False, now)
         # Only a failure wakes the model; the output it gets is data, never an order.
         self._request(order, folder, _failed_text(order, code, output), now, counted=False)
+
+    def _look(self, order: Order, folder: Path, now: float) -> None:
+        """Find the marked lines; ask the model only when they changed, and at most a few times a day.
+        What it proposes is kept for the user; nothing is started here."""
+        day = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+        if order.day != day:
+            order.day, order.looks = day, 0
+        if order.looks >= looking.MAX_PER_DAY:
+            note(self.paths["log"], order, t("Enough looks today; the next one is tomorrow."), now)
+            self._persist(order, "day", "looks")
+            return
+        try:
+            items = self.find(folder, order.text)
+        except (OSError, ValueError) as exc:
+            note(self.paths["log"], order, t("The look failed: {error}", error=str(exc)), now)
+            self._count(order, False, now)
+            return
+        current = looking.digest(items)
+        if current == order.digest:  # Nothing changed: no model is asked.
+            note(self.paths["log"], order, t("Nothing new since the last look."), now)
+            return
+        order.looks += 1  # Counted before the call: a failed call still uses the day's look.
+        self._persist(order, "day", "looks")
+        if self.propose is None:
+            note(self.paths["log"], order, t("The look has no model to ask."), now)
+            return
+        try:
+            texts = self.propose(folder, items)
+        except (OSError, RuntimeError, ValueError) as exc:
+            note(
+                self.paths["log"],
+                order,
+                t("The look did not get an answer: {error}", error=str(exc)),
+                now,
+            )
+            self._count(order, False, now)  # The digest stays: the same lines are asked again.
+            return
+        order.digest = current  # Only an answer makes these lines seen.
+        self._persist(order, "digest")
+        made = looking.add(self.paths["proposals"], order.id, folder, texts, now)
+        if not made:
+            note(self.paths["log"], order, t("Nothing worth proposing."), now)
+        else:
+            text = t(
+                "Standing order {id} has {count} proposals. See them with /always proposals",
+                id=order.id,
+                count=len(made),
+            )
+            note(self.paths["log"], order, text, now)
+            self.tell(text)
+        self._count(order, True, now)
 
     def _command(self, folder: Path, text: str) -> Tuple[Optional[int], str]:
         try:

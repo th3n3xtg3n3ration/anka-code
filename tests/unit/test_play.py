@@ -131,3 +131,30 @@ def test_the_command_says_when_nothing_is_kept(tmp_path, monkeypatch):
     assert result.exit_code == 0 and "No page tests are kept" in result.output
     result = CliRunner().invoke(main.app, ["play", "save", "x"])
     assert result.exit_code == 1 and "no page was played" in result.output
+
+
+def test_a_press_of_a_played_step_is_kept_with_the_step_for_the_watch_view(monkeypatch):
+    """The press a played click makes is written with its step, so the window can show it there."""
+    from anka.agent import play
+
+    told = []
+
+    def fake_press(client, x, y, sink=None, name="", width=0, height=0):
+        sink(
+            {
+                "kind": "click",
+                "x": x,
+                "y": y,
+                "width": width,
+                "height": height,
+                "name": name,
+                "text": "",
+                "at": 1.0,
+            }
+        )
+
+    monkeypatch.setattr(play.pointer, "press_at", fake_press)
+    acts = []
+    play._click(object(), 10, 20, acts, {"name": "Go", "width": 30, "height": 12})
+    told.extend(acts)
+    assert told and told[0]["name"] == "Go" and told[0]["width"] == 30

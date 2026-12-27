@@ -159,6 +159,15 @@ class Review:
             )
         for key, holes in self.holes.items():
             for hole in holes[:5]:
+                if hole.ident.startswith(MALWARE):  # Made to do harm: refused, not a mere hole.
+                    out.append(
+                        t(
+                            "{package} is known to be malware ({ident}): refused; remove it before the project runs",
+                            package=key,
+                            ident=hole.ident,
+                        )
+                    )
+                    continue
                 out.append(
                     t(
                         "Known hole in {package}: {ident} ({severity}). Fixed in: {fixed}. {short}",

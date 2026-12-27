@@ -99,7 +99,8 @@ async def test_anthropic_sends_its_own_blocks_back_unchanged(sent):
     assert [block["type"] for block in messages[2]["content"]] == ["tool_result", "text"]
     assert response.native == {"provider": "anthropic", "content": blocks}
     assert response.tool_calls == [CALL]
-    assert response.cost_usd == pytest.approx(2.0 * 1.1)
+    # Sonnet 5.6 reads a cache at 0.05 of its input price on the pricing page (was one 0.1 for all).
+    assert response.cost_usd == pytest.approx(2.0 * 1.05)
 
 
 async def test_another_providers_blocks_are_rebuilt(sent):

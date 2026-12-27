@@ -126,17 +126,17 @@ def test_a_plugin_skill_reads_its_own_files(tmp_path):
     assert "Sort imports" in find_skills(tmp_path / "project")["tools:tidy"].read("rules.md")
 
 
-def test_hooks_servers_and_settings_are_left_out_and_not_copied(tmp_path):
+def test_hooks_settings_are_left_out_and_not_copied_but_servers_file_is_read(tmp_path):
     files = dict(PLUGIN)
     files["hooks/hooks.json"] = "{}\n"
     files[".mcp.json"] = "{}\n"
     files[".claude/settings.json"] = "{}\n"
     plugin = install_plugin(make_repo(tmp_path / "tools", files))
     assert any(item.startswith("hooks: ") for item in plugin.left_out)
-    assert any(item.startswith(".mcp.json:") for item in plugin.left_out)
+    assert not any(item.startswith(".mcp.json:") for item in plugin.left_out)
     assert any(item.startswith(".claude:") for item in plugin.left_out)
     assert not (plugin.folder / "hooks").exists()
-    assert not (plugin.folder / ".mcp.json").exists()
+    assert (plugin.folder / ".mcp.json").exists()
     assert not (plugin.folder / ".claude").exists()
 
 

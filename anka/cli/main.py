@@ -31,12 +31,12 @@ from rich.table import Table
 from rich.text import Text
 
 from anka import __version__
-from anka.agent import choices, pages, play, properties, specs, trust
+from anka.agent import choices, pages, play, plugin_catalog, properties, specs, trust
 from anka.agent.documents import find_documents
 from anka.agent.guide import answer as guide_answer
 from anka.agent.images import load_image
 from anka.agent.mcp import McpError
-from anka.agent.mcp_oauth import login, logout
+from anka.agent.mcp_oauth import OAuthError, login, logout
 from anka.agent.plugins import installed
 from anka.agent.policy import Policy, policy_from
 from anka.bench import BenchResult, as_dict, run_bench, summary
@@ -55,10 +55,12 @@ from anka.cli import (
     log_cmd,
     outdated,
     packages_cmd,
+    pair_cmd,
     plugins,
     recipe,
     together,
     update,
+    webcall_cmd,
 )
 from anka.cli import helper as helper_cli
 from anka.cli import models_cmd as models_cmd_lib
@@ -81,6 +83,7 @@ from anka.cli.machine import (
     known_secrets,
     stdout_for_events,
 )
+from anka.cli.next_edit_cmd import add_next_edit_command
 from anka.cli.notify import Notifier
 from anka.cli.rules import explain, parts_of, render_rules
 from anka.cli.shell import AnkaInteractiveShell
@@ -101,6 +104,7 @@ from anka.cli.ui.task_view import SideBySide
 from anka.cli.watch import Watcher, why_impossible
 from anka.cli.watch_comments import CommentWatch, NoKeys
 from anka.cli.worktree import WorktreeError
+from anka.company.rules import cap_budget
 from anka.conversation import retention
 from anka.conversation.forget import forget
 from anka.conversation.session import SessionManager
@@ -117,7 +121,7 @@ from anka.execution.trajectory import check_path
 from anka.execution.untested import places
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.execution.worker import TaskWorker
-from anka.gateway import EFFORTS, AIGateway, free, ledger, resolve_default_model
+from anka.gateway import EFFORTS, AIGateway, free, ledger, openrouter_sign_in, resolve_default_model
 from anka.github import (
     GitHubError,
     comment,
@@ -144,11 +148,14 @@ if HAS_TYPER:
     )
     queue_app = typer.Typer(help="Manage tasks for unattended execution", no_args_is_help=True)
     app.add_typer(queue_app, name="queue")
+    add_next_edit_command(app)
     worktree_app = typer.Typer(
         help="List and remove the worktrees that consoles made", no_args_is_help=True
     )
     app.add_typer(worktree_app, name="worktree")
     app.add_typer(always_cmd.build(), name="always")
+    app.add_typer(pair_cmd.build(), name="pair")
+    app.add_typer(webcall_cmd.webcall_app, name="webcall")
     copy_app = typer.Typer(help="Fresh copies of the project: their setup", no_args_is_help=True)
     app.add_typer(copy_app, name="copy")
     packages_app = typer.Typer(
@@ -163,6 +170,14 @@ if HAS_TYPER:
         help="The rules of deny, ask and allow, and what they say", no_args_is_help=True
     )
     app.add_typer(permissions_app, name="permissions")
+    # The audit log and the rules of the computer and the company; see anka.company.
+    from anka.company.cli import approve as company_approve
+    from anka.company.cli import build_audit, build_company, build_team
+
+    app.add_typer(build_audit(), name="audit")
+    app.add_typer(build_company(), name="company")
+    app.command("approve")(company_approve)
+    app.add_typer(build_team(), name="team")
     DENY_OPTION = typer.Option(
         [], "--deny", help='Never do this, such as "git push*" or "edit:migrations/**"; repeatable'
     )
@@ -219,6 +234,72 @@ else:
 
 
 MAX_TASK_SHOWN = 2_000  # Characters of a task above its run; the model gets all of it.
+
+
+def _sign_in_openrouter_here(console: Any, cred_mgr: Any, provider: str) -> None:
+    """`anka login --browser`: the browser sign-in of OpenRouter, at a terminal only."""
+    if provider != openrouter_sign_in.PROVIDER:
+        raise typer.BadParameter(t("Only OpenRouter signs in with the browser"))
+    if not _at_terminal():
+        # Neither the model nor an unattended run may open a sign-in page.
+        raise typer.BadParameter(t("Signing in needs you at a terminal"))
+
+    def show(address: str) -> None:
+        console.print(t("Sign in with your browser. If it does not open, go to:"))
+        console.print(address, markup=False, highlight=False, soft_wrap=True)
+        webbrowser.open(address)
+
+    page = t("Anka has your answer. Go back to the terminal; you can close this page.")
+    try:
+        openrouter_sign_in.sign_in(show, page, openrouter_sign_in.key_store(cred_mgr))
+    except OAuthError as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]")
+        raise typer.Exit(code=1) from exc
+    except KeyboardInterrupt as exc:
+        console.print(f"[yellow]{t('Stopped')}[/yellow]")
+        raise typer.Exit(code=1) from exc
+    console.print(f"[green]✓ {t('Saved the {provider} key.', provider=provider)}[/green]")
+
+
+def _desktop_entry(remove: bool) -> None:
+    """The start entry of Anka Desktop: written after a yes, or taken back."""
+    from anka.desktop import start
+
+    home, platform = Path.home(), sys.platform
+    if remove:
+        if typer.confirm(t("Take the Anka Desktop start entry back?"), default=False):
+            for where in start.remove(home, platform):
+                typer.echo(where)
+        return
+    try:
+        program = start.program_path()
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    start.install(program, home, platform, lambda question: typer.confirm(question, default=False))
+    typer.echo(start.status(home, platform))
+
+
+def _link_setup(action: str, link_install) -> None:
+    """Install, remove or show the anka:// links for this user; install and remove ask first."""
+    import sys
+    from pathlib import Path
+
+    home = Path.home()
+    platform = sys.platform
+    if action == "status":
+        typer.echo(link_install.status(home, platform))
+        return
+    if action == "remove":
+        if not typer.confirm(t("Take the anka:// links back from this computer?"), default=False):
+            return
+        for where in link_install.remove(home, platform):
+            typer.echo(where)
+        return
+    program = link_install.program_path()
+    link_install.install(
+        program, home, platform, lambda question: typer.confirm(question, default=False)
+    )
+    typer.echo(link_install.status(home, platform))
 
 
 def _ask_account_id() -> str:
@@ -334,6 +415,17 @@ def _plugin_failed(exc: plugins.PluginError) -> None:
     raise typer.Exit(1)
 
 
+def _parts_off(proposal: plugins.Proposal) -> None:
+    parts = proposal.parts
+    if parts is not None and (parts.servers or parts.hooks):
+        typer.echo(
+            t(
+                "Its servers and hooks stay off until you allow them: anka plugin allow {name}",
+                name=proposal.plugin.name,
+            )
+        )
+
+
 def _plugin_approved(proposal: plugins.Proposal, yes: bool) -> bool:
     for line in plugins.describe(proposal):
         typer.echo(line)
@@ -395,6 +487,24 @@ async def _ask_terminal(prompt: str) -> str:
                 return terminal.readline().decode("utf-8", errors="replace")
         except OSError:
             return ""
+
+    return await asyncio.to_thread(ask)
+
+
+async def _answer_from_pipe() -> str:
+    """The next {"type": "answer", "text": ...} line on standard input; a closed input says no."""
+
+    def ask() -> str:
+        while True:
+            line = sys.stdin.readline()
+            if not line:
+                return ""
+            try:
+                found = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(found, dict) and found.get("type") == "answer":
+                return str(found.get("text", ""))
 
     return await asyncio.to_thread(ask)
 
@@ -561,6 +671,57 @@ if HAS_TYPER:
         """Start the interactive console (same as `anka` alone)."""
         run_interactive_shell()
 
+    @app.command("keep")
+    def keep_cmd(
+        name: str = typer.Argument("main", help="A name for the kept console, such as main"),
+    ) -> None:
+        """Keep the console running when the terminal closes, and show it here."""
+        from anka.cli import keep
+
+        try:
+            keep.keep_now(name, Path.cwd())
+        except keep.KeepError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+
+    @app.command("attach")
+    def attach_cmd(
+        name: str = typer.Argument("", help="The kept console to show; none lists them"),
+    ) -> None:
+        """Show a kept console. Ctrl+] leaves it running."""
+        from anka.cli import keep
+
+        try:
+            typer.echo(keep.listing() if not name else keep.attach(name))
+        except keep.KeepError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+
+    @app.command("link")
+    def link_cmd(
+        url: str = typer.Argument(
+            ...,
+            help="A link such as anka://open?project=/path&prompt=..., or install, remove, status",
+        ),
+    ) -> None:
+        """Open the console in a project from an anka:// link. The prompt is filled in, not sent.
+
+        `anka link install` lets this system open anka:// links with Anka, after a yes;
+        `anka link remove` takes that back and `anka link status` says whether it is set up.
+        """
+        from anka.cli.link import LinkError, open_link
+
+        if url in ("install", "remove", "status"):
+            from anka.cli import link_install
+
+            try:
+                _link_setup(url, link_install)
+            except ValueError as exc:
+                raise typer.BadParameter(str(exc)) from exc
+            return
+        try:
+            open_link(url)
+        except LinkError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+
     @auth_app.command("remove")
     def auth_remove(
         provider: str = typer.Argument(..., help="The provider, such as openai"),
@@ -594,11 +755,17 @@ if HAS_TYPER:
             help="Provider (anthropic, openai, openrouter, gemini, deepseek)",
         ),
         api_key: Optional[str] = typer.Option(None, "--key", "-k", help="API Key for the provider"),
+        browser: bool = typer.Option(
+            False, "--browser", help="Sign in to OpenRouter in the browser; no key is typed"
+        ),
     ) -> None:
         """Store the API key of a model provider."""
         console = make_console()
         cred_mgr = CredentialManager()
         p = provider.lower().strip()
+        if browser:
+            _sign_in_openrouter_here(console, cred_mgr, p)
+            return
 
         if p not in {*SUPPORTED_PROVIDERS, *SEARCH_SERVICES}:
             names = ", ".join([*sorted(SUPPORTED_PROVIDERS), *SEARCH_SERVICES])
@@ -743,6 +910,7 @@ if HAS_TYPER:
         if _plugin_approved(proposal, yes):
             plugins.apply(proposal)
             typer.echo(t("Installed the plugin {name}.", name=proposal.plugin.name))
+            _parts_off(proposal)
         else:
             typer.echo(t("Did not install the plugin."))
 
@@ -789,8 +957,71 @@ if HAS_TYPER:
             if _plugin_approved(proposal, yes):
                 plugins.apply(proposal)
                 typer.echo(t("Updated the plugin {name}.", name=chosen))
+                _parts_off(proposal)
             else:
                 typer.echo(t("Kept the plugin {name} as it was.", name=chosen))
+
+    @plugin_app.command("catalog")
+    def plugin_catalog_add(
+        path: str = typer.Argument(..., help="A JSON file that lists plugins, on this computer"),
+    ) -> None:
+        """Keep a list of plugins that you name, so that browse can show them."""
+        try:
+            count = plugin_catalog.add(Path(path))
+        except (OSError, ValueError) as exc:
+            typer.echo(t("The list was not kept: {reason}", reason=str(exc) or "unreadable"))
+            raise typer.Exit(1) from exc
+        typer.echo(t("Kept the list; it has {count} plugins.", count=count))
+
+    @plugin_app.command("browse")
+    def plugin_browse(
+        pick: str = typer.Option("", "--pick", help="The name of the plugin to install"),
+        yes: bool = typer.Option(False, "--yes", help="Install without asking"),
+    ) -> None:
+        """Show the plugins of the lists you kept, and install one after you pick it and say yes."""
+        found, problems = plugin_catalog.entries()
+        for problem in problems:
+            typer.echo(f"! {problem}")
+        if not found:
+            typer.echo(t("No plugins are listed. Keep a list with: anka plugin catalog FILE"))
+            return
+        if not pick:
+            for entry in found:
+                typer.echo(f"{entry.name}  {entry.description}  ({entry.source})")
+            return
+        chosen = [entry for entry in found if entry.name == pick]
+        if not chosen:
+            typer.echo(t("No listed plugin named {name}", name=pick))
+            raise typer.Exit(1)
+        entry = chosen[0]
+        try:
+            proposal = plugins.prepare_add(entry.source, entry.ref)
+        except plugins.PluginError as exc:
+            _plugin_failed(exc)
+        if _plugin_approved(proposal, yes):
+            plugins.apply(proposal)
+            typer.echo(t("Installed the plugin {name}.", name=proposal.plugin.name))
+            _parts_off(proposal)
+        else:
+            typer.echo(t("Did not install the plugin."))
+
+    @plugin_app.command("allow")
+    def plugin_allow(
+        name: str = typer.Argument(..., help="The plugin's name"),
+        yes: bool = typer.Option(False, "--yes", help="Turn them on without asking"),
+    ) -> None:
+        """Turn on the servers and hooks of a plugin, after showing them; a change turns them off."""
+        try:
+            parts = plugins.preview_allow(name)
+        except plugins.PluginError as exc:
+            _plugin_failed(exc)
+        for line in plugins.parts_lines(parts):
+            typer.echo(line)
+        if not yes and not typer.confirm(t("Turn them on?"), default=False):
+            typer.echo(t("Nothing was turned on."))
+            return
+        plugins.allow(name)
+        typer.echo(t("Turned on the servers and hooks of {name}.", name=name))
 
     @plugin_app.command("remove")
     def plugin_remove(
@@ -950,6 +1181,21 @@ if HAS_TYPER:
         except PhoneError as exc:
             raise typer.BadParameter(str(exc)) from exc
 
+    @app.command("voice")
+    def voice_cmd(
+        sound: Path = typer.Argument(..., help="A sound file; WAV at 16 kHz is best"),
+    ) -> None:
+        """Turn a spoken file into text on this computer and print it. Nothing is sent anywhere."""
+        from anka.voice.engines import VoiceError, listen
+
+        if not sound.expanduser().is_file():
+            raise typer.BadParameter(t("There is no sound file {name}", name=str(sound)))
+        voice = ConfigManager().load_config().voice
+        try:
+            typer.echo(listen(sound.expanduser(), voice.model, voice.language))
+        except VoiceError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+
     @app.command("away")
     def away_cmd(
         since: str = typer.Argument("", help="Since when: 3h, 2d, yesterday, or a date"),
@@ -995,15 +1241,95 @@ if HAS_TYPER:
         if code:
             raise typer.Exit(code)
 
+    @app.command("chat")
+    def chat_cmd(
+        args: List[str] = typer.Argument(
+            None,
+            help="setup APP, run, off APP, pending, approve N, refuse N, send APP FILE (to you) or send APP ID FILE, approvals APP on|off, members APP add|remove|list [ID]",
+        ),
+        root: Optional[Path] = ROOT_OPTION,
+    ) -> None:
+        """Slack and Discord channels that give work to Anka. Only named people count. Ctrl+C ends it."""
+        from anka.cli import chat_cmd as chat
+
+        try:
+            code = chat.main(
+                list(args or []),
+                resolve_workspace(root),
+                typer.echo,
+                # Empty is an answer: some tokens are optional, and without a default it asks for ever.
+                lambda question: typer.prompt(
+                    question, default="", show_default=False, hide_input=True
+                ),
+                lambda question: typer.confirm(question, default=False),
+                ask=lambda question: typer.prompt(question, default="", show_default=False),
+            )
+        except KeyboardInterrupt:
+            code = 0
+        if code:
+            raise typer.Exit(code)
+
     @app.command("desktop")
     def desktop_cmd(
         folder: Optional[Path] = typer.Argument(None, help="Project folder to open first"),
+        ask: bool = typer.Option(
+            False, "--ask", help="Open only the small window that starts a request here"
+        ),
+        key: str = typer.Option(
+            "", "--key", help="Key that opens that window from any app, such as ctrl+alt+a, or off"
+        ),
+        entry: bool = typer.Option(
+            False, "--install", help="Add a start entry with the icon, after showing what it writes"
+        ),
+        uninstall: bool = typer.Option(False, "--uninstall", help="Take the start entry back"),
     ) -> None:
         """Open Anka Desktop: projects, conversations, changes and specs in a window."""
         from anka.desktop import DesktopError, end_process, install, run
 
         if folder is not None and not folder.is_dir():
             raise typer.BadParameter(t("Folder does not exist: {path}", path=folder))
+        if entry or uninstall:
+            _desktop_entry(uninstall)
+            return
+        if key:
+            from anka.desktop import hotkey
+
+            try:
+                if key.strip().lower() == "off":
+                    hotkey.save("off")
+                    typer.echo(t("The key is off."))
+                    return
+                outcome = hotkey.check(key)
+            except hotkey.HotkeyError as exc:
+                raise typer.BadParameter(str(exc)) from exc
+            if outcome == "taken":
+                typer.echo(t("Another app holds that key. Choose another key."), err=True)
+                raise typer.Exit(1)
+            if outcome == "unsupported":
+                typer.echo(
+                    t(
+                        "On Linux, bind the command anka desktop --ask to a key in the desktop's keyboard settings."
+                    )
+                )
+                return
+            hotkey.save(key)
+            typer.echo(
+                t(
+                    "The key is saved: {key}. The window is not opened from other apps by this version yet: bind the command anka desktop --ask to it.",
+                    key=key,
+                )
+            )
+            return
+        if ask:
+            from anka.desktop import ask as ask_window
+
+            try:
+                ask_window.run(folder.resolve() if folder is not None else None)
+            except DesktopError as exc:
+                typer.echo(f"{t('Error:')} {exc}", err=True)
+                raise typer.Exit(1) from exc
+            end_process()
+            return
         if not install.installed() and sys.stdin.isatty() and sys.stdout.isatty():
             question = t("Anka Desktop needs pywebview, which draws its window. Install it now?")
             if typer.confirm(question, default=False):
@@ -1096,6 +1422,11 @@ if HAS_TYPER:
         as_events: bool = typer.Option(
             False, "--events", help="Print each step as a line of JSON; the last is the result"
         ),
+        answers: bool = typer.Option(
+            False,
+            "--answers",
+            help="With --events: a question is answered by a line of JSON on standard input",
+        ),
         timeout: Optional[float] = typer.Option(
             None, "--timeout", help="End the task after this many seconds"
         ),
@@ -1140,6 +1471,8 @@ if HAS_TYPER:
                 t("--race cannot be combined with --attempts or --retry-model")
             )
         is_piped = task == "-"
+        if answers and is_piped:
+            raise typer.BadParameter(t("--answers cannot read the task from standard input too"))
         if is_piped:
             if stdin or sys.stdin.isatty():
                 raise typer.BadParameter(t("- reads the task itself from standard input"))
@@ -1149,6 +1482,8 @@ if HAS_TYPER:
 
         if budget <= 0:
             raise typer.BadParameter(t("Budget must be greater than zero"))
+        if answers and not as_events:
+            raise typer.BadParameter(t("--answers needs --events"))
         normalized_mode = _approval_mode(approval_mode)
         workspace = resolve_workspace(root)
         keep_awake_for(workspace)
@@ -1177,12 +1512,24 @@ if HAS_TYPER:
         )
         console.print(f"  [dim]{escape(facts)}[/dim]\n")
 
+        # With --answers, the event stream of this run is opened below; its questions go there.
+        open_streams: List[Any] = []
+
+        async def ask_by_pipe(prompt: str) -> str:
+            for stream in open_streams:
+                stream.send("question", text=str(prompt)[:2000])
+            return await _answer_from_pipe()
+
         executor = AutonomousExecutor(
             root_path=workspace,
             console=console,
             model_name=model,
             # Standard input or output has another purpose then.
-            input_reader=_ask_terminal if stdin or is_piped or machine else None,
+            input_reader=(
+                (ask_by_pipe if answers else _ask_terminal)
+                if stdin or is_piped or machine
+                else None
+            ),
         )
         # Only this command line may name a fixed replies file; see AIGateway.fixed_model.
         executor.gateway.gateway.fixed_model = model if (model or "").startswith("fixed:") else ""
@@ -1212,14 +1559,20 @@ if HAS_TYPER:
             part for part in (task + (_piped_input() if stdin else ""), documents) if part
         )
 
+        from anka.company.rules import start_line as company_start_line
+
+        if rules_line := company_start_line():  # Stderr: the JSON on stdout stays clean.
+            typer.echo(rules_line, err=True)
+
         def work() -> int:
             """Run the task and return the exit code; an interruption ends with a result too."""
+
             try:
                 succeeded = asyncio.run(
                     executor.execute_autonomous_task(
                         request,
                         approval_mode=normalized_mode,
-                        max_budget_usd=budget,
+                        max_budget_usd=cap_budget(budget),
                         images=images,
                         follow_up=follow_up,
                     )
@@ -1244,6 +1597,7 @@ if HAS_TYPER:
             raise typer.Exit(code=code)
         with stdout_for_events() as out:
             stream = EventStream(out, known_secrets())
+            open_streams.append(stream)
             executor.view = EventView(console, stream)
             try:
                 default = executor.gateway.gateway.default_model
@@ -1258,7 +1612,7 @@ if HAS_TYPER:
                 version=__version__,
                 workspace=str(workspace),
                 approval_mode=normalized_mode,
-                budget_usd=budget,
+                budget_usd=cap_budget(budget),
                 timeout_seconds=timeout,
                 continues=(continues or None) if follow_up else None,
             )
@@ -1303,7 +1657,7 @@ if HAS_TYPER:
                 executor.retry_model = retry_model or executor.retry_model
                 done = asyncio.run(
                     executor.execute_autonomous_task(
-                        issue.request, approval_mode="Autonomous", max_budget_usd=budget
+                        issue.request, approval_mode="Autonomous", max_budget_usd=cap_budget(budget)
                     )
                 )
                 outcome = executor.last_outcome
@@ -1324,7 +1678,14 @@ if HAS_TYPER:
                     tests += "; **existing tests were changed, look at them closely**"
                 decided = [item.text() for item in outcome.choices]
                 address = open_pull_request(
-                    checkout, issue, outcome.files, outcome.text, tests, base, decided=decided
+                    checkout,
+                    issue,
+                    outcome.files,
+                    outcome.text,
+                    tests,
+                    base,
+                    decided=decided,
+                    approvals_root=workspace,
                 )
                 if say:
                     comment(workspace, issue, f"Anka Code opened {address}")
@@ -1362,7 +1723,7 @@ if HAS_TYPER:
         executor.remembers = True
         done = asyncio.run(
             executor.execute_autonomous_task(
-                checks.request, approval_mode=mode, max_budget_usd=budget
+                checks.request, approval_mode=mode, max_budget_usd=cap_budget(budget)
             )
         )
         if not done:
@@ -1591,7 +1952,7 @@ if HAS_TYPER:
         executor.nothing_is_fine = True
         done = asyncio.run(
             executor.execute_autonomous_task(
-                found.request, approval_mode=mode, max_budget_usd=budget
+                found.request, approval_mode=mode, max_budget_usd=cap_budget(budget)
             )
         )
         if not done:
@@ -1669,7 +2030,7 @@ if HAS_TYPER:
                 agents=agent,
                 rounds=rounds,
                 parallel=parallel,
-                budget_usd=budget,
+                budget_usd=cap_budget(budget),
                 timeout_seconds=timeout,
                 second_look=second_look,
                 attempts=attempts,
@@ -1708,19 +2069,28 @@ if HAS_TYPER:
             "--until",
             help="A command that must succeed in the sandbox before the task counts as done",
         ),
+        after: str = typer.Option(
+            "",
+            "--after",
+            help="Start this task only after the task with this ID has succeeded",
+        ),
         root: Optional[Path] = ROOT_OPTION,
     ) -> None:
         """Queue a task for `anka work`."""
         try:
             if every and until:
                 raise ValueError(t("--until cannot be combined with --every"))
+            if every and after:
+                raise ValueError(t("--after cannot be combined with --every"))
             if every:
                 schedule = TaskStore().repeat(resolve_workspace(root), task, every, budget)
                 when = datetime.fromtimestamp(schedule.next_at).strftime("%Y-%m-%d %H:%M")
                 next_run = t("next: {time}", time=when)
                 make_console().print(f"[green]✓ {t('Planned')}[/green] {schedule.id} · {next_run}")
                 return
-            record = TaskStore().submit(resolve_workspace(root), task, budget, until=until)
+            record = TaskStore().submit(
+                resolve_workspace(root), task, budget, until=until, after=after
+            )
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
         make_console().print(f"[green]✓ {t('Queued')}[/green] {record.id}")
@@ -1809,9 +2179,30 @@ if HAS_TYPER:
             raise typer.BadParameter(str(exc)) from exc
         make_console().print(f"{record.id}: {t(record.status)}")
 
+    @queue_app.command("skip")
+    def queue_skip_cmd(
+        schedule_id: str = typer.Argument(..., help="Repeated task ID, such as every-1a2b3c4d"),
+        dates: List[str] = typer.Argument(..., help="Dates to leave out, as 2026-12-31"),
+    ) -> None:
+        """Queue nothing on these dates of a repeated task."""
+        try:
+            plan = TaskStore().skip_dates(schedule_id, dates)
+        except KeyError as exc:
+            raise typer.BadParameter(t("Unknown task: {task_id}", task_id=schedule_id)) from exc
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        make_console().print(
+            f"{plan.id}: {t('nothing is queued on')} {', '.join(plan.skip) or '-'}"
+        )
+
     @queue_app.command("resume")
     def queue_resume_cmd(task_id: str = typer.Argument(..., help="Task ID")) -> None:
-        """Put a paused task back in the queue."""
+        """Put a paused task back in the queue, or start a repeated task paused after failures."""
+        if task_id.startswith("every-"):
+            if not TaskStore().resume_schedule(task_id):
+                raise typer.BadParameter(t("Unknown task: {task_id}", task_id=task_id))
+            make_console().print(f"{task_id}: {t('running again')}")
+            return
         try:
             record = TaskStore().resume(task_id)
         except KeyError as exc:
@@ -1877,12 +2268,14 @@ if HAS_TYPER:
                             require_tests=not allow_untested,
                         ),
                         parallel=ConfigManager(workspace).load_config().unattended.parallel,
-                        budget_usd=budget,
+                        budget_usd=cap_budget(budget),
                     )
                 )
             else:
                 done = asyncio.run(
-                    run_unattended(spec, console, make_executor, number=task, budget_usd=budget)
+                    run_unattended(
+                        spec, console, make_executor, number=task, budget_usd=cap_budget(budget)
+                    )
                 )
         except specs.SpecError as exc:
             console.print(f"[red]{escape(said(exc))}[/red]")
@@ -1917,7 +2310,9 @@ if HAS_TYPER:
 
         try:
             spec = specs.find_spec(workspace, name)
-            done = asyncio.run(run_redo(spec, console, make_executor, budget_usd=budget))
+            done = asyncio.run(
+                run_redo(spec, console, make_executor, budget_usd=cap_budget(budget))
+            )
         except specs.SpecError as exc:
             console.print(f"[red]{escape(said(exc))}[/red]")
             raise typer.Exit(code=1) from exc
@@ -1948,7 +2343,7 @@ if HAS_TYPER:
                     spec,
                     make_ask(gateway, model or gateway.default_model()),
                     only=only,
-                    budget_usd=budget,
+                    budget_usd=cap_budget(budget),
                 )
             )
         except specs.SpecError as exc:
@@ -2403,6 +2798,50 @@ if HAS_TYPER:
         for line in backup_lines(report):
             typer.echo(line)
 
+    @app.command("sync")
+    def sync_command(
+        folder: Optional[str] = typer.Argument(
+            None,
+            help="A folder of yours: a synced drive, or a checkout of your private repository. Default: sync_folder of your settings",
+        ),
+        yes: bool = typer.Option(
+            False, "--yes", help="Do the sync; without it only the plan is shown"
+        ),
+        accept_unknown: bool = typer.Option(
+            False,
+            "--accept-unknown",
+            help="Sync even when the folder's privacy cannot be known here",
+        ),
+        settings: bool = typer.Option(
+            False,
+            "--settings",
+            help="Also sync the harmless settings; each difference is shown first",
+        ),
+    ) -> None:
+        """Keep the notes and skills of this computer in a folder of yours. Settings and keys never go; nothing is deleted; a public GitHub repository is refused; nothing moves without --yes."""
+        from anka.cli import sync as sync_module
+        from anka.cli.config.manager import ConfigManager
+
+        try:
+            target = folder or ConfigManager().load_config().sync_folder
+            if not target:
+                raise sync_module.SyncError(
+                    t(
+                        "Name a folder, or set sync_folder in your settings: /config sync_folder PATH"
+                    )
+                )
+            if settings:
+                from anka.cli import sync_settings
+
+                lines, _applied = sync_settings.run(target, yes, accept_unknown=accept_unknown)
+            else:
+                lines, _applied = sync_module.run(target, yes, accept_unknown=accept_unknown)
+        except sync_module.SyncError as exc:
+            typer.echo(printable(str(exc)), err=True)
+            raise typer.Exit(1) from None
+        for line in lines:
+            typer.echo(line)
+
     @app.command("secret")
     def secret_cmd(
         action: str = typer.Argument(..., help="set, list or remove"),
@@ -2575,6 +3014,10 @@ if HAS_TYPER:
     def doctor_cmd() -> None:
         """Check system health, dependencies, and environment configuration."""
         console = make_console()
+        from anka.company.cli import status_lines
+
+        for line in status_lines():  # Shown first: a broken rules file is the first thing to mend.
+            console.print(line, highlight=False)
         render_checks(console, run_checks(Path.cwd(), CredentialManager()))
         if news := update.notice(update.personal_setting()):
             console.print(f"[dim]{escape(news)}[/dim]", highlight=False)

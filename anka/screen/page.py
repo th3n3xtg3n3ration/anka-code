@@ -431,9 +431,9 @@ progress::-moz-progress-bar { background: var(--good); }
   };
   var MOOD_OF = {
     run_command: "run", start_program: "run", watch_program: "run",
-    read_file: "read", list_files: "read", code_map: "read", read_program: "read",
+    read_file: "read", read_batch: "read", list_files: "read", code_map: "read", read_program: "read",
     search: "search", web_search: "search",
-    edit_file: "write", write_file: "write", delete_file: "write", apply_delegated: "write"
+    edit_file: "write", edit_files: "write", rewrite_code: "write", write_file: "write", delete_file: "write", apply_delegated: "write"
   };
 
   function moodOf(run) {

@@ -17,8 +17,9 @@ import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
+from anka.company import approvals
 from anka.execution.process import link_folder
 from anka.execution.workspace_copy import LINKED_DIRECTORIES
 
@@ -121,11 +122,17 @@ def open_pull_request(
     base: str,
     remote: str = "origin",
     decided: Sequence[str] = (),
+    approvals_root: Optional[Path] = None,
 ) -> str:
     """Commit these files, push them to a new branch, and return the pull request's address."""
     refused = [name for name in files if WORKFLOWS.match(name)]
     if refused:
         raise GitHubError(f"The change touches {', '.join(refused)}; a person has to do that")
+    # Before anything is committed or pushed: a folder that needs a signed yes waits for it.
+    try:
+        approvals.require(approvals_root or checkout, files, content=checkout)
+    except approvals.ApprovalError as exc:
+        raise GitHubError(str(exc)) from exc
     branch = _free_branch(checkout, f"anka/issue-{issue.number}", remote)
     # Hooks can be part of the project, and so of what the model changed.
     git = ["git", "-c", "core.hooksPath=/dev/null"]

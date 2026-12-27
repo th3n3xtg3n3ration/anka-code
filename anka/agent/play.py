@@ -24,13 +24,30 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
-from anka.agent import pages, point
+from anka.agent import browse_record, pages, point, pointer, takeover
 from anka.agent.devtools import DevTools
 from anka.cli.language import t
 from anka.workspace import atomic_write, config_root, stays_inside
 
-ACTIONS = ("open", "click", "type", "choose", "press", "wait_for", "expect", "picture")
-ACTING = ("click", "type", "choose", "press")
+ACTIONS = (
+    "open",
+    "click",
+    "type",
+    "choose",
+    "press",
+    "wait_for",
+    "expect",
+    "picture",
+    "hover",
+    "double_click",
+    "right_click",
+    "drag",
+    "scroll",
+)
+# The acts of the pointer (see pointer.py): hover, double click, right click, drag, scroll. They are
+# asked about as a click is; press takes a key or a shortcut such as ctrl+k too.
+POINTER_ACTS = ("hover", "double_click", "right_click", "drag", "scroll")
+ACTING = ("click", "type", "choose", "press", *POINTER_ACTS)
 EXPECTS = ("text", "value", "gone", "count")
 ROLES = ("button", "link", "textbox", "checkbox", "radio", "combobox", "option", "heading", "tab")
 KEYS = ("Enter", "Tab", "Escape", "Space", "Backspace", "Delete", "ArrowUp", "ArrowDown")
@@ -223,6 +240,8 @@ class Step:
     nth: int = 0
     role: str = ""
     selector: str = ""
+    # For drag: the element the thing is dropped on.
+    to: str = ""
     # Set when the text went into a password field; the answer then does not repeat it.
     secret: bool = False
 
@@ -230,6 +249,8 @@ class Step:
         """The step as a person reads it, for the answer."""
         if self.action == "open":
             return Say("open {target}", target=self.target)
+        if self.action in POINTER_ACTS:
+            return _pointer_said(self.action, _short(self.target or self.selector), _short(self.to))
         if self.action == "type":
             if self.secret:
                 return Say("type (hidden) in {target}", target=_short(self.target))
@@ -251,6 +272,20 @@ class Step:
         if self.action == "picture":
             return Say("picture")
         return Say("click {target}", target=_short(self.target or self.selector))
+
+
+# How each act of the pointer is told, in English; the console translates each sentence whole.
+POINTER_SAID = {
+    "hover": "hover over {target}",
+    "double_click": "double click {target}",
+    "right_click": "right click {target}",
+    "scroll": "scroll to {target}",
+    "drag": "drag {target} to {to}",
+}
+
+
+def _pointer_said(action: str, target: str, to: str = "") -> Say:
+    return Say(POINTER_SAID[action], target=target, to=to)
 
 
 @dataclass
@@ -276,6 +311,8 @@ class Report:
     # What the page reported when it opened, before any step.
     start: List[str] = field(default_factory=list)
     failed: str = ""
+    # Anka's presses, in order: each is what the watch view shows at the step it belongs to.
+    acts: List[Dict[str, Any]] = field(default_factory=list)
     # A picture of the page as it was when the first step failed.
     failure: Optional[Dict[str, str]] = None
     # Set at the first step that did not pass: the steps after it are not tried.
@@ -306,6 +343,7 @@ def parse(raw: Any) -> List[Step]:
             expect=_text(item.get("expect")),
             role=_text(item.get("role")),
             selector=_text(item.get("selector")),
+            to=_text(item.get("to")),
             nth=_number(item.get("nth"), 0, number, "nth"),
             count=_number(item.get("count"), -1, number, "count"),
         )
@@ -333,13 +371,18 @@ def _check(step: Step, number: int) -> None:
         "type": step.target or step.selector,
         "choose": step.target or step.selector,
         "press": step.text,
+        "drag": step.target,
         "wait_for": step.text or step.target,
         "expect": step.target or step.text,
     }.get(step.action, "x")
     if not need:
         raise PlayError(f"step {number}: {step.action} needs a name or text")
-    if step.action == "press" and step.text not in KEYS:
-        raise PlayError(f"step {number}: press takes one of {', '.join(KEYS)}")
+    if step.action == "press" and not (step.text in KEY_CODES or pointer.known_key(step.text)):
+        raise PlayError(
+            f"step {number}: press takes one of {', '.join(KEY_CODES)}, or a shortcut such as ctrl+k"
+        )
+    if step.action == "drag" and not step.to:
+        raise PlayError(f"step {number}: drag needs the element to drop on in to")
     if step.action == "choose" and not step.text:
         raise PlayError(f"step {number}: choose needs the option text in text")
     if step.action == "expect":
@@ -464,9 +507,11 @@ def perform(
     steps: List[Step],
     urls: Dict[str, str],
     stop: threading.Event,
+    recorder: Optional[Any] = None,
+    gate: Optional[Any] = None,
 ) -> Report:
     """Open the page, run the steps, and end the browser again. ``urls`` has each open step's address."""
-    report = _perform(browser, url, width, inside, steps, urls, stop)
+    report = _perform(browser, url, width, inside, steps, urls, stop, recorder, gate)
     _hide_untried(steps, report)
     return report
 
@@ -479,6 +524,8 @@ def _perform(
     steps: List[Step],
     urls: Dict[str, str],
     stop: threading.Event,
+    recorder: Optional[Any] = None,
+    gate: Optional[Any] = None,
 ) -> Report:
     result = pages.Look()
     try:
@@ -490,7 +537,7 @@ def _perform(
                 )
                 return report
             start = list(result.problems + result.blocked)
-            report = run(page, steps, urls.__getitem__, stop)
+            report = run(page, steps, urls.__getitem__, stop, recorder, gate)
             report.start = start
             return report
     except (RuntimeError, OSError, ValueError, KeyError) as exc:
@@ -513,20 +560,33 @@ def run(
     steps: List[Step],
     open_url: Callable[[str], str],
     stop: Optional[threading.Event] = None,
+    recorder: Optional[Any] = None,
+    gate: Optional[Any] = None,
 ) -> Report:
-    """Run the steps in an open page, one by one. After a failed step the rest are not tried."""
+    """Run the steps in an open page, one by one. After a failed step the rest are not tried.
+
+    A paused gate holds the next act until it goes on; a stop that comes meanwhile ends the run.
+    """
     report = Report()
     for step in steps:
+        if gate is not None:
+            _hold(page, gate, stop)
+        if stop is not None and stop.is_set():
+            report.stopped = True
         if report.stopped:
             report.outcomes.append(Outcome(step, False, Say("not tried"), tried=False))
             continue
         seen = len(page.result.problems) + len(page.result.blocked)
+        acts_before = len(report.acts)
         try:
             done, text = _step(page, step, report, open_url, stop)
         except Refused as exc:
             done, text = False, exc.text
         everything = page.result.problems + page.result.blocked
         report.outcomes.append(Outcome(step, done, text, everything[seen:]))
+        if recorder is not None:
+            act = report.acts[-1] if len(report.acts) > acts_before else None
+            _record_watch(recorder, page, step, done, text, act)
         if not done:
             report.stopped = True
             report.failure = pages._picture(page.client)
@@ -534,6 +594,60 @@ def run(
     report.page_text = str(listed.get("text", "")) if isinstance(listed, dict) else ""
     report.title = str(_evaluate(page.client, "document.title") or "")
     return report
+
+
+def _view_size(client: Any) -> Optional[Dict[str, Any]]:
+    """The page's size in CSS pixels, so the watch view can place a pointer; None when unknown."""
+    try:
+        size = json.loads(
+            str(_evaluate(client, "JSON.stringify([innerWidth, innerHeight])") or "[]")
+        )
+        return {"width": size[0], "height": size[1]} if len(size) == 2 else None
+    except (AttributeError, OSError, RuntimeError, ValueError, TypeError, IndexError):
+        return None  # A page that cannot say its size gets no pointer, not a wrong one.
+
+
+def _hold(page: pages.Page, gate: Any, stop: Optional[threading.Event]) -> None:
+    """Wait while the page is paused, or the user has it; then it is looked at anew at its address.
+
+    While the user has the page nothing is read from it, so nothing typed there is taken.
+    """
+    address = None
+    if gate.paused and gate.folder is not None:
+        # Written only while the step waits: the window reopens the page at this address.
+        address = str(_evaluate(page.client, "location.href") or "") or None
+        takeover.set_where(gate.folder, address)
+    gate.wait(stop)
+    if gate.folder is not None:
+        takeover.set_where(gate.folder, None)
+    if gate.was_taken:
+        gate.was_taken = False
+        if address and not (stop is not None and stop.is_set()):
+            page.navigate(address)
+
+
+def _record_watch(
+    recorder: Any,
+    page: pages.Page,
+    step: Step,
+    done: bool,
+    text: Any,
+    act: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Write one step of a played page down for the watch view; no picture when a password field is there."""
+    listed = _call(page.client, LIST, {})
+    items = listed.get("items", []) if isinstance(listed, dict) else []
+    shot = None
+    if not browse_record.has_password(items):
+        picture = pages._picture(page.client)
+        shot = base64.b64decode(picture["data"]) if picture else None
+    where = str(_evaluate(page.client, "location.href") or "")
+    note = f"{step.action}: {'done' if done else 'not done'}"
+    view = _view_size(page.client)
+    try:
+        recorder.add("use_page", where, note, shot, event=act, view=view)
+    except OSError:
+        pass  # A copy for watching only; the played steps are already done.
 
 
 def _step(
@@ -563,7 +677,10 @@ def _step(
     if step.action == "expect":
         return _expect(client, step)
     if step.action == "press":
-        _press(client, step.text)
+        if step.text in KEY_CODES:
+            _press(client, step.text)
+        else:  # A shortcut such as ctrl+k, pressed as the pointer's keys press it.
+            _hand_act(client, "key", None, None, step.text)
         _rest(page, started)
         return True, Say("pressed {key}", key=step.text)
     listed = _call(client, LIST, {"selector": step.selector} if step.selector else {})
@@ -588,7 +705,7 @@ def _step(
             if value:
                 report.secrets.append(value)
         x, y = _place(client, item)
-        _click(client, x, y)
+        _click(client, x, y, report.acts, item)
         _call(client, SELECT, item["id"])
         client.call("Input.insertText", {"text": value})
         _rest(page, started)
@@ -609,19 +726,26 @@ def _step(
             _rest(page, started)
             return True, Say('chose "{text}"', text=_short(step.text))
         x, y = _place(client, item)
-        _click(client, x, y)
+        _click(client, x, y, report.acts, item)
         option = pick(_call(client, LIST, {}).get("items", []), Step("click", target=step.text))
         x, y = _place(client, option)
-        _click(client, x, y)
+        _click(client, x, y, report.acts, option)
         _rest(page, started)
         return True, Say('chose "{text}"', text=_short(step.text))
     item = pick(items, step)
+    if step.action in POINTER_ACTS:
+        other = pick(items, Step("click", target=step.to)) if step.action == "drag" else None
+        _hand_act(client, step.action, item, other)
+        _rest(page, started)
+        return True, _pointer_said(
+            step.action, _short(item["name"] or item["tag"]), _short(step.to)
+        )
     if item["type"] == "file":
         raise Refused(Say("uploads are not done; say which file the page needs instead"))
     if item["disabled"]:
         raise Refused(Say("{name} is disabled", name=_short(item["name"] or item["tag"])))
     x, y = _place(client, item)
-    _click(client, x, y)
+    _click(client, x, y, report.acts, item)
     _rest(page, started)
     return True, Say("clicked {name}", name=_short(item["name"] or item["tag"]))
 
@@ -645,14 +769,57 @@ def _place(client: DevTools, item: Dict[str, Any]) -> Tuple[float, float]:
     return spot["x"], spot["y"]
 
 
-def _click(client: DevTools, x: float, y: float) -> None:
-    """A real mouse: it moves there, presses and lets go, as a person's would."""
-    client.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
-    for kind in ("mousePressed", "mouseReleased"):
-        client.call(
-            "Input.dispatchMouseEvent",
-            {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1},
-        )
+def _click(
+    client: DevTools,
+    x: float,
+    y: float,
+    acts: Optional[List[Dict[str, Any]]] = None,
+    item: Optional[Dict[str, Any]] = None,
+) -> None:
+    """A real mouse: it walks there, presses and lets go, as a person's would (see pointer.py).
+
+    The press goes to acts, so that the watch view can show where it was.
+    """
+    name = str((item or {}).get("name") or (item or {}).get("tag") or "")
+    width = float((item or {}).get("width") or 0)
+    height = float((item or {}).get("height") or 0)
+    pointer.press_at(
+        client,
+        x,
+        y,
+        sink=acts.append if acts is not None else None,
+        name=name,
+        width=width,
+        height=height,
+    )
+
+
+def _hand_act(
+    client: DevTools,
+    action: str,
+    item: Optional[Dict[str, Any]],
+    other: Optional[Dict[str, Any]],
+    key: str = "",
+) -> None:
+    """One act of the pointer (pointer.py): real input events, and what it cannot do is said."""
+    hand = pointer.Hand(client)
+    try:
+        if action == "key":
+            hand.key(key)
+        elif action == "drag":
+            hand.drag(item["selector"], other["selector"])
+        elif action == "scroll":
+            hand.scroll_to(item["selector"])
+        elif action == "hover":
+            hand.hover(item["selector"])
+        elif action == "double_click":
+            hand.double_click(item["selector"])
+        elif action == "right_click":
+            hand.right_click(item["selector"])
+        else:
+            hand.click(item["selector"])
+    except pointer.Blocked as exc:
+        raise Refused(Say("{why}", why=str(exc))) from exc
 
 
 def _press(client: DevTools, key: str) -> None:

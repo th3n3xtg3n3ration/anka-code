@@ -713,6 +713,7 @@ def test_terminal_refuses_on_n_and_says_so(phone):
     terminal = PhoneTerminal(phone, echoed.append)
     thread, result = pair_in_thread(phone, phone.pairing.code)
     wait_for(lambda: phone.pairing.pending is not None)
+    terminal.tick()  # The question is printed; a bare n answers the last question printed.
     terminal.handle("n")
     thread.join(5)
     assert result["reply"][0] == 403

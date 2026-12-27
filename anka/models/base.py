@@ -52,6 +52,8 @@ class ModelAdapter(ABC):
         self.on_stream: Optional[Callable[[str, str], None]] = None
         # "low", "medium" or "high"; empty sends nothing about it.
         self.effort = ""
+        # "fast" for a model's paid fast mode, where it has one; empty is the normal speed.
+        self.speed = ""
         # Whether the last request carried it, so that a refusal can be tried without.
         self.sent_effort = False
         # The JSON schema the answer must have, when the adapter can force it.

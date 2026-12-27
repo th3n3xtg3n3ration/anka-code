@@ -154,3 +154,30 @@ async def test_planning_leaves_out_tools_that_may_change_something(project):
 async def test_nothing_is_asked_when_nobody_is_there(project):
     gateway, events, _report = await talk(project, ECHO, "Done.", mode="unattended")
     assert "nobody is there" in gateway.results()[0] and not events.asked
+
+
+async def test_a_wildcard_allow_still_asks_before_a_tool_that_cannot_be_undone(project):
+    from unittest import mock
+
+    from anka.agent.policy import USER, Verdict, parse_rule
+
+    wide = Verdict("allow", parse_rule("mcp:many:*", "allow", USER))
+    hub = McpHub({"many": config("many")}, project)
+    assert await hub.start() == []
+    # Many tools are found first, not sent: the model finds the tool, then calls it.
+    agent, gateway, events = make(
+        project,
+        call("find_tools", query="delete_issue"),
+        call("mcp__many__delete_issue"),
+        "Done.",
+        answers=[Decision(False)],
+        mcp=hub,
+    )
+    try:
+        with mock.patch.object(agent.toolbox.policy, "mcp", lambda server, tool: wide):
+            await agent.run("go", model=MODEL, mode="ask")
+    finally:
+        await hub.close()
+    # The user is asked about the deleting tool though a wildcard rule allows the server, and says no.
+    assert [request.title for request in events.asked] == ["many · delete_issue"]
+    assert "cannot be undone" in events.asked[0].detail

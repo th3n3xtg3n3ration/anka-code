@@ -54,7 +54,10 @@ class MenuView:
         columns: Callable[[], int] = lambda: 0,
         inline: bool = False,
         preamble: str = "",
+        numbered: bool = False,
     ) -> None:
+        # Plain text: each choice has its number in front, as a list read line by line.
+        self.numbered = numbered
         # Room for a line; zero keeps the shortcuts next to the labels.
         self.columns = columns
         # Terminal text drawn above the choices, in the same region: the question's own picture.
@@ -115,7 +118,8 @@ class MenuView:
             option = options[position]
             current = position == self.index
             style = "class:band class:current" if current else "class:option"
-            label = f"{'❯' if current else ' '} {pad(labels[position], width)}"
+            number = f"{position + 1}. " if self.numbered else ""
+            label = f"{'❯' if current else ' '} {number}{pad(labels[position], width)}"
             hint = f"   {option.hint}" if option.hint else ""
             gap = max(3, self.columns() - cell_len(label) - cell_len(hint) - len(option.key))
             band = "class:band " if current and self.columns() else ""

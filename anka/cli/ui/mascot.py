@@ -102,8 +102,28 @@ MOODS: Dict[str, Mood] = {
     "planning": Mood(["right"], [_checklist(n) for n in range(4)], 0.6),
     "happy": Mood(["shut"], [["....g", "...g", "g.g", ".g"]], 0.35, step=1),
     "sad": Mood(["shut"], [["x..x", ".xx", ".xx", "x..x"]], 0.5),
-    "waiting": Mood(["shut"], [["..mmm", "...m", "..mmm"], ["", "..fff", "...f", "..fff"]], 0.8),
+    "waiting": Mood(
+        ["shut"], [["..mmm", "...m", "..mmm"], ["", "..fff", "...f", "..fff"]], 0.8
+    ),  # Quiet moods, shown only when the user turns them on: night, a long job done, a failure mended.
+    "night": Mood(["shut"], [["..fff", "...f", "..mmm", ""], ["", "..fff", "...f", "..mmm"]], 1.2),
+    "done": Mood(["open"], [["....g", "...g", "g.g", ".g"]], 0.8),
+    "mended": Mood(["open", "shut"], [["g...g", ".g.g", "..g.."], ["g...g", ".g.g", "..g.."]], 0.5),
 }
+QUIET = ("night", "done", "mended")
+
+
+def idle_mood(hour: int) -> str:
+    """The idle picture: asleep from ten at night to six in the morning, when moods are on."""
+    return "night" if LOOK.moods and (hour >= 22 or hour < 6) else "idle"
+
+
+def mood_for(name: str) -> str:
+    """The mood to draw: a quiet one only while the user has them on; otherwise the idle picture."""
+    if name in QUIET and LOOK.moods:
+        return name
+    return name if name not in QUIET else "idle"
+
+
 COLORS = {
     "r": "dark",
     "o": "accent",

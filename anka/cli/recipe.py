@@ -27,6 +27,7 @@ from anka.cli.language import t
 from anka.cli.specs import make_ask
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.style import printable
+from anka.company import shared
 from anka.conversation.session import SessionManager
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
@@ -46,6 +47,7 @@ CHANGED = (
 ASK = "Run it? A paid model may be used, up to {budget} USD in all. Type y to go on: "
 ASK_FREE = "Run it? Type y to go on: "
 REFUSED = "Nothing runs without a yes: answer in a terminal, or pass --yes."
+STEP_ASK = "Step {number} ({title}) waits for your yes. Start it now? [y/N] "
 AGAIN = "This recipe stopped with {done} steps done. Start again, or go on from the first step not done? Type s to start again, anything else goes on: "  # noqa: E501
 STOPPED = "! Step {number} stopped: {why}. {done} of {total} steps are done; anka recipe continue {name} goes on."  # noqa: E501
 WHY = {
@@ -188,7 +190,14 @@ def make_runner(
     def undo(checkpoint: str) -> None:
         CheckpointStore(workspace).undo(checkpoint)
 
-    return Runner(do=do, check=check, undo=undo)
+    async def ask(step: Step) -> bool:
+        if not _terminal():
+            return False  # Nobody is there: the run stops at the step, and says so.
+        question = t(STEP_ASK, number=step.number, title=step.title)
+        answer = await asyncio.to_thread(input, question)
+        return answer.strip().lower() in ("y", "yes", "e", "evet")
+
+    return Runner(do=do, check=check, undo=undo, ask=ask)
 
 
 async def _reader(
@@ -332,6 +341,23 @@ def _unfinished(recipe: Recipe, stored: Optional[Progress]) -> bool:
     return stored is not None and 0 < len(stored.done) < len(recipe.steps)
 
 
+def _team_yes(console: Console, recipe: Recipe) -> None:
+    """A team recipe's first run: its commands are shown, and only a typed yes runs it, even with --yes."""
+    for line in recipes.team_lines(recipe):
+        console.print(Text(printable(line)))
+    if not _terminal():
+        console.print(Text(t(REFUSED), LOOK.warn))
+        raise typer.Exit(code=1)
+    if input(t("Run this team recipe for the first time? (y/n) ")).strip().lower() not in (
+        "y",
+        "yes",
+        "e",
+        "evet",
+    ):
+        raise typer.Exit(code=1)
+    shared.approve_recipe(recipe.name, recipe.digest)
+
+
 def prepare(
     console: Console,
     workspace: Path,
@@ -342,6 +368,8 @@ def prepare(
 ) -> tuple:
     """The recipe and the progress to carry out: a fresh one, or the one kept on this computer."""
     recipe = recipes.load(workspace, name)
+    if recipes.team_needs_yes(recipe):
+        _team_yes(console, recipe)
     stored = recipes.load_progress(workspace, name)
     if resume:
         if stored is None:

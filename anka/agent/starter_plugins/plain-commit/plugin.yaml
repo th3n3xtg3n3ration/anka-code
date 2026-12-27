@@ -1,0 +1,3 @@
+name: plain-commit
+description: Writes a commit message in the imperative, one change per commit
+version: 1.0.0

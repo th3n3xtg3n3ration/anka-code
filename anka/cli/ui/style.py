@@ -17,6 +17,7 @@ from rich.table import Table
 from rich.text import Text
 from rich.theme import Theme, ThemeStackError
 
+from anka.cli.ui.chart import draw as draw_chart
 from anka.cli.ui.diagram import draw
 from anka.cli.ui.palette import LOOK
 
@@ -47,16 +48,19 @@ def seconds_text(seconds: float) -> str:
     return duration(seconds) if seconds >= 60 else f"{int(seconds)}s"
 
 
-def make_console(file: Any = None) -> Console:
+def make_console(file: Any = None, plain: bool = False) -> Console:
     """Create the console with Anka's colors behind the usual style names.
 
     With ``file`` the console keeps the terminal's colors but never moves the
-    cursor, so that it can print above a prompt that is being drawn.
+    cursor, so that it can print above a prompt that is being drawn. With ``plain``
+    (the ``plain_text`` setting, for screen readers) no colour codes are written.
     """
     options: Dict[str, Any] = {}
     if file is not None:
-        colors = Console().color_system
+        colors = None if plain else Console().color_system
         options = {"file": file, "force_terminal": False, "color_system": colors}
+    elif plain:
+        options = {"color_system": None}
     return Console(
         **options,
         emoji=False,  # "model:free: busy" is no picture.
@@ -95,7 +99,10 @@ class _PlainCode(CodeBlock):
     """Code without the blank lines and background Rich adds."""
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        drawn = draw(str(self.text)) if self.lexer_name == "mermaid" else None
+        if self.lexer_name == "chart":
+            drawn = draw_chart(str(self.text))
+        else:
+            drawn = draw(str(self.text)) if self.lexer_name == "mermaid" else None
         if drawn is not None and max(map(len, drawn.split("\n"))) <= options.max_width:
             yield Text(drawn)
             return
@@ -180,10 +187,11 @@ def show_link_targets(text: str) -> str:
 
 
 def _checked_link(label: str, target: str) -> str:
-    if not ADDRESS.match(label.strip()):
-        return f"[{label}]({target})"
+    """A link stays a link only for http and https; any other target is written out as text."""
     scheme = urlsplit(target).scheme.lower()
-    if scheme in ("http", "https") and _host(label.strip()) == _host(target):
+    if scheme not in ("http", "https"):
+        return f"{label} ({target})"
+    if not ADDRESS.match(label.strip()) or _host(label.strip()) == _host(target):
         return f"[{label}]({target})"
     return f"{label} ({target})"
 

@@ -1,0 +1,3 @@
+name: read-only-review
+description: A reviewer that reads the code and reports, and changes nothing
+version: 1.0.0

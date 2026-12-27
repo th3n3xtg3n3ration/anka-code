@@ -45,6 +45,8 @@ from anka.execution.process import NEW_GROUP, end_group, ends_with_us, watch_gro
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 PAGE_SUFFIXES = (".html", ".htm", ".xhtml", ".svg")
 TIME_LIMIT = 30.0
+# A browser's first start on a busy or slow computer; the page's own time begins after it.
+START_LIMIT = 60.0
 # Time for scripts that run after the load event, such as a deferred fetch.
 SETTLE = 1.0
 MAX_ITEMS = 20
@@ -108,6 +110,12 @@ class Look:
     documents: Set[str] = field(default_factory=set)
     # Set while a click that the user said yes to may send a form; then one form may go.
     submit_ok: bool = False
+    # An automatic check only reads: every request that is not GET or HEAD is held, not sent.
+    read_only: bool = False
+    # What was held, for the report: "would send POST /api/save; not sent".
+    held: List[str] = field(default_factory=list)
+    # Set when the page was opened with the signed-in session of its site; said on screen too.
+    session: str = ""
 
 
 def find_browser(configured: Optional[str] = None) -> Optional[str]:
@@ -264,13 +272,14 @@ def open_page(
     stop: threading.Event,
     result: Look,
     places: Iterable[str] = (),
+    cookies: Iterable[Dict[str, Any]] = (),
 ) -> Iterator[Page]:
     """Start the browser, open the page and yield it; the browser and its profile end after it.
 
     ``places`` are more addresses the user allowed; the page's own address counts as one too.
     Errors of the browser raise RuntimeError, OSError or ValueError; the caller says what they were.
     """
-    deadline = time.monotonic() + TIME_LIMIT
+    deadline = time.monotonic() + START_LIMIT
     profile = tempfile.mkdtemp(prefix="anka-look-")
     height = 844 if width < 768 else 800
     names: Dict[str, str] = {}
@@ -349,8 +358,14 @@ def open_page(
             lambda name, data: _collect(result, names, client, name, data, inside, home, web),
         )
         _setup(client, width, height, one_tab=web)
+        # A session of this very site, kept by the user; the browser gets only those cookies.
+        jar = list(cookies)
+        if jar:
+            client.call("Network.setCookies", {"cookies": jar})
+            result.session = urlsplit(url).hostname or ""
         local = url.startswith(("http://", "https://")) and is_local(urlsplit(url).hostname)
         page = Page(client, result, width, home, inside, stop, local)
+        client.deadline = time.monotonic() + TIME_LIMIT
         page.navigate(url)
         yield page
     finally:
@@ -447,6 +462,14 @@ def _collect(
     elif name == "Fetch.requestPaused" and client is not None:
         request = data.get("request", {})
         url = str(request.get("url", ""))
+        method = str(request.get("method", "GET")).upper()
+        if result.read_only and method not in {"GET", "HEAD"}:
+            client.send(
+                "Fetch.failRequest",
+                {"requestId": data["requestId"], "errorReason": "BlockedByClient"},
+            )
+            _add(result.held, f"would send {method} {_cut(urlsplit(url).path or '/')}; not sent")
+            return
         reason = blocked_reason(
             url,
             inside,
@@ -493,7 +516,11 @@ def _collect(
     elif name == "Runtime.exceptionThrown":
         details = data.get("exceptionDetails", {})
         text = details.get("exception", {}).get("description", details.get("text", ""))
-        _add(result.problems, f"script error: {_cut(str(text).splitlines()[0] if text else '')}")
+        where = ""
+        if details.get("url"):  # The file and line of the error, when the script has one.
+            where = f" ({_cut(details['url'])}:{int(details.get('lineNumber', 0)) + 1})"
+        first = str(text).splitlines()[0] if text else ""
+        _add(result.problems, f"script error: {_cut(first)}{where}")
     elif name == "Log.entryAdded" and data.get("entry", {}).get("level") in {"error", "warning"}:
         # Failed loads are told by Network already, with their address.
         entry = data["entry"]

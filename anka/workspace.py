@@ -13,6 +13,8 @@ from typing import Any
 # Compared case-insensitively and at any depth: macOS and Windows treat ".GIT"
 # as ".git", and a nested repository's hooks are as dangerous as the root's.
 PROTECTED_NAMES = frozenset({".git", ".anka", ".anka.yaml"})
+# The folder of the sign-in sessions, under the config folder; it holds site cookies, so it is never shared.
+SIGN_IN_FOLDER = "sign-ins"
 
 
 def config_root() -> Path:

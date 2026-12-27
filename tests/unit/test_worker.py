@@ -182,3 +182,25 @@ def test_idempotency_key_and_private_file(store, tmp_path):
     first = store.submit(tmp_path, "task", idempotency_key="k")
     assert store.submit(tmp_path, "task", idempotency_key="k").id == first.id
     assert os.name == "nt" or stat.S_IMODE(store.path.stat().st_mode) == 0o600
+
+
+async def test_a_listed_worker_takes_only_its_own_tasks_and_leaves_the_rest(store, tmp_path):
+    mine = store.submit(tmp_path, "mine")
+    store.submit(tmp_path, "someone else's")
+    statuses, log = ["applied"], []
+    worker = TaskWorker(
+        store, tmp_path, lambda: FakeExecutor(statuses, log), only=lambda: [mine.id]
+    )
+    await worker.run()
+    assert [entry[0] for entry in log] == ["mine"]
+    assert store.get(mine.id).status == "succeeded"
+    assert store.counts(tmp_path) == {"succeeded": 1, "queued": 1}
+
+
+async def test_a_listed_worker_never_takes_a_task_another_worker_holds(store, tmp_path):
+    mine = store.submit(tmp_path, "mine")
+    store.claim_next(tmp_path, "9999-other-owner")  # Another worker runs in this project now.
+    log = []
+    worker = TaskWorker(store, tmp_path, lambda: FakeExecutor([], log), only=lambda: [mine.id])
+    await worker.run()
+    assert log == [] and store.get(mine.id).status == "running"

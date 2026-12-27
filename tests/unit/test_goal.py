@@ -7,7 +7,6 @@ import sqlite3
 import sys
 
 import pytest
-from click import unstyle
 from typer.testing import CliRunner
 
 from anka.agent.engine import TurnReport
@@ -19,6 +18,7 @@ from anka.execution.worker import TaskWorker
 from anka.gateway import TaskUsage
 from anka.kernel import store as store_module
 from anka.kernel.store import TaskStore
+from tests.plain_output import unstyle
 from tests.unit.test_console import console_shell  # noqa: F401
 
 COMMAND = "sh check.sh"

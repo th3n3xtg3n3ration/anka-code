@@ -186,8 +186,10 @@ def test_restart_is_refused_while_work_runs(api, tmp_path, monkeypatch):
 
 
 def test_newer_version_is_offered_as_the_console_says_it(api, monkeypatch):
-    monkeypatch.setattr(update, "notice", lambda setting: "Anka Code 9.0 is out")
-    assert api.call("update_state", {}) == {"ok": True, "newer": "Anka Code 9.0 is out"}
+    monkeypatch.setattr(update, "window_line", lambda setting: "Anka Code 9.0 is out")
+    assert api.call("update_state", {}) == {"ok": True, "newer": True}
+    monkeypatch.setattr(update, "window_line", lambda setting: "")
+    assert api.call("update_state", {}) == {"ok": True, "newer": False}
 
 
 def _ask_with(port, token):

@@ -2,7 +2,7 @@
   "name": "anka-code",
   "displayName": "Anka Code",
   "description": "A coding agent that tests its work. See each change as a diff before it touches your files.",
-  "version": "0.39.0",
+  "version": "0.40.0",
   "publisher": "anka-code",
   "license": "MIT",
   "private": true,
@@ -21,7 +21,10 @@
       "activitybar": [{ "id": "anka", "title": "Anka", "icon": "media/icon.svg" }]
     },
     "views": {
-      "anka": [{ "type": "webview", "id": "anka.conversation", "name": "Conversation", "icon": "media/icon.svg" }]
+      "anka": [
+        { "type": "webview", "id": "anka.conversation", "name": "Conversation", "icon": "media/icon.svg" },
+        { "type": "webview", "id": "anka.plan", "name": "Plan and Questions", "icon": "media/icon.svg" }
+      ]
     },
     "commands": [
       { "command": "anka.ask", "title": "Ask or Change Something…", "category": "Anka", "icon": "$(sparkle)" },
@@ -57,14 +60,17 @@
       "properties": {
         "anka.command": { "type": "string", "default": "anka", "scope": "machine", "description": "The program to run, if it is not on the PATH." },
         "anka.model": { "type": "string", "default": "", "scope": "machine", "description": "Model ID; empty means the one Anka uses in the terminal." },
-        "anka.budget": { "type": "number", "default": 2, "minimum": 0.01, "scope": "machine", "description": "Most USD one request may cost." }
+        "anka.budget": { "type": "number", "default": 2, "minimum": 0.01, "scope": "machine", "description": "Most USD one request may cost." },
+        "anka.nextEdit.enabled": { "type": "boolean", "default": false, "scope": "machine", "description": "Experiment: suggest the next edit as ghost text, from a model on this computer only. Tab takes it, Escape drops it." },
+        "anka.nextEdit.model": { "type": "string", "default": "", "scope": "machine", "description": "A local model for suggestions, such as ollama/gemma3:4b. Empty means none." }
       }
     }
   },
   "scripts": {
-    "test": "node --test test/core.test.js test/conversation.test.js",
+    "test": "node --test test/core.test.js test/conversation.test.js test/nextedit.test.js test/acp.test.js test/plan-view.test.js test/plan-panel.test.js test/acp-real.test.js test/publish.test.js",
     "test:editor": "node test/run.js",
-    "package": "npx --yes @vscode/vsce package --no-dependencies --skip-license --out anka-code.vsix"
+    "package": "npx --yes @vscode/vsce package --no-dependencies --skip-license --out anka-code.vsix",
+    "publish": "node scripts/publish.js"
   },
   "devDependencies": { "@vscode/test-electron": "^2.4.0" }
 }

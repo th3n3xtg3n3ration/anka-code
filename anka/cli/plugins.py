@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from anka.agent import known_bad
+from anka.agent import known_bad, plugin_views, project_servers
 from anka.agent.plugins import KINDS, MANIFESTS, MARKER, NAME, Plugin, installed, plugins_root
 from anka.cli.language import t
 from anka.cli.ui.style import printable
@@ -51,7 +51,6 @@ SCP = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*@[A-Za-z0-9][A-Za-z0-9_.-]*:[^-\s]
 LEFT_OUT = {
     "hooks": "hooks",
     "hooks.json": "hooks",
-    ".mcp.json": "MCP servers",
     "mcp.json": "MCP servers",
     "settings.json": "settings",
     "settings.local.json": "settings",
@@ -75,6 +74,15 @@ class Proposal:
     files: Dict[str, bytes]
     previous: Optional[Plugin]
     changes: Tuple[str, ...]
+    # The servers and hooks the plugin's .mcp.json asks for; they stay off until allow().
+    parts: Optional[project_servers.Proposal] = None
+
+
+def _parts(plugin: Plugin, files: Dict[str, bytes]) -> Optional[project_servers.Proposal]:
+    data = files.get(project_servers.FILE)
+    if data is None:
+        return None
+    return project_servers.parse(plugins_root() / plugin.name, data)
 
 
 def prepare_add(source: str, ref: str = "") -> Proposal:
@@ -93,7 +101,13 @@ def prepare_add(source: str, ref: str = "") -> Proposal:
                 name=plugin.name,
             )
         )
-    return Proposal(plugin, files, None, tuple(f"added {path}" for path in sorted(files)))
+    return Proposal(
+        plugin,
+        files,
+        None,
+        tuple(f"added {path}" for path in sorted(files)),
+        _parts(plugin, files),
+    )
 
 
 def prepare_update(name: str) -> Proposal:
@@ -106,7 +120,28 @@ def prepare_update(name: str) -> Proposal:
         )
     _refuse_known_bad(plugin, files)
     old = _read_folder(current.folder)
-    return Proposal(plugin, files, current, _diff(old, files))
+    return Proposal(plugin, files, current, _diff(old, files), _parts(plugin, files))
+
+
+def preview_allow(name: str) -> project_servers.Proposal:
+    """The servers and hooks of an installed plugin, as its files are now; nothing is turned on."""
+    current = _named(name)
+    parts = project_servers.read(current.folder)
+    if parts is None or not (parts.servers or parts.hooks):
+        raise PluginError(t("The plugin {name} has no servers or hooks to turn on", name=name))
+    return parts
+
+
+def allow(name: str) -> project_servers.Proposal:
+    """Turn on the servers and hooks of an installed plugin, as its files are now."""
+    parts = preview_allow(name)
+    project_servers.approve(_named(name).folder, parts.digest)
+    return parts
+
+
+def parts_lines(parts: project_servers.Proposal) -> List[str]:
+    """What a plugin's servers and hooks are, one line each, with the problems of the file."""
+    return [*parts.lines, *(f"! {problem}" for problem in parts.problems)]
 
 
 def _refuse_known_bad(plugin: Plugin, files: Dict[str, bytes]) -> None:
@@ -169,6 +204,14 @@ def describe(proposal: Proposal) -> List[str]:
     plugin = proposal.plugin
     title = plugin.name + (f" {plugin.version}" if plugin.version else "")
     lines = [t("Plugin: {title}", title=title), t("Source: {source}", source=plugin.source)]
+    near = known_bad.look_alike(plugin.name)
+    if near:
+        lines.append(
+            t(
+                "! The name looks like {near}, a well-known package. Check the source before you install it",
+                near=near,
+            )
+        )
     lines.append(t("Commit: {commit}", commit=plugin.commit))
     if plugin.ref:
         lines.append(t("Ref: {ref}", ref=plugin.ref))
@@ -177,7 +220,13 @@ def describe(proposal: Proposal) -> List[str]:
     lines.append(t("Commands: {items}", items=_listed(f"/{plugin.name}:", plugin.commands)))
     lines.append(t("Skills: {items}", items=_listed(f"{plugin.name}:", plugin.skills)))
     lines.append(t("Agents: {items}", items=_listed(f"{plugin.name}:", plugin.agents)))
+    if plugin.shows:
+        lines.append(t("Pages, panels, commands: {items}", items=_listed("", plugin.shows)))
     lines.append(t("Left out, not taken over: {items}", items=_listed("", plugin.left_out)))
+    parts = proposal.parts
+    if parts is not None and (parts.lines or parts.problems):
+        lines.append(t("Servers and hooks, off until you allow them with allow:"))
+        lines.extend(f"  {line}" for line in parts_lines(parts))
     if proposal.previous is not None:
         lines.append(t("Changed since {commit}:", commit=proposal.previous.commit[:12]))
         lines.extend(f"  {change}" for change in proposal.changes)
@@ -209,6 +258,7 @@ def _record(plugin: Plugin) -> Dict[str, Any]:
         "skills": list(plugin.skills),
         "agents": list(plugin.agents),
         "left_out": list(plugin.left_out),
+        "shows": list(plugin.shows),
     }
 
 
@@ -423,8 +473,11 @@ def _assemble(
     commands = _names(files, r"commands/([^/]+)\.md")
     agents = _names(files, r"agents/([^/]+)\.md")
     skills = _names(files, r"skills/([^/]+)/SKILL\.md")
-    if not (commands or skills or agents):
-        raise PluginError(t("The plugin has no commands, skills, or agents"))
+    views = plugin_views.parse(name, files.get(plugin_views.VIEWS_FILE, b""))
+    if not (commands or skills or agents or views.shows()):
+        raise PluginError(
+            t("The plugin has no commands, skills, agents, pages, panels, or commands")
+        )
     plugin = Plugin(
         name=name,
         source=source,
@@ -435,15 +488,18 @@ def _assemble(
         commands=commands,
         skills=skills,
         agents=agents,
-        left_out=left_out,
+        left_out=left_out + tuple(views.problems),
+        shows=views.shows(),
     )
     return plugin, files
 
 
 def _wanted(path: str) -> bool:
     parts = path.split("/")
-    if path in MANIFESTS:
+    if path in MANIFESTS or path == project_servers.FILE or path == plugin_views.VIEWS_FILE:
         return True
+    if parts[0] == "pages":
+        return len(parts) == 2 and parts[1].endswith(".html")
     if parts[0] in ("commands", "agents"):
         return len(parts) == 2 and parts[1].endswith(".md")
     return parts[0] == "skills" and len(parts) >= 3

@@ -22,6 +22,8 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from anka.agent import instructions, trust
 from anka.agent.specialists import Specialist, find_specialists
+from anka.cli.language import t
+from anka.company import shared
 from anka.workspace import config_root
 
 FOLDER = "recipes"
@@ -39,7 +41,7 @@ NUMBERED = re.compile(r"^(\d{1,3})[.)]?\s+(\S.*)$")
 PLACE = re.compile(r"\{(result of (\d{1,3})|[A-Za-z0-9_-]{1,64})\}")
 RESULT = re.compile(r"\{result of (\d{1,3})\}")
 HEAD_KEYS = ("description", "inputs")
-STEP_KEYS = ("agent", "needs", "check", "tries")
+STEP_KEYS = ("agent", "needs", "check", "tries", "ask")
 # Keys that would let a file choose the model, the server or the rights: refused everywhere.
 FORBIDDEN = (
     "model", "provider", "server", "url", "base_url", "endpoint", "key", "api_key", "effort",
@@ -64,6 +66,7 @@ TOO_MANY = "A recipe has at most 12 steps; this one has {count}"
 BAD_AGENT = "{label} line {line}: agent is the name of a specialist, such as reader"
 BAD_NEEDS = "{label} line {line}: needs are step numbers, such as 1, 2"
 BAD_TRIES = "{label} line {line}: tries is a number from 1 to {most}"
+BAD_ASK = "{label} line {line}: ask is true or false"
 NO_CHECK = "{label} line {line}: check is a command, such as pytest -q tests"
 NEEDS_UNKNOWN = "{label}: step {number} needs step {other}, which is not in the recipe"
 RESULT_UNKNOWN = "{label} line {line}: the result of step {other} is not a step of the recipe"
@@ -93,6 +96,8 @@ class Step:
     needs: Tuple[str, ...] = ()
     check: str = ""
     tries: int = DEFAULT_TRIES
+    # A step marked "ask: true" waits for the user's yes before it starts; a run stops there.
+    ask: bool = False
     line: int = 0
     # Where the text uses the result of a step: (line, number). Each one counts as a need.
     refs: Tuple[Tuple[int, str], ...] = ()
@@ -111,6 +116,8 @@ class Recipe:
     digest: str
     path: Optional[Path] = None
     own: bool = False
+    # A recipe of the team's shared setup: its first run asks, and shows its commands first.
+    team: bool = False
 
     def step(self, number: str) -> Step:
         return next(item for item in self.steps if item.number == number)
@@ -147,6 +154,8 @@ class Progress:
     failed: str = ""
     # Per finished step: the digest of its text then, to tell when the recipe has changed it.
     texts: Dict[str, str] = field(default_factory=dict)
+    # Steps marked "ask: true" that the user said yes to, by number.
+    allowed: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -177,6 +186,8 @@ class Runner:
     do: Doer
     check: Checker
     undo: Callable[[str], None] = lambda checkpoint: None
+    # Asked before a step marked "ask: true" starts, where someone is there to answer; None: no one.
+    ask: Optional[Callable[[Step], Awaitable[bool]]] = None
 
 
 def parse(text: str, name: str, label: str = "recipe.md", own: bool = False) -> Recipe:
@@ -294,6 +305,10 @@ def _set(step: Step, key: str, value: str, line: int, label: str) -> None:
         if not value.isdigit() or not 1 <= int(value) <= MAX_TRIES:
             raise RecipeError(BAD_TRIES, label=label, line=line, most=MAX_TRIES)
         step.tries = int(value)
+    elif key == "ask":
+        if value.lower() not in ("true", "false"):
+            raise RecipeError(BAD_ASK, label=label, line=line)
+        step.ask = value.lower() == "true"
 
 
 def _check_needs(steps: List[Step], label: str) -> None:
@@ -388,6 +403,13 @@ async def _step(
     save: Callable[[Progress], None],
     announce: Announce,
 ) -> Optional[Stop]:
+    if step.ask:
+        # Waits for the user's yes: nothing of the step has run, so nothing needs taking back.
+        # A yes given here counts for this one run only: it is not kept in the state.
+        allowed = step.number in progress.allowed
+        if not allowed and (runner.ask is None or not await runner.ask(step)):
+            return Stop(step.number, "waits for your yes")
+        progress.allowed = [number for number in progress.allowed if number != step.number]
     base = fill(step.task, progress.inputs, progress.done)
     request, output, spent = base, "", 0.0
     made: List[str] = []  # The checkpoints of this step's tries, oldest first.
@@ -564,27 +586,28 @@ def inputs_of(recipe: Recipe, given: List[str]) -> Dict[str, str]:
     return values
 
 
-def _folders(root: Path) -> List[Tuple[Path, bool]]:
-    own = (config_root() / FOLDER, True)
+def _folders(root: Path) -> List[Tuple[Path, bool, bool]]:
+    own = [(config_root() / FOLDER, True, False)]
+    team = [(place, False, True) for place in shared.recipe_places()]
     if trust.allowed(root):
-        return [(root / PROJECT_FOLDER, False), own]
-    return [own]
+        return [(root / PROJECT_FOLDER, False, False), *own, *team]
+    return [*own, *team]
 
 
 def load(root: Path, name: str) -> Recipe:
     """The recipe of that name: the project's own when the user said yes to its files, else ours."""
     if not NAME.fullmatch(name):
         raise RecipeError(BAD_NAME)
-    for folder, own in _folders(root):
+    for folder, own, team in _folders(root):
         path = folder / f"{name}.md"
         if path.is_file():
-            return _read(root, path, name, own)
+            return _read(root, path, name, own, team)
     raise RecipeError(NO_FILE, name=name)
 
 
-def _read(root: Path, path: Path, name: str, own: bool) -> Recipe:
-    label = path.name if own else f"{PROJECT_FOLDER}/{path.name}"
-    if not own and not instructions.safe_to_send(root, path):
+def _read(root: Path, path: Path, name: str, own: bool, team: bool = False) -> Recipe:
+    label = path.name if own or team else f"{PROJECT_FOLDER}/{path.name}"
+    if not own and not team and not instructions.safe_to_send(root, path):
         raise RecipeError(UNSAFE, label=label)
     try:
         text = path.read_bytes().decode("utf-8")
@@ -592,6 +615,7 @@ def _read(root: Path, path: Path, name: str, own: bool) -> Recipe:
         raise RecipeError(UNREADABLE, label=label) from exc
     recipe = parse(text, name, label, own)
     recipe.path = path
+    recipe.team = team
     return recipe
 
 
@@ -599,15 +623,35 @@ def list_all(root: Path) -> Tuple[List[Recipe], List[RecipeError]]:
     """The recipes that can be read, and the problems of the files that cannot."""
     found: Dict[str, Recipe] = {}
     broken: List[RecipeError] = []
-    for folder, own in _folders(root):
+    for folder, own, team in _folders(root):
         for path in sorted(folder.glob("*.md")) if folder.is_dir() else []:
             if not NAME.fullmatch(path.stem) or path.stem in found:
                 continue
             try:
-                found[path.stem] = _read(root, path, path.stem, own)
+                found[path.stem] = _read(root, path, path.stem, own, team)
             except RecipeError as exc:
                 broken.append(exc)
     return list(found.values()), broken
+
+
+def team_needs_yes(recipe: Recipe) -> bool:
+    """Whether a team recipe waits for the user's yes before its first run, as it is now."""
+    return recipe.team and not shared.recipe_approved(recipe.name, recipe.digest)
+
+
+def team_lines(recipe: Recipe) -> List[str]:
+    """What a team recipe does, shown before its first run: each step, its check and its words."""
+    lines = [
+        t("Team recipe {name}: {description}", name=recipe.name, description=recipe.description)
+    ]
+    for step in recipe.steps:
+        lines.append(t("Step {number}: {title}", number=step.number, title=step.title))
+        if step.check:
+            lines.append(t("  runs the check: {command}", command=step.check))
+        first = next((part for part in step.task.splitlines() if part.strip()), "")
+        if first:
+            lines.append(t("  says: {text}", text=first.strip()[:200]))
+    return lines
 
 
 def state_file(root: Path, name: str) -> Path:
@@ -632,6 +676,7 @@ def load_progress(root: Path, name: str) -> Optional[Progress]:
             spent=float(data["spent"]),
             failed=str(data.get("failed", "")),
             texts={str(k): str(v) for k, v in data.get("texts", {}).items()},
+            allowed=[str(item) for item in data.get("allowed", [])],
         )
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None

@@ -94,6 +94,8 @@ def places(agent) -> List[Place]:
     for message in [*earlier, *agent.messages]:
         role = getattr(message.role, "value", message.role)
         content = message.content or ""
+        if role == "user" and message.metadata.get("unattended"):
+            continue  # Unattended text (a web call, a queued task) is not a request of the user.
         if role == "user" and "typed" in message.metadata:
             request += 1
             found.append(Place(request, "request", str(message.metadata["typed"] or "")))

@@ -31,18 +31,26 @@ class VaultError(RuntimeError):
     pass
 
 
+class NoStore(VaultError):
+    """This computer offers no key store at all, as on many servers; not one that is locked."""
+
+
 def _keyring():
     try:
         import keyring
     except ImportError as exc:
-        raise VaultError(t("no system key store is available, so no secret is saved")) from exc
+        raise NoStore(t("no system key store is available, so no secret is saved")) from exc
     return keyring
 
 
 def _names_saved() -> List[str]:
     try:
         raw = _keyring().get_password(SERVICE, INDEX)
+    except VaultError:
+        raise
     except Exception as exc:
+        if type(exc).__name__ == "NoKeyringError":  # Named, for keyring may not be installed.
+            raise NoStore(t("no system key store is available, so no secret is saved")) from exc
         raise VaultError(t("the system key store could not be read")) from exc
     try:
         found = json.loads(raw) if raw else []

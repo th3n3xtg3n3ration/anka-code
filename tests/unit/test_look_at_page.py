@@ -308,3 +308,25 @@ new Worker(URL.createObjectURL(new Blob(["fetch('{there}/worker',{{mode:'no-cors
     assert any("another service" in item for item in found.blocked)
     if not as_address:
         assert sum("outside the project" in item for item in found.blocked) == 2
+
+
+@pytest.mark.skipif(pages.find_browser() is None, reason="no browser")
+def test_a_slow_start_of_the_browser_does_not_eat_the_time_of_the_page(project, monkeypatch):
+    (project / "slow.html").write_text("<title>Slow</title>", encoding="utf-8")
+    real = pages._port
+
+    def slow(log, deadline, stop):
+        port = real(log, deadline, stop)
+        time.sleep(3.2)
+        return port
+
+    monkeypatch.setattr(pages, "_port", slow)
+    monkeypatch.setattr(pages, "TIME_LIMIT", 3.0)
+    result = pages.Look()
+    address = (project / "slow.html").resolve().as_uri()
+    with pages.open_page(
+        pages.find_browser(), address, 1280, lambda _path: True, threading.Event(), result
+    ) as page:
+        assert page.client.deadline - time.monotonic() > 0
+        title = page.client.call("Runtime.evaluate", {"expression": "document.title"})
+    assert title["result"]["value"] == "Slow"

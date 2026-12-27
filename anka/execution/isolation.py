@@ -67,6 +67,7 @@ SECRET_PATHS = (
     "Library/Keychains",
     "Library/Application Support",
     "Library/Cookies",
+    ".anka/sign-ins",
 )
 
 
@@ -351,6 +352,7 @@ def run_isolated(
     on_output: Optional[Callable[[str], None]] = None,
     proxy_port: Optional[int] = None,
     readonly: Sequence[Path] = (),
+    data: bytes = b"",
 ) -> CommandResult:
     """Run one command inside the sandbox with a scrubbed environment.
 
@@ -386,7 +388,46 @@ def run_isolated(
         max(1, int(seconds_of(timeout_seconds))),
         readonly,
     )
-    return run_command(argv, cwd, env, timeout_seconds, cancelled, on_output, home)
+    return run_command(argv, cwd, env, timeout_seconds, cancelled, on_output, home, data)
+
+
+def guest_available() -> bool:
+    """Whether a project's programs can run in the sandbox here: macOS and Linux only."""
+    return not WINDOWS and isolation_available()
+
+
+def run_guest(
+    command: str,
+    cwd: Path,
+    timeout_seconds: Seconds,
+    cancelled: Optional[threading.Event] = None,
+    on_output: Optional[Callable[[str], None]] = None,
+    data: bytes = b"",
+) -> CommandResult:
+    """A hook or command a project or a plugin proposed: in the sandbox, no network, and it
+    writes only to a scratch folder that is removed after it."""
+    if not guest_available():
+        raise RuntimeError("the sandbox is needed for a project's programs, and it is not here")
+    with tempfile.TemporaryDirectory(prefix="anka-guest-") as scratch:
+        return run_isolated(
+            shell_command(command),
+            cwd,
+            Path(scratch),
+            timeout_seconds,
+            cancelled=cancelled,
+            on_output=on_output,
+            data=data,
+        )
+
+
+def guest_server_command(
+    command: Sequence[str], scratch: Path, extra_env: Dict[str, str], cpu_seconds: int = 3600
+) -> Tuple[List[str], Dict[str, str]]:
+    """The command line and environment of a project's tool server inside the sandbox."""
+    if not guest_available():
+        raise RuntimeError("the sandbox is needed for a project's programs, and it is not here")
+    argv, env, _home = _sandboxed(command, scratch, (), (), extra_env, None, cpu_seconds)
+    return argv, env
 
 
 def _sandboxed(
@@ -478,6 +519,24 @@ def start_isolated(
     )
     watch_group(process.pid)
     return SandboxedProcess(process, home)
+
+
+def agent_command(
+    command: Sequence[str],
+    scratch: Path,
+    writable: Sequence[Path],
+    readonly: Sequence[Path] = (),
+    proxy_port: Optional[int] = None,
+    extra_env: Optional[Dict[str, str]] = None,
+) -> Tuple[List[str], Dict[str, str]]:
+    """Command line and environment for another coding agent: it writes only in ``writable``.
+
+    Raises RuntimeError where the sandbox cannot run it; the caller then asks the user.
+    """
+    argv, env, _home = _sandboxed(
+        command, scratch, writable, (), extra_env, proxy_port, 3600, readonly
+    )
+    return argv, env
 
 
 def user_environment() -> Dict[str, str]:

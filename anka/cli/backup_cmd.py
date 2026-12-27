@@ -62,7 +62,7 @@ QUIET_KEYS = HARMLESS - {"private_files"}
 KEPT_BEFORE = 3
 HIDDEN = "[hidden]"
 SECRET_NAME = re.compile(
-    r"(?i)credential|keyring|secret|token|password|pairing|^lock$|\.lock$|\.env|\.tmp$|\.(pem|key|p12|pfx)$"
+    r"(?i)credential|keyring|secret|token|password|pairing|sign-ins|^lock$|\.lock$|\.env|\.tmp$|\.(pem|key|p12|pfx)$"
 )
 # Shapes of keys and secrets in text. A value written as ${NAME} or as a variable name is a
 # reference, not a secret, and is let through.

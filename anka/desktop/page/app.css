@@ -24,7 +24,7 @@
     --active: #33271f; --line: #382f28; --ink: #f5ede6; --sub: #b3a59a; --muted: #a09589;
     --good: #7fd88f; --bad: #ff8d85; --warn: #ffc857; --ring: #ffc857; --scrim: rgba(12, 10, 8, 0.4);
     --add: #7fd88f; --add-bg: #16291b; --del: #ff8d85; --del-bg: #331a18;
-    --card: #1b1613; --card-line: #382f28; --card-ink: #f5ede6; --code: #16120f;
+    --card: #1b1613; --card-line: #382f28; --card-ink: #f5ede6; --code: #251e19;
     --solid: #f5ede6; --solid-ink: #16120f; --link: #ff9a57; --focus: #ffc857;
   }
 }
@@ -34,7 +34,7 @@
     --active: #33271f; --line: #382f28; --ink: #f5ede6; --sub: #b3a59a; --muted: #a09589;
     --good: #7fd88f; --bad: #ff8d85; --warn: #ffc857; --ring: #ffc857; --scrim: rgba(12, 10, 8, 0.4);
     --add: #7fd88f; --add-bg: #16291b; --del: #ff8d85; --del-bg: #331a18;
-    --card: #1b1613; --card-line: #382f28; --card-ink: #f5ede6; --code: #16120f;
+    --card: #1b1613; --card-line: #382f28; --card-ink: #f5ede6; --code: #251e19;
     --solid: #f5ede6; --solid-ink: #16120f; --link: #ff9a57; --focus: #ffc857;
 }
 
@@ -130,6 +130,7 @@ html.keys #find:focus { outline: none; border-color: var(--focus); }
 .list-pop .find-results { padding: 4px 0 0; }
 .list-pop .find-none { padding: 6px 12px; }
 .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.list[hidden] { display: none; }
 .list .menu-item { align-items: flex-start; }
 .list .row-main { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 2px; }
 .list .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
@@ -239,6 +240,8 @@ html.keys #find:focus { outline: none; border-color: var(--focus); }
   border: 0; border-radius: 8px; background: transparent; color: var(--sub); font-size: 13px; white-space: nowrap;
 }
 .row-btn:hover { background: var(--raise); color: var(--ink); }
+.row-btn.quiet { color: var(--muted); padding: 0 6px; }
+.row-btn.mic[aria-pressed="true"] { color: var(--danger, #c0392b); }
 .row-btn.plus { width: 32px; padding: 0; justify-content: center; font-size: 18px; line-height: 1; }
 .row-btn.mode { color: var(--ink); font-weight: 600; flex: none; }
 .row-btn.model { flex: 0 1 auto; max-width: 46%; }
@@ -288,6 +291,13 @@ html.keys #find:focus { outline: none; border-color: var(--focus); }
 .diff-line .n { min-width: 44px; }
 .file-head { padding: 12px 20px; }
 .aside-body > .empty-note { padding: 16px 20px; color: var(--sub); font-size: 14px; }
+/* The plugins' pages, panels and commands: the sheet's own padding, rows set apart. */
+#aside-body .plugins { padding: 12px 20px 16px; display: grid; gap: 14px; }
+#aside-body .plugin-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#aside-body .plugin-panel h3 { margin: 0 0 6px; font-size: 14px; }
+#aside-body .plugin-panel dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 14px; }
+#aside-body .plugin-panel dt { color: var(--sub); }
+#aside-body .plugin-panel dd { margin: 0; }
 .run { padding: 16px 20px; }
 .together, .question, .review, .proof, .comment-row { margin: 0; }
 .together { padding: 16px 20px; border-top: 1px solid var(--line); }
@@ -485,6 +495,26 @@ code, pre { font-family: var(--mono); }
 .point-box { position: absolute; border: 2px solid #e4572e; box-shadow: 0 0 0 1px #ffffffcc; background: rgba(228, 87, 46, 0.12); pointer-events: none; border-radius: 2px; }
 .point-facts { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 13px; }
 .point-facts dt { color: var(--sub); }
+.chart { margin: 8px 0; max-width: 560px; }
+.chart svg { width: 100%; height: auto; display: block; }
+.chart-table { border-collapse: collapse; margin-top: 6px; font-size: 13px; }
+.map { padding: 16px 20px; display: grid; gap: 12px; }
+.map .chart-table { margin-top: 0; }
+.table-box { max-width: 640px; margin: 8px 0; }
+.attachments .table-box { flex-basis: 100%; }
+.table-box { position: relative; }
+.table-bar { position: absolute; top: -34px; right: 0; display: flex; gap: 6px; opacity: 0; transition: opacity 0.15s; }
+.table-box:hover .table-bar, .table-box:focus-within .table-bar { opacity: 1; }
+.table-bar .btn { font-size: 12px; padding: 3px 8px; }
+@media (hover: none) {
+  .table-bar { opacity: 1; }
+}
+.table-scroll { width: fit-content; max-width: 640px; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+.answer-table { border-collapse: collapse; font-size: 13px; width: max-content; }
+.answer-table th, .answer-table td { text-align: left; vertical-align: top; padding: 4px 12px; border-bottom: 1px solid var(--line); }
+.chart-table caption { text-align: left; color: var(--sub); padding-bottom: 4px; }
+.chart-table th, .chart-table td { text-align: left; padding: 2px 12px 2px 0; border-bottom: 1px solid var(--line); }
+
 .point-facts dd { margin: 0; overflow-wrap: anywhere; font-family: var(--mono, monospace); }
 .point-lines { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
 .point-line { margin: 0 0 2px 14px; text-indent: -14px; }
@@ -530,6 +560,9 @@ code, pre { font-family: var(--mono); }
 .proof li[data-mark]::before { content: attr(data-mark) "\00a0\00a0"; }
 .proof li.warning { color: var(--warn); }
 .proof li.not_checked { color: var(--sub); }
+.proof-picture { display: block; width: 160px; max-width: 100%; margin-top: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--box); cursor: zoom-in; }
+.proof-picture.large { width: min(100%, 720px); cursor: zoom-out; }
+.proof-picture:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .choices { margin-top: 12px; }
 .choices h3 { margin: 0 0 6px; font-size: 14px; }
 .choices ol { margin: 0; padding-left: 20px; }
@@ -687,3 +720,203 @@ code, pre { font-family: var(--mono); }
   .row-btn.mode .wide { display: none; }
   .row-btn.mode .narrow { display: inline; }
 }
+
+/* The browser watch: the picture of a step, and Anka's pointer drawn over it in percent, so that
+   it sits on the same spot at every width. Reduced motion (the rule above) makes it jump. */
+.watch { padding: 16px 20px; display: grid; gap: 10px; }
+.watch-stage { position: relative; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--box); }
+.watch-picture { display: block; width: 100%; height: auto; }
+.watch-layer { position: absolute; inset: 0; pointer-events: none; }
+.watch-pointer {
+  position: absolute; width: 14px; height: 18px; margin: -2px 0 0 -2px;
+  transition: left 0.45s ease, top 0.45s ease;
+}
+/* The arrow is cut out by its own clip, so that the tag and the ring beside it are not cut too. */
+.watch-pointer::before {
+  content: ""; position: absolute; inset: 0; background: var(--solid);
+  clip-path: polygon(0 0, 100% 52%, 56% 60%, 84% 100%, 62% 100%, 36% 66%, 0 84%);
+}
+.watch-sign {
+  position: absolute; left: 14px; top: 14px; padding: 1px 6px; border-radius: 8px;
+  font-size: 11px; background: var(--solid); color: var(--solid-ink); white-space: nowrap;
+}
+.watch-ring {
+  position: absolute; left: -10px; top: -10px; width: 34px; height: 34px; border-radius: 50%;
+  border: 2px solid var(--solid); animation: watch-ring 0.8s ease-out 1;
+}
+@keyframes watch-ring { from { transform: scale(0.4); opacity: 1; } to { transform: scale(1.2); opacity: 0; } }
+.watch-caption, .watch-typed { font-size: 13px; color: var(--sub); overflow-wrap: anywhere; margin: 0; }
+.watch-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.watch-speed { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
+.watch-controls .menu-item { width: auto; padding: 4px 12px; border: 1px solid var(--line); border-radius: 14px; }
+.watch-controls .menu-item:disabled { opacity: 0.45; }
+/* The conversation list: pins, colours, unread marks and the quiet menu of a row. A row with none
+   of them looks as it did; the menu button shows only when the row is pointed at or focused. */
+.conv-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.conv-row .row-pick { flex: 1; min-width: 0; width: auto; }
+.row-more {
+  flex: none; width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent;
+  color: var(--sub); font-size: 18px; line-height: 1; opacity: 0; cursor: pointer;
+}
+.conv-row:hover .row-more, .conv-row:focus-within .row-more, .row-more[aria-expanded="true"] { opacity: 1; }
+.row-menu {
+  flex-basis: 100%; margin: 2px 0 6px; padding: 4px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--panel); max-height: 60vh; overflow-y: auto;
+}
+.row-menu .conv-item { min-height: 34px; font-size: 14px; }
+.menu-sep { height: 1px; margin: 4px 8px; background: var(--line); }
+.colour-row { display: flex; gap: 4px; padding: 4px 8px; }
+.colour-item {
+  width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 8px;
+  background: transparent; cursor: pointer;
+}
+.colour-item:hover, .colour-item:focus-visible { background: var(--active); outline: none; }
+.colour-dot {
+  display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px;
+  vertical-align: middle; background: var(--c, transparent);
+}
+.colour-dot[data-colour="red"] { --c: #b3261e; }
+.colour-dot[data-colour="green"] { --c: #1c7038; }
+.colour-dot[data-colour="blue"] { --c: #1f5fa8; }
+.colour-dot[data-colour="yellow"] { --c: #b07a00; }
+.colour-dot[data-colour="magenta"] { --c: #9b3a8c; }
+.colour-dot[data-colour="cyan"] { --c: #0b7a80; }
+:root[data-appearance="dark"] .colour-dot[data-colour="red"], :root:not([data-appearance="light"]) .colour-dot[data-colour="red"] { --c: #ff8d85; }
+:root[data-appearance="dark"] .colour-dot[data-colour="green"], :root:not([data-appearance="light"]) .colour-dot[data-colour="green"] { --c: #7fd88f; }
+:root[data-appearance="dark"] .colour-dot[data-colour="blue"], :root:not([data-appearance="light"]) .colour-dot[data-colour="blue"] { --c: #8ab8ff; }
+:root[data-appearance="dark"] .colour-dot[data-colour="yellow"], :root:not([data-appearance="light"]) .colour-dot[data-colour="yellow"] { --c: #ffc857; }
+:root[data-appearance="dark"] .colour-dot[data-colour="magenta"], :root:not([data-appearance="light"]) .colour-dot[data-colour="magenta"] { --c: #f0a0e0; }
+:root[data-appearance="dark"] .colour-dot[data-colour="cyan"], :root:not([data-appearance="light"]) .colour-dot[data-colour="cyan"] { --c: #6ee0e6; }
+.unread-dot {
+  display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px;
+  vertical-align: middle; background: var(--ring);
+}
+.rename-row { display: flex; }
+.rename-row .rename {
+  flex: 1; min-width: 0; min-height: 34px; padding: 6px 10px; border: 1px solid var(--line);
+  border-radius: 9px; background: var(--box); color: var(--ink); font: inherit; font-size: 15px;
+}
+
+/* An answer's tools and the summary note: quiet, shown when the answer is pointed at or focused. */
+.answer-block { position: relative; }
+.answer-tools { opacity: 0; margin-top: 2px; }
+.answer-count { display: flex; align-items: center; gap: 2px; margin-top: 4px; font-size: 14px; color: var(--sub); }
+.answer-count .btn { min-width: 28px; min-height: 28px; padding: 0; text-decoration: none; font-size: 14px; }
+.answer-count .answer-number { font-variant-numeric: tabular-nums; }
+@media (hover: none) {
+  .row-more { opacity: 1; }
+}
+.answer-block:hover .answer-tools, .answer-block:focus-within .answer-tools { opacity: 1; }
+.summary-ask { margin: 8px 0 4px; color: var(--sub); font-size: 14px; }
+.summary-note { color: var(--muted); font-size: 14px; }
+.summary-note .quiet { margin-left: 8px; }
+
+/* A note from another conversation: data, quiet, with a rule at its side. Never a request. */
+.note-card { margin: 14px 0; padding: 4px 0 4px 12px; border-left: 2px solid var(--line); color: var(--sub); }
+.note-card .note-from { margin: 0 0 2px; font-size: 13px; }
+.note-card .note-text { margin: 0; font-size: 14px; white-space: pre-wrap; }
+.saved-file { margin: 14px 0; padding: 4px 0 4px 12px; border-left: 2px dashed var(--line); }
+.saved-file .saved-request { margin: 8px 0 2px; color: var(--sub); font-size: 14px; white-space: pre-wrap; }
+.saved-file .saved-answer { margin: 0; white-space: pre-wrap; }
+/* The memory graph: dots and lines take the page's own ink and line colours in both themes. */
+.map-all { display: flex; flex-direction: column; gap: 14px; }
+.notes-graph { padding: 0 20px 16px; display: flex; flex-direction: column; gap: 10px; max-width: 760px; }
+.notes-graph h3 { margin: 0; font-size: 16px; }
+.note-graph { width: 100%; max-width: 420px; height: auto; align-self: center; }
+.note-graph .note-dot { fill: var(--ink); }
+.note-graph .note-link { stroke: var(--line); stroke-width: 0.6; }
+.note-graph .note-link.named { stroke: var(--sub); stroke-width: 1; }
+.note-list { margin: 0; padding-left: 18px; font-size: 14px; color: var(--sub); }
+
+/* The sessions board (app.js, boardCard): quiet cards above the conversation. */
+.board { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 0 0; }
+.board[hidden] { display: none; }
+.board-card {
+  border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--panel);
+  display: flex; flex-direction: column; gap: 6px; font-size: 14px;
+}
+.board-from { margin: 0; color: var(--sub); font-size: 13px; }
+.board-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.board-actions, .board-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.board-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.board-state { color: var(--muted); font-size: 13px; }
+.open-elsewhere {
+  display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-left: 6px;
+  vertical-align: middle; border: 1px solid var(--muted); background: transparent;
+}
+/* The element a press landed on, framed for a moment; the pointer itself sits on its centre. */
+.watch-frame { position: absolute; border: 2px solid var(--solid); border-radius: 4px; pointer-events: none; animation: watch-frame 1.2s ease-out 1; }
+@keyframes watch-frame { from { opacity: 1; } to { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .watch-frame { animation: none; } }
+
+/* The split: a second copy of the conversation beside the first. Without it nothing here shows. */
+.panes { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.panes.split { flex-direction: row; gap: 0; }
+.panes.split .work { width: auto; margin: 0; flex: 1 1 0; min-width: 0; padding: 0 16px; }
+.panes iframe.pane { flex: 1 1 0; min-width: 0; height: 100%; border: 0; border-left: 1px solid var(--line); background: var(--bg); }
+.panes.split.pane-focus iframe.pane, .panes.split:not(.pane-focus) .work { box-shadow: inset 0 2px 0 0 var(--ring); }
+.in-pane #more-button, .in-pane #list-pop, .in-pane #more-pop, .in-pane .window-note { display: none !important; }
+.in-pane #title-button { pointer-events: none; }
+.in-pane .work { width: auto; margin: 0; padding: 0 16px; }
+/* While split, the window's header is laid over the top of both copies: each title at the left edge of
+   its half, the "…" at the far right, and each copy's pill inside its own half. The header takes no clicks
+   but its own buttons, so the pane below gets its own. */
+.panes.split { margin-top: -52px; }
+.panes.split .work { position: relative; padding-top: 52px; }
+.app:has(#panes.split) > .bar { pointer-events: none; justify-content: flex-start; }
+.app:has(#panes.split) > .bar .title-button, .app:has(#panes.split) > .bar .more { pointer-events: auto; }
+.app:has(#panes.split) > .bar .title-button { position: absolute; left: 16px; max-width: calc(50% - 150px); }
+.app:has(#panes.split) > .bar #changes-pill { display: none; }
+.copy-head { position: absolute; top: 0; right: 16px; height: 52px; display: flex; align-items: center; }
+.title-button { overflow: hidden; }
+.in-pane .bar { justify-content: flex-start; }
+/* The window's "…" sits at the far right, over the second copy: its pill keeps clear of it. */
+.in-pane:not(.alone) .bar-end { right: 60px; }
+.show-earlier { display: flex; justify-content: center; margin: 4px 0 12px; }
+.show-earlier .link-button { font-size: 13px; color: var(--sub); }
+@media (max-width: 899px) {
+  .panes.split:not(.pane-focus) iframe.pane, .panes.split.pane-focus .work { display: none; }
+  .panes.split .work, .panes.split iframe.pane { flex: 1 1 100%; }
+  /* Alone, the pane shows its own title, not the window's. */
+  .app:has(#panes.split.pane-focus) > .bar { display: none; }
+  .panes.split.pane-focus { margin-top: 0; }
+  .panes.split.pane-focus .work { padding-top: 0; }
+}
+
+
+/* Lagari in the window: one column, room between the blocks, the same edge as the other sheets. */
+.cloud { display: flex; flex-direction: column; gap: 18px; padding: 4px 24px 24px; }
+.cloud-block { display: flex; flex-direction: column; gap: 8px; }
+.cloud-block p { margin: 0; }
+.cloud-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cloud textarea { width: 100%; box-sizing: border-box; min-height: 56px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font: inherit; background: var(--box); color: var(--ink); }
+.cloud-jobs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.cloud-job { display: flex; flex-direction: column; gap: 6px; }
+.cloud-job > span { font-size: 14px; color: var(--sub); overflow-wrap: anywhere; }
+
+/* A view a step showed, under the answer: small, with its name, Open and a "?". */
+.view-cards { display: grid; gap: 8px; margin-top: 10px; }
+.view-card { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--sub); }
+.view-card .btn { font-size: 13px; padding: 4px 12px; }
+.view-help { display: inline-grid; place-items: center; width: 18px; height: 18px; border: 1px solid var(--line, #ccc); border-radius: 50%; font-size: 11px; cursor: help; }
+/* Themes: only the accent changes; the text and background pairs stay as the look sets them.
+   The contrast test in tests/unit/test_desktop_themes.py reads these rules. */
+.themes { flex-wrap: wrap; gap: 8px; }
+.theme-swatch { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--box); color: var(--ink); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.theme-swatch[aria-pressed="true"] { border-color: var(--link); font-weight: 600; }
+.theme-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--c); }
+.theme-swatch[data-theme="kor"] .theme-dot { --c: #b8480f; }
+.theme-swatch[data-theme="gece"] .theme-dot { --c: #2f4f9a; }
+.theme-swatch[data-theme="orman"] .theme-dot { --c: #2d6a3e; }
+.theme-swatch[data-theme="kum"] .theme-dot { --c: #8f4f0a; }
+:root[data-theme="gece"] { --link: #2f4f9a; --focus: #2f4f9a; }
+:root[data-theme="orman"] { --link: #2d6a3e; --focus: #2d6a3e; }
+:root[data-theme="kum"] { --link: #8f4f0a; --focus: #8f4f0a; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-appearance="light"])[data-theme="gece"] { --link: #8ab8ff; --focus: #8ab8ff; }
+  :root:not([data-appearance="light"])[data-theme="orman"] { --link: #8fd39c; --focus: #8fd39c; }
+  :root:not([data-appearance="light"])[data-theme="kum"] { --link: #f0b765; --focus: #f0b765; }
+}
+:root[data-appearance="dark"][data-theme="gece"] { --link: #8ab8ff; --focus: #8ab8ff; }
+:root[data-appearance="dark"][data-theme="orman"] { --link: #8fd39c; --focus: #8fd39c; }
+:root[data-appearance="dark"][data-theme="kum"] { --link: #f0b765; --focus: #f0b765; }

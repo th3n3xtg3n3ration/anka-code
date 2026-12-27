@@ -17,6 +17,7 @@ from typing import Any, Dict, List
 import pytest
 from typer.testing import CliRunner
 
+from anka.cli import chat_news as chat_news_module
 from anka.cli import language, telegram
 from anka.cli.credentials import CredentialManager
 from anka.cli.main import app
@@ -30,6 +31,7 @@ from anka.cli.telegram import (
     read_incoming,
     run_bot,
     run_setup,
+    save_state,
     state_path,
     turn_off,
 )
@@ -307,7 +309,7 @@ def test_the_token_is_stored_only_by_the_credential_manager(fake, home):
 def test_the_state_file_holds_only_the_number_and_the_last_update(fake):
     paired(fake)
     body = json.loads(state_path().read_text(encoding="utf-8"))
-    assert set(body) == {"user_id", "last_update"}
+    assert set(body) == {"user_id", "last_update", "steps"}
     assert body["user_id"] == OWNER
     if os.name == "posix":
         assert stat.S_IMODE(os.stat(state_path()).st_mode) == 0o600
@@ -494,6 +496,56 @@ def test_a_stopped_task_is_news_and_a_held_message_is_kept(workspace):
     assert news.tick() == "Failed: Other."
 
 
+def _plan_payload(*steps):
+    """A look at the work: no finished tasks, and one run whose plan has these (step, status) pairs."""
+    plan = [{"step": text, "status": status} for text, status in steps]
+    runs = [{"title": "Fix the parser", "plan": plan, "waiting": None}] if steps else []
+    return {"queue": {"columns": {"done": [], "failed": []}}, "runs": runs}
+
+
+def test_each_step_is_told_when_it_starts_and_when_it_is_done(workspace, monkeypatch):
+
+    looks = [
+        _plan_payload(("Read the parser", "in_progress")),  # The start: nothing is news yet.
+        _plan_payload(("Read the parser", "in_progress"), ("Fix the bug", "pending")),
+        _plan_payload(("Read the parser", "done"), ("Fix the bug", "in_progress")),
+        _plan_payload(("Read the parser", "done"), ("Fix the bug", "done")),
+    ]
+    monkeypatch.setattr(chat_news_module, "look_payload", lambda *args: looks.pop(0))
+    clock = Clock()
+    news = News(workspace, clock, steps=lambda: True)
+    assert news.tick() is None
+    assert news.tick() is None  # Pending is not news; the step is not started yet.
+    text = news.tick()
+    assert text == "Step done: Read the parser\nStep started: Fix the bug"
+    clock.now += 6
+    assert news.tick() == "Step done: Fix the bug"
+
+
+def test_a_step_that_was_already_done_at_the_start_is_not_news(workspace, monkeypatch):
+
+    looks = [_plan_payload(("Old step", "done")), _plan_payload(("Old step", "done"))]
+    monkeypatch.setattr(chat_news_module, "look_payload", lambda *args: looks.pop(0))
+    news = News(workspace, Clock(), steps=lambda: True)
+    news.tick()
+    assert news.tick() is None
+
+
+def test_a_step_that_is_still_running_is_told_once(workspace, monkeypatch):
+
+    running = _plan_payload(("Run the tests", "in_progress"))
+    looks = [_plan_payload(), running, running, running]
+    monkeypatch.setattr(chat_news_module, "look_payload", lambda *args: looks.pop(0))
+    clock = Clock()
+    news = News(workspace, clock, steps=lambda: True)
+    news.tick()
+    assert news.tick() == "Step started: Run the tests"
+    clock.now += 6
+    assert news.tick() is None
+    clock.now += 6
+    assert news.tick() is None
+
+
 def test_news_reaches_the_owner_while_the_bot_runs(fake, workspace):
     paired(fake)
     store = TaskStore(config_root() / "tasks.db")
@@ -644,3 +696,273 @@ def test_setup_asks_again_after_a_dropped_connection(fake):
     assert setup(fake, echoed, calls=2, waits=waits) == 0
     assert waits == [telegram.SETUP_RETRY_SECONDS]
     assert echoed.count("Telegram refused the request (500)") == 1
+
+
+# Groups: only a named member, only when mentioned, only the read words; the rest is held ----------
+
+MEMBER = 777001
+
+
+def mention() -> Dict[str, Any]:
+    return {"entities": [{"type": "mention", "offset": 0, "length": len(BOT) + 1}]}
+
+
+def team_members(members: List[str]) -> None:
+    from anka.cli import chat_team
+
+    chat_team.save_state(
+        "telegram", {"owner": str(OWNER), "members": members, "dm": str(OWNER), "approvals": False}
+    )
+
+
+def test_a_member_mentioning_the_bot_gets_the_read_words_in_the_group(fake, workspace):
+    paired(fake)
+    team_members([str(MEMBER)])
+    body = message(70, f"@{BOT} status", user=MEMBER, kind="supergroup", **mention())
+    fake.scheduled[2] = lambda: [body]
+    run(fake, workspace, 3)
+    assert fake.sent and fake.sent[0]["chat_id"] == -100
+
+
+def test_a_member_without_a_mention_is_not_heard_in_a_group(fake, workspace):
+    from anka.cli.chat_rules import Held, held_path
+
+    paired(fake)
+    team_members([str(MEMBER)])
+    fake.scheduled[2] = lambda: [
+        message(71, "make a plan for the parser", user=MEMBER, kind="supergroup")
+    ]
+    run(fake, workspace, 3)
+    assert fake.sent == []
+    assert Held(held_path()).items() == []
+
+
+def test_a_member_mentioning_the_bot_with_a_task_is_held_for_the_owner(fake, workspace):
+    from anka.cli.chat_rules import Held, held_path
+
+    paired(fake)
+    team_members([str(MEMBER)])
+    body = message(
+        72, f"@{BOT} make a plan for the parser", user=MEMBER, kind="supergroup", **mention()
+    )
+    fake.scheduled[2] = lambda: [body]
+    run(fake, workspace, 3)
+    assert len(Held(held_path()).items()) == 1
+    assert fake.sent and fake.sent[0]["chat_id"] == -100
+
+
+def test_a_stranger_in_a_group_gets_nothing_even_when_mentioned(fake, workspace):
+    paired(fake)
+    team_members([str(MEMBER)])
+    body = message(73, f"@{BOT} status", user=OWNER + 5, kind="supergroup", **mention())
+    fake.scheduled[2] = lambda: [body]
+    run(fake, workspace, 3)
+    assert fake.sent == []
+
+
+def test_steps_are_not_told_until_the_owner_says_yes(workspace, monkeypatch):
+
+    looks = [
+        _plan_payload(("Read the parser", "in_progress")),
+        _plan_payload(("Read the parser", "done")),
+    ]
+    monkeypatch.setattr(chat_news_module, "look_payload", lambda *args: looks.pop(0))
+    clock = Clock()
+    news = News(workspace, clock)  # The default: the switch is off.
+    news.tick()
+    clock.now += 6
+    assert news.tick() is None
+
+
+def test_tell_me_each_step_asks_first_and_a_yes_turns_it_on(workspace):
+    state = {"on": False}
+    clock = Clock()
+    desk = Desk(
+        workspace,
+        clock,
+        steps=lambda: state["on"],
+        set_steps=lambda on: state.update(on=on),
+    )
+    question = desk.answer("tell me each step")
+    assert "yes within a minute" in question
+    assert state["on"] is False  # Asking changes nothing.
+    assert desk.answer("yes").startswith("Yes.")
+    assert state["on"] is True
+    assert desk.answer("tell me each step") == "Anka already tells you each step."
+
+
+def test_anything_but_yes_keeps_steps_off(workspace):
+    state = {"on": False}
+    clock = Clock()
+    desk = Desk(
+        workspace, clock, steps=lambda: state["on"], set_steps=lambda on: state.update(on=on)
+    )
+    desk.answer("tell me each step")
+    desk.answer("status")  # Another word cancels the question.
+    assert desk.answer("yes") == telegram.help_text()  # Nothing to say yes to: no stop, no steps.
+    assert state["on"] is False
+
+
+def test_the_yes_for_steps_expires_after_a_minute(workspace):
+    state = {"on": False}
+    clock = Clock()
+    desk = Desk(
+        workspace, clock, steps=lambda: state["on"], set_steps=lambda on: state.update(on=on)
+    )
+    desk.answer("tell me each step")
+    clock.now += 61
+    desk.answer("yes")
+    assert state["on"] is False
+
+
+def test_stop_telling_steps_turns_them_off_at_once(workspace):
+    state = {"on": True}
+    desk = Desk(
+        workspace, Clock(), steps=lambda: state["on"], set_steps=lambda on: state.update(on=on)
+    )
+    assert desk.answer("stop telling steps") == "Anka no longer tells you each step."
+    assert state["on"] is False
+
+
+def test_the_state_keeps_the_step_switch_across_starts(home):
+    path = state_path()
+    save_state(path, telegram.State(42, 7, True))
+    assert load_state(path).steps is True
+    save_state(path, telegram.State(42, 7, False))
+    assert load_state(path).steps is False
+
+
+# The owner's private chat: approvals and files, through the shared rules --------------------------
+
+
+def photo(update_id: int, user: int = OWNER, size: int = 20, caption: str = "") -> Dict[str, Any]:
+    body = message(update_id, caption, user=user)["message"]
+    del body["text"]
+    body["photo"] = [{"file_id": "F1", "file_size": size}]
+    if caption:
+        body["caption"] = caption
+    return {"update_id": update_id, "message": body}
+
+
+def test_the_owner_approves_a_held_proposal_in_private(fake, workspace, home):
+    from anka.cli.chat_rules import Held, held_path
+    from anka.kernel.store import TaskStore
+
+    paired(fake)
+    team_members([])
+    number = Held(held_path()).add("slack", str(workspace), "Ben U1", "make a plan for the parser")
+    fake.scheduled[2] = lambda: [message(80, f"approve {number}")]
+    run(fake, workspace, 3)
+    assert fake.sent and "Started" in fake.sent[-1]["text"]
+    assert len(TaskStore().list(workspace)) == 1
+
+
+def test_a_photo_from_the_owner_is_fetched_saved_and_named_in_the_task(
+    fake, workspace, home, monkeypatch
+):
+    from anka.cli import telegram as telegram_module
+    from anka.kernel.store import TaskStore
+
+    seen = []
+
+    def fetch(self, file_id, size):
+        seen.append((file_id, size))
+        return b"\xff\xd8\xff\xe0" + b"0" * 20
+
+    monkeypatch.setattr(telegram_module.Bot, "fetch_file", fetch)
+    paired(fake)
+    team_members([])
+    fake.scheduled[2] = lambda: [photo(81, caption="describe this")]
+    run(fake, workspace, 3)
+    assert seen == [("F1", 20)]
+    assert fake.sent and fake.sent[-1]["text"].startswith("Started")
+    assert "chat/inbox/telegram" in TaskStore().list(workspace)[-1].description.replace("\\", "/")
+
+
+def test_a_photo_over_20_mb_is_refused_and_not_fetched(fake, workspace, home, monkeypatch):
+    from anka.cli import telegram as telegram_module
+
+    seen = []
+    monkeypatch.setattr(
+        telegram_module.Bot, "fetch_file", lambda self, file_id, size: seen.append(size) or b""
+    )
+    paired(fake)
+    team_members([])
+    fake.scheduled[2] = lambda: [photo(82, size=21 * 1024 * 1024, caption="look")]
+    run(fake, workspace, 3)
+    assert seen == []  # The size as Telegram sent it is refused before any download.
+    assert fake.sent and "20 MB" in fake.sent[-1]["text"]
+
+
+def test_the_token_is_never_in_a_file_error(home):
+    from anka.cli.telegram import Bot, TelegramError
+
+    bot = Bot(TOKEN)
+
+    class Broken:
+        def open(self, request, timeout=None):
+            raise OSError(f"could not reach {request.full_url}")
+
+    bot._opener = Broken()
+    bot._call = lambda method, params, seconds: {"file_path": "photos/p1.jpg"}
+    try:
+        bot.fetch_file("F1", 10)
+    except TelegramError as exc:
+        assert TOKEN not in str(exc) and "api.telegram.org" not in str(exc)
+        return
+    raise AssertionError("the download should have failed")
+
+
+def document(
+    update_id: int, user: int, name: str, data_size: int, caption: str, kind: str = "supergroup"
+):
+    body = message(update_id, caption, user=user, kind=kind)["message"]
+    body["document"] = {"file_id": "F9", "file_name": name, "file_size": data_size}
+    body["entities"] = [{"type": "mention", "offset": 0, "length": len(BOT) + 1}]
+    body["text"] = caption
+    return {"update_id": update_id, "message": body}
+
+
+def test_a_members_file_in_a_group_is_held_and_fetched_only_on_the_owners_yes(
+    fake, workspace, home, monkeypatch
+):
+    from anka.cli import telegram as telegram_module
+    from anka.cli.chat_rules import Held, held_path
+
+    seen = []
+
+    def fetch(self, file_id, size):
+        seen.append((file_id, size))
+        return b"%PDF-1.4 " + b"0" * 40
+
+    monkeypatch.setattr(telegram_module.Bot, "fetch_file", fetch)
+    paired(fake)
+    team_members([str(MEMBER)])
+    fake.scheduled[2] = lambda: [document(90, MEMBER, "plan.pdf", 50, f"@{BOT} please check this")]
+    run(fake, workspace, 3)
+    assert seen == []  # Held: nothing is downloaded from a member before the owner's yes.
+    held = Held(held_path()).items()
+    assert len(held) == 1 and held[0]["attachments"][0]["name"] == "plan.pdf"
+    fake.reset()
+    fake.scheduled[2] = lambda: [message(91, "approve 1")]
+    run(fake, workspace, 3)
+    assert seen == [("F9", 50)]  # The yes fetches the file, and the task starts with it.
+    assert Held(held_path()).items() == []
+    assert fake.sent and fake.sent[-1]["text"].startswith("Started")
+
+
+def test_a_members_file_without_a_mention_in_a_group_is_not_read(
+    fake, workspace, home, monkeypatch
+):
+    from anka.cli import telegram as telegram_module
+    from anka.cli.chat_rules import Held, held_path
+
+    monkeypatch.setattr(telegram_module.Bot, "fetch_file", lambda self, file_id, size: b"")
+    paired(fake)
+    team_members([str(MEMBER)])
+    body = document(92, MEMBER, "plan.pdf", 50, "please check this")
+    body["message"]["entities"] = []
+    fake.scheduled[2] = lambda: [body]
+    run(fake, workspace, 3)
+    assert Held(held_path()).items() == []
+    assert fake.sent == []

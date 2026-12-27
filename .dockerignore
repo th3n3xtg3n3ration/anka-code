@@ -1,0 +1,20 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
+# Nothing with history, keys, caches or a user's own files goes into the image.
+.git
+.github
+.ruff_cache
+.pytest_cache
+__pycache__
+*.pyc
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+credentials*
+secrets*
+.anka
+.claude
+tests

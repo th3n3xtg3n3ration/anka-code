@@ -19,6 +19,8 @@ PHONE_PAGE = """<!DOCTYPE html>
 <meta name="referrer" content="no-referrer">
 <meta name="anka-token" content="__TOKEN__">
 <title>Anka phone</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
 <style nonce="__NONCE__">
 :root {
   color-scheme: light dark;
@@ -79,6 +81,13 @@ input {
 .status { min-height: 1.5em; }
 .lost { color: var(--bad); font-weight: 600; }
 .columns { display: flex; flex-direction: column; gap: 4px; }
+textarea {
+  font: inherit; font-size: 16px; min-height: 120px; width: 100%; padding: 10px 12px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--card); color: var(--ink); resize: vertical;
+}
+.card .tag { align-self: flex-start; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.shown { white-space: pre-wrap; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; }
 </style>
 </head>
 <body>
@@ -101,6 +110,12 @@ input {
   <section id="look" hidden>
     <p id="age" class="muted" role="status" aria-live="polite"></p>
     <p id="lost" class="lost" hidden data-t="lost"></p>
+    <section id="answers-box">
+      <h2 data-t="answers_title"></h2>
+      <p class="muted" data-t="answers_intro"></p>
+      <div id="answers-list"></div>
+      <p id="answers-status" class="status" role="status" aria-live="polite"></p>
+    </section>
     <section>
       <h2 data-t="running_now"></h2>
       <div id="runs"></div>
@@ -114,10 +129,37 @@ input {
       <h2 data-t="schedules"></h2>
       <div id="schedules"></div>
     </section>
+    <section id="writing-box" hidden>
+      <h2 data-t="writing_title"></h2>
+      <p class="muted" data-t="writing_intro"></p>
+      <p class="muted" data-t="writing_hint"></p>
+      <p id="write-off" class="muted" hidden></p>
+      <form id="write-form" autocomplete="off">
+        <label for="write-text" class="sr" data-t="writing_title"></label>
+        <textarea id="write-text" rows="5" maxlength="4000"></textarea>
+        <p id="write-count" class="muted"></p>
+        <p id="write-replying" class="muted" hidden></p>
+        <div class="actions"><button id="write-send" class="primary" type="submit" data-t="writing_send"></button></div>
+      </form>
+      <p id="write-status" class="status" role="status" aria-live="polite"></p>
+      <h3 data-t="writing_sent"></h3>
+      <div id="write-list"></div>
+    </section>
     <p id="stop-status" class="status" role="status" aria-live="polite"></p>
+    <section>
+      <p class="muted" data-t="voice_hint"></p>
+      <input id="voice-file" type="file" accept="audio/*" capture>
+      <p id="voice-status" class="status" role="status" aria-live="polite"></p>
+      <p id="voice-words"></p>
+    </section>
   </section>
 </main>
 <script nonce="__NONCE__">
+// The app's offline notice and install files; the page itself is never cached.
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+}
+
 (function () {
   "use strict";
   var token = (document.querySelector('meta[name="anka-token"]') || {}).content || "";
@@ -225,6 +267,31 @@ input {
     });
   }
 
+  // A recording or a sound file goes to the computer, which writes its words here to copy.
+  function sendSound(file) {
+    $("voice-status").textContent = T("voice_sending");
+    $("voice-words").textContent = "";
+    fetch("/api/voice", {
+      method: "POST", cache: "no-store", credentials: "same-origin",
+      headers: { "Content-Type": file.type || "application/octet-stream", "X-Anka-Token": token },
+      body: file,
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (res.ok) {
+          $("voice-status").textContent = "";
+          $("voice-words").textContent = data.text || "";
+        } else {
+          $("voice-status").textContent = data.message || T("voice_failed");
+        }
+      });
+    }).catch(function () { $("voice-status").textContent = T("voice_failed"); });
+  }
+  $("voice-file").addEventListener("change", function (event) {
+    var file = event.target.files && event.target.files[0];
+    if (file) sendSound(file);
+    event.target.value = "";
+  });
+
   function renderRuns(runs) {
     var box = $("runs");
     clear(box);
@@ -256,6 +323,68 @@ input {
     });
   }
 
+  // Writing from the phone: a calm box; a reply is asked from a finished task of the queue.
+  var writingOn = false;
+  var replyTo = "";
+
+  function renderWriting(w) {
+    var box = $("writing-box");
+    box.hidden = !w;
+    if (!w) { writingOn = false; return; }
+    writingOn = !!w.on;
+    $("write-form").hidden = !writingOn;
+    $("write-off").hidden = writingOn;
+    $("write-list").hidden = !writingOn;
+    if (!writingOn) {
+      $("write-off").textContent = T(w.reason === "writing_off" ? "writing_off_page" : (w.reason || "writing_off_page"));
+      return;
+    }
+    $("write-text").maxLength = w.max || 4000;
+    $("write-count").textContent = $("write-text").value.length + " / " + (w.max || 4000);
+    $("write-send").disabled = failures >= 2 || !paired;
+    var list = $("write-list");
+    clear(list);
+    var sent = w.sent || [];
+    if (!sent.length) { list.appendChild(el("p", "muted", T("writing_none"))); return; }
+    sent.slice().reverse().forEach(function (item) {
+      var card = el("div", "card");
+      card.appendChild(el("p", "shown", item.text));
+      var key = item.state === "gone" ? "writing_gone" : (STATUS_TEXT[item.state] || "failed");
+      card.appendChild(el("span", "tag " + item.state, T(key)));
+      list.appendChild(card);
+    });
+  }
+
+  function sendWrite(event) {
+    event.preventDefault();
+    var text = $("write-text").value;
+    $("write-status").textContent = T("writing_sending");
+    var body = { text: text };
+    if (replyTo) { body.reply_to = replyTo; }
+    api("POST", "/api/write", body).then(function (r) {
+      $("write-status").textContent = r.data.message || T("writing_failed");
+      if (r.status === 200) {
+        $("write-text").value = "";
+        replyTo = "";
+        $("write-replying").hidden = true;
+      }
+      refresh();
+    }).catch(function () {
+      $("write-status").textContent = T("lost");
+    });
+  }
+
+  function startReply(task) {
+    replyTo = task;
+    $("write-replying").textContent = T("writing_reply_to", { task: task });
+    $("write-replying").hidden = false;
+    $("write-text").focus();
+  }
+  $("write-form").addEventListener("submit", sendWrite);
+  $("write-text").addEventListener("input", function () {
+    $("write-count").textContent = $("write-text").value.length + " / " + $("write-text").maxLength;
+  });
+
   var STATUS_TEXT = {
     queued: "waiting", running: "working", succeeded: "done", cancelled: "stopped", failed: "failed"
   };
@@ -278,6 +407,12 @@ input {
       tasks.forEach(function (task) {
         var card = el("div", "card");
         card.appendChild(el("p", "", task.description));
+        if (writingOn && (task.status === "succeeded" || task.status === "failed" || task.status === "cancelled")) {
+          var reply = el("button", "", T("writing_reply_button"));
+          reply.type = "button";
+          reply.addEventListener("click", function () { startReply(task.id); });
+          card.appendChild(reply);
+        }
         var meta = el("p", "muted", task.id + " · " + task.attempts);
         card.appendChild(meta);
         var tag = el("span", "tag " + task.status, T(STATUS_TEXT[task.status] || "failed"));
@@ -319,12 +454,61 @@ input {
     });
   }
 
+  // A question a task waits for: the whole command or the changed lines, with Allow once and Refuse.
+  // The server checks every answer again; the page only sends what it was shown.
+  function answerNow(item, verb) {
+    $("answers-status").textContent = T("answers_sending");
+    api("POST", "/api/answer", { task: item.task, fingerprint: item.fingerprint, verb: verb }).then(function (r) {
+      $("answers-status").textContent = r.data.message || T("answers_gone");
+      refresh();
+    }).catch(function () {
+      $("answers-status").textContent = T("lost");
+    });
+  }
+
+  function renderAnswers(answers) {
+    var box = $("answers-list");
+    clear(box);
+    if (!answers || !answers.on) {
+      var reason = answers && answers.reason ? answers.reason : "answers_off";
+      box.appendChild(el("p", "muted", reason === "answers_off" ? T("answers_off_page") : T(reason)));
+      return;
+    }
+    var items = answers.items || [];
+    if (!items.length) { box.appendChild(el("p", "muted", T("answers_none"))); return; }
+    var offline = failures >= 2 || !paired;
+    if (offline) { box.appendChild(el("p", "error", T("answers_offline"))); }
+    items.forEach(function (item) {
+      var card = el("div", "card");
+      card.appendChild(el("p", "shown", item.text));
+      if (!item.answerable) {
+        card.appendChild(el("p", "muted", item.note || T("answers_computer")));
+      } else {
+        var actions = el("div", "actions");
+        var allow = el("button", "primary", T("answers_allow"));
+        allow.type = "button";
+        allow.disabled = offline;
+        allow.addEventListener("click", function () { answerNow(item, "allow"); });
+        var refuse = el("button", "", T("answers_refuse"));
+        refuse.type = "button";
+        refuse.disabled = offline;
+        refuse.addEventListener("click", function () { answerNow(item, "no"); });
+        actions.appendChild(allow);
+        actions.appendChild(refuse);
+        card.appendChild(actions);
+      }
+      box.appendChild(card);
+    });
+  }
+
   function render(data, force) {
     if (!data) { return; }
     lastData = data;
-    var sig = JSON.stringify([data.runs, data.queue, data.schedules]) + "|" + confirmKey;
+    var sig = JSON.stringify([data.runs, data.queue, data.schedules, data.answers, data.writing]) + "|" + confirmKey;
     if (!force && sig === lastSig) { return; }
     lastSig = sig;
+    renderAnswers(data.answers);
+    renderWriting(data.writing);
     renderRuns(data.runs || []);
     renderQueue(data.queue || { available: false, columns: {} });
     renderSchedules(data.schedules || []);

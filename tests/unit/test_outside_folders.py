@@ -159,3 +159,76 @@ def test_the_folder_command_says_what_is_wrong(console_shell, monkeypatch, tmp_p
         console_shell.run("/folder add relative")
     with pytest.raises(RuntimeError, match="Usage"):
         console_shell.run("/folder sing")
+
+
+@pytest.fixture
+def home(monkeypatch, tmp_path):
+    fake = tmp_path / "home"
+    (fake / ".ssh").mkdir(parents=True)
+    (fake / ".anka").mkdir()
+    (fake / "docs").mkdir()
+    monkeypatch.setenv("HOME", str(fake))
+    monkeypatch.setenv("USERPROFILE", str(fake))  # The same on Windows.
+    return fake
+
+
+@pytest.mark.parametrize(
+    "chosen",
+    ["", ".", "..", ".ssh", ".ssh/keys", ".anka", ".config/gcloud"],
+)
+def test_the_home_folder_and_its_keys_are_refused(world, home, chosen):  # noqa: F811
+    project, _notes, _config = world
+    store = OutsideFolders(project)
+    folder = home / chosen if chosen else home
+    if chosen == "..":
+        folder = home.parent
+    if chosen == ".ssh/keys":
+        (home / ".ssh" / "keys").mkdir()
+    if chosen == ".config/gcloud":
+        (home / ".config" / "gcloud").mkdir(parents=True)
+    with pytest.raises(OutsideError):
+        store.add(str(folder))
+    assert store.all() == []
+
+
+def test_a_folder_inside_home_that_holds_no_keys_is_added(world, home):  # noqa: F811
+    project, _notes, _config = world
+    store = OutsideFolders(project)
+    assert store.add(str(home / "docs")) == str((home / "docs").resolve())
+
+
+def test_home_and_its_parents_are_refused_even_without_keys(world, monkeypatch, tmp_path):  # noqa: F811
+    project, _notes, _config = world
+    bare = tmp_path / "bare" / "home"
+    bare.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(bare))
+    monkeypatch.setenv("USERPROFILE", str(bare))  # The same on Windows.
+    store = OutsideFolders(project)
+    for folder in (bare, bare.parent):
+        with pytest.raises(OutsideError, match="home folder"):
+            store.add(str(folder))
+    assert store.all() == []
+
+
+def test_a_pdf_and_a_word_file_outside_the_project_are_searched_as_text(world):
+    from tests.unit.test_documents import pdf
+    from tests.unit.test_office import docx
+
+    project, notes, config = world
+    (notes / "offer.pdf").write_bytes(pdf("Quarterly invoice terms", "nothing here"))
+    (notes / "letter.docx").write_bytes(docx())
+    folders = OutsideFolders(project)
+    folders.add(str(notes))
+    found = {Path(hit.path).name for hit in folders.search("invoice")}
+    assert "offer.pdf" in found
+    assert {Path(hit.path).name for hit in folders.search("first line")} == {"letter.docx"}
+
+
+def test_a_broken_or_too_big_document_is_skipped_without_an_error(world):
+    project, notes, config = world
+    (notes / "broken.pdf").write_bytes(b"%PDF-1.4 nothing invoice")
+    (notes / "big.docx").write_bytes(b"x" * (outside.MAX_DOCUMENT_BYTES + 1))
+    folders = OutsideFolders(project)
+    folders.add(str(notes))
+    assert [hit for hit in folders.search("invoice") if hit.path.endswith("broken.pdf")] == []
+    assert [hit for hit in folders.search("x") if hit.path.endswith("big.docx")] == []

@@ -49,6 +49,25 @@ def entries() -> List[Tuple[str, str]]:
     return shipped + _parse(own.splitlines())
 
 
+LOOK_ALIKE_ECOSYSTEMS = ("PyPI", "npm", "crates.io")
+
+
+def look_alike(name: str) -> str:
+    """A well-known package name this add-on name looks like (a typing mistake), or empty.
+
+    Offline: it reads the short lists in ``package_names`` only. It is a warning, not a refusal.
+    """
+    from anka.agent import package_names, packages
+
+    if any(name.lower() in words for words in package_names.LISTS.values()):
+        return ""  # A well-known name itself is not a typing mistake of another.
+    for ecosystem in LOOK_ALIKE_ECOSYSTEMS:
+        near = packages.similar_to(name, ecosystem)
+        if near:
+            return near
+    return ""
+
+
 def found(name: str, source: str, files: Mapping[str, bytes]) -> List[str]:
     """Why an add-on is known to be bad; an empty list when nothing matches."""
     wanted = entries()

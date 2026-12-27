@@ -37,7 +37,10 @@ async def command(shell: Any, argument: str) -> None:
     elif action.lower() == "remove":
         await _remove(shell, rest.strip())
     elif action.lower() == "add":
-        await _add(shell, rest.strip())
+        folder = rest.strip()
+        # "--project" keeps the skill in the project folder, where Git shares it with the team.
+        project = folder.endswith(" --project") or folder == "--project"
+        await _add(shell, folder.removesuffix("--project").strip(), project)
     elif action.lower() == "server":
         await _server(shell, rest.strip())
     else:
@@ -66,11 +69,11 @@ async def _server(shell: Any, name: str) -> None:
     await mcp_console._add(shell, text, skill.name)
 
 
-async def _add(shell: Any, folder: str) -> None:
+async def _add(shell: Any, folder: str, project: bool = False) -> None:
     """One skill from a folder: its name and size are shown, and nothing is copied before a yes."""
     if not folder:
         raise RuntimeError(t("Say /skill add FOLDER, the folder that holds the SKILL.md"))
-    skills_root = config_root() / "skills"
+    skills_root = shell.root_path / FOLDERS[0] if project else config_root() / "skills"
     existing = find_skills(shell.root_path).keys()
     try:
         proposal = skill_install.prepare(Path(folder).expanduser(), skills_root, existing)
@@ -89,6 +92,9 @@ async def _add(shell: Any, folder: str) -> None:
         target = await asyncio.to_thread(skill_install.install, proposal)
     except skill_install.InstallError as exc:
         raise RuntimeError(t(exc.template, **exc.values)) from exc
+    if project:
+        # The project's skills count once the project is trusted; the yes above is the trust here.
+        trust.approve_new(shell.root_path, f"{FOLDERS[0]}/{proposal.name}/SKILL.md")
     shell.console.print(
         Text.assemble(("✓ ", LOOK.good), t("Added the skill: {path}", path=printable(str(target))))
     )

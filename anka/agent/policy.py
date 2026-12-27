@@ -225,9 +225,7 @@ class Policy:
         undo = danger.undoable(command)
         named = [allowed, _covering(self.only, taken, access)]
         if undo and not any(rule and not WILDCARD.search(rule.pattern) for rule in named):
-            return Verdict(
-                "ask", allowed, t("this cannot be taken back by /undo: {what}", what=undo)
-            )
+            return Verdict("ask", allowed, t("this cannot be undone: {what}", what=undo))
         return Verdict("allow", allowed) if allowed is not None else Verdict()
 
 

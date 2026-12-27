@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -12,7 +13,7 @@ import tempfile
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Sequence
 
 WINDOWS = os.name == "nt"
 # Keep a Ctrl+C in the console from reaching the command, and no window from opening.
@@ -45,6 +46,14 @@ def shell_command(command: str) -> List[str]:
     if bash:
         return [bash, "-c", command]
     return ["powershell", "-NoProfile", "-NonInteractive", "-Command", command]
+
+
+def shell_join(arguments: Sequence[str]) -> str:
+    """The arguments as one line for `shell_command`. PowerShell starts a quoted program only
+    after "&", and doubles a single quote inside single quotes."""
+    if WINDOWS and not git_bash():
+        return "& " + " ".join("'" + item.replace("'", "''") + "'" for item in arguments)
+    return shlex.join(arguments)
 
 
 def shell_name() -> str:

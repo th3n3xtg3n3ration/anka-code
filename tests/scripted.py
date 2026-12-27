@@ -19,12 +19,18 @@ class Cut(str):
 class ScriptedGateway:
     """Each reply is text, one call, a list of calls, an exception, or a function."""
 
-    def __init__(self, *replies, window=100_000, cost_usd=0.0, roles=None):
+    endpoints: dict = {}  # The real gateway keeps its own address list here; none is used.
+
+    def __init__(self, *replies, window=100_000, cost_usd=0.0, roles=None, pictures=False):
         self.replies = list(replies)
         self.requests = []
         self.window = window
         self.cost_usd = cost_usd
         self.roles = dict(roles or {})
+        self.pictures = pictures
+
+    def supports_pictures(self, _model):
+        return self.pictures
 
     def resolve_provider_for_model(self, _model):
         return "scripted"  # Not local, so the question about money is asked.

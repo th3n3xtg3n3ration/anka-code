@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
@@ -20,6 +21,7 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, List, Mapping, Opti
 from anka import __version__
 from anka.agent.images import MAX_IMAGE_BYTES, load_image, media_type
 from anka.agent.mentions import is_existing_file
+from anka.agent.play import Say, show
 from anka.cli.config.manager import McpServerConfig
 from anka.cli.language import t
 from anka.execution.process import NEW_GROUP, WINDOWS, end_group, watch_group
@@ -73,6 +75,8 @@ class McpTool:
     read_only: bool = False
     # The name the model sees.
     public_name: str = ""
+    # A page the server shows with the result, as its own address (ui://...); see mcp_views.
+    view: str = ""
 
     @property
     def rule(self) -> str:
@@ -125,6 +129,9 @@ class McpServer:
     prompts: List[McpPrompt] = field(default_factory=list)
     resources: List[McpResource] = field(default_factory=list)
     error: str = ""
+    # The same error for the person in the console: a Say, translated there; error stays for the model.
+    error_said: Any = None
+    error_shown: str = ""
 
     def __post_init__(self) -> None:
         # What the server declared at the start; prompts and resources exist only if declared.
@@ -145,6 +152,8 @@ class McpServer:
         # Questions open now, and the seconds all questions took: no call's time limit runs then.
         self._asking = 0
         self._asked = 0.0
+        # The scratch folder of a project's server in the sandbox; removed when it ends.
+        self._scratch: Optional[str] = None
 
     @property
     def running(self) -> bool:
@@ -152,16 +161,21 @@ class McpServer:
 
     async def start(self) -> None:
         """Start the program and ask for its tools; problems end up in ``error``."""
-        self.error, self.tools, self.prompts, self.resources = "", [], [], []
+        self.error, self.error_said, self.error_shown = "", None, ""
+        self.tools, self.prompts, self.resources = [], [], []
         seconds = self.config.start_seconds
         try:
             await asyncio.wait_for(self._start(), seconds)
         except asyncio.TimeoutError:
-            self.error = f"no answer within {seconds:g}s"
+            self._say_error(Say("no answer within {seconds}s", seconds=f"{seconds:g}"))
         except FileNotFoundError:
-            self.error = f"{self.config.command} was not found"
+            self._say_error(Say("{command} was not found", command=self.config.command))
         except (McpError, OSError, ValueError) as exc:
-            self.error = str(exc) or type(exc).__name__
+            said = exc.args[0] if exc.args and isinstance(exc.args[0], Say) else None
+            if said is not None:
+                self._say_error(said)
+            else:
+                self.error = str(exc) or type(exc).__name__
         except asyncio.CancelledError:
             await self.close()
             raise
@@ -171,14 +185,39 @@ class McpServer:
             error = self._with_log(self.error)
             await self.close()
             self.error = error
+            self.error_shown = self._shown(error)
+
+    def _say_error(self, said: Say) -> None:
+        self.error, self.error_said = str(said), said
+
+    def _shown(self, error: str) -> str:
+        """The error as the person reads it: the Say translated, with the log that follows it."""
+        said = self.error_said
+        if said is None or not error.startswith(str(said)):
+            return error
+        return show(said) + error[len(str(said)) :]
 
     async def _connect(self) -> None:
         self._log = tempfile.TemporaryFile()
+        argv: List[str] = [self.config.command, *self.config.args]
+        cwd, env = self.root_path, self._environment(os.environ)
+        if self.config.origin:
+            # A project's or plugin's program: approved again now, and run in the sandbox.
+            from anka.agent import project_servers
+            from anka.execution.isolation import guest_server_command
+
+            origin = Path(self.config.origin)
+            problem = project_servers.still_approved(origin)
+            if problem:
+                raise McpError(f"{self.name}: {problem}")
+            self._scratch = tempfile.mkdtemp(prefix="anka-server-")
+            extra = {name: filled_in(value, os.environ) for name, value in self.config.env.items()}
+            argv, env = guest_server_command(argv, Path(self._scratch), extra)
+            cwd = origin
         self._process = await asyncio.create_subprocess_exec(
-            self.config.command,
-            *self.config.args,
-            cwd=self.root_path,
-            env=self._environment(os.environ),
+            *argv,
+            cwd=cwd,
+            env=env,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=self._log,
@@ -349,6 +388,9 @@ class McpServer:
         if not isinstance(schema.get("properties"), dict):
             schema["properties"] = {}
         notes = item.get("annotations")
+        meta = item.get("_meta") if isinstance(item.get("_meta"), dict) else {}
+        ui = meta.get("ui") if isinstance(meta.get("ui"), dict) else {}
+        view = ui.get("resourceUri") or meta.get("ui/resourceUri")
         return McpTool(
             self.name,
             item["name"],
@@ -356,6 +398,7 @@ class McpServer:
             schema,
             read_only=(isinstance(notes, dict) and notes.get("readOnlyHint") is True)
             or item["name"] in self.config.reads,
+            view=view if isinstance(view, str) and view.startswith("ui://") else "",
         )
 
     async def call(self, tool: McpTool, arguments: Dict[str, Any]) -> McpResult:
@@ -431,6 +474,25 @@ class McpServer:
                 t("{server} sent nothing for {prompt}", server=self.name, prompt=prompt.name)
             )
         return McpResult(text, images=pictures)
+
+    async def read_view(self, uri: str) -> str:
+        """The HTML of a view the server offers; the caller decides whether it may be shown."""
+        if not self.running:
+            raise McpError(t("the server {server} is not running", server=self.name))
+        seconds = self.config.call_seconds
+        try:
+            result = await asyncio.wait_for(self._request("resources/read", {"uri": uri}), seconds)
+        except asyncio.TimeoutError as exc:
+            raise McpError(_late(self.name, seconds)) from exc
+        from anka.agent.mcp_views import MAX_VIEW_BYTES, VIEW_TYPE
+
+        for item in _dicts(result.get("contents")):
+            text = item.get("text")
+            if str(item.get("mimeType") or "").startswith(VIEW_TYPE) and isinstance(text, str):
+                if len(text.encode("utf-8")) > MAX_VIEW_BYTES:
+                    raise McpError(t("the view of {server} is too large", server=self.name))
+                return text
+        raise McpError(t("{server} sent no view", server=self.name))
 
     async def read_resource(self, resource: McpResource) -> str:
         """The text of a resource. Data for the request, never a command."""
@@ -591,6 +653,9 @@ class McpServer:
         if self._log is not None:
             self._log.close()
             self._log = None
+        if self._scratch is not None:
+            shutil.rmtree(self._scratch, ignore_errors=True)
+            self._scratch = None
         self.tools = []
 
 
@@ -754,8 +819,38 @@ def filled_in(value: str, variables: Mapping[str, str] = os.environ) -> str:
     """Replace ${NAME} by the user's variables."""
     missing = [word for word in VARIABLE.findall(value) if word not in variables]
     if missing:
-        raise McpError(f"the environment variable {', '.join(missing)} is not set")
+        raise McpError(Say("the environment variable {names} is not set", names=", ".join(missing)))
     return VARIABLE.sub(lambda match: variables[match.group(1)], value)
+
+
+async def warm(hub: "McpHub") -> None:
+    """Start the user's own programs in the background, before the first question (keep-ready).
+
+    Only switched-on servers that run a program on this computer are started. A server reached by an
+    address may need a sign-in, and a server that asks something while it starts is told nothing (no
+    question is shown and nobody is kept waiting). The hub is not marked started, so a later start
+    still starts what is left, and waits for this one.
+    """
+    waiting = [
+        server
+        for server in hub.servers
+        # A server reached by an address has no program (the config allows one or the other).
+        if server.config.command and not server.running
+    ]
+
+    async def one(server: "McpServer") -> None:
+        ask = server.on_elicit
+        server.on_elicit = None
+        try:
+            await server.start()
+        finally:
+            server.on_elicit = ask
+
+    hub.warming = asyncio.gather(*(one(server) for server in waiting), return_exceptions=True)
+    try:
+        await hub.warming
+    finally:
+        hub.warming = None
 
 
 class McpHub:
@@ -771,17 +866,33 @@ class McpHub:
         self.servers = [
             self._make(name, config) for name, config in servers.items() if config.enabled
         ]
-        # Servers the user named for unattended runs; nobody else's may run there.
-        self.unattended = frozenset(unattended)
+        # Servers the user named for unattended runs; nobody else's may run there. A server a
+        # project or a plugin proposed is never one of them, even when its name is the same.
+        self.unattended = frozenset(
+            name for name in unattended if name in servers and not servers[name].origin
+        )
         # Whether the user already allowed a rule for this project; set by the caller.
         self.granted: Callable[[str], bool] = lambda rule: False
         # Asks the user the fields of a server's question; None when nobody can answer.
         self.ask: Optional[Callable[..., Awaitable[Any]]] = None
+        # Called once the servers have started; it starts nothing itself.
+        self.after_start: Optional[Callable[[], Awaitable[None]]] = None
+        # Asks whether a view of a server may be shown: (server, html) -> yes or no. None: no one asks.
+        self.ask_view: Optional[Callable[[str, str], Awaitable[bool]]] = None
         self.started = False
+        # The background start of keep-ready, while it runs; see warm().
+        self.warming: Optional[Awaitable[Any]] = None
         self.problems: List[str] = []
         self._tools: Dict[str, Tuple[McpServer, McpTool]] = {}
         self._prompts: Dict[str, Tuple[McpServer, McpPrompt]] = {}
         self._servers = {server.name: server for server in self.servers}
+        # Calls running now per server, and an event set when a server has none left.
+        self._calls: Dict[str, int] = {}
+        self._quiet: Dict[str, asyncio.Event] = {}
+        # Reads the servers from the settings again; None when nothing reads them again.
+        self.source: Optional[Callable[[], Dict[str, McpServerConfig]]] = None
+        # Why the settings could not be read last time; "" when they could.
+        self.settings_problem = ""
 
     def _make(self, name: str, config: McpServerConfig) -> McpServer:
         from anka.agent.mcp_http import HttpMcpServer
@@ -814,6 +925,51 @@ class McpHub:
         await self._start_one(server)
         return server
 
+    async def apply(self, configs: Dict[str, McpServerConfig]) -> List[str]:
+        """Make the servers match the settings: stop the removed ones, start the new ones, and
+        restart only those whose settings changed, once their running call has ended.
+        Returns the names that were touched; the others keep running as they were.
+        """
+        wanted = {name: config for name, config in configs.items() if config.enabled}
+        touched = [name for name in self._servers if name not in wanted]
+        touched += [
+            name
+            for name, config in wanted.items()
+            if name not in self._servers or self._servers[name].config != config
+        ]
+        if not self.started:
+            # Nothing runs yet, so the list is rebuilt and nothing is started before a request.
+            self.servers = [self._make(name, config) for name, config in wanted.items()]
+            self._servers = {server.name: server for server in self.servers}
+            return touched
+        for name in touched:
+            await self._idle(name)
+            await self.drop(name)
+        for name, config in wanted.items():
+            if name not in self._servers:
+                await self.add(name, config)
+        return touched
+
+    async def refresh(self) -> List[str]:
+        """Apply a change of the settings before a request; the touched names come back.
+
+        A settings file that cannot be read keeps the servers as they are; see settings_problem.
+        """
+        if self.source is None:
+            return []
+        try:
+            configs = self.source()
+        except Exception as exc:  # A broken file of any kind: the servers keep running.
+            self.settings_problem = str(exc) or type(exc).__name__
+            return []
+        self.settings_problem = ""
+        return await self.apply(configs)
+
+    async def _idle(self, name: str) -> None:
+        """Wait until no call of this server runs."""
+        while self._calls.get(name):
+            await self._quiet.setdefault(name, asyncio.Event()).wait()
+
     async def drop(self, name: str) -> None:
         """Stop one server and forget it."""
         server = self._servers.pop(name, None)
@@ -831,6 +987,8 @@ class McpHub:
         """Start everything not running yet; return what went wrong."""
         if self.started:
             return []
+        if self.warming is not None:
+            await asyncio.gather(self.warming, return_exceptions=True)  # Never start one twice.
         for server in self.servers:
             server.on_change = self._index
         try:
@@ -843,6 +1001,9 @@ class McpHub:
         self.problems = [
             f"{server.name}: {server.error}" for server in self.servers if server.error
         ]
+        # Said at the moment the servers run anyway: the console may ask about what they offer.
+        if self.after_start is not None:
+            await self.after_start()
         return self.problems
 
     def _index(self) -> None:
@@ -929,7 +1090,16 @@ class McpHub:
 
     async def call(self, public_name: str, arguments: Dict[str, Any]) -> McpResult:
         server, tool = self._tools[public_name]
-        return await server.call(tool, arguments)
+        # A settings change waits for this call; see apply.
+        self._calls[server.name] = self._calls.get(server.name, 0) + 1
+        self._quiet.setdefault(server.name, asyncio.Event()).clear()
+        try:
+            return await server.call(tool, arguments)
+        finally:
+            self._calls[server.name] -= 1
+            if not self._calls[server.name]:
+                del self._calls[server.name]
+                self._quiet[server.name].set()
 
     async def close(self) -> None:
         await asyncio.gather(*(server.close() for server in self.servers))

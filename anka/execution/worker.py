@@ -5,15 +5,20 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, List, Optional
 
+from anka.company import rules as cr
+from anka.company.rules import RulesError, cap_budget
 from anka.execution import kept
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.parking import fingerprint
 from anka.kernel.store import CANCELLED, FAILED, SUCCEEDED, TaskRecord, TaskStore, owner_name
+
+logger = logging.getLogger(__name__)
 
 HEARTBEAT_SECONDS = 2.0
 
@@ -32,6 +37,7 @@ class TaskWorker:
         parallel: int = 1,
         notifier: Optional[Any] = None,
         park: bool = False,
+        only: Optional[Callable[[], List[str]]] = None,
     ) -> None:
         self.store = store
         self.workspace = workspace.resolve()
@@ -45,6 +51,8 @@ class TaskWorker:
         self.notifier = notifier  # Told when a task ends; see anka.cli.notify.
         # An action that needs the user parks the task instead of being refused.
         self.park = park
+        # Only these tasks, in this order, when given: a console runs the sessions it started.
+        self.only = only
         # What running tasks may still spend.
         self.reserved_usd = 0.0
         self.owner = owner_name(os.getpid())
@@ -75,9 +83,15 @@ class TaskWorker:
             await asyncio.gather(*workers, return_exceptions=True)
 
     async def _work_through(self, watch: bool, poll_seconds: float) -> None:
+        # A company or computer rule that forbids unattended runs: queued tasks stay queued.
+        if not cr.unattended_allowed():
+            return
         while self.budget_left is None or self.budget_left > 0:
-            self.store.queue_due(self.workspace)
-            task = self.store.claim_next(self.workspace, self.owner)
+            if self.only is not None:
+                task = self._claim_listed()
+            else:
+                self.store.queue_due(self.workspace)
+                task = self.store.claim_next(self.workspace, self.owner)
             if task is not None:
                 await self.run_task(task)
             elif watch:
@@ -85,9 +99,23 @@ class TaskWorker:
             else:
                 return
 
+    def _claim_listed(self) -> Optional[TaskRecord]:
+        """The first listed task this worker can take; the store's lock says who has it."""
+        for task_id in self.only():
+            task = self.store.claim_task(task_id, self.owner)
+            if task is not None:
+                return task
+        return None
+
     async def run_task(self, task: TaskRecord) -> TaskRecord:
         """Execute one claimed task and persist its outcome."""
-        budget = task.budget_usd
+        try:
+            # A task queued before a company limit was set may not spend more than that limit now.
+            budget = cap_budget(task.budget_usd)
+        except RulesError:
+            budget = (
+                0.0  # A broken rules file: the task spends nothing, and the reason is in the log.
+            )
         if self.budget_left is not None:
             budget = min(budget, self.budget_left)
         self.reserved_usd += budget
@@ -180,11 +208,27 @@ class TaskWorker:
     ) -> TaskRecord:
         outcome = self._outcome(executor)
         result = outcome.to_dict() if outcome is not None else {}
+        # First: the copy's changes are kept, and their names known, for the record.
+        self._let_go(task.id, executor)
+        kept_paths = getattr(executor, "kept_paths", None)
+        if kept_paths and not result.get("files") and status != SUCCEEDED:
+            # Stopped or failed after writing: the changes are kept as the project's last task.
+            result["files"] = list(kept_paths)
+            result["kept"] = True
         self.spent_usd += float(result.get("cost_usd", 0.0))
         self.completed += status == SUCCEEDED
         self.failed += status == FAILED
         self.store.finish(task.id, self.owner, status, error, result)
-        self._let_go(task.id, executor)
+        if status == FAILED:
+            paused = self.store.pause_failing(
+                task.id
+            )  # The one notice, when it has just been paused.
+            if paused:
+                logger.warning(paused)
+                if self.notifier is not None:
+                    self.notifier.notice(
+                        paused
+                    )  # The desktop shows it as it shows a standing order's need.
         record = self.store.get(task.id)
         if self.on_finished is not None:
             self.on_finished(record)

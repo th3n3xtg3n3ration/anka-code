@@ -8,7 +8,7 @@ import difflib
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence
 
 from anka.agent import trust
 from anka.agent.plugins import NAME, enabled
@@ -52,10 +52,40 @@ COMMAND_LIST = (
         "[NAME [later] <task> | NAME work | NAME goal <sentence> | list]",
     ),
     Command(
+        "/crew",
+        "Your helpers work on one aim as a crew, asking one another; show gives the last run",
+        "Work",
+        "[WHAT | show]",
+    ),
+    Command(
         "/recipe",
         "Run, continue or check a recipe of steps, or write one from words",
         "Work",
         "[NAME words | continue [NAME] | check NAME | new <what>]",
+    ),
+    Command(
+        "/simulator",
+        "Build your iPhone app, run it in the simulator and picture the screen; simctl cannot tap",
+        "Work",
+        "[run | picture | status]",
+    ),
+    Command(
+        "/desk",
+        "Use a desktop program with the mouse and keys while you watch; stop at once",
+        "Work",
+        "[use PROGRAM | look PROGRAM | press NAME in PROGRAM | type TEXT in PROGRAM | key KEY in PROGRAM | click X Y in PROGRAM | stop | status]",
+    ),
+    Command(
+        "/signin",
+        "Sign in to a site yourself in a window of Anka's browser; Anka keeps only the session",
+        "Work",
+        "[sign in to SITE | I am signed in to SITE | sign me out of SITE | list]",
+    ),
+    Command(
+        "/site",
+        "Learn a web page task from plain steps, or run one learned before",
+        "Work",
+        "[learn this as NAME: steps | do NAME for WORD]",
     ),
     Command(
         "/parts",
@@ -68,6 +98,18 @@ COMMAND_LIST = (
         "Requirements, design, and tasks as files, and working through them",
         "Work",
         "[new|list|run|check] …",
+    ),
+    Command(
+        "/website",
+        "A small website from a description, written in site/ after a yes; change or publish it",
+        "Work",
+        "<description> | change <words> | publish <owner/repo>",
+    ),
+    Command(
+        "/image",
+        "A picture from words, or an edit of a picture of the project, after a yes",
+        "Work",
+        "<what to draw> | edit <file> <words>",
     ),
     Command("/commit", "Commit the current changes with a fitting message", "Work", "[hint]"),
     Command(
@@ -121,12 +163,28 @@ COMMAND_LIST = (
         "Work",
         "[add|remove|edit|find] …",
     ),
-    Command("/retry", "Send the last request again", "Work"),
+    Command("/retry", "Send the last request again; the earlier answer is kept beside it", "Work"),
+    Command(
+        "/answers",
+        "Show the other answers to the last request; left and right move between them",
+        "Work",
+        "[left | right]",
+    ),
     Command(
         "/away",
         "What finished, was decided, or waits for you since you were last here",
         "Unattended",
         "[since]",
+    ),
+    Command(
+        "/keepalive",
+        "How to keep this console running when the terminal closes",
+        "Unattended",
+    ),
+    Command(
+        "/webcall",
+        "How a web service starts work in this project, with its secret",
+        "Unattended",
     ),
     Command(
         "/all",
@@ -163,7 +221,14 @@ COMMAND_LIST = (
         "Work",
         "[command -- task | aim | clear]",
     ),
-    Command("/diff", "Show uncommitted changes", "Project", anytime=True),
+    Command("/map", "Draw a map of the project, or show the saved one", "Project", "[saved]"),
+    Command(
+        "/diff",
+        "Show uncommitted changes; /diff tool opens them in your diff tool",
+        "Project",
+        "[tool]",
+        anytime=True,
+    ),
     Command(
         "/scan",
         "Scan the whole project for security problems, the rules and then the model",
@@ -183,7 +248,19 @@ COMMAND_LIST = (
         "[mark FILE...]",
         anytime=True,
     ),
-    Command("/desktop", "Open Anka Desktop, a window for this project", "Project"),
+    Command("/desktop", "Open Anka Desktop, a window for this project", "Project", "[install]"),
+    Command(
+        "/phone",
+        "Look at and write to the work from a phone at home; stop ends it",
+        "Project",
+        "[stop]",
+    ),
+    Command(
+        "/link",
+        "Let this system open anka:// links with Anka, after a yes",
+        "Settings",
+        "[install|remove|status]",
+    ),
     Command(
         "/point",
         "Show Anka an element of a page; the next message carries it. again: what changed since",
@@ -213,6 +290,15 @@ COMMAND_LIST = (
     ),
     Command("/test", "Run the project's tests in the sandbox", "Project"),
     Command("/programs", "Programs Anka started, and stopping them", "Project"),
+    Command(
+        "/pair",
+        "Let an outside program see the questions Anka waits for and answer some of them",
+        "Project",
+        "[NAME | list | remove NAME | stop]",
+    ),
+    Command(
+        "/check-site", "Open the project's site, press its buttons and say what is wrong", "Project"
+    ),
     Command(
         "/activity",
         "What Anka is doing now: the plan, its steps, helpers and programs",
@@ -261,10 +347,81 @@ COMMAND_LIST = (
     Command("/keep", "Bring the copy's result into the main folder", "Conversation"),
     Command("/rename", "Give this conversation a title for the lists", "Conversation", "<title>"),
     Command(
-        "/pin",
-        "Keep this conversation first in /resume, and out of the clean-up",
+        "/chats",
+        "Other conversations of this project: list them, open one, rename one (asks first), or say where one runs",
         "Conversation",
-        "[off]",
+        "[open N | rename N name | stop N]",
+    ),
+    Command(
+        "/chat",
+        "Chat apps (Slack, Discord, Telegram): what waits, approve or refuse a proposal, send a file to you or to a member, the answers from a chat, members, off. Setup and run are in the terminal",
+        "Work",
+        "[pending | approve N | refuse N | send FILE APP | approvals APP on|off | members APP add|remove NAME | off APP]",
+    ),
+    Command(
+        "/inbox",
+        "Work other open conversations asked of this one: list it, or say yes or no to one number; nothing runs without your yes",
+        "Conversation",
+        "[yes N | no N]",
+    ),
+    Command(
+        "/give",
+        "Give work to an open conversation: it waits there for its user's yes, runs in its own mode, and you hear the outcome",
+        "Conversation",
+        "N work",
+    ),
+    Command(
+        "/start",
+        "Start a background session in its own copy of the project: NAME :: WORK; it runs while this console is open",
+        "Conversation",
+        "NAME :: WORK",
+    ),
+    Command(
+        "/stop",
+        "Ask a background session this conversation started to stop, between its steps: its name or its number",
+        "Conversation",
+        "NAME",
+    ),
+    Command(
+        "/broadcast",
+        "Send one question to every open conversation after your yes; each answers by itself and changes nothing there",
+        "Conversation",
+        "QUESTION",
+    ),
+    Command(
+        "/handover",
+        "Carry this conversation on in Telegram after your yes, or stop it: telegram or stop",
+        "Conversation",
+        "telegram | stop",
+    ),
+    Command(
+        "/rename-session",
+        "Give a background session this conversation started another name; its work does not change",
+        "Conversation",
+        "NAME :: NEW NAME",
+    ),
+    Command(
+        "/ask",
+        "Ask an open conversation a question; it reads it at its next request, and its answer comes back to this conversation by itself",
+        "Conversation",
+        "N question",
+    ),
+    Command(
+        "/live",
+        "Conversations open now in every console and window: project, what each works on, how long",
+        "Conversation",
+    ),
+    Command(
+        "/note",
+        "Leave a note for another conversation of this project; it reaches that one as data",
+        "Conversation",
+        "N note",
+    ),
+    Command(
+        "/pin",
+        "Keep this conversation first in /resume, and out of the clean-up; a colour marks it; up and down change its place",
+        "Conversation",
+        "[off | up | down | red | green | blue | yellow | magenta | cyan]",
     ),
     Command(
         "/skill",
@@ -286,13 +443,72 @@ COMMAND_LIST = (
         anytime=True,
     ),
     Command(
-        "/copy",
-        "Copy the last answer to the clipboard; /copy 2 the one before, /copy code its code",
+        "/page",
+        "Open the last page of this conversation in the browser: a small page to click, that runs scripts only",
         "Conversation",
-        "[2 | code]",
+        anytime=True,
+    ),
+    Command(
+        "/views",
+        "Pages, panels and commands that installed plugins bring: /views open, panel or run",
+        "Conversation",
+        "[open | panel | run] [plugin:name]",
+    ),
+    Command(
+        "/copy",
+        "Copy the last answer to the clipboard; /copy 2 the one before, /copy code its code, /copy context the request and its files for another chat, /copy picture a picture file",
+        "Conversation",
+        "[2 | code | context]",
+        anytime=True,
+    ),
+    Command(
+        "/voice",
+        "Speak instead of typing: /voice records, /voice again puts the words in the box; "
+        "also a sound FILE, speak on|off to hear answers, model SIZE for the speech model",
+        "Conversation",
+        "[FILE | speak on|off | model SIZE [yes]]",
         anytime=True,
     ),
     Command("/export", "Save the conversation as a Markdown file", "Conversation", "[file]"),
+    Command(
+        "/sync",
+        "Copy the notes and skills to your sync folder, after you see the plan; the folder is your sync_folder setting",
+        "Conversation",
+        "[folder]",
+    ),
+    Command(
+        "/knowledge",
+        "Use a knowledge base of one of your tool servers for searches, or stop; the settings keep it",
+        "Work",
+        "[use SERVER | stop]",
+    ),
+    Command(
+        "/stages",
+        "Run the stages of STAGES.md, or a plan the model writes for the words you give, each stage in a fresh conversation, after a yes; /stages undo N takes one back",
+        "Work",
+        "[undo N | what to do]",
+    ),
+    Command(
+        "/versions",
+        "List the kept versions of a page; /versions FILE NUMBER puts one back, after a yes",
+        "Project",
+        "FILE [number]",
+    ),
+    Command(
+        "/share",
+        "Put the conversation on a private link, after you see what goes out; /share off takes it down",
+        "Conversation",
+        "[off]",
+    ),
+    Command(
+        "/tidy",
+        "Rewrite the text in the box into a clear request; you still send it",
+        "Conversation",
+    ),
+    Command(
+        "/save", "Save the conversation as a file Anka can open again", "Conversation", "[file]"
+    ),
+    Command("/open", "Show a saved conversation file; it gives no rights", "Conversation", "FILE"),
     Command(
         "/usage",
         "Tokens, cost, and context of this session, and the month so far",
@@ -306,6 +522,12 @@ COMMAND_LIST = (
         anytime=True,
     ),
     Command("/clear", "Clear the screen", "Conversation", anytime=True),
+    Command(
+        "/full",
+        "The chat on the whole screen, with its own scrolling; Esc goes back",
+        "Conversation",
+        anytime=True,
+    ),
     Command(
         "/queue", "List tasks for later, or add / cancel one", "Unattended", "[add|every|cancel] …"
     ),
@@ -323,10 +545,28 @@ COMMAND_LIST = (
     Command("/login", "Save a provider API key", "Settings", "[provider]"),
     Command("/logout", "Remove a saved provider API key, after a yes", "Settings", "<provider>"),
     Command(
+        "/publish",
+        "Put a folder of the project on a live page, after a yes; or take a page down",
+        "Settings",
+        "[list|FOLDER OWNER/REPO|down PAGE]",
+    ),
+    Command(
+        "/place",
+        "Places on your own computers: send a long job there, look at it later",
+        "Settings",
+        "[list|window|add NAME HOST|run [NAME] TASK|status JOB|log JOB [LINES]|stop JOB|remove-job JOB|remove NAME]",
+    ),
+    Command(
         "/mcp",
         "Tools from MCP servers, and starting them again",
         "Settings",
         "[add|list|remove|restart]",
+    ),
+    Command(
+        "/plugins",
+        "Plugins: what is installed, a list to pick from, turning on their servers",
+        "Settings",
+        "[browse|allow NAME|catalog FILE]",
     ),
     Command(
         "/skills", "Instructions for certain tasks that Anka can use", "Settings", anytime=True
@@ -355,6 +595,25 @@ COMMAND_LIST = (
     Command("/backup", "Your settings, notes and conversations in one file", "Settings", "[FILE]"),
     Command("/log", "What Anka wrote down about its last runs and errors", "Settings"),
     Command("/record", "What was allowed, refused and run in this project", "Project"),
+    Command("/audit", "Whether the audit log of actions is whole", "Project"),
+    Command("/company", "Which computer and company rules are in use", "Project"),
+    Command(
+        "/build",
+        "Which branded build this is, with its defaults and colours; from a signed preset",
+        "Settings",
+    ),
+    Command(
+        "/team",
+        "The team's shared setup: use PATH, status, or accept DIGEST; nothing in it counts before the yes",
+        "Project",
+        "use PATH | status | accept DIGEST",
+    ),
+    Command(
+        "/approve",
+        "Say yes to one change in an approval folder, with your own key file",
+        "Project",
+        "DIGEST KEY_FILE",
+    ),
     Command(
         "/models",
         "The models you can choose, as /model lists them",
@@ -443,6 +702,7 @@ SYNONYMS = {
     "/test": "tests run testler çalıştır",
     "/commit": "git save kaydet",
     "/clear": "screen temizle ekran",
+    "/full": "full screen fullscreen tam ekran büyük",
     "/exit": "quit leave çık",
 }
 ALIASES = {
@@ -458,8 +718,28 @@ ALIASES = {
 }
 
 
+# The commands that the branded build hides (anka/company/brand.py), without the slash.
+HIDDEN: set = set()
+
+
+def hide(names: Sequence[str]) -> None:
+    HIDDEN.clear()
+    HIDDEN.update(name.lower() for name in names)
+
+
+def is_hidden(name: str) -> bool:
+    """Whether the typed name, or the command an alias stands for, is hidden by this build."""
+    if not HIDDEN:
+        return False
+    typed = name.lower().lstrip("/")
+    target = ALIASES.get("/" + typed, "/" + typed).lstrip("/")
+    return typed in HIDDEN or target in HIDDEN
+
+
 def resolve_command(name: str) -> Optional[Command]:
-    """Look a command up by its exact name or alias."""
+    """Look a command up by its exact name or alias; a command this build hides is not found."""
+    if is_hidden(name):
+        return None
     lowered = name.lower()
     return COMMANDS.get(ALIASES.get(lowered, lowered))
 
@@ -468,9 +748,13 @@ def find_commands(query: str) -> List[Command]:
     """Commands that fit the words typed after the slash: names first, then meanings."""
     typed = query.lower().strip()
     if not typed:
-        return [COMMANDS[name] for name in COMMON]
+        return [COMMANDS[name] for name in COMMON if not is_hidden(name)]
+    if is_hidden(typed):  # A name this build hides suggests nothing, so Enter keeps what was typed.
+        return []
     ranked = []
     for position, command in enumerate(COMMAND_LIST):
+        if is_hidden(command.name):
+            continue
         words = _words(command)
         if command.name.startswith("/" + typed):
             rank = 0

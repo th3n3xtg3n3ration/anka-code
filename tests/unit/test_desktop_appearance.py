@@ -58,7 +58,7 @@ def test_choosing_a_look_writes_the_users_file_and_keeps_the_other_settings(api,
 
 def test_the_look_is_in_the_first_markup_before_the_style(config_dir):
     html = desktop_page("nonce", "dark")
-    assert '<html lang="en" data-appearance="dark">' in html
+    assert '<html lang="en" data-appearance="dark" data-theme="kor">' in html
     assert html.index("data-appearance") < html.index("<style")
     assert 'data-appearance="system"' in desktop_page("nonce", "blue")
 

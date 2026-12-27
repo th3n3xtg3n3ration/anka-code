@@ -9,13 +9,13 @@ from io import StringIO
 from types import SimpleNamespace
 
 import pytest
-from click import unstyle
 from rich.console import Console
 from typer.testing import CliRunner
 
 from anka.agent import trust
 from anka.cli import watch_comments
 from anka.cli.watch_comments import CommentWatch, requests_in
+from tests.plain_output import unstyle
 
 main = importlib.import_module("anka.cli.main")
 GIT_ID = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"]

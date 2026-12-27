@@ -21,7 +21,15 @@ from anka.agent.mcp import (
     McpServer,
     filled_in,
 )
-from anka.agent.mcp_oauth import NoRedirect, challenge, remember_missing_scope, token_for
+from anka.agent.mcp_oauth import (
+    NoRedirect,
+    challenge,
+    is_loopback,
+    private_host,
+    remember_missing_scope,
+    token_for,
+)
+from anka.agent.play import Say
 from anka.models.adapters.http import in_daemon_thread
 
 REASONS = {
@@ -54,6 +62,16 @@ class HttpMcpServer(McpServer):
         return self._connected and not self.error
 
     async def _connect(self) -> None:
+        if urlsplit(self.config.url).scheme == "http" and not (
+            (self.config.plain_home and private_host(self.config.url))
+            or is_loopback(self.config.url)
+        ):
+            raise McpError(
+                Say(
+                    "its address is plain http, which is no longer used without your yes; say: connect {name} again, and answer the question",
+                    name=self.name,
+                )
+            )
         self._headers = {name: filled_in(value) for name, value in self.config.headers.items()}
         self._connected = True
 
@@ -74,7 +92,7 @@ class HttpMcpServer(McpServer):
                     pass
             raise
         if answer is None:
-            raise McpError("the server sent no answer")
+            raise McpError(Say("the server sent no answer"))
         if answer.get("error"):
             error = answer["error"]
             raise McpError(str(error.get("message") if isinstance(error, dict) else error))
@@ -140,13 +158,19 @@ class HttpMcpServer(McpServer):
         except _Refusal as exc:
             if exc.status == 401:
                 raise McpError(
-                    f"access was refused (HTTP 401); sign in with `{login}`, "
-                    "or check the headers in anka.yaml"
+                    Say(
+                        "access was refused (HTTP 401); sign in with `{login}`, "
+                        "or check the headers in anka.yaml",
+                        login=login,
+                    )
                 ) from exc
             if token and exc.wanted.get("error") == "insufficient_scope":
                 remember_missing_scope(self.config.url, exc.wanted.get("scope", ""))
                 raise McpError(
-                    f"this needs more rights (HTTP 403); sign in again with `{login}`"
+                    Say(
+                        "this needs more rights (HTTP 403); sign in again with `{login}`",
+                        login=login,
+                    )
                 ) from exc
             raise
 
@@ -193,7 +217,9 @@ def _open(request: urllib.request.Request, token: str = "", seconds: float = 300
         exc.close()
         raise _Refusal(exc.code, challenge(exc.headers)) from exc
     except (OSError, ValueError, http.client.HTTPException) as exc:
-        raise McpError(f"cannot be reached: {getattr(exc, 'reason', exc)}") from exc
+        raise McpError(
+            Say("cannot be reached: {reason}", reason=getattr(exc, "reason", exc))
+        ) from exc
 
 
 def _messages(response: Any) -> Iterator[Dict[str, Any]]:
@@ -211,21 +237,21 @@ def _messages(response: Any) -> Iterator[Dict[str, Any]]:
                 data.append(line[5:].strip())
                 size += len(line)
                 if size > MAX_MESSAGE_BYTES:
-                    raise McpError("the answer is too large")
+                    raise McpError(Say("the answer is too large"))
             elif not line and data:
                 yield from _documents(b"\n".join(data))
                 data, size = [], 0
         if data:
             yield from _documents(b"\n".join(data))
     except (OSError, http.client.HTTPException) as exc:
-        raise McpError(f"the connection broke: {exc}") from exc
+        raise McpError(Say("the connection broke: {reason}", reason=exc)) from exc
 
 
 def _documents(body: bytes) -> Iterator[Dict[str, Any]]:
     try:
         document = json.loads(body)
     except ValueError as exc:
-        raise McpError("the server sent something that is not MCP") from exc
+        raise McpError(Say("the server sent something that is not MCP")) from exc
     for item in document if isinstance(document, list) else [document]:
         if isinstance(item, dict):
             yield item

@@ -10,14 +10,17 @@ import logging
 import math
 import re
 import tempfile
+import threading
 import time
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
-from anka.agent import examples, styles, talk
+from anka.agent import answer_page, examples, hidden, mcp_skills, styles, talk
+from anka.agent.acp_client import named_request, run_in_copy
+from anka.agent.answer_page import page_note
 from anka.agent.arguments import tool_name
 from anka.agent.browse import CLICK_REMINDER
 from anka.agent.checks import (
@@ -37,7 +40,7 @@ from anka.agent.earlier import add_earlier_words
 from anka.agent.events import AgentEvents
 from anka.agent.guidance import GuidanceStore, fitted
 from anka.agent.helpers import goal_for_run, instructions_with_notes, notes_for_run
-from anka.agent.hooks import MAX_GO_ON, Hooks
+from anka.agent.hooks import MAX_GO_ON, Hooks, budget_for
 from anka.agent.images import find_images, image_names
 from anka.agent.instructions import Instructions
 from anka.agent.lint import lint_request
@@ -54,6 +57,7 @@ from anka.agent.prompts import (
     MODE_NOTES,
     PAGE_NOTE,
     build_system_prompt,
+    chart_note,
     hint_block,
     text_protocol,
 )
@@ -66,6 +70,7 @@ from anka.agent.research import (
 from anka.agent.silence import SilenceWatch
 from anka.agent.skills import find_skills
 from anka.agent.specialists import SPECIALIST_TOOLS, Specialist, find_specialists, grant
+from anka.agent.stronger import MAX_ANSWER_TOKENS, MAX_ASKS, STRONGER_SYSTEM
 from anka.agent.stuck import StuckWatch
 from anka.agent.subagents import (
     MAX_PARALLEL,
@@ -94,6 +99,8 @@ from anka.agent.websearch import WebSearch
 from anka.cli.config import ConfigManager
 from anka.cli.config.manager import ConfigError
 from anka.cli.language import t
+from anka.company import rules as company_rules
+from anka.conversation import inbox, presence, talk_tools
 from anka.conversation.private import PrivateFolder
 from anka.conversation.session import ConversationTurn, SessionManager
 from anka.conversation.tools import ToolError
@@ -101,6 +108,7 @@ from anka.execution import why
 from anka.execution.behaviour import behaviour_request
 from anka.execution.changes import FileChange, decides_tests
 from anka.execution.checkpoint import CheckpointStore
+from anka.execution.isolation import isolation_available
 from anka.execution.untested import places
 from anka.execution.validation import ValidationReport, ValidationStatus, WorkspaceValidator
 from anka.execution.workspace_copy import WorkspaceCopy
@@ -189,6 +197,8 @@ PLAY_NOTE = (
     "without playing that through. Play it through now with use_page: open the page, do the "
     "steps the request describes, and check what the page shows. Report what happened.]"
 )
+# How many repairs a change may get from the site check; see _site_note.
+SITE_ROUNDS = 2
 WEB_FILES = (".html", ".htm", ".xhtml", ".svg", ".css", ".js", ".jsx", ".tsx", ".vue", ".svelte")
 # What a request says happens when someone acts, such as "when I click ..." (English or Turkish).
 WHEN = re.compile(r"\b(when|after|once|if)\b|\w+(ınca|ince|unca|ünce)\b", re.IGNORECASE)
@@ -308,9 +318,13 @@ class TurnReport:
     status: str = "done"
     text: str = ""
     changed: List[str] = field(default_factory=list)
+    # The files an answer's page was made from, with their fingerprints; see answer_page.
+    page_sources: Dict[str, str] = field(default_factory=dict)
     # Changed files that someone else saved while the request ran; not safe to commit.
     mixed: List[str] = field(default_factory=list)
     usage: TaskUsage = field(default_factory=TaskUsage)
+    # How many times the stronger model was asked in this request; see stronger.py.
+    asks: int = 0
     validation: Optional[ValidationReport] = None
     # Where the same calls answer differently now, one text each; see execution/behaviour.py.
     behaviour: List[str] = field(default_factory=list)
@@ -349,6 +363,11 @@ class Compaction:
 
     messages: List[AnkaMessage]
     points: List[RewindPoint]
+    # Messages before the summary that stayed word for word (a summary from a chosen point on).
+    kept: int = 0
+    # How many messages the conversation had up to and with the summary when it was made; 0 when
+    # it is not known (an older file), then kept + 1.
+    after: int = 0
 
 
 class Agent:
@@ -397,6 +416,8 @@ class Agent:
         self.max_repairs = max_repairs
         self.max_budget_usd = max_budget_usd
         self.toolbox = Toolbox(self.root_path, self.events, permissions, mcp, web, programs)
+        self.toolbox.model_approve = self._model_approves
+        self.toolbox.browse_folder = self._browse_folder
         self.formatters = formatters or {}
         self.second_look = second_look
         self.behaviour = behaviour
@@ -430,13 +451,18 @@ class Agent:
         # Tool results before this message are sent without their content.
         self._left_out_before = 0
         self.points: List[RewindPoint] = []
+        # The last problem with the hooks settings that was said; each one is said once.
+        self._hooks_problem_said = ""
         self.max_steps = MAX_STEPS
+        self._inbox_items: list = []  # Messages of the running turn from other conversations.
         self._asked = 1  # How many agents share what is left of the budget.
         self.instructions = ""  # What a specialized agent has to add to the system prompt.
         # The model that last stood in for the chosen one.
         self._replacement = ""
         # "low", "medium" or "high" for every request; empty leaves it to the model.
         self.effort = ""
+        # "fast" for a model's paid fast mode; see anka.models.fast. Empty is the normal speed.
+        self.speed = ""
         # The reply style in force; see anka.agent.styles. Changes only the wording.
         self.style = ""
         # True when the user named the model of this agent with --model: no job takes another.
@@ -448,6 +474,8 @@ class Agent:
         # 0 for the agent the user talks to; sub-agents have 1 and cannot start more.
         self.depth = 0
         self.subagents = SubAgentLedger()
+        # Other coding agents the user allowed in this conversation: name -> run in a sandbox.
+        self._named_allowed: Dict[str, bool] = {}
         # Reading helpers that work while the agent goes on; see ask_agent's wait.
         self.background = Background()
         # What the user asked in this request, and where its messages begin: see _pointless.
@@ -493,6 +521,7 @@ class Agent:
         """Forget everything said so far."""
         self.sessions.start_new()
         self.sessions.close_mark()
+        presence.retire(self.sessions)
         self.subagents.clear()
         self._reset()
 
@@ -507,9 +536,12 @@ class Agent:
 
     def rewind_points(self) -> List[RewindPoint]:
         """Every request of this conversation, also those before a summary, oldest first."""
-        return [
-            point for compaction in self.compactions for point in compaction.points
-        ] + self.points
+        # A request that stayed after a summary is also in the snapshot: shown once, as it is now.
+        found = {}
+        for points in (*(compaction.points for compaction in self.compactions), self.points):
+            for point in points:
+                found[(point.turns, point.checkpoint_id, point.request)] = point
+        return list(found.values())
 
     def rewind(self, index: int, *, files: bool) -> RewindPoint:
         """Return to before a request; put its and all later changes back if wanted."""
@@ -559,6 +591,16 @@ class Agent:
         del messages[point.messages :]
         return messages, points[:position], compactions, point.turns
 
+    def _browse_folder(self) -> Optional[Path]:
+        """Where this conversation's browser steps are written down; beside its file, not in the project.
+
+        A private conversation writes nothing, so it has no folder at all.
+        """
+        if self.private is not None:
+            return None
+        sid = self.sessions.get_or_create_session().session_id
+        return self.sessions.storage_dir / f"{sid}.browse"
+
     def copy_before(self, index: int, workspace: str, session_id: str = "") -> Any:
         """A new stored conversation with what came before a request; this one stays as it is."""
         messages, points, compactions, turns = self.conversation_before(index)
@@ -576,6 +618,8 @@ class Agent:
                 {
                     "messages": [_stored(item) for item in compaction.messages],
                     "points": [asdict(point) for point in compaction.points],
+                    "kept": compaction.kept,
+                    "after": compaction.after,
                 }
                 for compaction in compactions
             ],
@@ -587,12 +631,21 @@ class Agent:
         if not self.compactions:
             raise RuntimeError(t("There is no summary to undo"))
         compaction = self.compactions.pop()
-        # The summary stood for what was before it; what came after it is kept as it is.
-        after, shift = self.messages[1:], len(compaction.messages) - 1
-        for point in self.points:
+        # What was added after the summary is kept; the snapshot of the conversation is put back.
+        length = compaction.after or compaction.kept + 1
+        shift = len(compaction.messages) - length
+        gone = max(0, length - len(self.messages))
+        if gone:  # Requests after the summary were taken back meanwhile: they stay gone.
+            compaction.messages = compaction.messages[: len(compaction.messages) - gone]
+            compaction.points = [
+                point for point in compaction.points if point.messages < len(compaction.messages)
+            ]
+        # Points made since the summary have a place at or after its end; the others are in the snapshot.
+        newer = [point for point in self.points if point.messages >= length]
+        for point in newer:
             point.messages += shift
-        self.messages = [*compaction.messages, *after]
-        self.points = [*compaction.points, *self.points]
+        self.messages = [*compaction.messages, *self.messages[length:]]
+        self.points = [*compaction.points, *newer]
         self._left_out_before = 0
         self._full_again = True  # Sent whole, unless it does not fit the window.
         session = self.sessions.get_or_create_session()
@@ -609,6 +662,8 @@ class Agent:
                 {
                     "messages": [_stored(item) for item in compaction.messages],
                     "points": [asdict(point) for point in compaction.points],
+                    "kept": compaction.kept,
+                    "after": compaction.after,
                 }
                 for compaction in self.compactions
             ],
@@ -618,6 +673,7 @@ class Agent:
         """Continue a stored conversation; return its number of turns."""
         session = self.sessions.resume(session_id)
         self.sessions.mark_open(session_id)
+        presence.announce(self.sessions, session_id)
         self._reset()
         for stored in session.messages:
             self.messages.append(_message(stored))
@@ -626,6 +682,8 @@ class Agent:
                 Compaction(
                     [_message(item) for item in saved["messages"]],
                     [RewindPoint(**point) for point in saved["points"]],
+                    int(saved.get("kept", 0)),
+                    int(saved.get("after", 0)),
                 )
                 for saved in self.sessions.load_compactions(session_id)
             ]
@@ -666,6 +724,15 @@ class Agent:
         if self.system_prompt:
             self._write_system_prompt()
 
+    async def restore_page(self, relative: str, text: str) -> str:
+        """The user put an earlier version of a page back, from the console; see anka.agent.page_versions."""
+        checkpoint = self.checkpoints.begin(f"restore {relative}")
+        turn = TurnContext(mode="ask", checkpoint=checkpoint, console=True)
+        try:
+            return await self.toolbox.restore_page(relative, text, turn)
+        finally:
+            checkpoint.finish()
+
     # One request --------------------------------------------------------
 
     async def run(
@@ -683,29 +750,72 @@ class Agent:
         ``into`` collects the usage, also when the request fails.
         """
         started = time.monotonic()
+        if mode == UNATTENDED:  # A rule that forbids work without the user, before anything runs.
+            refusal = company_rules.unattended_refusal(t("this work"))
+            if refusal:
+                return TurnReport(status="refused", text=refusal, seconds=0.0)
         self._cut_offs, self._intent_noted, self._questions = 0, False, 0
         self.gateway.check_roles()  # A job's model that cannot be used stops the work at once.
         model = self.model_for(_job_of(mode), model)
         report = TurnReport(usage=into or TaskUsage())
         # Whoever starts helpers and unattended work runs the hooks around them.
         own = mode not in {UNATTENDED, "research"}
+        # Settings that changed since the last request, the project's hooks included.
+        problem = self.toolbox.hooks.refresh()
+        if problem and problem != self._hooks_problem_said:
+            self._hooks_problem_said = problem
+            self.events.notice(
+                t("The hooks cannot be read, so the last ones are used: {problem}", problem=problem)
+            )
         added = ""
         if own:
-            refusal, added = await self._ask_hooks(request, mode)
+            refusal, added = await self._ask_hooks(request, mode, model)
             if refusal:  # Before anything is sent, started, or remembered.
                 report.status, report.text = "refused", refusal
                 report.seconds = time.monotonic() - started
                 return report
+        named = named_request(request) if own else None
+        if named is not None:
+            # "let AGENT do: ..." goes to that other coding agent, when it is one the user has.
+            text = await self._named_turn(named, model, report)
+            if text is not None:
+                report.status, report.text = "done", text
+                report.seconds = time.monotonic() - started
+                return report
         await self._start_mcp()
+        # Skills that tool servers offer, once the user allowed them: a change is in the prompt.
+        offered = await mcp_skills.approved_skills(self.toolbox.mcp, self.root_path)
+        if set(offered) != set(self.toolbox.server_skills):
+            self.toolbox.server_skills = offered
+            if self.system_prompt:
+                self._write_system_prompt()
         # Before the turn exists: what the user types from then on belongs to it.
         hints = hint_block(await self.toolbox.request_hints(request))
+        note = " ".join(part for part in (chart_note(request), page_note(request)) if part)
+        hints = f"{hints}\n\n{note}" if hints and note else (hints or note)
         hints = await add_earlier_words(hints, self, request, mode)  # Earlier words, if pointed to.
         checkpoint = self.checkpoints.begin(" ".join(request.split())[:200])
         turn = self.turn = TurnContext(mode=mode, checkpoint=checkpoint, console=console)
         self.toolbox.conversation = self.sessions.get_or_create_session().session_id
         self.sessions.mark_open(self.toolbox.conversation)
+        presence.announce(self.sessions, self.toolbox.conversation, request)
+        # Messages from other open conversations: data, given with this request, done after the turn.
+        inbox_text, inbox_items = inbox.deliver(self.sessions, self.toolbox.conversation)
+        self._inbox_items = inbox_items  # The same list: the steps of this turn add to it.
+        hints = "\n\n".join(part for part in (hints, inbox_text) if part)
         self.toolbox.recall_search = self._recall_source(mode)
         self.toolbox.nobody_there = mode == UNATTENDED
+        # Unattended work gets no talk with other conversations: nobody is there to say yes.
+        self.toolbox.talk = (
+            None
+            if self.toolbox.nobody_there
+            else talk_tools.Talk(
+                self.sessions,
+                self.toolbox.conversation,
+                lambda: bool(self._inbox_items),
+                self.toolbox.root_path,
+            )
+        )
         self.window_tokens = self.gateway.context_window(model)
         small = _is_local(model) and self.window_tokens <= SMALL_WINDOW
         self.toolbox.request_profile = (request, mode) if small else None
@@ -727,6 +837,8 @@ class Agent:
             self.toolbox.task_limit = max(MAX_PARALLEL, self.at_once)
             self.toolbox.delegate = lambda tasks: self._delegate_batch(tasks, model, report)
             self.toolbox.research = lambda questions: self._research(questions, model, report)
+            if self._stronger_named():
+                self.toolbox.ask_stronger = lambda question: self._ask_stronger(question, report)
             self.toolbox.ask_specialist = lambda agent, task, wait=True: self._ask_specialist(
                 agent, task, model, report, wait
             )
@@ -750,6 +862,15 @@ class Agent:
         if own:  # The words of an issue or of another agent are not the user's.
             self.toolbox.note_user_words(request)
             self._offer_remember(request)
+        # A key typed in the request goes to a hosted model as written; say so before it is sent.
+        if own and not _is_local(model) and hidden.holds_key(request):
+            self.events.notice(
+                t(
+                    "This request holds what looks like a key, and it goes to {model} as written. "
+                    "To keep it out, send the request again without the key.",
+                    model=model,
+                )
+            )
         try:
             await self._watched(request, model, turn, report)
             # Once: the answer skipped a click it was asked for. Not after a stop word or a no.
@@ -776,6 +897,9 @@ class Agent:
             await self.toolbox.stop_background()  # Stopped or failed: nothing goes on writing.
             await self.background.close()
             self.turn = None
+            presence.announce(self.sessions, self.toolbox.conversation)  # Free again.
+            inbox.answer(self.sessions, self.toolbox.conversation, inbox_items, report)
+            inbox.settle(self.sessions, self.toolbox.conversation, inbox_items)
             report.console = turn.action
             self._answer_open_calls()
             checkpoint.finish()
@@ -812,7 +936,7 @@ class Agent:
         except Exception:
             logger.debug("why: the record of a request was not kept", exc_info=True)
 
-    async def _ask_hooks(self, request: str, mode: str) -> Tuple[str, str]:
+    async def _ask_hooks(self, request: str, mode: str, model: str) -> Tuple[str, str]:
         """Return why the user's hooks refuse the request, and what they add to it."""
         hooks = self.toolbox.hooks
         if not self._started:
@@ -825,6 +949,15 @@ class Agent:
             return told.refusal, ""
         added = "\n".join(part for part in (self._start_context, told.context) if part)
         self._start_context = ""
+        limit = budget_for(self.gateway.context_window(model))
+        if len(added) > limit:  # The words of hooks take a share of the window, no more.
+            self.events.notice(
+                t(
+                    "A hook of yours adds more than {count} characters; the rest is left out.",
+                    count=limit,
+                )
+            )
+            added = added[:limit]
         if added:  # What a hook adds to the user's request is shown, not only sent.
             self.events.notice(t("A hook of yours adds to the request: {text}", text=added[:500]))
         return "", added
@@ -854,11 +987,62 @@ class Agent:
             return model
         return self.gateway.role_model(kind) or model
 
+    async def _model_approves(self, request: Any) -> bool:
+        """Whether a model may answer this question once, when the user turned that on."""
+        from anka.agent import approver
+
+        try:
+            if not ConfigManager(self.root_path).load_config().agents.model_approves:
+                return False
+        except ConfigError:
+            return False
+        return await approver.decide(
+            request,
+            self.gateway,
+            self.model_for("approve", self.gateway.default_model()),
+            self.root_path,
+        )
+
     def model_for(self, job: str, model: str) -> str:
         """Return the model the user set for a job; ``model`` if none is set or one was named."""
         if self.model_pinned or not job:
             return model
         return self.gateway.role_model(job) or model
+
+    def _stronger_named(self) -> bool:
+        """Whether the user named a stronger model; a setting that cannot be used still counts, so the ask says why."""
+        try:
+            return bool(self.gateway.role_model("stronger"))
+        except RuntimeError:
+            return True
+
+    async def _ask_stronger(self, question: str, report: TurnReport) -> str:
+        """Ask the stronger model the user named; its price counts, and the asks of a request are capped."""
+        try:
+            model = self.gateway.role_model("stronger")
+        except RuntimeError as exc:
+            raise ToolError(str(exc)) from exc
+        if report.asks >= MAX_ASKS:
+            raise ToolError(
+                f"The stronger model was asked {MAX_ASKS} times in this request; use the answers you have"
+            )
+        if self.max_budget_usd is not None and report.usage.cost_usd >= self.max_budget_usd:
+            raise ToolError("The budget of this task is used up; the stronger model is not asked")
+        report.asks += 1
+        self.events.notice(t("Asking {model} for a hard decision", model=model))
+        request = GatewayRequest(
+            prompt=question,
+            system_prompt=STRONGER_SYSTEM,
+            model_name=model,
+            max_tokens=MAX_ANSWER_TOKENS,
+            max_attempts=2,
+        )
+        try:
+            response = await self.gateway.execute_request(request)
+        except RuntimeError as exc:
+            raise ToolError(f"The stronger model did not answer: {exc}") from exc
+        report.usage.record(response)
+        return response.text or "(no answer)"
 
     async def _research(self, questions: List[str], model: str, report: TurnReport) -> str:
         """Let one helper per question work at the same time."""
@@ -925,6 +1109,15 @@ class Agent:
             answer = f"(failed: {exc})"
         self.events.notice(t("{name} is done", name=agent.name))
         return answer
+
+    def _take_inbox(self) -> None:
+        """Messages from other open conversations that came meanwhile: data, given before the next request."""
+        if self.toolbox.conversation is None:
+            return
+        text, items = inbox.deliver(self.sessions, self.toolbox.conversation)
+        if items:
+            self._inbox_items.extend(items)
+            self._add(MessageRole.USER, text)
 
     def _take_helpers(self) -> None:
         """Add the answers of finished helpers to the conversation, before the next request."""
@@ -1019,6 +1212,7 @@ class Agent:
                 helper.instructions = specialist.instructions if specialist else ""
             helper.max_steps = MAX_HELPER_STEPS
             helper.effort = (specialist.effort if specialist else "") or self.effort
+            helper.speed = self.speed
             helper.model_pinned = self.model_pinned
             helper._tell = self._tell
             helper._text_models = self._text_models
@@ -1085,6 +1279,12 @@ class Agent:
                 f"the limit is {MAX_SUBAGENTS_PER_TURN} sub-agents per request, "
                 f"and {self.subagents.left_this_request()} can still start"
             )
+        for task in tasks:
+            specialist = task.get("specialist")
+            if specialist is not None and specialist.command:
+                problem = await self._allow_named(specialist)
+                if problem:
+                    raise ToolError(problem)
         model = self.model_for("subagents", model)
         left = None
         if self.max_budget_usd is not None:
@@ -1105,6 +1305,73 @@ class Agent:
         )
         return "\n\n".join(texts)
 
+    async def _run_named_helper(
+        self, specialist: Specialist, task: Dict[str, Any], mode: str
+    ) -> Tuple[str, str, List[FileChange]]:
+        """Another coding agent, in a copy; a stop of the helper ends its process group too."""
+        cancelled = threading.Event()
+        try:
+            return await asyncio.to_thread(
+                run_in_copy,
+                specialist.command,
+                self.root_path,
+                task["task"],
+                mode,
+                cancelled=cancelled,
+                sandboxed=self._named_allowed.get(specialist.name, False),
+                hosts=specialist.hosts,
+                readonly=[Path(specialist.login)] if specialist.login else [],
+            )
+        except asyncio.CancelledError:
+            cancelled.set()  # The thread ends its agent within two seconds; the await is gone.
+            raise
+
+    async def _named_turn(
+        self, named: Tuple[str, str], model: str, report: TurnReport
+    ) -> Optional[str]:
+        """Run the request as a copy of the named agent; None when no such agent is set up."""
+        name, task = named
+        specialist = find_specialists(self.root_path).get(name)
+        if specialist is None or not specialist.command:
+            return None
+        try:
+            return await self._delegate_batch(
+                [{"task": task, "mode": "write", "name": name, "specialist": specialist}],
+                model,
+                report,
+            )
+        except ToolError as exc:
+            return str(exc)
+
+    async def _allow_named(self, specialist: Specialist) -> Optional[str]:
+        """Ask once per conversation before another coding agent runs; return why not, or None."""
+        if specialist.name in self._named_allowed:
+            return None
+        command = specialist.command
+        answer = await self.events.ask(
+            t(
+                "Run {name} ({command})? It has its own account and may cost money. Allow it once in this conversation?",
+                name=specialist.name,
+                command=command,
+            ),
+            [t("Yes"), t("No")],
+        )
+        if answer != t("Yes"):
+            return t("The user did not allow {name} to run", name=specialist.name)
+        sandboxed = isolation_available()
+        if not sandboxed:
+            answer = await self.events.ask(
+                t(
+                    "The sandbox cannot start {name} on this system. Run it without the sandbox, once?",
+                    name=specialist.name,
+                ),
+                [t("Yes"), t("No")],
+            )
+            if answer != t("Yes"):
+                return t("The user did not allow {name} to run", name=specialist.name)
+        self._named_allowed[specialist.name] = sandboxed
+        return None
+
     async def _run_subagent(
         self,
         item: SubAgent,
@@ -1115,6 +1382,8 @@ class Agent:
     ) -> Tuple[str, str, List[FileChange]]:
         """Return its status, its answer and, for write mode, its changes to the copy."""
         mode, specialist = item.mode, task.get("specialist")
+        if specialist is not None and specialist.command:
+            return await self._run_named_helper(specialist, task, mode)
         with tempfile.TemporaryDirectory(prefix="anka-subagent-") as folder:
             scratch = Path(folder)
             copy: Optional[WorkspaceCopy] = None
@@ -1145,6 +1414,7 @@ class Agent:
             # A specialist adds its instructions; it gets no tool or right of its own.
             sub.instructions = specialist.instructions if specialist is not None else ""
             sub.effort = (specialist.effort if specialist is not None else "") or self.effort
+            sub.speed = self.speed
             kind = specialist.kind if specialist is not None else ""
             sub_model = (specialist.model if specialist is not None else "") or self.kind_model(
                 kind, model
@@ -1173,7 +1443,24 @@ class Agent:
     async def _start_mcp(self) -> None:
         """Start the user's tool servers with the first request that could need them."""
         hub = self.toolbox.mcp
-        if hub is None or hub.started or not hub.servers:
+        if hub is None:
+            return
+        # A changed settings file restarts only the servers it changed; a running call ends first.
+        # A server that was not running is only started, so it is not said to be restarted.
+        running = {server.name for server in hub.servers if server.running}
+        for name in await hub.refresh():
+            if name in running:
+                self.events.notice(
+                    t("Tool server {name} was restarted: its settings changed.", name=name)
+                )
+        if hub.settings_problem:
+            self.events.notice(
+                t(
+                    "Tool servers keep running as before: the settings cannot be read ({problem}).",
+                    problem=hub.settings_problem,
+                )
+            )
+        if hub.started or not hub.servers:
             return
         self.events.working("Starting MCP servers")
         for problem in await hub.start():
@@ -1202,6 +1489,7 @@ class Agent:
         checked = told_leftovers = False
         lints, linted_revision = 0, -1
         plays_at_start, played_asked, kept_at = self.toolbox.page_plays, False, -1
+        site = await self._site_begin()
         kept_sent: Set[str] = set()
         for step in range(self.max_steps):
             if step == self.max_steps - 1:
@@ -1210,7 +1498,9 @@ class Agent:
             if report.status == "stopped":
                 return
             self._take_helpers()
+            self._take_inbox()  # Between steps too: a question or work that came meanwhile.
             await self._compact_if_needed(model, request, report)
+            self.toolbox.model_blind = model in self._blind_models
             response = await self._request(model, report)
             text = THINKING.sub("", response.text).strip()
             calls = response.tool_calls
@@ -1220,12 +1510,16 @@ class Agent:
                 names = [item["name"] for item in self.toolbox.catalog]
                 cut, calls = _text_calls_at(text, names, plain_json=not self._calls_natively)
                 text = text[:cut].strip()
+            sources = dict(turn.reads) if answer_page.has_page(text) else {}
             self._add(
                 MessageRole.ASSISTANT,
                 text,
                 **({"tool_calls": calls} if calls else {}),
                 **({"native": response.native} if response.native else {}),
+                **({"sources": sources} if sources else {}),
             )
+            if sources:
+                report.page_sources = sources
             if text:
                 report.text = text
                 self.events.message(text)
@@ -1344,6 +1638,12 @@ class Agent:
                 # Once for each state of the files that the turn ends with.
                 kept_at = turn.revision
                 failure = await self._kept_tests(turn, report, kept_sent)
+            if failure is None and site["at"] != turn.revision and self._changed_web(turn):
+                site["at"] = turn.revision
+                note = await self._site_note(turn, report, site)
+                if note is not None:
+                    self._add(MessageRole.USER, note)
+                    continue
             if failure is None:
                 note = None if checked else await self._check_further(request, model, turn, report)
                 checked = True
@@ -1371,6 +1671,72 @@ class Agent:
         await self._verify(turn, report, self.max_repairs)
         if untested := await self._untested(turn, report):
             self.events.untested(places(untested))
+
+    async def check_site_now(
+        self, start_only: bool = False, forms: bool = False
+    ) -> Tuple[Any, str]:
+        """/check-site from the console: the check, only the server, or the check with the forms sent.
+
+        See Toolbox.site_now.
+        """
+        turn = TurnContext("ask", self.checkpoints.begin("site"))
+        return await self.toolbox.site_now(turn, start_only, forms)
+
+    async def _site_begin(self) -> Dict[str, Any]:
+        """What the site had wrong before the turn, when its server runs already; see site_check."""
+        # Remembered from the last look; no browser is started for a turn, so a question costs nothing.
+        before = self.toolbox.site_problem_keys()
+        return {
+            "before": before or set(),
+            "known": before is not None,
+            "sent": set(),
+            "rounds": 0,
+            "at": -1,
+        }
+
+    def _changed_web(self, turn: TurnContext) -> bool:
+        return turn.mode not in READ_ONLY_MODES and any(
+            path.lower().endswith(WEB_FILES) for path in turn.checkpoint.changed
+        )
+
+    async def _site_note(
+        self, turn: TurnContext, report: TurnReport, state: Dict[str, Any]
+    ) -> Optional[str]:
+        """The site check after a change: one line for the person, and the new problems for the model.
+
+        At most SITE_ROUNDS repairs; a problem that was there before the change is not sent.
+        """
+        result = await self.toolbox.check_site(turn, sorted(turn.checkpoint.changed))
+        if result is None:
+            return None
+        report.site_check = result.as_dict()
+        self.events.site_check(report.site_check)
+        self.events.notice(result.summary())
+        if result.status != "ok":
+            return None
+        fresh = [
+            item
+            for item in result.problems
+            if item.key() not in state["before"] and item.key() not in state["sent"]
+        ]
+        if not fresh:
+            return None
+        if state["rounds"] >= SITE_ROUNDS:
+            self.events.notice(
+                t(
+                    "{count} site problems are still open after {rounds} repairs",
+                    count=len(fresh),
+                    rounds=SITE_ROUNDS,
+                )
+            )
+            return None
+        state["rounds"] += 1
+        state["sent"].update(item.key() for item in fresh)
+        if not state["known"]:  # No look came before this change: these may have been there before.
+            self.events.notice(
+                t("What the site had before this change is not known: these may be older")
+            )
+        return result.for_model(fresh)
 
     async def _kept_tests(
         self, turn: TurnContext, report: TurnReport, sent: Set[str]
@@ -1588,6 +1954,7 @@ class Agent:
                 allow_fallbacks=model == FREE_MODEL,
                 on_stream=self._quiet,
                 effort=self.effort,
+                speed=self.speed,
             )
         )
         usage.record(response)
@@ -1686,6 +2053,12 @@ class Agent:
     def _stream(self, kind: str, fragment: str) -> None:
         if kind == "no_effort":
             self._tell(f"{fragment} does not take the effort setting; Anka goes on without it")
+        elif kind == "quiet":
+            self.events.notice(
+                t("{model} has been quiet for a minute; Anka keeps waiting", model=fragment)
+            )
+        elif kind == "resend":
+            self.events.notice(t("{model} went quiet; the request is sent again", model=fragment))
         elif kind != "replaced":
             self.events.stream(kind, fragment)
         elif fragment != self._replacement:
@@ -1693,8 +2066,8 @@ class Agent:
             self.events.notice(f"The chosen model is not available; {fragment} answers instead")
 
     def _quiet(self, kind: str, fragment: str) -> None:
-        """Show nothing of a side request, except that its model takes no effort setting."""
-        if kind == "no_effort":
+        """Show nothing of a side request, except that its model takes no effort setting or sends it again."""
+        if kind in ("no_effort", "resend"):
             self._stream(kind, fragment)
 
     async def _answer(self, request: GatewayRequest) -> GatewayResponse:
@@ -1771,6 +2144,7 @@ class Agent:
                         allow_fallbacks=model == FREE_MODEL,
                         on_stream=self._stream,
                         effort=effort,
+                        speed=self.speed,
                     )
                 )
             except EmptyReplyError as exc:
@@ -1778,7 +2152,6 @@ class Agent:
                 if empty > MAX_EMPTY_REPLIES:
                     raise RuntimeError(f"The model gave no answer {empty} times: {exc}") from exc
                 # The same conversation often gets the same silence, so it ends differently.
-                # The note is not kept: later steps have no use for it.
                 messages = [*self._to_send(model), AnkaMessage(MessageRole.USER, EMPTY_NOTE)]
                 if exc.cut_off:  # All its room went into thinking.
                     effort = "low"
@@ -1856,17 +2229,42 @@ class Agent:
         usage: Optional[TaskUsage] = None,
         current_request: str = "",
         keep: str = "",
+        start: Optional[RewindPoint] = None,
+        before_at: Optional[int] = None,
     ) -> None:
-        """Replace the conversation by a summary of it; ``keep`` is what the user wants in it."""
+        """Replace the conversation by a summary of it; ``keep`` is what the user wants in it.
+
+        With ``start``, only the requests from that point on are summarized; what is before it stays word for word.
+        With ``before_at``, the index of a request in the messages: only what is before it is summarized;
+        the request on and what follows stay. The messages are enough, so a reopened conversation works too.
+        """
         if not self.messages:
             raise RuntimeError("There is no conversation to summarize")
+        head = 0
+        if before_at is not None:
+            request = self.messages[before_at] if 0 < before_at < len(self.messages) else None
+            if (
+                request is None
+                or request.role is not MessageRole.USER
+                or request.metadata.get("summary")
+            ):
+                raise RuntimeError(t("There is nothing before that request to summarize"))
+            source = self.messages[:before_at]
+        else:
+            if start is not None:
+                if not any(point is start for point in self.points):
+                    raise RuntimeError(t("That request is already in a summary"))
+                head = start.messages
+            source = self.messages[head:]
+        if not source:
+            raise RuntimeError(t("There is nothing after that request to summarize"))
         model = self.model_for("summary", model)
         window = self.gateway.context_window(model)
-        summary = await self._summary(model, window, usage, keep)
-        asked = _asked(self.messages)
+        summary = await self._summary(model, window, usage, keep, source, head)
+        asked = _asked(source)
         requests = _requests_text(asked, window)
         text = f"{SUMMARY_HEAD}\n{summary}"
-        decided = _decided(self.messages, window)
+        decided = _decided(source, window)
         if requests:
             text = f"{requests}\n\n{text}"
         if decided:
@@ -1883,13 +2281,33 @@ class Agent:
             # The model may not have looked at them yet.
             with_images = [item for item in self.messages if item.metadata.get("images")]
             metadata = {"images": with_images[-1].metadata["images"]} if with_images else {}
-        self.compactions.append(Compaction(list(self.messages), list(self.points)))
+        # What the conversation keeps after the summary: the summary, and what was not summarized.
+        after = head + 1 if before_at is None else 1 + len(self.messages) - before_at
+        self.compactions.append(
+            Compaction(
+                list(self.messages),
+                list(self.points),
+                0 if before_at is not None else head,
+                after,
+            )
+        )
         self._full_again = False  # A summary happened: the usual threshold applies again.
         self._save_compactions()
         # The requests stay in the summary's metadata, so that later summaries keep them too.
         kept = {**metadata, "summary": True, "asked": asked, "decided": decided}
-        self.messages = [AnkaMessage(MessageRole.USER, text, kept)]
-        self.points = []  # Kept in the compaction above, for /rewind.
+        # Before the chosen point, everything stays word for word; the points there stay too.
+        if before_at is not None:
+            # The summary stands first; the requests that stay move up to it, and the ones it replaced go.
+            cut = before_at
+            self.messages = [AnkaMessage(MessageRole.USER, text, kept), *self.messages[cut:]]
+            self.points = [
+                replace(point, messages=point.messages - cut + 1)
+                for point in self.points
+                if point.messages >= cut
+            ]
+        else:
+            self.messages = [*self.messages[:head], AnkaMessage(MessageRole.USER, text, kept)]
+            self.points = [point for point in self.points if point.messages < head]
         self._left_out_before = 0
         session = self.sessions.get_or_create_session()
         session.messages = [_stored(item) for item in self.messages]
@@ -1897,7 +2315,15 @@ class Agent:
         self._write_system_prompt()
         self.context_tokens = _estimate(self.messages)
 
-    async def _summary(self, model: str, window: int, usage: Optional[TaskUsage], keep: str) -> str:
+    async def _summary(
+        self,
+        model: str,
+        window: int,
+        usage: Optional[TaskUsage],
+        keep: str,
+        source: Sequence[AnkaMessage],
+        head: int = 0,
+    ) -> str:
         """A usable summary from the model, from ever shorter transcripts; else one made here."""
         system = COMPACT_PROMPT
         if keep:
@@ -1911,7 +2337,7 @@ class Agent:
         failure: Optional[Exception] = None
         answered = False
         for level in SUMMARY_LEVELS:
-            transcript = _transcript(self.messages, level, limit)
+            transcript = _transcript(source, level, limit)
             try:
                 response = await self._answer(
                     GatewayRequest(
@@ -1923,6 +2349,7 @@ class Agent:
                         allow_fallbacks=model == FREE_MODEL,
                         on_stream=self._quiet,
                         effort=self.effort,
+                        speed=self.speed,
                     )
                 )
             except Exception as exc:  # The next, shorter transcript may still work.
@@ -1937,7 +2364,7 @@ class Agent:
                 return summary
         if failure is not None and not answered:
             raise failure  # No model was reached at all; the conversation stays as it is.
-        return _plain_summary(self.messages, self.points, limit)
+        return _plain_summary(source, [p for p in self.points if p.messages >= head], limit)
 
     async def aside(self, question: str, model: str, usage: TaskUsage) -> str:
         """Answer a side question with the conversation as context; nothing is stored.
@@ -1958,6 +2385,7 @@ class Agent:
                 allow_fallbacks=model == FREE_MODEL,
                 on_stream=self._quiet,
                 effort=self.effort,
+                speed=self.speed,
             )
         )
         usage.record(response)
@@ -2000,7 +2428,7 @@ class Agent:
 
     def _write_system_prompt(self) -> None:
         if self.toolbox.only is None:
-            self.toolbox.skills = find_skills(self.root_path)
+            self.toolbox.skills = find_skills(self.root_path, self.toolbox.server_skills)
             self.toolbox.specialists = find_specialists(self.root_path)
         self.toolbox.instructions = Instructions(
             self.root_path, self.other_rules, self.toolbox.project
@@ -2056,12 +2484,14 @@ class Agent:
                 # Instructions for folders came with such results; they come again.
                 if self.toolbox.instructions is not None:
                     self.toolbox.instructions.again()
-        return [
-            AnkaMessage(message.role, _left_out_mark(message), message.metadata)
-            if index < self._left_out_before and _can_be_left_out(message)
-            else message
-            for index, message in enumerate(self.messages)
-        ]
+        return _pages_out(
+            [
+                AnkaMessage(message.role, _left_out_mark(message), message.metadata)
+                if index < self._left_out_before and _can_be_left_out(message)
+                else message
+                for index, message in enumerate(self.messages)
+            ]
+        )
 
     def _keep_left_out(self, message: AnkaMessage) -> None:
         """Keep what is left out, so that the mark can name the call that gives it back."""
@@ -2179,6 +2609,48 @@ class Agent:
             if call["id"] not in answered:
                 self._add_result(call, "Not run: the user stopped this turn.", True)
 
+    def drop_last_exchange(self) -> bool:
+        """Take the last request and its plain answer out of the conversation, for /retry.
+
+        Nothing is dropped when the exchange used tools or a request has no answer yet.
+        """
+        start = next(
+            (
+                i
+                for i in range(len(self.messages) - 1, -1, -1)
+                if self.messages[i].role is MessageRole.USER
+            ),
+            None,
+        )
+        if start is None:
+            return False
+        tail = self.messages[start + 1 :]
+        if any(item.role is MessageRole.TOOL or item.metadata.get("tool_calls") for item in tail):
+            return False
+        self.messages = self.messages[:start]
+        if self.points and self.points[-1].messages >= start:
+            self.points.pop()
+        self._left_out_before = min(self._left_out_before, len(self.messages))
+        session = self.sessions.get_or_create_session()
+        session.messages = [_stored(item) for item in self.messages]
+        self.sessions.save_session(session)
+        return True
+
+    def replace_last_answer(self, text: str) -> bool:
+        """Make ``text`` the answer the conversation goes on with; False when the last answer used tools."""
+        last = next(
+            (item for item in reversed(self.messages) if item.role is MessageRole.ASSISTANT), None
+        )
+        if last is None or last.metadata.get("tool_calls"):
+            return False
+        last.content = text
+        session = self.sessions.get_or_create_session()
+        session.messages = [_stored(item) for item in self.messages]
+        if session.turns:
+            session.turns[-1].assistant_response = text
+        self.sessions.save_session(session)
+        return True
+
     def _save(self, request: str, model: str, report: TurnReport) -> None:
         session = self.sessions.get_or_create_session()
         session.messages = [_stored(item) for item in self.messages]
@@ -2197,6 +2669,8 @@ class Agent:
             )
         )
         self.sessions.save_session(session)
+        # The conversation is open here, so its newest turn is seen.
+        self.sessions.mark_seen(session.session_id, session.turns[-1].timestamp)
 
 
 def hook_note(context: str) -> str:
@@ -2284,7 +2758,13 @@ def _asked(messages: Sequence[AnkaMessage]) -> List[str]:
     for item in messages:
         if item.metadata.get("summary"):
             asked += item.metadata.get("asked", [])
-        elif item.role is MessageRole.USER and not item.content.startswith("[Note:"):
+        elif (
+            item.role is MessageRole.USER
+            and not item.content.startswith("[Note:")
+            # A web call, a cloud answer or a note of another conversation: data, not the user's words.
+            and not item.metadata.get("unattended")
+            and not item.metadata.get("note_text")
+        ):
             asked.append(item.metadata.get("typed") or item.content)
     return asked
 
@@ -2328,13 +2808,48 @@ def _plain_summary(
     return "\n".join(lines)[:limit]
 
 
+def _pages_out(messages: List[AnkaMessage]) -> List[AnkaMessage]:
+    """Earlier answers' pages go out as one line each; the newest stays whole for its turn.
+
+    The newest page stays whole while the user's typed request that follows it, and the whole
+    of that turn (tool rounds and platform notes included), is the first one after it; so "make
+    the button blue" still sees the page. A request that speaks of a page keeps it too. Only
+    the requests after that shorten it. Only what is sent changes: the stored answers keep them.
+    """
+    typed = [index for index, m in enumerate(messages) if m.metadata.get("typed")]
+    last_typed = typed[-1] if typed else -1
+    before_last = typed[-2] if len(typed) > 1 else -1
+    asked = messages[last_typed].content if last_typed >= 0 else ""
+    newest = max(
+        (
+            index
+            for index, message in enumerate(messages)
+            if message.role is MessageRole.ASSISTANT and answer_page.has_page(message.content)
+        ),
+        default=-1,
+    )
+    keep = newest > before_last or answer_page.speaks_of_page(asked)
+    result: List[AnkaMessage] = []
+    for index, message in enumerate(messages):
+        if (
+            message.role is MessageRole.ASSISTANT
+            and answer_page.has_page(message.content)
+            and not (keep and index == newest)
+        ):
+            text = answer_page.without_pages(message.content, answer_page.PAGE_GONE)
+            result.append(AnkaMessage(message.role, text, message.metadata))
+        else:
+            result.append(message)
+    return result
+
+
 def _can_be_left_out(message: AnkaMessage) -> bool:
     # What the user said, and the plan, stay. Short results are not worth it.
     return (
         message.role is MessageRole.TOOL
         and len(message.content) > KEPT_RESULT_CHARS
         and message.metadata.get("name")
-        not in {"ask_user", "use_skill", "research", "ask_agent", "delegate"}
+        not in {"ask_user", "use_skill", "research", "ask_agent", "delegate", "ask_stronger"}
     )
 
 
@@ -2529,10 +3044,19 @@ def _whole_json(text: str) -> Any:
     text = text.strip()
     if not text or text[0] not in "{[":
         return None
+    decoder = json.JSONDecoder(strict=False)
     try:
-        value, end = json.JSONDecoder(strict=False).raw_decode(text)
+        value, end = decoder.raw_decode(text)
     except json.JSONDecodeError:
-        return None
+        # Some models escape the quotes that wrap a value, as \" where JSON wants ": the one
+        # thing this repair changes, and only when the text would not be read as it is.
+        if '\\"' not in text:
+            return None
+        try:
+            value, end = decoder.raw_decode(text.replace('\\"', '"'))
+        except json.JSONDecodeError:
+            return None
+        text = text.replace('\\"', '"')
     return value if not text[end:].strip() else None
 
 

@@ -223,6 +223,23 @@ def notice(setting: bool) -> str:
     return _news(_remembered()[1]) if wanted(setting) else ""
 
 
+def window_line(setting: bool) -> str:
+    """The newer version for the window's quiet line, or nothing once the user said Later to it."""
+    if not wanted(setting):
+        return ""
+    latest = _remembered()[1]
+    if not _news(latest) or latest == _told():
+        return ""
+    return latest
+
+
+def later() -> None:
+    """Let the window's line go for the newer version that it shows, until a newer one is found."""
+    latest = _remembered()[1]
+    if latest:
+        _remember(_remembered()[0], latest, told=latest)
+
+
 def notice_once(setting: bool) -> str:
     """The same line, but only the first time for each newer version; then it is told."""
     if not wanted(setting):
@@ -412,10 +429,21 @@ def check(console: Console) -> int:
     return 0
 
 
+def _refresh_entry() -> None:
+    """A start entry of the window is rewritten to start the new program. Nothing is added."""
+    from anka.desktop import start
+
+    try:
+        start.refresh(start.program_path(), Path.home(), sys.platform)
+    except (OSError, ValueError):
+        pass  # The entry is a convenience: a failure here does not undo the update.
+
+
 def update(
     console: Console,
     run: Optional[Callable[..., Any]] = None,
     installed_version: Optional[Callable[[], str]] = None,
+    refresh_entry: Optional[Callable[[], None]] = None,
 ) -> int:
     """Renew Anka the way it was installed, or say how where that is not certain."""
     how, old = find_installation(), anka.__version__
@@ -461,6 +489,7 @@ def update(
         )
         console.print(f"[red]{escape(problem)}[/red]", highlight=False)
         return 1
+    (refresh_entry or _refresh_entry)()
     if new == old:
         text = t("Still {version}: where it was installed from has nothing newer.", version=old)
         console.print(escape(text), highlight=False)

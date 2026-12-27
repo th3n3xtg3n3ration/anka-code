@@ -35,14 +35,52 @@ class Action:
     small_only: bool = False
 
 
+# Commands that ask once by themselves, with the details one tap away: the console does not ask first.
+# These ask once themselves, with the whole effect in their own question; the outer question is
+# left out for a plain sentence (anka/cli/shell.py). Each one must ask at least once on that path.
+ASKS_OWN = (
+    "link_setup",
+    "desk_entry",
+    "share",
+    "knowledge_use",
+    "knowledge_stop",
+    "sync",
+    "stages",
+    "rewind",
+    "remember",
+    "delete_chat",
+    "resume_from",
+    "feedback",
+    "keep",
+    "kiro_import",
+    "fork",
+    "goal",
+    "spec_from",
+    "setting",
+    "watch",
+    "watch_do",
+    "undo",
+    "undo_number",
+    "model",
+    "model_auto",
+    "mode_ask",
+    "mode_plan",
+    "mode_auto",
+)
+
 ACTIONS: Dict[str, Action] = {
     "status": Action("/status", "", SHOW, "model, safety"),
     "usage": Action("/usage", "", SHOW, "tokens and cost"),
     "desktop": Action("/desktop", "", SHOW, ""),
+    "phone": Action(
+        "/phone", "", SHOW, "the phone page: look at the work, answer and write from a phone"
+    ),
+    "phone_stop": Action("/phone", "stop", SHOW, "stop the phone page"),
     "point": Action("/point", "", ASK, "page element: selector, again", True),
     "point_again": Action("/point", "again", SHOW, "", small_only=True),
     "context": Action("/context", "", SHOW, ""),
     "diff": Action("/diff", "", SHOW, "uncommitted changes"),
+    "map": Action("/map", "", SHOW, "project map; or: saved", True),
     "scan": Action(
         "/scan",
         "",
@@ -64,7 +102,11 @@ ACTIONS: Dict[str, Action] = {
     "config": Action("/config", "", SHOW, ""),
     "help": Action("/help", "", SHOW, "commands"),
     "test": Action("/test", "", SHOW, "run tests"),
+    "page": Action("/page", "", SHOW, "the page of this conversation, opened in the browser"),
     "copy": Action("/copy", "", SHOW, "answer; or: code", True),
+    "copy_table": Action(
+        "/copy", "table ", SHOW, "a table of the last answer; add csv or md", True
+    ),
     "copy_code": Action("/copy", "code", SHOW, "", small_only=True),
     "activity": Action("/activity", "", SHOW, "what you do now"),
     "plan": Action("/plan", "", WORK, "think, change nothing: request", True),
@@ -91,6 +133,10 @@ ACTIONS: Dict[str, Action] = {
     "init": Action("/init", "", WORK, "write AGENTS.md"),
     "retry": Action("/retry", "", WORK, "resend last request"),
     "choice": Action("/choices", "", WORK, "change choice: number", True),
+    "webcall": Action("/webcall", "", SHOW, "how a web service starts work in this project"),
+    "keepalive": Action(
+        "/keepalive", "", SHOW, "keep the console running when the terminal closes"
+    ),
     "away": Action(
         "/away",
         "",
@@ -112,10 +158,31 @@ ACTIONS: Dict[str, Action] = {
     "language": Action("/language", "", WORK, "console language: code", True),
     "style": Action("/style", "", WORK, "answers: short, explain, teach, off", True),
     "shortcuts": Action("/keys", "", SHOW, ""),
+    "fullscreen": Action("/full", "", SHOW, "the chat on the whole screen; back with Esc"),
     "statusline": Action("/statusline", "", SHOW, ""),
     "theme": Action("/theme", "", WORK, "colors or look: name", True),
     "effort": Action("/effort", "", WORK, "effort: low, medium, high, off", True),
     "export": Action("/export", "", WORK, "save as Markdown"),
+    "share": Action("/share", "", ASK, "put this conversation on a private link"),
+    "knowledge_use": Action(
+        "/knowledge", "use ", ASK, "search a paid knowledge base of one of your tool servers", True
+    ),
+    "knowledge_stop": Action("/knowledge", "stop", ASK, "stop using the knowledge base"),
+    "sync": Action(
+        "/sync",
+        "",
+        ASK,
+        "copy notes and skills to the sync folder, after the plan is shown",
+        True,
+    ),
+    "stages": Action(
+        "/stages",
+        "",
+        ASK,
+        "do the work in stages: each stage its own conversation; the words given are planned, else STAGES.md",
+        True,
+    ),
+    "share_off": Action("/share", "off", ASK, "take the shared link of this conversation down"),
     "together": Action("/together", "", SHOW, "copies: names", True),
     "race": Action("/race", "", SHOW, "models: a,b task", True),
     "undo": Action("/undo", "", ASK, "take back changes"),
@@ -144,6 +211,39 @@ ACTIONS: Dict[str, Action] = {
     "recipe": Action("/recipe", "", ASK, "", True),
     "recipe_new": Action("/recipe", "new ", ASK, "", True, small_only=True),
     "recipe_go_on": Action("/recipe", "continue", ASK, "", small_only=True),
+    "site_learn": Action(
+        "/site",
+        "",
+        ASK,
+        "learn a web page task from the steps you say: learn this as NAME: open X, search for Y, click Z",
+        True,
+    ),
+    # Signing in to a site (anka/cli/sign_in_console.py); the user signs in himself in a window.
+    "sign_in": Action("/signin", "", ASK, "", True, small_only=True),
+    "sign_in_done": Action("/signin", "", WORK, "", True, small_only=True),
+    "sign_in_forget": Action("/signin", "", ASK, "", True, small_only=True),
+    "sign_in_list": Action("/signin", "", SHOW, "", True, small_only=True),
+    "sign_in_use": Action("/signin", "", WORK, "", True, small_only=True),
+    # Model providers (anka/gateway/openrouter_sign_in.py, cloud_sign_in.py): no key is typed here.
+    "sign_in_openrouter": Action("/login", "openrouter", SHOW, "", small_only=True),
+    "cloud_help_vertex": Action("/login", "vertex", SHOW, "", small_only=True),
+    "cloud_help_bedrock": Action("/login", "bedrock", SHOW, "", small_only=True),
+    # The iPhone simulator (anka/agent/ios_sim.py); the words are the yes to the build.
+    "sim_run": Action("/simulator", "run", WORK, "", small_only=True),
+    "sim_picture": Action("/simulator", "picture", SHOW, "", small_only=True),
+    # The desktop (anka/agent/desk.py): the program is named, and each act asks in the console.
+    "desk_use": Action("/desk", "use ", WORK, "", True, small_only=True),
+    "desk_stop": Action("/desk", "stop", SHOW, "", small_only=True),
+    # Outside programs (anka/api/pairing.py): the console asks once; the words are the request.
+    "pair_new": Action("/pair", "", WORK, "", True, small_only=True),
+    "pair_list": Action("/pair", "list", SHOW, "", small_only=True),
+    "pair_remove": Action("/pair", "remove ", WORK, "", True, small_only=True),
+    "pair_stop": Action("/pair", "stop", SHOW, "", small_only=True),
+    "link_setup": Action("/link", "install", ASK, "", small_only=True),
+    "desk_entry": Action("/desktop", "install", ASK, "", small_only=True),
+    "site_do": Action(
+        "/site", "", ASK, "run a learned web page task for a word: do NAME for WORD", True
+    ),
     "parts": Action("/parts", "", ASK, "do goal in parallel parts: goal", True),
     "hooks": Action("/hooks", "", ASK, "list; off done; new what", True),
     "hook_new": Action("/hooks", "new ", ASK, "", True, small_only=True),
@@ -164,10 +264,21 @@ ACTIONS: Dict[str, Action] = {
     ),
     "bug_report": Action("/bugreport", "", SHOW, "report for a bug", small_only=True),
     "record": Action("/record", "", SHOW, "what was allowed or refused here"),
+    "audit": Action("/audit", "", SHOW, "the audit log: whether it is whole"),
+    "company": Action("/company", "", SHOW, "the company and computer rules in use"),
     "helper": Action("/helper", "", ASK, "name, task", True),
     "helper_new": Action("/helper", "new ", ASK, "", True, small_only=True),
     "helper_all": Action("/helper", "all ", ASK, "", True, small_only=True),
     "helper_show": Action("/helper", "", SHOW, "", True, small_only=True),
+    "crew": Action(
+        "/crew", "", ASK, "helpers work on one aim as a crew: what", True, small_only=True
+    ),
+    "crew_show": Action("/crew", "show", SHOW, "", small_only=True),
+    "always_look": Action("/always", "look ", SHOW, "", True, small_only=True),
+    "always_proposals": Action("/always", "proposals", SHOW, "", small_only=True),
+    "always_start": Action("/always", "start ", SHOW, "", True, small_only=True),
+    "queue_after": Action("/queue", "after ", ASK, "task id and the task", True),
+    "queue_skip": Action("/queue", "skip ", ASK, "repeated task and dates", True),
     "find": Action("/find", "", SHOW, "words in this chat", True),
     "setting": Action("/config", "", ASK, "change: key value", True),
     # Asks by itself, whoever starts it.
@@ -180,6 +291,17 @@ ACTIONS: Dict[str, Action] = {
         "/ask-me", "", ASK, "ask one question at a time until the task is clear", True
     ),
     "spec_from": Action("/spec", "from ", ASK, "a whole spec from one sentence", True),
+    "site": Action("/website", "", ASK, "a small website from a description", True),
+    "website_change": Action(
+        "/website", "change ", ASK, "change the written site by words, shown as a diff", True
+    ),
+    "website_publish": Action(
+        "/website", "publish ", ASK, "publish the written site: owner/repo", True
+    ),
+    "image": Action("/image", "", ASK, "a picture from words, after a yes", True),
+    "spec_draft": Action(
+        "/spec", "draft ", ASK, "a goal, what is in and out, and checks from one idea", True
+    ),
     "queue_resume": Action("/queue", "resume ", ASK, "number", True),
     "remember": Action("/remember", "", ASK, "note", True),
     "model": Action("/model", "", ASK, "model: id or free", True),
@@ -191,13 +313,103 @@ ACTIONS: Dict[str, Action] = {
     "sources_find": Action("/sources", "find ", SHOW, "", True, small_only=True),
     "sources_list": Action("/sources", "", SHOW, "", small_only=True),
     "memory_about": Action("/memory", "about", SHOW, "", small_only=True),
+    # Voice (anka/voice): plain words start, stop and switch the recording and the reading.
+    "voice_start": Action("/voice", "start", SHOW, "", small_only=True),
+    "voice_stop": Action("/voice", "stop", SHOW, "", small_only=True),
+    "voice_speak": Action("/voice", "speak ", SHOW, "", True, small_only=True),
+    "voice_hush": Action("/voice", "hush", SHOW, "", small_only=True),
+    # The plugin ones ask before they change anything; their handlers ask, so these are not ASK.
+    "plugins_list": Action("/plugins", "", SHOW, "", small_only=True),
+    "plugins_browse": Action("/plugins", "browse", SHOW, "", small_only=True),
+    "plugins_allow": Action("/plugins", "allow ", SHOW, "", True, small_only=True),
+    "plugins_catalog": Action("/plugins", "catalog ", SHOW, "", True, small_only=True),
+    "mcp_list": Action("/mcp", "list", SHOW, "", small_only=True),
+    "views_list": Action("/views", "", SHOW, "", small_only=True),
+    "views_open": Action("/views", "open ", SHOW, "", True, small_only=True),
+    "views_panel": Action("/views", "panel ", SHOW, "", True, small_only=True),
+    "views_run": Action("/views", "run ", SHOW, "", True, small_only=True),
+    "place_list": Action("/place", "", SHOW, "", small_only=True),
+    # Both ask by themselves, whoever starts them: the run shows its files before the one yes.
+    "place_run": Action("/place", "run ", SHOW, "", True, small_only=True),
+    "place_status": Action("/place", "status ", SHOW, "", True, small_only=True),
+    "place_stop": Action("/place", "stop ", SHOW, "", True, small_only=True),
+    # Jobs in the user's own cloud (Lagari); the console asks before each start and each stop.
+    "cloud_run": Action("/place", "cloud run ", SHOW, "", True, small_only=True),
+    "cloud_jobs": Action("/place", "cloud jobs", SHOW, "", small_only=True),
+    "cloud_stop": Action("/place", "cloud stop ", SHOW, "", True, small_only=True),
+    "cloud_show": Action("/place", "cloud show ", SHOW, "", True, small_only=True),
+    "cloud_ask": Action("/place", "cloud ask", SHOW, "", small_only=True),
+    "cloud_here": Action("/place", "cloud here ", SHOW, "", True, small_only=True),
+    "place_log": Action("/place", "log ", SHOW, "", True, small_only=True),
+    "place_remove_job": Action("/place", "remove-job ", SHOW, "", True, small_only=True),
+    # The publish and remove commands ask for their own yes, whoever starts them.
+    "publish_run": Action("/publish", "", SHOW, "", True, small_only=True),
+    "publish_list": Action("/publish", "list", SHOW, "", small_only=True),
+    "publish_down": Action("/publish", "down ", SHOW, "", True, small_only=True),
     # Asks which note when the words do not name one; it removes only what the user chose.
     "memory_forget": Action("/forget", "", SHOW, "", True, small_only=True),
     "remember_all": Action("/memory", "personal ", ASK, "", True, small_only=True),
     "rule": Action("/rule", "", SHOW, "", True, small_only=True),
     "skill_add": Action("/skill", "add ", SHOW, "", True, small_only=True),
     "overview": Action("/overview", "", SHOW, "", small_only=True),
+    # /effort fast asks the price itself, each time; /model auto asks first; the stronger model is shown.
+    "faster_answers": Action("/effort", "", SHOW, "", small_only=True),
+    "model_auto": Action("/model", "", ASK, "", small_only=True),
+    "stronger_show": Action("/config", "", SHOW, "", small_only=True),
     "guidance_add": Action("/guidance", "add ", SHOW, "", True, small_only=True),
+    # Chat plain sentences (anka/cli/plain_words.py), the same commands as the slash forms.
+    "summarize_from": Action("/compact", "from", SHOW, "", small_only=True),
+    "summarize_about": Action("/compact", "from ", SHOW, "", True, small_only=True),
+    "save_chat": Action("/save", "", ASK, "", small_only=True),
+    "open_chat": Action("/open", "", SHOW, "", True, small_only=True),
+    "copy_picture": Action("/copy", "picture", SHOW, "", small_only=True),
+    "tidy_request": Action("/tidy", "", SHOW, "", small_only=True),
+    "diff_tool": Action("/diff", "tool", SHOW, "", small_only=True),
+    "chat_send": Action("/chat", "send ", SHOW, "", True, small_only=True),
+    "chat_setup": Action("/chat", "setup ", SHOW, "", True, small_only=True),
+    "chat_pending": Action("/chat", "pending", SHOW, "", small_only=True),
+    # The console's chat screen and its sentences (plain_words.py): connect, listen, news, quiet, waiting.
+    "chat_status": Action("/chat", "", SHOW, "", small_only=True),
+    "chat_listen": Action("/chat", "listen", SHOW, "", small_only=True),
+    "chat_stop": Action("/chat", "stop", SHOW, "", small_only=True),
+    "chat_news": Action("/chat", "news ", SHOW, "", True, small_only=True),
+    "chat_news_me": Action("/chat", "news me", SHOW, "", small_only=True),
+    "chat_quiet": Action("/chat", "quiet ", SHOW, "", True, small_only=True),
+    "chat_quiet_off": Action("/chat", "quiet off", SHOW, "", small_only=True),
+    "chat_waiting": Action("/chat", "waiting", SHOW, "", small_only=True),
+    "chat_drop": Action("/chat", "drop", SHOW, "", small_only=True),
+    "build": Action("/build", "", SHOW, "", small_only=True),
+    # The team's shared setup (anka/company/shared.py): named, accepted and shown with a sentence.
+    "team_use": Action("/team", "use ", ASK, "", True, small_only=True),
+    "team_accept": Action("/team", "accept ", ASK, "", True, small_only=True),
+    "team_show": Action("/team", "status", SHOW, "", small_only=True),
+    # Saying yes to a change in an approval folder, with the user's own key (anka/company/approvals.py).
+    "approve": Action("/approve", "", ASK, "", True, small_only=True),
+    "sessions_list": Action("/live", "", SHOW, "", small_only=True),
+    # Talk between open conversations: the user's own words are the yes (anka/cli/plain_words.py).
+    "session_ask": Action("/ask", "", SHOW, "", True, small_only=True),
+    "session_give": Action("/give", "", SHOW, "", True, small_only=True),
+    # Background sessions of this conversation: the user's own words are the yes (plain_words.py).
+    "session_start": Action("/start", "", SHOW, "", True, small_only=True),
+    "session_stop": Action("/stop", "", SHOW, "", True, small_only=True),
+    "session_rename": Action("/rename-session", "", SHOW, "", True, small_only=True),
+    # One question to all open conversations (talk_tools.broadcast): the yes is asked by the command.
+    "session_all": Action("/broadcast", "", SHOW, "", True, small_only=True),
+    # This conversation carried on in Telegram: the yes is asked by the command itself.
+    "chat_handover": Action("/handover", "", SHOW, "", True, small_only=True),
+    "chat_handover_stop": Action("/handover", "stop", SHOW, "", small_only=True),
+    # The model may offer a note to another conversation; the user sees the text and says yes.
+    # The site check (anka/agent/site_check.py): plain sentences only, as they are told in plain_words.
+    "site_check": Action("/check-site", "", SHOW, "", small_only=True),
+    "site_start": Action("/check-site", "start", SHOW, "", small_only=True),
+    "site_forms": Action("/check-site", "forms", SHOW, "", small_only=True),
+    "chat_note": Action(
+        "/note",
+        "",
+        ASK,
+        "leave a note for another conversation of this project: number, then text",
+        True,
+    ),
 }
 
 # Asked for nothing when this is the first tool call of a request the user typed.
@@ -271,6 +483,8 @@ def problem(name: str, argument: str) -> str:
         return f"{name} needs its words"
     if name == "setting" and len(argument.split()) < 2:
         return "setting needs the key and its new value, such as budget.max_usd_per_task 2"
+    if name == "map" and argument not in ("", "saved"):
+        return "map takes nothing, or saved"
     if name == "copy" and argument not in ("", "code") and not argument.isdigit():
         return "copy takes nothing, code, or how many answers back"
     if name == "point" and argument != "again" and len(argument.split()) < 2:

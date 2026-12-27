@@ -32,6 +32,9 @@ MAX_WATCHES = 10
 MAX_PATTERN = 200
 MAX_LINE = 300
 MAX_PENDING = 5
+# A program that ends with an error code is started again: a few times, each wait longer.
+MAX_RESTARTS = 3
+RESTART_SECONDS = (2.0, 4.0, 8.0)
 _ESCAPES = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\-_]")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -96,6 +99,12 @@ class Stream:
             self._partial = ""
         return [clean(part) for part in parts]
 
+    def printed(self) -> str:
+        """What was printed so far, read without taking it from the model; of very much, the end."""
+        size = self._output.size
+        start = max(0, size - MAX_FRESH_BYTES)
+        return self._output.read(start, size - start).decode("utf-8", "replace")
+
     def news(self) -> str:
         """Return what was printed since the last call; of very much, only the end."""
         size = self._output.size
@@ -109,12 +118,25 @@ class Stream:
 class Program(Stream):
     """One process with everything it started, and what it has printed."""
 
-    def __init__(self, number: int, command: str, root_path: Path) -> None:
+    def __init__(
+        self, number: int, command: str, root_path: Path, env: Optional[Dict[str, str]] = None
+    ) -> None:
         super().__init__(number, command)
+        # Restarts after an error: how many so far, when the next is due, and whether it is over.
+        self.restarts = 0
+        self.due: Optional[float] = None
+        self.gave_up = False
+        self.stopped = False
+        self._env = env
+        self._start(command, root_path)
+
+    def _start(self, command: str, root_path: Path) -> None:
+        # Extra variables only add to the user's environment, such as a port for the server.
+        env = {**user_environment(), **(self._env or {})}
         self._process = subprocess.Popen(
             shell_command(command),
             cwd=root_path,
-            env=user_environment(),
+            env=env,
             stdin=subprocess.DEVNULL,
             stdout=self._output.target,
             stderr=subprocess.STDOUT,
@@ -127,11 +149,24 @@ class Program(Stream):
         return self._process.poll() is None
 
     @property
+    def crashed(self) -> bool:
+        """Ended with an error code, and not stopped by the user."""
+        return not self.running and self._process.returncode != 0 and not self.stopped
+
+    @property
+    def restarting(self) -> bool:
+        return self.due is not None and not self.gave_up
+
+    @property
     def state(self) -> str:
+        if self.restarting:
+            return f"ended with exit code {self._process.returncode}; starting again"
         return "running" if self.running else f"ended with exit code {self._process.returncode}"
 
     async def stop(self) -> None:
         """Ask it to end, then make sure."""
+        self.stopped = True
+        self.due = None
         if self.running:
             end_group(self._process.pid, force=False)
             deadline = time.monotonic() + STOP_SECONDS
@@ -255,8 +290,12 @@ class Programs:
         self._watcher: Optional[asyncio.Future] = None
 
     def running(self) -> List[Any]:
-        """Programs and background commands that still run."""
-        return [program for program in self.all if program.running]
+        """Programs and background commands that still run, and those due to start again."""
+        return [
+            program
+            for program in self.all
+            if program.running or getattr(program, "restarting", False)
+        ]
 
     def find(self, number: Any) -> Any:
         for program in self.all:
@@ -275,15 +314,72 @@ class Programs:
         loop = asyncio.get_running_loop()
         job.watch_end(lambda item: on_loop(loop, self._ended, item))
 
-    async def start(self, command: str) -> Program:
+    def add_served(self, item: Any) -> None:
+        """Give a server that Anka runs itself (no command of its own) the next number."""
         if self.full():
             raise RuntimeError(f"{MAX_RUNNING} programs are running already; stop one first")
-        program = Program(len(self.all) + 1, command, self.root_path)
+        item.number = len(self.all) + 1
+        self.all.append(item)
+
+    async def start(self, command: str, env: Optional[Dict[str, str]] = None) -> Program:
+        if self.full():
+            raise RuntimeError(f"{MAX_RUNNING} programs are running already; stop one first")
+        program = Program(len(self.all) + 1, command, self.root_path, env)
         self.all.append(program)
+        self._start_watcher()
         deadline = time.monotonic() + START_SECONDS
         while program.running and time.monotonic() < deadline:
             await asyncio.sleep(0.05)
         return program
+
+    def check_restarts(self) -> None:
+        """Start again a program that ended with an error: a few times, each wait longer."""
+        for index, program in enumerate(list(self.all)):
+            if not isinstance(program, Program) or program.stopped or program.gave_up:
+                continue
+            if program.due is None:
+                if not program.crashed:
+                    continue
+                if program.restarts >= MAX_RESTARTS:
+                    program.gave_up = True
+                    self._deliver(
+                        "Program {number} ended with an error {count} times; it is not started again",
+                        number=program.number,
+                        count=program.restarts + 1,
+                    )
+                    continue
+                wait = RESTART_SECONDS[min(program.restarts, len(RESTART_SECONDS) - 1)]
+                program.due = self.clock() + wait
+                self._deliver(
+                    "Program {number} {state}; it starts again in {seconds} seconds",
+                    number=program.number,
+                    state=program.state,
+                    seconds=int(wait),
+                )
+                continue
+            if self.clock() < program.due:
+                continue
+            try:
+                fresh = Program(program.number, program.command, self.root_path, program._env)
+            except OSError as exc:
+                program.gave_up = True
+                self._deliver(
+                    "Program {number} could not start again: {reason}",
+                    number=program.number,
+                    reason=str(exc) or type(exc).__name__,
+                )
+                continue
+            fresh.restarts = program.restarts + 1
+            fresh.started = program.started
+            self.all[index] = fresh
+            for watch in self.watches:
+                if watch.program is program:
+                    watch.program = fresh
+            self._deliver(
+                "Program {number} started again (attempt {count})",
+                number=program.number,
+                count=fresh.restarts,
+            )
 
     def _ended(self, job: Background) -> None:
         """A background command ended: the model hears it at its next step, or the user now."""
@@ -326,6 +422,8 @@ class Programs:
                         self._match(watch, line)
                     if watch not in self.watches:
                         break
+            if ended and isinstance(program, Program) and program.restarting:
+                continue  # Its watches go on with the next start.
             if ended:
                 self.watches = [item for item in self.watches if item.program is not program]
                 if isinstance(program, Background):  # Its end is told by _ended.
@@ -387,9 +485,19 @@ class Programs:
         self._watcher = loop.create_task(self._watch_forever())
 
     async def _watch_forever(self) -> None:
-        while self.watches:
+        while self.watches or self._restarts_pending():
             await asyncio.sleep(WATCH_SECONDS)
             self.check_watches()
+            self.check_restarts()
+
+    def _restarts_pending(self) -> bool:
+        return any(
+            isinstance(program, Program)
+            and not program.stopped
+            and not program.gave_up
+            and (program.running or program.due is not None)
+            for program in self.all
+        )
 
     def close(self) -> None:
         if self._watcher is not None:

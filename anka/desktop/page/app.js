@@ -7,6 +7,7 @@
   'use strict'
 
   const state = {
+    cloud: {}, // Lagari per folder: the status the engine gave, and what the sheet shows of it
     texts: {},
     language: 'en',
     projects: [],
@@ -28,15 +29,21 @@
     models: {}, // conversation id -> { current }: the model its requests use; '' is a new job
     find: { text: '', results: [], root: '', confirm: '', timer: 0 }, // search over earlier conversations
     modelList: [],
-    sheet: '', // '', 'changes', 'page' or 'models': the sheet over the page
+    sheet: '', // '', 'changes', 'page', 'map' or 'models': the sheet over the page
     pop: '', // '', 'list' or 'more': the popover under the bar
     back: null, // what gets the keyboard back when the sheet closes
+    boardAfter: null, // the 'After this one' box open on a started task: {task, text}
     queued: {}, // conversation id -> {text, files}: written while Anka works, sent when it is done
     planOpen: false, // the plan card of a new job is shown
     appearance: 'system', // 'system', 'dark' or 'light': the user's own setting
+  theme: document.documentElement.dataset.theme || 'kor', // 'kor' (standard), 'gece', 'orman' or 'kum'
     answering: {}, // conversation -> the model that really answers its last turn
     modelInfo: {}, // conversation -> what the window knows of its models (default, vision)
     rowPop: '', // '', 'plus' or 'mode': the small menu over the row under the text
+    convMenu: '', // the conversation whose quiet menu is open in the list
+    summaryAsk: '', // the answer whose "summarize before this" is asked about, by its place in the log
+    renaming: '', // the conversation whose name is being typed in the list
+    noting: '', // the conversation a note is being written for, in the list
     modelOpenFor: '',
     modelFilter: '',
     draftModel: '', // the model picked for a new job, sent once its conversation exists
@@ -102,9 +109,15 @@
     }).format(value)
   const pause = (ms) => new Promise((done) => setTimeout(done, ms))
 
+  // A pane is a second copy of this page, in the split beside the first (see openPane). It has no
+  // bridge of its own: it asks the page that holds it, which passes on nothing the page could not ask.
+  const inPane = window.name === 'anka-pane'
+  let paneWanted = null // The pane's conversation, as the page that holds it names it.
+
   const call = async (name, args = {}) => {
     try {
-      const answer = await window.pywebview.api.call(name, args)
+      const api = window.pywebview ? window.pywebview.api : inPane ? window.parent.__ankaApi : null
+      const answer = await api.call(name, args)
       if (answer && typeof answer === 'object') return answer
     } catch (error) {
       // The window did not answer; the plain text below says so.
@@ -112,9 +125,16 @@
     return { ok: false, error: t('no_answer') }
   }
 
+  // The page's own calls for a pane, without the event queue: only the page reads the engine's events.
+  if (!inPane) {
+    window.__ankaApi = {
+      call: (name, args) => (name === 'events' ? Promise.resolve({ ok: false }) : window.pywebview.api.call(name, args)),
+    }
+  }
+
   const bridge = () =>
     new Promise((resolve) => {
-      if (window.pywebview && window.pywebview.api) resolve(true)
+      if (inPane || (window.pywebview && window.pywebview.api)) resolve(true)
       else window.addEventListener('pywebviewready', () => resolve(true), { once: true })
     })
 
@@ -175,8 +195,17 @@
     }
   }
 
+  // The newest turns of a conversation are drawn; a turn is one request of the user and what came after it.
+  const SHOWN_TURNS = 30
+  const shownFrom = (log) => {
+    const asked = log.items.flatMap((item, index) => (item.type === 'user' ? [index] : []))
+    const limit = log.turnsShown || SHOWN_TURNS
+    return asked.length > limit ? asked[asked.length - limit] : 0
+  }
+  // The conversation whose answer shows the page: a press on "Draw again" sends one request to it.
+  let pageLog = null
   const logOf = (id) => {
-    state.logs[id] ||= { items: [], plan: [], pending: [], running: false, root: '' }
+    state.logs[id] ||= { id, items: [], plan: [], pending: [], running: false, root: '' }
     return state.logs[id]
   }
 
@@ -282,6 +311,11 @@
       updateDone(event)
       return
     }
+    if (event.type === 'update_ask') {
+      // From the menu bar or tray: the same question as at the start, with the same two answers.
+      showNote(event.text, [[t('update_go'), runUpdate], [t('dismiss_go'), () => {}]])
+      return
+    }
     if (event.type === 'model') state.answering[event.conversation] = event.model
     if (event.type === 'mode') {
       state.modes[event.conversation] = event.mode
@@ -304,6 +338,10 @@
     switch (event.type) {
       case 'user':
         log.items.push({ type: 'user', text: event.text })
+        log.saidItem = null
+        break
+      case 'note':
+        log.items.push({ type: 'note', title: event.title, text: event.text })
         break
       case 'said':
         addText(log, 'said', event.text)
@@ -328,6 +366,8 @@
       case 'finished':
         log.running = false
         log.items.push({ type: 'end', reason: event.reason })
+        // The last words of the model are the answer; the setting decides whether they are read.
+        if (event.reason === 'end_turn' && log.saidItem) speakAnswer(log.saidItem.text)
         log.proofWanted = true
         changed.add(log.root)
         break
@@ -342,6 +382,21 @@
     }
   }
 
+  const applyEvents = async (events) => {
+    for (const event of events) handle(event)
+    const roots = [...changed].filter(Boolean)
+    changed.clear()
+    await Promise.all(roots.map(refresh))
+    for (const [id, log] of Object.entries(state.logs)) {
+      if (!log.proofWanted) continue
+      log.proofWanted = false
+      const proof = await call('proof', { conversation: id })
+      log.proof = proof.ok ? proof.proof : null
+    }
+    flushQueued()
+    render()
+  }
+
   const pump = async () => {
     for (;;) {
       const answer = await call('events')
@@ -352,18 +407,8 @@
       }
       banner('')
       if (!(answer.events || []).length) continue
-      for (const event of answer.events || []) handle(event)
-      const roots = [...changed].filter(Boolean)
-      changed.clear()
-      await Promise.all(roots.map(refresh))
-      for (const [id, log] of Object.entries(state.logs)) {
-        if (!log.proofWanted) continue
-        log.proofWanted = false
-        const proof = await call('proof', { conversation: id })
-        log.proof = proof.ok ? proof.proof : null
-      }
-      flushQueued()
-      render()
+      paneSync(answer.events || [])
+      await applyEvents(answer.events || [])
     }
   }
 
@@ -404,6 +449,12 @@
       for (const conversation of project(entry.root).conversations || []) {
         rows.push({ root: entry.root, name: entry.name, conversation, copy: '' })
       }
+      // A pinned conversation that is not open stays in the list, so its pin shows after a restart.
+      for (const item of project(entry.root).stored || []) {
+        if (!item.pinned) continue
+        const conversation = { id: item.id, title: item.title, state: 'earlier', pinned: true, colour: item.colour, place: item.place, unread: item.unread }
+        rows.push({ root: entry.root, name: entry.name, conversation, copy: '', stored: true })
+      }
       for (const copy of copiesOf(entry.root)) {
         for (const conversation of project(copy.root).conversations || []) {
           rows.push({ root: copy.root, name: entry.name, conversation, copy: copy.name })
@@ -418,7 +469,119 @@
       if (isWaiting(row.conversation)) return 0
       return isRunning(row.conversation) ? 1 : 2
     }
-    return rows.sort((first, second) => rank(first) - rank(second))
+    // Pinned conversations come first, in the order the user put them; the rest keep their order.
+    const pinnedFirst = (row) => (row.conversation && row.conversation.pinned ? row.conversation.place : Infinity)
+    return rows.sort((first, second) => pinnedFirst(first) - pinnedFirst(second) || rank(first) - rank(second))
+  }
+
+  // The colours a pinned conversation can carry; the page shows them, the console names them.
+  const colourList = () => [
+    ['red', t('colour_red')],
+    ['green', t('colour_green')],
+    ['blue', t('colour_blue')],
+    ['yellow', t('colour_yellow')],
+    ['magenta', t('colour_magenta')],
+    ['cyan', t('colour_cyan')],
+  ]
+
+  const rowMark = (conversation) => {
+    const parts = []
+    if (conversation.pinned && conversation.colour) {
+      parts.push(node('span', { class: 'colour-dot', 'data-colour': conversation.colour, 'aria-hidden': 'true' }))
+    }
+    const elsewhere = elsewhereMark(conversation)
+    if (elsewhere) parts.push(elsewhere)
+    if (conversation.unread) {
+      parts.push(node('span', { class: 'unread-dot', 'aria-hidden': 'true' }))
+      parts.push(node('span', { class: 'sr', text: t('conv_unread') }))
+    }
+    return parts
+  }
+
+  // Open the quiet menu of a conversation row; a list refresh keeps it where it was.
+  const openConvMenu = (id) => {
+    state.convMenu = id
+    render()
+    const first = document.querySelector('#conv-menu-' + CSS.escape(id) + ' [role="menuitem"]')
+    if (first) first.focus()
+  }
+  const closeConvMenu = (back = true) => {
+    const was = state.convMenu
+    state.convMenu = ''
+    render()
+    if (back && was) {
+      const row = document.querySelector('[data-row="' + CSS.escape(was) + '"] .row-pick')
+      if (row) row.focus()
+    }
+  }
+  // The arrows move between the items of the open menu; Home and End go to its ends.
+  const menuKeys = (event) => {
+    const items = [...event.currentTarget.querySelectorAll('[role="menuitem"]')]
+    const at = items.indexOf(document.activeElement)
+    if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && document.activeElement.classList.contains('colour-item')) {
+      // Left and right go along the row of colour dots only.
+      const dots = items.filter((item) => item.classList.contains('colour-item'))
+      const step = event.key === 'ArrowRight' ? 1 : -1
+      event.preventDefault()
+      dots[(dots.indexOf(document.activeElement) + step + dots.length) % dots.length].focus()
+      return
+    }
+    const moves = {
+      ArrowDown: () => (at + 1) % items.length,
+      ArrowUp: () => (at - 1 + items.length) % items.length,
+      Home: () => 0,
+      End: () => items.length - 1,
+    }
+    if (!moves[event.key] || !items.length) return
+    event.preventDefault()
+    items[moves[event.key]()].focus()
+  }
+
+  // One change to a conversation of the list; the list is read again after it.
+  const conversationChanged = async (root, name, session, args) => {
+    state.convMenu = ''
+    const answer = await call(name, { root, session, ...args })
+    if (!answer.ok) state.sendError = answer.error
+    await refresh(root)
+    render()
+  }
+
+  const convMenuItems = (row) => {
+    const conversation = row.conversation
+    const id = conversation.id
+    const item = (label, onclick, extra = {}) =>
+      node('button', { type: 'button', role: 'menuitem', class: 'menu-item conv-item', onclick, ...extra }, node('span', { text: label }))
+    const items = []
+    const pin = (on, colour) => () => conversationChanged(row.root, 'conversation_pin', id, { on, colour })
+    items.push(conversation.pinned ? item(t('conv_unpin'), pin(false, '')) : item(t('conv_pin'), pin(true, '')))
+    if (conversation.pinned) {
+      items.push(item(t('conv_up'), () => conversationChanged(row.root, 'conversation_move', id, { step: -1 })))
+      items.push(item(t('conv_down'), () => conversationChanged(row.root, 'conversation_move', id, { step: 1 })))
+    }
+    items.push(node('div', { class: 'menu-sep', role: 'separator' }))
+    items.push(item(t('conv_note'), () => {
+      state.convMenu = ''
+      state.noting = id
+      render()
+      const field = document.querySelector('[data-row="' + CSS.escape(id) + '"] .note-input')
+      if (field) field.focus()
+    }))
+    items.push(item(t('conv_rename'), () => {
+      state.convMenu = ''
+      state.renaming = id
+      render()
+      const field = document.querySelector('[data-row="' + CSS.escape(id) + '"] .rename')
+      if (field) field.focus()
+    }))
+    if (conversation.pinned) {
+      // The colours are one row of dots; each is named by its label and by a tooltip.
+      items.push(node('div', { class: 'menu-sep', role: 'separator' }))
+      items.push(node('div', { class: 'colour-row', role: 'group', 'aria-label': t('conv_colours') },
+        colourList().map(([colour, label]) =>
+          node('button', { type: 'button', role: 'menuitem', class: 'colour-item', 'data-colour': colour, 'aria-label': label, title: label, onclick: pin(true, colour) },
+            node('span', { class: 'colour-dot', 'data-colour': colour, 'aria-hidden': 'true' })))))
+    }
+    return items
   }
 
   const listRow = (row) => {
@@ -445,24 +608,141 @@
           state.specFile = ''
           closePop(false)
         }
+      : row.stored
+        ? () => {
+            closePop(false)
+            openStored(row.root, { id: row.conversation.id, title: row.conversation.title })
+          }
       : () => {
           state.selected = { kind: 'conversation', root: row.root, id: row.conversation.id }
+          row.conversation.unread = false
+          call('conversation_seen', { root: row.root, session: row.conversation.id })
           closePop(false)
         }
+    if (row.spec) {
+      return node(
+        'li',
+        {},
+        node(
+          'button',
+          { type: 'button', class: `menu-item ${className}`, 'aria-current': current ? 'true' : undefined, onclick: choose },
+          node(
+            'span',
+            { class: 'row-main' },
+            node('span', { class: 't', text: rowTitle(row) }),
+            sub ? node('span', { class: 'sub-line', text: sub }) : '',
+          ),
+          node('span', { class: 's', text: right }),
+        ),
+      )
+    }
+    const conversation = row.conversation
+    const id = conversation.id
+    const renaming = state.renaming === id
+    const menuOpen = state.convMenu === id
+    const rename = () => {
+      const field = node('input', {
+        type: 'text',
+        class: 'rename',
+        value: conversation.title || '',
+        'aria-label': t('conv_rename_label'),
+        maxlength: '80',
+        onkeydown: (event) => {
+          if (event.key === 'Escape') {
+            event.stopPropagation()
+            state.renaming = ''
+            render()
+            const back = document.querySelector('[data-row="' + CSS.escape(id) + '"] .row-pick')
+            if (back) back.focus()
+          } else if (event.key === 'Enter') {
+            event.preventDefault()
+            const title = event.currentTarget.value.trim()
+            state.renaming = ''
+            if (title) conversationChanged(row.root, 'conversation_rename', id, { title })
+            else render()
+          }
+        },
+      })
+      return field
+    }
+    if (renaming) {
+      return node('li', { 'data-row': id }, node('div', { class: 'menu-item rename-row' }, rename()))
+    }
+    if (state.noting === id) {
+      // The note is from the conversation that is open now, and goes to this one as data.
+      const field = node('input', {
+        type: 'text',
+        class: 'note-input',
+        placeholder: t('conv_note_label'),
+        'aria-label': t('conv_note_label'),
+        maxlength: '500',
+        onkeydown: async (event) => {
+          if (event.key === 'Escape') {
+            event.stopPropagation()
+            state.noting = ''
+            render()
+            const back = document.querySelector('[data-row="' + CSS.escape(id) + '"] .row-pick')
+            if (back) back.focus()
+          } else if (event.key === 'Enter') {
+            event.preventDefault()
+            const text = event.currentTarget.value.trim()
+            const source = state.selected && state.selected.kind === 'conversation' && state.selected.root === row.root ? state.selected.id : ''
+            if (!text) return
+            if (!source) {
+              banner(t('note_no_source'))
+              return
+            }
+            state.noting = ''
+            const answer = await call('leave_note', { root: row.root, session: id, from: source, text })
+            if (answer.ok) banner(t('note_sent'))
+            else state.sendError = answer.error
+            render()
+          }
+        },
+      })
+      return node('li', { 'data-row': id }, node('div', { class: 'menu-item rename-row' }, field))
+    }
     return node(
       'li',
-      {},
+      { 'data-row': id, class: 'conv-row' },
       node(
         'button',
-        { type: 'button', class: `menu-item ${className}`, 'aria-current': current ? 'true' : undefined, onclick: choose },
+        {
+          type: 'button',
+          class: `menu-item row-pick ${className}`,
+          'aria-current': current ? 'true' : undefined,
+          onclick: choose,
+          onkeydown: (event) => {
+            if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+              event.preventDefault()
+              openConvMenu(id)
+            }
+          },
+          oncontextmenu: (event) => {
+            event.preventDefault()
+            openConvMenu(id)
+          },
+        },
         node(
           'span',
           { class: 'row-main' },
           node('span', { class: 't', text: rowTitle(row) }),
           sub ? node('span', { class: 'sub-line', text: sub }) : '',
         ),
-        node('span', { class: 's', text: right }),
+        node('span', { class: 's' }, rowMark(conversation), right),
       ),
+      node('button', {
+        type: 'button',
+        class: 'row-more',
+        'aria-label': t('conv_menu'),
+        'aria-haspopup': 'menu',
+        'aria-expanded': menuOpen ? 'true' : 'false',
+        onclick: () => (menuOpen ? closeConvMenu() : openConvMenu(id)),
+      }, '…'),
+      menuOpen
+        ? node('div', { class: 'row-menu', id: `conv-menu-${id}`, role: 'menu', 'aria-label': t('conv_menu'), onkeydown: menuKeys },
+            convMenuItems(row))
+        : '',
     )
   }
 
@@ -470,6 +750,8 @@
     const text = state.find.text.trim().toLowerCase()
     const rows = listRows().filter((row) => !text || rowTitle(row).toLowerCase().includes(text))
     $('list').replaceChildren(...rows.map(listRow))
+    // While a search is typed, the results are the only list: the rows would repeat them below.
+    $('list').hidden = Boolean(text)
     $('new-job').disabled = !state.projects.length
   }
 
@@ -515,6 +797,49 @@
     if (item.type === 'end') {
       // An answer that is there needs no "done" under it; a stop is said.
       return item.reason === 'end_turn' ? null : node('p', { class: 'end', text: t('turn_stopped') })
+    }
+    if (item.type === 'saved') {
+      // A file that was opened: shown only. It gives no right, and nothing in it is sent anywhere.
+      return node(
+        'section',
+        { class: 'saved-file' },
+        node('p', { class: 'note-from', text: t('saved_head', { name: item.name }) }),
+        item.turns.map((turn) =>
+          node('div', { class: 'saved-turn' },
+            node('p', { class: 'saved-request', text: turn.request }),
+            node('p', { class: 'saved-answer', text: turn.answer || '' }))),
+      )
+    }
+    if (item.type === 'note') {
+      // A note from another conversation: it is data, shown as a note, and it never reads as a request.
+      return node(
+        'aside',
+        { class: 'note-card' },
+        node('p', { class: 'note-from', text: t('note_from', { title: item.title || t('untitled') }) }),
+        node('p', { class: 'note-text', text: item.text }),
+      )
+    }
+    if (item.type === 'summary') {
+      // The summary stands where it was made; undo brings back what it covers.
+      return node(
+        'p',
+        { class: 'summary-note' },
+        node('span', { text: item.undone ? t('summary_undone') : t('summary_done') }),
+        item.undone
+          ? ''
+          : node('button', {
+              type: 'button',
+              class: 'btn quiet',
+              text: t('summary_undo'),
+              onclick: async () => {
+                const { root, id } = state.selected
+                const answer = await call('undo_summary', { root, session: id })
+                if (answer.ok) item.undone = true
+                else state.sendError = answer.error
+                render()
+              },
+            }),
+      )
     }
     if (item.type === 'failed') {
       return node('p', { class: 'error', role: 'alert', text: t('turn_failed', { error: item.error }) })
@@ -641,7 +966,12 @@
     const body = $('body')
     const atBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 24
     const keep = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : ''
-    const items = log ? groupItems(log.items, log) : []
+    // Only the newest turns are drawn; "Show earlier" above them draws the turns before, a page at a time.
+    const from = log ? shownFrom(log) : 0
+    const items = log ? groupItems(log.items.slice(from), log) : []
+    if (from > 0) {
+      items.unshift(node('div', { class: 'show-earlier' }, node('button', { type: 'button', class: 'link-button', text: t('show_earlier'), onclick: () => { log.turnsShown = (log.turnsShown || SHOWN_TURNS) + SHOWN_TURNS; render() } })))
+    }
     if (log && log.running && id) {
       const from = log.items.map((item) => item.type).lastIndexOf('user')
       const block = activityBlock(log, id)
@@ -910,10 +1240,72 @@
     return t('state_idle')
   }
 
+  // A view a tool server shows opens in a window of its own, after a click; see view_window.py.
+  // A view a step showed: one card under the answer, with its name, an Open button and a "?"
+  // that says what it may do. The step's own detail does not repeat it.
+  const viewCard = (view) =>
+    node(
+      'div',
+      { class: 'view-card' },
+      node('span', { class: 'view-name', text: t('view_card_name', { server: view.server }) }),
+      ' ',
+      node('button', {
+        type: 'button',
+        class: 'btn',
+        text: t('view_card_open'),
+        onclick: async (event) => {
+          const card = event.currentTarget.parentNode
+          const answer = await call('open_view', { id: view.id })
+          if (!answer.ok) card.append(node('span', { class: 'muted', text: ' ' + answer.error }))
+        },
+      }),
+      ' ',
+      node('span', { class: 'view-help', title: t('view_from', { server: view.server }), 'aria-label': t('view_from', { server: view.server }), text: '?' }),
+    )
+  // The views of the steps between the request and this answer, once each.
+  const viewsBefore = (log, entry) => {
+    const place = log.items.indexOf(entry)
+    const found = []
+    const seen = new Set()
+    for (const item of log.items.slice(0, place)) {
+      if (item.type === 'user') {
+        found.length = 0
+        seen.clear()
+      }
+      if (item.type === 'step' && item.view && typeof item.view === 'object' && !seen.has(item.view.id)) {
+        seen.add(item.view.id)
+        found.push(item.view)
+      }
+    }
+    return found
+  }
+
+  // A picture a tool server returned: small, its bytes asked for by id; Open shows it in a view window.
+  const pictureOf = (picture) => {
+    const img = node('img', { class: 'picture-img', alt: picture.name })
+    call('picture', { id: picture.id }).then((answer) => {
+      if (answer.ok) img.src = answer.url
+      else img.remove()
+    })
+    return node(
+      'div',
+      { class: 'picture' },
+      img,
+      node('span', { class: 'muted', text: t('picture_line', { name: picture.name, size: picture.size }) }),
+      node('button', {
+        type: 'button',
+        class: 'btn',
+        text: t('view_card_open'),
+        onclick: () => call('open_picture', { id: picture.id, name: picture.name }),
+      }),
+    )
+  }
+
   const detailOf = (step) => {
     const parts = []
     if (step.diff && typeof step.diff === 'object') parts.push(node('div', { class: 'diff' }, diffLines(step.diff.lines)))
     if (step.output) parts.push(node('pre', { text: step.output }))
+    for (const picture of step.pictures || []) parts.push(pictureOf(picture))
     return node('div', { class: 'detail-of' }, parts.length ? parts : node('p', { class: 'muted', text: t('step_nothing') }))
   }
 
@@ -1051,6 +1443,7 @@
     const live = Boolean(log && log.running)
     const lastUser = entries.map((entry) => entry.type).lastIndexOf('user')
     const out = []
+    pageLog = log
     for (const entry of entries) {
       if (entry.type === 'step') {
         const owner = turnOf.get(entry)
@@ -1061,10 +1454,124 @@
       }
       // While it works, what Anka tells stays readable; afterwards it folds with the actions.
       if (entry.type === 'said' && entry.intermediate && !(live && entries.indexOf(entry) > lastUser)) continue
-      const rendered = renderItem(entry)
+      let rendered = renderItem(entry)
+      if (rendered && entry.type === 'said' && !entry.intermediate && log && !log.running) {
+        rendered = answerWithTools(rendered, log, entry, entry === lastAnswer(log))
+      }
+      if (rendered && entry.type === 'said' && !entry.intermediate && log && !log.running) {
+        const cards = viewsBefore(log, entry)
+        if (cards.length) rendered = node('div', {}, rendered, node('div', { class: 'view-cards' }, cards.map(viewCard)))
+      }
       if (rendered) out.push(rendered)
     }
     return out
+  }
+
+  // Under a finished answer: "Summarize before this", asked first. The request it answers and what
+  // follows it stay; what came before is put into a summary, and undo brings it back.
+  const lastAnswer = (log) => [...log.items].reverse().find((item) => item.type === 'said' && !item.intermediate)
+
+  // The kept answers to the last request: "2 / 3" under it, left and right to move between them.
+  const answerChoices = (root, id, log, entry) => {
+    const record = (project(root).conversations || []).find((item) => item.id === id)
+    const total = record && record.answers ? record.answers : 1
+    if (total < 2) return null
+    const shown = log.answerPos || 1
+    const step = async (move) => {
+      const answer = await call('answer_step', { root, session: id, step: move })
+      if (!answer.ok) {
+        state.sendError = answer.error
+      } else {
+        entry.text = answer.answer
+        log.answerPos = ((shown - 1 + move + answer.count) % answer.count) + 1
+      }
+      render()
+    }
+    return node('div', { class: 'answer-count' },
+      node('button', { type: 'button', class: 'btn quiet answer-step', 'aria-label': t('answer_left'), text: '‹', onclick: () => step(-1) }),
+      node('span', { class: 'answer-number', text: t('answer_count', { shown, total }) }),
+      node('button', { type: 'button', class: 'btn quiet answer-step', 'aria-label': t('answer_right'), text: '›', onclick: () => step(1) }))
+  }
+
+  const answerWithTools = (block, log, entry, isLast) => {
+    const { root, id } = state.selected
+    const place = log.items.indexOf(entry)
+    const requests = log.items.slice(0, place).filter((item) => item.type === 'user')
+    const request = requests.length ? requests[requests.length - 1].text : ''
+    const key = `${id}|${place}`
+    const tools = []
+    // Save and picture: the user names the file in the window's own dialog; nothing is written before.
+    const quick = [
+      node('button', {
+        type: 'button',
+        class: 'btn quiet',
+        text: t('answer_picture'),
+        onclick: async () => {
+          const answer = await call('save_picture', { root, text: entry.text })
+          if (!answer.ok) state.sendError = answer.error
+          render()
+        },
+      }),
+    ]
+    if (isLast) {
+      quick.push(node('button', {
+        type: 'button',
+        class: 'btn quiet',
+        text: t('answer_save_conversation'),
+        onclick: async () => {
+          const answer = await call('save_conversation', { root, session: id })
+          if (!answer.ok) state.sendError = answer.error
+          render()
+        },
+      }))
+      quick.push(node('button', {
+        type: 'button',
+        class: 'btn quiet',
+        text: t('answer_open_saved'),
+        onclick: async () => {
+          const answer = await call('open_saved', { root })
+          if (!answer.ok) state.sendError = answer.error
+          else if (answer.name) log.items.push({ type: 'saved', name: answer.name, turns: answer.turns })
+          render()
+        },
+      }))
+    }
+    tools.push(node('div', { class: 'answer-tools' }, ...quick))
+    if (isLast) {
+      const choices = answerChoices(root, id, log, entry)
+      if (choices) tools.push(choices)
+    }
+    // Only a request that is named once can be found again by the engine; with one before it, there is something to summarize.
+    const named = log.items.filter((item) => item.type === 'user' && item.text === request).length === 1
+    if (requests.length > 1 && named) {
+      if (state.summaryAsk === key) {
+        tools.push(
+          node('p', { class: 'summary-ask', text: t('answer_summarize_ask') }),
+          node('div', { class: 'buttons' },
+            node('button', { type: 'button', class: 'btn', text: t('answer_cancel'), onclick: () => { state.summaryAsk = ''; render() } }),
+            node('button', {
+              type: 'button',
+              class: 'btn primary',
+              text: t('answer_summarize_yes'),
+              onclick: async () => {
+                state.summaryAsk = ''
+                const answer = await call('summarize_before', { root, session: id, request })
+                if (answer.ok) log.items.push({ type: 'summary', id: `${Date.now()}`, undone: false })
+                else state.sendError = answer.error
+                render()
+              },
+            })),
+        )
+      } else {
+        tools.push(node('div', { class: 'answer-tools' }, node('button', {
+          type: 'button',
+          class: 'btn quiet',
+          text: t('answer_summarize'),
+          onclick: () => { state.summaryAsk = key; render() },
+        })))
+      }
+    }
+    return node('div', { class: 'answer-block' }, block, ...tools)
   }
 
   const focusNewApproval = (log) => {
@@ -1708,7 +2215,7 @@
       $('aside-sub').textContent = ''
       $('aside-body').replaceChildren(
         node('div', { class: 'buttons' }, node('button', { type: 'button', class: 'btn', text: t('spec_file_back'), onclick: () => { state.specFile = ''; render() } })),
-        ...(file ? diffFile(file) : [node('p', { class: 'empty-note', text: t('spec_file_gone') })]),
+        ...(file ? diffFile(file, root) : [node('p', { class: 'empty-note', text: t('spec_file_gone') })]),
       )
       $('aside-note').textContent = ''
       return
@@ -1938,7 +2445,8 @@
     )
   }
 
-  const diffFile = (file) => {
+  const isOffice = (name) => /\.(docx|pptx)$/i.test(name)
+  const diffFile = (file, root = '') => {
     const lines = diffLines(file.lines, file.path)
     return [
       node(
@@ -1947,6 +2455,13 @@
         node('code', { text: file.path }),
         node('span', { class: 'add', text: `+${file.added || 0}` }),
         node('span', { class: 'del', text: `\u2212${file.removed || 0}` }),
+        ...(isOffice(file.path) ? [node('button', {
+          type: 'button', class: 'btn quiet', text: t('office_preview'),
+          onclick: async () => {
+            const answer = await call('office_view', { root, path: file.path })
+            if (!answer.ok) banner(answer.error || t('office_preview_failed'))
+          },
+        })] : []),
       ),
       lines.length ? node('div', { class: 'diff' }, lines) : node('p', { class: 'empty-note', text: t('no_diff') }),
     ]
@@ -2162,6 +2677,18 @@
   }
 
   // One word, or the warning if there is one; a click shows all that was checked.
+  // The picture of a checked page: small, and one click shows it larger (a click again makes it small).
+  const proofPicture = (src) => {
+    const img = node('img', { class: 'proof-picture', src, alt: t('proof_picture_alt'), tabindex: 0, role: 'button', 'aria-expanded': 'false' })
+    const toggle = () => {
+      img.classList.toggle('large')
+      img.setAttribute('aria-expanded', String(img.classList.contains('large')))
+    }
+    img.addEventListener('click', toggle)
+    img.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle() } })
+    return img
+  }
+
   const proofCard = (proof) => {
     const warning = proof.items.find((item) => item.state === 'warning')
     return node(
@@ -2177,6 +2704,7 @@
           node(
             'li',
             { class: item.state, 'data-mark': PROOF_MARKS[item.state] || '', text: item.text },
+            item.picture_url ? proofPicture(item.picture_url) : null,
           ),
         ),
       ),
@@ -2565,6 +3093,7 @@
     const names = [entryOf(mainOf(root)).name || '']
     if (entryOf(root).copy_of) names.push(t('own_copy'))
     $('title').textContent = title
+    $('title-button').title = title // A long name is cut with "…"; the whole name shows on hover.
     $('title-project').textContent = names.filter(Boolean).join(' · ')
   }
 
@@ -2589,6 +3118,23 @@
       button.setAttribute('aria-pressed', String(button.dataset.look === state.appearance))
     }
   }
+  // A theme is the palette the console uses too; "Standard" is the plain look with no accent change.
+  const renderTheme = () => {
+    for (const button of document.querySelectorAll('[data-theme]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.theme === state.theme))
+    }
+  }
+  const setTheme = async (theme) => {
+    const before = state.theme
+    state.theme = theme
+    document.documentElement.dataset.theme = theme
+    renderTheme()
+    const answer = await call('set_theme', { theme })
+    if (answer.ok) return
+    state.theme = before
+    document.documentElement.dataset.theme = before
+    renderTheme()
+  }
   const setLook = async (look) => {
     const before = state.appearance
     state.appearance = look
@@ -2612,6 +3158,9 @@
     $('queue-line').hidden = !queue
     $('cost-line').textContent = state.projects.length ? t('spent_today', { amount: money(cost) }) : ''
     $('page-item').hidden = !sel
+    $('watch-item').hidden = !(sel && sel.kind === 'conversation')
+    $('map-item').hidden = !state.projects.length
+    $('cloud-item').hidden = !(state.cloud[currentRoot()] && state.cloud[currentRoot()].status && state.cloud[currentRoot()].status.connected)
     renderLook()
   }
 
@@ -2735,6 +3284,7 @@
     if (state.pop === name) return closePop()
     state.sheet = ''
     state.pop = name
+    if (name === 'more') refreshCloud(currentRoot())
     render()
     const first = name === 'list' ? $('find') : $('more-pop').querySelector('button:not([hidden]), select:not([hidden])')
     if (first) first.focus()
@@ -2815,9 +3365,360 @@
     $('aside-note').textContent = data.ok === false ? data.error : ''
   }
 
+  // The plugins' pages, panels and commands: drawn from the page's own call; a page opens in its
+  // window, a command's prompt goes into the box and is never sent.
+  const fillAsk = (text) => {
+    $('ask').value = text
+    fitBox($('ask'))
+    $('ask').focus()
+  }
+  const pluginsSection = () => {
+    const box = node('section', { class: 'plugins' }, node('p', { class: 'info', text: t('plugins_loading') }))
+    call('plugin_views').then((answer) => {
+      const items = answer.ok ? answer.items : []
+      box.replaceChildren(...(items.length ? items.map(pluginItem) : [node('p', { class: 'info', text: t('plugins_none') })]))
+    })
+    return box
+  }
+  const pluginItem = (item) => {
+    if (item.kind === 'problem') return node('p', { class: 'info', text: item.title })
+    if (item.kind === 'panel') {
+      return node(
+        'section',
+        { class: 'plugin-panel' },
+        node('h3', { text: item.title }),
+        node('dl', {}, ...item.rows.flatMap((row) => [node('dt', { text: row.label }), node('dd', { text: row.text })])),
+      )
+    }
+    if (item.kind === 'page') {
+      const note = node('p', { class: 'info' })
+      return node(
+        'div',
+        { class: 'plugin-item' },
+        node('span', { text: item.title }),
+        ' ',
+        node('button', {
+          type: 'button',
+          class: 'btn',
+          text: t('plugins_open_page'),
+          onclick: async () => {
+            const answer = await call('open_plugin_page', { ref: item.ref })
+            note.textContent = answer.ok ? '' : answer.error
+          },
+        }),
+        note,
+      )
+    }
+    const words = node('input', { type: 'text', 'aria-label': item.title, placeholder: item.title })
+    const note = node('p', { class: 'info' })
+    return node(
+      'div',
+      { class: 'plugin-item' },
+      node('span', { text: item.title }),
+      ' ',
+      words,
+      ' ',
+      node('button', {
+        type: 'button',
+        class: 'btn',
+        text: t('plugins_put'),
+        onclick: async () => {
+          const answer = await call('plugin_command', { ref: item.ref, text: words.value })
+          if (!answer.ok) note.textContent = answer.error
+          else {
+            closeSheet()
+            fillAsk(answer.prompt)
+          }
+        },
+      }),
+      note,
+    )
+  }
+  // The browser watch: the steps of the conversation's browser, forward and back, at 1x, 2x or 4x,
+  // with the pointer of Anka drawn over the picture from the event's coordinates. A paused browser
+  // holds its next step; taking over is not there yet, so the page is never opened here.
+  const WATCH_SPEEDS = [1, 2, 4]
+  const WATCH_STEP_MS = 1400
+  const WATCH_POLL_MS = 1500
+  const PRESS_KINDS = ['click', 'double_click', 'right_click', 'press', 'drag']
+  const watchStop = () => {
+    if (state.watch && state.watch.timer) clearInterval(state.watch.timer)
+    if (state.watch) state.watch.timer = 0
+  }
+  const watchReset = (id) => {
+    if (state.watch && state.watch.id === id) return state.watch
+    watchStop()
+    state.watch = { id, steps: [], index: -1, speed: 1, playing: false, paused: false, timer: 0, pictures: {}, after: 0 }
+    return state.watch
+  }
+  const watchLoad = async (watch) => {
+    const answer = await call('browse_steps', { session: watch.id, after: watch.after })
+    if (!answer.ok) return false
+    const fresh = Array.isArray(answer.steps) ? answer.steps : []
+    watch.paused = Boolean(answer.paused)
+    watch.taken = Boolean(answer.taken)
+    if (fresh.length) {
+      const before = watch.steps.length
+      watch.steps = [...watch.steps, ...fresh].slice(-200)
+      watch.after = fresh[fresh.length - 1].n
+      // A newer step is followed only when the viewer was on the newest one.
+      if (watch.index < 0 || watch.index >= before - 1) watch.index = watch.steps.length - 1
+    }
+    return true
+  }
+  const watchPicture = async (watch, step) => {
+    if (!step || !step.picture) return ''
+    if (watch.pictures[step.n] !== undefined) return watch.pictures[step.n]
+    const answer = await call('browse_picture', { session: watch.id, n: step.n })
+    const data = answer.ok && answer.data ? `data:image/png;base64,${answer.data}` : ''
+    watch.pictures[step.n] = data
+    return data
+  }
+  // The pointer sits in percent of the picture, so it is right at any scale or phone width.
+  // The event's x and y are the centre of the element in the page's pixels; width and height are the
+  // element's own size. The page's size comes with the step; without it no pointer is drawn.
+  const watchPointer = (event, view) => {
+    if (!event || !view || !view.width || !view.height) return null
+    const place = (value, size) => `${Math.min(100, Math.max(0, (value / size) * 100))}%`
+    const pressing = PRESS_KINDS.includes(String(event.kind || ''))
+    const layer = node('div', { class: 'watch-layer', 'aria-hidden': 'true' })
+    if (pressing && event.width && event.height) {
+      const frame = node('div', { class: 'watch-frame' })
+      frame.style.left = place(event.x - event.width / 2, view.width)
+      frame.style.top = place(event.y - event.height / 2, view.height)
+      frame.style.width = place(event.width, view.width)
+      frame.style.height = place(event.height, view.height)
+      layer.append(frame)
+    }
+    const mark = node('div', { class: 'watch-pointer', 'aria-hidden': 'true' },
+      node('span', { class: 'watch-sign', text: 'Anka' }),
+      pressing ? node('span', { class: 'watch-ring' }) : null)
+    mark.style.left = place(event.x, view.width)
+    mark.style.top = place(event.y, view.height)
+    layer.append(mark)
+    return layer
+  }
+  const watchNote = (step) => {
+    const when = step.time ? new Date(step.time * 1000).toLocaleTimeString() : ''
+    return [String(step.action || ''), step.address || '', when].filter(Boolean).join(' · ')
+  }
+  const watchSpeedBox = (watch, box) => {
+    const select = node('select', { 'aria-label': t('watch_speed'),
+      onchange: (event) => { watch.speed = Number(event.target.value) || 1; watchReplay(watch, box) } })
+    for (const speed of WATCH_SPEEDS) {
+      const option = node('option', { value: String(speed), text: `${speed}x` })
+      if (speed === watch.speed) option.selected = true
+      select.append(option)
+    }
+    return node('label', { class: 'watch-speed' }, node('span', { text: t('watch_speed') }), select)
+  }
+  const watchDraw = async (watch, box) => {
+    const step = watch.steps[watch.index]
+    const picture = await watchPicture(watch, step)
+    const stage = node('div', { class: 'watch-stage' })
+    if (picture) stage.append(node('img', { class: 'watch-picture', src: picture, alt: t('watch_picture_alt') }))
+    else stage.append(node('p', { class: 'info', text: t('watch_no_picture') }))
+    const pointer = picture && step ? watchPointer(step.event, step.view) : null
+    if (pointer) stage.append(pointer)
+    const event = step && step.event
+    const typed = event && event.kind === 'type' && event.text ? event.text : ''
+    const caption = step
+      ? node('p', { class: 'watch-caption', text: `${watchNote(step)} · ${step.note || ''}` })
+      : node('p', { class: 'info', text: t('watch_none') })
+    const typedLine = typed ? node('p', { class: 'watch-typed', text: picture ? typed : '••••' }) : null
+    const controls = node('div', { class: 'watch-controls' },
+      node('button', { type: 'button', class: 'menu-item', text: t('watch_back'), disabled: watch.index <= 0,
+        onclick: () => watchMove(watch, box, -1) }),
+      node('span', { class: 'info', text: t('watch_step_of', { n: step ? step.n : 0, count: watch.steps.length }) }),
+      node('button', { type: 'button', class: 'menu-item', text: t('watch_forward'),
+        disabled: watch.index >= watch.steps.length - 1, onclick: () => watchMove(watch, box, 1) }),
+      node('button', { type: 'button', class: 'menu-item', text: watch.playing ? t('watch_stop_play') : t('watch_play'),
+        onclick: () => watchTogglePlay(watch, box) }),
+      watchSpeedBox(watch, box),
+      node('button', { type: 'button', class: 'menu-item', text: watch.paused ? t('watch_go') : t('watch_pause'),
+        onclick: () => watchPause(watch, box) }),
+      watch.paused
+        ? node('button', { type: 'button', class: 'menu-item', text: watch.taken ? t('watch_give_back') : t('watch_take_over'),
+            onclick: () => watchTakeover(watch, box) })
+        : null)
+    box.replaceChildren(stage, caption, ...(typedLine ? [typedLine] : []), controls,
+      node('p', { class: 'info', text: watch.paused ? t('watch_paused') : '' }),
+      node('p', { class: 'info', text: watch.paused ? t('watch_takeover_note') : '' }))
+  }
+  const watchMove = (watch, box, delta) => {
+    watch.index = Math.min(watch.steps.length - 1, Math.max(0, watch.index + delta))
+    watchDraw(watch, box)
+  }
+  // Replay walks forward on its own, at the chosen speed, and stops at the newest step.
+  const watchReplay = (watch, box) => {
+    watchStop()
+    if (!watch.playing) return watchDraw(watch, box)
+    watch.timer = setInterval(() => {
+      if (watch.index >= watch.steps.length - 1) { watch.playing = false; watchStop(); watchDraw(watch, box); return }
+      watchMove(watch, box, 1)
+    }, WATCH_STEP_MS / watch.speed)
+    return watchDraw(watch, box)
+  }
+  const watchTogglePlay = (watch, box) => {
+    watch.playing = !watch.playing
+    if (watch.playing && watch.index >= watch.steps.length - 1) watch.index = 0
+    watchReplay(watch, box)
+  }
+  // A pause is refreshed while this window is open; when the window goes, the flag goes stale and
+  // the browser goes on by itself (see browse_record.paused).
+  const WATCH_BEAT_MS = 10000
+  const watchBeat = (watch) => {
+    watchUnbeat(watch)
+    watch.beat = setInterval(() => {
+      call('browse_pause', { session: watch.id, on: true })
+      if (watch.taken) call('browse_takeover', { session: watch.id, on: true, refresh: true })
+    }, WATCH_BEAT_MS)
+  }
+  const watchUnbeat = (watch) => {
+    if (watch && watch.beat) clearInterval(watch.beat)
+    if (watch) watch.beat = 0
+  }
+  // Take over opens the paused page in a window of Anka's own browser; giving back closes it.
+  const watchTakeover = async (watch, box) => {
+    const answer = await call('browse_takeover', { session: watch.id, on: !watch.taken })
+    if (answer.ok) watch.taken = Boolean(answer.taken)
+    if (watch.taken) watchBeat(watch)
+    else if (!watch.paused) watchUnbeat(watch)
+    if (answer.ok && !watch.taken && answer.reason) box.append(node('p', { class: 'info', text: answer.reason }))
+    if (answer.ok && answer.signed_in) box.append(node('p', { class: 'info', text: t('takeover_signed_in', { host: answer.signed_in.host }) }))
+    watchDraw(watch, box)
+  }
+  const watchPause = async (watch, box) => {
+    const answer = await call('browse_pause', { session: watch.id, on: !watch.paused })
+    if (answer.ok) watch.paused = Boolean(answer.paused)
+    if (watch.paused) watchBeat(watch)
+    else watchUnbeat(watch)
+    watchDraw(watch, box)
+  }
+  // While the conversation works, the record is read again every second and a new step is shown.
+  const watchLive = (watch, box, conversation) => {
+    watchStop()
+    watch.timer = setInterval(async () => {
+      if (!(await watchLoad(watch))) return
+      if (!watch.playing) watchDraw(watch, box)
+      if (!isRunning(conversation)) watchStop()
+    }, WATCH_POLL_MS)
+  }
+  const watchSection = (conversation) => {
+    const watch = watchReset(conversation.id)
+    const box = node('section', { class: 'watch' }, node('p', { class: 'info', text: t('watch_loading') }))
+    watchLoad(watch).then(() => {
+      if (!watch.steps.length) box.replaceChildren(node('p', { class: 'info', text: t('watch_none') }))
+      else watchDraw(watch, box)
+      if (isRunning(conversation)) watchLive(watch, box, conversation)
+    })
+    return box
+  }
+
   // What the sheet shows: the changes (or the running tasks of a spec), the page, or the models.
+  // Lagari in the window: the rules are the console's; the sheet shows what the engine says and asks
+  // the user. Nothing starts or stops without the user's yes.
+  const cloudSession = () => (state.selected && state.selected.kind === 'conversation' ? state.selected.id : '')
+  const cloudState = (root) => state.cloud[root] || { status: null, ui: {}, draft: '' }
+  const refreshCloud = async (root) => {
+    if (!root) return
+    const entry = cloudState(root)
+    const answer = await call('lagari_status', { root, session: cloudSession() })
+    entry.status = answer.ok ? answer : { connected: false }
+    if (!answer.ok) entry.ui = { notice: answer.error }
+    state.cloud[root] = entry
+    render()
+  }
+  // One change the user asked for; the engine answers with what must be asked next, or says it is done.
+  const cloudUpdate = async (root, name, args) => {
+    const entry = cloudState(root)
+    const answer = await call(name, { root, session: cloudSession(), ...args })
+    entry.ui = { notice: answer.ok ? (answer.line || '') : answer.error }
+    if (answer.ok && answer.run) entry.draft = ''
+    if (answer.ok) {
+      if (answer.ask_permission) entry.ui.ask = true
+      if (answer.choose) entry.ui.choose = answer.choose
+      if (answer.question) entry.ui.question = { text: answer.question, args: { text: args.text || '', project: answer.project || '', agent: answer.agent || '' } }
+    }
+    state.cloud[root] = entry
+    await refreshCloud(root)
+  }
+  const cloudButton = (text, onclick, primary = false) =>
+    node('button', { type: 'button', class: primary ? 'btn primary' : 'btn', text, onclick })
+  const cloudPermission = (root) =>
+    node('div', { class: 'cloud-block' },
+      node('p', { class: 'sub', text: t('cloud_ask_question') }),
+      node('div', { class: 'cloud-row' },
+        cloudButton(t('cloud_perm_ask'), () => cloudUpdate(root, 'lagari_permission', { mode: 'ask' })),
+        cloudButton(t('cloud_perm_limits'), () => cloudUpdate(root, 'lagari_permission', { mode: 'limits' }), true)))
+  const cloudChoose = (root, choose) => {
+    const entry = cloudState(root)
+    const project = entry.ui.pick || (choose.projects || [])[0] || ''
+    return node('div', { class: 'cloud-block' },
+      node('p', { class: 'sub', text: t('cloud_choose_project') }),
+      node('div', { class: 'cloud-row' }, ...(choose.projects || []).map((name) =>
+        cloudButton(name, () => { entry.ui.pick = name; render() }, name === project))),
+      node('p', { class: 'sub', text: t('cloud_choose_agent') }),
+      node('div', { class: 'cloud-row' }, ...(choose.agents || []).map((agent) =>
+        cloudButton(agent, () => cloudUpdate(root, 'lagari_choose', { project, agent }), false))))
+  }
+  const cloudQuestion = (root, question) =>
+    node('div', { class: 'cloud-block' },
+      node('p', { text: question.text }),
+      node('div', { class: 'cloud-row' },
+        cloudButton(t('cloud_confirm'), () => cloudUpdate(root, 'lagari_start', { ...question.args, confirmed: true }), true),
+        cloudButton(t('answer_cancel'), () => { state.cloud[root].ui = {}; render() })))
+  const cloudStart = (root) => {
+    const entry = cloudState(root)
+    const area = node('textarea', { rows: '2', 'aria-label': t('cloud_start_label'), placeholder: t('cloud_start_label'),
+      oninput: (event) => { entry.draft = event.currentTarget.value } })
+    area.value = entry.draft || ''
+    return node('div', { class: 'cloud-block' }, area,
+      node('div', { class: 'cloud-row' }, cloudButton(t('cloud_start'), () => {
+        const text = area.value.trim()
+        if (!text) return
+        cloudUpdate(root, 'lagari_start', { text }) // The text stays in the box until a job has started.
+      }, true)))
+  }
+  const cloudJobs = (root, status) => {
+    const entry = cloudState(root)
+    const jobs = status.jobs || []
+    if (!jobs.length) return node('p', { class: 'sub', text: t('cloud_no_jobs') })
+    return node('ul', { class: 'cloud-jobs' }, ...jobs.map((job) => {
+      const active = !['done', 'failed', 'stopped', 'cancelled'].includes(String(job.state || '').toLowerCase())
+      const askStop = entry.ui.stopRun === job.run
+      const actions = []
+      if (active && !askStop) actions.push(cloudButton(t('cloud_stop'), () => { entry.ui = { stopRun: job.run }; render() }))
+      if (askStop) {
+        actions.push(node('span', { class: 'sub', text: t('cloud_stop_ask') }))
+        actions.push(cloudButton(t('cloud_stop'), () => cloudUpdate(root, 'lagari_stop', { run: job.run, confirmed: true }), true))
+        actions.push(cloudButton(t('answer_cancel'), () => { entry.ui = {}; render() }))
+      }
+      if (job.answer && !job.given) actions.push(cloudButton(t('cloud_use_here'), () => cloudUpdate(root, 'lagari_here', { run: job.run })))
+      return node('li', { class: 'cloud-job' }, node('span', { text: job.line }), node('div', { class: 'cloud-row' }, ...actions))
+    }))
+  }
+  const cloudSection = (root) => {
+    const entry = cloudState(root)
+    const status = entry.status
+    if (!status) return node('p', { class: 'sub', text: t('cloud_loading') })
+    if (!status.connected) return node('p', { class: 'sub', text: t('cloud_not_set_up') })
+    const ui = entry.ui || {}
+    const parts = []
+    if (ui.notice) parts.push(node('p', { class: 'sub', text: ui.notice }))
+    if (!status.answered || ui.ask) parts.push(cloudPermission(root))
+    if (ui.choose) parts.push(cloudChoose(root, ui.choose))
+    if (ui.question) parts.push(cloudQuestion(root, ui.question))
+    parts.push(cloudStart(root), cloudJobs(root, status))
+    return node('div', { class: 'cloud' }, ...parts)
+  }
+
   const renderSheet = () => {
     const sheet = state.sheet
+    if (sheet !== 'watch') {
+      watchStop()
+      watchUnbeat(state.watch)
+    }
     $('scrim').hidden = !sheet
     $('aside').hidden = !sheet
     $('models').hidden = sheet !== 'models'
@@ -2836,12 +3737,150 @@
       $('aside-sub').textContent = ''
       $('undo').hidden = true
       $('aside-body').replaceChildren(pointSection(root))
+    } else if (sheet === 'plugins') {
+      $('aside-title').textContent = t('plugins_title')
+      $('aside-sub').textContent = ''
+      $('undo').hidden = true
+      $('aside-body').replaceChildren(pluginsSection())
+    } else if (sheet === 'watch') {
+      $('aside-title').textContent = t('watch_title')
+      $('aside-sub').textContent = ''
+      $('undo').hidden = true
+      $('aside-body').replaceChildren(watchSection(state.selected))
+    } else if (sheet === 'cloud') {
+      $('aside-title').textContent = t('cloud_title')
+      $('aside-sub').textContent = ''
+      $('undo').hidden = true
+      $('aside-body').replaceChildren(cloudSection(root))
+    } else if (sheet === 'map') {
+      $('aside-title').textContent = t('map_title')
+      $('aside-sub').textContent = ''
+      $('undo').hidden = true
+      $('aside-body').replaceChildren(mapSection(root))
     } else if (state.selected && state.selected.kind === 'spec') {
       const spec = (project(state.selected.root).specs || []).find((item) => item.id === state.selected.id)
       renderSpecAside(spec || { tasks: [] }, state.selected.root)
     } else {
       renderChanges()
     }
+  }
+
+  // The project map: rows from the page's own call, drawn as bars in SVG and as a table of the
+  // same numbers for screen readers. Names are text; nothing from the project is markup.
+  const MAP_LIMIT = { rows: 40, name: 60 }
+  const mapSection = (root) => {
+    const box = node('section', { class: 'map' }, node('p', { class: 'info', text: t('map_loading') }))
+    call('project_map', { root }).then((answer) => {
+      if (!answer.ok) {
+        box.replaceChildren(node('p', { class: 'info', text: t('map_failed') }))
+        return
+      }
+      box.replaceChildren(...drawMap(answer))
+    })
+    return node('div', { class: 'map-all' }, box, noteGraphSection(root))
+  }
+
+  // The memory graph: notes as dots, a line where two notes name each other or share words. The
+  // list under it carries the same notes for screen readers. Names are text; nothing is markup.
+  const NOTE_LIMIT = 60
+  const noteGraphSection = (root) => {
+    const box = node('section', { class: 'notes-graph' }, node('p', { class: 'info', text: t('notes_graph_loading') }))
+    call('note_graph', { root }).then((answer) => {
+      if (!answer || !answer.ok) {
+        box.replaceChildren(node('p', { class: 'info', text: t('notes_graph_failed') }))
+        return
+      }
+      box.replaceChildren(...drawNoteGraph(answer))
+    })
+    return box
+  }
+  const drawNoteGraph = (answer) => {
+    const nodes = (answer.nodes || []).slice(0, NOTE_LIMIT)
+    if (!nodes.length) return [node('p', { class: 'info', text: t('notes_graph_none') })]
+    const svgNs = $('mascot').content.firstElementChild.namespaceURI
+    const svg = document.createElementNS(svgNs, 'svg')
+    svg.setAttribute('viewBox', '0 0 100 100')
+    svg.setAttribute('class', 'note-graph')
+    svg.setAttribute('aria-hidden', 'true') // The list below carries the same notes.
+    svg.setAttribute('focusable', 'false')
+    const place = new Map(nodes.map((item) => [Number(item.id), item]))
+    for (const link of answer.links || []) {
+      const from = place.get(Number(link.a))
+      const to = place.get(Number(link.b))
+      if (!from || !to) continue
+      const line = document.createElementNS(svgNs, 'line')
+      line.setAttribute('x1', from.x)
+      line.setAttribute('y1', from.y)
+      line.setAttribute('x2', to.x)
+      line.setAttribute('y2', to.y)
+      line.setAttribute('class', link.why === 'named' ? 'note-link named' : 'note-link shared')
+      svg.appendChild(line)
+    }
+    for (const item of nodes) {
+      const dot = document.createElementNS(svgNs, 'circle')
+      dot.setAttribute('cx', item.x)
+      dot.setAttribute('cy', item.y)
+      dot.setAttribute('r', 2.4)
+      dot.setAttribute('class', 'note-dot')
+      svg.appendChild(dot)
+    }
+    const total = Math.max(0, Number(answer.total) || 0)
+    const links = (answer.links || []).length
+    const hidden = Math.max(0, Number(answer.hidden) || 0)
+    const parts = [node('h3', { text: t('notes_graph_title') }), svg,
+      node('p', { class: 'sub', text: t('notes_graph_summary', { notes: total, links }) })]
+    if (hidden) parts.push(node('p', { class: 'sub', text: t('notes_graph_hidden', { count: hidden }) }))
+    parts.push(node('ul', { class: 'note-list' }, nodes.map((item) =>
+      node('li', { text: String(item.label).replace(/[\u0000-\u001f\u007f]/g, ' ') }))))
+    return parts
+  }
+  const drawMap = (answer) => {
+    const rows = (answer.entries || []).slice(0, MAP_LIMIT.rows).map((row) => ({
+      name: row.top ? t('map_top') : String(row.name).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, MAP_LIMIT.name),
+      files: Math.max(0, Number(row.files) || 0),
+      items: Math.max(0, Number(row.items) || 0),
+    }))
+    if (!rows.length) return [node('p', { class: 'info', text: t('map_none') })]
+    const svgNs = $('mascot').content.firstElementChild.namespaceURI
+    const max = Math.max(...rows.map((row) => row.files), 1)
+    const row = 24
+    const left = 160
+    const width = 260
+    const svg = document.createElementNS(svgNs, 'svg')
+    svg.setAttribute('viewBox', `0 0 ${left + width + 60} ${rows.length * row + 6}`)
+    svg.setAttribute('aria-hidden', 'true') // The table below carries the same numbers.
+    svg.setAttribute('focusable', 'false')
+    rows.forEach((item, index) => {
+      const y = 4 + index * row
+      const size = (item.files / max) * width
+      const label = document.createElementNS(svgNs, 'text')
+      label.setAttribute('x', left - 8)
+      label.setAttribute('y', y + row / 2)
+      label.setAttribute('text-anchor', 'end')
+      label.setAttribute('dominant-baseline', 'middle')
+      label.style.fill = 'var(--ink)'
+      label.style.fontSize = '12px'
+      label.textContent = item.name
+      const bar = document.createElementNS(svgNs, 'rect')
+      bar.setAttribute('x', left)
+      bar.setAttribute('y', y + 5)
+      bar.setAttribute('width', size.toFixed(2))
+      bar.setAttribute('height', 13)
+      bar.setAttribute('rx', 2)
+      bar.style.fill = 'var(--link)'
+      svg.append(label, bar)
+    })
+    const table = node(
+      'table',
+      { class: 'chart-table' },
+      node('caption', { text: t('map_caption') }),
+      node('thead', {}, node('tr', {}, node('th', { scope: 'col', text: t('map_folder') }), node('th', { scope: 'col', text: t('map_files') }), node('th', { scope: 'col', text: t('map_items') }))),
+      node('tbody', {}, ...rows.map((item) => node('tr', {}, node('th', { scope: 'row', text: item.name }), node('td', { text: String(item.files) }), node('td', { text: String(item.items) }))))
+    )
+    const parts = [node('figure', { class: 'chart' }, svg), table]
+    const hidden = Math.max(0, Number(answer.hidden) || 0)
+    if (hidden) parts.push(node('p', { class: 'info', text: t('map_more', { count: hidden }) }))
+    return parts
   }
 
   // Everything is drawn anew, so the keyboard goes back to where it was.
@@ -2854,8 +3893,157 @@
     return { part, index: [...part.querySelectorAll(FOCUSABLE)].indexOf(active), text: active.textContent }
   }
 
+  // The sessions board: other open conversations, what they sent, work waiting for a yes, and the
+  // sessions this conversation started. Its own functions; every value is put in as text.
+  const BOARD_MS = 8000
+  const boardKey = () => (state.selected && state.selected.id ? { root: currentRoot(), session: state.selected.id } : null)
+  const loadBoard = async () => {
+    const key = boardKey()
+    if (!key || !state.projects.length) return
+    const answer = await call('sessions_board', key)
+    if (!answer.ok) return
+    state.board = { session: key.session, ...answer.board }
+    state.elsewhere = new Set(answer.board.open.map((item) => item.session))
+    renderBoard()
+    renderNav()
+  }
+  const startBoard = () => {
+    loadBoard()
+    setInterval(loadBoard, BOARD_MS)
+  }
+  const boardStatus = (status) => {
+    if (status === 'queued') return t('board_status_queued')
+    if (status === 'running') return t('board_status_running')
+    if (status === 'succeeded') return t('board_status_succeeded')
+    if (status === 'failed') return t('board_status_failed')
+    if (status === 'cancelled') return t('board_status_cancelled')
+    return t('board_status_gone')
+  }
+  const boardCard = (...children) => node('section', { class: 'board-card' }, ...children)
+  const workCard = (item) =>
+    boardCard(
+      node('p', { class: 'board-from', text: t('board_work_asked', { name: item.from }) }),
+      node('p', { class: 'board-text', text: item.text }),
+      node(
+        'div',
+        { class: 'board-actions' },
+        node('button', {
+          type: 'button',
+          class: 'btn',
+          onclick: async () => {
+            const answer = await call('session_work', { ...boardKey(), item: item.id, yes: true })
+            if (answer.ok && answer.text) {
+              $('ask').value = answer.text
+              $('ask').focus()
+            }
+            await loadBoard()
+          },
+        }, t('board_yes')),
+        node('button', {
+          type: 'button',
+          class: 'btn quiet',
+          onclick: async () => {
+            await call('session_work', { ...boardKey(), item: item.id, yes: false })
+            await loadBoard()
+          },
+        }, t('board_no')),
+      ),
+    )
+  const messageCard = (card) =>
+    boardCard(
+      node('p', { class: 'board-from', text: card.label ? t('board_from', { name: card.label }) : t('board_program') }),
+      node('p', { class: 'board-text', text: card.text }),
+    )
+  // "After this one": the user's own words, queued to start once this task has succeeded. The words
+  // stay in state, so the board's refresh does not clear them.
+  const afterRow = (item) => {
+    const open = state.boardAfter && state.boardAfter.task === item.id
+    if (!open) {
+      return node('button', {
+        type: 'button',
+        class: 'btn quiet',
+        onclick: () => { state.boardAfter = { task: item.id, text: '' }; renderBoard() },
+      }, t('board_after'))
+    }
+    const area = node('textarea', {
+      rows: '2',
+      'aria-label': t('board_after_placeholder'),
+      placeholder: t('board_after_placeholder'),
+      oninput: (event) => { state.boardAfter.text = event.target.value },
+    })
+    area.value = state.boardAfter.text
+    return node('div', { class: 'board-after' }, area,
+      node('button', {
+        type: 'button',
+        class: 'btn',
+        onclick: async () => {
+          const text = state.boardAfter.text.trim()
+          if (!text) return
+          const answer = await call('session_after', { ...boardKey(), task: item.id, text })
+          if (answer.ok) state.boardAfter = null
+          await loadBoard()
+        },
+      }, t('board_after_queue')))
+  }
+  const startedCard = (items) =>
+    boardCard(
+      node('p', { class: 'board-from', text: t('board_started') }),
+      ...items.map((item) =>
+        node(
+          'div',
+          { class: 'board-row' },
+          node('span', { class: 'board-title', text: item.title }),
+          node('span', { class: 'board-state', text: boardStatus(item.status) }),
+          ['queued', 'running'].includes(item.status)
+            ? node('button', {
+                type: 'button',
+                class: 'btn quiet',
+                onclick: async () => {
+                  await call('session_stop', { ...boardKey(), task: item.id })
+                  await loadBoard()
+                },
+              }, t('board_stop'))
+            : '',
+          item.status === 'gone' ? '' : afterRow(item),
+        ),
+      ),
+    )
+  const renderBoard = () => {
+    const box = $('board')
+    const data = state.board
+    const current = boardKey()
+    if (!data || !current || data.session !== current.session) {
+      box.hidden = true
+      box.replaceChildren()
+      return
+    }
+    const cards = [
+      ...data.work.map(workCard),
+      ...data.cards.map(messageCard),
+      ...(data.started.length ? [startedCard(data.started)] : []),
+    ]
+    box.hidden = cards.length === 0
+    box.replaceChildren(...cards)
+  }
+  const elsewhereMark = (conversation) =>
+    state.elsewhere && state.elsewhere.has(conversation.id)
+      ? node('span', { class: 'open-elsewhere', title: t('board_open_elsewhere'), 'aria-label': t('board_open_elsewhere') })
+      : null
+
+  // The Lagari sheet looks again every 10 seconds while it is open, and the timer stops when it closes.
+  let cloudTimer = 0
+  const watchCloud = () => {
+    if (state.sheet === 'cloud') {
+      if (!cloudTimer) cloudTimer = setInterval(() => refreshCloud(currentRoot()), 10000)
+    } else if (cloudTimer) {
+      clearInterval(cloudTimer)
+      cloudTimer = 0
+    }
+  }
+
   const render = () => {
     const before = place()
+    watchCloud()
     draw()
     if (!before || before.part.contains(document.activeElement)) return
     const again = before.part.querySelectorAll(FOCUSABLE)[before.index]
@@ -2896,6 +4084,8 @@
       renderConversation()
     }
     renderSheet()
+    $('split-item').hidden = !(sel && sel.kind === 'conversation')
+    paneFollow()
   }
 
   const sendError = (error) => {
@@ -2944,6 +4134,19 @@
         problem = problem || t('attachments_many', { count: MAX_ATTACH_FILES })
         break
       }
+      // A sound file is not sent: its words go into the box, as if they were typed.
+      if (/^audio\//.test(file.type) || /\.(wav|mp3|m4a|ogg|flac|webm)$/i.test(file.name)) {
+        const heard = file.size > MAX_ATTACH_BYTES
+          ? { ok: false, error: t('attachment_size', { name: file.name }) }
+          : await call('voice', { action: 'file', name: file.name, data: await readAsBase64(file) })
+        if (!heard.ok) problem = problem || heard.error
+        else {
+          const box = $('ask')
+          box.value = [box.value.trim(), heard.text].filter(Boolean).join(' ')
+          box.dispatchEvent(new Event('input'))
+        }
+        continue
+      }
       if (!ATTACH_TYPE.test(file.type) && !ATTACH_NAME.test(file.name)) {
         problem = problem || t('attachment_type', { name: file.name })
         continue
@@ -2960,12 +4163,43 @@
     state.sendError = ''
   }
 
+  // A CSV or Excel file shows its first rows as a table; the page asks Anka for them once per file.
+  const previewOf = (file) => {
+    if (!/\.(csv|xlsx)$/i.test(file.name)) return null
+    if (!file.preview) {
+      file.preview = { ok: true, rows: [], pending: true }
+      call('preview_table', { name: file.name, data: file.data }).then((answer) => {
+        file.preview = answer.ok ? { ok: true, rows: answer.rows || [], note: answer.note || '' } : { ok: false, error: answer.error || '' }
+        renderAttachments()
+      })
+    }
+    if (file.preview.pending) return null
+    if (!file.preview.ok) return node('p', { class: 'note', text: file.preview.error })
+    const rows = file.preview.rows
+    if (!rows.length) return null
+    const table = node('table', { class: 'answer-table' }, ...rows.map((row, index) =>
+      node('tr', {}, ...row.map((cell) => node(index === 0 ? 'th' : 'td', { text: cell })))))
+    const parts = [node('div', { class: 'table-scroll' }, table)]
+    if (file.preview.note) parts.push(node('p', { class: 'note', text: file.preview.note }))
+    return node('div', { class: 'table-box' }, ...parts)
+  }
+
+  // A Word or PowerPoint file opens as a readable page in a window of its own (the API checks it).
+  const previewOffice = async (name, data) => {
+    const answer = await call('office_preview', { name, data })
+    if (!answer.ok) banner(answer.error || t('office_preview_failed'))
+  }
+
   const renderAttachments = () => {
     const box = $('attachments')
     box.replaceChildren(...state.attachments.map((file, index) => {
       const label = t('attachment_remove', { name: file.name })
       return node('span', { class: 'chip' },
         node('span', { text: file.name }),
+        ...(isOffice(file.name) ? [node('button', {
+          type: 'button', class: 'btn quiet', text: t('office_preview'),
+          onclick: () => previewOffice(file.name, file.data),
+        })] : []),
         node('button', {
           type: 'button', class: 'chip-x', 'aria-label': label, title: label, text: '\u00d7',
           onclick: () => {
@@ -2974,6 +4208,10 @@
           },
         }))
     }))
+    for (const file of state.attachments) {
+      const shown = previewOf(file)
+      if (shown) box.append(shown)
+    }
     box.hidden = !state.attachments.length
   }
 
@@ -3261,7 +4499,81 @@
     render()
   }
 
+  // A page a model made in an answer is a line to open it in a window of its own, and its code on
+  // demand: the page itself is never put into this page (see view_window.py).
+  const ANSWER_PAGE = /^```anka-page[ \t]*\n([\s\S]*?)^```[ \t]*$/gm
+  const splitPages = (text) => {
+    const parts = []
+    let last = 0
+    for (const match of text.matchAll(ANSWER_PAGE)) {
+      parts.push({ text: text.slice(last, match.index) })
+      parts.push({ page: match[1].replace(/\n+$/, '') })
+      last = match.index + match[0].length
+    }
+    parts.push({ text: text.slice(last) })
+    return parts
+  }
+  // The pages on screen: each checks its files again when the window gets the focus.
+  const pageChecks = new Set()
+  window.addEventListener('focus', () => {
+    for (const check of [...pageChecks]) check()
+  })
+
+  const pageLine = (html) => {
+    const owner = pageLog
+    const note = node('p', { class: 'info' })
+    const changed = node('p', { class: 'info', hidden: true })
+    const again = node('button', {
+      type: 'button',
+      class: 'btn',
+      hidden: true,
+      text: t('page_draw_again'),
+      onclick: () => {
+        if (owner && owner.id) deliver(owner.root, owner.id, t('page_draw_again_request', { files: again.dataset.files }))
+      },
+    })
+    const card = node('div', { class: 'answer-page' }, changed, again)
+    const check = async () => {
+      if (!card.isConnected) return pageChecks.delete(check)
+      const answer = await call('page_changed', { html })
+      const files = answer.ok && Array.isArray(answer.changed) ? answer.changed : []
+      changed.hidden = again.hidden = files.length === 0
+      changed.textContent = files.length ? t('page_data_changed') : ''
+      again.dataset.files = files.join(', ')
+    }
+    pageChecks.add(check)
+    check()
+    const code = node('pre', { class: 'answer-page-code', hidden: true }, node('code', { text: html }))
+    const open = node('button', {
+      type: 'button',
+      class: 'btn',
+      text: t('answer_page_open'),
+      onclick: async () => {
+        const answer = await call('open_answer_page', { html })
+        note.textContent = answer.ok ? '' : answer.error
+      },
+    })
+    const show = node('button', {
+      type: 'button',
+      class: 'link',
+      text: t('answer_page_code'),
+      'aria-expanded': 'false',
+      onclick: () => {
+        code.hidden = !code.hidden
+        show.setAttribute('aria-expanded', String(!code.hidden))
+      },
+    })
+    card.prepend(node('p', { class: 'muted' }, t('answer_page_here'), ' ', open, ' ', show), note, code)
+    return card
+  }
+
   const renderMarkdown = (target, text, onLink) => {
+    for (const part of splitPages(text)) {
+      if (part.page === undefined) renderText(target, part.text, onLink)
+      else target.append(pageLine(part.page))
+    }
+  }
+  const renderText = (target, text, onLink) => {
     const make = (tag, content) => {
       const element = document.createElement(tag)
       if (content !== undefined) element.textContent = content
@@ -3283,11 +4595,38 @@
       }
       return element
     }
+    // The table with its copy buttons; the table scrolls sideways inside its own box.
+    const tableBox = (rows) => {
+      const box = make('div')
+      box.className = 'table-box'
+      const bar = make('div')
+      bar.className = 'table-bar'
+      bar.append(
+        Object.assign(make('button', t('table_copy_csv')), { type: 'button', className: 'btn', onclick: () => copyText(tableCsv(rows)) }),
+        Object.assign(make('button', t('table_copy_md')), { type: 'button', className: 'btn', onclick: () => copyText(tableMarkdown(rows)) }),
+      )
+      const scroll = make('div')
+      scroll.className = 'table-scroll'
+      const table = make('table')
+      table.className = 'answer-table'
+      rows.forEach((row, index) => {
+        const tr = make('tr')
+        for (const cell of row) tr.append(fill(make(index === 0 ? 'th' : 'td'), parseInline(cell)))
+        table.append(tr)
+      })
+      scroll.append(table)
+      box.append(bar, scroll)
+      return box
+    }
     for (const block of parseMarkdown(text)) {
       if (block.type === 'code') {
         const pre = make('pre')
         pre.append(make('code', block.text))
         target.append(pre)
+      } else if (block.type === 'chart') {
+        target.append(chartFigure(block.text))
+      } else if (block.type === 'table') {
+        target.append(tableBox(block.rows))
       } else if (block.type === 'heading') {
         target.append(fill(make('p'), block.parts))
       } else if (block.type === 'list') {
@@ -3328,6 +4667,90 @@
     return parts
   }
 
+  // Charts are SVG made here from checked numbers; labels and title are text, never markup.
+  const CHART = { bars: 20, label: 30, title: 80, number: 1e12 }
+  const checkedChart = (source) => {
+    let data
+    try {
+      data = JSON.parse(source)
+    } catch (error) {
+      return null
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null
+    const { labels, values, title = '' } = data
+    if (!Array.isArray(labels) || !Array.isArray(values) || labels.length !== values.length) return null
+    if (labels.length < 1 || labels.length > CHART.bars) return null
+    if (typeof title !== 'string' || title.length > CHART.title) return null
+    const numbers = values.every((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= CHART.number)
+    const names = labels.every((label) => typeof label === 'string')
+    if (!numbers || !names) return null
+    const oneLine = (text) => text.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()
+    return {
+      title: oneLine(title),
+      labels: labels.map((label) => oneLine(label).slice(0, CHART.label)),
+      values,
+    }
+  }
+  const chartFigure = (source) => {
+    const data = checkedChart(source)
+    if (!data) return node('pre', {}, node('code', { text: source }))
+    const max = Math.max(...data.values, 1)
+    const row = 26
+    const left = 170
+    const width = 300
+    const top = data.title ? 28 : 6
+    const height = top + data.labels.length * row + 6
+    const svgNs = $('mascot').content.firstElementChild.namespaceURI // The SVG namespace of the page's own mascot.
+    const svg = document.createElementNS(svgNs, 'svg')
+    svg.setAttribute('viewBox', `0 0 ${left + width + 70} ${height}`)
+    svg.setAttribute('aria-hidden', 'true') // The table below carries the same numbers.
+    svg.setAttribute('focusable', 'false')
+    const text = (x, y, value, anchor = 'start') => {
+      const item = document.createElementNS(svgNs, 'text')
+      item.setAttribute('x', x)
+      item.setAttribute('y', y)
+      item.setAttribute('text-anchor', anchor)
+      item.setAttribute('dominant-baseline', 'middle')
+      item.style.fill = 'var(--ink)'
+      item.style.fontSize = '12px'
+      item.textContent = value
+      return item
+    }
+    if (data.title) svg.append(text(0, 12, data.title))
+    data.labels.forEach((label, index) => {
+      const y = top + index * row
+      const size = Math.max(0, (data.values[index] / max) * width)
+      const bar = document.createElementNS(svgNs, 'rect')
+      bar.setAttribute('x', left)
+      bar.setAttribute('y', y + 5)
+      bar.setAttribute('width', size.toFixed(2))
+      bar.setAttribute('height', 14)
+      bar.setAttribute('rx', 2)
+      bar.style.fill = 'var(--link)'
+      svg.append(text(left - 8, y + row / 2, label, 'end'), bar, text(left + size + 6, y + row / 2, String(data.values[index])))
+    })
+    const body = data.labels.map((label, index) =>
+      node('tr', {}, node('th', { scope: 'row', text: label }), node('td', { text: String(data.values[index]) }))
+    )
+    const table = node(
+      'table',
+      { class: 'chart-table' },
+      node('caption', { text: data.title || t('chart_default') }),
+      node('thead', {}, node('tr', {}, node('th', { scope: 'col', text: t('chart_item') }), node('th', { scope: 'col', text: t('chart_value') }))),
+      node('tbody', {}, ...body)
+    )
+    return node('figure', { class: 'chart' }, svg, table)
+  }
+
+  const MAX_TABLE_ROWS = 2000
+  const TABLE_SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/
+  // The cells of a pipe row; a backslash before a bar keeps the bar inside the cell.
+  const splitRow = (line) => {
+    let body = line.trim()
+    if (body.startsWith('|')) body = body.slice(1)
+    if (body.endsWith('|') && !body.endsWith('\\|')) body = body.slice(0, -1)
+    return body.split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, '|'))
+  }
   const parseMarkdown = (text) => {
     const blocks = []
     const lines = String(text).split(/\r?\n/)
@@ -3338,9 +4761,21 @@
       const fence = line.match(/^ {0,12}(`{3,}|~{3,})/)
       if (fence) {
         const code = []
+        const info = line.trim().slice(fence[1].length).trim().toLowerCase()
         const isEnd = (one) => one.trim().startsWith(fence[1]) && !one.trim().slice(3).match(/[^`~]/)
         while (++i < lines.length && !isEnd(lines[i])) code.push(lines[i])
-        blocks.push({ type: 'code', text: code.join('\n') })
+        // A chart is drawn from its numbers; anything else that does not check stays code.
+        blocks.push(info === 'chart' ? { type: 'chart', text: code.join('\n') } : { type: 'code', text: code.join('\n') })
+        open = false
+        continue
+      }
+      if (line.trim().startsWith('|') && lines[i + 1] !== undefined && TABLE_SEPARATOR.test(lines[i + 1])) {
+        // A pipe table is a table of its own, with its own copy buttons, not code.
+        const rows = [splitRow(line)]
+        i += 2
+        while (i < lines.length && lines[i].trim().startsWith('|') && rows.length < MAX_TABLE_ROWS) rows.push(splitRow(lines[i++]))
+        i--
+        blocks.push({ type: 'table', rows })
         open = false
         continue
       }
@@ -3376,6 +4811,147 @@
     )
   }
 
+  const tableCsv = (rows) =>
+    rows.map((row) => row.map((cell) => (/[",\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell)).join(',')).join('\n')
+  const tableMarkdown = (rows) => {
+    const line = (row) => `| ${row.map((cell) => cell.replace(/\|/g, '\\|')).join(' | ')} |`
+    return [line(rows[0]), `|${rows[0].map(() => ' --- ').join('|')}|`, ...rows.slice(1).map(line)].join('\n')
+  }
+  // The split: a second copy of this page beside the first, for another conversation. Each copy keeps
+  // its own box and scroll; the engine's events for the pane's conversation are handed on by this page,
+  // and two copies never show the same conversation.
+  const SHARED_EVENTS = ['changed', 'projects']
+  const paneFrame = () => document.querySelector('iframe.pane')
+  const paneSync = (events) => {
+    const frame = paneFrame()
+    if (!frame || !frame.contentWindow || !frame.contentWindow.__paneNow) return
+    const now = frame.contentWindow.__paneNow()
+    for (const event of events) {
+      if (SHARED_EVENTS.includes(event.type) || (event.conversation && event.conversation === now)) {
+        frame.contentWindow.__paneHandle(event)
+      }
+    }
+  }
+  const paneOther = (selected) => {
+    const found = (project(selected.root).conversations || []).find((conversation) => conversation.id !== selected.id)
+    return found ? { kind: 'conversation', root: selected.root, id: found.id } : null
+  }
+  // The pane gets the window's own record of the conversation, so that its turns are there at once;
+  // an earlier conversation that the window has not loaded is opened by the pane itself.
+  const paneSelect = (selection) => {
+    const frame = paneFrame()
+    if (!frame) return
+    const log = state.logs[selection.id]
+    frame.contentWindow.__paneSelect(selection.root, selection.id, log ? structuredClone(log) : null)
+  }
+  const paneFocus = (inside) => {
+    const app = $('panes')
+    app.classList.toggle('pane-focus', Boolean(inside) && paneFrame() !== null)
+    markAlone()
+  }
+  // Alone at a narrow width the pane has its own bar and no "…" of the window beside it.
+  const markAlone = () => {
+    const frame = paneFrame()
+    const doc = frame && frame.contentDocument
+    if (doc) doc.documentElement.classList.toggle('alone', $('panes').classList.contains('pane-focus') && window.matchMedia('(max-width: 899px)').matches)
+  }
+  window.addEventListener('resize', markAlone)
+  // While split, the window's own pill sits in its copy, at the right edge of its half, not in the header.
+  const copyPill = (inside) => {
+    const pill = $('changes-pill')
+    if (inside) {
+      let head = document.querySelector('.copy-head')
+      if (!head) {
+        head = node('div', { class: 'copy-head' })
+        $('work').prepend(head)
+      }
+      head.append(pill)
+    } else {
+      document.querySelector('.bar-end').prepend(pill)
+      document.querySelector('.copy-head')?.remove()
+    }
+  }
+  const closePane = () => {
+    const frame = paneFrame()
+    if (frame) frame.remove()
+    copyPill(false)
+    $('panes').classList.remove('split', 'pane-focus')
+    paneFocus(false)
+  }
+  const openPane = async () => {
+    if (paneFrame() || !state.selected || state.selected.kind !== 'conversation') return
+    const other = paneOther(state.selected)
+    if (!other) {
+      banner(t('pane_none'))
+      return
+    }
+    // The pane is a srcdoc, which must also pass this page's policy: it takes this page's nonce.
+    const nonce = (document.querySelector('style[nonce]') || {}).nonce || ''
+    const answer = await call('pane_page', { nonce })
+    if (!answer.ok || !answer.html) return
+    const frame = node('iframe', { class: 'pane', name: 'anka-pane', title: t('pane_title') })
+    frame.addEventListener('load', () => paneSelect(other))
+    frame.srcdoc = answer.html
+    $('panes').append(frame)
+    $('panes').classList.add('split')
+    copyPill(true)
+    paneFocus(false)
+  }
+  const togglePane = () => (paneFrame() ? closePane() : openPane())
+  // The window's own selection took the pane's conversation: the pane takes the one before it.
+  const paneFollow = () => {
+    const frame = paneFrame()
+    if (!frame || !state.selected || !frame.contentWindow || !frame.contentWindow.__paneNow) return
+    if (frame.contentWindow.__paneNow() !== state.selected.id) return
+    const other = paneOther(state.selected)
+    if (other) paneSelect(other)
+    else closePane()
+  }
+  // Ctrl+Alt+\ moves the focus between the two copies, which matters below 900 px where one shows.
+  const paneSwap = () => {
+    const frame = paneFrame()
+    if (!frame) return
+    const toPane = !$('panes').classList.contains('pane-focus')
+    paneFocus(toPane)
+    if (toPane) frame.contentWindow.focus()
+    else $('ask').focus()
+  }
+  window.__ankaSwap = paneSwap
+  document.addEventListener('keydown', (event) => {
+    if (event.key === '\\' && (event.metaKey || event.ctrlKey) && event.altKey) {
+      event.preventDefault()
+      if (inPane) window.parent.__ankaSwap()
+      else paneSwap()
+      return
+    }
+    if (event.key !== '\\' || !(event.metaKey || event.ctrlKey) || event.altKey) return
+    event.preventDefault()
+    if (inPane) window.parent.__ankaSplit()
+    else togglePane()
+  })
+  $('work').addEventListener('pointerdown', () => paneFocus(false))
+  if (!inPane) window.__ankaSplit = togglePane
+  window.__paneFocus = paneFocus
+  if (inPane) {
+    document.documentElement.classList.add('in-pane')
+    window.__paneNow = () => (state.selected && state.selected.id) || ''
+    window.__paneHandle = (event) => applyEvents([event])
+    window.__paneSelect = (root, id, log) => {
+      paneWanted = { kind: 'conversation', root, id }
+      if (log && !state.logs[id]) state.logs[id] = log
+      if (!state.projects.length) return
+      state.selected = paneWanted
+      refresh(root).then(() => {
+        const known = (project(root).conversations || []).some((item) => item.id === id)
+        if (!known && !state.logs[id]) openStored(root, { id, title: '' })
+        else render()
+      })
+    }
+    window.addEventListener('focus', () => window.parent.__paneFocus(true))
+    $('work').addEventListener('pointerdown', () => window.parent.__paneFocus(true))
+  }
+  $('split-item').addEventListener('click', () => togglePane())
+
   const boot = async () => {
     const ready = await Promise.race([bridge(), pause(8000).then(() => false)])
     if (!ready) {
@@ -3387,6 +4963,10 @@
       banner(answer.error)
       return
     }
+    showMic()
+    // The company rules' one line, once, when the window starts (an untrusted rules folder says so).
+    const rules = await call('company_line')
+    if (rules.ok && rules.line) banner(rules.line)
     state.texts = answer.texts || {}
     state.language = answer.language || 'en'
     state.projects = answer.projects || []
@@ -3394,18 +4974,20 @@
     document.documentElement.lang = state.language
     translate()
     await Promise.all(state.projects.map((entry) => refresh(entry.root)))
-    if (state.projects.length) state.selected = firstSelection(state.projects[0].root)
+    if (inPane) state.selected = paneWanted || (state.projects.length ? firstSelection(state.projects[0].root) : null)
+    else if (state.projects.length) state.selected = firstSelection(state.projects[0].root)
     await Promise.all(state.projects.map((entry) => checkTrust(entry.root)))
-    const newer = await call('update_state')
+    const newer = inPane ? { ok: false } : await call('update_state')
     if (newer.ok && newer.newer) {
-      showNote(newer.newer, [
+      showNote(t('update_line'), [
         [t('update_go'), runUpdate],
-        [t('dismiss_go'), () => {}],
+        [t('update_later'), () => call('update_later')],
       ])
     }
     $('body').replaceChildren()
     render()
-    pump()
+    startBoard()
+    if (!inPane) pump()
     setInterval(() => {
       for (const element of document.querySelectorAll('[data-since]')) {
         element.textContent = clockOf(Date.now() - Number(element.dataset.since))
@@ -3433,6 +5015,10 @@
     openFolder()
   })
   $('page-item').addEventListener('click', () => openSheet('page', $('more-button')))
+  $('map-item').addEventListener('click', () => openSheet('map', $('more-button')))
+  $('cloud-item').addEventListener('click', () => { refreshCloud(currentRoot()); openSheet('cloud', $('more-button')) })
+  $('plugins-item').addEventListener('click', () => openSheet('plugins', $('more-button')))
+  $('watch-item').addEventListener('click', () => openSheet('watch', $('more-button')))
   $('model-button').addEventListener('click', () => openModels())
   $('composer').addEventListener('submit', submit)
   $('model-search').addEventListener('input', (event) => {
@@ -3495,6 +5081,64 @@
   })
   $('mode-button').addEventListener('click', (event) => toggleRowPop('mode', event))
   $('plus-button').addEventListener('click', (event) => toggleRowPop('plus', event))
+  // Answers read aloud (the setting decides): a quiet stop sign shows only while one is read; Esc,
+  // the sign and a new request stop it.
+  const quietStop = $('quiet-stop')
+  let readingTimer = 0
+  const showReading = (on) => {
+    quietStop.hidden = !on
+    if (!on && readingTimer) {
+      clearInterval(readingTimer)
+      readingTimer = 0
+    }
+  }
+  const watchReading = () => {
+    if (readingTimer) return
+    readingTimer = setInterval(async () => {
+      const answer = await call('voice', { action: 'state' })
+      if (!answer.ok || !answer.reading) showReading(false)
+    }, 1000)
+  }
+  const speakAnswer = async (text) => {
+    if (!text) return
+    const answer = await call('voice', { action: 'say', text })
+    if (answer.ok && answer.reading) {
+      showReading(true)
+      watchReading()
+    }
+  }
+  const stopReading = async () => {
+    showReading(false)
+    await call('voice', { action: 'hush' })
+  }
+  quietStop.addEventListener('click', stopReading)
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !quietStop.hidden) stopReading()
+  })
+
+  // The microphone: shown only where voice input works. A press starts a recording, the next press
+  // puts the words in the box; nothing is sent by itself.
+  const showMic = async () => {
+    const answer = await call('voice', { action: 'state' })
+    if (answer.ok && answer.usable) $('mic-button').hidden = false
+  }
+  $('mic-button').addEventListener('click', async () => {
+    const button = $('mic-button')
+    button.disabled = true
+    const answer = await call('voice', { action: 'toggle' })
+    button.disabled = false
+    if (!answer.ok) {
+      $('send-error').textContent = answer.error
+      return
+    }
+    button.setAttribute('aria-pressed', String(Boolean(answer.recording)))
+    if (answer.text) {
+      const box = $('ask')
+      box.value = [box.value.trim(), answer.text].filter(Boolean).join(' ')
+      box.dispatchEvent(new Event('input'))
+      box.focus()
+    }
+  })
   // Shift+Tab goes to the next mode, as the row shows it; the box keeps its other keys.
   $('ask').addEventListener('keydown', (event) => {
     if (event.key !== 'Tab' || !event.shiftKey) return
@@ -3512,6 +5156,10 @@
   for (const button of document.querySelectorAll('[data-look]')) {
     button.addEventListener('click', () => setLook(button.dataset.look))
   }
+  for (const button of document.querySelectorAll('[data-theme]')) {
+    button.addEventListener('click', () => setTheme(button.dataset.theme))
+  }
+  renderTheme()
   $('undo').addEventListener('click', undo)
   document.addEventListener('keydown', (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
@@ -3519,6 +5167,7 @@
       togglePop('list')
     } else if (event.key === 'Escape') {
       if (state.sheet) closeSheet()
+      else if (state.convMenu) closeConvMenu()
       else if (state.pop) closePop()
       else if (state.rowPop) closeRowPop()
     } else if (event.key === 'Tab' && state.sheet) {
@@ -3527,6 +5176,7 @@
   })
   document.addEventListener('pointerdown', (event) => {
     if (state.rowPop && event.target.closest && !event.target.closest('#row-pop, #plus-button, #mode-button')) closeRowPop(false)
+    if (state.convMenu && event.target.closest && !event.target.closest('.row-menu, .row-more')) closeConvMenu(false)
     if (!state.pop || !event.target.closest) return
     if (event.target.closest('#list-pop, #more-pop, #title-button, #more-button')) return
     closePop(false)

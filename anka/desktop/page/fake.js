@@ -304,8 +304,31 @@
         return { ok: true }
       }
       if (name === 'set_appearance') return { ok: true, appearance: args.appearance }
+      if (name === 'project_map') {
+        return { ok: true, hidden: 0, commit: 'preview', entries: [
+          { name: 'anka', top: false, files: 40, items: 120 },
+          { name: 'tests', top: false, files: 25, items: 30 },
+          { name: 'Top level', top: true, files: 3, items: 9 },
+        ] }
+      }
+      if (name === 'note_graph') {
+        return { ok: true, total: 4, hidden: 0, nodes: [
+          { id: 0, label: 'Use tabs in Python files', x: 50, y: 8 },
+          { id: 1, label: 'Python files use tabs', x: 92, y: 50 },
+          { id: 2, label: 'Tests run with pytest', x: 50, y: 92 },
+          { id: 3, label: 'The client is in Turkish', x: 8, y: 50 },
+        ], links: [{ a: 0, b: 1, why: 'shared' }, { a: 1, b: 2, why: 'named' }] }
+      }
       if (name === 'models') return { ok: true, models: [], current: '', default: 'gemini-flash', vision: true }
       if (name === 'stop' || name === 'set_mode' || name === 'open_link') return { ok: true }
+      if (name === 'sessions_board') return { ok: true, board: window.__ANKA_BOARD__ || {
+        open: [{ session: 'indirim-kodu', label: 'Eski sepet işi', project: 'shop', busy: true, doing: 'giriş testleri' }],
+        cards: [{ from: 'session-testler', label: 'Giriş testleri', kind: 'answer', text: 'Hata şifre alanında; üç testi geçmiyor.' }],
+        work: [{ id: 'work-1', from: 'Belgeler', text: 'README.md dosyasını güncelle' }],
+        started: [{ id: 'task-1', title: 'Belge', status: 'running' }, { id: 'task-2', title: 'Eski', status: 'succeeded' }],
+      } }
+      if (name === 'session_work') return { ok: true, text: args.yes ? 'README.md dosyasını güncelle' : '' }
+      if (name === 'session_stop') return { ok: true, state: 'stopping' }
       if (name === 'undo') return { ok: true }
       if (name === 'point_look' || name === 'point_mark' || name === 'point_again' || name === 'point_clear') {
         const shot = (moved) => 'data:image/svg+xml;base64,' + btoa(
@@ -365,6 +388,7 @@
               { key: 'old_code', state: 'warning', text: 'The changed tests also pass without the change' },
               { key: 'untested', state: 'warning', text: 'No test runs these new lines: shop/cart.py:17-19' },
               { key: 'changed_tests', state: 'ok', text: 'No test file was changed' },
+              { key: 'site_check', state: 'warning', text: 'Site checked: 2 pages, 6 buttons, 1 problem', picture_url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAABFElEQVR4nO3RwQnDQBDAwKvJ73un/wJcRQh5p4qwPjGgAgSz9n4p3Bo/0F8DHA9wPMDxAMcDHA9wPMDxAMcDHA9wPMDxAMdb389b4QDHAxwPcDzA8QDHAxwPcDzA8QDHAxwPcDzA8QDHAxwPcDzA8QDHAxwPcDzA8QDHAxwPcDzA8QDHGwO+99VrnBMwYMCAAQMG/JQAAwYMGDBgwIDPb5wTMGDAgAEDBvyUAAMGDBgwYMCAz2+cEzBgwIB1UIDjAY4HOB7geIDjAY4HOB7geIDjAY4HOB7geIDjAY4HOB7geIDjAY4HOB7geIDjAY4HOB7geIDjAY4HOB7geIDjAY4HOB7geIDjAY4HOB7geIDjAY73A7BzEwQ8RN+LAAAAAElFTkSuQmCC' },
               { key: 'cost', state: 'info', text: 'Cost of the task: $0.0123' },
             ],
             choices: [

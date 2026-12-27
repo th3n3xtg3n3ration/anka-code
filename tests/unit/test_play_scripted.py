@@ -84,8 +84,15 @@ def test_a_click_is_a_real_mouse_press_and_release_in_the_middle_of_the_element(
     report = run(client, {"action": "click", "target": "Save"})
     assert report.outcomes[0].done and report.outcomes[0].text == "clicked Save"
     mouse = [params for method, params in client.sent if method == "Input.dispatchMouseEvent"]
-    assert [p["type"] for p in mouse] == ["mouseMoved", "mousePressed", "mouseReleased"]
-    assert (mouse[1]["x"], mouse[1]["y"], mouse[1]["button"]) == (40.0, 30.0, "left")
+    # The pointer walks there first, so that what opens on hover opens; then it presses once.
+    assert [p["type"] for p in mouse if p["type"] != "mouseMoved"] == [
+        "mousePressed",
+        "mouseReleased",
+    ]
+    kinds = [p["type"] for p in mouse]
+    assert kinds[kinds.index("mouseReleased") - 1] == "mousePressed"
+    pressed = next(p for p in mouse if p["type"] == "mousePressed")
+    assert (pressed["x"], pressed["y"], pressed["button"]) == (40.0, 30.0, "left")
 
 
 def test_typing_selects_the_old_text_and_sends_the_new_one_as_text():

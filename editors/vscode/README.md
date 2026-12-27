@@ -9,6 +9,10 @@ before you press **Apply**, and one Undo takes it back.
   session. Each change has a card with *Show diff*, *Apply*, and *Discard*. Going on builds
   on the last request; starting anew does not. The file or selection a request is about
   stands above the field, and can be left out.
+- *Plan and Questions* (a second view in the Anka side bar): the plan of a request as steps with
+  their state, and each question of the agent with its whole diff or command and the buttons it
+  offers. It talks to `anka acp`, the Agent Client Protocol; Escape says no to the question that
+  waits. A question nobody answers is refused when the view closes.
 - *Go on…*: ask for something else about the change you see, before or after applying it
 - The light bulb on an error: *Fix with Anka*
 - *Anka: Review My Changes*: looks for bugs in what you have not committed yet

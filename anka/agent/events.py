@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
 
 from anka.execution.changes import FileChange
@@ -25,12 +25,16 @@ class Approval:
     # Only the user answers these: a deletion, a command outside the sandbox, a program, a tool
     # of another program, a click on a page, a note that stays. A hook of the user may refuse them, never allow them.
     needs_user: bool = False
+    # Where the thing runs, when that is not the default of its kind; shown in its place.
+    where: str = ""
     # Whether "always" may be kept at all: not for what cannot be taken back.
     remember: bool = True
     # The folder of the file, when "always in this folder" may be offered; empty otherwise.
     folder: str = ""
     # The rule for "for a few hours, every command in the sandbox", when it may be offered.
     wide: str = ""
+    # Several files of one step, asked together; each is shown, the answer covers them all.
+    changes: List[FileChange] = field(default_factory=list)
 
 
 @dataclass
@@ -47,6 +51,8 @@ class Decision:
     wide: bool = False
     # Why the user said no, in their own words; the work goes on with it.
     reason: str = ""
+    # "Ask about each file": the step is not allowed as a whole; each file is asked on its own.
+    each: bool = False
 
 
 class AgentEvents:
@@ -87,6 +93,9 @@ class AgentEvents:
 
     def kept_tests(self, results: Sequence[Any]) -> None:
         """The kept page tests of the project came to these results at the end of a turn."""
+
+    def site_check(self, result: Dict[str, Any]) -> None:
+        """The site check after a change: its head line, its problems and pictures, as data."""
 
     def untested(self, places: str) -> None:
         """New lines that no test runs, such as "a.py:3, 7-9"."""

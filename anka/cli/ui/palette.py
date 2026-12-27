@@ -85,6 +85,42 @@ PALETTES: Dict[str, Palette] = {
         code="#b8e1ff",
     ),
 }
+PALETTES["gece"] = Palette(
+    "night: blue and silver",
+    accent="#8ab4f8",
+    dark="#2d4a8a",
+    light="#c9d6f0",
+    belly="#eef2fb",
+    beak="#f2c879",
+    good="#86d6a6",
+    bad="#ff8a80",
+    warn="#f2c879",
+    code="#b7c9ef",
+)
+PALETTES["orman"] = Palette(
+    "forest: green and gold",
+    accent="#7bd389",
+    dark="#2f6b3a",
+    light="#c5e8a0",
+    belly="#f1f7e8",
+    beak="#e0b35a",
+    good="#9be08f",
+    bad="#ff8d7a",
+    warn="#e8c15c",
+    code="#b6e0a8",
+)
+PALETTES["kum"] = Palette(
+    "sand: amber and clay",
+    accent="#e0a458",
+    dark="#9c5b2e",
+    light="#f2d49b",
+    belly="#fbf1dc",
+    beak="#d9822b",
+    good="#9cc97a",
+    bad="#ef7266",
+    warn="#e8b04a",
+    code="#e8c89a",
+)
 MASCOTS: Dict[str, str] = {
     "yavru": "a young phoenix",
     "kanat": "a phoenix with raised wings",
@@ -179,6 +215,32 @@ def _overrides(palette: Palette, variant: str) -> Dict[str, str]:
 _ADAPTED: Dict[Tuple[str, str], Palette] = {}
 
 
+def saved_theme() -> str:
+    """The palette the user saved; "kor" when there is none or the file cannot be read."""
+    try:
+        saved = json.loads((config_root() / "look.json").read_text(encoding="utf-8"))
+        name = str(saved.get("theme", "kor"))
+    except (OSError, ValueError, AttributeError):
+        return "kor"
+    return name if name in PALETTES else "kor"
+
+
+def save_theme(name: str) -> None:
+    """Keep the palette in the user's look file; the mascot and the moods already there stay."""
+    path = config_root() / "look.json"
+    try:
+        body = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    body.setdefault("mascot", "yavru")
+    body.setdefault("moods", False)
+    body["theme"] = name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(path, json.dumps(body).encode())
+
+
 class Look:
     """The palette, mascot and look in use. Read it when drawing, do not copy its colors."""
 
@@ -187,6 +249,7 @@ class Look:
 
     def reset(self) -> None:
         self.theme, self.mascot, self.appearance = "kor", "yavru", "system"
+        self.moods = False  # The quiet moods of the mascot are off until the user turns them on.
 
     @property
     def look_variant(self) -> str:
@@ -217,20 +280,33 @@ class Look:
             raise ValueError(t("Choose one of: {names}", names=", ".join(names)))
 
     def load(self) -> None:
-        """Restore the saved choice; a damaged file means the defaults."""
+        """Restore the saved choice; a damaged file means the defaults, or a branded build's look."""
         self.reset()
         try:
             saved = json.loads((config_root() / "look.json").read_text(encoding="utf-8"))
             chosen: Tuple[str, str] = (str(saved["theme"]), str(saved["mascot"]))
         except (OSError, ValueError, KeyError, TypeError):
+            self._built_look()
             return
         if chosen[0] in PALETTES and chosen[1] in MASCOTS:
             self.theme, self.mascot = chosen
+            self.moods = saved.get("moods") is True
+
+    def _built_look(self) -> None:
+        """The look of a branded build when the user has saved none; the user's own choice wins."""
+        from anka.company import brand  # Imported here: the palette is read at every start.
+
+        built = brand.default_setting("look")
+        if built in PALETTES:
+            self.theme = built
+        elif built in APPEARANCES:
+            self.appearance = built
 
     def save(self) -> None:
         path = config_root() / "look.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write(path, json.dumps({"theme": self.theme, "mascot": self.mascot}).encode())
+        body = {"theme": self.theme, "mascot": self.mascot, "moods": self.moods}
+        atomic_write(path, json.dumps(body).encode())
 
 
 LOOK = Look()

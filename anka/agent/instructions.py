@@ -189,6 +189,11 @@ def rule_files(root_path: Path) -> List[Source]:
     folder(".windsurf/rules", "*.md", _windsurf)
     add(root_path / ".clinerules")
     folder(".clinerules", "*.md", _cline)
+    # The team's rules, once the user accepted them (anka/company/shared.py); read like any other.
+    from anka.company import shared
+
+    for path in shared.rule_paths()[:MAX_RULES]:
+        found.append(Source(path, f"shared rule {path.name}", path.parent, rank=MAX_PARENTS + 2))
     return found
 
 

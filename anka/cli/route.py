@@ -56,6 +56,7 @@ mode_ask - from now on ask before each edit
 mode_auto - from now on edit without asking
 review - check my changes for bugs, without fixing them
 diff - show what has changed in the files
+map - draw a map of the project: its folders and what they define; saved: show the saved map and whether it is out of date
 commit - commit the changes that are there
 pr - open a pull request
 ci - look at the failed checks on GitHub and fix them
@@ -69,6 +70,8 @@ context - what fills the context window
 status - which model and which settings are in use; not the work
 activity - what you are doing at this moment, which step the work is at
 away - what finished, failed or waits for an answer since the user was last here
+webcall - how a web service starts work in this project
+keepalive - keep the console running when the terminal closes; the work goes on without this window
 programs - programs or servers still running in the background
 agents - list the agents
 skills - list the skills
@@ -80,6 +83,12 @@ queue_list - show the queued tasks
 queue_cancel - cancel a queued task; add its number: queue_cancel 3
 ask_me - ask one question at a time until the task is clear, then do it; the sentence is the argument
 spec_from - write a whole spec (requirements, design, tasks) from the user's sentence; the sentence is the argument
+site - a small website from a description, written after a yes; the sentence is the argument
+website_change - change the written site by words, shown as a diff first; the sentence is the argument
+website_publish - publish the written site to a repository named owner/name, after a yes; add the name: website_publish me/mysite
+image - make a picture from words with the picture provider the user chose, after a yes; the words are the argument
+copy_table - copy a table of the last answer as CSV or Markdown; add csv or md: copy_table csv
+spec_draft - turn a rough idea into a goal, what is in and out, and checks to approve first; the sentence is the argument
 queue_pause - hold a queued task, or stop a running one until it is resumed; add its number: queue_pause 3
 queue_resume - put a paused task back in the queue; add its number: queue_resume 3
 work - run the queued tasks now
@@ -116,6 +125,8 @@ model - use another model
 recipe - run a saved recipe, or show which there are; add its name if it is said: recipe release
 recipe_new - write a new recipe, a plan of steps that can be run again
 recipe_go_on - go on with the recipe that stopped, or do its failed step again
+site_learn - learn a web page task from plain steps and keep it under a name: learn this as NAME: open X, search for Y, click Z
+site_do - run a web page task learned before, for a word: do NAME for WORD
 parts - split one big goal into parts that are worked on side by side, each in its own copy
 hooks - show the agent's hooks, or switch one off or on; add off or on and its event: hooks off done
 hook_new - make a hook of the agent: run something each time it is done, asks, or changes a file
@@ -151,6 +162,10 @@ no, put the undone change back -> redo
 which request wrote line 40 of app.py? -> why
 one more time please -> retry
 what did you change? -> diff
+draw a map of the project -> map
+is my saved map of the project out of date? -> map saved
+bu projenin haritasını çiz -> map
+what did you change? -> diff
 walk me through the changes -> review_guide
 check the whole project for security problems -> scan
 bütün projeyi güvenlik için tara -> scan
@@ -165,13 +180,32 @@ is something still running? -> programs
 how far are you? -> activity
 which model is this? -> status
 what happened while I was gone? -> away
+let a web service start work here -> webcall
+bu projeyi bir web servisinden çağır -> webcall
+keep this running when I close the terminal -> keepalive
+terminal kapanınca da çalışsın -> keepalive
 ask on the side: how does the parser work? -> side
 back to the main talk -> side_back
 copy your reply -> copy
+copy the table as CSV -> copy_table csv
+tabloyu markdown olarak kopyala -> copy_table md
 pick up my Codex session -> resume_from codex
 what is waiting in the queue? -> queue_list
 hold task 3 for now -> queue_pause 3
 write the whole spec for a notes app -> spec_from
+make the goal and requirements first for a water app -> spec_draft
+make me a site for a bakery -> site
+make the site green -> website_change
+add a contact section to the site -> website_change
+publish the site to me/bakery-site -> website_publish me/bakery-site
+siteyi yayınla -> website_publish
+sitedeki başlığı yeşil yap -> website_change
+bana pastane için site yap -> site
+make a picture of a cat on a boat -> image
+bir tekne üzerinde kedi resmi çiz -> image
+turn this idea into a goal and checks: a shop for used books -> spec_draft
+bu fikri hedef ve gereksinimlere çevir: kullanılmış kitap satan bir dükkan -> spec_draft
+spec planı çıkarmadan önce hedefi yaz: bir su takip uygulaması -> spec_draft
 ask me until it is clear: add a login -> ask_me
 netleşene kadar bana sor: giriş ekle -> ask_me
 make a checkable goal for the login page -> goal
@@ -200,6 +234,10 @@ hangi tarifler var? -> recipe
 show my recipes -> recipe
 go on with the unfinished recipe -> recipe_go_on
 tarif yarıda kaldı, sürdür -> recipe_go_on
+learn this as shop: open example.com, search for cats, open the first result -> site_learn
+bunu alisveris olarak öğren: shop.example adresini aç, kedi ara -> site_learn
+do shop for dogs -> site_do
+alisveris icin kopek yap -> site_do
 make a recipe that updates the packages -> recipe_new
 add a recipe page to the food site -> none
 ask the reviewer helper to look at calc.py -> helper reviewer
@@ -384,9 +422,14 @@ Reply with one word: console or code."""
 ASK_ALWAYS = """A user wants work done regularly. Read the time and the work out of the request.
 time - the time of day as HH:MM in 24 hours; morning is 09:00, noon 12:00, evening 18:00, night 02:00 when no hour is said
 days - daily, mon-fri for working days (hafta içi), sat,sun for the weekend, or one day: mon, tue, wed, thu, fri, sat, sun
-work - what shall be done, copied from the request without the time
+work - what shall be done, copied from the request without the time; for a summary, report or check-in of what finished or waits, the work is "checkin day" (a day) or "checkin week" (a week)
 every Friday evening, update the changelog -> {"time": "18:00", "days": "fri", "work": "update the changelog"}
 her sabah 8'de testleri çalıştır -> {"time": "08:00", "days": "daily", "work": "testleri çalıştır"}
+send me a daily summary of the project at 18:00 -> {"time": "18:00", "days": "daily", "work": "checkin day"}
+every Monday at nine, tell me what got done this week -> {"time": "09:00", "days": "mon", "work": "checkin week"}
+her gün 18:00'de projenin özetini bana gönder -> {"time": "18:00", "days": "daily", "work": "checkin day"}
+her pazartesi dokuzda bu hafta ne bitti bana anlat -> {"time": "09:00", "days": "mon", "work": "checkin week"}
+hafta içi her sabah bekleyen işleri bana yaz -> {"time": "09:00", "days": "mon-fri", "work": "checkin day"}
 Reply with this JSON only."""
 
 CHECK_RECIPE = """This coding agent has recipes: saved plans of steps that it can run again. In Turkish: tarif. A user typed a request to it. What is it about?
@@ -431,12 +474,34 @@ USER_WORDS = frozenset(
     {
         "plan",
         "recipe_new",
+        "site_learn",
+        "site_do",
+        "sign_in",
+        "sign_in_done",
+        "sign_in_forget",
+        "sign_in_list",
+        "sign_in_use",
+        "sign_in_openrouter",
+        "cloud_help_vertex",
+        "cloud_help_bedrock",
+        "desk_use",
+        "pair_new",
+        "pair_list",
+        "pair_remove",
+        "pair_stop",
+        "sim_run",
+        "sim_picture",
         "helper_new",
         "skill_new",
         "queue_add",
         "remember",
         "side",
         "spec_from",
+        "spec_draft",
+        "site",
+        "website_change",
+        "website_publish",
+        "image",
         "ask_me",
     }
     | {"parts", "hook_new"}
@@ -643,6 +708,11 @@ def build(
         argument = argument.lower() if argument.lower() in EFFORTS else ""
     elif name == "style":
         argument = argument.lower() if argument.lower() in (*BUILT_IN, "off") else ""
+    elif name == "website_publish":  # The repository stands in the request, as owner/name.
+        names = re.findall(r"(?<![\w.-])([A-Za-z0-9][\w-]*/[\w.-]+)(?![\w/])", text)
+        argument = names[0] if len(names) == 1 else ""
+    elif name == "copy_table":  # The form stands in the request; CSV is what is copied otherwise.
+        argument = "md" if _says(text, "markdown") or _says(text, "md") else "csv"
     elif name == "follow":  # The number stands in the request itself.
         numbers = re.findall(r"(?<![\w.])#?(\d+)(?![\w.]*\w)", text)
         ends = argument.lower() == "stop"

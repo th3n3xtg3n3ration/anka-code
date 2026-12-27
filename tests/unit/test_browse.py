@@ -444,7 +444,7 @@ def test_only_whole_words_of_the_user_count_as_asked():
 def test_a_page_of_this_computer_gets_no_way_to_a_site_allowed_before(monkeypatch):
     given = []
 
-    def refuse(_browser, _url, _width, _inside, _stop, _result, places):
+    def refuse(_browser, _url, _width, _inside, _stop, _result, places, _cookies=()):
         given.append(set(places))
         raise RuntimeError("not started in this test")
 

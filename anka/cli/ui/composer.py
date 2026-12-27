@@ -44,7 +44,7 @@ from rich.padding import Padding
 from rich.text import Text
 
 from anka.cli import keys_console, status_line
-from anka.cli.commands import COMMAND_LIST, COMMANDS, COMMON, KEYS, find_commands
+from anka.cli.commands import COMMAND_LIST, COMMON, KEYS, find_commands, resolve_command
 from anka.cli.language import t
 from anka.cli.ui import drafts
 from anka.cli.ui.mascot import BODY_WIDTH, pixels
@@ -209,6 +209,38 @@ class AnkaCompleter(Completer):
             yield Completion(path, start_position=-len(prefix), display=f"@{path}")
 
 
+def typed_names_a_file(text: str, cursor: int, completions: Any, index: int) -> bool:
+    """Whether a file mention typed in full already names the highlighted file, or a file of the list.
+
+    Then Enter sends at once. Folders do not count: after a folder Enter goes on into it. A command
+    is never a file mention, so it keeps its own rule.
+    """
+    before = text[:cursor]
+    if not before.strip() or before.lstrip().startswith("/"):
+        return False
+    word = before.rsplit(maxsplit=1)[-1]
+    if not word.startswith("@"):
+        return False
+    typed = word[1:].lower()
+    if not typed:
+        return False
+    files = {item.text.lower() for item in completions if not item.text.endswith("/")}
+    chosen = completions[index].text.lower() if 0 <= index < len(completions) else ""
+    return typed in files or (typed == chosen and not chosen.endswith("/"))
+
+
+def typed_names_a_command(text: str, cursor: int) -> bool:
+    """Whether a slash command typed in full, with nothing after it yet, is exactly a command.
+
+    Then Enter runs that command, and a longer command that starts with the same letters is not
+    taken from the menu: "/chat" is not "/chats".
+    """
+    before = text[:cursor]
+    if not before.startswith("/") or " " in before or text[cursor:].strip():
+        return False
+    return resolve_command(before) is not None
+
+
 @lru_cache(maxsize=None)
 def _style(_theme: str) -> Style:
     """Return the styles for the palette in use."""
@@ -264,6 +296,8 @@ class TerminalComposer:
     """The input box, its keys, its completion list, and the status line."""
 
     MENU_ROWS = 8
+    # A still screen (the plain_text setting) shows one mark, not a turning one; Screen sets it.
+    still = False
 
     def __init__(
         self,
@@ -283,6 +317,9 @@ class TerminalComposer:
     ) -> None:
         self.state = state
         self.vim = vim
+        # Reading an answer aloud: while it goes on, any key stops it and goes on as usual.
+        self.reading_now: Callable[[], bool] = lambda: False
+        self.stop_reading: Callable[[], None] = lambda: None
         # The user's own keys (anka.cli.keys_console) and status line fields; None is the default.
         self.keys: Dict[str, str] = dict(keys or {})
         self.status_fields: Optional[List[str]] = (
@@ -409,7 +446,7 @@ class TerminalComposer:
         )
         detail = clip(status.detail, max(0, room - used - cell_len(title) - 4))
         gap = max(0, room - used - cell_len(title) - cell_len(detail) - 2)
-        turning = FRAMES[int(time.monotonic() * 10) % len(FRAMES)]
+        turning = "…" if self.still else FRAMES[int(time.monotonic() * 10) % len(FRAMES)]
         mark, style = {
             "happy": ("✓", "class:good"),
             "sad": ("✗", "class:bad"),
@@ -499,7 +536,13 @@ class TerminalComposer:
             left = "  ".join([*states, " · ".join([*waiting, *filling]) or model])
             return self._line_parts(left, mode, "", state.mode)
         left = "  ".join([*states, mode])
-        return self._line_parts(left, " · ".join([*waiting, *filling, model]), hint, state.mode)
+        # A long model name is cut with "…" to the room left, rather than pushed off the line.
+        before = " · ".join([*waiting, *filling])
+        room = self._room() - cell_len(left) - cell_len(before) - (3 if before else 0) - 1
+        if cell_len(model) > max(room, 0):
+            model = clip(model, max(room, 0))  # One column stays free between the two sides.
+        right = " · ".join(part for part in (before, model) if part)
+        return self._line_parts(left, right, hint, state.mode)
 
     def _line_parts(self, left: str, right: str, hint: str, mode: str) -> StyleAndTextTuples:
         if not left and not right:
@@ -718,16 +761,46 @@ class TerminalComposer:
         bindings = KeyBindings()
         buffer = self.buffer
 
+        # Added first, so that the keys with their own binding keep it. The key is given back to the
+        # box once the reading has stopped, so it is not eaten.
+        @bindings.add("<any>", filter=Condition(lambda: self.reading_now()), eager=True)
+        def _stop_reading(event) -> None:
+            self.stop_reading()
+            event.key_processor.feed(event.key_sequence[0], first=True)
+
         @bindings.add("enter")
         def _enter(_event) -> None:
-            if not self._accept_completion():
+            state = buffer.complete_state
+            if (
+                state is not None
+                and state.completions
+                and typed_names_a_file(
+                    buffer.text,
+                    buffer.cursor_position,
+                    state.completions,
+                    state.complete_index or 0,
+                )
+            ):
+                buffer.cancel_completion()
+                self._submit()
+                return
+            exact = typed_names_a_command(buffer.text, buffer.cursor_position)
+            if exact:
+                buffer.cancel_completion()  # The exact name stays, whatever the menu highlights.
+            elif not self._accept_completion():
                 self._submit()
                 return
             name, separator, _argument = buffer.text.partition(" ")
-            command = COMMANDS.get(name)
+            command = resolve_command(name)
             if command is None:  # A file mention: the sentence goes on.
                 buffer.insert_text(" ")
-            elif not command.usage or (separator and "…" not in command.usage):
+            elif (
+                not command.usage
+                or (
+                    exact and command.usage.startswith("[")
+                )  # Typed in full, words optional: run it.
+                or (separator and "…" not in command.usage)
+            ):
                 self._submit()
             else:
                 buffer.insert_text(" ")

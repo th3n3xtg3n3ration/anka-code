@@ -12,6 +12,7 @@ from anka.models.adapters.chat_format import chat_messages, chat_tools, read_too
 from anka.models.adapters.http import (
     EmptyReplyError,
     ProviderError,
+    _request_json,
     get_json,
     post_json,
     post_json_now,
@@ -25,7 +26,47 @@ logger = logging.getLogger("anka.models.adapters.local_ollama")
 
 
 # Many tools write local models as "ollama/qwen3:4b"; Ollama itself does not.
+# Ollama frees a model this long after its last request, so memory comes back by itself.
+KEEP_ALIVE = "10m"
 LOCAL_PREFIX = "ollama/"
+# Only this machine: a completion sent to another host would leave the computer.
+LOCAL_HOST = "http://localhost:11434"
+
+
+def load_model(model: str, host: str, timeout: float = 120.0) -> bool:
+    """Ask the server to load a model with no prompt: no answer and no cost; False if it failed."""
+    payload = {
+        "model": model.removeprefix(LOCAL_PREFIX),
+        "prompt": "",
+        "stream": False,
+        "keep_alive": KEEP_ALIVE,
+    }
+    try:
+        _request_json(f"{host.rstrip('/')}/api/generate", {}, payload, timeout)
+    except ProviderError:
+        return False
+    return True
+
+
+def complete_once(model: str, prompt: str, timeout: float = 2.0, max_tokens: int = 48) -> str:
+    """One short answer from a model on this computer, not streamed and kept nowhere.
+
+    Only the local server is asked; thinking is off, so the time goes into the answer. Returns
+    "" when the server does not answer in time or refuses.
+    """
+    payload = {
+        "model": model.removeprefix(LOCAL_PREFIX),
+        "prompt": prompt,
+        "stream": False,
+        "think": False,
+        "keep_alive": KEEP_ALIVE,
+        "options": {"temperature": 0, "num_predict": max_tokens, "stop": ["\n\n"]},
+    }
+    try:
+        reply = _request_json(f"{LOCAL_HOST}/api/generate", {}, payload, timeout)
+    except (ProviderError, OSError, ValueError, TypeError):
+        return ""
+    return str(reply.get("response") or "")
 
 
 def list_local_models(host: str = "http://localhost:11434", timeout: float = 5.0) -> List[str]:

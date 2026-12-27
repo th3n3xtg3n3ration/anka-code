@@ -217,6 +217,9 @@ def proof_card(
     pages = (found.get("kept_tests") or {}).get("results") or []
     if pages:  # Said only when the project keeps such tests and a page changed.
         items += _pages_items(pages)
+    site = found.get("site_check")
+    if site:  # One quiet line; nothing more when all is well but "Site checked".
+        items.append(_site_item(site))
 
     if changed is None:
         items.append(_item("changed_tests", NOT_CHECKED, t("Tests that were changed")))
@@ -243,6 +246,17 @@ def proof_card(
         if isinstance(item, dict)
     ]
     return {"items": items, "command": last, "choices": [c.shown() for c in from_dicts(decided)]}
+
+
+def _site_item(site: Dict[str, Any]) -> Dict[str, Any]:
+    """The site check's head line, with the first picture of a problem kept beside it (a file path)."""
+    if site.get("status") != "ok":
+        return _item("site_check", INFO, str(site.get("summary") or ""))
+    state = WARNING if site.get("problems") or site.get("cut_short") else OK
+    item = _item("site_check", state, str(site.get("summary") or ""))
+    if site.get("pictures"):
+        item["picture"] = str(site["pictures"][0])
+    return item
 
 
 def _pages_items(results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, Optional, Sequence, Tuple
 
+from anka.cli.language import t
 from anka.github import GitHubError, _run
 from anka.workspace import remove_tree
 
@@ -218,7 +219,7 @@ def sandbox_shell() -> Shell:
         finally:
             remove_tree(scratch)
         if result.returncode is None or result.timed_out:
-            raise RuntimeError("the command did not end")  # No result is no news.
+            raise RuntimeError(t("the command did not end"))  # No result is no news.
         return result.returncode, result.output
 
     return run_once

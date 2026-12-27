@@ -153,7 +153,7 @@ def run_screen(
 ) -> None:
     """Serve the screen until Ctrl+C; with ``open_browser`` the address opens in the browser."""
     if port and not _is_free_port(port):
-        raise OSError(f"Port {port} is already in use on {LOOPBACK_HOST}")
+        raise OSError(t("Port {port} is already in use on {host}", port=port, host=LOOPBACK_HOST))
     server = ScreenServer(workspace, port=port)
     echo(t("Anka screen for {path}", path=str(server.data.workspace)))
     echo(t("Open: {url}", url=server.url()))

@@ -24,7 +24,18 @@ CORE = frozenset(
 )
 # No request calls for "note_choice": a small model has enough to do with the work itself.
 OPTIONAL = frozenset(
-    {"delete_file", "rename_symbol", "fetch_url", "browse", "ask_user", "note_choice", "anka_help"}
+    {
+        "delete_file",
+        "rename_symbol",
+        "fetch_url",
+        "browse",
+        "ask_user",
+        "note_choice",
+        "anka_help",
+        "edit_files",
+        "rewrite_code",
+        "read_batch",
+    }
 )
 # What in the request, in English or Turkish, calls for an optional tool.
 ASKS = {
@@ -50,6 +61,24 @@ ASKS = {
         r"\banka\b(?![/.\\])|(?:^|\s)/[a-z][a-z-]*(?=$|[\s.,;:!?)])", re.IGNORECASE
     ),
     "ask_user": re.compile(r"\?|\b(?:which|choose|ask|hangi\w*|sor\w*|seç\w*)\b", re.IGNORECASE),
+    # Several reads at once, in one step.
+    "read_batch": re.compile(
+        r"\b(?:several|multiple|many|at once|together|all of|each of)\b[^.?!]{0,40}"
+        r"\b(?:files|reads?|functions|modules)\b|birkaç|bir seferde|hepsini oku\w*",
+        re.IGNORECASE,
+    ),
+    # Code of one shape, found and rewritten by its structure.
+    "rewrite_code": re.compile(
+        r"\b(?:rewrite\w*|refactor\w*|pattern\w*|shape|every (?:call|use|usage|occurrence)s?"
+        r"|all (?:the )?(?:calls|uses|usages)|yeniden yaz\w*|kalıp\w*|desen\w*)\b",
+        re.IGNORECASE,
+    ),
+    # Several files at once: a plural, or a count of files.
+    "edit_files": re.compile(
+        r"\b(?:several files|all (?:the )?files|many files|each file|every file"
+        r"|dosyalar\w*|birkaç dosya\w*|tüm dosya\w*|hepsini|her dosya\w*)\b",
+        re.IGNORECASE,
+    ),
 }
 
 

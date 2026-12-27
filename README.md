@@ -94,7 +94,7 @@ installs what it needs after asking.
 - Needs no commands: "how much did I spend?", "keep at it until the tests pass", "plan it first".
 - Listens while it works. Type at any time; Anka reads it at its next step. `/side` asks beside it.
 - Says what it found and what comes next. One line per step; `Ctrl+T` shows the rest.
-- Speaks eleven languages; `/language` switches.
+- Speaks eleven languages; `/language` switches. `/voice` takes spoken requests with a speech program on your computer.
 - Takes pictures and PDF files: drop them into the terminal, or press `Ctrl+V`.
 
 **It checks itself**
@@ -139,16 +139,21 @@ installs what it needs after asking.
   `anka review` reviews a pull request.
 - "Look after my pull request" repairs its failed checks and answers new review comments until it is
   merged, never merges itself, and pushes only its own commits.
-- `anka phone` shows the work on your phone at home, and stops it. `/away` tells what you missed.
+- "Try the site" starts your project in the background, opens its pages, presses the buttons, and says what is
+  broken, with pictures. You see its pointer, and can take the page over at any time.
+- "Connect my phone" shows the work on your phone at home; you decide whether it may also write. `/away` tells what you missed.
+- `/sessions` lets open conversations hand each other work and ask questions. `/crew` puts several helpers on one aim.
+- `anka keep` leaves the console running when you close the terminal; `anka attach` shows it again.
+- Takes work from Slack, Discord, Teams and Telegram, only from the people you name.
 - Up to four sub-agents take whole tasks at the same time, and others answer questions while the work
   goes on. A fresh copy of the project sets itself up first.
 
 **It fits in**
 
-- Models: Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, Ollama, or any server that speaks the
+- Models: Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, Bedrock, Vertex, Ollama, or any server that speaks the
   OpenAI protocol. Free sources take over from each other; paid ones only if you name them.
-- Your own cloud: "connect to Lagari" lets Anka read your Lagari Core projects and prepare plans that you
-  approve there.
+- Your own cloud: "connect to Lagari" lets Anka read your Lagari Core projects, prepare plans that you
+  approve there, and start, watch and stop jobs.
 - MCP servers from a sentence, plugins (`anka plugin add owner/repo`), skills, your own agents, and hooks.
 - [VS Code](editors/vscode), scripts (`anka run --json`), and a REST API.
 - `anka bench` measures which model is good enough for you, and compares Anka with other agents.

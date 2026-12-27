@@ -3,6 +3,49 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.40.0 (2026-12-28)
+
+New for you:
+
+- **It tries your site for you.** "Try the site": Anka finds how the project starts, starts it in the background after
+  your yes, opens every page, presses the buttons, fills the forms with made-up data and says what is broken, with a
+  picture. Its own mouse pointer shows where it is; yours never moves. You can pause it, take the page over, and give
+  it back.
+- **Learn a page once.** Show the steps of a page task in plain words with `/site`; Anka keeps them as a recipe and runs
+  them again.
+- **Conversations that work together.** `/sessions` lists every open conversation of the console and the window. Hand
+  one a job, ask it something, or send to all; what comes from another conversation is a note, never an order.
+- **Go on without the terminal.** `anka keep` leaves the console running when you close it, `anka attach` shows it again.
+  Jobs can run on your own computers over SSH, and the change comes back to be looked at.
+- **From your phone.** "Connect my phone" opens a page on your home network: read, and after your yes write requests. Answers from the phone are off until you allow them, and then only for harmless questions.
+- **Slack, Discord, Teams and Telegram** take work from the people you name, each in the folder you gave them.
+- **Voice** on this computer: speak a request, have answers read aloud. Nothing goes to a server.
+- **Answers you can click.** Charts, maps of the project, small pages and the views of tool servers open under the answer
+  or in a window of their own, with no network and no files. When the files behind a page changed, it offers to draw it again.
+- **Split window, full screen and replay.** Two conversations side by side; every browser step can be looked at again.
+- **Helpers from other makers.** A helper can run another coding agent you have installed, always in a copy.
+- **A crew.** Several helpers share one aim and may ask one another; a timer can look for marked lines and propose work.
+- **Your company's rules.** Rules on the computer or signed by the company hold everywhere, and a log shows when it was
+  changed afterwards.
+- **Lagari Core runs jobs.** Start, watch, answer and stop an agent's job in your own cloud. Plans are still approved
+  only there.
+- **Publish and share after a yes**: a folder as a GitHub page, a conversation as an unlisted link, notes and settings
+  through a folder of yours.
+- **More models**: Amazon Bedrock, Google Vertex, signing in to OpenRouter instead of pasting a key, and
+  `/model auto`, which picks a free or local model for each request and never a paid one.
+- **Change code by its shape** in Python, JavaScript, Go, Java, Rust and C#, and several files with one question.
+
+Better:
+
+- A question about a file shows every change before the yes; a wrong step can be taken back also in added folders.
+- An outside program that connects to Anka is paired once and holds only the rights you gave.
+- Three color themes in the window, and a preview of Word and PowerPoint files.
+- More errors are said in your language.
+- `plain_text` writes the console for screen readers.
+- Add-ons with a name close to a known one, and packages known as bad, are named before they are installed.
+- Plain http is refused for tool servers, except on your own network after a yes.
+- Bedrock, Vertex, the chat apps and real SSH hosts were tried only against stand-ins; `docs/limits.md` says which.
+
 ## 0.39.0 (2026-12-27)
 
 New for you:

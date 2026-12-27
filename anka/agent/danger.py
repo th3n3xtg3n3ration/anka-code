@@ -8,11 +8,13 @@ command that only mentions a dangerous one, such as ``echo "rm -rf /"``, is no m
 
 from __future__ import annotations
 
+import base64
 import itertools
 import os
 import re
+import time
 from pathlib import Path
-from typing import Iterable, List, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from urllib.parse import unquote, urlsplit
 
 from anka.agent.policy import take_apart
@@ -278,12 +280,38 @@ def refusal(command: str, cwd: Optional[str] = None, home: Optional[str] = None)
                 return said
         if reason:
             return _said(reason)
+        remote = _sent_by_ssh(words)
+        if remote:
+            # What another computer is told to do is held to the same line; its folders start at home.
+            said = refusal(remote, None, home)
+            if said:
+                return said
     for target in taken.outputs:
         if DISK.match(target.replace("\\", "/")) or "physicaldrive" in target.lower():
             return _said(DEVICE_REASON)
     if _fork_bomb(text):
         return _said(FORK_REASON)
     return ""
+
+
+# Options of ssh that take a value of their own, so that the host is not mistaken for one.
+SSH_VALUES = set("BbcDEeFIiJLlmOoPpQRSWw")
+
+
+def _sent_by_ssh(words: Sequence[str]) -> str:
+    """The command an ssh line runs on the other computer, or an empty text."""
+    if not words or _name(words[0]).partition(".")[0] != "ssh":
+        return ""
+    rest = [str(word) for word in words[1:]]
+    while rest and rest[0].startswith("-") and len(rest[0]) > 1:
+        option = rest.pop(0)
+        if option == "--":
+            break
+        # "-p 22" and "-tp 22" take the next word; "-p22" holds its value itself.
+        found = next((i for i, c in enumerate(option[1:], 1) if c in SSH_VALUES), 0)
+        if found and found == len(option) - 1 and rest:
+            rest.pop(0)
+    return " ".join(rest[1:])
 
 
 def _said(reason: str) -> str:
@@ -303,16 +331,54 @@ def _fork_bomb(command: str) -> bool:
 # Commands that /undo cannot take back -----------------------------------------
 
 
-def undoable(command: str) -> str:
-    """What the command destroys that /undo cannot take back, or an empty text."""
+def undoable(command: str, root: Optional[str] = None) -> str:
+    """What the command destroys that /undo cannot take back, or an empty text.
+
+    /undo only reaches files of the project. A removal of anything outside it, or of a path
+    that leaves it with "..", is named too; with no project folder known, every absolute
+    path counts.
+    """
     taken = take_apart(command)
+    home = str(Path.home()).replace("\\", "/")
     for words in taken.tried:
-        found = _undoable(words)
+        remote = _sent_by_ssh(words)
+        found = (
+            _undoable_there(remote)
+            if remote
+            else _undoable(words) or _removes_outside(words, root, home)
+        )
         if found:
             return found
     databases = any(words and _name(words[0]) in DATABASES for words in taken.simple)
     if databases and any(_drops(word) for group in taken.simple for word in group):
         return "DROP TABLE or TRUNCATE"
+    return ""
+
+
+def _undoable_there(command: str) -> str:
+    """The same for a command on another computer, where /undo reaches no file at all."""
+    for words in take_apart(command).tried:
+        if words and _name(words[0]) in REMOVERS_OF_FILES:
+            return f"{_name(words[0])} on another computer"
+    return undoable(command)
+
+
+REMOVERS_OF_FILES = {"rm", "rmdir", "unlink", "del", "erase", "rd", "remove-item"}
+
+
+def _removes_outside(words: Sequence[str], root: Optional[str], home: str) -> str:
+    """A removal of a path that is not inside the project folder, or empty."""
+    if not words or _name(words[0]) not in REMOVERS_OF_FILES:
+        return ""
+    project = (root or "").replace("\\", "/").rstrip("/")
+    for word in _operands(words):
+        path = _resolved(word, None, home)
+        if path.split("/")[0] == "..":
+            return f"{_name(words[0])} outside the project"
+        if not (path.startswith("/") or re.match(r"^[A-Za-z]:", path)):
+            continue  # Relative to the project folder, where /undo reaches.
+        if not project or not (path == project or path.startswith(project + "/")):
+            return f"{_name(words[0])} outside the project"
     return ""
 
 
@@ -355,13 +421,95 @@ def _undoable_git(sub: Sequence[str], options: Sequence[str]) -> str:
     return ""
 
 
+# Tools of other programs whose names say a step cannot be taken back ---------
+
+IRREVERSIBLE_WORDS = {
+    "delete",
+    "remove",
+    "destroy",
+    "drop",
+    "purge",
+    "erase",
+    "wipe",
+    "publish",
+    "send",
+    "overwrite",
+    "truncate",
+    "revoke",
+    "terminate",
+    "push",
+}
+
+
+def irreversible_tool(name: str) -> str:
+    """The word in a tool's name that says it cannot be taken back, or an empty text.
+
+    "deleteFile" and "send_message" are both read; "list_files" is not.
+    """
+    spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", str(name)).lower()
+    for word in re.split(r"[^a-z]+", spaced):
+        if word in IRREVERSIBLE_WORDS:
+            return word
+    return ""
+
+
 # Addresses that carry data ----------------------------------------------------
 
 
-def address_reason(url: str) -> str:
+MIN_SECRET_CHARS = 8  # Shorter saved values ("test", "1234") would match ordinary addresses.
+
+
+def _texts_of(url: str) -> List[str]:
+    """The address as it may be written: plain, decoded once, and decoded twice."""
+    once = unquote(url)
+    return [url, once, unquote(once)]
+
+
+def _encoded_forms(value: str) -> List[str]:
+    """How a value may stand in an address: plain, or in base64 (standard and url-safe)."""
+    raw = value.encode("utf-8")
+    forms = [value]
+    for encoded in (base64.b64encode(raw), base64.urlsafe_b64encode(raw)):
+        text = encoded.decode("ascii").rstrip("=")
+        if len(text) >= MIN_SECRET_CHARS:
+            forms.append(text)
+    return forms
+
+
+def _holds(url: str, values: Iterable[str], minimum: int) -> bool:
+    texts = _texts_of(url)
+    for value in values:
+        if len(value) < minimum:
+            continue
+        if any(form in text for form in _encoded_forms(value) for text in texts):
+            return True
+    return False
+
+
+def address_secret(url: str, known: Iterable[str] = ()) -> str:
+    """Why an address holds one of the saved secrets (8 characters or more), which is refused.
+
+    The value may be plain, percent-encoded twice, or in base64. A secret-looking pattern is
+    asked about instead, and a shorter saved value is only asked about (see short_secret).
+    """
+    if _holds(url, known, MIN_SECRET_CHARS):
+        return t("the address holds a saved secret; it is refused, not sent to the site")
+    return ""
+
+
+def short_secret(url: str, known: Iterable[str] = ()) -> str:
+    """Why an address holds a short saved value: asked about, never refused on its own."""
+    short = [value for value in known if value and len(value) < MIN_SECRET_CHARS]
+    if short and _holds(url, short, 1):
+        return t("the address holds a short saved value, which would be sent to the site")
+    return ""
+
+
+def address_reason(url: str, private: Iterable[str] = ()) -> str:
     """Why an address would send data to a site, or an empty text.
 
-    The path, query and fragment are read: a key or token in them, or a long encoded lump.
+    The path, query and fragment are read: a key or token in them, a long encoded lump, or a
+    word that stands in a file the user keeps private (``private``, from ``private_words``).
     """
     parts = urlsplit(url)
     tail = f"{parts.path}?{parts.query}#{parts.fragment}"
@@ -370,7 +518,101 @@ def address_reason(url: str) -> str:
         return t("the address holds a secret, which would be sent to the site")
     if LONG_LUMP.search(tail):
         return t("the address holds a long encoded lump of data, which would be sent to the site")
+    lowered = unquote(url).lower()
+    if any(word in lowered for word in private):
+        return t("the address holds words of a private file, which would be sent to the site")
     return ""
+
+
+PRIVATE_WORD = re.compile(r"[A-Za-z0-9_\-]{8,}")
+MAX_PRIVATE_FILES = 200
+MAX_PRIVATE_BYTES = 256 * 1024
+MAX_PRIVATE_WORDS = 2000
+# The words are kept while the files keep their time and size.
+SECRET_LIST_SECONDS = 60.0
+_WORDS: Dict[str, Tuple[Tuple[Tuple[str, int, int], ...], List[str]]] = {}
+_SECRETS: Dict[str, Any] = {"names": None, "at": 0.0, "values": []}
+
+
+def _looks_like_a_value(word: str) -> bool:
+    """A word that is a key, a token or an id, not an ordinary word: digits with letters, or
+    mixed case inside. Plain lower-case or capitalised words and names with only capitals and
+    underscores (DATABASE_URL) are not."""
+    if len(word) < MIN_SECRET_CHARS:
+        return False
+    has_digit = any(c.isdigit() for c in word)
+    has_letter = any(c.isalpha() for c in word)
+    mixed = any(c.islower() for c in word[1:]) and any(c.isupper() for c in word[1:])
+    return (has_digit and has_letter) or mixed
+
+
+def _private_file_list(root: Path, patterns: List[str]) -> List[Path]:
+    # Not kept for a while: a private file made a moment ago must count at once.
+    files = [p for p in locked_paths(root, patterns)[:MAX_PRIVATE_FILES] if p.is_file()]
+    return files
+
+
+def private_words(root: Path) -> List[str]:
+    """Words of the project files the user keeps private that look like values, lower case.
+
+    Only values count: keys, tokens, ids and mixed-case strings; never names such as
+    DATABASE_URL, nor plain words such as "authentication". The project's own name is left out.
+    Words are kept while the files keep their time and size, so a fetch rarely reads a file.
+    """
+    from anka import private_files
+
+    patterns = list(private_files.patterns_for(root))
+    files = _private_file_list(root, patterns)
+    signature = tuple((str(p), *_stat_of(p)) for p in files)
+    kept = _WORDS.get(str(root))
+    if kept is not None and kept[0] == signature:
+        return kept[1]
+    own = root.name.lower()
+    words: set = set()
+    for path in files:
+        try:
+            with path.open("rb") as handle:
+                text = handle.read(MAX_PRIVATE_BYTES).decode("utf-8", "ignore")
+        except OSError:
+            continue
+        for word in PRIVATE_WORD.findall(text):
+            if _looks_like_a_value(word) and word.lower() != own:
+                words.add(word.lower())
+        if len(words) >= MAX_PRIVATE_WORDS:
+            break
+    found = sorted(words)[:MAX_PRIVATE_WORDS]
+    _WORDS[str(root)] = (signature, found)
+    return found
+
+
+def _stat_of(path: Path) -> Tuple[int, int]:
+    try:
+        info = path.stat()
+        return info.st_mtime_ns, info.st_size
+    except OSError:
+        return 0, 0
+
+
+def saved_secret_values() -> List[str]:
+    """The values of the secrets saved, or none if unreadable; kept for a minute by names.
+
+    An unreadable store gives nothing here; the pattern check in ``address_secret`` still runs.
+    """
+    from anka.agent import vault
+
+    now = time.monotonic()
+    try:
+        names = vault.names()
+        if not names:
+            return []
+        key = tuple(names)
+        if _SECRETS["names"] == key and now - _SECRETS["at"] < SECRET_LIST_SECONDS:
+            return list(_SECRETS["values"])
+        values = list(vault.values(names).values())
+    except vault.VaultError:
+        return []
+    _SECRETS.update(names=key, at=now, values=values)
+    return list(values)
 
 
 # Folders that are never written to ---------------------------------------------

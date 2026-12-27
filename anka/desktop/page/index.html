@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!-- Copyright 2026 The Anka Code Authors -->
 <!-- SPDX-License-Identifier: MIT -->
-<html lang="en" data-appearance="__APPEARANCE__">
+<html lang="en" data-appearance="__APPEARANCE__" data-theme="__THEME__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -45,12 +45,24 @@
 <button type="button" class="segment-button" data-look="light" aria-pressed="false" data-t="appearance_light"></button>
 </span>
 </div>
+<div class="menu-row themes" role="group" aria-labelledby="look-label">
+<button type="button" class="theme-swatch" data-theme="kor" aria-pressed="false"><span class="theme-dot"></span><span data-t="theme_standard"></span></button>
+<button type="button" class="theme-swatch" data-theme="gece" aria-pressed="false"><span class="theme-dot"></span><span data-t="theme_gece"></span></button>
+<button type="button" class="theme-swatch" data-theme="orman" aria-pressed="false"><span class="theme-dot"></span><span data-t="theme_orman"></span></button>
+<button type="button" class="theme-swatch" data-theme="kum" aria-pressed="false"><span class="theme-dot"></span><span data-t="theme_kum"></span></button>
+</div>
 <button type="button" class="menu-item" id="page-item" data-t="point_title"></button>
+<button type="button" class="menu-item" id="map-item" data-t="map_title"></button>
+<button type="button" class="menu-item" id="cloud-item" data-t="cloud_title" hidden></button>
+<button type="button" class="menu-item" id="plugins-item" data-t="plugins_title"></button>
+<button type="button" class="menu-item" id="watch-item" data-t="watch_title"></button>
+<button type="button" class="menu-item" id="split-item" data-t="split_title"></button>
 <button type="button" class="menu-item" id="settings-item" data-t="settings"></button>
 <p class="info" id="queue-line"></p>
 <p class="info" id="cost-line"></p>
 <fieldset class="where" id="where" hidden></fieldset>
 </section>
+<div class="panes" id="panes">
 <main class="work" id="work">
 <p class="banner" id="banner" role="status" hidden></p>
 <div class="window-note" id="window-note" role="status" hidden>
@@ -58,6 +70,7 @@
 <div class="note-actions" id="note-actions"></div>
 </div>
 <header class="work-head" id="head"></header>
+<section class="board" id="board" data-tl="board_title" hidden></section>
 <div class="body" id="body" tabindex="-1" aria-live="polite"><p class="loading">Loading...</p></div>
 <div class="detail" id="detail" hidden></div>
 <div class="foot" id="foot">
@@ -74,7 +87,9 @@
 <button type="button" class="row-btn plus" id="plus-button" aria-haspopup="menu" aria-expanded="false" data-tl="add_menu"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg></button>
 <button type="button" class="row-btn mode" id="mode-button" aria-haspopup="menu" aria-expanded="false"></button>
 <span class="grow"></span>
-<!-- A microphone goes here once voice input exists. It is shown only where voice input works. -->
+<!-- The microphone: shown only where voice input works (see app.js showMic). -->
+<button type="button" class="row-btn quiet" id="quiet-stop" hidden data-tl="voice_quiet"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="12" height="12"><rect x="4" y="4" width="8" height="8" rx="1" fill="currentColor"></rect></svg></button>
+<button type="button" class="row-btn mic" id="mic-button" hidden aria-pressed="false" data-tl="voice_mic"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16"><rect x="6" y="2" width="4" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"></rect><path d="M4 8a4 4 0 0 0 8 0M8 12v2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path></svg></button>
 <button type="button" class="row-btn model" id="model-button" aria-haspopup="dialog"></button>
 <button type="submit" class="go" id="send" data-tl="send">
 <svg id="go-send" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
@@ -86,6 +101,7 @@
 </div>
 </div>
 </main>
+</div>
 <div class="scrim" id="scrim" hidden></div>
 <section class="sheet" id="aside" role="dialog" aria-modal="true" aria-labelledby="aside-title" tabindex="-1" hidden>
 <header class="sheet-head">

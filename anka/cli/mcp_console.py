@@ -24,6 +24,7 @@ from rich.text import Text
 
 from anka.agent.mcp import McpServer
 from anka.agent.mcp_known import KNOWN, known_entry
+from anka.agent.mcp_oauth import private_host
 from anka.agent.packages import review_command
 from anka.cli import settings as file_settings
 from anka.cli.config.manager import McpServerConfig
@@ -73,11 +74,15 @@ class Draft:
     headers: Dict[str, str] = field(default_factory=dict)
     env: Dict[str, str] = field(default_factory=dict)
     reads: List[str] = field(default_factory=list)
+    # The user said yes to plain http on their own network for this one server.
+    plain_home: bool = False
 
     def settings(self) -> Dict[str, Any]:
         """The block the settings file keeps: only what is not empty."""
         if self.url:
             data: Dict[str, Any] = {"url": self.url}
+            if self.plain_home:
+                data["plain_home"] = True
             if self.headers:
                 data["headers"] = dict(self.headers)
             return data
@@ -165,6 +170,8 @@ def _words(body: str) -> List[str]:
 
 
 def _from_known(entry: Any, rest: Sequence[str]) -> Draft:
+    if entry.takes_address:
+        return _from_known_address(entry, rest)
     if not entry.takes_paths:
         if rest:
             raise RuntimeError(t("{name} takes no words after its name.", name=entry.name))
@@ -190,6 +197,31 @@ def _from_known(entry: Any, rest: Sequence[str]) -> Draft:
         if not os.path.isdir(folder):
             raise RuntimeError(t("{path} is not a folder.", path=printable(folder)))
     return Draft(name=entry.name, command=entry.command, args=[*entry.args, *folders])
+
+
+def _from_known_address(entry: Any, rest: Sequence[str]) -> Draft:
+    """A server on the user's own address: one http or https address, then the maker's path."""
+    if len(rest) != 1 or not re.fullmatch(r"https?://\S+", rest[0]):
+        raise RuntimeError(
+            t(
+                "Give the address of your {name}, such as {example}.",
+                name=entry.name,
+                example=f"/mcp add {entry.name} http://homeassistant.local:8123",
+            )
+        )
+    address = rest[0].rstrip("/")
+    if not address.endswith(entry.path):
+        address += entry.path
+    if address.startswith("http://"):
+        if not private_host(address):
+            raise RuntimeError(
+                t(
+                    "Plain http is only for an address on your own network, such as {example}.",
+                    example="http://homeassistant.local:8123",
+                )
+            )
+        return Draft(name=entry.name, url=address, plain_home=True)
+    return Draft(name=entry.name, url=address)
 
 
 def _from_json(body: str) -> Draft:
@@ -370,7 +402,9 @@ async def command(shell: Any, argument: str) -> bool:
     """Run /mcp add, list, remove or restart NAME; False for the forms that stay as they were."""
     verb, _, rest = argument.partition(" ")
     rest = rest.strip()
-    if verb == "add" and rest:
+    if verb == "add" and rest.startswith("again "):
+        await _again(shell, rest[len("again ") :].strip())
+    elif verb == "add" and rest:
         await _add(shell, rest)
     elif verb == "add":
         raise RuntimeError(t("Usage: {usage}", usage=ADD_USAGE))
@@ -387,6 +421,22 @@ async def command(shell: Any, argument: str) -> bool:
     return True
 
 
+async def _again(shell: Any, name: str) -> None:
+    """Connect a server of the user's own network again, after the plain http rule: one question."""
+    server = shell.cfg.mcp_servers.get(name)
+    if server is None:
+        raise RuntimeError(t("No server named {name}.", name=printable(name)))
+    if not server.url.startswith("http://") or not private_host(server.url):
+        raise RuntimeError(
+            t(
+                "{name} is not plain http on your own network, so there is nothing to answer.",
+                name=name,
+            )
+        )
+    draft = Draft(name=name, url=server.url, headers=dict(server.headers), plain_home=True)
+    await _ask_and_write(shell, draft, replace=True)
+
+
 async def _add(shell: Any, text: str, name: str = "") -> None:
     draft = parse(text, shell.root_path)
     if name:  # Named by the caller, such as a skill; a name inside the text does not count.
@@ -395,14 +445,23 @@ async def _add(shell: Any, text: str, name: str = "") -> None:
         raise RuntimeError(
             t("There is a server named {name} already. /mcp remove {name} first.", name=draft.name)
         )
+    await _ask_and_write(shell, draft, replace=False)
+
+
+async def _ask_and_write(shell: Any, draft: Draft, replace: bool) -> None:
     path = shell.config_mgr.global_config_path
-    before, after = file_settings.plan_server(path, draft.name, draft.settings())
+    text = None
+    if replace:  # The old block goes first, so that the file keeps one block for the name.
+        _, text = file_settings.plan_server(path, draft.name, None)
+    before, after = file_settings.plan_server(path, draft.name, draft.settings(), text=text)
     shown = _shown(draft, shell.root_path)
     if not await _yes(shell, t("Add the server {name}?", name=draft.name), shown):
         shell.console.print(Text(t("Nothing was added."), LOOK.muted))
         return
     file_settings.write_text(path, after)
     shell._reload_settings("mcp_servers")
+    if replace and shell.mcp.server(draft.name) is not None:
+        await shell.mcp.drop(draft.name)
     server = await shell.mcp.add(draft.name, McpServerConfig(**draft.settings()))
     shell.console.print(
         Text(t("Added {name}. It is kept in {file}.", name=draft.name, file=str(path)), LOOK.good)
@@ -415,6 +474,8 @@ def _shown(draft: Draft, root: Path) -> List[str]:
     lines: List[str] = []
     if draft.url:
         lines.append(t("Address: {url}", url=printable(draft.url)))
+        if draft.plain_home:  # The one question says so: nothing on this address is encrypted.
+            lines.append(t("Plain http: the traffic is not encrypted; only on your own network."))
     else:
         command = " ".join([draft.command, *draft.args])
         lines.append(t("Program: {command}", command=printable(command)))
@@ -498,7 +559,7 @@ def _show(shell: Any, servers: Sequence[McpServer]) -> None:
         if good:
             status = counted(len(server.tools), "{count} tool", "{count} tools")
         else:
-            status = printable(server.error or t("ended"))
+            status = printable(server.error_shown or server.error or t("ended"))
         shell.console.print(
             Text.assemble(
                 ("✓ " if good else "✗ ", LOOK.good if good else LOOK.bad),

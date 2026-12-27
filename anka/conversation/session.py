@@ -57,7 +57,13 @@ class ConversationTurn:
     cost_usd: float = 0.0
     # The choices Anka made for the user in this turn; see anka/agent/choices.py.
     choices: List[Dict[str, Any]] = field(default_factory=list)
+    # Other answers to the same request, kept in place by /retry; never sent to the model.
+    variants: List[str] = field(default_factory=list)
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+
+# The colours a pinned conversation can carry; the file of a pin holds one of these words.
+PIN_COLOURS = ("red", "green", "blue", "yellow", "magenta", "cyan")
 
 
 @dataclass
@@ -249,6 +255,7 @@ class SessionManager:
                     "cost_usd": t.cost_usd,
                     "timestamp": t.timestamp,
                     "choices": t.choices,
+                    "variants": t.variants,
                 }
                 for t in session.turns
             ],
@@ -333,20 +340,76 @@ class SessionManager:
             os.replace(path, path.with_name(f"compactions-damaged-{uuid.uuid4().hex[:8]}.json"))
 
     def pinned_ids(self) -> List[str]:
-        """Conversations the user kept at the top of the lists; see pin."""
-        return sorted(
-            path.stem for path in self.storage_dir.glob("session-*.pin") if path.is_file()
-        )
+        """Conversations the user kept at the top of the lists, in the order the user put them."""
+        pinned = [path.stem for path in self.storage_dir.glob("session-*.pin") if path.is_file()]
+        return sorted(pinned, key=lambda session_id: (self.pin_order(session_id), session_id))
 
-    def pin(self, session_id: str, on: bool = True) -> None:
-        """Keep a conversation first in the lists, and out of the old-conversation clean-up."""
+    def pin_order(self, session_id: str) -> int:
+        """The place of a pinned conversation among the pinned ones; 0 is the first."""
         self._validate_session_id(session_id)
+        try:
+            words = (self.storage_dir / f"{session_id}.pin").read_text(encoding="utf-8").split()
+        except OSError:
+            return 0
+        return int(words[2]) if len(words) > 2 and words[2].isdigit() else 0
+
+    def move_pin(self, session_id: str, step: int) -> bool:
+        """Move a pinned conversation one place up (-1) or down (+1) among the pinned ones."""
+        ids = self.pinned_ids()
+        if session_id not in ids:
+            return False
+        place = ids.index(session_id)
+        target = place + step
+        if not 0 <= target < len(ids):
+            return False
+        ids[place], ids[target] = ids[target], ids[place]
+        for number, other in enumerate(ids):
+            colour = self.pin_colour(other)
+            _write_text(self.storage_dir / f"{other}.pin", f"pinned {colour or '-'} {number}")
+        return True
+
+    def mark_seen(self, session_id: str, stamp: str) -> None:
+        """Remember the time of the last turn the user has seen; see is_unread."""
+        self._validate_session_id(session_id)
+        self.storage_dir.mkdir(parents=True, exist_ok=True)
+        _write_text(self.storage_dir / f"{session_id}.seen", stamp)
+
+    def is_unread(self, session: "ConversationSession") -> bool:
+        """True when a turn was added since the user last had the conversation open."""
+        if not session.turns:
+            return False
+        try:
+            seen = (self.storage_dir / f"{session.session_id}.seen").read_text(encoding="utf-8")
+        except OSError:
+            return False  # Never marked: an older conversation is not shown as new.
+        return session.turns[-1].timestamp > seen.strip()
+
+    def pin(self, session_id: str, on: bool = True, colour: str = "") -> None:
+        """Keep a conversation first in the lists, and out of the old-conversation clean-up.
+
+        The file also keeps the colour of the conversation's mark, one word from PIN_COLOURS.
+        """
+        self._validate_session_id(session_id)
+        if colour and colour not in PIN_COLOURS:
+            raise ValueError(f"unknown colour: {colour}")
         path = self.storage_dir / f"{session_id}.pin"
         if on:
             self.storage_dir.mkdir(parents=True, exist_ok=True)
-            _write_text(path, "pinned")
+            # A new pin goes last; an old one keeps its place.
+            place = self.pin_order(session_id) if path.is_file() else len(self.pinned_ids())
+            _write_text(path, f"pinned {colour or '-'} {place}")
         else:
             path.unlink(missing_ok=True)
+
+    def pin_colour(self, session_id: str) -> str:
+        """The colour a pinned conversation was marked with; empty when none or not pinned."""
+        self._validate_session_id(session_id)
+        try:
+            words = (self.storage_dir / f"{session_id}.pin").read_text(encoding="utf-8").split()
+        except OSError:
+            return ""
+        colour = words[1] if len(words) > 1 else ""
+        return colour if colour in PIN_COLOURS else ""  # "-" is no colour.
 
     def remove(self, session_id: str) -> None:
         """Delete a conversation with everything kept beside it, and its lines in the why record.
@@ -357,6 +420,10 @@ class SessionManager:
         (self.storage_dir / f"{session_id}.json").unlink(missing_ok=True)
         (self.storage_dir / f"{session_id}.open").unlink(missing_ok=True)
         (self.storage_dir / f"{session_id}.pin").unlink(missing_ok=True)
+        (self.storage_dir / f"{session_id}.seen").unlink(missing_ok=True)
+        (self.storage_dir / f"{session_id}.notes.json").unlink(missing_ok=True)
+        # The steps and pictures of its browser go with it.
+        shutil.rmtree(self.storage_dir / f"{session_id}.browse", ignore_errors=True)
         folder = self.session_folder(session_id)
         if folder.is_symlink():
             folder.unlink()

@@ -129,3 +129,23 @@ def test_an_update_that_brings_a_listed_file_is_refused(config, monkeypatch):
     write_list(config, f"file: {BAD_HASH}\n")
     with pytest.raises(PluginError):
         plugins._refuse_known_bad(plugin(), {"x.py": BAD_FILE})
+
+
+@pytest.mark.parametrize(
+    "name, near", [("requets", "requests"), ("lodsash", "lodash"), ("numpyy", "numpy")]
+)
+def test_a_name_that_looks_like_a_well_known_one_is_named(name, near):
+    assert known_bad.look_alike(name) == near
+
+
+@pytest.mark.parametrize("name", ["requests", "helper", "team-tools", "rn"])
+def test_a_well_known_or_unrelated_name_is_not_named(name):
+    assert known_bad.look_alike(name) == ""
+
+
+def test_the_preview_warns_about_a_look_alike_name_but_does_not_refuse(config):
+    proposal = Proposal(plugin("requets"), {}, None, (), None)
+    lines = plugins.describe(proposal)
+    assert any("requests" in line and line.startswith("!") for line in lines)
+    # A warning only: the same add-on is still allowed to be installed.
+    assert known_bad.found("requets", "https://example.com/x", {}) == []

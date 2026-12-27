@@ -9,13 +9,13 @@ import time
 from io import StringIO
 
 import pytest
-from click import unstyle
 from rich.console import Console
 from typer.testing import CliRunner
 
 from anka.cli.main import app
 from anka.execution.autonomous import AutonomousExecutor, Try
 from anka.execution.changes import FileChange
+from tests.plain_output import unstyle
 from tests.scripted import ScriptedGateway, call
 from tests.unit.test_agent import needs_commands
 from tests.unit.test_unattended import (  # noqa: F401

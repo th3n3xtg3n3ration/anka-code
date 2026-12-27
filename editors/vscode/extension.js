@@ -3,12 +3,24 @@
 // Anka Code for VS Code: ask, look at the change as a diff, apply it or not.
 const crypto = require('node:crypto')
 const path = require('node:path')
+const { spawn } = require('node:child_process')
 const vscode = require('vscode')
-const { contentsOf, describe, reviewRequest, startTask, uncommitted, verdict } = require('./core')
+const {
+  contentsOf,
+  describe,
+  editorNotes,
+  reviewRequest,
+  startTask,
+  uncommitted,
+  verdict,
+} = require('./core')
+const { parseSuggestion, requestFor, suggestionAllowed } = require('./nextedit')
 const { Conversation, accept, addStep, nameOf, page, stepReader, viewOf } = require('./conversation')
+const { createPlanPanel } = require('./plan-panel')
 
 const SCHEME = 'anka'
 const VIEW = 'anka.conversation'
+const PLAN_VIEW = 'anka.plan'
 const talks = new Map() // The conversation of each folder.
 let change = null // The change that the commands are about: { id, entry, root, items, outcome, state }
 let busy = null // The one task at a time: { root, stop() }
@@ -18,10 +30,66 @@ let view = null
 let ready = false // Whether the script in the panel runs.
 let media
 let output
+let plan = null // The plan and questions view, over `anka acp`.
 let status
+
+// Ghost text: `anka next-edit` asks a model on this computer, within the time it is given.
+// Off unless anka.nextEdit.enabled is set; VS Code shows the text, Tab takes it, Escape drops it.
+const NEXT_EDIT_SECONDS = 2.5
+
+function nextEditProvider() {
+  return {
+    async provideInlineCompletionItems(document, position, _context, token) {
+      const settings = vscode.workspace.getConfiguration('anka')
+      const model = String(settings.get('nextEdit.model', ''))
+      const file = vscode.workspace.asRelativePath(document.uri, false)
+      if (!suggestionAllowed({ enabled: settings.get('nextEdit.enabled', false) === true, model, file }).ok) return []
+      const offset = document.offsetAt(position)
+      const text = document.getText()
+      const body = requestFor({
+        file,
+        before: text.slice(0, offset),
+        after: text.slice(offset),
+        model,
+      })
+      const reply = await runNextEdit(settings.get('command', 'anka'), body, token)
+      if (!reply) return []
+      return [new vscode.InlineCompletionItem(reply, new vscode.Range(position, position))]
+    },
+  }
+}
+
+// The text the command printed, or '' when it failed, ran too long or the editor cancelled.
+function runNextEdit(command, body, token) {
+  return new Promise((resolve) => {
+    let out = ''
+    const child = spawn(command, ['next-edit'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
+    const stop = () => child.kill()
+    const timer = setTimeout(stop, NEXT_EDIT_SECONDS * 1000)
+    const done = (text) => {
+      clearTimeout(timer)
+      resolve(text)
+    }
+    child.stdout.on('data', (chunk) => {
+      out += chunk
+      if (out.length > 64 * 1024) stop()
+    })
+    child.on('error', () => done(''))
+    child.on('close', () => done(parseSuggestion(out)))
+    token.onCancellationRequested(stop)
+    child.stdin.end(body)
+  })
+}
 
 function activate(context) {
   media = vscode.Uri.joinPath(context.extensionUri, 'media')
+  plan = createPlanPanel({
+    vscode,
+    media,
+    command: vscode.workspace.getConfiguration('anka').get('command') || 'anka',
+    cwd: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || process.cwd(),
+    reveal: `${PLAN_VIEW}.focus`,
+  })
   output = vscode.window.createOutputChannel('Anka')
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 90)
   shown = rootOf(vscode.window.activeTextEditor?.document.uri)
@@ -43,11 +111,14 @@ function activate(context) {
   context.subscriptions.push(
     output,
     status,
+    vscode.workspace.onDidChangeTextDocument(noteEdit),
     vscode.workspace.registerTextDocumentContentProvider(SCHEME, provider),
     vscode.languages.registerCodeActionsProvider({ scheme: 'file' }, { provideCodeActions }, {
       providedCodeActionKinds: [vscode.CodeActionKind.QuickFix],
     }),
     vscode.window.registerWebviewViewProvider(VIEW, { resolveWebviewView }),
+    vscode.window.registerWebviewViewProvider(PLAN_VIEW, { resolveWebviewView: plan.resolveWebviewView }),
+    { dispose: () => plan.dispose() },
     vscode.window.onDidChangeActiveTextEditor((editor) => {
       const folder = editor && vscode.workspace.getWorkspaceFolder(editor.document.uri)
       if (folder) shown = folder.uri.fsPath
@@ -60,6 +131,7 @@ function activate(context) {
     vscode.workspace.onDidChangeWorkspaceFolders(() => push()),
     ...Object.entries(commands).map(([name, work]) => vscode.commands.registerCommand(name, work)),
     { dispose: () => busy?.stop() },
+    vscode.languages.registerInlineCompletionItemProvider({ pattern: '**' }, nextEditProvider()),
   )
   // For the tests.
   return { current: () => change, isReady: () => ready, receive, state: stateOfPanel }
@@ -203,6 +275,36 @@ function placeOf(editor, root) {
   return { file, start, end, text: document.getText(selection) }
 }
 
+// The last edits made in the editor, for the next request: the model may use them as a hint.
+const recentEdits = []
+
+function noteEdit(event) {
+  const { uri } = event.document
+  const root = uri.scheme === 'file' ? rootOf(uri) : null
+  if (!root) return
+  const file = path.relative(root, uri.fsPath)
+  for (const change of event.contentChanges) {
+    recentEdits.push({ root, file, start: change.range.start.line + 1, end: change.range.end.line + 1, text: change.text })
+  }
+  recentEdits.splice(0, Math.max(0, recentEdits.length - 20))
+}
+
+// What the editor shows for one folder: its last edits and its open errors.
+function editorNotesFor(root) {
+  const edits = recentEdits.filter((item) => item.root === root).slice(-5)
+  const errors = []
+  for (const [uri, diagnostics] of vscode.languages.getDiagnostics()) {
+    const file = uri.scheme === 'file' && rootOf(uri) === root ? path.relative(root, uri.fsPath) : null
+    if (!file) continue
+    for (const item of diagnostics) {
+      if (item.severity === vscode.DiagnosticSeverity.Error) {
+        errors.push({ file, line: item.range.start.line + 1, message: item.message })
+      }
+    }
+  }
+  return editorNotes({ edits, errors: errors.slice(0, 10) })
+}
+
 async function ask(given) {
   const editor = vscode.window.activeTextEditor
   const root = rootOf(editor?.document.uri)
@@ -219,7 +321,7 @@ async function ask(given) {
         })
   if (!request?.trim()) return
   const options = { asked: request.trim(), about: nameOf(place) }
-  await work(root, describe(request.trim(), place), options)
+  await work(root, describe(request.trim(), place, editorNotesFor(root)), options)
 }
 
 async function followUp(given) {

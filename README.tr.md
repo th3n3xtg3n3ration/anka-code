@@ -94,7 +94,7 @@ Pencere mi istersin? `anka desktop` açar. Tarayıcıda bir sayfa değil, bir uy
 - Komut ezberletmez: "ne kadar harcadım?", "testler geçene kadar uğraş", "önce planla".
 - Çalışırken dinler. İstediğin an yaz; Anka sonraki adımında okur. `/side` işin yanında soru sorar.
 - Ne bulduğunu ve sırada ne olduğunu söyler. Her adım bir satır; gerisi `Ctrl+T` ile açılır.
-- On bir dil konuşur; `/language` ile değiştirirsin.
+- On bir dil konuşur; `/language` ile değiştirirsin. `/voice` bilgisayarındaki konuşma programıyla sesli istek alır.
 - Resim ve PDF alır: terminale sürükle ya da `Ctrl+V` yap.
 
 **Kendini denetler**
@@ -130,15 +130,21 @@ Pencere mi istersin? `anka desktop` açar. Tarayıcıda bir sayfa değil, bir uy
 - "Testler bitince haber ver" modelsiz izler, beklemek para tutmaz.
 - `anka issue 12` bir GitHub sorununu test edilmiş bir pull request'e çevirir, `anka ci` başarısız
   denetimleri onarır, `anka review` bir pull request'i inceler.
-- `anka phone` işi evdeki telefonunda gösterir ve durdurur. `/away` kaçırdıklarını anlatır.
+- "Siteyi dene" projeni arka planda başlatır, sayfalarını açar, düğmelere basar ve neyin bozuk olduğunu resimle
+  söyler. İmlecini görürsün, sayfayı istediğin an devralırsın.
+- "Telefonumu bağla" işi evdeki telefonunda gösterir; oradan yazılıp yazılamayacağına sen karar verirsin.
+  `/away` kaçırdıklarını anlatır.
+- `/sessions` ile açık konuşmalar birbirine iş verir ve soru sorar. `/crew` birkaç yardımcıyı tek amaçta toplar.
+- `anka keep` terminali kapatsan da konsolu açık tutar; `anka attach` onu yeniden gösterir.
+- Slack, Discord, Teams ve Telegram'dan iş alır, yalnızca adını verdiğin kişilerden.
 - En çok dört alt ajan aynı anda bütün birer iş alır.
 
 **Düzenine uyar**
 
-- Modeller: Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, Ollama ya da OpenAI protokolünü konuşan
+- Modeller: Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, Bedrock, Vertex, Ollama ya da OpenAI protokolünü konuşan
   herhangi bir sunucu. Ücretsiz kaynaklar birbirinden devralır, ücretliler yalnızca sen adını verirsen.
-- Kendi bulutun: "Lagari'ye bağlan" dersen Anka, Lagari Core projelerini okur ve senin orada
-  onaylayacağın planlar hazırlar.
+- Kendi bulutun: "Lagari'ye bağlan" dersen Anka, Lagari Core projelerini okur, senin orada
+  onaylayacağın planlar hazırlar, iş başlatır, izler ve durdurur.
 - Tek cümleyle eklenen MCP sunucuları, eklentiler (`anka plugin add sahip/depo`), beceriler, kendi ajanların ve kendi komutların.
 - [VS Code](editors/vscode), betikler (`anka run --json`) ve REST API.
 - `anka bench` hangi modelin sana yettiğini ölçer, Anka'yı başka ajanlarla karşılaştırır.

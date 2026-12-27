@@ -27,7 +27,18 @@ from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
 from anka import __version__
-from anka.agent import Agent, AgentEvents, Approval, Decision, ToolOutcome, plan_comments, talk
+from anka.agent import (
+    Agent,
+    AgentEvents,
+    Approval,
+    Decision,
+    ToolOutcome,
+    answer_page,
+    editor_context,
+    plan_comments,
+    project_servers,
+    talk,
+)
 from anka.agent.hooks import Hooks
 from anka.agent.images import MAX_IMAGE_BYTES, MAX_IMAGES, media_type
 from anka.agent.mcp import PREFIX, McpHub
@@ -36,19 +47,25 @@ from anka.agent.permissions import Permissions
 from anka.agent.programs import Programs
 from anka.agent.tools import EXPLORING
 from anka.agent.websearch import WebSearch
-from anka.cli import language
+from anka.cli import answers, cloud_console, language
 from anka.cli.config import ConfigManager
 from anka.cli.credentials import CredentialManager
 from anka.cli.free_notes import show_move
 from anka.cli.language import t
+from anka.cli.models_cmd import entries as model_entries
 from anka.cli.ui.agent_view import BUSY_LABELS, EDITING, HIDDEN_START, REASONING, TEXT_CALL
 from anka.cli.ui.composer import MODES
 from anka.cli.ui.screen import plain
+from anka.cli.ui.style import printable
+from anka.conversation import chats
 from anka.conversation.session import SESSION_ID
+from anka.execution import lagari_jobs as jobs
+from anka.execution import lagari_service
 from anka.execution.changes import FileChange
 from anka.execution.untested import places as untested_places
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
 from anka.gateway import AIGateway, resolve_default_model
+from anka.protocols.messages import AnkaMessage, MessageRole
 
 logger = logging.getLogger("anka.cli.acp")
 
@@ -74,6 +91,8 @@ KINDS = {
     "search": "search",
     "code_map": "search",
     "edit_file": "edit",
+    "edit_files": "edit",
+    "rewrite_code": "edit",
     "write_file": "edit",
     "rename_symbol": "edit",
     "delete_file": "delete",
@@ -98,6 +117,8 @@ QUESTIONS = {
     "mcp": "Use this tool?",
     "search": "Search for this?",
     "program": "Start this program?",
+    "knowledge": "Search the knowledge base?",
+    "server": "Start this server?",
 }
 PLAN_STATES = {"done": "completed", "in_progress": "in_progress"}
 # A turn the user ended by saying no has ended, like one that was answered.
@@ -144,8 +165,14 @@ class Session:
     used: float = 0.0
     # The model the window chose for this conversation; empty: the default (see _choice).
     choice: str = ""
+    # The model the editor picked with session/set_config_option; kept over prompts without _meta.
+    picked: str = ""
+    # The watch of the user's cloud jobs for this window; cancelled when the session closes.
+    cloud_watch: Optional["asyncio.Future[None]"] = None
 
     async def close(self) -> None:
+        if self.cloud_watch is not None:
+            self.cloud_watch.cancel()
         self.agent.toolbox.close()
         self.programs.close()
         await self.mcp.close()
@@ -159,6 +186,19 @@ def _choice(params: Dict[str, Any]) -> str:
     meta = params.get("_meta")
     value = meta.get("model") if isinstance(meta, dict) else ""
     return value if isinstance(value, str) and MODEL_CHOICE.fullmatch(value) else ""
+
+
+def _model_ids() -> List[str]:
+    """The models the editor may pick: the list of `anka models`. Read here; nothing is sent."""
+    try:
+        found = model_entries(CredentialManager())
+    except Exception:  # No list is no reason to fail a session.
+        return []
+    return [
+        item["id"]
+        for item in found
+        if isinstance(item.get("id"), str) and MODEL_CHOICE.fullmatch(item["id"])
+    ]
 
 
 def _text(text: str) -> Dict[str, Any]:
@@ -368,11 +408,22 @@ class EditorEvents(AgentEvents):
             content.append(_content(outcome.content[:OUTPUT_CHARS]))
         elif outcome.note:
             content.append(_content(_counted(outcome.note)))
+        update: Dict[str, Any] = {}
+        anka_meta: Dict[str, Any] = {}
+        if outcome.view:
+            # An extension of the protocol: the window shows it; other clients ignore it.
+            anka_meta["view"] = {"server": outcome.view_server, "html": outcome.view}
+        if outcome.picture_refs:
+            # Name, size and id only: the window asks for the bytes by the id.
+            anka_meta["pictures"] = outcome.picture_refs
+        if anka_meta:
+            update["_meta"] = {"anka": anka_meta}
         self._update(
             "tool_call_update",
             toolCallId=call.id,
             status="failed" if outcome.failed else "completed",
             content=content,
+            **update,
         )
 
     def plan(self, steps: Sequence[Dict[str, str]]) -> None:
@@ -421,6 +472,11 @@ class EditorEvents(AgentEvents):
         elif "no runnable tests" not in report.reason:
             self._say(f"{t('Not tested')}: {t(report.reason)}", new=True)
 
+    def site_check(self, result) -> None:
+        # The proof card reads it; the console says the head line itself (see the engine).
+        keys = ("status", "summary", "problems", "pictures")
+        self.check(check="site_check", **{key: result.get(key) for key in keys})
+
     def kept_tests(self, results) -> None:
         self.check(
             check="kept_tests",
@@ -455,6 +511,9 @@ class EditorEvents(AgentEvents):
 
     def _question(self, request: Approval) -> Tuple[str, List[Dict[str, Any]]]:
         """Word a question as the console does, with all that a yes would cover."""
+        if len(request.changes) > 1:  # Several files of one step: every diff is shown.
+            title = t("Change {count} files?", count=len(request.changes))
+            return title, [self._diff(change) for change in request.changes]
         change = request.change
         if change is not None:
             # In full: nobody should approve lines they were not shown.
@@ -500,6 +559,10 @@ class EditorEvents(AgentEvents):
             # Asked between two steps, as for a formatter: the editor needs one to show.
             self._update("tool_call", **asked)
         options = [{"optionId": "yes", "name": t("Yes"), "kind": "allow_once"}]
+        if len(request.changes) > 1:
+            options.append(
+                {"optionId": "each", "name": t("Ask about each file"), "kind": "allow_once"}
+            )
         if request.rule:  # Without one there is nothing that could be remembered.
             always = {"optionId": "always", "name": self._always(request), "kind": "allow_always"}
             options.append(always)
@@ -511,6 +574,8 @@ class EditorEvents(AgentEvents):
             if call is None:
                 state = "completed" if answer in {"yes", "always"} else "failed"
                 self._update("tool_call_update", toolCallId=asked["toolCallId"], status=state)
+        if answer == "each":
+            return Decision(False, each=True)
         allowed = answer in {"yes", "always"}
         if call is not None:
             # The step gets its own name back; after a no, its end follows at once.
@@ -646,6 +711,16 @@ class Server:
             "session/prompt": self._prompt,
             "session/message": self._message,
             "session/set_mode": self._set_mode,
+            "session/set_config_option": self._set_config_option,
+            "session/summarize_before": self._summarize_before,
+            "session/unsummarize": self._unsummarize,
+            "lagari/status": self._lagari_status,
+            "lagari/permission": self._lagari_permission,
+            "lagari/choose": self._lagari_choose,
+            "lagari/start": self._lagari_start,
+            "lagari/stop": self._lagari_stop,
+            "lagari/here": self._lagari_here,
+            "session/answer_step": self._answer_step,
         }
 
     # The protocol: one JSON document per line ----------------------------
@@ -764,6 +839,25 @@ class Server:
         # An error instead of an answer is no permission.
         answer.set_result(None if message.get("error") else message.get("result"))
 
+    async def _ask_view(self, session: Session, server: str, html: str) -> bool:
+        """Ask once for a page a tool server shows with its result: scripts only, no network."""
+        text = t(
+            "{server} shows a view with this result. It runs scripts only: no network, no files.",
+            server=printable(server),
+        )
+        tool_call = {
+            "toolCallId": f"view-{uuid.uuid4().hex[:12]}",
+            "title": t("Show the view?"),
+            "kind": "other",
+            "status": "pending",
+            "content": [_content(text)],
+        }
+        options = [
+            {"optionId": "yes", "name": t("Yes"), "kind": "allow_once"},
+            {"optionId": "no", "name": t("No"), "kind": "reject_once"},
+        ]
+        return await self.ask(session, tool_call, options) == "yes"
+
     async def ask(
         self, session: Session, tool_call: Dict[str, Any], options: List[Dict[str, str]]
     ) -> str:
@@ -842,7 +936,43 @@ class Server:
             await oldest.close()
         session = await asyncio.to_thread(self._open, root)
         self.sessions[session.id] = session
-        return {"sessionId": session.id, "modes": self._modes(session)}
+        result: Dict[str, Any] = {"sessionId": session.id, "modes": self._modes(session)}
+        options = await self._config_options(session)
+        if options:
+            result["configOptions"] = options
+        return result
+
+    async def _config_options(self, session: Session) -> List[Dict[str, Any]]:
+        """The model the editor can choose, as the ACP option of category model."""
+        ids = await asyncio.to_thread(_model_ids)
+        if not ids:
+            return []
+        current = session.picked or session.choice or await asyncio.to_thread(self._model)
+        if current not in ids:
+            ids.append(current)
+        return [
+            {
+                "id": "model",
+                "name": t("Model"),
+                "category": "model",
+                "type": "select",
+                "currentValue": current,
+                "options": [{"value": item, "name": item} for item in ids],
+            }
+        ]
+
+    async def _set_config_option(self, _number: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        session = self._session(params)
+        if params.get("configId") != "model":
+            raise Refused(
+                INVALID_PARAMS,
+                t("There is no setting {name}", name=str(params.get("configId"))[:40]),
+            )
+        value = params.get("value")
+        if not isinstance(value, str) or value not in await asyncio.to_thread(_model_ids):
+            raise Refused(INVALID_PARAMS, t("There is no model {name}", name=str(value)[:80]))
+        session.picked = value
+        return {"configOptions": await self._config_options(session)}
 
     async def _load_session(self, _number: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         """Open a stored conversation: its transcript is sent again, then it goes on from there."""
@@ -864,6 +994,17 @@ class Server:
         session.id = name
         self.sessions[name] = session
         shown = self._replay(session, stored.messages, [item.user_prompt for item in stored.turns])
+        for note in await asyncio.to_thread(chats.mark_given, session.agent.sessions, name):
+            # The model gets a note as data, not as a request; the window shows it as a note.
+            session.agent.messages.append(
+                AnkaMessage(MessageRole.USER, chats.model_text(note), chats.note_metadata(note))
+            )
+            self._replayed(
+                session,
+                "anka_note",
+                title=chats.note_metadata(note)["note_title"],
+                text=chats.note_metadata(note)["note_text"],
+            )
         if not shown:
             # A conversation kept without its messages still has its requests and answers.
             for item in stored.turns:
@@ -885,7 +1026,18 @@ class Server:
         for message in messages:
             role, content = message.get("role"), message.get("content")
             meta = message.get("metadata") if isinstance(message.get("metadata"), dict) else {}
-            if role == "user" and isinstance(meta.get("typed"), str):
+            if role == "user" and isinstance(meta.get("note_text"), str):
+                # A note from another conversation: shown as a note, never as a request.
+                shown += 1
+                self._replayed(
+                    session,
+                    "anka_note",
+                    title=str(meta.get("note_title", "")),
+                    text=meta["note_text"],
+                )
+            elif (
+                role == "user" and isinstance(meta.get("typed"), str) and not meta.get("unattended")
+            ):
                 shown += 1
                 self._replayed(session, "user_message_chunk", content=_text(meta["typed"]))
             elif (
@@ -901,6 +1053,8 @@ class Server:
                 if isinstance(content, str) and content:
                     shown += 1
                     self._replayed(session, "agent_message_chunk", content=_text(content))
+                    if isinstance(meta.get("sources"), dict):
+                        self._page_sources(session, content, meta["sources"])
                 for call in meta.get("tool_calls", []):
                     shown += 1
                     self._replayed_call(session, call)
@@ -921,6 +1075,18 @@ class Server:
         self.notify(
             "session/update", {"sessionId": session.id, "update": {"sessionUpdate": name, **fields}}
         )
+
+    def _page_sources(self, session: Session, text: str, sources: Dict[str, str]) -> None:
+        """The files an answer's page was made from, by the page's key; never shown as text."""
+        page = answer_page.last_page(text)
+        if page:
+            files = {str(name): str(seen) for name, seen in sources.items()}
+            self._replayed(
+                session,
+                "anka_page_sources",
+                page=answer_page.page_key(page),
+                files=files,
+            )
 
     def _replayed_call(self, session: Session, call: Any) -> None:
         if not isinstance(call, dict) or not isinstance(call.get("name"), str):
@@ -948,6 +1114,9 @@ class Server:
             gateway.project = str(root)
         events = EditorEvents(self, root)
         programs, mcp = Programs(root), McpHub(config.mcp_servers, root)
+        mcp.source = lambda: project_servers.with_project(
+            root, ConfigManager(workspace_path=root).load_config().mcp_servers
+        )
         validation = config.validation
         agent = Agent(
             gateway,
@@ -967,11 +1136,16 @@ class Server:
             hooks=Hooks(**config.hooks.model_dump()),
             web=WebSearch(config.search.engine, config.search.url, self.credentials.get_key),
         )
+        agent.toolbox.hooks.source = lambda: project_servers.hooks_with_parts(
+            root, ConfigManager(workspace_path=root).load_config().hooks.model_dump()
+        )
         agent.toolbox.browser = find_browser(config.browser)
         agent.checkpoints.clear_abandoned()
         session = Session(f"acp-{uuid.uuid4().hex}", root, agent, events, programs, mcp)
         session.used = time.monotonic()
         events.session = session
+        # A view a tool server shows is asked for in the editor too, as every other question.
+        mcp.ask_view = lambda server, html: self._ask_view(session, server, html)
         return session
 
     def switch(self, session: Session, mode: str, tell: bool = True) -> None:
@@ -1001,6 +1175,138 @@ class Server:
         self.switch(session, mode, tell=False)
         return {}
 
+    # Lagari jobs for the window: the console's rules, in anka/execution/lagari_service.py. The hub
+    # of this session is the one that talks to Lagari; a refusal is an error with its reason.
+    async def _lagari_status(self, _number: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        session = self._session(params)
+        await (
+            session.mcp.start()
+        )  # What the console does before /place cloud: start the servers, once.
+        connected = lagari_service.connected(session.mcp)
+        call = lagari_service.connection(session.mcp)[0] if connected else None
+        return {"connected": connected, **await lagari_service.status(call)}
+
+    async def _lagari_permission(self, _number: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        self._session(params)
+        mode = params.get("mode")
+        if mode not in ("ask", "limits"):
+            raise Refused(INVALID_PARAMS, t("Choose one of: {names}", names="ask, limits"))
+        lagari_service.set_permission(mode)
+        return {}
+
+    async def _lagari_choose(self, _number: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        self._session(params)
+        try:
+            lagari_service.choose(str(params.get("project", "")), str(params.get("agent", "")))
+        except lagari_service.Refused as exc:
+            raise Refused(INVALID_PARAMS, str(exc)) from exc
+        return {}
+
+    async def _lagari_start(self, _number: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        session = self._session(params)
+        await session.mcp.start()
+        text = params.get("text")
+        if not isinstance(text, str):
+            raise Refused(INVALID_PARAMS, t("The text of the job is empty"))
+        try:
+            call, tools = lagari_service.connection(session.mcp)
+            if not jobs.permission()["answered"]:
+                return {"ask_permission": True}
+            plan = await lagari_service.plan_start(
+                call, text, str(params.get("project") or ""), str(params.get("agent") or "")
+            )
+            if "choose" in plan:
+                return plan
+            if plan["question"] and not params.get("confirmed"):
+                return {"question": plan["question"]}
+            record = await lagari_service.start(call, tools, plan, text, approved=True)
+        except lagari_service.Refused as exc:
+            raise Refused(INVALID_REQUEST, str(exc)) from exc
+        except (jobs.CloudError, jobs.Broken) as exc:
+            raise Refused(INVALID_REQUEST, str(exc)) from exc
+        return {"run": str(record.get("run") or ""), "line": jobs._line(record)}
+
+    async def _lagari_stop(self, _number: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        session = self._session(params)
+        await session.mcp.start()
+        try:
+            call, _tools = lagari_service.connection(session.mcp)
+            record = await lagari_service.stop(
+                call, str(params.get("run", "")), bool(params.get("confirmed"))
+            )
+        except (lagari_service.Refused, jobs.CloudError, jobs.Broken) as exc:
+            raise Refused(INVALID_REQUEST, str(exc)) from exc
+        return {"line": jobs._line(record)}
+
+    async def _lagari_here(self, _number: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        session = self._session(params)
+        try:
+            record, framed = lagari_service.use_here(str(params.get("run", "")))
+        except lagari_service.Refused as exc:
+            raise Refused(INVALID_REQUEST, str(exc)) from exc
+        session.agent.messages.append(
+            AnkaMessage(
+                MessageRole.USER, framed, {"unattended": True, "lagari_job": record.get("run")}
+            )
+        )
+        jobs.mark_given(record)
+        return {}
+
+    async def _summarize_before(self, _number: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        """Summarize what is before one of the requests; that request on, and what follows it, stay.
+
+        Only asked for by the user in the window, which says so first; it is undone by unsummarize.
+        The request is found in the messages, so a conversation opened again after a restart works too.
+        """
+        session = self._session(params)
+        if session.task is not None and not session.task.done():
+            raise Refused(INVALID_REQUEST, t("This session is still working on the last prompt"))
+        text = params.get("request")
+        messages = session.agent.messages
+        found = [
+            index
+            for index, item in enumerate(messages)
+            if item.role is MessageRole.USER
+            and isinstance(text, str)
+            and (item.metadata.get("typed") == text or item.content == text)
+        ]
+        if len(found) != 1:
+            # Only a request that is named once can be found again; a repeated one is not guessed at.
+            raise Refused(
+                INVALID_PARAMS,
+                t("That request is not in this conversation once; it cannot be chosen"),
+            )
+        model = session.choice or await asyncio.to_thread(self._model)
+        await session.agent.compact(model, before_at=found[0])
+        return {}
+
+    async def _answer_step(self, _number: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        """Move to the next (+1) or previous (-1) kept answer to the last request; the same as /answers."""
+        session = self._session(params)
+        if session.task is not None and not session.task.done():
+            raise Refused(INVALID_REQUEST, t("This session is still working on the last prompt"))
+        step = params.get("step")
+        if step not in (-1, 1) or isinstance(step, bool):
+            raise Refused(INVALID_PARAMS, t("The step must be up or down"))
+        stored = session.agent.sessions.get_or_create_session()
+        if not stored.turns or not stored.turns[-1].variants:
+            raise Refused(INVALID_REQUEST, t("There is only one answer to the last request"))
+        turn = stored.turns[-1]
+        chosen, others = answers.rotate(turn.assistant_response, turn.variants, step)
+        turn.assistant_response, turn.variants = chosen, others
+        if not session.agent.replace_last_answer(chosen):
+            raise Refused(INVALID_REQUEST, t("The answer used tools, so it cannot be moved from"))
+        return {"answer": chosen, "count": len(others) + 1}
+
+    async def _unsummarize(self, _number: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        session = self._session(params)
+        if session.task is not None and not session.task.done():
+            raise Refused(INVALID_REQUEST, t("This session is still working on the last prompt"))
+        if not session.agent.compactions:
+            raise Refused(INVALID_REQUEST, t("There is no summary to undo"))
+        session.agent.unsummarize()
+        return {}
+
     async def _prompt(self, number: Any, params: Dict[str, Any]) -> Any:
         session = self._session(params)
         if session.task is not None:
@@ -1011,10 +1317,19 @@ class Server:
                 return {"stopReason": "cancelled" if taken == "stopped" else "end_turn"}
             raise Refused(INVALID_REQUEST, t("This session is still working on the last prompt"))
         request, images = read_prompt(params.get("prompt"), session.root)
-        session.choice = _choice(params)
+        meta = params.get("_meta")
+        if isinstance(meta, dict):  # What the editor shows, as data; see editor_context.
+            request += editor_context.block(meta.get("editor"))
+        session.choice = _choice(params) or session.picked
         session.cancelled = False
         if session.plan is not None:
             request, images = self._plan_message(session, request, images)
+        # Jobs in the user's cloud: one quiet line when one ends or waits, as in the console.
+        # Started here, where the loop runs; a window that never asks gets no watch.
+        if session.cloud_watch is None:
+            session.cloud_watch = cloud_console.watch_hub(
+                lambda: session.mcp, session.events.notice
+            )
         session.task = asyncio.ensure_future(self._turn(session, number, request, images))
         return PENDING
 
@@ -1052,6 +1367,8 @@ class Server:
             model = session.choice or await asyncio.to_thread(self._model)
             report = await session.agent.run(request, model=model, mode=session.mode, images=images)
             session.events.check(check="cost", cost_usd=float(report.usage.cost_usd))
+            if report.page_sources:  # The window checks the page against these files again later.
+                self._page_sources(session, report.text, report.page_sources)
             if session.mode == "plan" and report.text and report.status == "done":
                 session.plan = plan_comments.OpenPlan(report.text, session.before_plan)
                 self.notify(PLAN_READY, {"sessionId": session.id})
@@ -1084,6 +1401,7 @@ class Server:
     async def _message(self, number: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         """A message typed while the session works: the same as a prompt during the work."""
         session = self._session(params)
+        await session.mcp.start()
         text = params.get("text")
         if (
             session.task is None

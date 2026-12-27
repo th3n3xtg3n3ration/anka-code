@@ -27,7 +27,9 @@ HELPER_TOOLS = frozenset({"ask_agent", "research", "delegate_task", "apply_deleg
 READ_TOOLS = frozenset(
     {"list_files", "search", "code_map", "read_file", "look_at_page", "use_skill", "fetch_url"}
 )
-CHANGE_TOOLS = frozenset({"edit_file", "write_file", "delete_file", "rename_symbol"})
+CHANGE_TOOLS = frozenset(
+    {"edit_file", "edit_files", "rewrite_code", "write_file", "delete_file", "rename_symbol"}
+)
 # A runner's own name, or "test" as the task of a build tool; "ls tests/" and "latest" are neither.
 TEST_RUN = re.compile(
     r"\b(?:pytest|unittest|tox|nox|jest|vitest|mocha|rspec|ctest|phpunit)\b"

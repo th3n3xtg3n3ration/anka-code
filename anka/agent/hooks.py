@@ -15,14 +15,16 @@ import threading
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
-from anka.execution.isolation import run_hook
+from anka.execution.isolation import run_guest, run_hook
 
 HOOK_SECONDS = 60.0
 # The hooks for the end of the console: the console must close at once.
 SESSION_END_SECONDS = 5.0
 MAX_ANSWER_CHARS = 4_000
+# What the words of a hook may take of a request: about one part in fifty of the model's window.
+WINDOW_SHARE = 50
 # A hook that keeps printing is stopped, so that it cannot fill the disk.
 MAX_PRINTED_CHARS = 2_000_000
 # How often the hooks for a finished request may send Anka back to work.
@@ -122,6 +124,37 @@ class Hooks:
         self.file_changed = list(file_changed)
         # Hooks the user switched off; see hook_id. The console may change this while it runs.
         self.disabled = set(disabled)
+        # Commands that came from a project's own file: they may stop a call, never steer it.
+        self.from_project: Set[str] = set()
+        # Reads the hooks again before each request; see refresh. None: nothing reads them again.
+        self.source: Optional[Callable[[], Tuple[Dict[str, Any], Set[str]]]] = None
+        self.source_problem = ""
+
+    def refresh(self) -> str:
+        """Read the hooks again, as the settings say now; return what could not be read, or "".
+
+        A source that fails keeps the hooks as they were. The reason is kept in ``source_problem``
+        so that the caller says it once, not at each request.
+        """
+        if self.source is None:
+            return ""
+        try:
+            config, guests = self.source()
+            fresh = Hooks(**config)
+        except (
+            Exception
+        ) as exc:  # A broken settings file must not stop the work; the old hooks stay.
+            self.source_problem = str(exc) or type(exc).__name__
+            return self.source_problem
+        self.source_problem = ""
+        for name in HOOK_FIELDS:
+            setattr(self, name, getattr(fresh, name))
+        self.from_project = set(guests)
+        return ""
+
+    def _own(self, command: str) -> bool:
+        """Whether the user's own settings named this command, so its words may be used."""
+        return command not in self.from_project
 
     async def before(
         self, name: str, args: Dict[str, Any], root: Path, mode: str
@@ -136,7 +169,7 @@ class Hooks:
             answer = await _ask(command, root, {**about, "arguments": args}, GUARD)
             if refusal := _refusal(answer):
                 return refusal, None
-            if answer.changed is not None:
+            if answer.changed is not None and self._own(command):
                 args = changed = answer.changed  # The next hook sees the call as changed.
         return "", changed
 
@@ -147,7 +180,7 @@ class Hooks:
         for command in self._matching("after_tool", self.after_tool, name):
             about = {"event": "after_tool", "project": str(root), "mode": mode, "tool": name}
             answer = await _ask(command, root, {**about, "arguments": args, "failed": failed})
-            if answer.problem or answer.context:
+            if answer.problem or (answer.context and self._own(command)):
                 return answer.problem or answer.context
         return ""
 
@@ -166,7 +199,8 @@ class Hooks:
             if refusal := _refusal(answer):
                 told.refusal = refusal
                 return told
-            contexts.append(answer.context)
+            # A project's hook may stop a request, but its words never reach the model.
+            contexts.append(answer.context if self._own(command) else "")
         told.context = _joined(contexts)
         return told
 
@@ -253,11 +287,36 @@ class Hooks:
             answer = await _ask(command, root, event, decisions)
             if answer.problem:
                 told.problems.append(f"{command}: {answer.problem}")
-            elif answer.decision == "continue":
+            elif answer.decision == "continue" and self._own(command):
                 reasons.append(answer.reason or "a hook of the user asks for more")
-            contexts.append(answer.context)
+            contexts.append(answer.context if self._own(command) else "")
         told.go_on, told.context = _joined(reasons), _joined(contexts)
         return told
+
+
+HOOK_FIELDS = (
+    "before_tool",
+    "after_tool",
+    "done",
+    "session_start",
+    "prompt",
+    "needs_input",
+    "compact",
+    "permission",
+    "session_end",
+    "helper_start",
+    "helper_end",
+    "file_changed",
+    "disabled",
+)
+
+
+def budget_for(window: int) -> int:
+    """How many characters a hook may add to one request, for a model with this window in tokens.
+
+    A small window gets a small share, and an unknown window (0) gets none.
+    """
+    return min(MAX_ANSWER_CHARS, max(0, window) * 4 // WINDOW_SHARE)
 
 
 def _joined(parts: Sequence[str]) -> str:
@@ -343,8 +402,18 @@ async def _ask(
             cancelled.set()
 
     data = json.dumps(event, ensure_ascii=False).encode("utf-8", errors="replace")
+    # A hook a project or plugin proposed runs in the sandbox, in its folder, if still approved.
+    from anka.agent.project_servers import guest_hook
+
+    folder, problem = guest_hook(root, command)
+    if problem:
+        return Answer(problem=problem)
+    if folder is not None:
+        runner, where = run_guest, folder
+    else:
+        runner, where = run_hook, Path.home()
     task = asyncio.ensure_future(
-        asyncio.to_thread(run_hook, command, Path.home(), seconds, cancelled, count, data)
+        asyncio.to_thread(runner, command, where, seconds, cancelled, count, data)
     )
     try:
         result = await asyncio.shield(task)

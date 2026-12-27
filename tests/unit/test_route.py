@@ -588,6 +588,34 @@ def test_what_the_model_leaves_out_is_found_or_asked(text, answers, expected):
         ("are our packages safe?", ["packages", "console"], ("packages", "")),
         ("update the packages", ["packages", "code"], None),
         ("show the shortcuts", ["shortcuts", "console"], ("shortcuts", "")),
+        (
+            "make the goal and requirements first for a water app",
+            ["spec_draft", "console"],
+            ("spec_draft", "make the goal and requirements first for a water app"),
+        ),
+        (
+            "bu fikri hedef ve gereksinimlere çevir: kullanılmış kitap satan bir dükkan",
+            ["spec_draft", "console"],
+            (
+                "spec_draft",
+                "bu fikri hedef ve gereksinimlere çevir: kullanılmış kitap satan bir dükkan",
+            ),
+        ),
+        (
+            "make the spec from the design in docs/shop.mmd",
+            ["spec_draft", "console"],
+            ("spec_draft", "make the spec from the design in docs/shop.mmd"),
+        ),
+        (
+            "make me a site for a bakery",
+            ["site", "console"],
+            ("site", "make me a site for a bakery"),
+        ),
+        ("bana pastane için site yap", ["site", "console"], ("site", "bana pastane için site yap")),
+        ("copy the table as CSV", ["copy_table", "console"], ("copy_table", "csv")),
+        ("how do sites get hosted?", ["none", "code"], None),
+        ("I want an app that counts water", ["none", "code"], None),
+        ("I want an app that counts water", ["spec_draft", "code"], None),
     ],
 )
 def test_newer_actions_start_from_a_sentence(text, answers, want):

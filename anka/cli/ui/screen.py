@@ -10,8 +10,9 @@ import re
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Sequence
+from typing import Any, Callable, Deque, List, Optional, Sequence, Tuple
 
 from prompt_toolkit.application import in_terminal
 from prompt_toolkit.filters import Condition
@@ -32,7 +33,8 @@ from anka.cli import keys_console
 from anka.cli.language import t
 from anka.cli.ui.activity_view import ActivityPanel
 from anka.cli.ui.composer import ComposerState, Status, TerminalComposer, rule
-from anka.cli.ui.mascot import HEIGHT, picture
+from anka.cli.ui.fullview import FullView
+from anka.cli.ui.mascot import HEIGHT, idle_mood, picture
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.select import MenuView, Option
 from anka.cli.ui.style import clip
@@ -43,8 +45,15 @@ MAX_REASON = 500
 # Terminals that know this mode show a redraw at once instead of flickering.
 BEGIN_SYNC, END_SYNC = "\x1b[?2026h", "\x1b[?2026l"
 PASTE_LINES = 12
+# Lines of the chat the full view can scroll back to; older ones stay in the scrollback.
+FULL_LINES = 5000
 # A question waits for a pause this long after the last key.
 TYPING_PAUSE_SECONDS = 1.0
+
+
+def _bottom_of(window: Window) -> int:
+    info = window.render_info
+    return max(0, info.content_height - info.window_height) if info else 0
 
 
 class ScreenWriter(io.TextIOBase):
@@ -54,6 +63,8 @@ class ScreenWriter(io.TextIOBase):
         self.screen: Optional[Screen] = None
         self._pending = ""
         self._lock = threading.Lock()
+        # Lines printed above the prompt, for the full view.
+        self.kept: Deque[str] = deque(maxlen=FULL_LINES)
 
     def writable(self) -> bool:
         return True
@@ -75,6 +86,18 @@ class ScreenWriter(io.TextIOBase):
             text, self._pending = self._pending[:end], self._pending[end:]
         return text
 
+    def keep(self, printed: str) -> None:
+        """Remember the lines that went above the prompt."""
+        self.kept.extend(printed.split("\n")[:-1])
+
+    def chat_lines(self) -> List[str]:
+        """Every line so far, the ones not printed yet last; nothing is taken away."""
+        with self._lock:
+            rest = self._pending.split("\n")
+        if rest and rest[-1] == "":
+            rest.pop()
+        return [*self.kept, *rest]
+
 
 class Screen(TerminalComposer):
     """The input box, plus a live area, questions, and queued input above it."""
@@ -89,22 +112,36 @@ class Screen(TerminalComposer):
         # Typed while the agent works: for its next step, or for afterwards.
         self.waiting: List[str] = []
         self.later: List[str] = []
+        # Told when a message moves from the work's next step to after it, or is reordered.
+        self.on_defer: Optional[Callable[[str], None]] = None
+        self.on_reorder: Optional[Callable[[List[str]], None]] = None
+        # Three starts for an empty conversation: (words, request); a digit puts one in the box.
+        self.starts: List[Tuple[str, str]] = []
+        # Left and right in the empty box move between kept answers; False when there are none.
+        self.answer_nav: Optional[Callable[[int], bool]] = None
         # Taken back for editing; the console skips them when its turn comes.
         self.withdrawn: List[str] = []
         # Why the user refuses something, typed in the box while the work waits for it.
         self._reason: Optional[asyncio.Future[str]] = None
         self.busy = False
+        # Set for the plain_text setting: the live line is not animated, so screen readers hear it once.
+        self.still = False
         # Return what to show while working; None shows nothing.
         self.live: Callable[[], Optional[RenderableType]] = lambda: None
         self.progress: Callable[[], Status] = lambda: Status("running", "Working")
         # True while the user chooses a mascot, which is then drawn above the list.
         self.trying_mascot = False
+        # The chat on the whole screen (/full); the lines print again when it closes.
+        self.full = FullView(self._chat_lines)
         # What the terminal's title says beside a question.
         self.asking_mood = "reading"
         self.on_submit: Callable[[str], None] = lambda _text: None
         self.on_interrupt: Callable[[], bool] = lambda: False
         # Ctrl+B with an empty box: the command that runs goes on in the background.
         self.on_background: Callable[[], bool] = lambda: False
+        # Enter in an empty box while a browser waits for a go: True when it went on.
+        self.on_go_on: Callable[[], bool] = lambda: False
+        self.browse_waiting: Callable[[], bool] = lambda: False
         self.on_mode: Callable[[], None] = lambda: None
         # A plan that waits for the user's comments or go; Esc leaves it.
         self.plan_open: Callable[[], bool] = lambda: False
@@ -131,31 +168,81 @@ class Screen(TerminalComposer):
         question = DynamicContainer(lambda: self.menu.window if self.menu else Window())
         portrait = ConditionalContainer(
             Window(
-                FormattedTextControl(lambda: picture("idle", time.monotonic())),
+                FormattedTextControl(
+                    lambda: picture(idle_mood(time.localtime().tm_hour), time.monotonic())
+                ),
                 height=HEIGHT // 2,
             ),
-            Condition(lambda: self.trying_mascot),
+            Condition(lambda: self.trying_mascot and not self.still),
         )
         queued = Window(FormattedTextControl(self._waiting_text), dont_extend_height=True)
         panel = Window(FormattedTextControl(self._panel_text), dont_extend_height=True)
         activity = Window(FormattedTextControl(self._activity_line), height=1)
+        # On /full the chat fills the screen; the box stays below it, and a question still shows.
+        full_on = Condition(lambda: self.full.open)
+        chat = ConditionalContainer(
+            Window(
+                FormattedTextControl(self._full_text),
+                wrap_lines=False,
+                # The newest lines stay in view whatever room the box leaves.
+                get_vertical_scroll=_bottom_of,
+            ),
+            full_on & ~asking,
+        )
+        hint = ConditionalContainer(
+            Window(FormattedTextControl(self._full_hint), height=1), full_on & ~asking
+        )
+        plain = ~full_on
         return HSplit(
             [
-                ConditionalContainer(live, Condition(lambda: self.busy and self.menu is None)),
-                ConditionalContainer(queued, Condition(lambda: bool(self.waiting or self.later))),
-                ConditionalContainer(panel, Condition(lambda: self._panel_open() and not asking())),
+                chat,
+                hint,
                 ConditionalContainer(
-                    activity, Condition(lambda: self._line_shown() and not asking())
+                    live, plain & Condition(lambda: self.busy and self.menu is None)
                 ),
-                ConditionalContainer(HSplit([rule("class:accent"), portrait, question]), asking),
+                ConditionalContainer(
+                    queued, plain & Condition(lambda: bool(self.waiting or self.later))
+                ),
+                ConditionalContainer(
+                    panel, plain & Condition(lambda: self._panel_open() and not asking())
+                ),
+                ConditionalContainer(
+                    activity, plain & Condition(lambda: self._line_shown() and not asking())
+                ),
+                ConditionalContainer(
+                    HSplit(
+                        [
+                            # Plain text: no rule and no picture around a question.
+                            ConditionalContainer(
+                                rule("class:accent"), Condition(lambda: not self.still)
+                            ),
+                            portrait,
+                            question,
+                        ]
+                    ),
+                    asking,
+                ),
+                ConditionalContainer(
+                    Window(FormattedTextControl(self._starts_text), dont_extend_height=True),
+                    Condition(self._starts_showing),
+                ),
                 ConditionalContainer(super()._layout(), ~asking),
                 # Takes the rest of the screen, so nothing above it is stretched.
                 ConditionalContainer(Window(), asking),
             ]
         )
 
+    def _full_text(self) -> Any:
+        return self.full.text(self.app.output.get_size().rows - 2)
+
+    def _full_hint(self) -> Any:
+        return [("class:muted", t("Esc: back to the console · PgUp/PgDn: scroll") + "\n")]
+
     def _working(self) -> bool:
         return self.busy
+
+    def _full_rows(self) -> int:
+        return max(1, self.app.output.get_size().rows - 2)
 
     def rows(self) -> int:
         """Rows of the terminal; a question's picture must leave room below it."""
@@ -178,6 +265,37 @@ class Screen(TerminalComposer):
             return []
         size = self.app.output.get_size()
         return self.activity.text(self._columns() - 1, max(4, size.rows // 2))
+
+    def put_in_box(self, text: str) -> None:
+        """Put a suggested request in the empty box, for the user to read, edit or send."""
+        self.buffer.text = text
+        self.buffer.cursor_position = len(text)
+        self.app.invalidate()
+
+    def defer_newest(self) -> bool:
+        """Move the newest message for the work's next step to after the work; False when none."""
+        if not self.waiting:
+            return False
+        text = self.waiting.pop()
+        self.later.append(text)
+        if self.on_defer is not None:
+            self.on_defer(text)
+        self.app.invalidate()
+        return True
+
+    def move_later(self, step: int) -> bool:
+        """Move the newest message that waits for after the work up (-1) or down (1) in the order."""
+        if len(self.later) < 2:
+            return False
+        index = len(self.later) - 1
+        target = min(max(index + step, 0), len(self.later) - 1)
+        if target == index:
+            return False
+        self.later[index], self.later[target] = self.later[target], self.later[index]
+        if self.on_reorder is not None:
+            self.on_reorder(list(self.later))
+        self.app.invalidate()
+        return True
 
     def take_back(self) -> bool:
         """Put the last queued request into the box for editing; False when none is queued."""
@@ -219,15 +337,26 @@ class Screen(TerminalComposer):
         lines = canvas.file.getvalue().rstrip("\n").split("\n")  # type: ignore[attr-defined]
         return ANSI("\n".join(lines[-max(4, size.rows - 9) :]) + "\n")
 
-    def _waiting_text(self) -> StyleAndTextTuples:
-        width = self._columns() - 6
+    def _starts_showing(self) -> bool:
+        return bool(self.starts) and not self.buffer.text and not self.busy and self.menu is None
+
+    def _starts_text(self) -> StyleAndTextTuples:
         rows: StyleAndTextTuples = []
-        for text in [*self.waiting, *self.later][-4:]:
-            when = "next: {text}" if text in self.waiting else "then: {text}"
-            line = t(when, text=clip(" ".join(text.split()), width))
-            rows.append(("class:muted", f"  {line}\n"))
+        for number, (words, _request) in enumerate(self.starts, start=1):
+            rows.append(("class:muted", f"  {number}  {clip(words, self._columns() - 8)}\n"))
         style, last = rows[-1][:2]
         return [*rows[:-1], (style, last.rstrip("\n"))]
+
+    def _waiting_text(self) -> StyleAndTextTuples:
+        """What waits, in one grey line: the next step's messages, then those after the work."""
+        width = self._columns() - 6
+        parts = [t("next: {text}", text=" ".join(text.split())) for text in self.waiting] + [
+            t("then: {text}", text=" ".join(text.split())) for text in self.later
+        ]
+        line = " · ".join(parts)
+        if self.waiting:  # The one key that moves the next-step messages to after the work.
+            line += t("  ·  Tab: after this")
+        return [("class:muted", f"  {clip(line, width)}")]
 
     # Printing -----------------------------------------------------------
 
@@ -249,9 +378,13 @@ class Screen(TerminalComposer):
             self._scheduled = True
             self._loop.call_later(0.1, self._print_pending)
             return
+        if self.full.open:  # The full view shows the chat; the lines wait for its end.
+            app.invalidate()
+            return
         text = self.writer.take()
         if not text:
             return
+        self.writer.keep(text)
         output = app.output
         output.write_raw(BEGIN_SYNC)
         app.renderer.erase()
@@ -260,6 +393,20 @@ class Screen(TerminalComposer):
         app._redraw()
         output.write_raw(END_SYNC)
         output.flush()
+
+    def _chat_lines(self) -> List[str]:
+        return self.writer.chat_lines() if isinstance(self.writer, ScreenWriter) else []
+
+    def toggle_full(self) -> None:
+        """/full: the chat on the whole screen, and back. The normal scrollback is kept."""
+        if not isinstance(self.writer, ScreenWriter):
+            return
+        self.app.renderer.erase()  # Hides the prompt on the normal screen first.
+        self.full.toggle()
+        self.app.renderer.full_screen = self.full.open
+        if not self.full.open:
+            self._print_pending()  # What was printed meanwhile goes to the scrollback now.
+        self.app.invalidate()
 
     def set_title(self, text: str) -> None:
         self.app.output.set_title(text)
@@ -294,9 +441,19 @@ class Screen(TerminalComposer):
             self.app.exit()
 
     async def _animate(self) -> None:
+        shown = None
         while True:
             await asyncio.sleep(FRAME_SECONDS)
-            if self.busy or self.menu is not None:
+            if not (self.busy or self.menu is not None):
+                shown = None
+                continue
+            if not self.still:
+                self.app.invalidate()
+                continue
+            # A still screen (plain_text) redraws when the step changes, not every frame.
+            title = self.status().title
+            if title != shown:
+                shown = title
                 self.app.invalidate()
 
     async def choose_async(
@@ -324,7 +481,17 @@ class Screen(TerminalComposer):
         # sentence and its Enter would answer it.
         while self.menu is not None or self._is_typing():
             await asyncio.sleep(0.05)
-        self.menu = MenuView(title, options, done, selected, on_move, self._room, inline, preamble)
+        self.menu = MenuView(
+            title,
+            options,
+            done,
+            selected,
+            on_move,
+            self._room,
+            inline and not self.still,
+            preamble,
+            numbered=self.still,
+        )
         shown = time.monotonic()
         self.app.layout.focus(self.menu.window)
         self.app.invalidate()
@@ -378,6 +545,7 @@ class Screen(TerminalComposer):
             if self.plan_open():  # An empty Enter is the go of an open plan.
                 self.on_submit("")
             return
+        self.starts = []  # Sending the box is the answer to the starts.
         self.buffer.append_to_history()
         self.buffer.reset()
         self._sent()
@@ -401,7 +569,9 @@ class Screen(TerminalComposer):
         def _no_reason(_event) -> None:
             self._reason.set_result("")
 
-        stop_when = ~listing & Condition(lambda: self.busy) & ~panel & ~asking_reason
+        # On /full, Esc goes back to the console and does not stop the work.
+        full_on = Condition(lambda: self.full.open and self.menu is None)
+        stop_when = ~listing & Condition(lambda: self.busy) & ~panel & ~asking_reason & ~full_on
 
         @bindings.add("escape", filter=stop_when)
         def _stop(_event) -> None:
@@ -411,7 +581,31 @@ class Screen(TerminalComposer):
         if self.keys.get("stop"):
             bindings.add(self.keys["stop"], filter=stop_when)(_stop)
 
-        @bindings.add("escape", filter=panel & ~listing & ~asking_reason)
+        @bindings.add("escape", filter=full_on & ~listing & ~asking_reason)
+        def _leave_full(_event) -> None:
+            self.toggle_full()
+
+        @bindings.add("pageup", filter=full_on)
+        def _full_up(_event) -> None:
+            self.full.move(-self._full_rows(), self._full_rows())
+            self.app.invalidate()
+
+        @bindings.add("pagedown", filter=full_on)
+        def _full_down(_event) -> None:
+            self.full.move(self._full_rows(), self._full_rows())
+            self.app.invalidate()
+
+        @bindings.add("up", filter=full_on & ~listing & Condition(lambda: not self.buffer.text))
+        def _full_line_up(_event) -> None:
+            self.full.move(-1, self._full_rows())
+            self.app.invalidate()
+
+        @bindings.add("down", filter=full_on & ~listing & Condition(lambda: not self.buffer.text))
+        def _full_line_down(_event) -> None:
+            self.full.move(1, self._full_rows())
+            self.app.invalidate()
+
+        @bindings.add("escape", filter=panel & ~listing & ~asking_reason & ~full_on)
         def _close_panel(_event) -> None:
             self.activity.close()
 
@@ -420,6 +614,7 @@ class Screen(TerminalComposer):
             & ~listing
             & ~panel
             & ~asking_reason
+            & ~full_on
         )
 
         @bindings.add("escape", filter=plan_waiting)
@@ -448,9 +643,75 @@ class Screen(TerminalComposer):
         def _interrupt(_event) -> None:
             self.on_interrupt()
 
+        @bindings.add(
+            "enter",
+            filter=Condition(
+                lambda: (
+                    self.busy
+                    and not self.buffer.text
+                    and self.menu is None
+                    and self.browse_waiting()
+                )
+            ),
+        )
+        def _go_on(_event) -> None:
+            self.on_go_on()
+
         @bindings.add("c-b", filter=Condition(lambda: self.busy and not self.buffer.text))
         def _background(_event) -> None:
             self.on_background()
+
+        for number in "123":
+
+            @bindings.add(number, filter=Condition(self._starts_showing))
+            def _start(_event, index=int(number) - 1) -> None:
+                if index < len(self.starts):
+                    self.buffer.text = self.starts[index][1]
+                    self.buffer.cursor_position = len(self.buffer.text)
+                    self.starts = []
+
+        @bindings.add(
+            "left",
+            filter=Condition(
+                lambda: (
+                    not self.buffer.text
+                    and not self.busy
+                    and self.menu is None
+                    and self.answer_nav is not None
+                )
+            ),
+        )
+        def _answer_before(_event) -> None:
+            self.answer_nav(-1)
+
+        @bindings.add(
+            "right",
+            filter=Condition(
+                lambda: (
+                    not self.buffer.text
+                    and not self.busy
+                    and self.menu is None
+                    and self.answer_nav is not None
+                )
+            ),
+        )
+        def _answer_after(_event) -> None:
+            self.answer_nav(1)
+
+        # "[" and "]" in the empty box during work, not Esc+arrow: Esc stops the work.
+        @bindings.add(
+            "[",
+            filter=Condition(lambda: self.busy and not self.buffer.text and len(self.later) > 1),
+        )
+        def _later_up(_event) -> None:
+            self.move_later(-1)
+
+        @bindings.add(
+            "]",
+            filter=Condition(lambda: self.busy and not self.buffer.text and len(self.later) > 1),
+        )
+        def _later_down(_event) -> None:
+            self.move_later(1)
 
         @bindings.add(
             "up",
@@ -460,6 +721,7 @@ class Screen(TerminalComposer):
                     and bool(self.later or self.waiting)
                     and self.menu is None
                     and not self._panel_open()
+                    and not self.full.open
                 )
             ),
         )

@@ -8,7 +8,9 @@ import pytest
 from typer.testing import CliRunner
 
 from anka.cli import models_cmd
+from anka.cli.credentials import Credentials
 from anka.cli.main import app
+from anka.gateway import router
 from anka.gateway.router import AIGateway
 
 
@@ -23,7 +25,9 @@ class FakeCredentials:
         return list(self.providers)
 
     def load_credentials(self):
-        return type("C", (), {"ollama_host": self.host})()
+        # The real dataclass, with a fake key for each provider named.
+        keys = {f"{name}_api_key": "test-key" for name in self.providers if name != "ollama"}
+        return Credentials(ollama_host=self.host, **keys)
 
 
 @pytest.fixture(autouse=True)
@@ -40,8 +44,8 @@ def test_a_provider_with_a_key_lists_its_models_and_the_others_do_not():
     anthropic = [m for m, p in AIGateway.SUPPORTED_MODELS.items() if p == "anthropic"]
     assert anthropic and set(anthropic) <= set(ids)
     assert all(item["provider"] != "openrouter" for item in found if item["source"] == "provider")
-    assert {"id": "lab/fast", "provider": "lab", "source": "server"} in found
-    assert {"id": "llama-local", "provider": "ollama", "source": "local"} in found
+    assert picked(found, "lab/fast")["source"] == "server"
+    assert picked(found, "llama-local")["provider"] == "ollama"
 
 
 def test_ollama_is_not_a_provider_with_a_key():
@@ -49,12 +53,37 @@ def test_ollama_is_not_a_provider_with_a_key():
     assert not [item for item in found if item["source"] == "provider"]
 
 
+def picked(found, model):
+    return next(item for item in found if item["id"] == model)
+
+
+def test_the_default_is_marked_once_and_the_free_ones_are_marked_free():
+    found = models_cmd.entries(FakeCredentials(["anthropic"]))
+    assert [item["id"] for item in found if item["default"]] == ["claude-sonnet-5-6"]
+    assert picked(found, "claude-sonnet-5-6")["free"] is False
+    # With an OpenRouter key, the free router is the default, as a request uses it.
+    free_found = models_cmd.entries(FakeCredentials(["anthropic", "openrouter"]))
+    assert [item["id"] for item in free_found if item["default"]] == [router.FREE_MODEL]
+    assert picked(free_found, router.FREE_MODEL)["free"] is True
+
+
+def test_the_lines_put_a_star_before_the_default_and_say_free():
+    lines = models_cmd.as_lines(models_cmd.entries(FakeCredentials(["anthropic"])))
+    assert [line for line in lines if line.startswith("*")] == [
+        "* claude-sonnet-5-6  anthropic, provider"
+    ]
+    free_lines = models_cmd.as_lines(models_cmd.entries(FakeCredentials(["openrouter"])))
+    assert f"* {router.FREE_MODEL}  openrouter, provider, free" in free_lines
+
+
 def test_the_json_is_one_object_with_every_field(monkeypatch):
     result = CliRunner().invoke(app, ["models", "--json"])
     assert result.exit_code == 0, result.output
     data = json.loads(result.output)
     assert set(data) == {"models"}
-    assert all(set(item) == {"id", "provider", "source"} for item in data["models"])
+    assert all(
+        {"id", "provider", "source", "default", "free"} <= set(item) for item in data["models"]
+    )
 
 
 def test_hostile_names_stay_inside_the_json(monkeypatch):

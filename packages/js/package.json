@@ -1,0 +1,40 @@
+{
+  "name": "anka-code",
+  "version": "0.40.0",
+  "description": "Run the Anka coding agent from JavaScript: events, answers and a stop, as promises.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test test/library.test.mjs test/real.test.mjs test/docs.test.mjs"
+  },
+  "keywords": [
+    "ai",
+    "agent",
+    "coding",
+    "anka"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/th3n3xtg3n3ration/anka-code.git",
+    "directory": "packages/js"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

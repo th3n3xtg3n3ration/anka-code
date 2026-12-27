@@ -20,6 +20,7 @@ from anka.cli.specs import make_ask
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.select import Option
 from anka.cli.ui.style import printable
+from anka.company import shared
 from anka.execution.validation import WorkspaceValidator
 
 USAGE = "Use /recipe, /recipe NAME [words], /recipe continue [NAME], /recipe check NAME or /recipe new <what>"  # noqa: E501
@@ -186,6 +187,12 @@ async def _go(
     model = shell._model_name()
     money = cli.recipe_money(shell.gateway, recipe, model, shell.root_path)
     budget = cli.budget_of(shell.root_path)
+    if recipes.team_needs_yes(recipe):  # The team's recipe: its commands, then one yes.
+        for line in recipes.team_lines(recipe):
+            shell.console.print(line, markup=False, highlight=False)
+        if not await shell._confirmed(t("Run this team recipe for the first time?")):
+            return
+        shared.approve_recipe(recipe.name, recipe.digest)
     shown = t("recipe {name}", name=recipe.name)
     if money:
         shown = t(
@@ -246,7 +253,11 @@ def console_runner(shell: Any) -> Runner:
     def undo(checkpoint: str) -> None:
         shell.agent.checkpoints.undo(checkpoint)
 
-    return Runner(do=do, check=check, undo=undo)
+    async def ask(step: Any) -> bool:
+        # Someone is here: a step marked "ask: true" waits for the user's yes, for this run only.
+        return await shell._yes(t(cli.STEP_ASK, number=step.number, title=step.title))
+
+    return Runner(do=do, check=check, undo=undo, ask=ask)
 
 
 async def _new(shell: Any, what: str) -> None:

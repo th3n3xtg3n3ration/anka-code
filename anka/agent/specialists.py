@@ -44,6 +44,12 @@ class Specialist:
     servers: Tuple[str, ...] = ()
     # The kind of step it does, such as review: a wish only; the user's settings pick the model.
     kind: str = ""
+    # Another coding agent, started with this command over ACP; only from the user's own folder.
+    command: str = ""
+    # Its network, as hosts only, through the proxy of the sandbox; none unless the user's file names them.
+    hosts: Tuple[str, ...] = ()
+    # A folder the agent may read in the sandbox, such as its own sign-in; from the user's file only.
+    login: str = ""
 
 
 def find_specialists(root_path: Path) -> Dict[str, Specialist]:
@@ -64,6 +70,14 @@ def find_specialists(root_path: Path) -> Dict[str, Specialist]:
                 name = f"{plugin.name}:{item.name}"
                 description = f"{item.description} ({plugin.label})"[:500]
                 found.setdefault(name, replace(item, name=name, description=description))
+    # A team's helpers, once the user accepted them: never with a model or a command.
+    from anka.company import shared
+
+    for place in shared.helper_places():
+        for path in sorted(place.glob("*.md")) if place.is_dir() else []:
+            item = _load(path, with_model=False)
+            if item is not None and len(found) < MAX_AGENTS:
+                found.setdefault(item.name, item)
     return found
 
 
@@ -96,6 +110,9 @@ def _load(path: Path, with_model: bool) -> Optional[Specialist]:
         tools,
         servers,
         kind if kind in KINDS else "",
+        str(fields.get("command") or "").strip() if with_model else "",
+        _names(fields.get("hosts")) if with_model else (),
+        str(fields.get("login") or "").strip() if with_model else "",
     )
 
 

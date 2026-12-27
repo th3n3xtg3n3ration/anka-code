@@ -36,7 +36,9 @@ def _serve(folder):
 
 
 @pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
-async def test_a_passed_page_run_is_kept_as_a_change_the_user_can_undo(tmp_path):
+async def test_a_passed_page_run_is_kept_as_a_change_the_user_can_undo(tmp_path, monkeypatch):
+    # The first start of a browser took over 30 s on a loaded Windows machine of GitHub.
+    monkeypatch.setattr(pages, "TIME_LIMIT", 120.0)
     (tmp_path / "form.html").write_text(FORM, encoding="utf-8")
     server = _serve(tmp_path)
     try:

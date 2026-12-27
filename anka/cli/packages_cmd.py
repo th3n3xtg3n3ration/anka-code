@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Any, List
+from typing import Any, List, Tuple
 
 import typer
 from rich.text import Text
@@ -38,6 +38,8 @@ def _known(review: packages.Review) -> List[str]:
 def check_command(yes: bool, root: Path) -> None:
     """Show look-alike names offline; then, after asking, what osv.dev knows about each one."""
     entries = packages.lock_entries(root)
+    pairs = plugin_packages()
+    entries = entries + [install for install, _plugin in pairs]
     if not entries:
         typer.echo(t(NONE_FOUND))
         return
@@ -54,13 +56,54 @@ def check_command(yes: bool, root: Path) -> None:
     if not yes and not typer.confirm(t("Send them now?"), default=False):
         typer.echo(t("Nothing was sent."))
         return
-    for line in _known(packages.check_review(review)):
+    checked = packages.check_review(review)
+    for line in _known(checked):
         typer.echo(line)
+    for name in refused_plugins(checked, pairs):
+        typer.echo(t("Plugin {name} starts a known bad package: refused.", name=name))
+        if typer.confirm(t("Switch off the servers of plugin {name}?", name=name), default=False):
+            switch_off([name])
+            typer.echo(t("The servers of plugin {name} are off.", name=name))
+
+
+def plugin_packages() -> List[Tuple[Any, str]]:
+    """The packages that installed plugins start for their MCP servers, with the plugin's name."""
+    from anka.agent import plugins
+
+    found: List[Tuple[Any, str]] = []
+    for plugin in plugins.installed():
+        found += plugins.package_installs(plugin)
+    return found
+
+
+def refused_plugins(review: packages.Review, pairs: List[Tuple[Any, str]]) -> List[str]:
+    """The plugins whose package is a known piece of malware: their names, for the offer to switch off."""
+    names = []
+    for install, plugin in pairs:
+        prefix = f"{install.ecosystem} {install.name}"
+        for key, holes in review.holes.items():
+            if key.startswith(prefix) and any(
+                hole.ident.startswith(packages.MALWARE) for hole in holes
+            ):
+                names.append(plugin)
+                break
+    return sorted(set(names))
+
+
+def switch_off(names: List[str]) -> None:
+    """Turn off the MCP servers of the named plugins: their approval is taken back, nothing is deleted."""
+    from anka.agent import plugins, project_servers
+
+    for plugin in plugins.installed():
+        if plugin.name in names:
+            project_servers.approve(plugin.folder, "")
 
 
 async def command(shell: Any, _argument: str) -> None:
     """/packages: the same in the console; nothing is sent before a yes."""
     entries = await asyncio.to_thread(packages.lock_entries, shell.root_path)
+    pairs = await asyncio.to_thread(plugin_packages)
+    entries = entries + [install for install, _plugin in pairs]
     if not entries:
         shell.console.print(Text(t(NONE_FOUND), LOOK.muted))
         return
@@ -81,3 +124,17 @@ async def command(shell: Any, _argument: str) -> None:
         review = await asyncio.to_thread(packages.check_review, review)
     for line in _known(review):
         shell.console.print(Text(printable(line), LOOK.warn if review.holes else LOOK.muted))
+    for name in refused_plugins(review, pairs):
+        shell.console.print(
+            Text(t("Plugin {name} starts a known bad package: refused.", name=name), LOOK.bad)
+        )
+        picked = await shell.screen.choose_async(
+            t("Switch off the servers of plugin {name}?", name=name),
+            [Option("", t("No"), key="n"), Option("yes", t("Yes"), key="y")],
+            "",
+        )
+        if picked:
+            switch_off([name])
+            shell.console.print(
+                Text(t("The servers of plugin {name} are off.", name=name), LOOK.good)
+            )

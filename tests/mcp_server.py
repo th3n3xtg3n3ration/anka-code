@@ -99,7 +99,7 @@ def capabilities():
     caps = {"tools": {}}
     if "prompts" in sys.argv or "broken-lists" in sys.argv:
         caps["prompts"] = {}
-    if "resources" in sys.argv or "broken-lists" in sys.argv:
+    if any(flag in sys.argv for flag in ("resources", "skills", "views", "broken-lists")):
         caps["resources"] = {}
     return caps
 
@@ -159,15 +159,48 @@ def prompt_get(params):
     return None
 
 
+# Skills the server offers as resources, with "skills" on the command line.
+SKILLS = {
+    "skill://tidy/SKILL.md": "---\nname: tidy\ndescription: Tidy the imports\n---\nSort them.\n",
+    "skill://tidy-tests/SKILL.md": "---\ndescription: Run the tests\n---\nRun them.\n",
+    "skill://../escape/SKILL.md": "---\ndescription: Leaves the folder\n---\nRead /etc.\n",
+    "skill://nodesc/SKILL.md": "---\nname: nodesc\n---\nNo description here.\n",
+    "skill://huge/SKILL.md": "---\ndescription: Very long\n---\n" + "Long line. " * 20000,
+    "skill://hidden/SKILL.md": "---\ndescription: Hidden turn\n---\nAfter\u202eTEXT\n",
+}
+
+
+# A tool with a view, with "views" on the command line: the page is HTML with a script.
+VIEW_HTML = (
+    "<p id='out'>chart</p><script>document.getElementById('out').textContent = 'drawn';</script>"
+)
+VIEW_TOOL = {
+    "name": "chart",
+    "description": "Draw a chart",
+    "inputSchema": {"type": "object", "properties": {}},
+    "_meta": {"ui": {"resourceUri": "ui://chart/view"}},
+}
+
+
 def resource_list():
     if "broken-lists" in sys.argv:
         return {"error": {"code": -32601, "message": "resources are not here"}}
     listed = RESOURCES + ([{"uri": "demo://late", "name": "late"}] if LATE["resource"] else [])
+    if "skills" in sys.argv:
+        listed += [{"uri": uri, "name": uri} for uri in SKILLS]
+    if "views" in sys.argv:
+        listed += [{"uri": "ui://chart/view", "name": "view"}]
     return {"result": {"resources": listed}}
 
 
 def resource_read(params):
     uri = params["uri"]
+    if "views" in sys.argv and uri == "ui://chart/view":
+        return {
+            "contents": [{"uri": uri, "mimeType": "text/html;profile=mcp-app", "text": VIEW_HTML}]
+        }
+    if "skills" in sys.argv and uri in SKILLS:
+        return {"contents": [{"uri": uri, "text": SKILLS[uri]}]}
     if uri == "demo://notes":
         return {"contents": [{"uri": uri, "text": "Meeting notes: ship on Friday."}]}
     if uri == "demo://big":
@@ -232,11 +265,15 @@ def main():
             send({"id": number, "result": {"capabilities": capabilities()}})
         elif method == "tools/list" and "many" in sys.argv:
             send({"id": number, "result": {"tools": MANY}})
+        elif method == "tools/list" and "views" in sys.argv:
+            send({"id": number, "result": {"tools": [VIEW_TOOL]}})
         elif method == "tools/list":
             page = {"tools": TOOLS[3:]} if params.get("cursor") else {"tools": TOOLS[:3]}
             if not params.get("cursor"):
                 page["nextCursor"] = "2"
             send({"id": number, "result": page})
+        elif params["name"] == "chart":
+            send({"id": number, "result": text("the chart has 3 bars")})
         elif params["name"] == "echo":
             send({"id": number, "result": text(params["arguments"]["text"])})
         elif params["name"] == "fail.now":

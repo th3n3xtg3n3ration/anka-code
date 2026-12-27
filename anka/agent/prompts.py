@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import platform
+import re
 from datetime import date
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -18,6 +19,7 @@ from anka.agent.instructions import (
 )
 from anka.agent.notes import PERSONAL_HEAD, as_prompt
 from anka.agent.skills import Skill
+from anka.company.shared import team_prompt as shared_team_prompt
 from anka.execution.process import shell_name
 from anka.workspace import config_root
 
@@ -185,6 +187,9 @@ def build_system_prompt(
     own = as_prompt(notes)
     if own:
         parts.append(own)
+    team = shared_team_prompt()
+    if team:  # Marked as the team's, never as the user's words; absent without an accepted setup.
+        parts.append(team)
     about_user = as_prompt(user_notes, PERSONAL_HEAD)
     if about_user:
         parts.append(about_user)
@@ -197,6 +202,23 @@ HINTS_HEADING = (
     "[Hints found by name in the code, for the words of the request. They are not checked: "
     "confirm with code_map or read_file before you rely on one."
 )
+
+
+# Only for a request that asks for a chart: the rest of the requests keep their text as it was.
+CHART_ASKS = re.compile(
+    r"\b(?:chart|charts|graph|graphs|plot|plots|histogram|bar)\b|grafi[ğk]\w*", re.IGNORECASE
+)
+CHART_HOW = (
+    "To show numbers as a chart, put them in a block fenced with ```chart, holding JSON such as "
+    '{"title": "Sales", "labels": ["Jan", "Feb"], "values": [3, 5]}. Labels and values have the '
+    "same count, values are not negative, and there are at most 20 bars. Anka draws the chart; "
+    "the text around the block stays as it is."
+)
+
+
+def chart_note(request: str) -> str:
+    """How to write a chart, when the request asks for one; empty otherwise."""
+    return CHART_HOW if CHART_ASKS.search(request) else ""
 
 
 def hint_block(lines: Sequence[str]) -> str:

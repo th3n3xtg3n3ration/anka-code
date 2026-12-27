@@ -162,3 +162,34 @@ def test_the_skill_command_refuses_a_relative_or_missing_folder(
     monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path / "config"))
     with pytest.raises(RuntimeError, match="SKILL.md"):
         console_shell.run("/skill add nowhere")
+
+
+def test_a_skill_added_with_project_is_kept_in_the_project_folder(
+    console_shell,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+):
+    monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path / "config"))
+    folder = make(tmp_path / "release")
+
+    async def yes(question):
+        return True
+
+    monkeypatch.setattr(console_shell, "_yes", yes)
+    console_shell.run(f"/skill add {folder} --project")
+    root = console_shell.root_path
+    assert (root / ".anka" / "skills" / "release-notes" / "SKILL.md").is_file()
+    assert not (tmp_path / "config" / "skills" / "release-notes").exists()
+    # Shared with the team through Git, and it counts for this project at once.
+    assert "release-notes" in find_skills(root)
+
+
+def test_a_skill_added_with_project_is_refused_when_it_is_not_a_skill(
+    console_shell,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+):
+    monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path / "config"))
+    with pytest.raises(RuntimeError, match="SKILL.md"):
+        console_shell.run("/skill add nowhere --project")
+    assert not (console_shell.root_path / ".anka" / "skills").exists()

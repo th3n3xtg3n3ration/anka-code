@@ -9,6 +9,9 @@ import re
 import time
 from typing import Awaitable, Callable
 
+from anka.cli.language import t
+from anka.company import rules as company_rules
+
 # A run costs money, so the timer never runs faster than once a minute.
 MIN_SECONDS = 60
 DEFAULT_RUNS = 20
@@ -82,5 +85,9 @@ async def run_timer(
         if spent() >= budget:
             timer.stop(REASON_BUDGET)
         elif timer.due(busy()):
+            refusal = company_rules.unattended_refusal(t("this timer"))
+            if refusal:  # Stopped, not fired: the rule may change and the user can see why.
+                timer.stop(refusal)
+                return
             timer.fired()
             fire(timer.request)

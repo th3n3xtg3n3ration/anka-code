@@ -9,8 +9,8 @@ import pytest
 import typer.main
 
 import anka
+from anka.cli.commands import COMMANDS
 from anka.cli.main import app
-from anka.cli.ui.composer import COMMANDS
 from tools.check import tests_for as chosen_tests
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -75,7 +75,8 @@ def test_every_subcommand_is_in_the_guide():
         f"{group} {name}"
         for group, command in root.commands.items()
         if hasattr(command, "commands")
-        for name in command.commands
+        for name, sub in command.commands.items()
+        if not sub.hidden
     ]
     assert not [name for name in sorted(names) if not re.search(rf"\banka {name}\b", guide)]
 

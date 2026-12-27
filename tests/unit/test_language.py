@@ -28,6 +28,12 @@ def shown_texts():
     paths = [
         *(package / "cli").rglob("*.py"),
         package / "pull_comments.py",
+        package / "execution/places.py",
+        package / "screen/app_files.py",
+        package / "screen/guests.py",
+        package / "screen/tunnel.py",
+        package / "screen/phone.py",
+        package / "execution/publish.py",
         package / "agent/play.py",
     ]
     for path in paths:

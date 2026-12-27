@@ -31,7 +31,7 @@ from anka.agent.checks import (
 from anka.agent.choices import Choice, merge
 from anka.agent.engine import THINKING, hook_note, repair_request
 from anka.agent.events import AgentEvents
-from anka.agent.hooks import Hooks
+from anka.agent.hooks import Hooks, budget_for
 from anka.agent.mcp import McpHub
 from anka.agent.notes import Notes
 from anka.agent.pages import find_browser
@@ -47,6 +47,7 @@ from anka.cli.ui.plan import PlanRenderer
 from anka.cli.ui.run import RunGuidanceRenderer
 from anka.cli.ui.style import printable
 from anka.cli.ui.task_view import TaskView
+from anka.company import rules as company_rules
 from anka.conversation.session import SessionManager
 from anka.execution import kept
 from anka.execution.behaviour import Difference, behaviour_request
@@ -559,6 +560,10 @@ class AutonomousExecutor:
 
         With ``follow_up`` it continues the last remembered task of the project.
         """
+        refusal = company_rules.unattended_refusal(t("this task"))
+        if refusal:  # A rule forbids unattended work: nothing is opened, changed or sent.
+            self.last_outcome = TaskOutcome(status="failed", error=refusal)
+            return False
         self._open_trajectory(approval_mode.lower(), user_prompt)
         try:
             return await self._run_task(
@@ -606,7 +611,11 @@ class AutonomousExecutor:
                 refused = "A hook of yours refused this task: {reason}"
                 raise RuntimeError(t(refused, reason=told.refusal))
             if told.context:
-                user_prompt = f"{user_prompt}\n\n{hook_note(told.context)}"
+                window = self.gateway.context_window(
+                    self.model_name or self.gateway.default_model()
+                )
+                words = told.context[: budget_for(window)]
+                user_prompt = f"{user_prompt}\n\n{hook_note(words)}" if words else user_prompt
             await self._in_time(self._execute(outcome, user_prompt, approval_mode.lower()))
         except (
             ParkRequested
@@ -1366,6 +1375,8 @@ class AutonomousExecutor:
         answer = self.last_outcome.text if self.last_outcome is not None else ""
         if not remember(self.root_path, LastTask([request], answer, changes, new_id())):
             return False
+        # Said in the outcome line: nothing is lost.
+        self.kept_paths = [item.path for item in changes]
         self.view.notice(
             t("The changes of this task are kept: the next request in this project continues them.")
         )

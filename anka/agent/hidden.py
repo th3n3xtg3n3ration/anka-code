@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import List, Sequence
 
-from anka.screen.privacy import hide_known
+from anka.screen.privacy import hide_known, redact
 
 
 def known_values() -> List[str]:
@@ -34,3 +34,8 @@ def hide_exact(text: str, secrets: Sequence[str]) -> str:
     for secret in sorted((item for item in secrets if item), key=len, reverse=True):
         out = out.replace(secret, "[hidden]")
     return out
+
+
+def holds_key(text: str) -> bool:
+    """Whether the text holds something the screen would mask as a key: a provider key or a secret pair."""
+    return bool(text) and redact(text) != text

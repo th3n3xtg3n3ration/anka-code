@@ -87,6 +87,8 @@ TEXTS: Dict[str, str] = {
     "action.search": "Searching the code",
     "action.code_map": "Reading the code map",
     "action.edit_file": "Editing a file",
+    "action.edit_files": "Editing several files",
+    "action.rewrite_code": "Rewriting code by its shape",
     "action.write_file": "Writing a file",
     "action.delete_file": "Deleting a file",
     "action.read_program": "Reading a program's output",

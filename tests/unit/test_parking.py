@@ -276,3 +276,20 @@ def test_the_executor_stops_its_run_with_a_waiting_outcome(tmp_path, monkeypatch
     assert executor.parked == NETWORK
     assert executor.last_outcome is None or executor.last_outcome.status == "waiting"
     json.dumps(parking.action("command", "x", ""))
+
+
+def test_the_access_of_a_command_is_part_of_its_fingerprint():
+    from anka.execution.parking import action, fingerprint
+
+    sandbox = action("command", "pytest -q", "/p", "write")
+    outside = action("command", "pytest -q", "/p", "full")
+    assert fingerprint(sandbox) != fingerprint(outside)
+    assert fingerprint(action("command", "pytest -q", "/p", "write")) == fingerprint(sandbox)
+
+
+def test_an_edit_keeps_its_changed_lines_for_the_owner_to_read():
+    from anka.execution.parking import edit_action
+
+    refusal = edit_action("a.py", b"x = 1\ny = 2\n", b"x = 1\ny = 3\n")
+    assert refusal["changed"] == "-y = 2\n+y = 3"
+    assert refusal["changed_count"] == 2

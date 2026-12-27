@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import binascii
 import difflib
+import hashlib
 import io
 import json
 import logging
@@ -35,10 +36,26 @@ from urllib.parse import urlsplit
 from rich.console import Console
 
 from anka import __version__
-from anka.agent import point, trust
+from anka.agent import (
+    answer_page,
+    browse_record,
+    mcp_views,
+    picture_store,
+    point,
+    project_map,
+    takeover,
+    trust,
+)
 from anka.agent.documents import MAX_ATTACHED_CHARS, MAX_DOCUMENT_BYTES, read_pdf
+from anka.agent.for_people import for_people
 from anka.agent.images import MAX_IMAGE_BYTES, MAX_IMAGES, media_type
-from anka.agent.office import is_office, read_office_bytes
+from anka.agent.office import (
+    MAX_PREVIEW_COLUMNS,
+    MAX_PREVIEW_ROWS,
+    is_office,
+    read_office_bytes,
+    table_rows,
+)
 from anka.agent.pages import find_browser
 from anka.agent.point import Check, Mark, PointError
 from anka.agent.specs import (
@@ -65,17 +82,19 @@ from anka.agent.specs import (
     set_sentence,
     spec_map,
 )
-from anka.cli import language, notify, together, update
+from anka.cli import language, notify, picture, together, update
 from anka.cli import worktree as worktrees
 from anka.cli.config.manager import ConfigManager
 from anka.cli.credentials import CredentialManager
 from anka.cli.language import t
 from anka.cli.worktree import WorktreeError
+from anka.conversation import chats, export, inbox, saved_file
 from anka.conversation.forget import Open, forget
 from anka.conversation.session import SessionManager
+from anka.desktop import chatlist, note_graph, review, sessions_board
 from anka.desktop import copies as copy_view
-from anka.desktop import review
 from anka.desktop.client import STOP_WAIT_SECONDS, AcpClient, EngineError, anka_command
+from anka.desktop.page import WINDOW_THEMES, desktop_page
 from anka.desktop.review import ReviewError
 from anka.desktop.single import Keeper
 from anka.execution.checkpoint import CheckpointStore
@@ -85,7 +104,11 @@ from anka.kernel.store import TaskStore
 from anka.models.adapters.local_ollama import list_local_models
 from anka.screen.data import ScreenData
 from anka.screen.privacy import redact
+from anka.voice.desk import DeskVoice
+from anka.voice.engines import VoiceError
 from anka.workspace import atomic_write, config_root
+
+MAX_SOUND_BYTES = 200 * 1024 * 1024  # A sound file dropped in the window; see _voice.
 
 logger = logging.getLogger("anka.desktop.api")
 
@@ -100,6 +123,8 @@ CLOSE_CHOICES = ("keep", "stop", "cancel")
 EVENT_LIMIT = 2_000
 LIMIT_TEXT = 20_000
 LIMIT_SHORT = 200
+VIEW_PAGES_KEPT = 20  # Views a window keeps for "Open the page"; the last ones.
+MAX_PICTURE_REFS = 8  # Pictures one step shows; the rest are named by the console only.
 LIMIT_URL = 2_000
 LIMIT_SENTENCE = 600
 # Pictures and PDF files a message carries, and the characters their base64 text may have.
@@ -213,6 +238,13 @@ class _Project:
 
 
 APPEARANCES = ("system", "dark", "light")
+
+
+def personal_theme() -> str:
+    """The window's theme: the palette the user chose in the console, "kor" when none or a broken file."""
+    from anka.cli.ui.palette import saved_theme
+
+    return saved_theme()
 
 
 def personal_appearance() -> str:
@@ -351,13 +383,48 @@ def _subject(given: Any) -> str:
     return ""
 
 
+def _pictures_of(update: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The pictures a tool server returned: name, size and id; the bytes come only when asked for."""
+    meta = update.get("_meta")
+    anka = meta.get("anka") if isinstance(meta, dict) else None
+    refs = anka.get("pictures") if isinstance(anka, dict) else None
+    if not isinstance(refs, list):
+        return []
+    kept = []
+    for ref in refs[:MAX_PICTURE_REFS]:
+        key = ref.get("id") if isinstance(ref, dict) else None
+        if not isinstance(key, str) or not picture_store.ID.match(key):
+            continue
+        kept.append(
+            {
+                "id": key,
+                "name": str(ref.get("name", ""))[:LIMIT_SHORT],
+                "size": int(ref.get("size", 0) or 0),
+            }
+        )
+    return kept
+
+
+def _view_of(update: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    """The page a tool server shows with its result, and its server; see mcp_views."""
+    meta = update.get("_meta")
+    anka = meta.get("anka") if isinstance(meta, dict) else None
+    view = anka.get("view") if isinstance(anka, dict) else None
+    if not isinstance(view, dict) or not isinstance(view.get("html"), str):
+        return None
+    return {
+        "server": str(view.get("server", ""))[:LIMIT_SHORT],
+        "html": view["html"][: mcp_views.MAX_VIEW_BYTES],
+    }
+
+
 def _output(content: Any) -> str:
     texts = []
     for item in _items(content):
         inner = item.get("content")
         if item.get("type") == "content" and isinstance(inner, dict):
             texts.append(str(inner.get("text", "")))
-    return "\n".join(texts)[:DETAIL_CHARS]
+    return for_people("\n".join(texts))[:DETAIL_CHARS]
 
 
 def _result_of(content: Any) -> str:
@@ -459,6 +526,35 @@ def _remembered_copies() -> List[Dict[str, str]]:
     ]
 
 
+SITE_PICTURE_LIMIT = 2_000_000
+
+
+def _card_pictures(card: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """A site check's picture of the proof card: its file becomes a data address, if it is Anka's own.
+
+    Only a picture in the folder where the site check keeps its pictures is read; the file's path
+    is not sent to the window.
+    """
+    if not card:
+        return card
+    folder = (config_root() / "site-checks").resolve()
+    for item in card.get("items") or []:
+        path = item.pop("picture", None)
+        if not path:
+            continue
+        try:
+            target = Path(path).resolve()
+            if target.parent != folder or target.suffix != ".png" or not target.is_file():
+                continue
+            if target.stat().st_size > SITE_PICTURE_LIMIT:
+                continue
+            data = base64.b64encode(target.read_bytes()).decode("ascii")
+        except OSError:
+            continue
+        item["picture_url"] = f"data:image/png;base64,{data}"
+    return card
+
+
 def _picture_url(picture: Optional[Dict[str, str]]) -> str:
     """A picture of a page as an image address: the page allows data: pictures and nothing else."""
     if not picture:
@@ -547,6 +643,20 @@ def _main_root(project: _Project) -> Optional[Path]:
     return Path(project.copy_of) if project.copy_of else None
 
 
+def _csv_rows(raw: bytes) -> List[List[str]]:
+    """The first rows of a CSV file, cut to the preview's size; text that is not UTF-8 is read loosely."""
+    import csv
+
+    text = raw.decode("utf-8-sig", errors="replace")
+    rows: List[List[str]] = []
+    for row in csv.reader(io.StringIO(text)):
+        rows.append([cell[:200] for cell in row[:MAX_PREVIEW_COLUMNS]])
+        if len(rows) >= MAX_PREVIEW_ROWS:
+            break
+    width = max((len(row) for row in rows), default=0)
+    return [row + [""] * (width - len(row)) for row in rows]
+
+
 def _file_name(item: Any) -> str:
     """The name a page gives a file, without folders, and short."""
     if not isinstance(item, dict):
@@ -598,6 +708,11 @@ class Api:
         # Names with a leading underscore are not offered to the page.
         self._command = command
         self._window: Any = None
+        self._pages: Dict[
+            str, Tuple[str, str]
+        ] = {}  # The views' pages by id, the last few; see _keep_view.
+        # An answer page's key -> its project's folder and the fingerprints of the files it was made from.
+        self._page_files: Dict[str, Tuple[str, Dict[str, str]]] = {}
         self._cond = threading.Condition(threading.RLock())
         self._events: Deque[Dict[str, Any]] = deque()
         self._projects: Dict[str, _Project] = {}
@@ -609,6 +724,7 @@ class Api:
         self._asks: Dict[str, _Ask] = {}
         self._last_together: Dict[str, Any] = {}  # main folder -> the last check of its copies.
         self._closed = False
+        self._desk_voice = DeskVoice()  # The microphone button: one recording at a time.
         # Hidden by "keep working": the work goes on, and the window comes back when asked for.
         self._hidden = False
         self._leaving = False
@@ -624,12 +740,25 @@ class Api:
             "project": self._project_view,
             "new_conversation": self._new_conversation,
             "send": self._send,
+            "preview_table": self._preview_table,
             "stop": self._stop,
+            "sessions_board": self._sessions_board,
+            "session_work": self._session_work,
+            "session_stop": self._session_stop,
+            "session_after": self._session_after,
             "set_mode": self._set_mode,
             "answer": self._answer,
             "task_answer": self._task_answer,
             "undo": self._undo,
             "open_link": self._open_link,
+            "open_view": self._open_view,
+            "picture": self._picture,
+            "page_changed": self._page_changed,
+            "open_picture": self._open_picture,
+            "open_answer_page": self._open_answer_page,
+            "plugin_views": self._plugin_views,
+            "open_plugin_page": self._open_plugin_page,
+            "plugin_command": self._plugin_command,
             "run_task": self._run_task,
             "run_rest": self._run_rest,
             "spec_plan": self._spec_plan,
@@ -651,6 +780,11 @@ class Api:
             "take_back": self._take_back,
             "proof": self._proof,
             "open_conversation": self._open_conversation,
+            "browse_steps": self._browse_steps,
+            "browse_picture": self._browse_picture,
+            "browse_pause": self._browse_pause,
+            "browse_takeover": self._browse_takeover,
+            "pane_page": self._pane_page,
             "together": self._together,
             "bring_in": self._bring_in,
             "remove_copies": self._remove_copies,
@@ -662,12 +796,37 @@ class Api:
             "set_model": self._set_model,
             "find_conversations": self._find_conversations,
             "delete_conversation": self._delete_conversation,
+            "conversation_pin": self._conversation_pin,
+            "conversation_move": self._conversation_move,
+            "conversation_rename": self._conversation_rename,
+            "conversation_seen": self._conversation_seen,
+            "summarize_before": self._summarize_before,
+            "undo_summary": self._undo_summary,
+            "answer_step": self._answer_step,
+            "save_conversation": self._save_conversation,
+            "open_saved": self._open_saved,
+            "save_picture": self._save_picture,
+            "leave_note": self._leave_note,
+            "company_line": self._company_line,
+            "lagari_status": self._lagari_status,
+            "lagari_permission": self._lagari_permission,
+            "lagari_choose": self._lagari_choose,
+            "lagari_start": self._lagari_start,
+            "lagari_stop": self._lagari_stop,
+            "lagari_here": self._lagari_here,
             "close_answer": self._close_answer,
             "set_appearance": self._set_appearance,
+            "set_theme": self._set_theme,
+            "project_map": self._project_map,
+            "note_graph": self._note_graph,
             "open_settings": self._open_settings,
             "update_state": self._update_state,
             "update_now": self._update_now,
+            "update_later": self._update_later,
+            "office_view": self._office_view,
+            "office_preview": self._office_preview,
             "restart": self._restart,
+            "voice": self._voice,
         }
         for path in _remembered():
             if os.path.isdir(path):
@@ -694,6 +853,111 @@ class Api:
             logger.debug("%s failed", name, exc_info=True)
             kind = type(exc).__name__
             return {"ok": False, "error": t("The request failed: {kind}", kind=kind)}
+
+    # The browser's steps: the window reads the conversation's folder, the engine writes it.
+
+    def _browse_folder(self, args: Dict[str, Any]) -> Path:
+        """The folder of the conversation's steps, named by its stored session, as the engine names it."""
+        session = self._stored_id(self._text(args, "session", LIMIT_SHORT))
+        try:
+            SessionManager._validate_session_id(session)
+        except ValueError as exc:
+            raise Refused(t("There is no conversation {name}", name=session[:80])) from exc
+        return SessionManager().storage_dir / f"{session}.browse"
+
+    def _stored_id(self, given: str) -> str:
+        """The page's conversation id is the engine's; its stored session is named after the last turn."""
+        with self._cond:
+            for project in self._projects.values():
+                stored = project.evidence.get(given, {}).get("stored")
+                if isinstance(stored, str):
+                    return stored
+        return given
+
+    def _browse_steps(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        folder = self._browse_folder(args)
+        after = max(0, int(args.get("after") or 0)) if str(args.get("after") or 0).isdigit() else 0
+        steps = [s for s in browse_record.StepRecorder(folder).steps() if s["n"] > after]
+        return {
+            "steps": steps[-browse_record.MAX_STEPS :],
+            "paused": browse_record.paused(folder),
+            "taken": takeover.taken(folder),
+        }
+
+    def _browse_picture(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        number = int(args.get("n") or 0) if str(args.get("n") or 0).lstrip("-").isdigit() else 0
+        raw = browse_record.StepRecorder(self._browse_folder(args)).picture(number)
+        return {"data": base64.b64encode(raw).decode("ascii") if raw else ""}
+
+    def _browse_pause(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        browse_record.set_paused(self._browse_folder(args), bool(args.get("on")))
+        return {"paused": bool(args.get("on"))}
+
+    def _pane_page(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """The page for the split's second conversation, with the holding page's nonce.
+
+        A srcdoc frame must also pass the policy of its parent, so it cannot have a nonce of its own.
+        """
+        nonce = str(args.get("nonce") or "")
+        if not re.fullmatch(r"[A-Za-z0-9+/=_-]{16,64}", nonce):
+            return {"ok": False, "error": "no nonce"}
+        return {"ok": True, "html": desktop_page(nonce, personal_appearance(), personal_theme())}
+
+    def _browse_takeover(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Take the paused page over into a window of Anka's own browser, or give it back.
+
+        Only a paused page can be taken over; its address comes from the paused step, not from the page.
+        """
+        folder = self._browse_folder(args)
+        if not args.get("on"):
+            kept = takeover.give_back(folder)
+            # The sign-in the user gave is named on the screen: this conversation only, for that site.
+            return {"taken": False, **({"signed_in": kept} if kept else {})}
+        if args.get("refresh"):  # The window still has it: keep the flag fresh, open nothing.
+            if takeover.taken(folder):
+                takeover.set_taken(folder, True)
+            return {"taken": takeover.taken(folder)}
+        if not browse_record.paused(folder):
+            return {"taken": False, "reason": "not_paused"}
+        address = takeover.read_where(folder)
+        browser = find_browser()
+        if not address or not browser:
+            return {"taken": False, "reason": "no_browser" if not browser else "no_address"}
+        try:
+            takeover.start(browser, address, folder)
+        except (OSError, ValueError) as exc:
+            return {"taken": False, "reason": str(exc)[:200]}
+        return {"taken": True}
+
+    def _voice(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """The microphone: "state" shows the sign only where it works; "toggle" records or gives words."""
+        action = args.get("action")
+        try:
+            if action == "state":
+                return self._desk_voice.state(ConfigManager().load_config().voice)
+            if action == "say":
+                return self._desk_voice.say(
+                    str(args.get("text", ""))[:20000], ConfigManager().load_config().voice
+                )
+            if action == "hush":
+                self._desk_voice.hush()
+                return {"reading": False}
+            if action == "toggle":
+                return self._desk_voice.toggle(ConfigManager().load_config().voice)
+            if action == "file":  # A sound file dropped in the box: its words go into the box.
+                try:
+                    data = base64.b64decode(str(args.get("data", "")), validate=True)
+                except ValueError as exc:
+                    raise Refused(t("The sound file could not be read")) from exc
+                if len(data) > MAX_SOUND_BYTES:
+                    raise Refused(t("The sound file is too big: more than 200 MB."))
+                words = self._desk_voice.heard_file(
+                    data, str(args.get("name", "")), ConfigManager().load_config().voice
+                )
+                return {"text": words}
+        except VoiceError as exc:
+            raise Refused(str(exc)) from exc
+        raise Refused(t("There is no voice action {name}", name=str(action)[:40]))
 
     # Checks ----------------------------------------------------------------
 
@@ -774,6 +1038,141 @@ class Api:
             for key, project in self._projects.items()
         ]
 
+    def _pick_file(self, root: Path, save: bool, name: str = "") -> str:
+        """A save or open dialog of the window: the user's own choice of the file, or nothing."""
+        if self._window is None:
+            raise Refused(t("The window is not ready yet"))
+        import webview  # Only here: the window needs pywebview, the rest does not.
+
+        dialogs = getattr(webview, "FileDialog", None)
+        kind = getattr(dialogs, "SAVE" if save else "OPEN", None)
+        kind = kind or (webview.SAVE_DIALOG if save else webview.OPEN_DIALOG)
+        picked = self._window.create_file_dialog(
+            kind, directory=str(root), save_filename=name if save else ""
+        )
+        return str(picked[0]) if picked else ""
+
+    def _save_conversation(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Save the conversation as a file Anka can open again; the user names the place."""
+        project = self._project(args)
+        name = self._open_here(project, args)
+        manager = SessionManager()
+        session = manager.resume(name)
+        if not session.turns:
+            raise Refused(t("There is nothing to save yet"))
+        picked = self._pick_file(project.root, True, saved_file.default_name(session))
+        if not picked:
+            return {"saved": False}
+        try:
+            saved_file.save(Path(picked), session)
+        except FileExistsError:
+            raise Refused(t("{path} already exists", path=Path(picked).name)) from None
+        return {"saved": True, "name": Path(picked).name}
+
+    def _open_saved(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Show a saved conversation file: what it says is data; it gives no right to anything."""
+        project = self._project(args)
+        picked = self._pick_file(project.root, False)
+        if not picked:
+            return {"turns": [], "name": ""}
+        try:
+            turns = saved_file.load(Path(picked))
+        except ValueError as exc:
+            raise Refused(t("Cannot open it: {reason}", reason=str(exc))) from exc
+        return {"turns": turns, "name": Path(picked).name}
+
+    # Lagari in the window: the engine of the folder holds the line to Lagari, and the rules are the
+    # console's (anka/execution/lagari_service.py). The window shows the question and asks the user.
+    def _lagari_call(
+        self, args: Dict[str, Any], method: str, extra: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        project = self._project(args)
+        engine = self._engine(project)
+        if args.get("session") in (None, ""):
+            created = engine.call("session/new", {"cwd": str(project.root), "mcpServers": []})
+            session_id = created.get("sessionId") if isinstance(created, dict) else None
+        else:
+            session_id = _engine_id(project, self._open_here(project, args))
+        if not isinstance(session_id, str):
+            raise Refused(t("Lagari is not reached from here yet"))
+        return engine.call(method, {"sessionId": session_id, **extra})
+
+    def _lagari_status(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return self._lagari_call(args, "lagari/status", {})
+
+    def _lagari_permission(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        mode = args.get("mode")
+        if mode not in ("ask", "limits"):
+            raise Refused(t("Choose one of: {names}", names="ask, limits"))
+        return self._lagari_call(args, "lagari/permission", {"mode": mode})
+
+    def _lagari_choose(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project_name, agent = args.get("project"), args.get("agent")
+        if not isinstance(project_name, str) or not isinstance(agent, str):
+            raise Refused(t("Usage: {usage}", usage="project agent"))
+        return self._lagari_call(args, "lagari/choose", {"project": project_name, "agent": agent})
+
+    def _lagari_start(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        text = self._text(args, "text", LIMIT_TEXT)
+        extra = {"text": text, "confirmed": args.get("confirmed") is True}
+        for key in ("project", "agent"):
+            if isinstance(args.get(key), str):
+                extra[key] = args[key]
+        return self._lagari_call(args, "lagari/start", extra)
+
+    def _lagari_stop(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        run = args.get("run")
+        if not isinstance(run, str) or not run.isdigit():
+            raise Refused(t("Give the number of the job"))
+        return self._lagari_call(
+            args, "lagari/stop", {"run": run, "confirmed": args.get("confirmed") is True}
+        )
+
+    def _lagari_here(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        run = args.get("run")
+        if not isinstance(run, str) or not run.isdigit():
+            raise Refused(t("Give the number of the job"))
+        # Without an open conversation the answer would go into a session nobody sees, and the job
+        # would count as given: so the window asks for the conversation first.
+        if args.get("session") in (None, ""):
+            raise Refused(t("Open the conversation first, then use the answer there"))
+        return self._lagari_call(args, "lagari/here", {"run": run})
+
+    def _company_line(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """The one quiet line about the company rules at start; empty when there is nothing to say."""
+        from anka.company import rules as company_rules
+
+        return {"line": company_rules.start_line() or ""}
+
+    def _leave_note(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """A note from an open conversation to another one of this folder: the console's own function."""
+        project = self._project(args)
+        target = self._own_conversation(project, args)
+        source = self._open_here(project, {"session": args.get("from")})
+        text = self._text(args, "text", LIMIT_TEXT)
+        try:
+            chats.leave_note(SessionManager(), target, source, "", text)
+        except ValueError as exc:
+            raise Refused(t(str(exc))) from None
+        except KeyError:
+            raise Refused(t("That conversation is not in this project")) from None
+        return {}
+
+    def _save_picture(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """An answer as a picture file (SVG) in a place the user names; never over a file."""
+        project = self._project(args)
+        text = self._text(args, "text", LIMIT_TEXT)
+        if not text.strip():
+            raise Refused(t("There is no answer to save yet"))
+        picked = self._pick_file(project.root, True, "answer.svg")
+        if not picked:
+            return {"saved": False}
+        try:
+            export.write_new(Path(picked), picture.svg(text))
+        except FileExistsError:
+            raise Refused(t("{path} already exists", path=Path(picked).name)) from None
+        return {"saved": True, "name": Path(picked).name}
+
     def _pick_folder(self) -> str:
         if self._window is None:
             raise Refused(t("The window is not ready yet"))
@@ -824,6 +1223,7 @@ class Api:
 
     def _shutdown(self) -> None:
         """Called when the window closes: every engine and spec run ends with it."""
+        self._desk_voice.hush()  # A reading of an answer ends with the window.
         with self._cond:
             projects = list(self._projects.values())
             self._projects.clear()
@@ -877,6 +1277,36 @@ class Api:
         except OSError as exc:  # No editor to open it with, as on a bare Linux.
             raise Refused(t("Open this file yourself: {path}", path=path)) from exc
         return {}
+
+    def _note_graph(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """The memory notes of the project as a graph; read only."""
+        from anka.agent.notes import Notes
+
+        project = self._project(args)
+        return note_graph.build(Notes(project.root).reader().all())
+
+    def _project_map(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """The project map as rows (see project_map.entries); the page draws it, nothing is run."""
+        project = self._project(args)
+        lines, hidden = project_map.draw(project.root)
+        return {
+            "entries": project_map.entries(lines),
+            "hidden": hidden,
+            "commit": project_map.head_commit(project.root),
+        }
+
+    def _set_theme(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """The theme is the palette the user's console uses too, so it is saved the same way."""
+        from anka.cli.ui.palette import save_theme
+
+        value = self._text(args, "theme", LIMIT_SHORT)
+        if value not in WINDOW_THEMES:
+            raise Refused(t("Known themes: {names}", names=", ".join(WINDOW_THEMES)))
+        try:
+            save_theme(value)
+        except OSError as exc:
+            raise Refused(str(exc)) from exc
+        return {"theme": value}
 
     def _set_appearance(self, args: Dict[str, Any]) -> Dict[str, Any]:
         """The look is the user's own setting, kept in the user's settings file; a project never sets it."""
@@ -1001,6 +1431,11 @@ class Api:
             self._open(Path(folder))
             self._emit({"type": "projects", "projects": self._summary()})
 
+    def ask_update(self) -> None:
+        """From the menu bar or tray: show the window and ask the update question there, as at start."""
+        self.show()
+        self._emit({"type": "update_ask", "text": update.notice(update.personal_setting())})
+
     def watch_idle(self, limit: float = IDLE_SECONDS, step: float = IDLE_STEP_SECONDS) -> None:
         """Start the thread that ends a hidden window once its work is over and nobody came back."""
         threading.Thread(
@@ -1039,8 +1474,52 @@ class Api:
     # Updates: the same code as `anka update`, pressed by the user ----------
 
     def _update_state(self, _args: Dict[str, Any]) -> Dict[str, Any]:
-        """A newer version that the daily look found, as the console's line says it."""
-        return {"newer": update.notice(update.personal_setting())}
+        """Whether a newer version is there that the user has not let go with Later."""
+        return {"newer": bool(update.window_line(update.personal_setting()))}
+
+    def _office_view(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """A Word or PowerPoint file of the open project (a changed file, by its path), read and shown
+        as a page in a window of its own. The path must stay inside the project."""
+        project = self._project(args)
+        root = project.root.resolve()
+        path = (root / str(args.get("path", ""))).resolve()
+        if root not in path.parents or path.suffix.lower() not in (".docx", ".pptx"):
+            raise Refused(t("Open a Word or PowerPoint file of this project."))
+        try:
+            raw = path.read_bytes()
+        except OSError as exc:
+            raise Refused(t("The file could not be read: {reason}", reason=str(exc))) from exc
+        return self._show_office(raw, path.name, path.suffix.lower())
+
+    def _office_preview(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """A Word or PowerPoint file that is attached to a message (its bytes come from the page, as
+        base64), shown the same way. Nothing is kept."""
+        name = _file_name(args)
+        suffix = os.path.splitext(name)[1].lower()
+        data = args.get("data")
+        if suffix not in (".docx", ".pptx") or not isinstance(data, str):
+            return {"ok": False, "error": t("Only Word and PowerPoint files get this preview")}
+        if len(data) > MAX_UPLOAD_CHARS:
+            return {"ok": False, "error": t("This file is too large: {name}", name=name)}
+        try:
+            raw = base64.b64decode(data, validate=True)
+        except (binascii.Error, ValueError):
+            return {"ok": False, "error": t("This file could not be read: {name}", name=name)}
+        return self._show_office(raw, name, suffix)
+
+    def _show_office(self, raw: bytes, name: str, suffix: str) -> Dict[str, Any]:
+        from anka.desktop import office_view, view_window
+
+        try:
+            html = office_view.preview(raw, name, suffix)
+        except office_view.OfficeViewError as exc:
+            return {"ok": False, "error": str(exc)}
+        view_window.open_window(html, name)
+        return {"ok": True}
+
+    def _update_later(self, _args: Dict[str, Any]) -> Dict[str, Any]:
+        update.later()
+        return {}
 
     def _update_now(self, _args: Dict[str, Any]) -> Dict[str, Any]:
         with self._cond:
@@ -1175,6 +1654,141 @@ class Api:
             ) from None
         return {}
 
+    def _own_conversation(self, project: _Project, args: Dict[str, Any]) -> str:
+        """The id of a conversation of this folder; anything else, or a path, is refused."""
+        try:
+            name = chatlist.checked_id(args.get("session"))
+        except ValueError:
+            raise Refused(t("That conversation is not in this project")) from None
+        with self._cond:
+            open_here = name in project.conversations
+        info = None if open_here else SessionManager().info(name)
+        if not open_here and (info is None or info.workspace != str(project.root)):
+            raise Refused(t("That conversation is not in this project"))
+        return name
+
+    def _sessions_board(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """The sessions board of one conversation of this folder (anka/desktop/sessions_board.py)."""
+        project = self._project(args)
+        own = self._own_conversation(project, args)
+        with self._cond:
+            here = set(project.conversations)
+        manager = SessionManager()
+        return {"board": sessions_board.board(manager, own, here, TaskStore())}
+
+    def _session_work(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """A yes or no to work another conversation asked for; a yes gives the words for the message box."""
+        project = self._project(args)
+        own = self._own_conversation(project, args)
+        item = self._text(args, "item", 40)
+        try:
+            return sessions_board.answer_work(SessionManager(), own, item, bool(args.get("yes")))
+        except inbox.InboxError as exc:
+            raise Refused(str(exc)) from exc
+
+    def _session_after(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Queue the user's words to run after a task this conversation started has succeeded."""
+        project = self._project(args)
+        own = self._own_conversation(project, args)
+        try:
+            queued = sessions_board.after(
+                SessionManager(),
+                own,
+                TaskStore(),
+                project.root,
+                self._text(args, "task", 80),
+                self._text(args, "text", LIMIT_TEXT),
+            )
+        except (ValueError, KeyError) as exc:
+            raise Refused(str(exc)) from exc
+        return {"queued": queued}
+
+    def _session_stop(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        own = self._own_conversation(project, args)
+        try:
+            return {
+                "state": sessions_board.stop(
+                    SessionManager(), own, self._text(args, "task", 80), TaskStore()
+                )
+            }
+        except (ValueError, KeyError) as exc:
+            raise Refused(str(exc)) from exc
+
+    def _conversation_pin(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        name = self._own_conversation(project, args)
+        colour = self._text(args, "colour", LIMIT_SHORT)
+        try:
+            chatlist.set_pin(SessionManager(), name, args.get("on") is True, colour)
+        except ValueError:
+            raise Refused(t("There is no colour {name}", name=colour[:20])) from None
+        return {}
+
+    def _conversation_move(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        name = self._own_conversation(project, args)
+        step = args.get("step")
+        if step not in (-1, 1) or isinstance(step, bool):
+            raise Refused(t("The step must be up or down"))
+        if not chatlist.move(SessionManager(), name, step):
+            raise Refused(t("This conversation is not pinned, or it is already at that end"))
+        return {}
+
+    def _conversation_rename(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        name = self._own_conversation(project, args)
+        title = chatlist.rename(SessionManager(), name, self._text(args, "title", LIMIT_SHORT))
+        with self._cond:
+            if name in project.conversations:
+                project.conversations[name]["title"] = title
+        return {"title": title}
+
+    def _conversation_seen(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        chatlist.seen(SessionManager(), self._own_conversation(project, args))
+        return {}
+
+    def _open_here(self, project: _Project, args: Dict[str, Any]) -> str:
+        """The id of a conversation open in this window; the engine can only change those."""
+        try:
+            name = chatlist.checked_id(args.get("session"))
+        except ValueError:
+            raise Refused(t("This conversation is not open here")) from None
+        with self._cond:
+            if name not in project.conversations:
+                raise Refused(t("This conversation is not open here"))
+        return name
+
+    def _summarize_before(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Summarize what is before an answer's request; that request and what follows stay."""
+        project = self._project(args)
+        name = self._open_here(project, args)
+        request = self._text(args, "request", LIMIT_TEXT)
+        self._engine(project).call(
+            "session/summarize_before",
+            {"sessionId": _engine_id(project, name), "request": request},
+        )
+        return {}
+
+    def _answer_step(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Move to the next or previous kept answer to the last request; the engine keeps the choice."""
+        project = self._project(args)
+        name = self._open_here(project, args)
+        step = args.get("step")
+        if step not in (-1, 1) or isinstance(step, bool):
+            raise Refused(t("The step must be up or down"))
+        found = self._engine(project).call(
+            "session/answer_step", {"sessionId": _engine_id(project, name), "step": step}
+        )
+        return {"answer": str(found.get("answer", "")), "count": int(found.get("count", 1))}
+
+    def _undo_summary(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        project = self._project(args)
+        name = self._open_here(project, args)
+        self._engine(project).call("session/unsummarize", {"sessionId": _engine_id(project, name)})
+        return {}
+
     def _models(self, args: Dict[str, Any]) -> Dict[str, Any]:
         record = self._conversation(args)[1] if args.get("conversation") else {}
         chosen = record.get("model", "")
@@ -1265,7 +1879,31 @@ class Api:
         self._save()
         return project
 
+    def _preview_table(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """The first rows of an attached CSV or Excel file, for the page to show as a table. Read only;
+        nothing is kept, and the page's text is escaped by the page itself."""
+        name = _file_name(args)
+        data = args.get("data")
+        if not isinstance(data, str) or len(data) > MAX_UPLOAD_CHARS:
+            return {"ok": False, "error": t("This file is too large: {name}", name=name or "?")}
+        try:
+            raw = base64.b64decode(data, validate=True)
+            if name.lower().endswith(".csv"):
+                rows = _csv_rows(raw)
+                note = ""
+            elif name.lower().endswith(".xlsx"):
+                rows, note = table_rows(raw, name, ".xlsx")
+            else:
+                return {"ok": False, "error": t("Only CSV and Excel files are shown as a table")}
+        except (binascii.Error, ValueError, RuntimeError) as exc:
+            return {
+                "ok": False,
+                "error": str(exc) or t("This file could not be read: {name}", name=name),
+            }
+        return {"ok": True, "rows": rows, "note": note}
+
     def _send(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        self._desk_voice.hush()  # A new request ends the reading of the last answer.
         project, record = self._conversation(args)
         if record.get("stale"):
             self._resume(project, record)
@@ -1520,6 +2158,10 @@ class Api:
         if method == "session/update":
             update = params.get("update")
             engine_id = params.get("sessionId")
+            if isinstance(update, dict) and update.get("sessionUpdate") == "anka_page_sources":
+                # Sent on a load too: the window must know a kept page's files then as well.
+                self._keep_page_files(project.root, update)
+                return
             if engine_id in project.muted:
                 return  # The transcript a load sends again: the page has it already.
             identity = (
@@ -1557,7 +2199,24 @@ class Api:
                 step["output"] = _output(update["content"])
                 step["result"] = _result_of(update["content"])
                 step["diff"] = _diff_of(update["content"])
+            view = _view_of(update)
+            if view is not None:
+                step["view"] = self._keep_view(view)
+            pictures = _pictures_of(update)
+            if pictures:
+                step["pictures"] = pictures
             self._emit(step)
+        elif kind == "anka_note":
+            # A note from another conversation: shown as a note, never as a request.
+            title = str(update.get("title", ""))[:LIMIT_SHORT]
+            self._emit(
+                {
+                    "type": "note",
+                    "conversation": identity,
+                    "title": title,
+                    "text": str(update.get("text", ""))[:LIMIT_TEXT],
+                }
+            )
         elif kind == "plan":
             states = {"completed": "done", "in_progress": "running"}
             items = [
@@ -1593,6 +2252,13 @@ class Api:
         ]
         with self._cond:
             conversations = [dict(item) for item in project.conversations.values()]
+        stored = self._stored(sessions, project) + self._pinned_stored(project, sessions)
+        open_ids = [item["id"] for item in conversations]
+        marks = chatlist.view(
+            SessionManager(), open_ids + [item["id"] for item in stored], open_ids
+        )
+        conversations = [{**item, **marks.get(item["id"], {})} for item in conversations]
+        with self._cond:
             running = [
                 {"spec": name, "task": run.task, "last": _last_step(run)}
                 for name, run in project.runs.items()
@@ -1607,12 +2273,37 @@ class Api:
             "cost_today": cost_today,
             "conversations": conversations,
             "point": _point_status(self._pointed.get(str(project.root))),
-            "stored": self._stored(sessions, project),
+            "stored": [{**item, **marks.get(item["id"], {})} for item in stored],
             "comments": review.comments_view(project.root, project.comments),
             "last_change": review.last_change_view(project.root),
             "copy_of": project.copy_of,
             **self._copy_facts(project),
         }
+
+    def _pinned_stored(
+        self, project: _Project, found: List[Dict[str, Any]]
+    ) -> List[Dict[str, str]]:
+        """Pinned conversations of this folder that are not open and not among the recent ones: a pin
+        stays in the list however old its conversation is."""
+        with self._cond:
+            open_now = _known_ids(project)
+        known = {item["session_id"] for item in found} | open_now
+        manager = SessionManager()
+        out: List[Dict[str, str]] = []
+        for name in manager.pinned_ids():
+            if name in known:
+                continue
+            info = manager.info(name)
+            if info is None or info.workspace != str(project.root):
+                continue
+            out.append(
+                {
+                    "id": name,
+                    "title": info.title or info.first_request,
+                    "updated": datetime.fromtimestamp(info.updated).strftime("%Y-%m-%d %H:%M"),
+                }
+            )
+        return out
 
     @staticmethod
     def _copy_facts(project: _Project) -> Dict[str, Any]:
@@ -1861,6 +2552,103 @@ class Api:
             "--", path,
         )  # fmt: skip
         return found.stdout[: copy_view.DIFF_CHARS] if found.returncode == 0 else ""
+
+    def _keep_view(self, view: Dict[str, str]) -> Dict[str, str]:
+        """Keep a view's page for its "Open the page" line; the page itself never goes to the list."""
+        key = hashlib.sha256(view["html"].encode("utf-8")).hexdigest()[:16]
+        self._pages[key] = (view["server"], view["html"])
+        while len(self._pages) > VIEW_PAGES_KEPT:
+            self._pages.pop(next(iter(self._pages)))
+        return {"server": view["server"], "id": key}
+
+    def _plugin_views(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from anka.cli import plugin_view_console
+
+        return {"items": plugin_view_console.items()}
+
+    def _open_plugin_page(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from anka.cli import plugin_view_console
+        from anka.desktop import view_window
+
+        ref = self._text(args, "ref", LIMIT_SHORT)
+        try:
+            title, html = plugin_view_console.page_html(ref)
+        except RuntimeError as exc:
+            raise Refused(str(exc)) from exc
+        view_window.open_window(mcp_views.document(html), title)
+        return {}
+
+    def _plugin_command(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from anka.cli import plugin_view_console
+
+        ref = self._text(args, "ref", LIMIT_SHORT)
+        words = self._text(args, "text", LIMIT_SHORT) if "text" in args else ""
+        try:
+            return {"prompt": plugin_view_console.command_prompt(ref, words)}
+        except RuntimeError as exc:
+            raise Refused(str(exc)) from exc
+
+    def _open_answer_page(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """A page an answer shows, in a window of its own; the same frame as a tool server's view."""
+        html = self._text(args, "html", answer_page.MAX_PAGE_CHARS)
+        if not html.strip():
+            raise Refused(t("The page is empty"))
+        from anka.desktop import view_window
+
+        view_window.open_window(mcp_views.document(html), t("A page from an answer"))
+        return {}
+
+    def _picture(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """A picture a step shows, as a data address for the thumbnail; nothing is fetched."""
+        kept = picture_store.recall(self._text(args, "id", 16))
+        if kept is None:
+            raise Refused(t("This picture is not kept any more"))
+        return {"url": picture_store.data_url(*kept)}
+
+    def _open_picture(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        kept = picture_store.recall(self._text(args, "id", 16))
+        if kept is None:
+            raise Refused(t("This picture is not kept any more"))
+        from anka.desktop import view_window
+
+        html = f'<img src="{picture_store.data_url(*kept)}" alt="" style="max-width:100%">'
+        view_window.open_window(mcp_views.document(html), self._text(args, "name", LIMIT_SHORT))
+        return {}
+
+    def _keep_page_files(self, root: Path, update: Dict[str, Any]) -> None:
+        """The project files an answer's page was made from, by the page's key; the window checks them."""
+        key, files = update.get("page"), update.get("files")
+        if (
+            not isinstance(key, str)
+            or not picture_store.ID.match(key)
+            or not isinstance(files, dict)
+        ):
+            return
+        self._page_files[key] = (
+            str(root),
+            {str(name)[:LIMIT_URL]: str(seen)[:64] for name, seen in list(files.items())[:200]},
+        )
+        while len(self._page_files) > VIEW_PAGES_KEPT:
+            self._page_files.pop(next(iter(self._page_files)))
+
+    def _page_changed(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """The files a page was made from that have changed since; only those the turn really read."""
+        key = answer_page.page_key(self._text(args, "html", answer_page.MAX_PAGE_CHARS))
+        kept = self._page_files.get(key)
+        if kept is None:
+            return {"changed": []}
+        root, files = kept
+        return {"changed": answer_page.changed_since(Path(root), files)[:20]}
+
+    def _open_view(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        kept = self._pages.get(self._text(args, "id", 64))
+        if kept is None:
+            raise Refused(t("This page is not kept any more; ask again"))
+        from anka.desktop import view_window
+
+        server, html = kept
+        view_window.open_window(mcp_views.document(html), t("A view from {server}", server=server))
+        return {}
 
     def _open_link(self, args: Dict[str, Any]) -> Dict[str, Any]:
         url = self._text(args, "url", LIMIT_URL)
@@ -2220,10 +3008,10 @@ class Api:
             found = dict(project.evidence.get(record["id"], {}))
         saved = review.load_card(found.get("stored") or record["id"])
         if saved is not None:
-            return {"proof": saved}
+            return {"proof": _card_pictures(saved)}
         if not found:
             return {"proof": None}
-        return {"proof": self._card_of(project, found)}
+        return {"proof": _card_pictures(self._card_of(project, found))}
 
     def _card_of(self, project: _Project, found: Dict[str, Any]) -> Dict[str, Any]:
         steps = list(found.get("steps", {}).values())

@@ -14,13 +14,14 @@ from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
-from anka.agent import properties, specs
+from anka.agent import asks, properties, specs
 from anka.agent.specs import Spec, SpecError, Task
 from anka.cli import together, worktree
 from anka.cli.language import counted, t
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.style import printable
 from anka.cli.worktree import WorktreeError
+from anka.company import rules as company_rules
 from anka.execution.autonomous import AutonomousExecutor
 from anka.gateway import GatewayRequest
 from anka.gateway.router import FREE_MODEL
@@ -125,6 +126,10 @@ async def run_unattended(
 
     Stops at the first task that fails, and when the budget for the whole run is used up.
     """
+    refusal = company_rules.unattended_refusal(t("this plan"))
+    if refusal:  # Before the first task: nothing is copied or started.
+        console.print(Text(f"! {refusal}"))
+        return False
     spent = 0.0
     while True:
         plan = spec.plan()  # Read again each time: the last task may have changed the file.
@@ -134,6 +139,16 @@ async def run_unattended(
             return True
         if budget_usd - spent <= 0:
             console.print(Text(f"! {t('The budget is used up; the other tasks stay open.')}"))
+            return False
+        key = f"task:{spec.name}:{task.number}"
+        if asks.wants_yes(spec.root, key, task.number, task.ask):
+            # Nobody is there to say yes: the task waits, and the work before it is kept.
+            asks.park(spec.root, key, task.title)
+            waits = t(
+                "Task {number} waits for your yes; say yes, go on, and it starts.",
+                number=task.number,
+            )
+            console.print(Text(f"! {waits}"))
             return False
         applied, cost = await _carry_out(
             spec,

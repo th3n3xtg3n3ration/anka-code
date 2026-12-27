@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
+from anka.agent import asks
 from anka.agent.prompts import safe_to_send
 from anka.cli.language import t
 from anka.execution.filelock import exclusive
@@ -237,6 +238,8 @@ class Task:
     parts: List[str] = field(default_factory=list)
     # Tasks that must be done first, from a "needs:" line; None when the line is missing.
     needs: Optional[Tuple[str, ...]] = None
+    # A "[ask]" mark on the line: the task waits for the user's yes before it starts.
+    ask: bool = False
 
 
 @dataclass
@@ -393,9 +396,11 @@ def parse_tasks(text: str) -> Plan:
         if numbered is None or numbered["number"] in plan.tasks:
             plan.skipped += 1
             continue
+        title, marked = asks.split_mark(numbered["title"].strip())
         current = plan.tasks[numbered["number"]] = Task(
             number=numbered["number"],
-            title=numbered["title"].strip(),
+            title=title,
+            ask=marked,
             done=box["mark"] in "xX",
             optional=bool(box["optional"] or numbered["optional"]),
             line=index,

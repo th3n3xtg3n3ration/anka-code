@@ -31,13 +31,22 @@ BY_HAND = ("endpoints", "mcp_servers")
 # private_files only hides files from the model, so it lets nothing through either.
 HARMLESS = frozenset(
     {
+        "agents.crew_rounds",
+        "agents.crew_questions",
+        "agents.crew_minutes",
         "effort",
+        "keep_ready",
         "notify",
         "notify_sound",
         "quiet_hours",
         "suggest_skills",
+        "suggest_next",
+        "plain_text",
+        "starts",
         "desktop_close",
+        "menu_bar",
         "appearance",
+        "tips",
         "editing",
         "private_files",
         "never_write",
@@ -45,16 +54,31 @@ HARMLESS = frozenset(
         "log_detail",
         "status_line",
         "style",
+        "voice.speak",
+        "voice.model",
+        "voice.language",
     }
 )
 # Settings that the running console reads again at once; the others take effect at the next start.
-LIVE_SETTINGS = frozenset({"budget.max_usd_per_task", "effort", "git.auto_commit", "stay_awake"})
+LIVE_SETTINGS = frozenset(
+    {
+        "budget.max_usd_per_task",
+        "effort",
+        "git.auto_commit",
+        "stay_awake",
+        "voice.speak",
+        "voice.model",
+        "voice.language",
+    }
+)
 # Numbers that only limit: a change asks when it raises the limit, and not when it lowers it.
 LOWER = {
     "budget.max_usd_per_task": "Anka may spend up to {value} dollars on one task, and you pay.",
     "validation.max_repairs": "Anka may try to repair a change up to {value} times, each try costing tokens.",
     "unattended.attempts": "An unattended task may take up to {value} attempts, each costing tokens.",
     "agents.at_once": "Up to {value} sub-agents may run at once, each spending tokens.",
+    "agents.crew_budget": "A crew run may spend up to {value} dollars, and you pay.",
+    "agents.sessions_at_once": "Up to {value} background sessions may run at once, each spending tokens and money.",
 }
 # Everything else asks with a plain sentence of what it allows. Every leaf of the schema must be in
 # HARMLESS, LOWER or here (or BY_HAND): tests/unit/test_config_set.py checks it.
@@ -114,7 +138,10 @@ _asks(
 )
 _asks(
     [
-        *(f"models.{job}" for job in ("plan", "write", "subagents", "review", "summary")),
+        *(
+            f"models.{job}"
+            for job in ("plan", "write", "subagents", "review", "summary", "stronger")
+        ),
         "fallback_models",
     ],
     "Anka will send these jobs to this model: {value}.",
@@ -133,12 +160,38 @@ _asks(
     ["keep_conversations_days"],
     "Anka may remove conversations not used for {value} days, for good, after asking you once.",
 )
+_asks(
+    ["sharing.target", "sharing.server"],
+    "A shared conversation goes to {value}, where anyone with the link can read it.",
+)
+_asks(
+    ["knowledge_base", "knowledge_base.server", "knowledge_base.tool", "knowledge_base.price"],
+    "The model may search a paid knowledge base: {value}; each search is asked first, with its price.",
+)
+_asks(
+    ["sync_folder"],
+    "Notes and skills are copied to this folder, and may leave this computer: {value}.",
+)
+_asks(
+    ["conversation_script"],
+    "Each finished conversation goes to this command, which keeps it: {value}.",
+)
 # The guards, with the sentences that were shown before they could change.
 ASKS.update(
     {
+        "agents.model_approves": "A model may then allow plain questions for you, once each, with no question to you.",
+        # Turning the audit log off gives up the record of what Anka did: always asked, and refused
+        # where a computer or company rule keeps it on (see plan).
+        "audit": "Anka will stop writing the audit log of what it does, so there is no record of it.",
         "sandbox.allowed_hosts": "Commands that use the network may then reach: {value}, on port 443 only.",
         "sandbox.unattended": "Unattended runs may then use those hosts; nobody is there to see what they reach.",
         "unattended.mcp_servers": "Unattended runs may then use these MCP servers without a question: {value}.",
+        "diff_tool": "/diff tool will open the changes in the program {value}, which runs on this computer.",
+        "site_check": "Set to auto, Anka tries a changed web page by itself, once you said yes to its server: {value}.",
+        "images.provider": "Pictures will be sent to the picture provider {value} when you ask for one.",
+        "images.base_url": "Pictures and their words will go to the address {value}, when you ask for one.",
+        "images.model": "The picture model {value} will be used for each picture you ask for, and it costs there.",
+        "images.price_usd": "The price {value} dollars per picture is only shown to you; nothing is charged by it.",
     }
 )
 GENERAL = "This changes how Anka protects your computer or your money: {value}."
@@ -222,6 +275,8 @@ def _question(key: str, value: Any, raw: Dict[str, Any]) -> str:
     """The sentence to ask before a change, or nothing for a harmless one or a lower limit."""
     if key in HARMLESS:
         return ""
+    if key == "audit" and value is True:
+        return ""  # Writing more of the record needs no question.
     if key in LOWER:
         before = _number(current(AnkaCLIConfig.model_validate(raw), key))
         if isinstance(value, (int, float)) and before is not None and value <= before:
@@ -244,6 +299,17 @@ def plan(path: Path, key: str, text: str) -> Tuple[Change, Optional[str], str]:
     """
     check_key(key)
     value = parse(text)
+    if key == "audit" and value is False:
+        from anka.company import rules as company_rules
+
+        try:
+            kept = company_rules.keeps_audit_on()
+        except company_rules.RulesError as exc:
+            raise SettingsError(str(exc)) from exc
+        if kept:
+            raise SettingsError(
+                t("A company or computer rule keeps the audit log on, so it cannot be turned off.")
+            )
     raw = _read(path)
     if raw is None:
         raise SettingsError(
@@ -270,7 +336,7 @@ def plan(path: Path, key: str, text: str) -> Tuple[Change, Optional[str], str]:
 
 
 def plan_server(
-    path: Path, name: str, server: Optional[Dict[str, Any]]
+    path: Path, name: str, server: Optional[Dict[str, Any]], text: Optional[str] = None
 ) -> Tuple[Optional[str], str]:
     """The file's text before, and after one MCP server is added (a dict) or removed (None).
 
@@ -278,7 +344,7 @@ def plan_server(
     it. A block that is not in the usual form is refused, and the user changes it by hand.
     Nothing is written here.
     """
-    before = read_text(path)
+    before = read_text(path) if text is None else text  # A text given: the file as it would be.
     lines = (before or "").splitlines(keepends=True)
     if server is None:
         lines = _without_server(lines, name)
@@ -385,7 +451,7 @@ def _read(path: Path) -> Optional[Dict[str, Any]]:
     except yaml.YAMLError as exc:
         raise ConfigError(f"{path} cannot be read: {' '.join(str(exc).split())}") from exc
     if not isinstance(raw, dict):
-        raise ConfigError(f"{path} must contain settings such as budget:")
+        raise ConfigError(t("{path} must contain settings such as budget:", path=path))
     return raw
 
 
@@ -403,3 +469,44 @@ def _with(raw: Dict[str, Any], parts: List[str], value: Any) -> Dict[str, Any]:
 def _under(error: Dict[str, Any], key: str) -> bool:
     location = ".".join(str(part) for part in error.get("loc", ()))
     return location == key or location.startswith(key + ".") or key.startswith(location)
+
+
+def plan_block(path: Path, key: str, value: Optional[Dict[str, Any]]) -> Tuple[Optional[str], str]:
+    """The file's text before and after a top-level block is set (a dict) or removed (None).
+
+    Only that block's own lines change; every other line stays as the user wrote it. Nothing is
+    written here.
+    """
+    before = read_text(path)
+    lines = _without_block((before or "").splitlines(keepends=True), key)
+    if value is not None:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        lines.append(yaml.safe_dump({key: value}, allow_unicode=True, sort_keys=False))
+    after = "".join(lines)
+    try:
+        raw = yaml.safe_load(after) or {}
+        meant_all = yaml.safe_load(before or "") or {}
+        AnkaCLIConfig.model_validate(raw)
+    except (yaml.YAMLError, ValidationError) as exc:
+        raise SettingsError(t("The settings file cannot be read: {key}", key=key)) from exc
+    meant = {k: v for k, v in meant_all.items() if k != key}
+    if value is not None:
+        meant[key] = value
+    if raw != meant:
+        raise SettingsError(t("The settings file has a form Anka does not change: {key}", key=key))
+    return before, after
+
+
+def _without_block(lines: List[str], key: str) -> List[str]:
+    kept: List[str] = []
+    skipping = False
+    for line in lines:
+        if line.startswith(f"{key}:"):
+            skipping = True
+            continue
+        if skipping and (line[:1] in (" ", "\t") or not line.strip()):
+            continue
+        skipping = False
+        kept.append(line)
+    return kept

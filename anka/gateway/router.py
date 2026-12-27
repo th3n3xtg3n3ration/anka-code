@@ -17,13 +17,15 @@ from typing import Any, Awaitable, Dict, List, Optional, Set, Tuple
 from anka.cli.config.manager import ConfigManager, EndpointConfig
 from anka.cli.credentials import CredentialManager
 from anka.cli.language import t
+from anka.company import rules as company_rules
 from anka.gateway import free, ledger, retention
 from anka.gateway.base import EFFORTS, GatewayRequest, GatewayResponse
 from anka.models.adapters.anthropic import AnthropicAdapter
+from anka.models.adapters.bedrock import BEDROCK_PREFIX, BedrockAdapter, keys_from_environment
 from anka.models.adapters.compatible import CompatibleAdapter, is_local, list_endpoint_models
 from anka.models.adapters.deepseek import DeepSeekAdapter
 from anka.models.adapters.fixed import FixedAdapter
-from anka.models.adapters.google import GoogleAdapter
+from anka.models.adapters.google import VERTEX_PREFIX, GoogleAdapter, vertex_from_environment
 from anka.models.adapters.http import EmptyReplyError, ProviderError
 from anka.models.adapters.local_ollama import LOCAL_PREFIX, OllamaAdapter, list_local_models
 from anka.models.adapters.openai import OpenAIAdapter
@@ -44,6 +46,8 @@ FIRST_OUTPUT_SECONDS = {"openrouter/free": 20.0}
 DEFAULT_FIRST_OUTPUT_SECONDS = 60.0
 LOCAL_FIRST_OUTPUT_SECONDS = 300.0
 STALL_SECONDS = 45.0
+# After this much silence the user is told that the model is quiet; it is still waited for.
+QUIET_NOTICE_SECONDS = 60.0
 # The free router picks a different model each time; assume a modest one.
 FREE_CONTEXT_WINDOW = 100_000
 SLOW_MODEL_COOLDOWN_SECONDS = 300.0
@@ -147,14 +151,61 @@ def save_model(model_name: str) -> None:
     atomic_write(path, f"{model_name}\n".encode())
 
 
+# What "/model auto" saves: a choice made for each request, free or on this computer only.
+AUTO = "auto"
+# A short plain question goes to a model on this computer first; other work to a free source.
+QUICK_CHARS = 200
+
+
+def auto_wanted(override: str) -> bool:
+    """Whether the model is chosen for each request, from the console's choice or the saved one."""
+    return (override or saved_model()) == AUTO
+
+
+def request_kind(mode: str, text: str) -> str:
+    """ "quick" for a short question in ask mode, "work" for everything else."""
+    return "quick" if mode == "ask" and len(text.strip()) <= QUICK_CHARS else "work"
+
+
+def auto_model(creds: Any, kind: str, strict: bool = True) -> str:
+    """The model "auto" uses for a request: a free source or a local model, never a paid one.
+
+    Without one of these, a strict choice says why and sends nothing; the display asks
+    non-strictly and gets the free source's name, which then fails with its own message.
+    """
+    free_ready = creds.is_provider_configured("openrouter") or _agreed_free_source(creds)
+    local = list_local_models(creds.ollama_host)
+    ways = ("local", "free") if kind == "quick" else ("free", "local")
+    for way in ways:
+        if way == "free" and free_ready:
+            return FREE_MODEL
+        if way == "local" and local:
+            return local[0]
+    if not strict:
+        return FREE_MODEL
+    raise RuntimeError(
+        t(
+            "Auto found no free or local model. Add a free key with anka login --provider openrouter, "
+            "start Ollama, or choose a model with /model"
+        )
+    )
+
+
 def resolve_default_model(creds: Any) -> str:
     """Pick the model for a session: ANKA_MODEL, the saved choice, then a provider."""
     configured_model = os.environ.get("ANKA_MODEL", "").strip()
     if configured_model:
         return configured_model
     selected = saved_model()
+    if selected == AUTO:
+        return auto_model(creds, "work", strict=False)
     if selected:
         return selected
+    from anka.company import brand  # A branded build's default, only when the user chose none.
+
+    built = brand.default_setting("model")
+    if built:
+        return built
     if creds.openrouter_api_key or _agreed_free_source(creds):
         return FREE_MODEL
     if creds.anthropic_api_key:
@@ -198,6 +249,7 @@ ROLE_LABELS = {
     "review": "review",
     "summary": "summary",
     "write": "write",
+    "stronger": "a stronger model",
 }
 
 
@@ -366,7 +418,8 @@ class AIGateway:
             return model_name == self.fixed_model
         return model_name in self.SUPPORTED_MODELS or (
             bool(model_name)
-            and self.resolve_provider_for_model(model_name) in {"ollama", *self.endpoints}
+            and self.resolve_provider_for_model(model_name)
+            in {"ollama", "bedrock", "vertex", *self.endpoints}
         )
 
     def resolve_provider_for_model(self, model_name: str) -> str:
@@ -377,6 +430,10 @@ class AIGateway:
         source = free.source_of(model_name)
         if source is not None:
             return source.provider
+        if model_name.startswith(BEDROCK_PREFIX):
+            return "bedrock"
+        if model_name.startswith(VERTEX_PREFIX):
+            return "vertex"
         if model_name.partition("/")[0] in self.endpoints:
             return model_name.partition("/")[0]
         if model_name.startswith(LOCAL_PREFIX):
@@ -403,6 +460,8 @@ class AIGateway:
             raise ValueError("max_retries must be at least one")
         if request.effort and request.effort not in EFFORTS:
             raise ValueError(f"effort must be one of: {', '.join(EFFORTS)}")
+        if request.speed not in ("", "fast"):
+            raise ValueError("speed must be fast or empty")
         free_chain = request.model_name == FREE_MODEL
         chain = self._free_chain(creds) if free_chain else []
         size = _request_tokens(request) if free_chain else 0
@@ -426,6 +485,11 @@ class AIGateway:
         attempted_models = [model for model in attempted_models if model not in refused]
         if refused and not attempted_models:
             raise PrivacyError(refused[0], self.resolve_provider_for_model(refused[0]))
+        # The same for the company's and the computer's list of models, fallbacks included.
+        barred = [model for model in attempted_models if not company_rules.model_allowed(model)]
+        attempted_models = [model for model in attempted_models if model not in barred]
+        if barred and not attempted_models:
+            raise company_rules.ModelRefused(barred[0])
         # Some just kept the user waiting; do not repeat that for every request.
         rested = [m for m in attempted_models if self._slow_until.get(m, 0) <= time.time()]
         # The others are only asked if none of these can be used at all.
@@ -536,10 +600,13 @@ class AIGateway:
                         # The free router picks another model each time, so one silent model
                         # says little about the next: ask once more before giving up on it.
                         if model == FREE_MODEL and attempt == 1 < attempt_limit:
+                            self._say_resend(request, model)
                             continue
                         self._slow_until[model] = time.time() + SLOW_MODEL_COOLDOWN_SECONDS
                         if len(rested) > 1:
                             break
+                        if attempt < attempt_limit:
+                            self._say_resend(request, model)
                     if attempt < attempt_limit:
                         await asyncio.sleep(self._retry_delay(e, attempt, backoff_base_s))
 
@@ -709,6 +776,12 @@ class AIGateway:
         )
 
     @staticmethod
+    def _say_resend(request: GatewayRequest, model: str) -> None:
+        """A silent request is sent again; a paid one must not be sent twice without a word."""
+        if request.on_stream is not None:
+            request.on_stream("resend", model)
+
+    @staticmethod
     def _retry_delay(error: Exception, attempt: int, backoff_base_s: float) -> float:
         """Follow the provider's Retry-After, within reason, or back off exponentially."""
         requested = getattr(error, "retry_after", None)
@@ -722,6 +795,16 @@ class AIGateway:
             return self._free_window(self._free_chain(self.cred_mgr.load_credentials()))
         creds = self.cred_mgr.load_credentials()
         return self._make_adapter(model, creds).capabilities().max_context_window
+
+    def supports_pictures(self, model: str) -> bool:
+        """Whether the model sees pictures, as its own adapter says. Unknown and the free chain: no."""
+        if not model or model == FREE_MODEL:
+            return False
+        try:
+            creds = self.cred_mgr.load_credentials()
+            return bool(self._make_adapter(model, creds).capabilities().supports_vision)
+        except Exception:  # A model that cannot be looked up is not trusted with pictures.
+            return False
 
     def _make_adapter(self, model: str, creds: Any) -> ModelAdapter:
         provider_name = self.resolve_provider_for_model(model)
@@ -740,6 +823,15 @@ class AIGateway:
             return OllamaAdapter(model_name=model, host=creds.ollama_host)
         if provider_name == "openai":
             return OpenAIAdapter(model_name=model, api_key=creds.openai_api_key)
+        if provider_name == "vertex":
+            vertex = vertex_from_environment() or {"token": "", "project": "", "region": ""}
+            name = model.removeprefix(VERTEX_PREFIX)
+            if name.startswith("claude"):
+                return AnthropicAdapter(model_name=name, vertex=vertex)
+            return GoogleAdapter(model_name=name, vertex=vertex)
+        if provider_name == "bedrock":
+            keys = keys_from_environment() or {"region": "", "access_key": "", "secret_key": ""}
+            return BedrockAdapter(model, **keys)
         source = free.source_of(model)
         if source is not None and provider_name in ("groq", "zai", "cloudflare"):
             key = getattr(creds, f"{provider_name}_api_key")
@@ -758,6 +850,7 @@ class AIGateway:
         model = request.model_name
         adapter = self._make_adapter(model, creds)
         adapter.effort = "" if model in self.no_effort else request.effort
+        adapter.speed = request.speed
         adapter.schema = request.schema
         adapter.think_refused = model in self.no_effort
         try:
@@ -831,10 +924,10 @@ class AIGateway:
             first_limit = max(first_limit, request.timeout_seconds)
         if isinstance(adapter, CompatibleAdapter) and is_local(adapter.endpoint):
             first_limit = LOCAL_FIRST_OUTPUT_SECONDS  # The model may have to be loaded.
-        activity = {"at": time.monotonic(), "started": False}
+        activity = {"at": time.monotonic(), "started": False, "told": False}
 
         def on_stream(kind: str, fragment: str) -> None:
-            activity.update(at=time.monotonic(), started=True)
+            activity.update(at=time.monotonic(), started=True, told=False)
             forward(kind, fragment)
 
         adapter.on_stream = on_stream
@@ -846,7 +939,11 @@ class AIGateway:
                 if done:
                     return task.result()
                 limit = STALL_SECONDS if activity["started"] else first_limit
-                if time.monotonic() - activity["at"] > limit:
+                silent = time.monotonic() - activity["at"]
+                if silent > QUIET_NOTICE_SECONDS and not activity["told"]:
+                    activity["told"] = True
+                    forward("quiet", request.model_name)
+                if silent > limit:
                     raise NoOutputError(f"no output for {limit:.0f}s")
         finally:
             task.cancel()

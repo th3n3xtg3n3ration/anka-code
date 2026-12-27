@@ -23,20 +23,22 @@ from __future__ import annotations
 import http.client
 import json
 import re
-import sqlite3
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from anka.cli import away
+from anka.cli.chat_news import News, _tasks_path, active_tasks, quiet_check  # noqa: F401
+from anka.cli.chat_outbox import Outbox
+from anka.cli.chat_rules import MAX_TEXT, WORDS, clean, command_of  # noqa: F401 (shared rules)
 from anka.cli.credentials import CredentialManager
 from anka.cli.language import t
-from anka.kernel.store import CANCELLED, FAILED, QUEUED, RUNNING, SUCCEEDED, TaskStore
+from anka.kernel.store import TaskStore
 from anka.screen.data import ScreenData
-from anka.screen.phone import MAX_TASKS_READ, Pairing, _roots, _show, _stop_queue, look_payload
+from anka.screen.phone import Pairing, _roots, _show, _stop_queue, look_payload
 from anka.workspace import atomic_write, config_root
 
 API = "https://api.telegram.org"
@@ -47,10 +49,8 @@ SETUP_POLL_SECONDS = 20
 SETUP_RETRY_SECONDS = 5.0
 ANSWER_SECONDS = 15.0
 MAX_REPLY_BYTES = 256 * 1024
-MAX_TEXT = 3000
+MAX_FILE_BYTES = 20 * 1024 * 1024  # The most Telegram gives a bot for a file.
 MAX_BACKOFF = 60.0
-NEWS_EVERY = 5.0
-NEWS_LINES = 10
 CONFIRM_SECONDS = 60.0
 DRAIN_ROUNDS = 50
 MAX_AWAY_LINES = 25
@@ -62,25 +62,16 @@ FORWARDED = (
     "forward_origin",
 )
 MAX_LINES = 10
-WORDS = {
-    "status": "status",
-    "durum": "status",
-    "away": "away",
-    "yokken": "away",
-    "stop": "stop",
-    "dur": "stop",
-    "yes": "yes",
-    "evet": "yes",
-    "help": "help",
-    "yardım": "help",
-    "yardim": "help",
-    "start": "help",
-}
-TERMINAL_STATES = (SUCCEEDED, FAILED, CANCELLED)
 
 
 class TelegramError(Exception):
-    """A reason in words the terminal can show. It never contains the token or a URL."""
+    """A reason in words the terminal can show. It never contains the token or a URL. `status` is
+    Telegram's answer code; `not_sent` is set when the connection was refused (see chat_outbox)."""
+
+    def __init__(self, text: str = "", status: int = 0, not_sent: bool = False) -> None:
+        super().__init__(text)
+        self.status = status
+        self.not_sent = not_sent
 
 
 class Conflict(TelegramError):
@@ -91,7 +82,7 @@ class Refused(TelegramError):
     """Telegram asks to wait (429), for `retry_after` seconds."""
 
     def __init__(self, text: str, retry_after: float) -> None:
-        super().__init__(text)
+        super().__init__(text, status=429, not_sent=True)  # Asked to wait: nothing was taken.
         self.retry_after = retry_after
 
 
@@ -105,7 +96,7 @@ class Bot:
 
     def __init__(self, token: str, base: str = API, local_test: bool = False) -> None:
         if base != API and not (local_test and base.startswith("http://127.0.0.1:")):
-            raise ValueError("the address of the Telegram API is fixed")
+            raise ValueError(t("the address of the Telegram API is fixed"))
         self._token = token
         self._base = base
         handlers: List[Any] = [_NoRedirect()]
@@ -127,9 +118,13 @@ class Bot:
                     status, raw = response.status, response.read(MAX_REPLY_BYTES)
             except urllib.error.HTTPError as exc:
                 status, raw = exc.code, exc.read(MAX_REPLY_BYTES)
-        except (OSError, ValueError, http.client.HTTPException):
+        except (OSError, ValueError, http.client.HTTPException) as exc:
             # The reason text of these errors can hold the URL, so it is not shown.
-            raise TelegramError(t("Telegram cannot be reached")) from None
+            from anka.cli.chat_outbox import never_connected
+
+            raise TelegramError(
+                t("Telegram cannot be reached"), not_sent=never_connected(exc)
+            ) from None
         try:
             data_back = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
@@ -149,7 +144,7 @@ class Bot:
             raise Refused(t("Telegram asks to wait"), seconds_wait)
         if status in (401, 404):
             raise TelegramError(t("Telegram does not accept this token"))
-        raise TelegramError(t("Telegram refused the request ({status})", status=status))
+        raise TelegramError(t("Telegram refused the request ({status})", status=status), status)
 
     def get_me(self) -> Dict[str, Any]:
         found = self._call("getMe", {}, ANSWER_SECONDS)
@@ -159,6 +154,25 @@ class Bot:
         params = {"offset": offset, "timeout": seconds, "allowed_updates": ["message"]}
         found = self._call("getUpdates", params, seconds + ANSWER_SECONDS)
         return [item for item in found if isinstance(item, dict)] if isinstance(found, list) else []
+
+    def fetch_file(self, file_id: str, size: int) -> bytes:
+        """One file of a message, at most 20 MB. The download address holds the token, so no error
+        here shows it or the address."""
+        if int(size or 0) > MAX_FILE_BYTES:
+            raise TelegramError(t("The file is bigger than 20 MB."))
+        info = self._call("getFile", {"file_id": file_id}, ANSWER_SECONDS)
+        path = info.get("file_path") if isinstance(info, dict) else None
+        if not isinstance(path, str) or not path or path.startswith("/") or ".." in path:
+            raise TelegramError(t("The file could not be fetched."))
+        url = f"{self._base}/file/bot{self._token}/{path}"
+        try:
+            with self._opener.open(urllib.request.Request(url), timeout=ANSWER_SECONDS) as reply:
+                data = reply.read(MAX_FILE_BYTES + 1)
+        except (OSError, ValueError, http.client.HTTPException):
+            raise TelegramError(t("The file could not be fetched.")) from None
+        if len(data) > MAX_FILE_BYTES:
+            raise TelegramError(t("The file is bigger than 20 MB."))
+        return data
 
     def send(self, chat_id: int, text: str) -> None:
         # Plain text only: no markup is read from what is sent.
@@ -180,15 +194,38 @@ class Incoming:
     user_id: int
     text: str
     name: str = ""
+    group: bool = (
+        False  # A group or supergroup: only a named member, and only when it is mentioned.
+    )
+    mention: bool = False
+    attachments: Tuple[Any, ...] = ()  # The file of a message, or its largest picture.
 
 
-def _clean(value: Any, limit: int) -> str:
-    text = "".join(char if char.isprintable() else " " for char in str(value or ""))
-    return " ".join(text.split())[:limit]
+GROUP_TYPES = ("group", "supergroup")
 
 
-def read_incoming(update: Dict[str, Any]) -> Optional[Incoming]:
-    """A private text message, or None: groups, edits, forwards and other updates are not read."""
+def _mentions(message: Dict[str, Any], bot_name: str) -> bool:
+    """Whether a message names the bot: @name, or a command written for it (/status@name)."""
+    text = message.get("text") if isinstance(message.get("text"), str) else ""
+    for entity in message.get("entities") or []:
+        if not isinstance(entity, dict):
+            continue
+        kind = entity.get("type")
+        try:
+            start, size = int(entity.get("offset", 0)), int(entity.get("length", 0))
+        except (TypeError, ValueError):
+            continue
+        piece = text[start : start + size].lower()
+        if kind == "mention" and bot_name and piece == "@" + bot_name.lower():
+            return True
+        if kind == "bot_command" and bot_name and piece.endswith("@" + bot_name.lower()):
+            return True
+    return False
+
+
+def read_incoming(update: Dict[str, Any], bot_name: str = "") -> Optional[Incoming]:
+    """A text message from the private chat or a group, or None: edits, forwards and other updates
+    are not read. In a group the flag says so, and whether the bot was named."""
     message = update.get("message")
     if not isinstance(message, dict) or any(key in message for key in FORWARDED):
         return None
@@ -196,7 +233,8 @@ def read_incoming(update: Dict[str, Any]) -> Optional[Incoming]:
     sender = message.get("from")
     if not isinstance(chat, dict) or not isinstance(sender, dict):
         return None
-    if chat.get("type") != "private":
+    kind = chat.get("type")
+    if kind not in ("private",) + GROUP_TYPES:
         return None
     try:
         update_id, chat_id, user_id = (
@@ -206,19 +244,169 @@ def read_incoming(update: Dict[str, Any]) -> Optional[Incoming]:
         )
     except (KeyError, TypeError, ValueError):
         return None
-    if chat_id != user_id:
+    if kind == "private" and chat_id != user_id:
         return None
     text = message.get("text")
-    name = _clean(sender.get("first_name") or sender.get("username"), 40)
-    return Incoming(update_id, chat_id, user_id, text if isinstance(text, str) else "", name)
+    if not isinstance(text, str):
+        text = message.get("caption") if isinstance(message.get("caption"), str) else ""
+    name = clean(sender.get("first_name") or sender.get("username"), 40)
+    group = kind in GROUP_TYPES
+    return Incoming(
+        update_id,
+        chat_id,
+        user_id,
+        text,
+        name,
+        group=group,
+        mention=group and _mentions(message, bot_name),
+        attachments=_attachments(message),
+    )
 
 
-def command_of(text: str) -> str:
-    """status, away, stop, yes, help, or "" for anything else. Nothing else is ever run."""
-    words = " ".join(text.strip().lower().split())
-    if words.startswith("/"):
-        words = words[1:].split("@", 1)[0]
-    return WORDS.get(words, "")
+def _attachments(message: Dict[str, Any]) -> Tuple[Any, ...]:
+    """The file a message carries, as a chat attachment: its id and size; the bytes come later."""
+    from anka.cli.chat_team import Attachment
+
+    found: List[Any] = []
+    document = message.get("document")
+    if isinstance(document, dict) and isinstance(document.get("file_id"), str):
+        name = clean(document.get("file_name"), 120) or "file"
+        size = int(document.get("file_size") or 0)
+        kind = clean(document.get("mime_type"), 60)
+        found.append(Attachment(name, f"telegram:{document['file_id']}", size, kind))
+    pictures = message.get("photo")
+    if isinstance(pictures, list) and pictures and isinstance(pictures[-1], dict):
+        picture = pictures[-1]  # The largest size Telegram gives.
+        if isinstance(picture.get("file_id"), str):
+            size = int(picture.get("file_size") or 0)
+            found.append(
+                Attachment("photo.jpg", f"telegram:{picture['file_id']}", size, "image/jpeg")
+            )
+    return tuple(found)
+
+
+def _answers_a_question(text: str) -> bool:
+    """An approval of a held proposal, or a yes-code for a waiting task: the shared rules answer them."""
+    from anka.cli.chat_approvals import spoken_of
+    from anka.cli.chat_rules import approval_of
+
+    return approval_of(text) is not None or spoken_of(text) is not None
+
+
+def _owner_reply(bot: "Bot", workspace: Path, state: "State", incoming: Incoming, desk: Any) -> str:
+    """The owner's private words that approve, answer or bring files: the shared chat rules decide,
+    the same as in Slack and Discord; the files are fetched from Telegram now."""
+    from anka.cli import chat_approvals, chat_team
+    from anka.cli.chat_rules import PRIVATE, Held, held_path
+
+    team = chat_team.load_state("telegram")
+    fetch = _fetcher(bot)
+    bridge = chat_team.Bridge(
+        "telegram",
+        workspace,
+        str(state.user_id),
+        team["members"],
+        Held(held_path()),
+        desk,
+        approvals=chat_approvals.enabled(team),
+        fetch=fetch,
+    )
+    msg = chat_team.Message(
+        "telegram",
+        PRIVATE,
+        str(incoming.chat_id),
+        str(incoming.user_id),
+        incoming.name,
+        incoming.text,
+        attachments=incoming.attachments,
+    )
+    return bridge.handle(msg) or ""
+
+
+STOP_HERE = re.compile(r"\s*(stop here|burada dur)\s*", re.I)
+
+
+def end_carried(keep_account: Optional[int] = None) -> None:
+    """A conversation carried on in Telegram ends when the pairing changes or goes (not for the same owner)."""
+    from anka.conversation import handover
+    from anka.conversation.session import SessionManager
+
+    record = handover.current(SessionManager(), "telegram")
+    if record is not None and record.get("chat_id") != keep_account:
+        handover.end(SessionManager(), "telegram")
+
+
+def _carried_reply(text: str) -> Optional[str]:
+    """The owner's words for the conversation carried on here (anka/conversation/handover.py).
+
+    The bot's own words (status, stop, help) are not carried: they go to the desk. None when no
+    conversation is carried on, or the words are the desk's."""
+    from anka.conversation import handover
+    from anka.conversation.session import SessionManager
+
+    manager = SessionManager()
+    if STOP_HERE.fullmatch(text or ""):
+        if handover.end(manager, "telegram"):
+            return t("Stopped here. The conversation is no longer carried on in Telegram.")
+        return None
+    if handover.current(manager, "telegram") is None or command_of(text):
+        return None
+    if (text or "").startswith(
+        ("/", "!")
+    ):  # A command is never carried into the console from a chat.
+        return t("Commands are not carried on in a chat. Say them at the computer.")
+    try:
+        handover.chat_in(manager, "telegram", text)
+    except handover.HandoverError as exc:
+        return str(exc)
+    return t("Sent to the conversation. Its answer comes here when it is done.")
+
+
+def _group_reply(
+    bot: "Bot", workspace: Path, owner_id: int, incoming: Incoming, desk: Any
+) -> Optional[str]:
+    """A group message through the shared chat rules: a named member only, read words answered,
+    other sentences held for the owner, with their files fetched on the owner's yes. None when
+    nothing is said."""
+    from anka.cli import chat_team
+    from anka.cli.chat_rules import GROUP, Held, held_path
+
+    team = chat_team.load_state("telegram")
+    bridge = chat_team.Bridge(
+        "telegram",
+        workspace,
+        str(owner_id),
+        team["members"],
+        Held(held_path()),
+        desk,
+        fetch=_fetcher(bot),
+    )
+    msg = chat_team.Message(
+        "telegram",
+        GROUP,
+        str(incoming.chat_id),
+        str(incoming.user_id),
+        incoming.name,
+        incoming.text,
+        mention=incoming.mention,
+        attachments=incoming.attachments,
+    )
+    return bridge.handle(msg)
+
+
+def _fetcher(bot: "Bot") -> Callable[[Any], bytes]:
+    """The download of one Telegram file for the rules of chat_team: size checked before any call."""
+    from anka.cli import chat_team
+
+    def fetch(item: Any) -> bytes:
+        if int(item.size or 0) > MAX_FILE_BYTES:  # Refused before any download.
+            raise chat_team.ChatError(t("The file is bigger than 20 MB."))
+        try:
+            return bot.fetch_file(item.url.split(":", 1)[1], item.size)
+        except TelegramError as exc:
+            raise chat_team.ChatError(str(exc)) from None
+
+    return fetch
 
 
 # State ------------------------------------------------------------------------
@@ -228,6 +416,7 @@ def command_of(text: str) -> str:
 class State:
     user_id: int = 0
     last_update: int = 0
+    steps: bool = False  # Off by default: each step is told only after the owner says yes.
 
 
 def state_path() -> Path:
@@ -245,12 +434,13 @@ def load_state(path: Path) -> State:
     return State(
         user if isinstance(user, int) and not isinstance(user, bool) else 0,
         last if isinstance(last, int) and not isinstance(last, bool) else 0,
+        data.get("steps") is True,
     )
 
 
 def save_state(path: Path, state: State) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    body = {"user_id": state.user_id, "last_update": state.last_update}
+    body = {"user_id": state.user_id, "last_update": state.last_update, "steps": state.steps}
     atomic_write(path, json.dumps(body).encode("utf-8"))
 
 
@@ -281,19 +471,8 @@ def start_drain(
 # Answers ----------------------------------------------------------------------
 
 
-def _tasks_path() -> Path:
-    return config_root() / "tasks.db"
-
-
 def _active(workspace: Path) -> List[Any]:
-    path = _tasks_path()
-    if not path.is_file():
-        return []
-    try:
-        rows = TaskStore(path).list(workspace, limit=MAX_TASKS_READ)
-    except (sqlite3.Error, OSError, ValueError, KeyError):
-        return []
-    return [row for row in rows if row.status in (QUEUED, RUNNING)]
+    return active_tasks(workspace)
 
 
 def status_text(workspace: Path) -> str:
@@ -352,16 +531,24 @@ class Desk:
         workspace: Path,
         clock: Callable[[], float] = time.monotonic,
         announce: Callable[[str], None] = lambda line: None,
+        steps: Callable[[], bool] = lambda: False,
+        set_steps: Callable[[bool], None] = lambda on: None,
+        app: str = "Telegram",
     ) -> None:
         self.workspace = workspace
         self._clock = clock
         self._announce = announce
+        self._steps, self._set_steps = steps, set_steps
+        self._app = app  # The name the terminal shows: Telegram, Slack or Discord.
         self._confirm_until = 0.0
+        self._steps_until = 0.0
 
     def answer(self, text: str) -> str:
         command = command_of(text)
         if command != "yes":
-            self._confirm_until = 0.0  # Only a yes right after the question stops anything.
+            # Only a yes right after a question says yes: to stopping, or to telling each step.
+            self._confirm_until = 0.0
+            self._steps_until = 0.0
         try:
             if command == "status":
                 reply = status_text(self.workspace)
@@ -369,21 +556,41 @@ class Desk:
                 reply = away_text(self.workspace)
             elif command == "stop":
                 reply = self._ask_stop()
+            elif command == "steps":
+                reply = self._ask_steps()
+            elif command == "steps_off":
+                self._set_steps(False)
+                reply = t("Anka no longer tells you each step.")
+            elif command == "yes" and self._steps_until and self._clock() <= self._steps_until:
+                self._steps_until = 0.0
+                self._set_steps(True)
+                reply = t("Yes. Anka tells you each step when it starts and when it is done.")
             elif command == "yes":
                 reply = self._stop_now()
             else:
                 reply = help_text()
         except Exception:  # Nothing of the data is shown when it breaks; the terminal is told.
-            self._announce(t("Telegram: a question could not be answered"))
+            self._announce(t("{app}: a question could not be answered", app=self._app))
             return t("Anka could not read its data just now.")
         if command:
             when = time.strftime("%H:%M:%S")
-            self._announce(t("{time} Telegram: {word} answered", time=when, word=command))
+            self._announce(
+                t("{time} {app}: {word} answered", time=when, app=self._app, word=command)
+            )
         return reply
 
     def _store(self) -> Optional[TaskStore]:
         path = _tasks_path()
         return TaskStore(path) if path.is_file() else None
+
+    def _ask_steps(self) -> str:
+        if self._steps():
+            return t("Anka already tells you each step.")
+        self._steps_until = self._clock() + CONFIRM_SECONDS
+        return t(
+            "Tell you each step when it starts and when it is done? Send yes within a minute. "
+            "Anything else keeps it off."
+        )
 
     def _ask_stop(self) -> str:
         count = len(_active(self.workspace))
@@ -403,81 +610,8 @@ class Desk:
         self._confirm_until = 0.0
         store = self._store()
         stopped = _stop_queue(store, self.workspace)[1] if store is not None else []
-        self._announce(t("Telegram stopped {count} task(s)", count=len(stopped)))
+        self._announce(t("{app} stopped {count} task(s)", app=self._app, count=len(stopped)))
         return t("Stopped {count} task(s).", count=len(stopped))
-
-
-# News -------------------------------------------------------------------------
-
-
-@dataclass
-class _Seen:
-    # Finished tasks by id: (status, description, test result); and the runs that wait for you.
-    tasks: Dict[str, Tuple[str, str, str]] = field(default_factory=dict)
-    waiting: Set[str] = field(default_factory=set)
-
-
-class News:
-    """Tells the paired account what ended or waits since the start, grouped, at most every 5 s."""
-
-    def __init__(self, workspace: Path, clock: Callable[[], float] = time.monotonic) -> None:
-        self.workspace = workspace
-        self._clock = clock
-        self._seen: Optional[_Seen] = None
-        self._held: List[str] = []
-        self._last = -NEWS_EVERY
-
-    def _snapshot(self) -> _Seen:
-        payload = look_payload(ScreenData(self.workspace), self.workspace, _tasks_path())
-        seen = _Seen()
-        for column in ("done", "failed"):
-            for task in payload["queue"]["columns"][column]:
-                if task["status"] in TERMINAL_STATES:
-                    seen.tasks[task["id"]] = (task["status"], task["description"], task["test"])
-        for run in payload["runs"]:
-            if isinstance(run.get("waiting"), dict) and run["waiting"].get("text"):
-                seen.waiting.add(run["waiting"]["text"])
-        return seen
-
-    def _lines(self, now: _Seen, before: _Seen) -> List[str]:
-        lines = []
-        for key, (status, name, tests) in now.tasks.items():
-            if key in before.tasks:
-                continue
-            if status == SUCCEEDED:
-                verdict = {"passed": t("tests passed"), "failed": t("tests failed")}.get(
-                    tests, t("no test ran")
-                )
-                lines.append(t("Finished: {task}. {verdict}.", task=name, verdict=verdict))
-            elif status == FAILED:
-                lines.append(t("Failed: {task}.", task=name))
-            else:
-                lines.append(t("Stopped: {task}.", task=name))
-        for text in sorted(now.waiting - before.waiting):
-            lines.append(t("Waits for you: {text}", text=text))
-        return lines
-
-    def tick(self) -> Optional[str]:
-        """The grouped news for one message, or None. The first call only takes the start."""
-        try:
-            now = self._snapshot()
-        except Exception:  # A busy or damaged store; the next look may work.
-            return None
-        if self._seen is None:
-            self._seen = now
-            return None
-        self._held += self._lines(now, self._seen)
-        self._seen = now
-        if not self._held or self._clock() - self._last < NEWS_EVERY:
-            return None
-        self._last = self._clock()
-        text = "\n".join(self._held[:NEWS_LINES])
-        self._held = self._held[NEWS_LINES:]
-        return text
-
-    def hold(self, text: str) -> None:
-        """A message that could not be sent is kept for the next one."""
-        self._held = text.split("\n") + self._held
 
 
 # The pairing in the terminal ----------------------------------------------------
@@ -513,7 +647,7 @@ def run_setup(
         echo(str(exc))
         return 1
     CredentialManager().set_key(SERVICE, token)
-    echo(t("Connected to the bot @{name}.", name=_clean(me.get("username"), 60)))
+    echo(t("Connected to the bot @{name}.", name=clean(me.get("username"), 60)))
     state = State()
     path = state_path()
     if not start_drain(bot, state, echo, sleep):
@@ -550,8 +684,21 @@ def run_setup(
             if not confirm(t("Let this account in?")):
                 echo(t("Refused. A new code: {code}", code=pairing.new_code()))
                 continue
+            if state.user_id != incoming.user_id:
+                end_carried()  # Another account: nothing is carried on for it.
             state.user_id = incoming.user_id
             save_state(path, state)
+            from anka.cli import chat_team
+
+            # The owner and the private chat are kept for the shared chat rules, groups included.
+            chat_team.save_state(
+                "telegram",
+                dict(
+                    chat_team.load_state("telegram"),
+                    owner=str(incoming.user_id),
+                    dm=str(incoming.chat_id),
+                ),
+            )
             try:
                 bot.send(incoming.chat_id, t("Connected. Send help to see what you can ask."))
             except TelegramError:
@@ -589,12 +736,25 @@ def run_bot(
     echo(
         t(
             "Telegram itself can read these messages. Anka answers only @{name}.",
-            name=_clean(me.get("username"), 60),
+            name=clean(me.get("username"), 60),
         )
     )
-    desk = Desk(workspace, clock, echo)
-    news = News(workspace, clock)
+    desk = Desk(
+        workspace,
+        clock,
+        echo,
+        steps=lambda: state.steps,
+        set_steps=lambda on: _set_steps(path, state, on),
+    )
+    news = News(workspace, clock, steps=lambda: state.steps)
+    quiet_now = quiet_check(workspace)  # News waits in the outbox; in quiet hours only replies go.
+    from anka.cli.chat_team import make_outbox
+
+    outbox = make_outbox()
+    outbox.recover("telegram")
+    end_carried(keep_account=state.user_id)  # Carried on for an account no longer paired: ended.
     news.tick()
+    bot_name = clean(me.get("username"), 60)
     failures = 0
     while not should_stop():
         try:
@@ -615,33 +775,65 @@ def run_bot(
                 continue  # Seen already: a duplicate is never answered twice.
             state.last_update = uid
             save_state(path, state)
-            incoming = read_incoming(update)
-            if incoming is None or incoming.user_id != state.user_id:
+            incoming = read_incoming(update, bot_name)
+            if incoming is None:
                 continue
-            reply = desk.answer(incoming.text)
-            _send(bot, incoming.chat_id, reply, echo)
+            if incoming.group:
+                reply = _group_reply(bot, workspace, state.user_id, incoming, desk)
+                if reply:
+                    _send(outbox, bot, incoming.chat_id, reply, echo, sleep)
+                continue
+            if incoming.user_id != state.user_id:
+                continue
+            if incoming.attachments or _answers_a_question(incoming.text):
+                reply = _owner_reply(bot, workspace, state, incoming, desk)
+            else:
+                reply = _carried_reply(incoming.text) or desk.answer(incoming.text)
+            _send(outbox, bot, incoming.chat_id, reply, echo, sleep)
         due = news.tick()
         if due is not None:
-            try:
-                bot.send(state.user_id, due)
-            except Refused as exc:
-                news.hold(due)
-                sleep(exc.retry_after)
-            except TelegramError:
-                news.hold(due)
+            outbox.keep(
+                "telegram", str(state.user_id), due, kind="news"
+            )  # Sent below, or again later.
+        outbox.flush("telegram", _sender(bot, sleep), echo, hold_news=quiet_now())
     return 0
 
 
-def _send(bot: Bot, chat_id: int, text: str, echo: Callable[[str], None]) -> None:
-    try:
-        bot.send(chat_id, text)
-    except TelegramError:
+def _set_steps(path: Path, state: State, on: bool) -> None:
+    state.steps = on
+    save_state(path, state)
+
+
+def _sender(bot: Bot, sleep: Callable[[float], None]) -> Callable[[str, str, str], None]:
+    """The send of one outbox message; a refusal by Telegram waits as Telegram asks, then is kept."""
+
+    def send(conversation: str, text: str, thread: str) -> None:
+        try:
+            bot.send(int(conversation), text)
+        except Refused as exc:
+            sleep(exc.retry_after)
+            raise
+
+    return send
+
+
+def _send(
+    outbox: Outbox,
+    bot: Bot,
+    chat_id: int,
+    text: str,
+    echo: Callable[[str], None],
+    sleep: Callable[[float], None],
+) -> None:
+    """Kept in the outbox, then sent; a message that does not go is sent again in order."""
+    if not outbox.deliver("telegram", _sender(bot, sleep), str(chat_id), text, echo=echo):
         echo(t("Telegram did not take an answer; the next message is answered."))
 
 
 def turn_off(echo: Callable[[str], None]) -> int:
     CredentialManager().delete_key(SERVICE)
     state_path().unlink(missing_ok=True)
+    end_carried()
     echo(t("Telegram is off: the token and the pairing are deleted."))
     return 0
 

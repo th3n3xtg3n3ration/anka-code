@@ -321,9 +321,10 @@ def test_no_service_starts_a_program_outside(scratch, outside):
 
 @sandboxed
 def test_a_child_cannot_leave_the_job(scratch):
+    # The beat is appended: a child stopped between emptying and writing would leave no text.
     code = """
         import ctypes, subprocess, sys
-        beat = "import time\\nwhile True: open('beat', 'w').write(str(time.time())); time.sleep(0.05)"
+        beat = "import time\\nwhile True: open('beat', 'a').write('.'); time.sleep(0.05)"
         try:
             subprocess.Popen([sys.executable, "-c", beat], creationflags=0x01000000)
             print("BROKE AWAY")

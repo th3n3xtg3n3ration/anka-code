@@ -1,0 +1,48 @@
+# Builds the container image on a release tag and pushes it to this repository's own registry
+# (GitHub Container Registry, ghcr.io). Forks do nothing: the job runs only in the repository itself.
+name: Container image
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    # Only the owner's repository publishes; a fork's tag does not push anything.
+    if: github.repository == 'th3n3xtg3n3ration/anka-code'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Log in to the registry
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build the image
+        run: |
+          owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          image="ghcr.io/${owner}/anka-code"
+          version="${GITHUB_REF_NAME#v}"
+          docker build --pull -t "${image}:${version}" -t "${image}:latest" .
+          echo "IMAGE=${image}" >> "$GITHUB_ENV"
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
+
+      - name: Check that the image starts
+        run: docker run --rm "${IMAGE}:${VERSION}" --help > /dev/null
+
+      - name: Push the image
+        run: |
+          docker push "${IMAGE}:${VERSION}"
+          docker push "${IMAGE}:latest"

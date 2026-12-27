@@ -98,6 +98,7 @@ languages of the console, and Anka does what the matching command would do:
 - "what do you remember about me?" runs `/memory about`
 - "forget that" asks which note, then removes it; "remember this for all my projects: short answers" asks first, then runs `/memory personal`
 - "load the rule style-guide", "add this skill ~/skills/x", "write a project overview" and "use the guidance at https://..." run `/rule`, `/skill add`, `/overview` and `/guidance add`
+- "answer faster", "use fast mode" run `/effort fast`, which shows the price first and asks each time; "choose a model for me" asks, then runs `/model auto`; "which stronger model is asked for hard decisions?" shows `models.stronger`
 
 These work in English and Turkish, and need no model. A sentence with no path or address, or
 with no rule name, is an ordinary request; so is "add a folder for tests".
@@ -131,7 +132,26 @@ this: Anka tells you the command to type.
 `anka` opens the console in the current folder. Anka works step by step: it
 searches and reads the project, makes small edits, runs commands, looks at the
 results, and corrects itself. A change that is in the file already is reported as such,
-and several edits to one file apply together or not at all.
+and several edits to one file apply together or not at all. `edit_files` changes several files in
+one step: every file is checked first, and a file you refuse takes the others back, so one undo
+takes the whole step back. In ask mode the step is one question with every diff shown; "Ask about each file"
+asks file by file instead.
+`rewrite_code` finds Python code by its shape: `$name` stands for any one expression or
+statement, so `$d.get($k, None)` becomes `$d.get($k)` everywhere. It shows the change first and
+writes only when asked to apply it; a file whose new code does not parse is left out.
+With `language` set to `javascript`, `go`, `java`, `rust` or `csharp`, the same names work on those
+files by tokens; a file that cannot be read with certainty is left out and named.
+`read_batch` runs up to ten reads (`list_files`, `read_file`, `search`, `code_map`) in one
+step and returns them in order. Each has the same rights as alone; a failed one does not stop the
+others, and long results are cut. An item may run for the paths an earlier search or listing found:
+`"each": "$1.paths"` with `"arguments": {"path": "$item"}`, and a `filter` of `contains` and `limit`. As its last call it may be one `edit_files`: with `"each"` its one entry
+(`{"path": "$item", "edits": [...]}`) is written for every path found, up to 20 files, and the user is asked once
+about the whole change, shown whole. A rename over the files a search found takes two model rounds instead of one per file.
+The editor sends its last edits and open errors with a request: in VS Code, with "Ask or Change Something"; in an ACP
+editor, in the prompt's `_meta.editor`. They come after the request as data, cut to about 3,000 characters,
+with at most five edits and ten errors, and only for files inside the project.
+When a request asks for a chart, the answer may hold numbers in a code block marked `chart`; the console draws
+them as text bars; the window draws them as SVG with a table of the same numbers. The project map is in the window's "…" menu as "Project map". Only plain JSON with labels and values is drawn; anything else stays as the text it is.
 Each step appears above a prompt that stays open.
 
 | Key | Action |
@@ -142,7 +162,7 @@ Each step appears above a prompt that stays open.
 | `Shift+Tab` | Ask before edits, edit without asking, or plan only |
 | `/` | The most used commands; type a word after it to find one by what it does, in English or Turkish (`/back` and `/geri` find `/undo` and `/rewind`); `Tab` or `Enter` inserts, `Esc` closes |
 | `?` in an empty box | The keys, in place of the commands; any key closes the list and is kept |
-| `@path` | Mention a file; pictures are attached |
+| `@path` | Mention a file; pictures are attached. Audio and video (`mp3`, `wav`, `mp4`, `mov` and others) are not sent: Anka says so in one line, and the model gets only the words you write |
 | `@path#20-45` or `@path:20-45` | Attach only lines 20 to 45, with their numbers; a wrong range says so |
 | `@folder/` | Attach the names in a folder, not their contents |
 | `Ctrl+V` | Attach the picture in the clipboard |
@@ -166,6 +186,12 @@ Each step appears above a prompt that stays open.
 | `/plan [request]` | Think a change through first, without touching files |
 | `/spec [new\|list\|run\|check] …` | Requirements, design, and tasks as files, and working through them; `check` tests each requirement; see below |
 | `/spec quick <name> <idea>` or `/spec from <sentence>` | Write the whole spec (requirements, design, tasks) in one model reply. Anka shows the three files and asks once; yes writes them, no writes nothing. `/spec from` takes the name from the first plain words of the sentence, such as "write the whole spec for a notes app" gives `notes-app`. `--design <file>` gives a text design file of the project as data; pictures are not read yet. Never overwrites a spec that has files |
+| Video in a request: `@demo.mp4 what happens?` | With ffmpeg already on this computer (never installed; not inside the project), eight pictures spread over the length go to a model that reads pictures, and the sound is heard as above. Up to 500 MB and 15 minutes; the work runs in the sandbox without network in a temporary folder that is removed after. Without ffmpeg the reason is said. |
+| Sound in a request: `@talk.mp3 what is said?` | The sound file is heard by the speech program on this computer (see `/voice`), and its words are attached as data. Without a speech program or a speech model, the reason is said and the file is not sent. Video (`.mp4`, `.mov`, `.mkv`, `.webm`, `.avi`) is read as its pictures and sound when ffmpeg is on this computer (see the video row above). |
+| `/image <what to draw>` or `/image edit <picture file> <words>` or "make a picture of a cat on a boat" | Makes a picture, or an edit of a picture of the project, with the picture provider the user chose in the settings (`images:` with `provider: openai` or `local`, `base_url`, `model`, and `price_usd`, the price of one picture you know). The price is shown first; each picture asks first; it is saved as a new file in `images/`, never over an old one. A project file cannot choose the provider or the address. |
+| `/website <description>` or "make me a site for a bakery" / "bana pastane için site yap" | Writes a small static site (`site/index.html` and `site/style.css`, no build step) after one yes. The model writes the title, the intro and up to four sections, one part at a time; each text is escaped. Three layouts of ours: plain (`plain`, `sade`), cards (`clean`, the default, `kart`) and phone width (`phone`, `telefon`); all have light and dark. Never written over an old site. With a browser, the page is then looked at with `look_at_page` at phone and desktop width. Publishing is not in this part |
+| `/spec draft --design <file> [idea]` or "make the spec from the design in docs/shop.mmd" | Start the draft from a design of the project instead: a text or a diagram (`.md`, `.txt`, `.mmd`, `.puml`, `.dot`, `.svg`) is read as text; a picture (`.png`, `.jpg`, `.gif`, `.webp`) is sent only to a model that sees pictures, and refused otherwise. The requirements are read off the design and shown the same way. |
+| `/spec draft <idea>` or "make the goal and requirements first for a water app" | Turn a rough idea into a goal, what is in and out, and the checks that prove it. The model names the spec (or the first words of the idea do); up to three questions come one at a time, each with its default, and the box takes another answer. The whole draft is shown in `specs/<name>/goal.md`; yes keeps it. `/spec new` and `/spec quick` show it again, and wait for a yes, whenever it was changed since. Never overwrites a draft or a spec that has requirements |
 | `/ask-me <task>` | Asks one question at a time in the question box, with the advice selected; Enter takes it, a number or words answer it, "enough" or Esc ends the questions. Then the task goes on with the answers. Questions the code can answer are not asked. At most five |
 | `/review [branch] [focus]` | Look for bugs in the uncommitted changes, or in all since a branch |
 | `/commit [hint]` | Commit the current changes with a fitting message |
@@ -175,26 +201,56 @@ Each step appears above a prompt that stays open.
 | `/init` | Write AGENTS.md: what Anka should know about this project; at its end one line offers `/overview`, if the overview is not current |
 | `/remember <note>` | Note something for this project or for all your projects |
 | `/forget [words]` | Remove a note about this project or about you: the one these words name; otherwise a list asks which one. `/memory history` can take it back |
-| `/sources [add <path or address>\|find <words>\|update <number>\|remove <number>]` | The folders outside the project and the web pages you added, in one numbered list. `add` takes a folder (read only, never changed) or a web address (fetched once, after a yes; its text stays on this computer). `find` searches both; `update` reads a page again after a yes; `remove` stops using one. The numbers run over the folders first, then the pages. `/source` and `/folder` still work as before, with their own numbers |
+| `/sources [add <path or address>\|find <words>\|update <number>\|remove <number>]` | The folders outside the project and the web pages you added, in one numbered list. `add` takes a folder (read only, never changed) or a web address (fetched once, after a yes; its text stays on this computer). `find` searches both; `update` reads a page again after a yes; `remove` stops using one. The numbers run over the folders first, then the pages. `/source` and `/folder` still work as before, with their own numbers. `/folder session PATH` reads a folder for this conversation only, after a yes that shows its real path: the model reads it as `alias:path` with `read_file`, `list_files` (pattern `alias:*.py`) and `search` (`files` set to `alias:*.py`, plain words). It is read only, unless you let Anka change it: "you may change files in ../api too" (or "../api klasöründe de değişiklik yapabilirsin"), or `/folder write PATH`, after one yes that shows its real path. Then the same tools change files there, each change asked with its diff and undone by `/undo`; the folder's own secret, private and never_write rules hold, and links or `..` cannot leave it. Its notes, such as an AGENTS.md, are data. Commands do not run there yet. It is forgotten by `/clear` and when a conversation is resumed, and is not given to helpers. Up to three folders at a time. PDF files are read as text (their first 20 pages, up to 5 MB), and Word, Excel and PowerPoint files too; a file that cannot be read is skipped. |
 | `/guidance [add <address>\|accept <number>\|refresh <number>\|remove <number>]` | Project guidance from a web address. `add` fetches it once after your yes and keeps it as a proposal; `accept` makes it count for this project, after a second yes that shows the text and its size (characters, about tokens). What counts reaches the model only as far as a quarter of its window goes (about four characters a token), shared by all the addresses; a text cut short says so in `/guidance`. A page that is the same as the accepted one is no new proposal. `refresh` fetches again; a changed text waits for its yes and the accepted one stays until then. Up to five addresses; kept outside the project |
 | `/overview [check]` | Writes `PROJECT-OVERVIEW.md` into the project after your yes: the folders at the top, the languages by file ending, the manifests and the test and build commands it names. No model is used and no file text is copied. `check` says whether the project changed since it was written. A file of that name that Anka did not make is never replaced |
 | `/rule [number\|name]` | Lists rule files kept for you to name (Kiro manual, Cursor without `alwaysApply`, Windsurf manual, Cline files with no paths). A number or name loads one into this conversation as reference text, after a request has been sent; it never loads by itself |
 | `/memory [add\|remove\|edit\|check\|history\|restore\|find] …` | The notes about this project, then those about you for all projects, in one numbered list; `remove` and `edit` take either; `check` looks for old ones, `history` and `restore` take a change back; `find <words>` searches the words, and also by meaning when Ollama has an embedding model installed |
-| `/retry` | Send the last request again |
+| `/retry` | Send the last request again. The earlier answer is kept beside the new one when it used no tools and changed no files. Left and right in the empty box, or `/answers`, show the other answers; the one shown is the one the conversation goes on with. The others stay in the saved conversation and are never sent to the model |
+| Plain sentences (English or Turkish) | `summarize from here` / `buradan özetle` (menu of requests); `summarize from the request about X` / `X hakkındaki istekten özetle`; `save this conversation to a file` (asks first); `open the conversation file NAME.json`; `copy the answer as a picture`; `tidy up my request`; `show the changes in my diff tool`. A sentence that names something else stays a normal request |
+| `/answers left` / `/answers right` | Move between the kept answers to the last request; `/answers` alone lists them |
+| `/chats` | Lists the other conversations of this project. `/chats open N` opens one (your words are the yes). `/chats rename N name` asks first |
+| `/ask N question` | Sends a question to conversation N of `/live` as data from another session. It is marked as not your words, gives it no right, and changes nothing there. The answer comes back by itself when that conversation's turn ends (its last text, at most 8,000 characters), and it is also read between steps |
+| `ask the tests session why login fails` · `testler oturumuna sor: ...` | The same as `/ask`, the session named by its number, title or project. Two with the same name are refused until you say its number |
+| `give the docs session this work: ...` · `belgeler oturumuna şu işi ver: ...` | The same as `/give` |
+| (model tools) `list_sessions`, `message_session` | Offered only in your own request, and only while another conversation is open. The model may list them and ask one a question; the first question to each is asked about, by name. It can never give work, and it does not send on when text from another conversation came into the same turn. Not offered to helpers or unattended runs |
+| `/start NAME :: WORK` | Starts a background session in its own copy of this project, queued in the task queue with a budget of $1. While this console is open it runs them one at a time (`agents.sessions_at_once` raises that, never above `agents.at_once`; the others wait, and `anka work` in the same project keeps its place); when it closes the rest waits and the console says so. Each outcome comes back to this conversation as one quiet line and as a report in its inbox (status, changed files, tests, cost, and how to take the changes over). At most 4 per conversation, $5 in all, work up to 800 characters. A plain `/start WORK` takes its first words as the name |
+| `/stop NAME` · `/stop TASK` | Asks a background session this conversation started to stop, between its steps, by its name or its number. Other tasks are refused |
+| `/broadcast` (no text) ·  `send this to all open conversations: ...` · `bunu açık konuşmaların hepsine gönder: ...` | Sends one question to every open conversation of this user after one yes that gives their count. Each receiver reads it as data at its next request and answers by itself; nothing changes there. The answers come back to this conversation by themselves. `/broadcast` alone shows one line per conversation asked: its answer, or "no answer yet". Same-question repeats and the inbox limits hold |
+| `/handover telegram` · `bu konuşmaya Telegram'dan devam et` · `go on with this conversation in Telegram` | Carries this conversation on in Telegram after one yes, which names what leaves this computer: your private messages to the bot become this conversation's words (run when it is open and idle, else they wait in its inbox), and each answer goes back to your chat shortened to 1,200 characters. Only the Telegram bot of your own account is used; groups and other chat apps are not. A chat message is a request only: it never runs a command (a text starting with "/" or "!" is refused in the chat), never attaches a file named in it, and runs in ask mode at most; a question open at the computer is not answered from the chat. Answers pass the same hiding of keys as other chat messages. The conversation ends with "stop here", with `/handover stop`, when Telegram is turned off or another account is paired, and when its console closes (a record of a closed console is asked about once at the next start) |
+| `/handover stop` · `burada dur` · `stop here` (in the chat) | Ends the carrying on. It also ends when the console closes, and the chat is told |
+| `/rename-session NAME :: NEW NAME` | Gives a background session this conversation started another name, here only; its work does not change |
+| `start a session that writes the docs` · `belgeleri yazan bir oturum başlat` | The same as `/start`; the user's own words are the yes |
+| `stop the docs session` · `belge oturumunu durdur` | The same as `/stop`, for a session this conversation started |
+| `rename the docs session to Belge` · `belge oturumunun adını Belge yap` | The same as `/rename-session` |
+| `/chat` | Chat apps (Slack, Discord, Telegram) from the console: `/chat pending` lists what waits; `/chat approve N` or `/chat refuse N` decides a proposal (the owner's word); `/chat send FILE APP` sends a file of the project to you after a yes; `/chat send FILE APP` also works in plain words, such as "send report.pdf to me on Slack" or "report.pdf'i Slack'ten bana gönder"; `/chat approvals APP on\|off`; `/chat members APP add\|remove NAME`; `/chat off APP`. Setup and run are in the terminal: `anka chat setup APP`, `anka chat run` |
+| `/ask N question` | Sends a question to conversation N of `/live` as data from another session. It is marked as not your words, gives it no right, and changes nothing there. The answer comes back by itself when that conversation's turn ends, as with `/ask N` above |
+| `/give N work` | Gives work to conversation N of `/live`. It waits there until its user says yes with `/inbox yes`; it then runs in that conversation's own mode and approvals, and the outcome comes back to you as a report |
+| `/inbox` | Lists work other open conversations asked of this one. `/inbox yes N` runs it here, in this conversation's mode and with its approvals; `/inbox no N` refuses it. Nothing runs without that yes, and the asker is told the outcome |
+| `/live` | Lists the conversations open now in every console and window of this user: the project, what each one works on (or "idle"), and how long it has been open. Also said as "which sessions are open" or "hangi oturumlar açık". It only lists; nothing is sent or changed |
+| `/note N text` | Leaves a note for conversation N. It shows in that conversation as "note from conversation X" and reaches the model there as marked data: never an order, never a right. At most 5 notes per conversation, 500 characters each; a private conversation neither sends nor receives notes |
+| Links in an answer | A web link (http or https) opens when clicked in a terminal that supports it. Any other link is written out as text. When the link text is an address that names another place, the real address is shown after it |
+| Empty conversation: up to three starts | Shown only when the project's own facts make them plain: uncommitted changes, a test runner, a README with no install part, an open TODO. Press 1, 2 or 3 to put one in the box, unsent; typing hides them. Setting `starts` turns them off |
 | `/loop <5m> <request>` | Run a request again on a timer; `/loop` lists them, `/loop stop` ends it |
 | `/when <what> -> <request>` | Look at checks, a pull request, a file or a command from time to time; start the request when it changes; `/when stop` ends it |
 | `/always [add\|log\|pause\|resume\|remove] …` | Work at set times, also when this console is closed: `/always add at 09:00 mon-fri run the tests`; `/always` lists it |
+| `/goal <command> [-- task]` | Keep working until a command of yours succeeds; `/goal` shows it, `/goal clear` drops it |
+| `/diff` | Show uncommitted changes. `/diff tool` opens them in the diff tool you name with `/config diff_tool NAME` (a name git knows as a difftool); it runs on this computer and only your own settings can name it |
+| `plain_text: true` in your settings | Plain text for screen readers: no colour codes, no bar beside diff lines or questions, no rule or picture around a question, a question is numbered lines, the working mark is one `…` and the live line is redrawn once per step, not every frame Set it in your own settings file; `/config plain_text on` is not added yet |
 | `/goal <command> -- <task>` | Keep working until a command of yours succeeds; `/goal` shows it, `/goal clear` drops it |
 | `/goal <aim>` | A rough aim, without ` -- `, becomes one checkable sentence and one command. The command runs once in the sandbox and must fail now; then one yes starts the goal. A refused command, one that already passes, or one that could not run is never a goal |
 | `/diff` | Show uncommitted changes |
+| `/map` | A map of the project: its folders and what they define, drawn from the index and kept with the commit. `/map saved` shows the saved one and says when it is out of date |
 | `/guide` | Changed files in reading order; `/guide mark FILE` remembers one as seen |
 | `/scan` | Scans the whole project: the rules, then the model judges each place; `/scan --no-model` runs only the rules |
 | `/merge` | Merge a pull request you name, once approved and its checks passed: `/merge NUMBER [merge\|squash\|rebase]` |
-| `/desktop` | Open Anka Desktop, a window for this project |
+| `/desktop` | Open Anka Desktop, a window for this project; `/desktop install` adds its start entry |
+| `/link` | Let this system open anka:// links with Anka, after a yes; `install`, `remove` or `status` |
 | `/point <page> <selector> [note]`, `/point again` | Show Anka an element of a page, or tell what changed since; see below |
 | `/together [name...]` | Try the copies of this project together, then ask whether to bring them in; see below |
 | `/race MODEL,MODEL task` | Several models try one task, each in its own copy; the tests pick the try. Asks first |
 | `/undo` | Revert everything the last request changed |
+| Steps that cannot be undone | A question that says "This cannot be undone" is asked each time and is never kept by "always". `/undo` does not reach files removed outside the project folder, nor what a tool of another program did. |
 | `/undo N`, `/undo list` | Take back request N (1 is the latest) and keep the later ones; `list` shows which can be taken back, and whether each comes out cleanly |
 | `/redo` | Bring back what the last `/undo` took, while the files are as the undo left them |
 | `/rewind` | Go back to before an earlier request |
@@ -206,6 +262,7 @@ Each step appears above a prompt that stays open.
 | `/new` | Start a new conversation |
 | `/new private` | Start a private conversation: nothing of it stays on this computer. It writes no session file, no notes and no `why` record, and its typed text is not kept in the input history. Its undo works while it lasts. `/new` or leaving ends it and removes what it kept. `/resume`, `/fork`, `/remember`, `/memory`, `/queue`, `/work`, `/spec`, `/loop`, `/when` and `/goal` are not available in it. Usage counts still count its tokens and cost, without any text |
 | `/attach` | Give the output of the last `!!` command to the model with the next request (Tab in the empty box does the same) |
+| Tab in the empty box, after an answer | Takes the next step that the turn makes plain. It is the last part of the grey line under the answer, as `Tab: run the tests` after changed files, or `Tab: write the commit message` when auto-commit is off. Nothing is offered after a question. `suggest_next: false` in your settings ends it |
 | `/resume delete [number, words or session-id]` | Delete an earlier conversation after asking: its requests, answers and kept results go for good, also from the input history and the undo list; the changes it made to files stay in the undo history. A conversation that is open now is not deleted |
 | `/resume [session-id]` | Continue an earlier conversation. `/resume parser` finds this project's conversations with those words; `/resume all parser` looks in every project, and a match from another project is only named: start Anka in its folder. `/resume from claude` or `/resume from codex` takes up a conversation of those agents kept for this folder; its text goes to the model you use, and Anka asks first |
 | `/side <question>` | Ask on the side, with everything known so far and all tools. `/side back` returns and leaves a short summary; `/side drop` leaves nothing. Files changed there stay changed |
@@ -213,13 +270,29 @@ Each step appears above a prompt that stays open.
 | `/ways` | Compare the two ways: the main folder and the copy |
 | `/keep` | Bring the copy's result into the main folder; Undo takes it back |
 | `/rename <title>` | Give this conversation a title for the lists |
-| `/compact` | Summarize the conversation to free up context |
+| `/compact` | Summarize the conversation to free up context. `/compact from` asks from which request on: the requests before it stay word for word, and `undo the summary` brings all back |
 | `/unsummarize` | Bring back the conversation as it was before the last summary; "undo the summary" works too |
 | `/copy` | Copy the last answer to the clipboard; `/copy 2` the one before it; `/copy code` the code blocks of the last answer, with a choice when there are several |
+| `/knowledge use SERVER`, `/knowledge stop` | Use a connected tool server's search tool as a paid knowledge base, asked each time; or stop. The block is kept in your own settings |
+| `/sync [FOLDER]` | Copy notes and skills to your sync folder, after the plan is shown and a yes; the folder is `sync_folder` in your settings. A public GitHub repository is refused. `/sync settings` (or "sync my settings too") adds the harmless settings, each shown first |
+| `/mascot moods on` or `off` | Turns the quiet moods of the mascot on or off (night, a long job done, a failure mended); off by default. Three more colour themes: `gece`, `orman`, `kum` |
+| `/copy table [csv\|md] [N]` or "copy the table as CSV" / "tabloyu markdown olarak kopyala" | Copies a table of the last answer, the first one or the N-th, as CSV (the default) or Markdown. Nothing is changed in the project. |
+| `/copy context` | Copy the last request, the recent answers and the files of the last change to the clipboard, for another chat. Nothing is sent; secrets are hidden; files you hid from the model, names like `.env`, and binary files are left out and counted |
+| `/page` | Open the last page of this conversation in the browser. A page is made when a request asks for one to click ("show it as a small page I can try"); the answer shows a line "This answer has a page" instead of the code. The page runs scripts only, with no network, no forms and no links out; it is kept in the answers of the conversation, and up to 60,000 characters are shown. "open the page" and "sayfayı aç" do the same |
+| `/views` | The pages, panels and commands that installed plugins bring, as `plugin:name`. `/views open tools:counter` opens a page in the browser; `/views panel tools:status` prints a panel's lines; `/views run tools:todo buy milk` puts the command's prompt, with your words in it, in the input line, and never sends it In the desktop window the same is under "…", as Plugins |
 | `/find words` | Search this conversation: requests, answers, commands and their output, also before a summary and the results kept in full. The newest eight places are listed with their request; Enter shows one whole. No model is asked, and private conversations are searched in memory only |
 | `/export [file]` | Save the conversation as a Markdown file |
 | `/usage` | Tokens, cost, and context of this session, and the totals of today and this month |
 | `/btw <question>` | A quick question about this conversation, with no tools. The answer is printed and not kept; its tokens count in `/usage` |
+| `/context` | Where the tokens of the next request go: prompt, instruction files, skills, tools, MCP tools, conversation. The split is an estimate |
+| `/save [file]` | Save the conversation as a `.anka.json` file in the project, new name only. It holds the requests and answers, not tool output or settings, and keys are hidden. `/open FILE` shows such a file; what it says is only shown, and it gives no rights: no tool, no setting, no change |
+| `/copy picture` | Saves the last answer as an `anka-answer-….svg` picture in the project, under a new name. The picture is as wide and tall as its text, with even margins; code fence marks are left out. Keys are masked, long answers are cut after 300 lines and say so. Nothing is sent anywhere |
+| `/copy picture` on Linux | Puts the answer on the clipboard as a picture, with `rsvg-convert` or `convert` and `wl-copy` or `xclip`. Without them the picture is saved as a file in the project and one line says so. On macOS the picture is saved as a file for now: the macOS tool draws an SVG at the wrong size |
+| Tab while work runs (empty box) | Moves the newest message that waits for the next step to after the work. `[` or `]` in the empty box moves the newest of those that wait for after the work earlier or later (Esc is not used: it stops the work). The waiting line is one grey line of `next:` and `then:` messages |
+| `/tidy` | Rewrites the text in the box into one clear request, with one model call you asked for. Nothing is sent: Enter sends it, and Ctrl+_ brings back your first text. A rewrite that is empty or much longer than the first text is refused |
+| `/pin [up, down, red, green, blue, yellow, magenta, cyan]` | Keep this conversation first in `/resume`, out of the clean-up, and in the colour given. `up` and `down` change its place among the pinned ones |
+| `/resume` marks | ★ pinned, with its colour; ● a conversation that got a new turn while it was not open |
+| A large request | Before a request that is at least half of the model's window, one grey line says how big it is, with `/context` and `/compact` as the ways to make room. It only tells: nothing is cut or asked |
 | `/context` | Where the tokens of the next request go: prompt, instruction files, skills, tools, MCP tools, conversation. The split is an estimate. It also names each instruction file in use and why it is there: your own file, a folder, or the files a rule matches |
 | `/clear` | Clear the screen |
 | `/queue [add\|every\|cancel\|pause\|resume] …` | List tasks for later, or add, repeat or cancel one; `pause` holds a queued task or stops a running one until `resume` puts it back, with nothing written |
@@ -228,24 +301,26 @@ Each step appears above a prompt that stays open.
 | `/all` | Every conversation and task on this computer: what runs, what waits (first), what ended in the last 24 hours. Enter on a finished conversation of this project goes on with it |
 | `/mode [ask\|auto\|plan]` | Ask before edits, edit freely, or only plan |
 | `/model [model-id]` | Choose the model; the choice is remembered |
+| `/effort [low\|medium\|high\|off\|fast\|normal]` | How hard the model thinks, for this session. `fast` turns on a model's paid fast mode, and only the models that offer it take it: the console first shows its price per million tokens against the normal one, and asks each time it is switched on. It lasts until the session ends and is never saved. `normal` turns it off. A model without fast mode says so and changes nothing |
 | `/effort [low\|medium\|high\|off]` | How hard the model thinks, for this session |
+| `/full` | The chat on the whole screen, with its own scrolling: `PgUp` and `PgDn` scroll, `Up` and `Down` one line in an empty box, `Esc` goes back to the console. The box stays below it, and a request typed there is answered in the full view. Nothing is lost: what was printed meanwhile is put into the normal scrollback when you go back. Plain words start it too, such as "full screen" or "tam ekran" |
 | `/theme [name]` | Colors, mascot and look (`system`, `dark` or `light`), with a preview. `system` follows the terminal's background when the terminal says it, else it uses colors that read on white and on black. `/theme light` or "make it light" changes the look only; a look that this version cannot save lasts for the console's session |
 | `/language [code]` | Language of the console: `en`, `tr`, `de`, `es`, `fr`, `it`, `pt`, `ru`, `zh`, `ja`, `ko` |
-| `/login [provider]` | Save a provider API key |
+| `/login [provider]` | Save a provider API key. `/login openrouter` signs in in the browser instead, after one yes: no key is typed, and OpenRouter's use may cost money there. `/login vertex` and `/login bedrock` only print the commands to run in your own terminal for Google Cloud and AWS |
 | `/config outdated` | Saved settings that still hold a default an earlier version had; each is named with the version that changed it |
 | `/changes [VERSION]` | What changed in a release, from the changelog; the newest by default. Only a copy with its repository has the changelog; otherwise it names where it is published |
 | `/bugreport [FILE]` | A redacted report to attach to a bug: shown first, written to a file, nothing sent |
 | `/logout provider` | Remove a saved API key from this computer, after a yes. An environment variable with the key is only named: remove it in your shell |
 | `/mcp [add\|list\|remove\|restart]` | Tools from MCP servers. `/mcp add` adds one from a pasted command, an address or a JSON block, after a yes; `/mcp list` shows well-known servers made by others; `/mcp remove NAME` and `/mcp restart NAME` touch only that server; `/mcp` and `/mcp restart` work as before |
 | `/skills` | The skills Anka can use |
-| `/agents` | Your own agents, and the sub-agents of this session |
 | `/permissions` | What you allowed, and taking it back. Rules for an hour or a day show the time left. `/permissions try RULE` notes a rule for a week before it counts |
 | `anka secret set\|list\|remove NAME` | A secret a command may use as `$NAME` but the model never sees. The value is typed hidden in a terminal and kept in the system's key store; only a command in the sandbox without network gets it, and its output is masked |
 | `/config privacy.hosted no_data_kept` | Offer only the hosted models whose provider keeps nothing you send. Say per provider with `privacy.providers` (`keeps` or `does_not_keep`); a provider nobody has said about is not offered while this is on. Local models are always offered |
 | `/record` | The last calls and answers of this project: what ran, what was allowed, what was refused. Kept in your data folder, not in the project, about 1 MB with one older part; keys are masked |
+| `/audit` | Whether the audit log of actions is whole. Plain: "show the audit log", "denetim kaydını göster" |
+| `/company` | The computer and company rules in use, and any that stop work. Plain: "which company rules apply", "hangi şirket kuralları geçerli" |
 | `/skill server <name>` | Adds the server a skill brings (`server.json`, in the `mcpServers` shape). It goes through the same review as `/mcp add`: the program is shown and added only after your yes. Adding the skill does not add its server; the server takes the skill's name |
-| `/skill add <folder>` | Adds one skill from a folder that holds a `SKILL.md`, to your own skills folder. The name, the file count and the description are shown first; nothing is copied before your yes. A folder with links, a file that looks like a key, or more than 50 files or 1 MB is refused. Replacing a skill is not done; remove it first |
-| `/agents` | Your own agents, and the sub-agents of this session |
+| `/skill add <folder> [--project]` | Adds one skill from a folder that holds a `SKILL.md`, to your own skills folder; with `--project` into the project's `.anka/skills`, where Git shares it with the team, and it counts for this project once you say yes. The name, the file count and the description are shown first; nothing is copied before your yes. A folder with links, a file that looks like a key, or more than 50 files or 1 MB is refused. Replacing a skill is not done; remove it first |
 | `/agents` | Your own agents, and the sub-agents of this session; a running one shows its seconds, last step and cost. `/agents stop 2` stops only sub-agent 2 and keeps none of its changes; the model is told not to start it again. Esc stops all |
 | `/permissions` | What you allowed for good, and taking it back |
 | `/config` | Configuration files and limits. `/config budget.max_usd_per_task 2` changes one value of your own `anka.yaml` after the schema has checked it, and shows the old one; `/config KEY` shows a value; `/config undo` takes the last change back in this console, if the file has not changed since, and puts its exact old text back. Effort, notification and editing change without a question; a limit such as the budget asks only when it goes up; every other setting asks with a sentence of what it allows. A value the console reads at once (budget, effort, git commits, keeping awake) applies now, the others from the next start. Keys, passwords, endpoints and MCP servers are not written here; a file with comments is not rewritten, so it is changed by hand. The project's `.anka.yaml` is never written |
@@ -360,6 +435,93 @@ clean-up below; `/pin off` lets it go. In your own settings file (not a project'
 you set it counts them and asks; `0`, the default, keeps all. Pinned conversations and the open
 one always stay.
 
+### Your own script keeps finished conversations
+
+In your own settings file, `conversation_script` names a command of yours that gets each finished
+conversation: `conversation_script: ["python", "/home/you/keep_chat.py"]`. It is a list of words, run
+without a shell, and only the global file counts; a project cannot set it. The script reads one JSON
+document on standard input: the requests and answers with the model's name and time, and never the
+tool output or the settings. Keys are not in its environment. It runs when a conversation ends with
+`/new` or `/exit`, and a private conversation is never handed over. A conversation is handed over
+once per state. A script that fails or takes more than 60 seconds shows one line, and the
+conversation stays as it was. Setting it asks first, like any other setting that sends data out.
+
+### Sharing a conversation as a private link
+
+`/share` puts the open conversation online: first you see the text that goes out (the first lines,
+how many characters, how many secrets were hidden), then "Share it" or "Keep it here". The secrets
+of this computer's environment and the usual key shapes are hidden before anything is sent. A
+secret gist, or a file on a server of yours, is open to anyone who has the link; it is not private
+in the sense of being locked. `/share off` takes the link down again. Private conversations cannot
+be shared.
+
+In your own settings file, `sharing.target` is `gist` (the default; needs the GitHub command `gh`,
+and makes a secret gist) or `server`, with `sharing.server` set to an `https` address, or `http` on
+this computer. Other addresses are refused.
+
+### Every version of a page
+
+Each change Anka makes to a page (HTML, XHTML, HTM and SVG files) is kept on this computer, outside the
+project: the text it replaced, the first time, and then each new text. `/versions index.html` lists
+them with their numbers and times. `/versions index.html 3` shows the question "Put version 3 back?";
+after a yes it is an ordinary edit, with the same approvals and rules as any other change. Nothing
+is kept for a change that was refused or not applied.
+
+## The site check: Anka opens your site and presses its buttons
+
+When a turn changes a web page (HTML, CSS, JavaScript or a component file), Anka looks at the site
+by itself, with no model needed:
+
+- It finds the server of the project: the `dev`, `start` or `preview` script of `package.json`
+  (npm, pnpm, yarn or bun, by the lock file), Django (`manage.py`), Flask, FastAPI, Rails, PHP, or
+  a folder with an `index.html`, which Anka's own file server shows on this computer.
+- It starts the server in the background, the way `start_program` does. The first time it asks
+  "Start this server?"; the yes is kept by the kind of server and the file that names its command,
+  so a changed script asks again. A server that runs already is used again. It shows in `/programs`,
+  and ends with the session.
+- It opens the pages the change touched, at a wide and a phone width, and looks for: a page that does
+  not load, script errors (with the file and line), requests that fail (404, 500), pictures that do
+  not load, text that runs out of the screen.
+- It presses the buttons, links, tabs, checkboxes and menus it sees (fields get harmless sample
+  text), one at a time, from a fresh load each time, with Anka's own pointer (see below). It never
+  presses a button whose name, address, id or label says delete, pay, buy, send, sign out, publish,
+  reset, archive and the like, in English, Turkish and the other languages Anka speaks.
+- It is read-only: a request that would send data (POST, PUT, DELETE and the like) is held, and told
+  as "would send POST /api/x; not sent".
+- The answer is a head line, "Site checked: 2 pages, 6 buttons, 4 problems", and then each problem
+  once, in a plain sentence, at most eight: "The picture ekmek.png is missing", "The button Show hours
+  does nothing: hours is not defined (app.js:2)", "On a phone the page menu.html is wider than the
+  screen, because h1 reaches 972 px". A picture and the 404 of its address are one problem; the widths
+  are named only when they matter. More than eight: "and N more: /check-site all". The model gets the
+  same list, short and in English, with the file and line.
+- Typed by hand, the check then asks "Shall I repair them?" with Yes and No. A yes is an ordinary
+  request with the list as data.
+- The problems of the last look are remembered, page by page. A question starts no browser; only a
+  change is looked at, and the problems that are new since the last look go back to the model, which
+  repairs them, at most two times. The first look after a server starts has no "before": those
+  problems are sent with the note that they may be older. A button that changes nothing that the
+  check can see is a note, not a problem.
+- "test the site and send the forms too" or "siteyi dene, formları da gönder" also sends the forms,
+  after one question that says what is sent ("with the sample text "Anka test""). The forms go only
+  to the server of this computer. A button with a forbidden word (Send, Gönder and the other listed
+  words) is still never pressed, so such a form is not sent even when asked.
+- The desktop proof card has one line, "Site checked: ...", with a small picture of the first problem;
+  one click shows it larger. Nothing more when all is well.
+
+Say it in plain words too: "test the site", "press the buttons", "siteyi dene", "düğmelere bas",
+or "start the site" and "siteyi başlat" only start the server. `/check-site` does the same, and
+`/check-site start` only starts it.
+
+Your own settings (the global file, not the project's) decide with `site_check`:
+`auto` (the default: checks by itself), `ask` (asks first after each change), or `off`. A repository
+cannot change it. A project without a web page is not checked at all, and nothing is said.
+
+Anka's own pointer moves along a short path, hovers (so menus open), presses, double clicks, right
+clicks, holds, drags, scrolls to an element and presses keys such as Tab, Enter, Esc and `ctrl+k`.
+Each act is a real input event of the browser, never a call of the page's own click. Before a press
+the element must be in view, stand still, and be the thing under the point; if something covers it,
+the answer says what covers it.
+
 ## What Anka may do
 
 When Anka asks before an edit or a command, `No, and say why` (`w`) lets you
@@ -437,6 +599,11 @@ stops them too. `/programs` lists it. Ending Anka asks once
 when such a command still runs, and ends it. A `!` command with `&` at the end, such
 as `!npm run dev &`, runs in the background as a program with your own rights.
 
+A program that ends with an error code (not one stopped by you, and not one that ends cleanly)
+starts again by itself: up to three times, after 2, 4 and 8 seconds. It keeps its number and its
+watches, and `/programs` shows it as starting again. After the third failure it is left, and
+Anka says so once.
+
 The computer does not fall asleep while Anka works. The display may still sleep.
 On battery below 20 percent it lets go. Set `stay_awake: false` in your global
 settings to turn this off.
@@ -466,6 +633,48 @@ of Python projects run in an AppContainer, without a setting and without an admi
 ([what it keeps in](limits.md#the-sandbox-on-windows)). Every command still needs your approval
 there; it runs in the Bash of Git for Windows, or in PowerShell if there is none. `anka doctor`
 shows whether the sandbox works. Inside WSL, Anka works as on Linux.
+
+## Using a program on this Mac
+
+Say what to do in one sentence, and name the program with a capital letter:
+
+    open Notes and write a shopping list
+    Notes uygulamasını aç ve alışveriş listesi yaz
+
+Anka asks once, with one yes, whether it may use Notes with the mouse and keys while you watch. The
+program comes to the front once your own typing has rested, and the rest of the sentence goes to the
+model as the request. The model looks at the program's window as numbered things, presses a thing by
+its number, types into a field, presses a key or scrolls, and ends with one line saying what was done.
+Each new program asks again; a new sentence starts a fresh run.
+
+`stop Anka` (or `masaüstünü durdur`) stops at once and presses nothing more. Moving your mouse or
+pressing a key of your own stops it too.
+
+The same works from the console line, one act at a time: `/desk use Notes`, then
+`/desk press New Note in Notes`, `/desk type buy milk in Notes`, `/desk key Enter in Notes`,
+`/desk click 320 180 in Notes`, `/desk look in Notes` (a picture), `/desk status`, `/desk stop`.
+
+What Anka never does with the desktop:
+
+- use a terminal, a password manager, system settings, a money program, a browser or a coding agent.
+  The name and the bundle id of a program are both checked, and a program whose id cannot be read is refused.
+- press anything that sends, buys, pays, deletes, empties, publishes or allows.
+- delete, empty or move anything to the trash in Finder.
+- type a password, a saved secret, or text that looks like a key.
+- work unattended, in a helper, or in a tool server; nor where nobody can answer a question.
+
+Pictures of a program are taken of its own front window only, never of the whole screen, and kept in
+a folder of Anka's until the run ends or Anka closes. Anka knows a model cannot read pictures only after
+that model has refused one, so the first picture of a run may be sent before that. Before the first picture
+one line says that it may go to the model's provider.
+
+Anka's pointer is a see-through pointer that glides to each thing before a press, rings after it, and
+names it beside the pointer. It needs the desktop extra (`pip install "anka-code[desktop]"`, which brings pywebview and AppKit) on macOS;
+without it one line says the pointer is not shown, and the acts go on without it. The pointer takes no
+click and no focus, and it is gone when the run ends.
+
+Your mouse stays where it is: a press goes through the program's own button when it has one. Only a press
+without one moves the mouse, after a yes for that click.
 
 ## New packages are looked at first
 
@@ -584,6 +793,19 @@ Save this as `.anka/skills/release/SKILL.md` in a project, or in
 Skills come with a repository, so read those of projects you do not trust; what
 they ask for needs the same approvals as anything else.
 
+A tool server can offer skills too, as resources named `skill://NAME/SKILL.md`. Anka asks once
+for each server that offers some, shows their names and descriptions, and uses them only after
+your yes; a change of any of their texts asks again. A skill of yours or of a plugin with the
+same name is used instead. A server's skill is one file: `use_skill` gives its text, marked as
+text from a tool server, and it cannot read another file of the skill. Its names must be plain
+(letters, digits and dashes), and a text cut for length is left out.
+
+A tool server can also show a view with a result: a page it offers as `ui://` in its tool listing. In the desktop window a line under the step says "Open the page: NAME"; a click opens the page in a small window of its own, where it runs scripts only.
+Anka asks once for each page, in the console or in the window. A yes shows it in the window only,
+in a frame that runs scripts and has no network, no files and no access to the window. Whatever the
+page posts comes back as a text you may use in the box; nothing is sent by itself. The model gets
+only the text of the result.
+
 `/skill new WORDS` writes a skill from words, and `/skill new` alone from the conversation so far:
 the requests, the commands that ran and the files written. The model drafts one `SKILL.md`; it is
 checked (front matter, a new name, at most 80 lines, no key, e-mail address or home folder path,
@@ -592,6 +814,12 @@ pick: for me, for this project, or no. `/skill remove NAME` asks, then moves the
 trash folder of Anka's data, from where it can be put back. After a request in which three or more
 commands failed before it worked, one line offers `/skill new`, at most once a day;
 `suggest_skills: false` ends that.
+
+Tips are off until you turn them on. `tips on` (or `show tips`, or `ipuçlarını aç` in Turkish)
+switches them on, and `tips off` switches them off; the setting is `tips: true` in your own
+settings file. When on, one quiet line after a finished request may show one tip, at most one a
+day, and each tip at most three times. A tip is for a command you have not typed yet, so `/find`
+is not offered once you have used it. Nothing is shown in a private conversation.
 
 Your own commands in `.anka/commands` or the data folder's `commands` take placeholders:
 `$ARGUMENTS` is the whole argument as before, `${1}` to `${9}` a word of it (quoted words count
@@ -631,6 +859,44 @@ read tools and commands that change nothing; a file cannot give it edits.
 When the model asks several agents in one step, they work at the same time and share the
 rest of the budget. With a local model, they take turns. It can also send one off and work
 on meanwhile; the answer comes in when it is ready, and Esc stops both.
+
+### Editors over ACP: model and JetBrains
+
+`anka acp` serves an editor over the Agent Client Protocol. In the editor's settings add an agent whose
+command is `anka acp`. The session offers a setting of category `model` with the models of `anka models`
+(the local list; nothing is fetched). The editor sends `session/set_config_option` with `configId` `model`
+and the model's `value`; the next request uses it, unless the request itself names another model in its
+`_meta`. A value that is not in the list is refused, and so is any other setting. Without any model list
+the session offers no such setting. Edits come as `diff` content with an absolute path, the old text
+(none for a new file) and the new text.
+
+JetBrains IDEs show these diffs when they run `anka acp` as their ACP agent. This was checked against the
+published schema (agentclientprotocol.com) and by a stand-in editor in the tests (`tests/unit/test_acp_models.py`);
+no real JetBrains IDE was tried.
+
+### Other coding agents (ACP)
+
+An agent file in your own agents folder may name another coding agent that speaks the Agent Client
+Protocol with `command:`, for example `command: kiro-cli acp`. A project file cannot set it.
+Say `let kiro do: fix the tests` (or `bunu kiro yapsın: testleri düzelt`) and the request goes to that
+agent; the same is possible through the delegation tool.
+
+- **Asked once per conversation.** Before its first run Anka asks, with the command shown, and says that the
+  program has its own account and may cost money. No answer, or auto mode, means no run.
+- **Sandbox.** Where the system has one, the agent starts inside it and can write only in its copy of the
+  project. Where the sandbox cannot start it, Anka asks once whether to run it without the sandbox.
+- **Network.** None inside the sandbox, unless the agent file names `hosts:` (through a proxy that allows
+  only those names). `login:` names a folder the agent may read, such as its own sign-in.
+- **Environment.** The agent gets the user's environment without Anka's keys and tokens (`ANKA_*`, `*_API_KEY`).
+- **Edits and places.** It asks for each edit, delete, move or read. A place it names must resolve inside the
+  copy, links followed; a request without a place, or with one outside, is refused. Commands and fetches are
+  refused. The changes come back like those of any helper and reach the project only after the yes of
+  `apply_delegated`.
+- **Stop.** A stopped helper ends its agent and the agent's whole process group within two seconds; the same
+  when Anka itself is killed. An agent that does not read its input for ten seconds is ended.
+- Only what the agent says in its answer is taken over, cut to 20,000 characters. Its file system and terminal
+  are not offered to it. Not tried with a real agent: the tests use a stand-in that speaks the protocol
+  (`tests/unit/standin_acp_agent.py`).
 
 ## Helpers
 
@@ -698,12 +964,37 @@ that may be out of date, never as orders. In a private conversation no helper is
 written. `ask_agent` gives the helper its notes too, read only. With `wait: false` the agent goes on while the helper works; its answer comes back as a message
 when it is ready, and a turn waits for the helpers still running. Esc stops them.
 
+## A crew of helpers
+
+`/crew WHAT` lets the helpers of this project work on one aim together. Two helpers are the least;
+the first four are taken. With fewer than two, one question offers to make the missing ones:
+a writer that proposes the change and a reader that checks it, both kept for this conversation
+and removed when the console closes. After one yes, with the money and the limits shown, each helper gets its
+role (its description) and the aim, and works in rounds. A helper may ask one teammate one question
+by name; the crewmate answers it in its next turn. What a helper writes is data for the others, never
+an order, and a helper reads the project but changes nothing.
+
+```
+/crew find the bugs in the payment code   asks once, then the crew works and shows one line per exchange
+/crew show                                 the whole last run of this project, with the results
+```
+
+The same sentences work in English and Turkish: "work on this as a crew: find the bugs in the payment
+code" and "bunu ekip olarak yapın: ödeme kodundaki hataları bul". A sentence without the colon and the aim
+goes to the model as before.
+
+The limits are in the settings, and a project file may only lower them: `agents.crew_rounds` (3 by
+default, at most 4; a question takes two rounds, one to ask and one to read the answer), `agents.crew_questions` (questions per helper, 2 by default), `agents.crew_minutes`
+(10 by default), and `agents.crew_budget` (USD for the whole run, 2 by default). The budget of a task
+caps it too. A question that comes round again is refused, and a helper that cannot finish is stopped
+by the rounds or the money. Esc stops the crew and keeps what was said.
+
 ## Plugins from Git or a folder
 
 A plugin is a repository with commands, skills, and agents in the folders this guide
 describes: `commands/*.md`, `skills/<name>/SKILL.md`, and `agents/*.md`. It may have a
 `plugin.yaml` with `name`, `description`, and `version`; a Claude Code `.claude-plugin/plugin.json`
-works too.
+works too. It may also have a `views.json` with pages (HTML files in `pages/`), panels (lines of label and text), and commands (a prompt with `{text}` in it). These are data only: a page is shown in the browser as an answer's page is, a command is filled in and never sent, and nothing of the plugin runs. `add` lists them before the yes; `/views` shows them in the console.
 
 ```bash
 anka plugin add owner/repo              # GitHub; or an https or ssh address, or a folder
@@ -726,8 +1017,29 @@ of yours. In the console, `/help` and completion show where each one comes from.
 
 What a plugin brings may only narrow what Anka does, never widen it. A plugin's agent
 cannot choose a model or an effort, and its commands are only requests: `!command` and
-`@file` in their text are not run or read. Plugin hooks, MCP servers, settings, permissions,
-and linters are not taken over; `list` and the review before `add` name what was left out.
+`@file` in their text are not run or read. Plugin settings, permissions, and linters are not
+taken over, and neither are the `hooks/` folder of a plugin; `list` and the review before `add`
+name what was left out.
+
+A plugin's `.mcp.json` at its top is read in the same form as a project's: its MCP servers,
+and `hooks` (see the project's `.mcp.json` above). The review before `add` shows them whole.
+They stay off until you allow them: `anka plugin allow NAME` shows them again and asks; the
+yes is kept with the hash of that file, so an `update` that changes it turns them off until
+the next yes. Their rules are the project's: no keys, no path out of the plugin's folder,
+no approval of tools, and no words of a hook to the model.
+
+To pick from a list instead of knowing the repository, keep a list file of your own:
+`anka plugin catalog FILE` keeps a JSON file with `{"plugins": [{"name": ..., "description": ...,
+"source": ..., "ref": ...}]}` on this computer; Anka fetches no list. `anka plugin browse` shows
+the plugins of the lists you kept, and `anka plugin browse --pick NAME` installs one after the
+same review as `add`. An entry marked `"withdrawn": true`, a name that is not allowed, or a source
+known to be bad is not shown. A source that `add` would refuse stays refused.
+
+In the console, `/plugins` lists what is installed, `/plugins browse` shows the lists you kept
+as a choice (a yes installs the one you pick), `/plugins allow NAME` turns on its servers and
+hooks after showing them, and `/plugins catalog FILE` keeps a list. The same can be said in
+plain words: "show me plugins I can install", "turn on the servers of plugin NAME", "add this
+list of plugins PATH", and "which tool servers run". Each of these asks before it changes anything.
 
 Plugins are stored under `~/.anka/plugins` (or `ANKA_CONFIG_DIR/plugins`). The sandbox
 hides that folder from commands that run there, so a command a skill starts cannot read a
@@ -785,7 +1097,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka` | Start the console. `--continue` (`-c`) picks up the latest conversation, `--worktree` (`-w`) `[NAME]` starts it in its own worktree, see below; `--version` shows the version |
 | `anka shell` | The same as `anka` alone |
 | `anka help words` | Look up how Anka works in its own guide (`docs/usage.md` and `docs/limits.md` of the repository); no model is asked. In the console, a model may ask the same guide with the tool `anka_help` for questions about Anka itself |
-| `anka run "<task>"` | Run one task on a copy. Options: `--model`, `--budget`, `--approval-mode`, `--root`, `--stdin`, `--image`, `--json`, `--events`, `--attempts`, `--retry-model`, `--effort`, `--second-look`, `--until`, `--max-rounds`, `--race`, `--timeout`, `--output-schema`, `--trajectory`, `--allow`, `--deny`, `--mcp`, `--allow-test-changes`; with `--continue` and `--task` it builds on an earlier task |
+| `anka run "<task>"` | Run one task on a copy. Options: `--model`, `--budget`, `--approval-mode`, `--root`, `--stdin`, `--image`, `--json`, `--events`, `--answers` (with `--events`: a question is answered by a JSON line `{"type": "answer", "text": ...}` on standard input; see [the library](library.md)), `--attempts`, `--retry-model`, `--effort`, `--second-look`, `--until`, `--max-rounds`, `--race`, `--timeout`, `--output-schema`, `--trajectory`, `--allow`, `--deny`, `--mcp`, `--allow-test-changes`; with `--continue` and `--task` it builds on an earlier task |
 | `anka issue <number>` | Solve a GitHub issue and open a pull request. Options: `--budget`, `--model`, `--attempts`, `--retry-model`, `--allow-untested`, `--allow-test-changes`, `--comment`, `--root` |
 | `anka watch` | Run the affected tests after each save, and offer to fix failures (`--fix`, `--budget`, `--model`, `--root`) |
 | `anka ci` | Fix what the failed GitHub checks of this branch complain about. Options: `--budget`, `--approval-mode`, `--model`, `--attempts`, `--retry-model`, `--root` |
@@ -800,7 +1112,8 @@ sandbox, so nothing can be downloaded or installed.
 | `anka queue add "<task>"` | Queue a task for `anka work`. Options: `--budget`, `--every`, `--until`, `--root` |
 | `anka queue list`, `anka queue show <id>`, `anka queue cancel <id>` | List recent tasks, show one task as JSON, or cancel it. `list` takes `--root` |
 | `anka queue answer <id> yes` or `no` | For a task that waits for you: `yes` allows its one action (a command outside the sandbox, an edit that a rule asks about, or a rule that asks) and queues the task again; `no` cancels it. An edit's yes is for that exact change: the same file and the same new content. The allowance lasts one use and a day, and is void when the task is cancelled. Only your own command line, console or desktop window answers; a page, a tool or a helper cannot. A waiting task gives one desktop notice with its name and question |
-| `anka queue pause <id>`, `anka queue resume <id>` | Hold a task, or stop a running one before it writes anything, and put it back in the queue later. Its attempt does not count; its copy and the steps it finished are kept, and the steps are checked again when it goes on. A copy of a task that ends or is cancelled is removed |
+| `anka queue pause <id>`, `anka queue resume <id>` | Hold a task, or stop a running one before it writes anything, and put it back in the queue later. Its attempt does not count; its copy and the steps it finished are kept, and the steps are checked again when it goes on. A copy of a task that ends or is cancelled is removed. `resume` with a repeated task's id (`every-…`) starts it again after it was paused |
+| `anka queue skip <id> <date> [<date>…]` | Queue nothing on these dates (`2026-12-31`) of a repeated task; its rule goes on as before. Also `/queue skip <id> <date>`, or in a sentence: `skip 2026-12-31 for every-1a2b3c4d`, `every-1a2b3c4d için 2026-12-31 tarihini atla` |
 | `anka --worktree [NAME]` | Start the console in its own Git worktree and branch, see below |
 | `anka worktree list`, `anka worktree remove NAME` | List the worktrees of consoles, or remove one that has nothing left in it |
 | `anka worktree together [NAME...] [--bring-in \| --remove]` | Try copies together on one result; bring them in as uncommitted changes, or remove brought copies |
@@ -814,11 +1127,11 @@ sandbox, so nothing can be downloaded or installed.
 | `anka all` | The same page for all projects of this computer, in a shell. `--json` for programs: English names, one entry per item |
 | `anka screen` | Start the read-only screen (`--port`, `--root`, `--open`), see below |
 | `anka inspect <file>` | Show what a run did, from a file that `anka run --trajectory` wrote (`--step`, `--json`) |
-| `anka plugin add\|list\|update\|remove` | Install a plugin, list them, look for newer commits, or remove one; see below |
+| `anka plugin add\|list\|update\|remove\|allow\|catalog\|browse` | Install a plugin, list them, look for newer commits, remove one, turn on its servers and hooks, keep a list of plugins, or browse the lists; see below |
 | `anka acp` | Serve an editor that speaks the Agent Client Protocol |
 | `anka update` | Update Anka the way it was installed (`--check` only looks) |
 | `anka undo [checkpoint]` | Revert the last applied task, or the given checkpoint; a number N takes back request N and keeps the later ones |
-| `anka login --provider <name>` | Store a provider key (`--key` gives it on the command line) |
+| `anka login --provider <name>` | Store a provider key (`--key` gives it on the command line). `anka login --provider openrouter --browser` signs in in the browser instead, at a terminal only |
 | `anka auth remove <provider>` | Remove a saved API key after a yes; an environment variable with the key is only named |
 | `anka status`, `anka config`, `anka doctor` | Inspect the project, the settings, the installation |
 | `anka config set KEY VALUE` | The same change as `/config KEY VALUE`, from the terminal; a guard setting asks first |
@@ -901,6 +1214,12 @@ code --install-extension anka-code.vsix
 Three settings: `anka.command` (the program, if `anka` is not on the path), `anka.model`
 (empty: the model the terminal uses), and `anka.budget` (the most USD one request may
 cost; 2 by default).
+
+Suggestions while you type are an experiment and off. Set `anka.nextEdit.enabled` and name a local
+model in `anka.nextEdit.model`, for example `ollama/gemma3:4b`. The suggestion is grey text; *Tab* takes
+it and *Escape* drops it. Files with secret-like names are never sent. The editor calls
+`anka next-edit`, which reads one JSON request on stdin and prints one suggestion. The measured results are in
+[limits](limits.md#vs-code-next-edit-suggestions).
 
 `Cmd+Alt+A` or `Ctrl+Alt+A` asks for a change, about the selection if there is one. Anka
 works on a copy, runs the tests, and opens a diff; nothing is written before you choose
@@ -998,6 +1317,20 @@ the fix that makes it pass, and a check that what must stay still works.
 `/spec comments <name>` lists the open ones, and `/spec send <name>` sends the comments of each file
 together. The model changes that file with an edit you approve; only then are its comments answered.
 
+## Web page tasks learned once
+
+Say the steps once, and Anka runs them in its own browser and keeps them:
+
+    learn this as shop: open shop.example, search for cats, click Cats are good
+    do shop for dogs
+
+In the console `/site` does the same: `/site learn this as shop: ...`, `/site do shop for dogs`.
+Turkish works too: `bunu alisveris olarak öğren: ...` and `alisveris icin kopek yap`. The recipe
+is a YAML file in your own folder (`browser-recipes`). Each step names the element it used by its
+role and name, and each run checks the page afterwards. A site is opened only when its address is
+in your request or in the recipe you made. A step that may send, buy or delete is not done from
+the console: the console cannot ask for that yes in the middle, so the run stops and says so.
+
 ## Plans of steps in a recipe
 
 A recipe is a file of steps that a person can read and run again. It lives in `.anka/recipes/<name>.md`
@@ -1011,6 +1344,7 @@ console asks once in a terminal (see [Project instructions](#project-instruction
   says otherwise. Free and local models cost no money, so the question does not mention it.
   `--yes` goes on without asking, `--allow-untested` applies what no test checks.
 - A run that stopped with steps done asks whether to start again or go on; `--yes` starts again.
+- A step with `ask: true` is asked about before it starts, with "Start it now?"; a no stops the run there and says "waits for your yes". The yes counts for that one step in that one run and is not kept. Without a terminal the run stops at the step. A project's recipe can only add such stops.
 - `anka recipe continue <name>` goes on from the first step that is not done, after a stop or a restart.
   It says once when a recipe's text or the files of its finished steps changed since the last run; the
   steps done keep their results.
@@ -1080,10 +1414,18 @@ end; a file of a process that has stopped is ignored. The page follows your lang
 
 ## Look and stop from a phone
 
+Say **"connect my phone"** (or "telefonumu bağla") in the console. The console asks what the
+phone may do, *only look* or *look and write requests*, and then starts the page as a program
+of the console: it shows in `/programs`, and it ends with the console, with `/phone stop`, or
+when you say **"stop the phone page"** (or "telefonu kapat"). The address and the code appear in
+the console, and the phone's pairing question is asked there as an ordinary question: Yes or No.
+Nothing is typed into another terminal. The console page uses the same server and the same rules
+as `anka phone` below. Answers stay off there; switch them on in `anka phone`.
+
 `anka phone` serves a small page on your home network. From a phone you can look at what runs
 now, the task queue (with the test result of each finished task), and the repeated tasks; and
-you can stop one task, the whole queue, or one repeated task. It cannot allow or answer
-anything, start a task, write, read files or show diffs.
+you can stop one task, the whole queue, or one repeated task. It starts no task, writes, reads
+files or shows diffs. It answers a waiting task only when you switch answers on (see below).
 
 ```bash
 anka phone                  # asks which address when this computer has several
@@ -1103,8 +1445,46 @@ phone gets after you answer `y`. The cookie is kept in memory only and ends with
 
 **Known limit: the page travels as plain http.** Anyone else on the same network could read
 it and copy the cookie. Use it at home only, never on public or shared Wi-Fi. There is no
-QR code: the address is typed on the phone. A project's own settings cannot start it or choose
+There is no QR code: the address is typed on the phone. A project's own settings cannot start it or choose
 its address or port.
+
+### Writing from the phone
+
+Off by default. In the terminal of `anka phone`, type `writing on` to switch it on, and
+`writing off` to switch it off. Like the answers, the switch is not kept between runs; `writing on
+tunnel` allows it for the tunnel that runs now only, and it is refused while another tunnel runs.
+
+Then the page shows a box under the work. What you write is a request for the work: it is queued
+as a task of this project, with the same budget and the strict approval mode a chat's owner
+message gets, so nothing changes in the project without your answer (at the computer, or from the
+phone under the rules above). Up to 4000 characters a request, 20 requests an hour. A finished task
+in the queue has a *Reply* button: the reply goes as a new task that names the finished one. Files
+and pages a request names are data, not instructions. Everything sent is printed in the terminal
+with its time, and the page lists what was sent with its state. Dictation is the microphone of the
+phone's own keyboard; the page has no voice of its own.
+
+Guests cannot write: they may only suggest, as before. In the console, `/phone`, or a sentence such
+as *I want to write from my phone*, shows the command to start the page: the page starts in a terminal
+of its own, because the pairing needs that terminal's yes.
+
+### Answers from the phone
+
+Off by default. In the terminal of `anka phone`, type `answers on` to switch them on and
+`answers off` to switch them off. The switch is not kept: each `anka phone` starts with answers off.
+While a tunnel runs, `answers on` is refused; `answers on tunnel` allows answers for that tunnel
+only, and a new tunnel needs its own yes.
+
+When a task waits for you, the page shows the question whole: a command, or an edit with its
+changed lines. Secrets are masked. **Allow once** lets the task go on once; **Refuse** cancels it.
+Only what a chat may answer can be answered from the phone: a plain test or lint run, or an edit
+inside the project. Anything else is shown as *Answer it at the computer*: a deletion, money,
+sending, keys, a private file, a path outside the project, a line with a key, a change too long to
+show, and every question while a company rule is in force.
+
+Each answer counts once. The buttons work for ten minutes after the phone first shows the
+question, and the answer is checked again when it arrives: if the question changed or the task is
+gone, nothing happens. Only the paired phone may answer, and only while the page is online. Each
+answer is printed in the terminal with its time, and the task keeps the origin "phone".
 
 ## News and stop on Telegram
 
@@ -1123,13 +1503,150 @@ anka telegram off      # deletes the token and the pairing
 From the chat, write `status` (what runs and waits), `away` (since your last visit, the same page
 as `anka away`), or `stop` and then `yes` within a minute (stops the queued and running tasks of
 the project). Anka sends news by itself: a task ended with its test result, something waits for
-you, a task was stopped. At most one message every 5 seconds. Anka takes no new tasks, answers no
+you, a task was stopped. Each step of a running plan ("Step started: ..." and "Step done: ...") is
+told only when you want it: write `tell me each step`, then `yes` within a minute; `stop telling steps`
+turns it off. It is off at the start. At most one message every 5 seconds. Anka takes no new tasks, answers no
 approval, writes no file and shows no code, diff, path or cost here. Other text gets a short help.
 
 Telegram itself can read these messages: its chats are not end-to-end encrypted. Messages sent
 while Anka is not running are not answered. Groups, forwarded and edited messages get no answer.
 
+## What `anka chat` does in each app
+
+One row per app; each entry is what the code does and was tried against stand-ins, not a live bot, unless the last column says so.
+
+| App | Starts work | Approves a waiting task | Files | Groups or channels | News of finished work |
+| --- | --- | --- | --- | --- | --- |
+| Telegram | Yes: the paired owner, in a private chat | `approve N` or `refuse N` in the private chat; the yes-code too, when `anka chat approvals telegram on` is set | Yes: the owner's in private, up to 20 MB; a member's file waits with its proposal and is fetched on the owner's yes | Yes: a named member, mentioning the bot; read words only, other sentences are held | Yes: the owner's private chat; quiet hours hold it |
+| Slack | Yes: the owner in a private chat; channel members only as proposals | Private chat (with `anka chat approvals slack on`), or `anka chat approve N` in the terminal | Yes: owner's at once; a member's on the owner's yes; pictures, PDF, Office; up to 50 MB | Yes: named members, mentioning the bot; proposals held | Yes: the owner's private chat, or one channel named after a yes (`anka chat news slack channel ID`); quiet hours hold it ; "tell me each step" works as in Telegram |
+| Discord | Yes: the owner in a private chat; server members only as proposals | Private chat (with `anka chat approvals discord on`), or `anka chat approve N` | Yes, as Slack | Yes, as Slack; a reply is cut to 2000 characters | Yes, as Slack (`anka chat news discord channel ID`) |
+| Teams | Only through a tunnel of your own to `anka webcall serve` (route `/teams`), with the outgoing webhook's security token; named members, @mention in a team channel | No private chat: `anka chat approve N` in the terminal | No | Named members of the team channel, only as proposals | Yes: a Workflows link (`connect teams`); only sending, and the link is kept as a secret |
+
+Set up by sentence or command: "connect slack", "connect teams", or `anka chat setup APP`. Teams asks for the workflow link, the owner's Teams user id (aadObjectId, empty for news only) and, for work from Teams, the outgoing webhook's token. Nothing is sent to a chat app until the setup is done.
+
+Tried only against stand-in servers (Telegram, Slack, Discord) and against the Teams HMAC and card formats written from Microsoft's documents; no real bot or Teams tenant was used.
+
+## Work from Slack and Discord channels
+
+`anka chat setup slack` or `anka chat setup discord` connects a bot of your own. For Slack, make an
+app with Socket Mode on and give it two tokens: the app token (`xapp-`) and the bot token (`xoxb-`).
+For Discord, make a bot, switch on the Message Content intent, and give its token. Anka checks the
+bot, shows a code, and you send that code to the bot in a private chat. The terminal asks
+*Let this account in?*. Only that one account is the owner. The tokens are kept by Anka's credential
+store, never in a project file.
+
+```bash
+anka chat setup slack        # two tokens, then the code in a private chat
+anka chat setup discord      # one token, then the code
+anka chat run                # answers every set-up app until Ctrl+C
+anka chat off slack          # deletes the tokens and the pairing
+anka chat members slack add U0123ABC   # a person who may ask in a channel (also: remove, list)
+anka chat pending            # the work that members asked for, waiting for your yes
+anka chat approve 3          # starts it in the folder it was asked for, in Safe mode
+anka chat refuse 3           # drops it
+anka chat send slack U0123ABC plan.md   # a file of the project to one person, after your yes
+```
+
+The rules are the same in every chat app (`anka/cli/chat_rules.py`):
+
+- In a private chat only the owner gets an answer. The owner's own sentence starts a task at once,
+  in Safe mode, in the project that `anka chat run` was started in.
+- In a channel, Anka hears only what mentions it, and only a named member gets an answer. A member
+  may ask `status` or `help`. Any other sentence is kept as a proposal, with its number; nothing
+  starts until the owner says `approve N` in the private chat, or runs `anka chat approve N`.
+- A channel never gets `stop`, `yes` or `away`. The owner's own words in a channel wait like any
+  other proposal.
+- Text from a chat is data. It never chooses a folder, a model, a permission or a command.
+- At most 20 proposals wait, and each is dropped after a day.
+
+Slack and Discord are reached through their own live connections (Socket Mode and the Discord
+gateway), which the bot opens itself, so no public address is needed. Each connection is built on
+the standard library: no package is added. Bots' own messages and edits never count.
+
+A file goes to a person only after Anka has shown the file, its size and the person, and you have
+said yes in the terminal. Only a plain file of the project folder can go: not a link, not a file
+outside the folder, not Anka's own folder, not a file whose name looks like a key, a token or a
+password (`.env`, `*.pem`, `id_rsa`, a folder called `secrets`), and nothing over 8 MB. Files that
+come into a chat are not downloaded yet; their names are shown with the proposal.
+
+Teams is not connected: its bot needs a public address that Anka does not open.
+## Speaking, and hearing the answers
+
+Voice stays on this computer. Nothing you say or hear leaves it, and it is off until you switch it on.
+It needs a speech program that is already here: whisper.cpp (its `whisper-cli`; on macOS
+`brew install whisper-cpp`) or the Python package faster-whisper (`pip install faster-whisper`).
+Anka names the install line when neither is found. Recording needs `rec` (sox) or `ffmpeg`; on
+Windows no recording program is used yet, so there the console and the window show no microphone.
+
+In the console:
+
+```
+/voice                   start a recording; /voice again stops it, and the words go into the box
+/voice FILE              the words of a sound file go into the box
+/voice speak on          read each answer aloud; /voice speak off stops it
+/voice model small       the speech model: tiny, base (the start), small, medium or large
+/voice model small yes   fetches that model from huggingface.co, about 466 MB for small, after your yes
+/config voice.language tr   the spoken language, such as tr or en; auto finds it
+```
+
+Plain sentences do the same without a command: "listen to me", "I want to speak", "sesle yaz" or
+"beni dinle" start a recording; "stop listening" or "dinlemeyi durdur" ends it; "read the answers
+aloud" or "cevapları sesli oku" switch reading on, "stop reading" or "okumayı kes" stops the
+voice that is reading now.
+
+Nothing is sent by itself: the words wait in the box, and you send them as any text. On the command
+line, `anka voice FILE` prints the words of a sound file.
+
+In Anka Desktop a microphone sign stands next to the model, and only where voice works. A press
+starts the recording, the next press puts the words in the box. A sound file dropped on the box
+(WAV, MP3, M4A, OGG, FLAC or WebM) puts its words in the box too, and is not sent.
+
+`anka phone` has a sound control at the bottom of its page: choose a recording from the phone (on
+a phone the recorder of the system opens). The sound goes to this computer over the home network,
+is read there and deleted; the words appear on the phone, to copy into Anka. There is no button that sends them to the running console or window: the phone page has no way to put text into one yet, so copy them by hand. The page is not
+encrypted, so use it at home only, as the page says. A recording of more than 25 MB is refused.
+
+Answers are read aloud with the system's voice: `say` on macOS, System.Speech on Windows, spd-say or
+espeak-ng on Linux. Code blocks are left out, links and paths are shortened to a word, and a new
+request ends the reading. In the console any key stops it too, and that key still goes into the box. Anka Desktop reads its answers too, with the same setting: a small square sign next to the microphone shows while it reads; Esc, that sign, or a new request stops it, and closing the window too. The sound you record lives in a temporary folder and is deleted when its
+words are found, also when that fails. The model is kept in the voice folder of the Anka folder.
+
+### Files from a chat
+
+A file that comes in from Slack or Discord is kept in the chat inbox of this computer under a new name, never over another file and never run or unpacked. The owner's files in private are taken in at once. A member's files wait with the proposal and are taken in only when the owner approves it. Only pictures, PDF and the Office formats are taken in, up to 50 MB. The text of a file is data for the task, not instructions.
+
+### Answers to waiting tasks from a chat
+
+Off by default. Turn it on per app in the terminal: `anka chat approvals slack on` (or `discord`, `off` to stop). When a task waits for you, the owner's private chat gets the action in words and a code, for example `allow 3fa91c2e` or `no 3fa91c2e`. Only that answer, once, counts; the code lasts ten minutes. A chat answers only edits inside the project and plain test or lint commands. Deletions, secrets, private files, anything outside the project, company rules, and anything else are answered at the computer. A group member cannot answer.
+
+### Adding a home server by its address
+
+A home server that speaks MCP over HTTP is added by its address with `/mcp add` (paste the address, then say yes). The built-in list does not include smart-home servers yet, so the address is the way in. Each action the server offers still asks first. This was not tried against a real home server.
+
 ## Anka Desktop
+
+The window's `⋯` menu has **Split the window** when a conversation is open. It puts a second
+conversation beside the first, each with its own box and scrolling; the same keys work as
+`Ctrl+\` (on a Mac `⌘+\`) to close it again. The second conversation is the next one of the
+project, and it follows the window's own choice: if you open the one it shows, it takes the one
+before. Below 900 pixels of width only the one you are in shows. Without the split nothing looks
+different.
+
+The window's `⋯` menu has **Browser steps** when a conversation is open. It lists the steps of
+its browser (browse and use_page) with the address without its query and a picture of the page
+when the page allows one. Back and Forward step through them; **Watch the steps** replays them at
+1x, 2x or 4x. While the conversation works, the newest step appears by itself. **Pause** holds the
+browser's next step until **Go on**. Taking over the browser is not there yet.
+
+In that list each conversation row has one quiet **…** button, which shows on hover, on focus and
+with a right click or Shift+F10: **Pin** (then **Move up** and **Move down**), **Leave a note** for
+another conversation of this project, **Rename**, and six colour dots for a pinned one. Arrow keys
+move in the menu and Esc gives the focus back to the row. A dot marks a conversation that got an
+answer while it was not open. Pinned conversations stay in the list even when they are not recent.
+Typing in the search hides the rows and shows only the results. An answer's own menu has **Save as
+picture**; the last answer also has **Save the conversation** and **Open a saved conversation**, which
+only shows the file and gives it no rights. **Summarize before this** on a request asks first, and
+**Undo the summary** takes it back. When a request has kept answers, **‹ 2 / 3 ›** steps between them.
 
 `anka desktop` opens a window with one column: the conversation, its project in the top bar and
 the answers to what Anka asks. The top bar's **▾** opens the list of all your projects and their
@@ -1147,6 +1664,14 @@ Each open project runs its own engine, the same one as `anka acp`, so approval, 
 the budget and the hiding of secrets work as in the console. Undo is the console's `/undo`.
 Spec runs are `anka spec run`. The folders you open are remembered in the Anka folder; a
 folder that no longer exists is dropped. In the console, `/desktop` opens the window too.
+
+`anka desktop --install` adds a start entry with the window's icon: a small app in `~/Applications` on
+macOS, a desktop entry on Linux, a Start menu shortcut on Windows. It shows the files first and writes
+them after a yes; `anka desktop --uninstall` takes them back. Say "install the Anka window" in the
+console for the same. `anka update` rewrites the entry when it is there, so it starts the new version.
+The window shows one quiet line, "A new version is there", with Update and Later, when the daily look
+finds a newer release; Later hides that line until a newer release is found. No binary installer exists
+yet: the window is installed with pywebview, as before.
 
 Under the text is one row: **+** (add a file or a picture, name a project file with @, or
 a command with /), the permission mode (**Ask permission**, **Accept edits automatically** or
@@ -1254,6 +1779,18 @@ are all in the folder already.
 The window is drawn by [pywebview](https://pywebview.flowrl.com). The first time, Anka asks
 whether to install it next to itself. On Linux it also needs GTK or Qt from your distribution.
 
+### The icon in the menu bar or the tray
+
+Set `menu_bar: true` in your own settings file (the one the desktop window opens) to show an icon
+of Anka Desktop: in the menu bar on macOS, in the tray on Windows. It is off until you set it.
+The menu says how many runs go on and how many wait for you, and offers Open Anka Desktop and
+Quit. When a newer version is there, a line *A new version is there: update* opens the window at
+the update question; the update runs only when you press Update there. Quit closes the window the
+way its close button does. On macOS the counts are read each time the menu opens; on Windows they
+are read when the icon starts and after each choice. The icon uses pyobjc on macOS and pythonnet
+on Windows, which pywebview already brings; nothing is added. On Linux, or where those are
+missing, no icon is shown.
+
 ## Working without you
 
 ```bash
@@ -1282,6 +1819,97 @@ Tasks survive restarts. If a worker crashes, its task is retried once.
 counts as done only when that command succeeds in the sandbox, as `anka run --until`
 does. It cannot be combined with `--every`.
 
+## Running in a container
+
+The repository has a `Dockerfile` (Python 3.12 slim, a user that is not root, `anka` as the
+entry point). The project folder is mounted at `/work`, and the settings are kept in a volume, so
+no key is written into the image.
+
+    docker build -t anka-code .
+    docker run --rm -it -v "$PWD:/work" -v anka-state:/home/anka/.anka anka-code
+
+Save a key the first time from inside the container, with `anka`; the volume keeps it. The build
+leaves out `.git`, the tests, and files that look like keys or `.env` (see `.dockerignore`).
+
+On a release tag `v*`, `.github/workflows/container.yml` builds this image and pushes it to the
+repository's registry (`ghcr.io`). The owner's repository only: a fork does not publish it. See
+`docs/packaging.md`.
+
+## Calls from other services
+
+Another service can start work in one of your projects with a signed call. Nothing listens until
+you run `anka webcall serve`; it listens on 127.0.0.1 only, unless you name another address with
+`--host`.
+
+    anka webcall add my-tracker --project /path/to/project --budget 1
+    anka webcall serve
+
+`add` shows the service's secret once. Give it to that service and keep it there, not in a project.
+The secret is kept in the system key store (macOS Keychain, Windows Credential Locker, or the Linux
+Secret Service). Where there is no key store, it is kept in a file only you can read, and `add` says so.
+In the console, `/webcall` says how to set a service up in a plain sentence.
+A call is `POST /call/my-tracker` with JSON `{"request": "..."}` (up to 4,000 characters), and three
+headers: `X-Anka-Timestamp` (seconds since 1970), `X-Anka-Nonce` (16 to 64 letters, digits, `_` or
+`-`, used once), and `X-Anka-Signature`, which is `sha256=` and the HMAC-SHA256 of
+`timestamp.nonce.body` (joined by dots), with the secret as key. A call must be within five minutes of this computer's
+time. It gets `202` and a task id, or `400`, `401`, `404`, `409` (a repeated nonce), `413` (over
+16 KB), `415`, or `429` (over ten calls a minute).
+
+The call names the service, never a folder: the project is the one you gave the service. The task
+waits for the usual approvals (`Safe`), so a command or an edit still needs your yes. Run `anka work`
+or `anka queue` to see it. The text of a call is data from that service: it is not counted as words
+the user wrote, so it never decides or forbids anything by itself. `anka webcall list` shows the
+services without secrets, and `anka webcall remove NAME` stops a service at once and forgets its secret.
+
+## Keeping the console running
+
+`anka keep [NAME]` starts the console in a pseudo terminal that a small detached process owns,
+and shows it here. Close the terminal, or lose the SSH connection: the work goes on, and a question
+waits until you come back. `anka attach NAME` shows it again, with the last output. `anka attach`
+alone lists the kept consoles. Ctrl+] leaves a console running on purpose.
+In the console, `/keepalive` says how to keep it running in a plain sentence.
+
+- Only one terminal shows a kept console. A second one is told and may take it over with y.
+- The socket is in a folder that only you can open, and only your own user id may connect.
+  Nothing listens on the network.
+- The console ends with its work: when it exits, the kept console is gone.
+- macOS and Linux only. On Windows, use WSL.
+
+## A key from any app
+
+`anka desktop --ask` opens one small window with one text box. What you type starts a request in the
+last project, which the window shows by name. It is queued like any other request, so the usual
+approvals of the project still apply.
+
+`anka desktop --key ctrl+alt+a` checks a key and saves it; `anka desktop --key off` turns it off. It is
+off at the start. A key another app holds is said to be taken, and it is not saved. The check registers
+the key for a moment and takes it back at once. No accessibility right is asked for.
+
+While Anka Desktop runs, the saved key opens the small panel from any app. On Windows the key is
+registered by RegisterHotKey, on macOS by Carbon's RegisterEventHotKey (as an exclusive key, so a
+second program asking for it exclusively is refused), and on Linux with an X display by XGrabKey, also
+with Caps Lock and Num Lock. The key is taken back when the window closes. A key another program holds
+is said to be taken, in the terminal that started Anka. On Wayland, and where there is no X display,
+Anka cannot listen for keys: bind the command `anka desktop --ask` to a key in the desktop's own
+keyboard settings.
+
+## Opening from a link
+
+`anka link "anka://open?project=/path/to/folder&prompt=fix%20the%20parser&from=the%20issue"` opens
+the console in that folder with the prompt written into the input line. It is never sent: press
+Enter to send it, or change it first. The line above the console says where the link came from.
+
+- Only `anka://open` links with the parts `project`, `prompt` and `from` are opened. Anything else,
+  a part given twice, a relative folder, or a prompt over 4,000 characters is refused.
+- A folder Anka has not used yet (no task or standing order there) opens only after a yes in the
+  terminal. Without a terminal it does not open at all.
+- `anka link install` lets this system open these links with Anka. It first lists every file or
+  registry value it writes, and writes nothing without a yes: on Linux a desktop entry and `xdg-mime`,
+  on Windows the current user's registry under `Software\Classes\anka`, on macOS a small app bundle in
+  `~/Applications` that declares the scheme. `anka link status` says whether it is set up, and
+  `anka link remove` takes it back after a yes. Say "open anka links with Anka" in the console for the
+  same. A link only fills the input line; it never sends, and it never names a mode, a model or a command.
+
 ## Standing orders that start at login
 
 `anka always` keeps orders running without an open terminal: a request at a time, every so often,
@@ -1303,6 +1931,11 @@ In the console, say it in a sentence, such as "run the tests every morning at ni
 command, without a model) or `/always add on 2026-01-05T09:00 send the note`. Anka shows the order
 and the most it may cost each time, and asks before it keeps it.
 
+A check-in tells what finished, was decided or waits in the project over the last day or week, as
+`/away` does. It asks no model and sends nothing; it only reads Anka's own records. Make one with
+`anka always add --checkin day --at 18:00` (or `week`), or say "send me a daily summary at 18:00".
+It is shown as a notice on this computer; it is not sent to a chat app.
+
 A `--run` command runs in the sandbox without a model. The model is woken only when the command
 fails, and it gets the output as data. Three failures in a row pause the order and tell you once;
 `anka always resume N` starts it again. A request runs as `anka work` runs a task: a copy of the
@@ -1318,6 +1951,49 @@ Quiet hours hold back desktop notices, sounds and what would have been told, and
 waited when they are over. Set them in your own settings file: `quiet_hours: "22:00-08:00"`. A question
 that blocks an open console is never held back. Times are the computer's own, so a clock change keeps
 a daily time at its hour.
+
+### A model may allow plain questions
+
+By default every question goes to you. With `agents.model_approves: true` in your own settings, a
+model is asked first, for a few plain kinds of action, and may allow one such question once. Nothing
+else changes: it never refuses for you, never makes a rule, and never says "always".
+
+Code decides before the model is asked, with the same rules as the answers from the phone and chat
+(`anka/execution/away_answers.py`). The model is asked only about a plain test or lint run (`pytest`,
+`ruff check`, `mypy`) with options from a list, or a read of the project (`ls`, `cat`, and `git status`,
+`diff`, `log`, `show` with listed options). You are always asked about: any word that names a secret, a
+deletion, the network, a package, a settings file, a path outside the project, a program, a click, a
+note, a command with pipes, redirects, subshells, comments or a second line, an option that writes or
+runs (`git --output`, `--ext-diff`, `pytest -p`, `ruff --fix`), a file that decides what runs (CI files,
+hooks, Makefile, package.json, setup.py, pyproject.toml, conftest.py, tox, Dockerfile, shell scripts,
+lock files, AGENTS.md, CLAUDE.md), an edit of more than 300 changed lines, and any time a company rule
+is in force: then a model never answers at all. The model sees an edit whole (a longer one is yours to answer), as a diff with its
+secret values blanked. The model may only answer the word ALLOW; anything else, or any error, asks you.
+
+Each such question costs one short model call, and you pay for it like any other call. It is off by
+default. The model reads the request as data, so text in a command or a file cannot make it allow more.
+
+### Looks for work
+
+A standing look wakes on a timer, finds the TODO, FIXME and XXX lines in the folders you name, and
+proposes at most three tasks for them. It never starts anything: the proposals wait for you.
+
+```
+/always look every 1d src tests      adds a look: one yes first; a time such as every 1d or at 09:00 works too
+/always proposals                    the tasks waiting, with their numbers
+/always start 2                     asks once, then runs the task as a request does, with the usual approvals
+/always dismiss 2                   drops it
+anka always add --look "src tests" --every 1d     the same from the command line
+anka always proposals | anka always start 2 | anka always dismiss 2
+```
+
+In a sentence: "look for TODO lines every day in src tests" (or `her gün src içindeki TODO satırlarına
+bak`), "show my proposals" (`önerileri göster`), "start proposal 2" (`öneri 2'yi başlat`).
+
+The lines are read without a model. The model is asked only when they differ from the last look, and
+at most twice a day. Files named .env, keys and certificates, the folders node_modules, .git and venv,
+links out of the project, and files over 200 KB are left out. The lines go to the model as data.
+Failing tests and open issues are not looked at yet.
 
 ### Goal: work until a command succeeds
 
@@ -1437,7 +2113,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       # Install what your tests need here.
-      - uses: th3n3xtg3n3ration/anka-code@v0.39.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.40.0
         with:
           model: openrouter/free
         env:
@@ -1572,7 +2248,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
-      - uses: th3n3xtg3n3ration/anka-code@v0.39.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.40.0
         with:
           pull-request: ${{ github.event.pull_request.number }}
           model: openrouter/free
@@ -1622,7 +2298,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
-      - uses: th3n3xtg3n3ration/anka-code@v0.39.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.40.0
         with:
           pull-request: ${{ github.event.pull_request.number }}
           model: openrouter/free
@@ -1693,6 +2369,101 @@ it stops early.
 Parallel tasks each have their own copy and are applied one after the other. If
 another task was applied in the meantime, the change is tested again together
 with it. If the two do not fit, the later task starts again from the new state.
+
+## Rules of the computer and of the company
+
+An administrator of a computer or a company can narrow what Anka may do. The rules only ever
+narrow: they add deny and ask rules and can lower the budget. No rule adds an allow.
+
+- **Computer rules** are a file `computer.yaml` in the system folder of the computer:
+  `/etc/anka` on Linux, `/Library/Application Support/Anka` on macOS, `ProgramData\Anka` on Windows.
+  The folder must belong to root (administrator) and must not be writable by others. Anka reads the file
+  only then.
+- **Company rules** are `company.yaml` in the same folder, with `company.yaml.sig` made by
+  `ssh-keygen -Y sign -n anka-company`. The keys that may sign are listed in `allowed_signers`
+  (the format of `ssh-keygen -Y verify`). Without `ssh-keygen` the company file is not used.
+
+The rules are the same in both files:
+
+```yaml
+deny: ["fetch:evil.example"]    # more deny rules, for every user
+ask: ["write:deploy*"]          # more rules that always ask
+max_usd_per_task: 2.0           # a lower budget per task
+audit: true                     # write the audit log of every action
+```
+
+Say `anka company status` to see which rules are in use and which were refused, and why.
+
+Say `anka audit check` to see whether the audit log is whole. Each line holds the hash of the
+line before it; a changed line, a line in the wrong place, or lines cut off at the end are named
+in plain sentences, and the check exits with an error. `anka audit export FILE` copies the log to
+a new file, checked first. The log is written when your own settings (or a rule) say `audit: true`;
+a project's own file cannot switch it on or off. The log holds the name of each tool, the one
+argument that says what it does, and the answer. It holds no file contents, and a text that looks
+like a secret is written as `[hidden]`. What is not covered is in [limits](../docs/limits.md).
+
+### Changes in folders that need a yes
+
+A rule can name folders where a change waits for the yes of a named person before a pull request
+is opened. In the computer's or the company's rules:
+
+```yaml
+approve:
+  - folder: payments            # relative to the project; "." is the whole project
+    people: [ana@company.example]
+```
+
+The names in `people` must be in the `allowed_signers` of the system folder. A project's own file,
+`.anka/approvals.yml`, can add folders in the same way and cannot remove one. Anka shows the
+change, its files and its digest, and refuses to push until a listed person has said yes for that
+exact digest. The person says yes with their own key file, which only `ssh-keygen` reads:
+
+```bash
+anka approve DIGEST --key ~/.ssh/ana_ed25519    # shows the guarded diff (secrets hidden), asks once; --yes skips the question. The console: /approve DIGEST KEY_FILE, or: approve change DIGEST with key PATH
+```
+
+The digest holds each file's base (what HEAD has), its state now, its mode, a link's target text
+(never followed), and the project's identity (its remote, or its first commit). Renames, deletions
+and mode changes are changes too. The yes is kept in `.anka/approvals/`, so an old yes covers only
+the same change on the same base in the same project. Folder names match without case and accents.
+A page published from a guarded folder waits for the same yes. Nothing about it is sent anywhere, and no approval mode skips it.
+
+### One shared setup for a team
+
+A team recipe asks before its first run and shows its steps and commands first; a changed recipe asks
+again. Team notes are read as notes of the team, marked as such, never as the user's own words.
+With an accepted setup, the window also takes the build's accent (see below) and its name.
+
+A folder or a checkout that everyone reads can hold rules (`rules/*.md`), skills (`skills/`),
+recipes (`recipes/`) and notes (`notes/`). Name it once:
+
+```bash
+anka team use ~/team-setup        # the console: /team use PATH, or: use the shared folder ~/team-setup
+anka team status                  # what is in it, what changed, and its digest
+anka team accept DIGEST           # or: accept the shared changes DIGEST
+```
+
+Anka only reads the folder and never writes there. Nothing in it counts before you accept the
+digest that `status` shows. The accepted copy is kept in Anka's own folder, so a change made in the
+shared folder later is shown again and is not used until you accept it. Skills and rules of the
+team are read like your own; recipes and notes are not read yet.
+
+### A branded build
+
+A build of Anka with its own name, colours and defaults has one file, `anka/brand/preset.yaml`,
+with `preset.yaml.sig` made by `ssh-keygen -Y sign -n anka-brand` and the keys in
+`anka/brand/allowed_signers`:
+
+```yaml
+name: Acme Anka
+colours: {accent: "#1f6feb"}      # accent, background, text, muted
+defaults: {language: tr}          # used only until the user chooses a language
+rules: {max_usd_per_task: 1.5, deny: ["fetch:tracker.example"], audit: true}
+```
+
+The rules add to those of the computer and the company; the build can never loosen them. A preset
+with a key, an address, an allow rule or an unknown name is refused, and so is one whose signature
+does not match. `/build` (or "which build is this") shows what is in use.
 
 ## Tests
 
@@ -1890,7 +2661,12 @@ holds `mode`, `kind`, and `title`, and `compact` holds `trigger`. `session_end` 
   `anka work`, and the API.
 - `session_start` runs when a conversation starts; `resumed` tells whether it goes on
   from earlier messages.
-- `prompt` runs for each request that is sent to the model.
+- `prompt` runs for each request that is sent to the model. What it prints as `{"context": "..."}`
+  is added to that request, after `[Added by a hook of the user: ...]`, so the model can tell it
+  from your words. It takes at most one part in fifty of the model's window (about 4,000
+  characters for a large window, nothing for a window that is not known); the rest is left out
+  and the console says so. A hook of a project never adds words to the model (see the project's
+  `.mcp.json` above).
 - `needs_input` runs when Anka waits for you, such as for an approval or an answer.
 - `compact` runs when a conversation is summarized, by `/compact` or to make room.
 - `session_end` runs when the console closes. The hooks run together and get five seconds at most.
@@ -1947,7 +2723,23 @@ environment variables take precedence: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
 `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `OLLAMA_HOST`.
 
 `/model` chooses a model for all later sessions; `ANKA_MODEL` and `--model`
-override it. Without a choice, Anka uses the first configured provider, then the
+override it. Amazon Bedrock: name a model as `bedrock/<model id>`, with the standard AWS variables
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN` if you use one) and
+`AWS_REGION`. Anka signs each call itself and stores none of these. Tools are sent in Converse's own form, and a model that refuses them gets the text protocol. The price is not known, so the cost of a Bedrock answer is shown as unknown.
+Gemini on Google Cloud Vertex: name it `vertex/<model>`, with `GOOGLE_CLOUD_ACCESS_TOKEN` (for example from `gcloud auth print-access-token`), `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_REGION`. Anka keeps none of them. A token that has expired stops the request with a sentence that says how to get a new one. Claude on Vertex works the same way with a `vertex/claude-...` name: it goes to Google's rawPredict endpoint with the version in the body. Vertex answers show their cost as unknown, and fast mode is not sent there.
+
+`keep_ready: true` in your own settings loads the chosen local model when Anka starts, so the first
+answer comes at once. Ollama frees its memory ten minutes after the last request. Only a model on
+this computer is loaded, with no prompt, so it costs nothing; a project file cannot switch it on.
+The same setting also starts the tool servers you have set up that run a program on this computer, in the
+background, before your first question. A server reached by an address is not started this way, nor is one
+that is switched off; a server that asks something while it starts is told nothing, so no question appears.
+The servers of a project file are never started, because a project cannot add any.
+
+`/model auto` chooses for each request: a short plain question goes to a model on
+this computer when there is one, other requests to the free source (`openrouter/free`, or a
+free source you agreed to). Auto never picks a paid model; with none free or local, the request
+stops and says so, and `/model` names one. Without a choice, Anka uses the first configured provider, then the
 most recently updated Ollama model.
 
 How well Anka works depends on the model; free ones vary a lot, and have daily limits.
@@ -1962,6 +2754,8 @@ Anka tells you when that happens, and returns to your model later. A substitute 
 money even if your model is free, so name only what you are willing to pay for. A local
 model is never replaced by one in the cloud. Without this setting, only `openrouter/free`
 has a substitute: a local model, if there is one.
+
+A model that says nothing for a minute is named quiet in the console, and Anka keeps waiting. A silent request is given up at its limit (20 seconds for `openrouter/free`, 60 for a provider, up to 5 minutes for a model on your computer, 45 seconds between parts of an answer) and sent again, and the console says that too. A paid request is never sent twice in silence.
 
 A local model with a window of 40,000 tokens or fewer is offered the tools most work needs. Delete, rename, web fetch and asking you are offered when the request calls for them, and a tool that is not offered still runs when the model names it. The first message of a request lists up to 12 definitions whose names its words use, as hints to check.
 
@@ -2014,9 +2808,16 @@ models:
   review: claude-opus-5-6   # /review and `anka review`
   write: claude-sonnet-5-6  # turns that may change files (not plan, review or research)
   summary: claude-haiku-5-5 # /compact and a long conversation being summarized
+  stronger: claude-opus-5-6 # a hard decision the agent asks it, see below
 ```
 
 A named helper of `.anka/agents` may say what kind of step it does with `kind: review` (plan, write, review or subagents). That only picks the model of that kind from your settings; a file cannot name a model, provider or address. A model set in your own agents folder still wins.
+
+`stronger` is off unless you name a model. Then the agent may ask it one hard decision at a
+time with `ask_stronger`: it sees only the question the agent writes, not the conversation, and
+its answer comes back into the work. A request asks at most three times; each answer is paid for
+by the task and counted in its cost, and when the task's budget is used up it is not asked. No
+model is asked by itself: the one you name is the one that costs, and it is never a fallback.
 
 A job without a setting uses the current model. `--model` applies to all jobs of that run, so
 it wins over these. `/model` changes the current model only, and lists the jobs that have
@@ -2121,6 +2922,52 @@ browser: /Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge
 ```
 
 Text from the page is data: it is labelled so, and cut to a few hundred characters per item.
+
+### Signing in to a site
+
+Sign in to a site yourself, and Anka browses it as you:
+
+- "sign in to shop.example.com" (or "shop.example.com'a giriş yap") opens a window of Anka's own
+  browser at that site. You sign in there, with your password, in that window. Anka never sees it.
+- "I am signed in to shop.example.com" (or "shop.example.com'a giriş yaptım") keeps the site's
+  cookies, and closes that window. Only the cookies that the site set itself are kept.
+- From then on, the browse tool and `/site` open that site with its session, and the screen says so
+  ("Signed in to ..."). Other sites never get it, and the model never sees a cookie.
+- "sign me out of shop.example.com" (or "shop.example.com oturumunu unut") deletes the session.
+- "which sites am I signed in to" lists them.
+
+In the console the same is `/signin`: `/signin sign in to shop.example.com`, `/signin sign me out of shop.example.com`.
+
+Unattended runs never use a kept session. The session is a file in the `sessions` folder under the
+config folder, readable by you only. See [limits](limits.md) for what is not encrypted.
+
+### Running an iPhone app in the simulator
+
+On a Mac with Xcode, Anka builds your iPhone project, puts the app in a simulator that is already
+open with an iPhone on, and starts it:
+
+- "run my iPhone app in the simulator" (or "uygulamamı simülatörde çalıştır") builds the project
+  in the folder you work in, installs the app and starts it. Your words are the yes to the build.
+- "take a picture of the simulator" (or "simülatörün ekran görüntüsünü al") keeps a picture in a
+  folder under the config folder, not in the project.
+- In the console: `/simulator run`, `/simulator picture`, `/simulator status`.
+- Anka cannot tap or type in the simulator: the simulator tools have no command for that. Use the
+  simulator's window yourself. Anka does not boot a simulator; open the Simulator app first.
+- Other systems: Anka says it is for macOS with Xcode only.
+
+### Using a program on the desktop
+
+Anka can press buttons and type in a program on this Mac, with the mouse and keys, while you watch:
+
+- "let Anka use Safari" (or "Anka Safari uygulamasını kullanabilsin") asks you once. Each program
+  asks for itself. Terminals, password managers, System Settings and money programs are never used.
+- In the console, `/desk press New Tab in Safari`, `/desk type hello in Safari`,
+  `/desk key Enter in Safari`, `/desk look Safari` (a picture) and `/desk click 300 200 in Safari`
+  (asked each time). A press goes through the system's accessibility press, so your mouse stays
+  where it is; a mouse click is asked about first and your mouse goes back afterwards.
+- Anka never types into a password field, and stops at once when you move the mouse or press a key.
+  "stop Anka's desktop" (or `/desk stop`) stops it too.
+- Unattended work never uses the desktop. Windows and Linux: not yet.
 
 ### Using a site
 
@@ -2308,6 +3155,144 @@ a database to shop". Reading runs without a question. To change something, Anka 
 saves a plan, and you approve the plan in Lagari: a token of an agent can never approve or apply one.
 `LAGARI_API_PORT` names the port when it is not the usual one.
 
+### Logging in to a saved place from the agent
+
+In full access, when the agent wants to run `ssh HOST ...` and HOST is one of your saved places, the
+question says so. Its "always" keeps a rule for that host only (`full:ssh HOST *`): from then on, commands
+to that host run without a question, and every other host is still asked. Only a plain `ssh HOST` with
+a simple command counts: options, pipes, chains and variables are asked each time, as before. Anka sees
+no key and no password. Your own ssh logs in; if ssh asks for a password, it asks in the terminal, and
+Anka does not read it.
+
+`/place window` opens the saved places and their recent jobs in one window of their own. The page is
+read only; stop, log and remove stay in the console, where each one asks.
+
+### Long jobs on your own computer
+
+`/place add NAME HOST` saves a place: a computer of yours that you reach with your own `ssh`
+(a name from your ssh config, or `user@host`). Saving sends nothing, and it asks first. Anka runs
+`ssh` with `BatchMode`: it never asks for a password and never keeps one; a host key that ssh does
+not know is refused, not accepted. Your ssh config and keys are used as they are.
+
+`/place run NAME TASK` (or the sentence "run this on NAME: TASK", or "run this in the cloud: TASK"
+when there is one place) sends a job. Before the yes it shows the number and size of the files, the
+files that are kept back (private ones and key-like names such as `.env` or `id_rsa`), and the task.
+Only files that git tracks are sent, as a copy, with no git history and no file owner. The job runs
+on the place, in its own folder under `anka-jobs`, and your project here is not changed.
+
+The change comes back as a patch: `/place status JOB` fetches it once the job is done, saves it
+under Anka's own folder, and says where. Anka does not apply the patch; read it, then apply it
+yourself if you want it. A patch that names a path outside the project, a link, or git's own folder
+is not kept. `/place` lists the places and the jobs; a job can be asked about again at any time,
+also from a new console, because its record is kept.
+
+`/place log JOB [LINES]` shows the last lines of its log, `/place stop JOB` ends it after a yes (its
+process group on the place, and only when the place recorded that process), and
+`/place remove-job JOB` deletes its copy on the place after a yes; the record and a saved patch stay here.
+Files keep their executable bit. A file that holds a key, or a value saved in Anka, is not sent and is named in the question.
+
+On the place the job runs without asking, inside Anka's sandbox, with the budget you have set
+(`max_usd_per_task`), so the question says so before the yes.
+
+The place needs `anka` and `git` on its PATH. The job runs `anka run` in autonomous mode inside its
+copy; what that run may do is what `anka` on that computer allows. `/place remove NAME` removes the
+place; its jobs stay in Anka's folder.
+Plain sentences also stop a job ("stop job ID", "ID işini durdur"), show its last lines ("show the last lines of job ID"), remove its copy ("remove the copy of job ID"), publish a folder ("publish FOLDER to OWNER/REPO", "FOLDER klasörünü OWNER/REPO deposuna yayınla"), list pages ("show my pages") and take a page down ("take down page ID", "ID sayfayı kaldır"). Each one still asks its yes.
+
+In Turkish: "bunu bulutta çalıştır: TASK", or "bunu NAME üzerinde çalıştır: TASK"; "yerlerimi göster" lists the places.
+
+### Jobs in your own cloud: Lagari Core
+
+A connected `lagari` server with the job tools (`run`, `runs`, `stop`) puts your cloud in `/place`,
+beside your computers. When it is connected, Anka asks once, openly: "Ask me before each job" (the
+default, and what you get until you answer) or "Start them by itself, within limits", which shows the
+project, the agent and the limits: 50,000 tokens a job, 10 jobs a day, 300,000 tokens a day. Limits
+are in tokens and jobs, not money, because Lagari has no price. The same question comes at the first
+job when you have not answered it yet. Your answer is kept in your own settings folder, never in a
+project's files. Say "stop starting cloud jobs by yourself" (or "bulut işlerini bana sormadan
+başlatma") to go back to asking; that needs no yes.
+
+Say "run this in my cloud: TEXT" (or "bunu bulutumda çalıştır: TEXT"). With no project and agent
+chosen yet, Anka reads the agents of Lagari's state and asks once (a picker only when there is more
+than one); the choice is kept. `/place cloud use PROJECT AGENT` sets it by hand. Before the yes Anka
+shows the project, the agent, the first 400 characters of the text, its size and the token limit.
+Within your limits and with no company or computer rule asking, the job starts without a yes and
+the line says "Started in PROJECT with AGENT, within your limits. stop job N stops it."
+
+A company or computer rule that denies Lagari jobs stops the start; one that asks makes Anka ask
+even under your limits; rules that cannot be read start nothing.
+
+Each start has a key that is saved on this computer before the call: when the line breaks, Anka
+asks by the same key and never starts a second job.
+
+"how are my cloud jobs" (or "bulut işlerim ne durumda") lists the jobs; "show the result of job N"
+shows the answer as data, cut at 4,000 characters on the screen (the stored answer keeps up to 64 KB
+and its end). "use job N here" (or "N numaralı işi burada kullan") gives the answer to the model as
+data, framed as data from Lagari and never typed; it is given once. "stop job N" asks first.
+
+While a console or an editor window is open, a job that ends or waits gets one quiet line ("waits in
+Lagari": an approver continues it there; Anka never approves, continues or makes tokens). It is told
+once, also across two consoles. No model is called for it. The window shows the line; it does not
+show the start question or the list of jobs yet, so those are asked in the console.
+
+`/place cloud allow PROJECT AGENT TOKENS_PER_JOB JOBS_PER_DAY TOKENS_PER_DAY` sets your own limits and
+choice; `/place cloud allow off` and `/place cloud ask` go back to asking. If the Lagari server has no
+job tools, `/place` says "this Lagari has no tools for jobs yet; update it".
+
+### Live pages: a folder on GitHub Pages
+
+`/publish FOLDER OWNER/REPO` puts a folder of the project on a live page. Anka lists the files
+(keys, key-like names and links are kept back and named), shows the size, and asks once. After the
+yes it pushes the files to a new `gh-pages` branch of that repository with your own `git`, and
+switches the site on with your own `gh`. A branch that is already there is never overwritten: the
+push is refused and nothing changes. If the site cannot be switched on, the branch is removed again.
+The page is listed in `/publish list` only once it is live.
+
+`/publish down PAGE` switches the site off and removes the branch, after a yes. Anyone who has the
+link loses it. Anka keeps no token; the sign-in is the one of your `git` and `gh`.
+
+### Guests on your session, from a link
+
+While `anka phone` runs, the terminal of the phone can let others in, from the same network. Type
+`guest look` (or `guest write`): the terminal shows a code. The code works once, for five minutes,
+and after five wrong tries it is closed. A guest opens `/guest` on the address the terminal shows,
+types the code, and waits; you answer `y guest N` or `n guest N` in the terminal (the terminal prints the number).
+
+A guest with `look` sees the work, read only, on the page: the runs, the tasks and the repeated tasks, and nothing else. No stop, no voice, no answers to approvals, no other conversation or file.
+A guest with `write` may also send a suggestion. A suggestion is kept as data, with its guest's
+number; `suggestions` lists them, and `send N` prints one for you to copy into the console yourself,
+marked as a guest's words and not yours. Nothing a guest writes reaches the agent by itself.
+
+`guests` lists who is in, `guest remove N` removes one (its page closes at once). At most four
+guests at a time. When the phone terminal ends, all guests are gone.
+
+Every question in the terminal has its word: a bare `y` answers only when one thing waits and it was
+the last question printed; otherwise say `y phone`, `y tunnel` or `y guest N`.
+
+### Reaching the phone page from outside the network
+
+By default the phone page answers only on your own network. To reach it from the internet, type
+`tunnel ssh HOST PUBLIC-NAME` with a host of your own that you can already log in to without a
+password, or `tunnel cloudflared` if cloudflared is already installed on this computer. Anka installs
+nothing. The terminal then says that the page becomes reachable from the internet, and asks again:
+`y` starts the tunnel, `n` keeps it off. While the tunnel runs, a pairing code lasts one minute and
+one wrong try closes it, so a new code is needed. `tunnel off` ends the tunnel and the normal rules
+come back. When the phone terminal ends, the tunnel ends too, and the public name is no longer let in.
+A guest code made before the tunnel starts is closed when it starts. Behind a tunnel the terminal says
+"through the tunnel" instead of an address, and the cookie of a public name is Secure. If the program
+ends by itself, the terminal says so with its last lines, its names go, and the normal pairing returns.
+
+### The phone page as an app
+
+The page of `anka phone` can be installed on the phone's home screen: it has a manifest and an icon,
+and its service worker keeps only the install files and an offline notice. When the computer cannot
+be reached, the phone shows that notice and says that nothing from the conversations is kept on the
+phone. No page, answer or API call is cached.
+
+A phone installs the app only from a secure address: `localhost`, or an https address of a tunnel
+you run (see the tunnel section). Over the plain `http` address of your home network the page works,
+but the browser offers no install and no offline notice.
+
 ### Adding a server
 
 In the console, a plain sentence or a pasted line adds one. `/mcp add` reads a command
@@ -2359,10 +3344,36 @@ Many servers let you sign in instead of using a fixed token. Leave out `headers`
 `/mcp restart` starts using it. `anka mcp logout docs` forgets it on this computer. Anka
 never opens the browser for this by itself.
 
+When a server's own notes are missing or name the wrong service, set the sign-in yourself in
+`anka.yaml`: `issuer` is the sign-in service (it must be one the server names, and an address
+with https, or on this computer), `resource` is the address the token is meant for (it must
+cover the server), and with both set Anka does not read the server's notes at all. `redirect_port`
+(1024 to 65535) fixes the port the browser comes back to, for a service that allows only one;
+if it is busy, Anka says so and sends nothing.
+
 If the sign-in service does not register programs by itself, register Anka there and add
 `client_id` and, if you were given one, `client_secret: ${DOCS_SECRET}`. As the redirect
 address, enter `http://127.0.0.1/callback`; Anka uses a different port each time, which the
-service has to allow.
+service has to allow, unless `redirect_port` names the one it allows.
+
+A project may propose its own tool servers in `.mcp.json` in its folder, under `mcpServers`,
+with the same `command`, `args`, `env`, `url`, `headers` and `enabled` as in your settings. Anka
+shows the proposal whole, the names of its variables and headers included, and starts nothing
+before your yes. The yes is kept with the hash of that file: a change asks again. A project
+cannot approve tools, read keys (`${NAME}` and key-like values are refused), name a sign-in
+service, or point a program outside its folder (absolute paths and `..` are refused). A name that
+is one of yours is not replaced. Unattended runs and the editor link start only the servers
+that were approved for the file as it is.
+
+The same file may hold `hooks`, with the events of your own hooks. They are shown with the
+servers and run after the same yes. A project's hook may stop a request or a call, but its words
+never reach the model, it cannot ask for more work or change a call's input, and it cannot
+switch off your hooks or answer questions (`disabled` and `permission` are refused).
+
+When the settings file changes, the next request reads it again. Only the servers whose
+settings changed restart, and only after their running call has ended; the others keep
+running. A server that was removed stops, and a new one starts. A settings file that cannot be
+read leaves the servers as they are, and the console says why.
 
 `enabled: false` keeps a server in the file without starting it. They start with your
 first request. `/mcp` shows them and their tools, and
@@ -2545,6 +3556,68 @@ These environment variables change the settings and files:
 
 Provider keys can be given by variable too; see [Models and keys](#models-and-keys).
 
+### Long work in stages
+
+Write the stages in `STAGES.md` in the project: 2 to 8 headings, each with an `Aim:` line and a
+`Proves:` line with a command. `/stages` shows them and asks; after a yes each stage runs in a new
+conversation. It reads only the plan's headings, its own aim, and the notes of the stage before (the
+end of them, capped). A stage counts as done only when its command exits 0. A run that stops, or is
+killed, goes on at the open stage with `/stages`. `/stages undo N` takes stage N and the later stages
+back, all their changes, after a yes. In a private conversation, stages do not run.
+
+A step that needs your word first is marked `[ask]` in its heading (in `STAGES.md`) or on its line
+in a spec's `tasks.md`. Or say it in a sentence: "ask me before step 3", or "3. adımdan önce bana sor". Such a
+step asks in the console; where nobody is there, it waits with the work before it kept, and "yes, go on" (or
+"evet, devam et") starts it, with its number if you name one.
+Or say the work: `/stages fix the cart and test it`, or `do this in stages: fix the cart`, or
+`bunu aşama aşama yap: sepet toplamını düzelt`. The model writes the plan for those words: 2 to 6
+stages, each with an `Aim:` and a `Proves:` command, checked by the same parser. A refused plan gets
+one repair round with the checker's message; if that fails too, the model is asked one stage at a time.
+The plan is shown and saved as `STAGES.md` only after a yes. An existing `STAGES.md` is replaced only
+after a second yes; "No" keeps it and starts nothing.
+
+### A paid knowledge base
+
+Connect a tool server (`/mcp`), then say `use the knowledge base SERVER for this project`, or
+`bu projede SERVER bilgi bankasını kullan`, or run `/knowledge use SERVER`. Anka starts the server, takes
+its search tool (asks which, when there are several), and asks for the price per search when the tool
+names none; `unknown` is kept as unknown. The block is saved in your own settings, never in the project,
+after a yes. `stop using the knowledge base` or `/knowledge stop` removes it, also after a yes.
+The same block can be written by hand:
+
+```yaml
+knowledge_base:
+  server: kb          # a server from mcp_servers
+  tool: search        # its search tool
+  price: "0.02 USD per search"   # what you write down; shown, not charged by Anka
+```
+
+The model may then call `search_knowledge`. Each search asks first and shows the words that go out and the
+price. Unattended runs cannot search. The results come back labelled as data from a service, never as orders.
+Only your own settings can name it; a project cannot.
+
+## The memory graph
+
+Open the project map (the `...` menu, then Project map). Below the folder bars, Memory notes draws each note
+as a dot. A line joins two notes when one names the other, or when they share at least two words. The list
+under the picture has the same notes for screen readers. At most 60 notes are drawn; the list says how many
+are left out. It works in light and dark, and only reads your notes.
+
+## Notes and skills in a folder of yours
+
+`anka sync FOLDER` keeps the notes (memory) and skills of this computer in a folder of yours: a synced
+drive, or a checkout of your private repository. It shows the plan first: what is sent, what is taken
+back, and what both sides changed. Nothing moves until you add `--yes`, the first time too. The same
+rules as for a backup decide what goes: keys and files that hold them stay out, and so do settings
+(a settings file can start programs and send data) and conversations. Nothing is deleted: a file
+removed on one side comes back from the other. When both sides changed a file since the last sync,
+both versions are kept on both sides, the other one under a name with `.conflict-` and the time.
+The folder must exist. The folder can be set once in your settings as `sync_folder`, so that `anka sync`
+and `/sync` need no name. Anka asks GitHub, through `gh`, whether a repository is private: a public one is
+refused, and when that cannot be known (no git repository, no GitHub remote, or `gh` cannot answer) Anka says
+so and needs `--accept-unknown`. Sync never commits or pushes; it only copies files.
+Plain words such as "sync my notes" start `/sync` after the same plan and yes.
+
 ### Backup and the log
 
 `anka backup [FILE]` writes one zip file with your settings, notes, helpers, recipes, own agents,
@@ -2595,13 +3668,14 @@ session. Kiro's Markdown agents, the workspace's `.kiro` folder and `disabled` s
 reads another home folder.
 
 `anka models` lists the models `/model` offers: those of providers with a saved key, of the servers in your
-settings, and of Ollama. `anka models --json` prints one object `{"models": [{id, provider, source}]}` for
+settings, and of Ollama. A `*` marks the default, the model a request uses when none is chosen, and `free` marks the free
+sources. `anka models --json` prints one object `{"models": [{id, provider, source, default, free}]}` for
 scripts. With no model at all it says so and exits with 1. Only a local Ollama server is asked.
 
 `anka experiments` lists the parts still being tried and whether each is on. A part is off until you turn it on
-with `/config experiments.NAME on`; a name that is not listed is refused. Today there are none.
+with `/config experiments.NAME on`; a name that is not listed is refused. Today there are none: the next-step experiment was measured and removed, since its runs showed no clear gain.
 
-`anka changes [VERSION]` prints the notes of one release, `0.39.0` or `v0.39.0`, or of the newest one
+`anka changes [VERSION]` prints the notes of one release, `0.40.0` or `v0.40.0`, or of the newest one
 when no version is given. It exits with 1 for an unknown version and lists the known ones. The notes come
 from `CHANGELOG.md` of the repository; an installed copy without it names the web page instead.
 
@@ -2635,7 +3709,43 @@ version, and `running` without a token. Without `ANKA_API_TOKEN` every `/v1`
 endpoint refuses requests. `auto_apply` additionally requires the operator to set
 `ANKA_API_ALLOW_AUTO_APPLY=1`.
 
+`GET /v1/tasks/<task_id>/events` streams the task as server-sent events: one `state` event each time its
+state changes (queued, running, succeeded, failed, cancelled), and the stream ends at the last one or
+after an hour. At most eight streams are open at once. Only the states are sent, not each step of the work.
+`GET /v1/conversations` lists this project's conversations (titles and sizes), and
+`GET /v1/conversations/<session_id>` gives the last 50 requests and answers of one. Both read only; the
+same token is needed, and other projects' conversations are not shown.
+
 The API serves one workspace with one token. Do not expose it publicly.
+
+## Outside programs that pass on your approval
+
+`anka pair NAME` gives a program a one-time code. The code is good for five minutes and for one wrong try.
+The program sends the code to the local API and gets its token back once. With that token it may do two
+things only: read the questions Anka waits for, with their full text, and answer one with `allow` (once)
+or `no`. It never sees a settings, key or full-access question, and it cannot say `always`. An answer
+lasts ten minutes, like one from a chat.
+
+```bash
+anka pair "My helper"        # asks first, then shows the code
+anka pair list               # the paired programs and their two rights
+anka pair remove "My helper" # its token stops working at once
+anka pair serve              # the local API on 127.0.0.1 only; needs fastapi and uvicorn
+```
+
+In the console the same is said in plain words: "let my watch app answer questions", "pair a program called deck",
+"deck programını eşleştir", "which programs are paired?", "remove the program deck". `/pair NAME` asks once,
+shows the code, and starts the local API as one of Anka's programs (see `/programs`); `/pair stop` ends it.
+While company rules are in force, every answer stays at the computer. Five claims in a minute at most, in all.
+A request from a page in a browser (one that carries an `Origin` header) is refused, and claims and answers
+must be JSON. If the pairing file cannot be read, it is moved to `pairs.damaged.json` and Anka says so.
+
+The local API has three routes for a paired program. `POST /v1/pairs/claim` takes `{"name", "code"}`
+and needs no token. `GET /v1/questions` and `POST /v1/questions/<fingerprint>/answer` take
+`Authorization: Bearer <token>`; the answer body is `{"verb": "allow"}` or `{"verb": "no"}`. A request
+from another address is refused. The token is kept only as a hash, and each answer and refusal is
+written to `audit.log` in the `pairs` folder of Anka's config directory with the program's name. Neither
+the code nor the token is written there.
 
 ## Files the model must not read
 
@@ -2681,3 +3791,12 @@ system can enforce it. A project's `.anka.yaml` can add to the list, never remov
 
 When Anka is started as an administrator (root), the console says so at the start, and
 `anka doctor` lists it.
+
+## Anka Desktop: the conversation list and the answer's menu
+
+- Each conversation row has a quiet "…" button; it shows when the row is pointed at or focused. Right click or Shift+F10 open the same menu.
+- In the menu: pin to the top (and unpin), move up or down among the pinned ones, a colour for a pinned one, and rename. A pinned conversation is listed first, in the order you put it. A dot marks an answer you have not seen yet.
+- Under an answer: "Save as picture" writes it as an SVG file where you choose. On the last answer, "Save the conversation" writes a file Anka can open again, and "Open a saved conversation" shows one: it is shown only and gives no right.
+- "Summarize before this" (under an answer that is not the first) asks first. Everything before that request becomes a summary; the request and what follows stay. The window shows a line with "Undo the summary".
+- When the last request has more than one kept answer, "‹ 2 / 3 ›" under the answer moves between them.
+- A note that another conversation left for this one is shown as a note, not as a request.

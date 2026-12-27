@@ -8,10 +8,39 @@ from anka.cli import actions
 from anka.cli.plain_words import pick
 
 EXAMPLES = [
+    ("let a web service start work here", ("webcall", "")),
+    ("bu projeyi bir web servisinden çağır", ("webcall", "")),
+    ("use the knowledge base kb for this project", ("knowledge_use", "kb")),
+    ("bu projede kb bilgi bankasını kullan", ("knowledge_use", "kb")),
+    ("stop using the knowledge base", ("knowledge_stop", "")),
+    ("bilgi bankasını kullanmayı bırak", ("knowledge_stop", "")),
+    ("sync my notes with ~/Drive/anka", ("sync", "~/Drive/anka")),
+    ("sync my notes and skills to /Volumes/Sync/anka", ("sync", "/Volumes/Sync/anka")),
+    ("sync my notes", ("sync", "")),
+    ("notlarımı ~/Drive/anka ile eşitle", ("sync", "~/Drive/anka")),
+    ("do this in stages", ("stages", "")),
+    (
+        "do this in stages: fix the cart and then test it",
+        ("stages", "fix the cart and then test it"),
+    ),
+    ("bunu aşama aşama yap: sepet toplamını düzelt", ("stages", "sepet toplamını düzelt")),
     ("add this folder /Users/me/docs", ("sources_add", "/Users/me/docs")),
+    ("show the plugin pages", ("views_list", "")),
+    ("list my plugin panels", ("views_list", "")),
+    ("eklentilerin sayfalarını göster", ("views_list", "")),
+    ("open the plugin page tools:counter", ("views_open", "tools:counter")),
+    ("eklenti sayfasını aç tools:counter", ("views_open", "tools:counter")),
+    ("show the plugin panel tools:status", ("views_panel", "tools:status")),
+    ("eklenti panelini göster tools:status", ("views_panel", "tools:status")),
+    ("put the plugin command tools:summary in the box", ("views_run", "tools:summary")),
+    ("eklenti komutu tools:summary kutuya yaz", ("views_run", "tools:summary")),
     ("Add this folder as a source: ~/notes", ("sources_add", "~/notes")),
     ("add this page as a source https://example.org/a", ("sources_add", "https://example.org/a")),
     ("bu klasörü kaynak olarak ekle /tmp/x", ("sources_add", "/tmp/x")),
+    ("full screen", ("fullscreen", "")),
+    ("show the chat full screen", ("fullscreen", "")),
+    ("tam ekran", ("fullscreen", "")),
+    ("sohbeti tam ekranda göster", ("fullscreen", "")),
     (
         "bu sayfayı kaynak olarak ekle https://example.org/a",
         ("sources_add", "https://example.org/a"),
@@ -56,6 +85,19 @@ NEAR_MISSES = [
     "kaynaklarımda",
     "tarih-kuralını yükle",  # a rule name with a hyphen is one word; this sentence has none
     "I remember the cart bug from last week",
+    "a web service broke, fix it",
+    "answer the question faster",  # the thing answered is not named: a normal request
+    "make the tests faster",
+    "how do I use fast mode",
+    "explain fast mode",
+    "hızlı kip nedir",
+    "choose a model for my tests",
+    "pick a model for the review",
+    "which model is best for Python",
+    "which stronger model is best for Python",
+    "make it full screen",  # the window, not the chat
+    "full screen the picture of the cart",
+    "tam ekran yap",
 ]
 
 
@@ -111,6 +153,15 @@ def test_a_sentence_never_gets_a_path_that_is_not_a_path():
         ("yapımcılara geri bildirim: konsol çok iyi", ("feedback", "konsol çok iyi")),
         ("write more to the log", ("setting", "log_detail info")),
         ("günlüğe daha az yaz", ("setting", "log_detail errors")),
+        ("answer faster", ("faster_answers", "fast")),
+        ("make the answers faster", ("faster_answers", "fast")),
+        ("use fast mode", ("faster_answers", "fast")),
+        ("daha hızlı cevap ver", ("faster_answers", "fast")),
+        ("yanıtları hızlandır", ("faster_answers", "fast")),
+        ("choose a model for me", ("model_auto", "")),
+        ("benim için bir model seç", ("model_auto", "")),
+        ("which stronger model is asked for hard decisions?", ("stronger_show", "models.stronger")),
+        ("hangi daha güçlü model soruluyor?", ("stronger_show", "models.stronger")),
     ],
 )
 def test_a_sentence_about_ankas_own_setup_means_its_command(text, expected):
@@ -140,3 +191,134 @@ def test_a_sentence_about_ankas_own_setup_means_its_command(text, expected):
 )
 def test_a_request_about_the_projects_code_is_not_ankas_setup(text):
     assert pick(text) is None
+
+
+def test_the_new_sentences_ask_or_show_as_their_commands_do():
+    # /model auto changes the model, so it asks first; /effort fast asks the price itself.
+    assert actions.kind_of("model_auto")[0] == actions.ASK
+    assert actions.kind_of("faster_answers")[0] == actions.SHOW
+    assert actions.kind_of("stronger_show")[0] == actions.SHOW
+
+
+@pytest.mark.parametrize(
+    "line,expected",
+    [
+        ("ask the tests session why login fails", ("session_ask", "tests :: why login fails")),
+        (
+            "testler oturumuna sor: giriş neden bozuk",
+            ("session_ask", "testler :: giriş neden bozuk"),
+        ),
+        (
+            "give the docs session this work: write the README",
+            ("session_give", "docs :: write the README"),
+        ),
+        ("belgeler oturumuna şu işi ver: README yaz", ("session_give", "belgeler :: README yaz")),
+    ],
+)
+def test_talk_between_sessions_is_a_plain_sentence(line, expected):
+    assert pick(line) == expected
+
+
+@pytest.mark.parametrize("line", ["ask the tests session", "ask the user a question"])
+def test_talk_without_a_text_is_not_a_plain_sentence(line):
+    assert pick(line) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "sync my notes with the team",  # Not a folder: a normal request.
+        "notlarımı ile eşitle",
+        "sync the project to GitHub",
+        "I want the work done in parts",
+    ],
+)
+def test_near_misses_stay_normal_requests(text):
+    assert pick(text) is None
+
+
+def test_sync_and_stages_are_console_actions_that_ask_first():
+    assert actions.ACTIONS["sync"].kind == actions.ASK
+    assert actions.ACTIONS["sync"].takes is True
+    assert actions.ACTIONS["stages"].kind == actions.ASK
+    assert actions.describe("sync", "~/Drive/anka") == "/sync ~/Drive/anka"
+
+
+@pytest.mark.parametrize(
+    "line,expected",
+    [
+        ("start a session that writes the docs", ("session_start", "writes the docs")),
+        ("belgeleri yazan bir oturum başlat", ("session_start", "belgeleri yazan")),
+        ("stop the docs session", ("session_stop", "docs")),
+        ("belge oturumunu durdur", ("session_stop", "belge")),
+        ("rename the docs session to Belge", ("session_rename", "docs :: Belge")),
+        ("belge oturumunun adını Yazar yap", ("session_rename", "belge :: Yazar")),
+    ],
+)
+def test_background_sessions_are_plain_sentences(line, expected):
+    assert pick(line) == expected
+
+
+def test_background_session_words_go_to_the_commands_with_the_right_rights():
+    assert actions.describe("session_start", "writes the docs") == "/start writes the docs"
+    assert actions.describe("session_stop", "docs") == "/stop docs"
+    assert actions.describe("session_rename", "docs :: Belge") == "/rename-session docs :: Belge"
+    assert actions.ACTIONS["session_start"].kind == actions.SHOW
+
+
+@pytest.mark.parametrize(
+    "line,expected",
+    [
+        ("go on with this conversation in Telegram", ("chat_handover", "Telegram")),
+        ("bu konuşmaya Telegram'dan devam et", ("chat_handover", "Telegram")),
+        ("stop here", ("chat_handover_stop", "stop")),
+        ("burada dur", ("chat_handover_stop", "stop")),
+    ],
+)
+def test_carrying_a_conversation_on_in_a_chat_is_a_plain_sentence(line, expected):
+    assert pick(line) == expected
+    assert actions.describe(expected[0], expected[1]).startswith("/handover")
+
+
+@pytest.mark.parametrize(
+    "line,expected",
+    [
+        (
+            "send this to all open conversations: who ran the tests?",
+            ("session_all", "who ran the tests?"),
+        ),
+        (
+            "bunu açık konuşmaların hepsine gönder: testleri kim çalıştırdı",
+            ("session_all", "testleri kim çalıştırdı"),
+        ),
+    ],
+)
+def test_one_question_to_all_open_conversations_is_a_plain_sentence(line, expected):
+    assert pick(line)[0] == expected[0]
+    assert actions.describe("session_all", pick(line)[1]).startswith("/broadcast ")
+
+
+@pytest.mark.parametrize(
+    "sentence, action",
+    [
+        ("Try the site", "site_check"),
+        ("sitemi test et", "site_check"),
+        ("connect my phone", "phone"),
+        ("telefonumu bağla", "phone"),
+        ("Which company rules hold?", "company"),
+        ("şirket kuralları neler", "company"),
+        ("sesli yazmak istiyorum", "voice_start"),
+        ("I want to speak instead of typing", "voice_start"),
+        ("save the last answer as a picture", "copy_picture"),
+        ("son cevabı resim olarak kaydet", "copy_picture"),
+    ],
+)
+def test_the_sentences_the_readme_and_a_user_would_say(sentence, action):
+    assert pick(sentence)[0] == action
+
+
+@pytest.mark.parametrize(
+    "request_", ["try the site with a new header", "write the company rules page", "sesli yaz: a"]
+)
+def test_a_longer_sentence_stays_a_request(request_):
+    assert pick(request_) is None

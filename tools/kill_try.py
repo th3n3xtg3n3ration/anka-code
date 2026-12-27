@@ -190,7 +190,8 @@ def queue_states(config: Path) -> Dict[str, int]:
     database = config / "tasks.db"
     if not database.is_file():
         return {}
-    connection = sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True, timeout=5)
+    # Not "ro": after a kill the first one to open the file has to finish the journal, which writes.
+    connection = sqlite3.connect(f"{database.as_uri()}?mode=rw", uri=True, timeout=5)
     try:
         rows = connection.execute("SELECT status, COUNT(*) FROM tasks GROUP BY status").fetchall()
     finally:

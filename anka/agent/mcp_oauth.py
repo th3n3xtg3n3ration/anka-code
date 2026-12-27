@@ -29,6 +29,7 @@ from urllib.parse import parse_qs, quote_plus, urlencode, urlsplit
 
 from anka import __version__
 from anka.agent.mcp import PROTOCOL_VERSION, McpError, filled_in
+from anka.agent.play import Say
 from anka.cli.config.manager import McpServerConfig
 from anka.workspace import atomic_write, config_root
 
@@ -66,6 +67,31 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 # Addresses ------------------------------------------------------------------
 
 
+def _addresses(host: str) -> List[Any]:
+    """The addresses a name resolves to; a stand-in resolver replaces this in tests."""
+    import socket
+
+    try:
+        found = socket.getaddrinfo(host, None)
+    except OSError:
+        return []
+    return [ipaddress.ip_address(item[4][0].split("%")[0]) for item in found]
+
+
+def private_host(url: str) -> bool:
+    """Whether the address is on the user's own network: a private or local address, or a *.local name."""
+    host = (urlsplit(url).hostname or "").lower()
+    if not host or host.endswith(".local") or host == "localhost":
+        return bool(host)
+    try:
+        literal = [ipaddress.ip_address(host)]
+    except ValueError:
+        literal = _addresses(host)
+    return bool(literal) and all(
+        address.is_private or address.is_loopback or address.is_link_local for address in literal
+    )
+
+
 def is_loopback(url: str) -> bool:
     """Whether the address is on this computer."""
     host = urlsplit(url).hostname or ""
@@ -75,9 +101,12 @@ def is_loopback(url: str) -> bool:
         return False
 
 
-def check_address(url: Any, what: str, *, local: bool) -> str:
-    """Return an address that secrets may be sent to; ``local`` also allows this computer."""
-    problem = OAuthError(f"the address of the {what} is not valid")
+def check_address(url: Any, what: str, *, local: bool, plain_ok: bool = False) -> str:
+    """Return an address that secrets may be sent to; ``local`` also allows this computer.
+
+    ``plain_ok`` is the user's yes for plain http on their own network; it never reaches a public one.
+    """
+    problem = OAuthError(Say("the address of the {what} is not valid", what=what))
     if not isinstance(url, str) or not URL_CHARACTERS.fullmatch(url):
         raise problem
     try:
@@ -90,11 +119,13 @@ def check_address(url: Any, what: str, *, local: bool) -> str:
     if is_loopback(url):
         # A server elsewhere has no business with programs on this computer.
         if not local:
-            raise OAuthError(f"the {what} must not be on this computer")
+            raise OAuthError(Say("the {what} must not be on this computer", what=what))
         if parts.scheme in {"http", "https"}:
             return url
+    if parts.scheme == "http" and plain_ok and private_host(url):
+        return url
     if parts.scheme != "https":
-        raise OAuthError(f"the {what} must use https")
+        raise OAuthError(Say("the {what} must use https", what=what))
     return url
 
 
@@ -209,7 +240,12 @@ def token_for(server: str, refused: str = "") -> str:
         if now is None or now.access_token not in {saved.access_token, refused}:
             return now.access_token if now is not None else ""
         if answer.get("error") not in ENDED:
-            raise OAuthError(f"the sign-in could not be renewed (HTTP {status}); try again later")
+            raise OAuthError(
+                Say(
+                    "the sign-in could not be renewed (HTTP {status}); try again later",
+                    status=status,
+                )
+            )
         _save(replace(now, access_token="", refresh_token="", expires_at=0.0))
         return ""
 
@@ -253,7 +289,9 @@ def _open(request: urllib.request.Request) -> Tuple[int, Any, bytes]:
             body = b"" if endless else response.read(MAX_DOCUMENT_BYTES)
             return response.status, response.headers, body
     except (OSError, ValueError, http.client.HTTPException) as exc:
-        raise OAuthError(f"{host} cannot be reached: {getattr(exc, 'reason', exc)}") from exc
+        raise OAuthError(
+            Say("{host} cannot be reached: {reason}", host=host, reason=getattr(exc, "reason", exc))
+        ) from exc
 
 
 def _document(
@@ -286,9 +324,9 @@ def _ask_for_token(sign_in: SignIn, form: Dict[str, str]) -> Tuple[int, Dict[str
 def _with_tokens(sign_in: SignIn, answer: Dict[str, Any]) -> SignIn:
     token, renewal = answer.get("access_token"), answer.get("refresh_token")
     if not isinstance(token, str) or not TOKEN_CHARACTERS.fullmatch(token):
-        raise OAuthError("the sign-in service sent no usable token")
+        raise OAuthError(Say("the sign-in service sent no usable token"))
     if str(answer.get("token_type")).lower() != "bearer":
-        raise OAuthError("the sign-in service sent a kind of token Anka does not know")
+        raise OAuthError(Say("the sign-in service sent a kind of token Anka does not know"))
     try:
         lifetime = float(answer["expires_in"])
     except (KeyError, TypeError, ValueError):
@@ -326,25 +364,37 @@ def login(config: McpServerConfig, show: Callable[[str], None], page: str) -> No
 
     ``show`` brings the user to an address; ``page`` is what the browser says afterwards.
     """
-    server = check_address(config.url, "server", local=True)
+    server = check_address(config.url, "server", local=True, plain_ok=config.plain_home)
     local = is_loopback(server)
     headers = {name: filled_in(value) for name, value in config.headers.items()}
     if any(name.lower() == "authorization" for name in headers):
-        raise OAuthError("anka.yaml already sets an Authorization header for this server")
-    wanted = _probe(server, headers)
-    resource = _resource_metadata(server, wanted.get("resource_metadata"), local)
-    issuer = check_address(
-        next(iter(_words(resource.get("authorization_servers"))), None),
-        "sign-in service",
-        local=local,
-    )
+        raise OAuthError(Say("anka.yaml already sets an Authorization header for this server"))
+    if config.issuer and config.resource:
+        # Both named in anka.yaml: the server's own notes, which may be missing, are not read.
+        wanted = {}
+        issuer = check_address(config.issuer, "sign-in service", local=local)
+        resource = {"resource": _named_resource(config, server, local)}
+    else:
+        wanted = _probe(server, headers)
+        resource = _resource_metadata(server, wanted.get("resource_metadata"), local)
+        if config.resource:
+            resource = {**resource, "resource": _named_resource(config, server, local)}
+        listed = _words(resource.get("authorization_servers"))
+        if config.issuer:
+            if config.issuer not in listed:
+                raise OAuthError(Say("the server does not name the sign-in service in anka.yaml"))
+            issuer = check_address(config.issuer, "sign-in service", local=local)
+        else:
+            issuer = check_address(next(iter(listed), None), "sign-in service", local=local)
     service = _service_metadata(issuer, local)
     known = _load(server)
     if config.client_id and known and known.own_client and known.issuer != issuer:
         # The client from the settings, and its secret, belong to the former service.
         raise OAuthError(
-            f"the server now names another sign-in service ({urlsplit(issuer).netloc}); "
-            "if that is right, sign out first"
+            Say(
+                "the server now names another sign-in service ({host}); if that is right, sign out first",
+                host=urlsplit(issuer).netloc,
+            )
         )
 
     scope = wanted.get("scope") or " ".join(_words(resource.get("scopes_supported")))
@@ -353,7 +403,7 @@ def login(config: McpServerConfig, show: Callable[[str], None], page: str) -> No
     if scope and "offline_access" in _words(service.get("scopes_supported")):
         scope = _joined(scope, "offline_access")
 
-    callback = _Callback(page)
+    callback = _callback(page, config.redirect_port)
     threading.Thread(target=callback.serve_forever, daemon=True).start()
     try:
         redirect = f"http://127.0.0.1:{callback.server_port}/callback"
@@ -387,9 +437,32 @@ def login(config: McpServerConfig, show: Callable[[str], None], page: str) -> No
     form = {"grant_type": "authorization_code", "code": code, "code_verifier": verifier}
     status, answer = _ask_for_token(sign_in, {**form, "redirect_uri": redirect})
     if status != 200:
-        raise OAuthError(f"the sign-in was refused (HTTP {status}){_reason(answer)}")
+        raise OAuthError(
+            Say(
+                "the sign-in was refused (HTTP {status}){reason}",
+                status=status,
+                reason=_reason(answer),
+            )
+        )
     with _lock(server):
         _save(_with_tokens(sign_in, answer))
+
+
+def _named_resource(config: McpServerConfig, server: str, local: bool) -> str:
+    """The resource named in anka.yaml; it must cover this server, or the token would go astray."""
+    named = check_address(config.resource, "resource", local=local)
+    if not _covers(named, server):
+        raise OAuthError(Say("the resource in anka.yaml does not cover this server"))
+    return named
+
+
+def _callback(page: str, port: int) -> "_Callback":
+    try:
+        return _Callback(page, port)
+    except OSError as exc:
+        raise OAuthError(
+            Say("port {port} is in use; set another redirect_port in anka.yaml", port=port)
+        ) from exc
 
 
 def _probe(server: str, headers: Dict[str, str]) -> Dict[str, str]:
@@ -429,15 +502,15 @@ def _resource_metadata(server: str, named: Optional[str], local: bool) -> Dict[s
             continue
         resource = check_address(document.get("resource"), "resource", local=local)
         if not _covers(resource, server):
-            raise OAuthError("the server's metadata describes another server")
+            raise OAuthError(Say("the server's metadata describes another server"))
         return document
-    raise OAuthError("this server offers no sign-in; it may need a header in anka.yaml")
+    raise OAuthError(Say("this server offers no sign-in; it may need a header in anka.yaml"))
 
 
 def _service_metadata(issuer: str, local: bool) -> Dict[str, Any]:
     """Read the addresses of the sign-in service, and check that they are its own."""
     if urlsplit(issuer).query:
-        raise OAuthError("the address of the sign-in service is not valid")
+        raise OAuthError(Say("the address of the sign-in service is not valid"))
     candidates = [
         _well_known(issuer, "oauth-authorization-server"),
         _well_known(issuer, "openid-configuration"),
@@ -448,15 +521,15 @@ def _service_metadata(issuer: str, local: bool) -> Dict[str, Any]:
         if status != 200 or not document:
             continue
         if document.get("issuer") != issuer:
-            raise OAuthError("the sign-in service's metadata belongs to another service")
+            raise OAuthError(Say("the sign-in service's metadata belongs to another service"))
         if "S256" not in _words(document.get("code_challenge_methods_supported")):
-            raise OAuthError("the sign-in service does not support PKCE with S256")
+            raise OAuthError(Say("the sign-in service does not support PKCE with S256"))
         for name in ("authorization_endpoint", "token_endpoint"):
             check_address(document.get(name), name.replace("_", " "), local=local)
         if document.get("registration_endpoint"):
             check_address(document["registration_endpoint"], "registration endpoint", local=local)
         return document
-    raise OAuthError(f"{urlsplit(issuer).netloc} does not describe how to sign in")
+    raise OAuthError(Say("{host} does not describe how to sign in", host=urlsplit(issuer).netloc))
 
 
 def _client(
@@ -476,8 +549,10 @@ def _client(
         }
     if not service.get("registration_endpoint"):
         raise OAuthError(
-            "the sign-in service does not register programs by itself; register Anka there "
-            "and set client_id for this server in anka.yaml"
+            Say(
+                "the sign-in service does not register programs by itself; register Anka there "
+                "and set client_id for this server in anka.yaml"
+            )
         )
     # A new one each time: many services only accept the exact port they were told.
     request = {
@@ -496,12 +571,18 @@ def _client(
     )
     client_id, given = answer.get("client_id"), answer.get("client_secret")
     if status not in {200, 201} or not isinstance(client_id, str) or not client_id:
-        raise OAuthError(f"Anka could not be registered (HTTP {status}){_reason(answer)}")
+        raise OAuthError(
+            Say(
+                "Anka could not be registered (HTTP {status}){reason}",
+                status=status,
+                reason=_reason(answer),
+            )
+        )
     # Some services insist on a secret, although a program cannot keep one.
     secret = given if isinstance(given, str) else ""
     way = answer.get("token_endpoint_auth_method") or "client_secret_basic"
     if secret and way not in {"none", "client_secret_basic", "client_secret_post"}:
-        raise OAuthError("the sign-in service wants a kind of proof Anka does not know")
+        raise OAuthError(Say("the sign-in service wants a kind of proof Anka does not know"))
     return {
         "client_id": client_id,
         "client_secret": secret,
@@ -513,17 +594,17 @@ def _code(query: str, state: str, issuer: str, service: Dict[str, Any]) -> str:
     """Check who answered before anything in the answer is used or shown."""
     answer = parse_qs(query, keep_blank_values=True)
     if any(len(values) != 1 for values in answer.values()):
-        raise OAuthError("the answer to the sign-in is not valid")
+        raise OAuthError(Say("the answer to the sign-in is not valid"))
     given = {name: values[0] for name, values in answer.items()}
     if not secrets.compare_digest(given.get("state", "").encode(), state.encode()):
-        raise OAuthError("the answer does not belong to this sign-in (wrong state)")
+        raise OAuthError(Say("the answer does not belong to this sign-in (wrong state)"))
     must_name_itself = service.get("authorization_response_iss_parameter_supported") is True
     if given.get("iss") != issuer and ("iss" in given or must_name_itself):
-        raise OAuthError("the answer comes from another sign-in service (wrong iss)")
+        raise OAuthError(Say("the answer comes from another sign-in service (wrong iss)"))
     if "error" in given:
-        raise OAuthError(f"the sign-in was refused{_reason(given)}")
+        raise OAuthError(Say("the sign-in was refused{reason}", reason=_reason(given)))
     if not given.get("code"):
-        raise OAuthError("the answer to the sign-in is not valid")
+        raise OAuthError(Say("the answer to the sign-in is not valid"))
     return given["code"]
 
 
@@ -534,10 +615,12 @@ class _Callback(ThreadingHTTPServer):
     # On Windows, another program could otherwise listen on the same port.
     allow_reuse_address = False
 
-    def __init__(self, page: str) -> None:
+    def __init__(self, page: str, port: int = 0, path: str = "/callback") -> None:
         self.page = page.encode("utf-8")
+        # Another sign-in may name its own path, which holds a secret answer.
+        self.path = path
         self.answers: queue.Queue[str] = queue.Queue()
-        super().__init__(("127.0.0.1", 0), _CallbackHandler)
+        super().__init__(("127.0.0.1", port), _CallbackHandler)
 
     def handle_error(self, *_args: Any) -> None:
         pass  # A browser that hangs up is nothing to print a traceback for.
@@ -550,7 +633,9 @@ class _Callback(ThreadingHTTPServer):
                 return self.answers.get(timeout=0.5)
             except queue.Empty:
                 continue
-        raise OAuthError(f"nobody signed in within {SIGN_IN_SECONDS / 60:.0f} minutes")
+        raise OAuthError(
+            Say("nobody signed in within {minutes} minutes", minutes=f"{SIGN_IN_SECONDS / 60:.0f}")
+        )
 
 
 class _CallbackHandler(BaseHTTPRequestHandler):
@@ -562,7 +647,7 @@ class _CallbackHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parts = urlsplit(self.path)
-        found = parts.path == "/callback"
+        found = parts.path == self.server.path
         self.send_response(200 if found else 404)
         body = self.server.page if found else b""
         self.send_header("Content-Type", "text/plain; charset=utf-8")

@@ -1,0 +1,7 @@
+{
+  "plugins": [
+    {"name": "plain-commit", "description": "Writes a commit message in the imperative, one change per commit", "source": "bundled:plain-commit", "ref": ""},
+    {"name": "test-first", "description": "Writes a test that fails on the old code before the fix is made", "source": "bundled:test-first", "ref": ""},
+    {"name": "read-only-review", "description": "A reviewer that reads the code and reports, and changes nothing", "source": "bundled:read-only-review", "ref": ""}
+  ]
+}

@@ -302,3 +302,20 @@ def test_nothing_checked_is_never_told_as_no_holes(tmp_path, monkeypatch, capsys
     packages_cmd.check_command(True, tmp_path)
     out = capsys.readouterr().out
     assert "Not checked: PyPI numpy 1.0" in out and "no known holes" not in out
+
+
+def test_malware_found_online_is_refused_not_just_listed(osv):
+    url, _, answers = osv
+    answers["evilpkg"] = {
+        "vulns": [
+            {
+                "id": "MAL-2026-7",
+                "summary": "steals keys",
+                "database_specific": {"severity": "HIGH"},
+            }
+        ]
+    }
+    holes, _ = packages.check_online([packages.Install("PyPI", "evilpkg", "1.0")], url)
+    review = packages.Review(holes=holes)
+    lines = " ".join(review.lines())
+    assert "known to be malware (MAL-2026-7)" in lines and "refused" in lines

@@ -18,7 +18,8 @@ from anka.workspace import atomic_write
 
 PARTS = ("requirements.md", "design.md", "tasks.md")
 PICTURES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
-TEXTS = frozenset({".md", ".txt"})
+# Diagrams written as text: a model reads their source, so they count as text designs.
+TEXTS = frozenset({".md", ".txt", ".mmd", ".mermaid", ".puml", ".plantuml", ".dot", ".svg"})
 
 
 def split_reply(reply: str) -> Optional[Dict[str, str]]:

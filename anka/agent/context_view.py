@@ -62,7 +62,8 @@ def split(agent: "Agent") -> ContextSplit:
             continue
         found.instructions.append((source.name, _tokens(text)))
     listing = "\n".join(
-        f"{skill.name}: {skill.description}" for skill in find_skills(agent.root_path).values()
+        f"{skill.name}: {skill.description}"
+        for skill in find_skills(agent.root_path, agent.toolbox.server_skills).values()
     )
     found.skills = _tokens(listing)
     mcp = agent.toolbox.mcp

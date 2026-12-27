@@ -6,30 +6,41 @@ Anka REST API Endpoint Server & FastAPI ASGI Application
 
 import asyncio
 import hmac
+import json
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional, Type
+from typing import Any, AsyncIterator, Dict, List, Optional, Type
 
 from pydantic import BaseModel, Field
 
 try:
-    from fastapi import Depends, FastAPI, Header, HTTPException
-    from fastapi.responses import PlainTextResponse
+    from fastapi import Depends, FastAPI, Header, HTTPException, Request
+    from fastapi.responses import PlainTextResponse, StreamingResponse
 
     HAS_FASTAPI = True
 except ImportError:
     HAS_FASTAPI = False
 
 from anka import __version__
+from anka.api import pairing
+from anka.conversation.session import SessionManager
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.worker import TaskWorker
 from anka.gateway import AIGateway
-from anka.kernel.store import QUEUED, RUNNING, SUCCEEDED, TaskRecord, TaskStore
+from anka.kernel.store import CANCELLED, FAILED, QUEUED, RUNNING, SUCCEEDED, TaskRecord, TaskStore
 from anka.observability import PrometheusMetricsCollector
 
 MAX_PENDING_TASKS = 20
 # Far more than the longest task; without a limit, anyone could fill the memory.
 MAX_BODY_BYTES = 1_000_000
+# A stream holds a connection and a poll loop; more than this at once is refused.
+MAX_STREAMS = 8
+STREAM_SECONDS = 3600.0
+STREAM_POLL_SECONDS = 1.0
+FINAL_STATES = (SUCCEEDED, FAILED, CANCELLED)
+MAX_CONVERSATIONS = 100
+MAX_TURNS = 50
+MAX_TURN_CHARS = 20_000
 
 
 class AutoApplyDisabledError(RuntimeError):
@@ -71,6 +82,7 @@ class AnkaAPIServer:
         self.executor_class = executor_class
         self._store = store
         self._drain: Optional[asyncio.Task[None]] = None
+        self._streams = 0
 
     @property
     def store(self) -> TaskStore:
@@ -168,6 +180,72 @@ class AnkaAPIServer:
         self.store.cancel(task_id)
         return self.get_task_status(task_id)
 
+    def stream_task(self, task_id: str) -> AsyncIterator[Dict[str, Any]]:
+        """Yield the task each time its state changes, until it is finished or the stream is old.
+
+        The limit is checked here, when the stream is asked for, so a refused stream gets an error.
+        """
+        if self._streams >= MAX_STREAMS:
+            raise QueueFullError(f"At most {MAX_STREAMS} streams may be open")
+        self._streams += 1
+        return self._follow(task_id)
+
+    async def _follow(self, task_id: str) -> AsyncIterator[Dict[str, Any]]:
+        try:
+            last, waited = None, 0.0
+            while True:
+                status = self.get_task_status(task_id)
+                if status["state"] != last:
+                    last = status["state"]
+                    yield status
+                if last in FINAL_STATES or waited >= STREAM_SECONDS:
+                    return
+                await asyncio.sleep(STREAM_POLL_SECONDS)
+                waited += STREAM_POLL_SECONDS
+        finally:
+            self._streams -= 1
+
+    def list_conversations(self, limit: int = 50) -> List[Dict[str, Any]]:
+        """The conversations of this project, newest first; only their titles and sizes."""
+        found, _ = SessionManager().summaries(
+            workspace=str(self.root_path),
+            limit=max(1, min(limit, MAX_CONVERSATIONS)),
+            strict=True,
+        )
+        return [
+            {
+                "session_id": item.session_id,
+                "title": item.title,
+                "turns": item.turns,
+                "updated": item.updated,
+            }
+            for item in found
+        ]
+
+    def get_conversation(self, session_id: str) -> Dict[str, Any]:
+        """One conversation of this project: its requests and answers, the last turns only."""
+        try:
+            summary = SessionManager().info(session_id)
+            session = SessionManager().resume(session_id)
+        except (KeyError, RuntimeError, ValueError) as exc:
+            raise KeyError(session_id) from exc
+        if summary is None or summary.workspace != str(self.root_path):
+            raise KeyError(session_id)
+        turns = session.turns[-MAX_TURNS:]
+        return {
+            "session_id": session.session_id,
+            "title": summary.title,
+            "turns": [
+                {
+                    "request": turn.user_prompt[:MAX_TURN_CHARS],
+                    "answer": turn.assistant_response[:MAX_TURN_CHARS],
+                    "model": turn.model_name,
+                }
+                for turn in turns
+            ],
+            "total_turns": len(session.turns),
+        }
+
     def get_status(self) -> Dict[str, Any]:
         return {
             "tasks": self.store.counts(self.root_path),
@@ -177,6 +255,13 @@ class AnkaAPIServer:
 
     def get_metrics_prometheus(self) -> str:
         return self.metrics_collector.export_prometheus_text()
+
+
+async def _as_sse(events: AsyncIterator[Dict[str, Any]]) -> AsyncIterator[bytes]:
+    """Server-sent events: one "state" event per change, each as one JSON line."""
+    async for item in events:
+        data = json.dumps(item, ensure_ascii=False)
+        yield f"event: state\ndata: {data}\n\n".encode("utf-8")
 
 
 class LimitBody:
@@ -275,9 +360,98 @@ if HAS_FASTAPI:
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Task not found") from exc
 
+    @app.get("/v1/tasks/{task_id}/events", dependencies=authenticated)
+    async def task_events(task_id: str) -> Any:
+        try:
+            server_instance.get_task_status(task_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Task not found") from exc
+        try:
+            events = server_instance.stream_task(task_id)
+        except QueueFullError as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
+        return StreamingResponse(_as_sse(events), media_type="text/event-stream")
+
+    @app.get("/v1/conversations", dependencies=authenticated)
+    async def conversations(limit: int = 50) -> List[Dict[str, Any]]:
+        return server_instance.list_conversations(limit)
+
+    @app.get("/v1/conversations/{session_id}", dependencies=authenticated)
+    async def conversation(session_id: str) -> Dict[str, Any]:
+        try:
+            return server_instance.get_conversation(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Conversation not found") from exc
+
     @app.get("/v1/metrics", response_class=PlainTextResponse, dependencies=authenticated)
     async def metrics() -> str:
         return server_instance.get_metrics_prometheus()
+
+    class PairClaim(BaseModel):
+        name: str = Field(..., min_length=1, max_length=80)
+        code: str = Field(..., min_length=1, max_length=20)
+
+    class PairAnswer(BaseModel):
+        verb: str = Field(..., min_length=1, max_length=10)
+
+    def check_caller(request: Request, need_json: bool) -> None:
+        """Only this computer may ask, and never a page in a browser; the body is JSON."""
+        if not pairing.is_loopback(request.client.host if request.client else ""):
+            raise HTTPException(status_code=403, detail="Only this computer may ask")
+        refused = pairing.web_refused(request.headers, need_json)
+        if refused == "page":
+            raise HTTPException(status_code=403, detail="A page in a browser may not ask this")
+        if refused == "json":
+            raise HTTPException(status_code=415, detail="Send the request as JSON")
+
+    async def require_pair(request: Request, authorization: str = Header(default="")) -> None:
+        """A paired program's token, from this computer only. Anything else is refused."""
+        check_caller(request, need_json=request.method == "POST")
+        scheme, _, supplied = authorization.partition(" ")
+        pair = pairing.find(supplied.strip()) if scheme.lower() == "bearer" else None
+        if pair is None:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid or missing token",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        request.state.pair = pair
+
+    @app.post("/v1/pairs/claim")
+    async def pair_claim(body: PairClaim, request: Request) -> Dict[str, Any]:
+        """The one-time code for a program, given once: the token comes back; nothing else is kept."""
+        check_caller(request, need_json=True)
+        try:
+            token = pairing.claim(body.name, body.code)
+        except pairing.PairLimited as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
+        except pairing.PairError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        return {
+            "name": pairing.valid_name(body.name),
+            "token": token,
+            "rights": list(pairing.RIGHTS),
+        }
+
+    @app.get("/v1/questions", dependencies=[Depends(require_pair)])
+    async def pair_questions(request: Request) -> Dict[str, Any]:
+        """The waiting questions this program may see, with their full text and their fingerprint."""
+        try:
+            items = pairing.questions(server_instance.root_path, request.state.pair)
+        except pairing.PairError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        return {"questions": items}
+
+    @app.post("/v1/questions/{digest}/answer", dependencies=[Depends(require_pair)])
+    async def pair_answer(digest: str, body: PairAnswer, request: Request) -> Dict[str, Any]:
+        """Allow once, or no, for the question with this fingerprint, if it is one the program may answer."""
+        try:
+            message = pairing.answer(
+                server_instance.root_path, request.state.pair, digest, body.verb
+            )
+        except pairing.PairError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        return {"message": message}
 
 else:
     # Fallback minimal ASGI application if FastAPI is not installed

@@ -36,10 +36,33 @@ CASES = [
         "Other free sources can take over",
     ),
 ]
-# The measured result when this was written: 16 of 20 (the first version found 3).
+# Held apart while the ranking was made, to see that it does not fit only the questions above.
+MORE = [
+    ("How do I take back the last change?", "/undo"),
+    ("How can I speak instead of typing?", "/voice"),
+    ("How do I share a conversation with a friend?", "/share"),
+    ("Can I watch my work from my phone?", "anka phone"),
+    ("How do I keep a conversation at the top of the list?", "/pin"),
+    ("How do I send a running command to the background?", "Ctrl+B"),
+    ("How do I change the status line?", "status_line"),
+    ("How do I review a pull request?", "/review"),
+    ("How do I switch to another model?", "/model"),
+    ("How do I make a private conversation?", "private"),
+    ("How do I open the chat on the full screen?", "/full"),
+    ("How do I sync my notes to another computer?", "anka sync"),
+    ("How do I copy only the code of an answer?", "/copy code"),
+    ("How do I make Anka remember something?", "/remember"),
+]
+# The measured result for the guide of 0.40: 16 of 20 and 13 of 14. The guide grows, so one may go.
 FLOOR = 16
+MORE_FLOOR = 12
 
 
 def test_the_right_part_is_in_the_answer_for_most_questions():
     hits = [question for question, phrase in CASES if phrase in answer(question)]
     assert len(hits) >= FLOOR, f"{len(hits)} of {len(CASES)} found"
+
+
+def test_questions_that_the_ranking_was_not_chosen_on_are_answered_too():
+    hits = [question for question, phrase in MORE if phrase in answer(question)]
+    assert len(hits) >= MORE_FLOOR, f"{len(hits)} of {len(MORE)} found"

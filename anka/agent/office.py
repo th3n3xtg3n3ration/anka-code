@@ -348,3 +348,82 @@ def _slide_notes(package: zipfile.ZipFile, slide: str) -> str:
             if holder is not None and holder.get("type") == "body":
                 return " ".join(_drawn(shape))
     return ""
+
+
+def check_office_bytes(raw: bytes, name: str) -> str:
+    """ "" when the bytes are an Office package the reader takes; otherwise why not. The parts are read
+    through the same limits as the reader: the count, the unpacked total and the size of one part,
+    counted on the bytes that come out, not on the sizes the archive declares."""
+    if len(raw) > MAX_OFFICE_BYTES:
+        return f"{name} is larger than 50 MB"
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as package:
+            _check_package(package, name)
+            total = 0
+            for info in package.infolist():
+                read = 0
+                with package.open(info) as part:
+                    while True:
+                        chunk = part.read(1 << 20)
+                        if not chunk:
+                            break
+                        read += len(chunk)
+                        total += len(chunk)
+                        if read > MAX_PART_BYTES:
+                            return f"{name} has a part too large to read"
+                        if total > MAX_UNPACKED_BYTES:
+                            return f"{name} would unpack to more than 200 MB"
+    except RuntimeError as exc:
+        return str(exc)
+    except (zipfile.BadZipFile, KeyError, ValueError, OSError, EOFError, zlib.error) as exc:
+        return f"{name} could not be read: {exc}"
+    return ""
+
+
+MAX_PREVIEW_ROWS = 30
+MAX_PREVIEW_COLUMNS = 20
+CELL_REF = re.compile(r"^([A-Z]{1,3})\d+: ")
+
+
+def _column(letters: str) -> int:
+    number = 0
+    for letter in letters:
+        number = number * 26 + (ord(letter) - 64)
+    return number - 1
+
+
+def table_rows(raw: bytes, name: str, suffix: str) -> Tuple[List[List[str]], str]:
+    """The first rows of the first sheet of an Excel file, as a grid of text, and a note.
+
+    Cells sit under their column letters; a cell with a bar in its text is shown as it is, so the
+    grid can be off by one column there. Only a sheet's first rows are read; the rest is left out.
+    """
+    text = read_office_bytes(raw, name, suffix)
+    if suffix != ".xlsx":
+        raise RuntimeError(f"{name}: only Excel sheets are shown as a table here")
+    rows: List[List[str]] = []
+    for line in text.splitlines():
+        if line.startswith("## Sheet:"):
+            if rows:
+                break
+            continue
+        head = re.match(r"^row \d+: (.*)$", line)
+        if head is None:
+            continue
+        grid: List[str] = []
+        for cell in head.group(1).split(" | "):
+            match = CELL_REF.match(cell)
+            if not match:
+                continue
+            column = _column(match.group(1))
+            if column >= MAX_PREVIEW_COLUMNS:
+                continue
+            grid += [""] * (column + 1 - len(grid))
+            grid[column] = cell[match.end() :]
+        rows.append(grid)
+        if len(rows) >= MAX_PREVIEW_ROWS:
+            break
+    width = max((len(row) for row in rows), default=0)
+    rows = [row + [""] * (width - len(row)) for row in rows]
+    note = "" if len(rows) < MAX_PREVIEW_ROWS else f"{name}: the first {MAX_PREVIEW_ROWS} rows"
+    return rows, note

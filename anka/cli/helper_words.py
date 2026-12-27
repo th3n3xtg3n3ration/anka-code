@@ -33,8 +33,16 @@ ASK_ALL = re.compile(
     r"(?:ask all helpers|ask the helpers|bütün yardımcılara sor|tüm yardımcılara sor)\s*:\s*(.+)",
     re.IGNORECASE | re.DOTALL,
 )
+# A crew: "work on this as a crew: AIM" (or as a team), "bunu ekip olarak yapın: AIM", or "crew kur: AIM".
+# The aim is the text after the colon.
+TEAM = re.compile(
+    r"(?:work on (?:this|it|that) as a (?:crew|team)|do (?:this|it|that) as a (?:crew|team)|crew kur)\s*:\s*(.+)"
+    r"|bunu ekip olarak (?:yap|çalış|hallet)\S*\s*:\s*(.+)",
+    re.IGNORECASE | re.DOTALL,
+)
 MAY = re.compile(
-    r"helper|yardımcı|take |import|stop|durdur|know|biliyor|ask all|bütün|tüm|aktar|yanıma",
+    r"helper|yardımcı|take |import|stop|durdur|know|biliyor|ask all|bütün|tüm|aktar|yanıma"
+    r"|team|ekip|crew",
     re.IGNORECASE,
 )
 
@@ -63,6 +71,9 @@ def pick(text: str, names: Collection[str] = ()) -> Optional[Tuple[str, str]]:
     asked = ASK_ALL.fullmatch(text.strip())
     if asked:  # The question is kept as it was typed.
         return "helper_all", asked.group(1).strip()
+    team = TEAM.fullmatch(text.strip())
+    if team:  # Asks for one yes, with the money shown, in the crew command.
+        return "crew", (team.group(1) or team.group(2)).strip()
     line = _clean(text)
     if STATUS.fullmatch(line):
         return "agents", ""

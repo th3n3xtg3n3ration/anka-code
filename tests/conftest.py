@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from anka.agent import lsp, trust
+from anka.agent import lsp, pages, trust
 from anka.cli import credentials, language
 from anka.gateway import router
 
@@ -17,6 +17,9 @@ if os.name == "nt":  # Tests compare bytes, so line ends must be the same everyw
         return self.write_bytes(data.encode(encoding or "utf-8", errors or "strict"))
 
     Path.write_text = write_text
+
+if os.environ.get("CI"):  # GitHub's machines are at times ten times slower than a person's.
+    pages.START_LIMIT, pages.TIME_LIMIT = 240.0, 120.0
 
 
 def pytest_collection_modifyitems(config, items):

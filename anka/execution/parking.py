@@ -34,9 +34,10 @@ class ParkRequested(Exception):
         self.refusal = refusal
 
 
-def action(kind: str, text: str, folder: str = "") -> Dict[str, Any]:
-    """The action as data: what kind it is, its full text, and the folder it runs in."""
-    return {"kind": str(kind), "text": str(text), "folder": str(folder)}
+def action(kind: str, text: str, folder: str = "", access: str = "") -> Dict[str, Any]:
+    """The action as data: what kind it is, its full text, the folder it runs in, and for a command
+    the access it runs with ("full" is outside the sandbox). The access is part of the fingerprint."""
+    return {"kind": str(kind), "text": str(text), "folder": str(folder), "access": str(access)}
 
 
 def edit_action(path: str, before: Optional[bytes], after: Optional[bytes]) -> Dict[str, Any]:
@@ -48,11 +49,32 @@ def edit_action(path: str, before: Optional[bytes], after: Optional[bytes]) -> D
     refusal = dict(action("edit", text, ""))
     refusal["path"] = str(path)
     refusal["preview"] = "" if after is None else after[:PREVIEW].decode("utf-8", "replace")
+    # The changed lines, for a chat to show the owner exactly what a yes covers. Only kept when short.
+    lines = _changed_lines(before, after)
+    refusal["changed_count"] = len(lines)
+    body = "\n".join(lines)
+    refusal["changed"] = body if len(body) <= CHANGED_MAX else ""
     return refusal
 
 
 def _digest(data: Optional[bytes]) -> str:
     return "none" if data is None else hashlib.sha256(data).hexdigest()
+
+
+CHANGED_MAX = 5000
+
+
+def _changed_lines(before: Optional[bytes], after: Optional[bytes]) -> List[str]:
+    """The lines an edit adds (+) or removes (-), without context, from the two versions."""
+    import difflib
+
+    old = (before or b"").decode("utf-8", "replace").splitlines()
+    new = (after or b"").decode("utf-8", "replace").splitlines()
+    return [
+        line
+        for line in difflib.unified_diff(old, new, lineterm="", n=0)
+        if line[:1] in ("+", "-") and not line.startswith(("+++", "---"))
+    ]
 
 
 def question_sentence(question: Dict[str, Any]) -> str:
@@ -82,6 +104,11 @@ def conflict_action(files: List[str]) -> Dict[str, Any]:
 
 def fingerprint(refusal: Dict[str, Any]) -> str:
     """Identifies one exact action; any change to its kind, text or folder changes it."""
-    picked = action(refusal.get("kind", ""), refusal.get("text", ""), refusal.get("folder", ""))
+    picked = action(
+        refusal.get("kind", ""),
+        refusal.get("text", ""),
+        refusal.get("folder", ""),
+        refusal.get("access", ""),
+    )
     data = json.dumps(picked, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(data.encode("utf-8")).hexdigest()

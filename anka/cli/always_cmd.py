@@ -23,6 +23,7 @@ from xml.sax.saxutils import escape
 import typer
 from rich.text import Text
 
+from anka.cli import look as looking
 from anka.cli import standing
 from anka.cli.language import t
 from anka.cli.standing import Busy, Order, Runner
@@ -262,6 +263,15 @@ def _trusted(folder: Path) -> bool:
     return trust.allowed(folder) and not trust.declined(folder)
 
 
+def _default_propose(folder: Path, items: List[str]) -> List[str]:
+    """One read-only model call about the marked lines; the user's own model and keys."""
+    from anka.cli import look as looking
+    from anka.cli import recipe as recipe_cli
+
+    gateway = recipe_cli.make_gateway()
+    return asyncio.run(looking.ask_model(gateway, gateway.default_model(), items))
+
+
 def make_runner(clock: Callable[[], float] = time.time) -> Runner:
     from anka.cli.config import ConfigManager
     from anka.cli.notify import Notifier
@@ -279,6 +289,7 @@ def make_runner(clock: Callable[[], float] = time.time) -> Runner:
         tell=notifier.notice,
         clock=clock,
         release=notifier.release,
+        propose=_default_propose,
     )
 
 
@@ -317,6 +328,12 @@ def add_cmd(
     run: str = typer.Option(
         "", "--run", help="A plain command for the timer; the model runs only when it fails"
     ),
+    look: str = typer.Option(
+        "", "--look", help="Places of the project to look at for TODO lines, such as src tests"
+    ),
+    checkin: str = typer.Option(
+        "", "--checkin", help="Tell what finished or waits: day or week; no model is asked"
+    ),
     budget: float = typer.Option(standing.DEFAULT_BUDGET, "--budget", "-b", help=BUDGET_HELP),
     root: Optional[Path] = ROOT_OPTION,
 ) -> None:
@@ -332,12 +349,59 @@ def add_cmd(
             days=days,
             on=on,
             when=when,
+            look=look,
+            checkin=checkin,
             budget=budget,
         )
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
     keep(order)
     typer.echo(t("Added standing order {id}: {text}", id=order.id, text=standing.describe(order)))
+
+
+@always_app.command("proposals")
+def proposals_cmd(root: Optional[Path] = ROOT_OPTION) -> None:
+    """Show the tasks that the looks proposed for this project; none starts before a yes."""
+    items = looking.open_for(standing.default_paths()["proposals"], _folder(root))
+    if not items:
+        typer.echo(t("No proposals are waiting."))
+    for item in items:
+        typer.echo(f"{item['id']}  {item['text']}")
+
+
+@always_app.command("start")
+def start_cmd(
+    number: int = typer.Argument(..., help="The number of the proposal"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask first"),
+    root: Optional[Path] = ROOT_OPTION,
+) -> None:
+    """Queue a proposal for `anka work`, after a yes; the queue runs it with the usual rules."""
+    from anka.kernel.store import TaskStore
+
+    folder = _folder(root)
+    path = standing.default_paths()["proposals"]
+    found = [item for item in looking.open_for(path, folder) if item["id"] == number]
+    if not found:
+        raise typer.BadParameter(
+            t("There is no open proposal {number} in this project", number=number)
+        )
+    task = found[0]["text"]
+    if not yes and not typer.confirm(t("Queue this task: {task}?", task=task)):
+        typer.echo(t("Nothing was started."))
+        return
+    TaskStore().submit(folder, task, standing.DEFAULT_BUDGET)
+    looking.set_state(path, number, "started", folder)
+    typer.echo(t("Queued. Run it with: anka work"))
+
+
+@always_app.command("dismiss")
+def dismiss_cmd(
+    number: int = typer.Argument(..., help="The number of the proposal"),
+    root: Optional[Path] = ROOT_OPTION,
+) -> None:
+    """Drop a proposal the look made; nothing else changes."""
+    looking.set_state(standing.default_paths()["proposals"], number, "dismissed", _folder(root))
+    typer.echo(t("Dismissed proposal {number}.", number=number))
 
 
 @always_app.command("list")
@@ -458,6 +522,10 @@ async def console(shell: Any, argument: str) -> None:
             )
             if order.kind == "run":
                 question = t("Run this in the sandbox: {what}?", what=standing.plain(order))
+            if order.kind == "checkin":  # No model runs, so no budget is named.
+                question = t(
+                    "Tell you a check-in of this project, {what}?", what=standing.plain(order)
+                )
             if not await shell._yes(printable(question)):
                 shell.console.print(Text(t("Nothing was added."), LOOK.muted))
                 return
@@ -469,6 +537,23 @@ async def console(shell: Any, argument: str) -> None:
                     orders.remove(order)
                 else:
                     order.paused, order.failures = verb == "pause", 0
+        elif verb == "look":
+            order = _look_from_words(rest, shell.root_path)
+            question = t(
+                "Look at the marked lines in {what} and propose tasks, at most {count} times a day; the model is asked only when they changed: add?",
+                what=" ".join(order.text.split()),
+                count=looking.MAX_PER_DAY,
+            )
+            if not await shell._yes(printable(question)):
+                shell.console.print(Text(t("Nothing was added."), LOOK.muted))
+                return
+            keep(order)
+        elif verb == "proposals" and not rest:
+            _show_proposals(shell)
+            return
+        elif verb in ("start", "dismiss") and rest.isdigit():
+            await _proposal(shell, verb, int(rest))
+            return
         elif verb not in ("", "list"):
             raise ValueError(t("Usage: {usage}", usage=CONSOLE_USAGE))
         orders = standing.load(path)
@@ -489,7 +574,51 @@ async def console(shell: Any, argument: str) -> None:
 
 CONSOLE_USAGE = (
     "/always add every 2h REQUEST | add at 09:00 [mon-fri] REQUEST | remove N | pause N | resume N"
+    " | look every 1d PLACE | proposals | start N | dismiss N"
 )
+
+
+def _look_from_words(rest: str, folder: Path) -> Order:
+    """`every 1d src tests` or `at 09:00 src`: the places and the time of a look."""
+    words = rest.split()
+    if len(words) < 3 or words[0] not in ("every", "at"):
+        raise ValueError(t("Usage: /always look every 1d PLACE, such as src tests"))
+    places = " ".join(words[2:])
+    if words[0] == "every":
+        return standing.make(folder, look=places, every=words[1])
+    return standing.make(folder, look=places, at=words[1])
+
+
+def _show_proposals(shell: Any) -> None:
+    items = looking.open_for(standing.default_paths()["proposals"], shell.root_path)
+    if not items:
+        shell.console.print(Text(t("No proposals are waiting."), LOOK.muted))
+        return
+    for item in items:
+        shell.console.print(Text(printable(f"{item['id']}  {item['text']}"), "bold"))
+    shell.console.print(
+        Text(t("Start one with /always start N, or drop it with /always dismiss N"), LOOK.muted)
+    )
+
+
+async def _proposal(shell: Any, verb: str, number: int) -> None:
+    """Start or drop a proposal a look made. Starting asks first and then runs as a request does."""
+    path = standing.default_paths()["proposals"]
+    if verb == "dismiss":
+        looking.set_state(path, number, "dismissed", shell.root_path)
+        shell.console.print(Text(t("Dismissed proposal {number}.", number=number), LOOK.muted))
+        return
+    found = [item for item in looking.open_for(path, shell.root_path) if item["id"] == number]
+    if not found:
+        raise RuntimeError(t("There is no open proposal {number} in this project", number=number))
+    task = found[0]["text"]
+    if not await shell._yes(
+        printable(t("Start this task now, with the usual approvals: {task}?", task=task))
+    ):
+        shell.console.print(Text(t("Nothing was started."), LOOK.muted))
+        return
+    looking.set_state(path, number, "started", shell.root_path)
+    await shell._run_agent(task)
 
 
 def running() -> bool:

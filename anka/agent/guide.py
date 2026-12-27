@@ -25,6 +25,10 @@ STOP_WORDS = frozenset(
     "this to what when where which who why will with you your me we use using get set make".split()
 )
 WORD = re.compile(r"[^\W_]+")
+# The usual values of the BM25 ranking: how soon repeating a word stops counting, and how much a
+# long part loses. Without the second, a long table row won because it holds every word.
+REPEAT, LENGTH = 1.2, 0.9
+LIMITS_WEIGHT = 0.6
 
 ANKA_HELP_SPEC: Dict[str, Any] = {
     "name": "anka_help",
@@ -126,34 +130,42 @@ def _terms(text: str) -> List[str]:
 def best(words: str, folder: Optional[Path] = None) -> List[str]:
     """The units of the guide that hold the most rare words of the question, up to MAX_CHARS.
 
-    A word that most units hold counts little (idf); a word of a heading counts double. Each unit
-    comes with its heading path, so that the reader knows where it is.
+    A word that most units hold counts little, one of a heading counts again, and a long unit has
+    to hold more of them. Each unit comes with its heading path, so that the reader knows where it is.
     """
     everything: List[Tuple[str, str]] = []
+    limits = 0  # Where the known limits begin: they answer "what can it not", so they count less.
     for name in GUIDE_FILES:
         try:
             text = (folder or guide_folder()).joinpath(name).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
+        limits = len(everything)
         everything += units(text, name)
     wanted = set(_terms(words))
     if not wanted or not everything:
         return []
-    counts = {term: 0 for term in wanted}
-    indexed = []
-    for where, body in everything:
-        terms = set(_terms(body + " " + where))
-        head = set(_terms(where))
-        indexed.append((where, body, terms, head))
-        for term in wanted & terms:
-            counts[term] += 1
+    indexed = [
+        (where, body, _terms(f"{where} {body}"), set(_terms(where))) for where, body in everything
+    ]
     total = len(indexed)
+    average = sum(len(terms) for _, _, terms, _ in indexed) / total
+    weight = {}
+    for term in wanted:
+        holding = sum(term in terms for _, _, terms, _ in indexed)
+        weight[term] = math.log(1 + (total - holding + 0.5) / (holding + 0.5))
     scored = []
     for position, (where, body, terms, head) in enumerate(indexed):
+        length = REPEAT * (1 - LENGTH + LENGTH * len(terms) / average)
         score = 0.0
-        for term in wanted & terms:
-            weight = math.log((total + 1) / (counts[term] + 0.5))
-            score += weight * (2 if term in head else 1)
+        for term in wanted:
+            times = terms.count(term)
+            if times:
+                score += weight[term] * times * (REPEAT + 1) / (times + length)
+            if term in head:
+                score += weight[term]
+        if position >= limits:
+            score *= LIMITS_WEIGHT
         if score > 0:
             scored.append((-score, position, f"## {where}\n{body}" if where else body))
     scored.sort()

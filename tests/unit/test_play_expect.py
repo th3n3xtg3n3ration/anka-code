@@ -37,14 +37,17 @@ def _empty_page(stop):
 @pytest.mark.parametrize(
     "raw", list(_cases()), ids=lambda raw: "-".join(sorted(raw)) + ":" + raw["action"]
 )
-def test_no_step_passes_on_an_empty_page_without_looking_for_something(raw):
+def test_no_step_passes_on_an_empty_page_without_looking_for_something(raw, monkeypatch):
     try:
         steps = play.parse([raw])
     except play.PlayError:
         return  # Refused before anything runs: the answer says what is missing.
     stop = threading.Event()
-    stop.set()  # A wait ends at once instead of after its limit.
-    report = play.run(_empty_page(stop), steps, lambda url: url, stop)
+    stop.set()  # The page counts as at rest at once.
+    monkeypatch.setattr(
+        play, "WAIT_LIMIT", 0.0
+    )  # A wait ends at once too; the run itself is not stopped.
+    report = play.run(_empty_page(stop), steps, lambda url: url, threading.Event())
     step = steps[0]
     if step.action in NOT_LOOKING:
         return

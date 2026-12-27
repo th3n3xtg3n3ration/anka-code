@@ -15,7 +15,16 @@ import pytest
 from rich.console import Console
 
 from anka.agent import hooks as hooks_module
-from anka.agent.hooks import GO_ON, GUARD, MAX_GO_ON, Hooks, hook_id, read_answer
+from anka.agent.hooks import (
+    GO_ON,
+    GUARD,
+    MAX_ANSWER_CHARS,
+    MAX_GO_ON,
+    Hooks,
+    budget_for,
+    hook_id,
+    read_answer,
+)
 from anka.cli import language, notify
 from anka.cli.config.manager import ConfigError, ConfigManager
 from anka.cli.notify import Notifier, folder_name
@@ -494,3 +503,30 @@ async def test_a_helper_is_done_only_when_its_tasks_are(root, states, status):
     async with _told(shell, "reviewer") as ended:
         ended += [SimpleNamespace(state=state) for state in states]
     assert said == [("helper_start", ""), ("helper_end", status)]
+
+
+def test_a_hook_takes_a_share_of_the_window_and_no_more():
+    assert budget_for(0) == 0 and budget_for(8_000) == 640
+    assert budget_for(10**9) == MAX_ANSWER_CHARS
+
+
+async def test_a_hooks_words_are_cut_to_the_window_and_marked(root, monkeypatch):
+    hooks = Hooks(prompt=[answer(context="w" * 2_000)])
+    agent, gateway, events = make(root, "Done.", hooks=hooks)
+    monkeypatch.setattr(gateway, "context_window", lambda model: 2_000)
+    await agent.run("go", model=MODEL, mode="plan")
+    note = "[Added by a hook of the user:\n" + "w" * budget_for(2_000) + "]"
+    assert note in sent(gateway)
+    assert "w" * (budget_for(2_000) + 1) not in sent(gateway)
+    assert any("adds more than" in text for text in events.notes)
+
+
+async def test_a_task_takes_the_same_share_of_the_window(root, monkeypatch):
+    gateway = ScriptedGateway("Hello.")
+    monkeypatch.setattr(gateway, "context_window", lambda model: 2_000)
+    executor = AutonomousExecutor(root_path=root, gateway=gateway, model_name=MODEL)
+    executor.live, executor.hooks = False, Hooks(prompt=[answer(context="t" * 2_000)])
+    executor.console = executor.view.console = Console(file=StringIO(), width=200)
+    assert await executor.execute_autonomous_task("say hello", approval_mode="Plan")
+    assert "t" * budget_for(2_000) in sent(gateway, 0)
+    assert "t" * (budget_for(2_000) + 1) not in sent(gateway, 0)

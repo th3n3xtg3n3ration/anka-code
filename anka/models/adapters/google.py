@@ -38,11 +38,33 @@ def _declaration(tool: Dict[str, Any]) -> Dict[str, Any]:
     return {**declaration, "parametersJsonSchema": tool["parameters"]}
 
 
-class GoogleAdapter(ModelAdapter):
-    """Adapter for Google Gemini API (Gemini 2.5 Pro, Gemini 2.5 Flash)."""
+VERTEX_PREFIX = "vertex/"
 
-    def __init__(self, model_name: str = "gemini-2.5-flash", api_key: Optional[str] = None) -> None:
+
+def vertex_from_environment() -> Optional[Dict[str, str]]:
+    """Google Cloud's own variables: a token from `gcloud auth print-access-token`, a project and a region."""
+    token = os.environ.get("GOOGLE_CLOUD_ACCESS_TOKEN", "")
+    project = os.environ.get("GOOGLE_CLOUD_PROJECT", "")
+    region = os.environ.get("GOOGLE_CLOUD_REGION") or os.environ.get("GOOGLE_CLOUD_LOCATION", "")
+    if not (token and project and region):
+        return None
+    return {"token": token, "project": project, "region": region}
+
+
+class GoogleAdapter(ModelAdapter):
+    """Adapter for Google Gemini API (Gemini 2.5 Pro, Gemini 2.5 Flash), and Gemini on Vertex."""
+
+    def __init__(
+        self,
+        model_name: str = "gemini-2.5-flash",
+        api_key: Optional[str] = None,
+        vertex: Optional[Dict[str, str]] = None,
+    ) -> None:
         super().__init__(model_name, api_key or os.environ.get("GEMINI_API_KEY"))
+        # Set for Vertex: a bearer token, a project and a region; the key is then not used.
+        self.vertex = vertex
+        # Tests point this at a stand-in; the real service is https only.
+        self.vertex_base = "https://{region}-aiplatform.googleapis.com"
 
     def capabilities(self) -> ModelCapabilities:
         if "pro" in self.model_name:
@@ -81,7 +103,7 @@ class GoogleAdapter(ModelAdapter):
         tools: Optional[List[Dict[str, Any]]] = None,
         timeout_seconds: float = 60.0,
     ) -> ModelResponse:
-        if not self.api_key:
+        if not self.api_key and not self.vertex:
             raise RuntimeError("Gemini API key is not configured")
 
         payload: Dict[str, Any] = {
@@ -99,18 +121,37 @@ class GoogleAdapter(ModelAdapter):
             payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
         if tools:
             payload["tools"] = [{"functionDeclarations": [_declaration(tool) for tool in tools]}]
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{quote(self.model_name, safe='')}"
-        )
-        # A header keeps the key out of URLs, which end up in logs and errors.
-        headers = {"x-goog-api-key": self.api_key}
-        if self.on_stream is not None:
-            result = await self._stream(url, headers, payload, self.on_stream, timeout_seconds)
-        else:
-            result = await post_json(
-                f"{url}:generateContent", headers, payload, timeout=timeout_seconds
+        if self.vertex:
+            url = (
+                f"{self.vertex_base.format(region=self.vertex['region'])}/v1/projects/"
+                f"{self.vertex['project']}/locations/{self.vertex['region']}/publishers/google/models/"
+                f"{quote(self.model_name, safe='')}"
             )
+            # The token is sent as a header only; it is not kept anywhere by Anka.
+            headers = {"Authorization": f"Bearer {self.vertex['token']}"}
+        else:
+            url = (
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{quote(self.model_name, safe='')}"
+            )
+            # A header keeps the key out of URLs, which end up in logs and errors.
+            headers = {"x-goog-api-key": self.api_key}
+        try:
+            if self.on_stream is not None:
+                result = await self._stream(url, headers, payload, self.on_stream, timeout_seconds)
+            else:
+                result = await post_json(
+                    f"{url}:generateContent", headers, payload, timeout=timeout_seconds
+                )
+        except ProviderError as exc:
+            if self.vertex and exc.status == 401:
+                raise ProviderError(
+                    "The Vertex token is expired or not valid. Get a new one with "
+                    "gcloud auth print-access-token and set GOOGLE_CLOUD_ACCESS_TOKEN",
+                    status=401,
+                    retryable=False,
+                ) from exc
+            raise
         candidates = result.get("candidates", [])
         if not candidates or not isinstance(candidates[0], dict):
             raise RuntimeError("Gemini returned no candidates")
@@ -138,7 +179,9 @@ class GoogleAdapter(ModelAdapter):
             content=content,
             tokens_input=input_tokens,
             tokens_output=output_tokens,
-            cost_usd=self.calculate_cost(input_tokens, output_tokens),
+            # Vertex sets its own prices, which Anka does not know: the cost is unknown there.
+            cost_usd=0.0 if self.vertex else self.calculate_cost(input_tokens, output_tokens),
+            cost_known=False if self.vertex else None,
             model_name=self.model_name,
             finish_reason=str(candidates[0].get("finishReason") or "stop").lower(),
             raw_response=result,

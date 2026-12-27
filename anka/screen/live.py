@@ -187,6 +187,9 @@ class LiveWatch(AgentEvents):
     def kept_tests(self, results) -> None:
         self.inner.kept_tests(results)
 
+    def site_check(self, result) -> None:
+        self.inner.site_check(result)
+
     def untested(self, places: str) -> None:
         self.inner.untested(places)
 

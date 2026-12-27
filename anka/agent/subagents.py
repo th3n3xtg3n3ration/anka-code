@@ -45,6 +45,8 @@ WRITE_TOOLS = (
     "search",
     "code_map",
     "edit_file",
+    "edit_files",
+    "rewrite_code",
     "write_file",
     "delete_file",
     "rename_symbol",

@@ -7,6 +7,7 @@ Anka CLI Configuration Data Models & YAML Parser
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Union
 
@@ -82,6 +83,8 @@ class ModelRolesConfig(BaseModel):
     summary: str = ""
     # The main agent's turns that may change files (not plan, review or research).
     write: str = ""
+    # A stronger model the agent may ask for one hard decision at a time; empty turns this off.
+    stronger: str = ""
 
 
 class McpToolsConfig(BaseModel):
@@ -99,10 +102,19 @@ class McpServerConfig(BaseModel):
 
     command: str = ""
     url: str = Field(default="", pattern=r"^(https?://.+)?$")
+    # Plain http is allowed for this server only when the user said yes: a private address on the
+    # user's own network (anka/agent/mcp_oauth.py: private_host), set by the question of /mcp add.
+    plain_home: bool = False
     # Sent to the address; ${NAME} works as in env.
     headers: Dict[str, str] = Field(default_factory=dict)
     # For `anka mcp login`, where the sign-in service does not register Anka by itself.
     client_id: str = ""
+    # Sign-in settings for a server whose own notes are missing or wrong. The issuer must be
+    # one the server names; with both issuer and resource set, the server's notes are not read.
+    issuer: str = Field(default="", pattern=r"^(https?://\S+)?$")
+    resource: str = Field(default="", pattern=r"^(https?://\S+)?$")
+    # Where the browser comes back to: a fixed port for a service that allows only one. 0 = any.
+    redirect_port: int = Field(default=0, ge=0, le=65535)
     # ${NAME} works here too.
     client_secret: str = Field(default="", repr=False)
     args: List[str] = Field(default_factory=list)
@@ -117,11 +129,16 @@ class McpServerConfig(BaseModel):
     # Seconds to wait for the server to start, and for each answer to a tool call.
     start_seconds: float = Field(default=60.0, gt=0, le=3600)
     call_seconds: float = Field(default=300.0, gt=0, le=7200)
+    # The folder of a project or plugin whose file proposed this server; set by Anka, never saved.
+    origin: str = Field(default="", exclude=True)
 
     @model_validator(mode="after")
     def _one_way(self) -> "McpServerConfig":
         if bool(self.command) == bool(self.url):
-            raise ValueError("needs either command or url")
+            raise ValueError(t("needs either command or url"))
+        # Ports below 1024 need rights of the administrator; a fixed port must be a real one.
+        if 0 < self.redirect_port < 1024:
+            raise ValueError(t("redirect_port must be 0 or 1024 to 65535"))
         return self
 
 
@@ -201,6 +218,23 @@ class PrivacyConfig(BaseModel):
     providers: Dict[str, Literal["keeps", "does_not_keep"]] = Field(default_factory=dict)
 
 
+class KnowledgeBaseConfig(BaseModel):
+    """Which tool server and tool search a paid knowledge base; the price is what you write down."""
+
+    server: str
+    tool: str = "search"
+    price: str = ""
+
+
+class SharingConfig(BaseModel):
+    """Where a shared conversation goes; see anka.conversation.share. Global file only."""
+
+    # "gist" needs the GitHub command gh; "server" puts the file on an address of yours.
+    target: Literal["gist", "server"] = "gist"
+    # Only for target "server": https, or http on this computer.
+    server: str = ""
+
+
 class UnattendedConfig(BaseModel):
     """How hard Anka tries when nobody watches."""
 
@@ -227,6 +261,18 @@ class AgentsConfig(BaseModel):
     # Four as before; a local model runs one at a time whatever this says. Six is the most a
     # request may start.
     at_once: int = Field(default=4, ge=1, le=6)
+    # Team mode (/team): rounds, questions per member, minutes, and the money of one run in USD
+    # (the budget of a task is the most; a team never spends more than that).
+    crew_rounds: int = Field(default=3, ge=1, le=4)
+    crew_questions: int = Field(default=2, ge=0, le=5)
+    crew_minutes: int = Field(default=10, ge=1, le=60)
+    crew_budget: float = Field(default=2.0, gt=0, le=50)
+    # A model may answer the plain questions of a run, allowing each once (see anka.agent.approver).
+    # Off unless the user turns it on; a project may only turn it off.
+    model_approves: bool = False
+    # Background sessions of an open console that run at the same time: one by default, never more
+    # than at_once.
+    sessions_at_once: int = Field(default=1, ge=1, le=6)
 
 
 class PermissionsConfig(BaseModel):
@@ -287,6 +333,42 @@ class ExperimentsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class VoiceConfig(BaseModel):
+    """Voice on this computer; see ``anka.voice``. Global file only: no repository chooses it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Read each answer aloud with the system's voice; off until the user switches it on.
+    speak: bool = False
+    # Size of the local speech model: tiny is fastest and least exact, large the most exact.
+    model: Literal["tiny", "base", "small", "medium", "large"] = "base"
+    # The language spoken, such as tr or en; auto lets the speech program find it.
+    language: str = "auto"
+
+    @field_validator("language", mode="after")
+    @classmethod
+    def _language(cls, value: str) -> str:
+        if not re.fullmatch(r"auto|[a-z]{2,3}", value.strip()):
+            raise ValueError(t("language must be auto or a short code such as tr or en"))
+        return value.strip()
+
+
+class ImagesConfig(BaseModel):
+    """Pictures made by a provider or a local server; see ``anka.models.images``. Global file only:
+    where a picture is sent is the user's choice, and no repository can change it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # "" is off; "openai" sends to OpenAI with the OpenAI key; "local" to a server on this computer.
+    provider: Literal["", "openai", "local"] = ""
+    # The address of the server; empty means OpenAI's own. A local one must be on this computer.
+    base_url: str = ""
+    # The model name the provider knows, such as gpt-image-1 or the local server's name for one.
+    model: str = ""
+    # The price of one picture the user knows, in dollars; 0 means it is not known and is said so.
+    price_usd: float = Field(default=0.0, ge=0)
+
+
 class AnkaCLIConfig(BaseModel):
     """Root configuration schema for anka.yaml."""
 
@@ -312,6 +394,8 @@ class AnkaCLIConfig(BaseModel):
     hooks: HooksConfig = Field(default_factory=HooksConfig)
     # "copy" in the file; named copy_ here because BaseModel already has a copy method.
     copy_: CopyConfig = Field(default_factory=CopyConfig, alias="copy")
+    # Write every action to the audit log (anka audit). A company or computer rule can turn it on.
+    audit: bool = False
     # Keep the computer awake while Anka works; it lets go on a low battery. Global file only.
     stay_awake: bool = True
     # How Anka asks for attention when it waits for the user or ends a long turn.
@@ -320,8 +404,12 @@ class AnkaCLIConfig(BaseModel):
     notify_sound: bool = False
     # Hours such as 22:00-08:00 when notices, sounds and news wait; a question never waits.
     quiet_hours: str = ""
+    # Loads the chosen local model when Anka starts, so the first answer comes at once; off by default.
+    keep_ready: bool = False
     # Closing Anka Desktop while work runs: ask, keep the work going in the background, or stop.
     desktop_close: Literal["ask", "keep", "stop"] = "ask"
+    # An icon of Anka Desktop in the menu bar or the tray: what runs, what waits, open, quit, update.
+    menu_bar: bool = False
     # The look of Anka Desktop: the computer's own, or dark or light whatever the computer says.
     appearance: Literal["system", "dark", "light"] = "system"
     # How much Anka writes to anka.log: errors, warnings (the default) or info; read at each start.
@@ -332,6 +420,7 @@ class AnkaCLIConfig(BaseModel):
     unattended: UnattendedConfig = Field(default_factory=UnattendedConfig)
     packages: PackagesConfig = Field(default_factory=PackagesConfig)
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
+    sharing: SharingConfig = Field(default_factory=SharingConfig)
     agents: AgentsConfig = Field(default_factory=AgentsConfig)
     git: GitConfig = Field(default_factory=GitConfig)
     # How hard the model thinks. Empty sends nothing about it, and the model decides.
@@ -386,7 +475,7 @@ class AnkaCLIConfig(BaseModel):
     @classmethod
     def _globs(cls, value: List[str]) -> List[str]:
         if any(not isinstance(item, str) or not item.strip() for item in value):
-            raise ValueError("private_files must be a list of file names or patterns")
+            raise ValueError(t("private_files must be a list of file names or patterns"))
         return value
 
     # A repository must not choose where code is sent, what is spent, or which programs start. Nor
@@ -404,8 +493,41 @@ class AnkaCLIConfig(BaseModel):
     # Conversations not used for this many days are removed at start, after asking once; 0 keeps all.
     # Read from the global file alone; see anka.conversation.retention.
     keep_conversations_days: int = Field(default=0, ge=0)
+    # Plain text for screen readers: no colour codes, and the live line does not animate.
+    plain_text: bool = False
+    # The git difftool /diff tool opens the changes in; empty keeps the coloured diff in the console.
+    diff_tool: str = ""
+    # After a change to a web page: auto checks the site by itself (opens and presses it; the server
+    # asks you once); ask asks first each time; off does not check. Read from your own file only.
+    site_check: Literal["auto", "ask", "off"] = "auto"
     # One line that offers /skill new after a request that took several tries, at most once a day.
     suggest_skills: bool = True
+    # A command of yours that gets each finished conversation as JSON on standard input, to keep it
+    # where you like: words, not a shell line; see anka.conversation.store_script. Global file only.
+    conversation_script: List[str] = Field(default_factory=list)
+    # The folder that "anka sync" and /sync keep notes and skills in, a folder of yours; see anka.cli.sync.
+    sync_folder: str = ""
+    # A paid knowledge base the model may search through one of your tool servers; see anka.agent.knowledge.
+    knowledge_base: Optional["KnowledgeBaseConfig"] = None
+
+    @field_validator("conversation_script", mode="after")
+    @classmethod
+    def _script_words(cls, value: List[str]) -> List[str]:
+        if value and (len(value) > 32 or any(not item.strip() for item in value)):
+            raise ValueError(
+                t("conversation_script is a list of words, one command and its arguments.")
+            )
+        return [item for item in value]
+
+    # Off until the user turns it on; one tip a day in the console, see anka.cli.tips.
+    tips: bool = False
+    # Speech on this computer: reading answers aloud, and the speech model; see VoiceConfig.
+    voice: VoiceConfig = Field(default_factory=VoiceConfig)
+    images: ImagesConfig = Field(default_factory=ImagesConfig)
+    # One grey line with the next step after an answer; Tab takes it. Off ends the line.
+    suggest_next: bool = True
+    # Three starts for an empty conversation, from the project's facts; typing hides them.
+    starts: bool = True
 
 
 # A repository must not choose where code is sent, what is spent, which programs start, or
@@ -417,6 +539,7 @@ PERSONAL_SETTINGS = (
     "fallback_models",
     "models",
     "mcp_servers",
+    "keep_ready",
     "search",
     "sandbox",
     "hooks",
@@ -429,10 +552,14 @@ PERSONAL_SETTINGS = (
     "notify",
     "notify_sound",
     "quiet_hours",
+    "keep_ready",
     "desktop_close",
+    "menu_bar",
     "appearance",
+    "tips",
     "editing",
     "stay_awake",
+    "audit",
     "memory",
     "instructions",
     "update_check",
@@ -440,6 +567,14 @@ PERSONAL_SETTINGS = (
     "status_line",
     "style",
     "keep_conversations_days",
+    "conversation_script",
+    "sharing",
+    "voice",
+    "images",
+    "diff_tool",
+    "site_check",
+    "sync_folder",
+    "knowledge_base",
 )
 
 
@@ -495,7 +630,9 @@ class ConfigManager:
 
         if project_private is not None:
             if not isinstance(project_private, list):
-                raise ConfigError(f"{self.workspace_config_path}: private_files must be a list")
+                raise ConfigError(
+                    t("{path}: private_files must be a list", path=self.workspace_config_path)
+                )
             config_dict["private_files"] = [
                 *(config_dict.get("private_files") or []),
                 *project_private,
@@ -503,7 +640,9 @@ class ConfigManager:
 
         if project_locked is not None:
             if not isinstance(project_locked, list):
-                raise ConfigError(f"{self.workspace_config_path}: never_write must be a list")
+                raise ConfigError(
+                    t("{path}: never_write must be a list", path=self.workspace_config_path)
+                )
             config_dict["never_write"] = [
                 *(config_dict.get("never_write") or []),
                 *project_locked,
@@ -528,16 +667,34 @@ class ConfigManager:
             config.validation.examples = own.validation.examples
             # Sub-agents may run side by side only as many as the user allows; a project lowers it.
             config.agents.at_once = min(own.agents.at_once, config.agents.at_once)
+            # Team limits: a project may lower them, never raise them.
+            config.agents.model_approves = (
+                own.agents.model_approves and config.agents.model_approves
+            )
+            for name in ("crew_rounds", "crew_questions", "crew_minutes", "crew_budget"):
+                setattr(
+                    config.agents,
+                    name,
+                    min(getattr(own.agents, name), getattr(config.agents, name)),
+                )
             # Sending names to osv.dev is the user's choice: a project may turn that off, not on.
             if own.packages.check == "names":
                 config.packages.check = "names"
-            self._config = config
+            # The computer's and the company's rules narrow last, for every reader of the settings.
+            from anka.company import rules as company_rules
+
+            try:
+                self._config = company_rules.apply_layers(config)
+            except company_rules.RulesError as exc:
+                raise ConfigError(f"Work stops: {exc}") from exc
         except ValidationError as exc:
             problems = "; ".join(
                 f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
                 for error in exc.errors()
             )
-            raise ConfigError(f"The settings are not valid. {problems}") from exc
+            raise ConfigError(
+                t("The settings are not valid. {problems}", problems=problems)
+            ) from exc
         return self._config
 
     def _parse_yaml(self, path: Path) -> Dict[str, Any]:
@@ -547,5 +704,5 @@ class ConfigManager:
         except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             raise ConfigError(f"{path} cannot be read: {' '.join(str(exc).split())}") from exc
         if not isinstance(parsed, dict):
-            raise ConfigError(f"{path} must contain settings such as budget:")
+            raise ConfigError(t("{path} must contain settings such as budget:", path=path))
         return parsed

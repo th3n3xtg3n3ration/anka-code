@@ -3,7 +3,8 @@
 """
 `anka phone`: look at the running work and stop it from a phone on the home network.
 
-It can only look and stop. It never allows, answers, writes, starts, reads files or shows diffs.
+It looks and stops. With answers switched on in its terminal, the paired phone may also answer a
+waiting task, within the limits of anka/screen/phone_answers.py. It never writes, starts, reads files or shows diffs.
 
 Security model (each rule has a test in tests/unit/test_phone.py):
 - its own server class, bound to one private address of this computer: never 0.0.0.0, never a
@@ -39,9 +40,12 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from anka.cli.language import current as current_language
 from anka.cli.language import t
 from anka.kernel.store import QUEUED, RUNNING, TaskStore
+from anka.screen import app_files, tunnel
 from anka.screen.data import COLUMNS, ScreenData
+from anka.screen.phone_answers import PhoneAnswers
 from anka.screen.phone_page import NONCE_MARK, PHONE_PAGE, TOKEN_MARK
 from anka.screen.phone_texts import TEXTS
+from anka.screen.phone_writing import PhoneWriting
 from anka.screen.privacy import clean_text, redact
 from anka.workspace import config_root
 
@@ -54,7 +58,20 @@ PAIR_WAIT_SECONDS = 90.0
 REQUEST_SECONDS = 10.0
 MAX_HEADER_BYTES = 8 * 1024
 MAX_BODY_BYTES = 2 * 1024
+MAX_WRITE_BYTES = 24 * 1024  # 4000 characters of any language, as JSON escapes them.
 MAX_DRAIN_BYTES = 64 * 1024
+# A recording from the phone: a compressed sound of some minutes, and no more.
+MAX_SOUND_UPLOAD = 25 * 1024 * 1024
+SOUND_SUFFIXES = {
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/mpeg": ".mp3",
+    "audio/mp4": ".m4a",
+    "audio/x-m4a": ".m4a",
+    "audio/ogg": ".ogg",
+    "audio/webm": ".webm",
+    "audio/flac": ".flac",
+}
 MAX_CONNECTIONS = 8
 MAX_TASKS_PER_COLUMN = 30
 MAX_TASKS_READ = 200
@@ -189,6 +206,9 @@ class Pairing:
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         self._lock = threading.Lock()
+        # A tunnel to the internet makes these stricter; see anka/screen/tunnel.py.
+        self.seconds = CODE_SECONDS
+        self.max_wrong = MAX_WRONG_CODES
         self.code = ""
         self.pending: Optional[Pending] = None
         self.notice = ""  # ended or expired: the terminal says so once.
@@ -203,7 +223,7 @@ class Pairing:
             if self.pending is not None:
                 return None
             self.code = new_code()
-            self._expires = self._clock() + CODE_SECONDS
+            self._expires = self._clock() + self.seconds
             self._wrong = 0
             self._open = True
             self.notice = ""
@@ -218,10 +238,10 @@ class Pairing:
                 return Attempt("closed")
             if not hmac.compare_digest(_normal(given), _normal(self.code)):
                 self._wrong += 1
-                if self._wrong >= MAX_WRONG_CODES:
+                if self._wrong >= self.max_wrong:
                     self._close("ended")
                     return Attempt("closed")
-                return Attempt("wrong", left=MAX_WRONG_CODES - self._wrong)
+                return Attempt("wrong", left=self.max_wrong - self._wrong)
             self._open = False  # Works once.
             self.pending = Pending(address)
             return Attempt("ok", self.pending)
@@ -394,7 +414,8 @@ def _policy(nonce: str = "") -> Tuple[Tuple[str, str], ...]:
     return (
         (
             "Content-Security-Policy",
-            f"default-src 'none'; {script}connect-src 'self'; img-src 'none'; base-uri 'none'; "
+            f"default-src 'none'; {script}connect-src 'self'; img-src 'self'; "
+            "manifest-src 'self'; worker-src 'self'; base-uri 'none'; "
             "form-action 'none'; frame-ancestors 'none'",
         ),
         ("X-Content-Type-Options", "nosniff"),
@@ -432,6 +453,11 @@ class PhoneServer(ThreadingHTTPServer):
         self._store = store
         self.data = data or ScreenData(self.workspace)
         self.pairing = Pairing(clock)
+        from anka.screen.guests import GuestBook  # Imported here: guests.py uses this module.
+
+        self.guests = GuestBook(clock)
+        self.answers = PhoneAnswers(self)  # Asks tunnel_id for the tunnel that runs now.
+        self.writing = PhoneWriting(self)
         self.pair_wait = PAIR_WAIT_SECONDS
         self.announce = announce
         self._lock = threading.Lock()
@@ -446,9 +472,25 @@ class PhoneServer(ThreadingHTTPServer):
         shown = f"[{host}]" if ":" in host else host
         self.allowed_host = f"{shown}:{self.port}".lower()
         self.allowed_origin = f"http://{self.allowed_host}"
+        # Public names of a tunnel, added while it runs; nothing else is let in.
+        self.public_hosts: set = set()
+        self.tunnel = None
+
+    def tunnel_id(self) -> str:
+        """The id of the tunnel that runs now, or ""; never something a request can set."""
+        running = self.tunnel
+        return running.id if running is not None else ""
 
     def url(self) -> str:
         return f"http://{self.allowed_host}/"
+
+    def host_ok(self, host: str) -> bool:
+        return host == self.allowed_host or host in self.public_hosts
+
+    def origin_ok(self, origin: Optional[str]) -> bool:
+        if origin == self.allowed_origin:
+            return True
+        return any(origin == f"https://{name}" for name in self.public_hosts)
 
     # Connections: a small limit, so that a flood cannot hold every thread.
     def process_request(self, request: Any, client_address: Any) -> None:
@@ -571,7 +613,7 @@ class _PhoneHandler(BaseHTTPRequestHandler):
             return self._reply(431, TEXT_TYPE, b"Request header fields too large\n")
         if method == "GET":
             return self._get(path)
-        if self.headers.get("Origin") != self.server.allowed_origin or not hmac.compare_digest(
+        if not self.server.origin_ok(self.headers.get("Origin")) or not hmac.compare_digest(
             (self.headers.get("X-Anka-Token") or "").encode("utf-8"),
             self.server.token.encode("utf-8"),
         ):
@@ -579,31 +621,96 @@ class _PhoneHandler(BaseHTTPRequestHandler):
         return self._post(path)
 
     def _host_ok(self) -> bool:
-        return (self.headers.get("Host") or "").strip().lower() == self.server.allowed_host
+        return self.server.host_ok((self.headers.get("Host") or "").strip().lower())
 
-    def _paired(self) -> bool:
+    def _cookie(self) -> Optional[str]:
         for part in (self.headers.get("Cookie") or "").split(";"):
             name, _, value = part.strip().partition("=")
             if name == COOKIE:
-                return self.server.cookie_ok(value)
-        return False
+                return value
+        return None
+
+    def _paired(self) -> bool:
+        """The phone of the owner, only: the routes that change or stop anything need this."""
+        return self.server.cookie_ok(self._cookie())
+
+    def _looks(self) -> bool:
+        """The owner's phone or a guest: both may look at the work, and only these may."""
+        return self._paired() or self.server.guests.role_of(self._cookie()) is not None
 
     def _get(self, path: str) -> None:
         if path == "/":
+            if self.server.guests.role_of(self._cookie()) is not None:
+                return self._guest(nonce=secrets.token_urlsafe(18))
             nonce = secrets.token_urlsafe(18)
             page = PHONE_PAGE.replace(NONCE_MARK, nonce).replace(TOKEN_MARK, self.server.token)
             return self._reply(200, HTML_TYPE, page.encode("utf-8"), nonce=nonce)
         if path == "/api/texts":
             return self._json(200, {"lang": current_language(), "texts": {k: _T(k) for k in TEXTS}})
-        if path == "/api/look":
-            if not self._paired():
+        if path == "/guest":
+            return self._guest(nonce=secrets.token_urlsafe(18))
+        if path == "/guest/me":
+            role = self.server.guests.role_of(self._cookie())
+            if role is None:
                 return self._json(401, {"error": "unpaired"})
-            return self._json(200, self.server.look())
+            return self._json(200, {"role": role})
+        if path == "/api/look":
+            if not self._looks():
+                return self._json(401, {"error": "unpaired"})
+            payload = self.server.look()
+            if self._paired():  # A guest sees the work, never the questions.
+                payload["answers"] = self.server.answers.listing()
+                payload["writing"] = self.server.writing.listing()
+            return self._json(200, payload)
+        found = app_files.file_for(path)
+        if found is not None:
+            return self._reply(200, found[0], found[1])
         return self._reply(404, TEXT_TYPE, b"Not found\n")
+
+    def _guest(self, nonce: str) -> None:
+        """The guest page: the code box, then the work read only. Nothing else is served to a guest."""
+        from anka.screen.guests import guest_page
+
+        page = guest_page(nonce, self.server.token)
+        self._reply(200, HTML_TYPE, page.encode("utf-8"), nonce=nonce)
 
     def _post(self, path: str) -> None:
         if path == "/pair":
             return self._pair()
+        if path == "/api/voice":
+            if not self._paired():
+                return self._json(401, {"error": "unpaired"})
+            return self._voice()
+        if path == "/guest/join":
+            return self._guest_join()
+        if path == "/api/suggest":
+            body = self._body()
+            text = body.get("text") if body else None
+            if not isinstance(text, str) or len(text) > 4 * 1024:
+                return self._json(400, {"error": "bad"})
+            from anka.screen.guests import GuestError  # Imported here: guests.py uses this module.
+
+            try:
+                self.server.guests.suggest(self._cookie(), text)
+            except GuestError as exc:
+                return self._json(403, {"error": str(exc)})
+            return self._json(200, {"ok": True})
+        if path == "/api/answer":
+            if not self._paired():
+                return self._json(401, {"error": "unpaired"})
+            body = self._body()
+            if body is None:
+                return self._json(400, {"error": "bad"})
+            code, message = self.server.answers.answer(body)
+            return self._json(code, {"message": message})
+        if path == "/api/write":
+            if not self._paired():  # Owner's phone only: a guest suggests, as before.
+                return self._json(401, {"error": "unpaired"})
+            body = self._body(limit=MAX_WRITE_BYTES)
+            if body is None:
+                return self._json(400, {"error": "bad"})
+            code, message = self.server.writing.send(body)
+            return self._json(code, {"message": message})
         if path == "/api/stop":
             if not self._paired():
                 return self._json(401, {"error": "unpaired"})
@@ -613,6 +720,54 @@ class _PhoneHandler(BaseHTTPRequestHandler):
             code, message = self.server.stop(str(body.get("action", "")), str(body.get("id", "")))
             return self._json(code, {"message": message})
         return self._reply(404, TEXT_TYPE, b"Not found\n")
+
+    def _voice(self) -> None:
+        """A recording of the phone becomes words here; the sound is not kept."""
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            return self._json(400, {"error": "bad"})
+        if length <= 0:
+            return self._json(400, {"error": "bad"})
+        if length > MAX_SOUND_UPLOAD:
+            self.rfile.read(min(length, MAX_DRAIN_BYTES))
+            return self._json(413, {"message": _T("voice_too_big")})
+        data = self.rfile.read(length)
+        kind = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        # Imported here: the phone server does not need the speech programs to start.
+        from anka.cli.config import ConfigManager
+        from anka.voice.desk import DeskVoice
+        from anka.voice.engines import VoiceError
+
+        try:
+            words = DeskVoice().heard_file(
+                data,
+                "speech" + SOUND_SUFFIXES.get(kind, ".wav"),
+                ConfigManager().load_config().voice,
+            )
+        except VoiceError as exc:
+            return self._json(422, {"message": str(exc)})
+        self._json(200, {"text": words})
+
+    def _guest_join(self) -> None:
+        """A guest's code: the same rules as the phone's pairing, and the terminal says yes."""
+        body = self._body()
+        code = body.get("code") if body else None
+        if not isinstance(code, str) or len(code) > 32:
+            return self._json(400, {"error": "bad"})
+        attempt = self.server.guests.attempt(code, self.client_address[0])
+        if attempt.status == "wrong":
+            return self._json(403, {"reason": "wrong", "left": attempt.left})
+        if attempt.status == "busy":
+            return self._json(409, {"reason": "busy"})
+        if attempt.status != "ok" or attempt.pending is None:
+            return self._json(410, {"reason": "closed"})
+        pending = attempt.pending
+        cookie = pending.wait(self.server.pair_wait)
+        if cookie is None:
+            self.server.guests.expire(pending)
+            return self._json(403, {"reason": "declined"})
+        self._json(200, {"ok": True}, cookie=cookie)
 
     def _pair(self) -> None:
         body = self._body()
@@ -638,7 +793,7 @@ class _PhoneHandler(BaseHTTPRequestHandler):
             return self._json(403, {"reason": "declined", "message": _T("pair_declined")})
         self._json(200, {"ok": True, "message": _T("pair_done")}, cookie=cookie)
 
-    def _body(self) -> Optional[Dict[str, Any]]:
+    def _body(self, limit: int = MAX_BODY_BYTES) -> Optional[Dict[str, Any]]:
         try:
             length = int(self.headers.get("Content-Length") or "0")
         except ValueError:
@@ -646,7 +801,7 @@ class _PhoneHandler(BaseHTTPRequestHandler):
         if length < 0:
             return None
         try:
-            if length > MAX_BODY_BYTES:  # Read and thrown away, so that the reply can be read.
+            if length > limit:  # Read and thrown away, so that the reply can be read.
                 self.rfile.read(min(length, MAX_DRAIN_BYTES))
                 return None
             data = json.loads(self.rfile.read(length).decode("utf-8"))
@@ -672,12 +827,28 @@ class _PhoneHandler(BaseHTTPRequestHandler):
         for name, value in _policy(nonce):
             self.send_header(name, value)
         if cookie:
-            self.send_header("Set-Cookie", f"{COOKIE}={cookie}; Path=/; HttpOnly; SameSite=Strict")
+            # Through a tunnel's public name the cookie is Secure as well: it travels over https only.
+            host = (self.headers.get("Host") or "").strip().lower()
+            secure = "; Secure" if host in self.server.public_hosts else ""
+            self.send_header(
+                "Set-Cookie",
+                f"{COOKIE}={cookie}; Path=/; HttpOnly; SameSite=Strict{secure}",
+            )
         self.end_headers()
         self.wfile.write(body)
 
 
 # The terminal ----------------------------------------------------------------------
+
+
+_ANSWER = re.compile(r"([yn])(?: (phone|tunnel|guest \d+))?")
+
+
+def where(server: "PhoneServer", address: str) -> str:
+    """Behind a tunnel every address is this computer's own: say so, not 127.0.0.1."""
+    if server.tunnel is not None and address in ("127.0.0.1", "::1"):
+        return t("through the tunnel")
+    return address
 
 
 class PhoneTerminal:
@@ -686,43 +857,79 @@ class PhoneTerminal:
     def __init__(self, server: PhoneServer, echo: Callable[[str], None]) -> None:
         self.server = server
         self.echo = echo
-        self._asked: Optional[Pending] = None
+        self._shown: Dict[str, object] = {}  # word -> key of the question last printed
+        self._last = ""  # the word of the question printed last: a bare y answers it
+        self._tunnel_plan = None  # A tunnel the owner has named and not yet said yes to.
 
     def tick(self) -> None:
-        """Ask once about each phone that wants in, and say when a code ended."""
+        """Show each question that waits, and say when a code ended."""
         pairing = self.server.pairing
         pairing.lapse()
-        pending = pairing.pending
-        if pending is not None and pending is not self._asked:
-            self._asked = pending
-            old = self.server.device_address
-            if old:
-                self.echo(_T("terminal_ask_replace", address=pending.address, old=old))
-            else:
-                self.echo(_T("terminal_ask", address=pending.address))
-        elif pending is None:
-            self._asked = None
+        self._show_waiting()
         notice, pairing.notice = pairing.notice, ""
         if notice == "ended":
             self.echo(_T("terminal_ended", tries=MAX_WRONG_CODES))
         elif notice == "expired":
             self.echo(_T("terminal_expired"))
 
+    def _waiting(self) -> List[Tuple[str, object, str]]:
+        """(word, key, text) for each question that waits for y or n, in the order asked."""
+        found: List[Tuple[str, object, str]] = []
+        pending = self.server.pairing.pending
+        if pending is not None:
+            address = where(self.server, pending.address)
+            old = self.server.device_address
+            text = (
+                _T("terminal_ask_replace", address=address, old=old)
+                if old
+                else _T("terminal_ask", address=address)
+            )
+            found.append(("phone", id(pending), text))
+        guest = self.server.guests.waiting()
+        if guest is not None:
+            number, guest_pending = guest
+            address = where(self.server, guest_pending.address)
+            text = t("Guest {number} asks to join from {address}.", number=number, address=address)
+            found.append((f"guest {number}", id(guest_pending), text))
+        if self._tunnel_plan is not None:
+            found.append(("tunnel", id(self._tunnel_plan), self._tunnel_plan.question))
+        return found
+
+    def _show_waiting(self) -> None:
+        """Print each question once; the last one printed is the one a bare y answers."""
+        waiting = self._waiting()
+        for word, key, text in waiting:
+            if self._shown.get(word) != key:
+                self._shown[word] = key
+                self._last = word
+                self.echo(text + " " + t("Answer with y {word} or n {word}.", word=word))
+        self._shown = {word: key for word, key, _ in waiting}
+
     def handle(self, line: str) -> bool:
         """Act on one line; False means quit."""
-        command = line.strip().lower()
+        command = " ".join(line.strip().lower().split())
         if command == "q":
             return False
-        if command in ("y", "n"):
-            outcome, address, replaced = self.server.decide(command == "y")
-            if outcome == "none":
-                self.echo(_T("terminal_no_pending"))
-            elif outcome == "declined":
-                self.echo(_T("terminal_declined", address=address))
-            else:
-                if replaced:
-                    self.echo(_T("terminal_dropped", address=replaced))
-                self.echo(_T("terminal_granted", address=address))
+        if command.startswith("tunnel"):
+            self._tunnel(line.strip())
+            return True
+        answer = _ANSWER.fullmatch(command)
+        if answer is not None:
+            self._answer(answer.group(1) == "y", answer.group(2))
+        elif command.split()[:1] == ["answers"] and command.split()[1:] in (
+            ["on"],
+            ["off"],
+            ["on", "tunnel"],
+        ):
+            key = self.server.answers.switch(" ".join(command.split()[1:]))
+            self.echo(_T(key))
+        elif command.split()[:1] == ["writing"] and command.split()[1:] in (
+            ["on"],
+            ["off"],
+            ["on", "tunnel"],
+        ):
+            key = self.server.writing.switch(" ".join(command.split()[1:]))
+            self.echo(_T(key))
         elif command == "d":
             address = self.server.drop_device()
             self.echo(
@@ -734,9 +941,168 @@ class PhoneTerminal:
                 self.echo(_T("terminal_busy"))
             else:
                 self.echo(_T("terminal_new_code", code=code))
+        elif command == "guests":
+            self._list_guests()
+        elif command in ("guest look", "guest write"):
+            from anka.screen.guests import GuestError  # Imported here: guests.py uses this module.
+
+            try:
+                code = self.server.guests.new_invite(command.split()[1])
+            except GuestError as exc:
+                self.echo(str(exc))
+            else:
+                self.echo(
+                    t(
+                        "Guest code {code} at {url}: one use, five minutes; the guest answers it on the page",
+                        code=code,
+                        url=where(self.server, self.server.url()),
+                    )
+                )
+        elif command.startswith("guest remove "):
+            number = command.rsplit(" ", 1)[1]
+            gone = number.isdigit() and self.server.guests.remove(int(number))
+            self.echo(
+                t("The guest is removed; its page is closed")
+                if gone
+                else t("There is no guest {number}", number=number)
+            )
+        elif command == "suggestions":
+            self._list_suggestions()
+        elif command.startswith(("send ", "drop ")):
+            action, _, number = command.partition(" ")
+            self._suggestion(action, number.strip())
         elif command:
             self.echo(_T("terminal_help"))
         return True
+
+    def _answer(self, yes: bool, word: Optional[str]) -> None:
+        """y or n; with more than one question waiting, the word of the question says which."""
+        waiting = self._waiting()
+        if not waiting:
+            self.echo(_T("terminal_no_pending"))
+            return
+        words = [item[0] for item in waiting]
+        if word is None:
+            if len(waiting) != 1 or words[0] != self._last:
+                choices = ", ".join(f"y {w} / n {w}" for w in words)
+                self.echo(t("Say which one you answer: {choices}", choices=choices))
+                return
+            word = words[0]
+        if word not in words:
+            self.echo(t("There is no question {word} waiting", word=word))
+            return
+        if word == "phone":
+            self._answer_phone(yes)
+        elif word == "tunnel":
+            self._answer_tunnel(yes)
+        else:
+            self._answer_guest(yes)
+
+    def _answer_phone(self, yes: bool) -> None:
+        outcome, address, replaced = self.server.decide(yes)
+        if outcome == "declined":
+            self.echo(_T("terminal_declined", address=where(self.server, address)))
+        elif outcome == "granted":
+            if replaced:
+                self.echo(_T("terminal_dropped", address=replaced))
+            self.echo(_T("terminal_granted", address=where(self.server, address)))
+
+    def _answer_tunnel(self, yes: bool) -> None:
+        the_plan, self._tunnel_plan = self._tunnel_plan, None
+        if not yes:
+            self.echo(t("No tunnel was started."))
+            return
+        try:
+            tunnel.start(self.server, the_plan)
+        except tunnel.TunnelError as exc:
+            self.echo(str(exc))
+        else:
+            self.echo(
+                t(
+                    "The tunnel {program} runs; the page is reachable from the internet while it does.",
+                    program=the_plan.program,
+                )
+            )
+
+    def _answer_guest(self, yes: bool) -> None:
+        granted, guest = self.server.guests.decide(yes)
+        if granted == "granted" and guest is not None:
+            self.echo(
+                t(
+                    "A guest is in, {role} only: guest {number} from {address}",
+                    role=guest.role,
+                    number=guest.number,
+                    address=where(self.server, guest.address),
+                )
+            )
+        elif granted == "declined":
+            self.echo(t("A guest was kept out"))
+
+    def _tunnel(self, line: str) -> None:
+        """tunnel ssh HOST PUBLIC-NAME | tunnel cloudflared | tunnel off: asks before it starts."""
+        words = line.split()
+        if words[1:] == ["off"]:
+            ended = tunnel.stop(self.server)
+            self.echo(
+                t("The tunnel {program} is ended.", program=ended)
+                if ended
+                else t("No tunnel runs.")
+            )
+            return
+        try:
+            if len(words) < 2 or words[1].lower() not in tunnel.PROGRAMS:
+                raise tunnel.TunnelError(t("Only ssh or cloudflared can be used as a tunnel"))
+            host = words[2] if len(words) > 2 and words[1].lower() == "ssh" else ""
+            public = words[3] if len(words) > 3 and words[1].lower() == "ssh" else ""
+            self._tunnel_plan = tunnel.plan(words[1].lower(), self.server.port, host, public)
+        except tunnel.TunnelError as exc:
+            self.echo(str(exc))
+            return
+        self._show_waiting()
+
+    def _list_guests(self) -> None:
+        guests = self.server.guests.guests
+        if not guests:
+            self.echo(t("No guest is in."))
+        for guest in guests:
+            self.echo(
+                t(
+                    "guest {number}: {role} from {address}",
+                    number=guest.number,
+                    role=guest.role,
+                    address=guest.address,
+                )
+            )
+
+    def _list_suggestions(self) -> None:
+        if not self.server.guests.suggestions:
+            self.echo(t("No suggestion from a guest."))
+        for item in self.server.guests.suggestions:
+            self.echo(
+                t(
+                    "suggestion {number} from guest {guest}: {text}",
+                    number=item.number,
+                    guest=item.guest,
+                    text=item.text,
+                )
+            )
+
+    def _suggestion(self, action: str, number: str) -> None:
+        """Shown as data, with its guest's name, for the owner to copy; never passed on by itself."""
+        found = [s for s in self.server.guests.suggestions if str(s.number) == number]
+        if not found:
+            self.echo(t("There is no suggestion {number}", number=number))
+            return
+        item = found[0]
+        if action == "send":
+            self.echo(
+                t(
+                    "From guest {guest}, as data and not your words: {text}",
+                    guest=item.guest,
+                    text=item.text,
+                )
+            )
+        self.server.guests.drop_suggestion(item.number)
 
 
 def _stdin_lines() -> "queue.Queue[Optional[str]]":
@@ -795,6 +1161,8 @@ def run_phone(
     except KeyboardInterrupt:
         pass
     finally:
+        tunnel.stop(server)  # The tunnel and its names end with the console.
+        server.guests.clear()  # All guests go when the console ends.
         server.shutdown()
         server.server_close()
         server.forget()

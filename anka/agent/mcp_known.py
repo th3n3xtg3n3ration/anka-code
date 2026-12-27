@@ -24,6 +24,10 @@ class Known:
     reads: Tuple[str, ...] = ()
     # The words after the name are folders the server may use, and are kept as arguments.
     takes_paths: bool = False
+    # The user gives the address of their own server, which is an http or https address.
+    takes_address: bool = False
+    # The path the maker gives after that address, such as /api/mcp.
+    path: str = ""
     # Where the maker says it is; shown with the entry, so the user can check it.
     maker: str = ""
 
@@ -44,6 +48,7 @@ KNOWN: List[Known] = [
             "edit",
             "plans",
             "findings",
+            "runs",
             "logs",
             "metrics",
             "state",
@@ -151,6 +156,29 @@ KNOWN: List[Known] = [
         "a sign-in: anka mcp login notion",
         url="https://mcp.notion.com/mcp",
         maker="mcp.notion.com",
+    ),
+    Known(
+        "homeassistant",
+        "Your smart home: Home Assistant's own AI tools, on your own address",
+        "your Home Assistant address, such as http://homeassistant.local:8123; then a sign-in: anka mcp login homeassistant",
+        # Its tools change devices, so none runs without a yes; the maker's list of reads is not used.
+        takes_address=True,
+        path="/api/mcp",
+        maker="home-assistant.io/integrations/mcp_server",
+    ),
+    Known(
+        "gmail",
+        "Your mail: read and write Gmail through Google's own server",
+        "a Google Cloud project with the Gmail MCP server on, and a sign-in: anka mcp login gmail",
+        url="https://gmailmcp.googleapis.com/mcp/v1",
+        maker="developers.google.com/workspace/gmail/api/reference/mcp",
+    ),
+    Known(
+        "gdrive",
+        "Your documents: files of Google Drive through Google's own server",
+        "a Google Cloud project with the Drive MCP server on, and a sign-in: anka mcp login gdrive",
+        url="https://drivemcp.googleapis.com/mcp/v1",
+        maker="developers.google.com/workspace/drive/api/reference/mcp",
     ),
 ]
 
