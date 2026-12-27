@@ -3033,6 +3033,19 @@ TURKISH: Dict[str, str] = {
     "Name a project file (@)": "Proje dosyası göster (@)",
     "Commands (/)": "Komutlar (/)",
     "automatic": "otomatik",
+    "Reading order: {count} files": "Okuma sırası: {count} dosya",
+    "Seen": "Gördüm",
+    "New": "Yeni",
+    "Marked as seen: {count}": "Gördü olarak işaretlendi: {count}",
+    "Changed files in reading order; mark: remember files as seen": "Değişen dosyalar okuma sırasıyla; mark: dosyayı gördüm diye hatırla",
+    "Not merged.": "Birleştirilmedi.",
+    "Merge a pull request you name, once it is approved and its checks passed": "Adını verdiğin çekme isteğini, onaylanıp kontrolleri geçince birleştirir",
+    "merge a pull request: number, method": "çekme isteğini birleştir: numara, yöntem",
+    "No findings in the rules.": "Kurallarda bulgu yok.",
+    "Scan the whole project for security problems, the rules and then the model": "Projeyi güvenlik sorunları için tara: önce kurallar, sonra model",
+    "scan the whole project for security problems; no-model: rules only": "projeyi güvenlik sorunları için tara; no-model: yalnız kurallar",
+    "This folder is not a git repository": "Bu klasör bir git deposu değil",
+    "Nothing changed against {base}": "{base} ile karşılaştırınca bir değişiklik yok",
 }
 
 

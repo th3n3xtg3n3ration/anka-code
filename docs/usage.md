@@ -166,6 +166,9 @@ Each step appears above a prompt that stays open.
 | `/always [add\|log\|pause\|resume\|remove] …` | Work at set times, also when this console is closed: `/always add at 09:00 mon-fri run the tests`; `/always` lists it |
 | `/goal <command> [-- task]` | Keep working until a command of yours succeeds; `/goal` shows it, `/goal clear` drops it |
 | `/diff` | Show uncommitted changes |
+| `/guide` | Changed files in reading order; `/guide mark FILE` remembers one as seen |
+| `/scan` | Scans the whole project: the rules, then the model judges each place; `/scan --no-model` runs only the rules |
+| `/merge` | Merge a pull request you name, once approved and its checks passed: `/merge NUMBER [merge\|squash\|rebase]` |
 | `/desktop` | Open Anka Desktop, a window for this project |
 | `/point <page> <selector> [note]`, `/point again` | Show Anka an element of a page, or tell what changed since; see below |
 | `/together [name...]` | Try the copies of this project together, then ask whether to bring them in; see below |
@@ -714,6 +717,9 @@ sandbox, so nothing can be downloaded or installed.
 | `anka ci` | Fix what the failed GitHub checks of this branch complain about. Options: `--budget`, `--approval-mode`, `--model`, `--attempts`, `--retry-model`, `--root` |
 | `anka comments [number]` | Work through the open review comments of this branch's pull request. Options: `--everyone` (also reads people outside the project), `--budget`, `--approval-mode`, `--model`, `--attempts`, `--retry-model`, `--root` |
 | `anka spec list`, `anka spec run <name>`, `anka spec check <name>` | List the specs; carry out their open tasks unattended on a copy (`--task`, `--all`, `--allow-untested`, `--budget`, `--model`, `--root`); or check each requirement with generated inputs (`--requirement`, `--budget`, `--model`, `--root`) |
+| `anka merge N` | Merges pull request N when people approved it, its checks passed and the branch is clean; asks once; never forced |
+| `anka scan` | Scans the whole project with rules: `--json`, `--exit-code` (exit 1 when a finding is found), `--root`. Unchanged files are not read again |
+| `anka review-guide` | The changed files in reading order, `--base`; `--mark FILE` remembers a file as seen |
 | `anka review` | Review this branch against `--base`, or a pull request with `--pr`; reads only, `--comment` posts to GitHub, `--json` prints findings. Options: `--budget`, `--model`, `--root`, `--fix`, `--approval-mode`, `--allow-untested`, `--allow-test-changes` |
 | `anka bench` | Measure models on small tasks with hidden tests. Options: `--model`, `--task`, `--agent`, `--level`, `--rounds`, `--parallel`, `--budget`, `--second-look`, `--attempts`, `--timeout`, `--json` |
 | `anka mcp login <server>`, `anka mcp logout <server>` | Sign in to an MCP server on the network, or forget the sign-in |
@@ -1350,6 +1356,18 @@ branch with the GitHub CLI, looks for the cause in your project, and shows you a
 change like `anka run` does. Nothing is pushed. If the project is not to blame, for example
 because a download failed, Anka is told to change nothing and say so.
 
+### Code hosts
+
+`anka review --pr N` reads the pull request from the host of the project's `origin` remote.
+GitHub uses the GitHub CLI, as before. A GitLab project (gitlab.com) reads and reviews its merge
+request through the GitLab API, with the token in `GITLAB_TOKEN`. The host is compared by exact
+name, after lower-casing and dropping a trailing dot; a user part or a look-alike name gets nothing.
+A GitLab of your own is allowed only when you name it in `GITLAB_HOST` (for example
+`GITLAB_HOST=gitlab.corp.test`); a project's own files cannot name it. Any other host that looks
+like GitLab gets no request at all, and Anka says how to allow it. A redirect is refused. A Bitbucket Cloud repository reads and reviews its pull requests the same
+way, with `BITBUCKET_TOKEN`. An Azure DevOps repository (dev.azure.com) does the same with `AZURE_DEVOPS_TOKEN`
+(a personal access token; it is sent as Basic authentication, only to Azure).
+
 ### Reviewing a branch or a pull request
 
 `anka review` reads the change and prints its findings: the file, the line, how severe it is,
@@ -1378,6 +1396,51 @@ remain. The exit code is 1 while an important finding remains.
 
 `--fix` does not work with `--pr` or `--comment`, and it refuses when a file named by a finding
 has uncommitted changes. `--json` adds a `fix` object, and each finding has a `fixed` flag.
+
+### Scanning the whole project
+
+`anka scan` (or "check the whole project for security problems" in the console) reads every text file of the project and reports what the rules find: shell commands
+built from strings, SQL built from strings, unsafe deserialising, disabled certificate checks,
+weak random values named as secrets, keys written into files, paths made from input, and open file
+permissions. Each finding shows its severity, rule, file, line and the line itself, worst first.
+Then the model reads each place with the function around it, one question per place, and says
+whether it is real and why. A real place gets one test from the model, and only a failing test
+with its marker proves it, as in `anka review`. `--no-model` keeps the rules alone, `--budget N`
+(20 by default) is the most questions a scan asks, and a scan that stops keeps its judgements: the
+next run judges only what is left. Proven findings come first. `--json` prints the list. The exit
+code is 0 unless you ask for `--exit-code`. The state is kept in
+the git directory after each file, so a scan that stops can go on, and a file that did not change
+is not read again. The files are only read, never run.
+
+### Merging a pull request
+
+`anka merge 42`, `/merge 42`, or "merge pull request 42" merges pull request 42, and only that one. It reads the pull request from GitHub
+first: it must be open, not a draft, approved, with every check passed and the branch clean. If
+any of that is missing, it says which and merges nothing. Otherwise it asks once, showing the title, branch and target, and merges with the method the
+repository allows (merge, squash or rebase; yours first) and `--match-head-commit`, so a branch that moved since it was read is refused. It never forces,
+never uses an admin right, and never deletes a branch. An unattended run never merges.
+
+### Reading a review in order
+
+`anka review-guide` lists the files of this branch against `--base` in the order to read them:
+a file that imports another changed file comes after it, so a definition is read before its use.
+Relative imports count too, inside a package. JavaScript and TypeScript count only relative
+imports such as `./lib`, with their usual extensions and `index` files. Other files come after the
+code files, in path order. Each file shows `Seen` or `New`. In the console, `/guide` does the same,
+and a sentence such as "walk me through the changes" starts it.
+
+`anka review-guide --mark lib.py` (or `/guide mark lib.py`) remembers a file as seen. The memory is
+kept in the git directory of the project (`git rev-parse --git-path`, so a worktree has its own),
+not in the files, and a file that changes
+after it was marked shows as `New` again. Outside a git repository the command says so and stops.
+
+Each security finding (a check named `security`) is labelled `proven` or `guess`. The model
+writes one test for it; the test runs in the sandbox on a copy of the project, and only a failing
+assertion with the finding's marker proves it, and only when the test ran the finding's own line,
+or the function that holds it (a small trace records this). A test that replaces what it checks or
+writes files is refused. A finding in a file that is not Python stays a guess. A test that does not reach its assertion is retried
+once with its error, then the finding stays a guess. Pull requests from others, and machines without
+a sandbox, get guesses only: nothing is run. A guess never blocks anything.
 
 ### Reviewing pull requests in GitHub Actions
 
@@ -1431,6 +1494,42 @@ jobs:
   `fork` job says so. Nothing is worked around.
 - The job can read the code and write comments, nothing else: `contents: read` and
   `pull-requests: write`. It never approves, requests changes, or merges.
+
+To review only the pull requests that get a label, use this workflow instead; the label is
+`anka-review`. It starts once, when the label is added, not from a comment:
+
+```yaml
+name: Anka review on label
+on:
+  pull_request:
+    types: [labeled]
+concurrency:
+  group: anka-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  review:
+    if: github.event.label.name == 'anka-review' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+      - uses: th3n3xtg3n3ration/anka-code@v0.38.0
+        with:
+          pull-request: ${{ github.event.pull_request.number }}
+          model: openrouter/free
+          budget: "2"
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+```
+
+Only the label named `anka-review` starts it; another label, or a pull request from a fork,
+does nothing. The same rules as above hold: the base branch is read, and nothing is approved or merged.
 - `budget` is the most USD one run may spend. A run over its budget stops with an error.
 - A newer run for the same pull request cancels the older one. A run that finds the same
   problems again posts nothing new, because the comments it made carry a hidden marker.

@@ -42,7 +42,7 @@ from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
-from anka import __version__
+from anka import __version__, merge_pr, scan_model
 from anka.agent import Agent, TurnReport, choices, context_view, point, properties, specs, trust
 from anka.agent.danger import ADMIN_LINE, started_as_admin
 from anka.agent.documents import find_documents
@@ -162,10 +162,12 @@ from anka.execution.validation import (
 from anka.execution.worker import TaskWorker
 from anka.gateway import EFFORTS, AIGateway, TaskUsage, free, ledger, resolve_default_model
 from anka.gateway.router import FREE_MODEL, ROLE_LABELS, endpoint_models, save_model
-from anka.github import read_failed_checks
+from anka.github import GitHubError, read_failed_checks
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
 from anka.models.adapters.local_ollama import list_local_models
 from anka.pull_comments import read_pull_comments
+from anka.review_guide import guide_lines
+from anka.review_pr import ReviewError
 from anka.screen.live import LiveWatch
 from anka.workspace import config_root
 
@@ -1603,6 +1605,62 @@ class AnkaInteractiveShell:
             self.console.print(f"[red]{escape(str(exc))}[/red]")
             return
         self.console.print(f"[dim]{t('Anka Desktop is opening.')}[/dim]")
+
+    async def _command_scan(self, argument: str) -> None:
+        # The rules first, then the model judges each place within its budget; proven on top.
+        words = argument.lower().split()
+        no_model = any(word in {"--no-model", "no-model"} for word in words)
+        try:
+            found = await asyncio.to_thread(
+                scan_model.run_scan, self.root_path, use_model=not no_model
+            )
+        except (GitHubError, ReviewError) as exc:
+            raise RuntimeError(str(exc)) from exc
+        if not found:
+            self.console.print(f"[dim]{t('No findings in the rules.')}[/dim]")
+            return
+        for item in found:
+            label = "proven" if item.proven else item.verdict or "rule"
+            self.console.print(
+                f"{item.severity:<6} {label:<8} {item.rule} {item.path}:{item.line}  {item.text}",
+                markup=False,
+                highlight=False,
+            )
+            if item.why:
+                self.console.print(f"       {item.why}", markup=False, highlight=False)
+
+    async def _command_merge(self, argument: str) -> None:
+        # Names a pull request; the one question shows its title, branch and target first.
+        words = argument.lower().split()
+        numbers = [word.lstrip("#") for word in words if word.lstrip("#").isdigit()]
+        methods = [word for word in words if word in merge_pr.METHODS]
+        if len(numbers) != 1 or len(methods) > 1:
+            raise RuntimeError(t("Usage: {usage}", usage="/merge NUMBER [merge|squash|rebase]"))
+        try:
+            plan = await asyncio.to_thread(
+                merge_pr.prepare, self.root_path, int(numbers[0]), methods[0] if methods else None
+            )
+        except (GitHubError, merge_pr.MergeError) as exc:
+            raise RuntimeError(str(exc)) from exc
+        if plan.reasons:
+            raise RuntimeError("; ".join(plan.reasons))
+        if not await self._yes(plan.question):
+            self.console.print(f"[dim]{t('Not merged.')}[/dim]")
+            return
+        try:
+            verdict = await asyncio.to_thread(merge_pr.perform, self.root_path, plan)
+        except GitHubError as exc:
+            raise RuntimeError(str(exc)) from exc
+        self.console.print(verdict.reason, markup=False, highlight=False)
+
+    async def _command_guide(self, argument: str) -> None:
+        # The reading order of this branch, and marks: the reader's memory is in the git folder.
+        try:
+            lines = await asyncio.to_thread(guide_lines, self.root_path, argument.split())
+        except (GitHubError, ReviewError) as exc:
+            raise RuntimeError(str(exc)) from exc
+        for line in lines:
+            self.console.print(line, markup=False, highlight=False)
 
     async def _command_diff(self, _argument: str) -> None:
         status = self._git("status", "--short")

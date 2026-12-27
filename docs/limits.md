@@ -27,6 +27,15 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.38.
 | Sub-agents | At most six per request. A local model works on their tasks one after the other. |
 | `/goal` | The command runs in the sandbox, so it cannot need the network. Anka notices when the work changed the script that the command starts, but not what that script reads in turn. |
 | `anka review` | Only committed changes, up to 150,000 characters of diff. Tried with stand-ins for GitHub, not yet on real pull requests. |
+| `anka review-guide` | Orders Python files by their imports, and JavaScript or TypeScript by relative imports found with a pattern (a comment can match); other languages keep path order. Not tried on a real pull request. |
+| Proof of a security finding (`anka/review_proof.py`) | Wired into `anka review` and `/review`: a finding is `proven` or `guess`. Only for a branch review; a pull request from others is never run. Only Python lines are traced; other files stay guesses. Not tried with a real model yet. |
+| Label review | The label workflow is written and tested as a file; it has not run on GitHub yet. |
+| `anka merge` | Only GitHub, through the GitHub CLI; not yet tried on a real pull request. A branch GitHub does not call clean is never merged, UNSTABLE included. |
+| `anka scan` | The model judges each place once, and a real one may get a proof test. Patterns look at one line, so a finding can be a false alarm; a model can be wrong either way. Not tried against a large real project or a real model. |
+| Code hosts (`anka/code_host.py`) | GitHub through its CLI, as before. GitLab: read a merge request and post a review, against a stand-in server only; not tried against gitlab.com. The token is read from `GITLAB_TOKEN` only, not from the key store. A GitLab of one's own is named only in `GITLAB_HOST`; the settings file is not read for it yet. Bitbucket and Azure: see their rows. |
+| Bitbucket (`anka/host_bitbucket.py`) | Not tried against the real service. Reads and reviews a pull request; each comment is a separate comment, not one review; no merge. The token comes from `BITBUCKET_TOKEN` only. |
+| Azure DevOps (`anka/host_azure.py`) | Not tried against the real service. Reads and reviews a pull request as threads; no merge; the organization address is dev.azure.com only (no older visualstudio.com addresses are tested). The token comes from `AZURE_DEVOPS_TOKEN` only. |
+| GitLab (`anka/host_gitlab.py`) | Not tried against the real service. Only reviews and reads a merge request; no merge, no issues, no CI. |
 | `anka acp` | Not tried in a real editor yet. |
 | Notes | Kept by the path of the project, so a moved project starts without them. Anka 0.32 and older drop the notes that carry a proof when they write the file. |
 | `/when` | Works only while the console is open, and ends after 24 hours or 20 starts. It cannot watch web addresses. A command to watch needs the sandbox. |
