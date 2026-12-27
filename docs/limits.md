@@ -88,7 +88,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.38.
 | `anka usage` | Requests that fail or are stopped midway are not counted, although a provider may bill them. It is no invoice. |
 | Own model servers | They count as free unless you state their prices, so a budget does not stop them. |
 | A killed `anka work` | A worker whose process has gone is recognized at once; a pid that another program has since taken looks alive until the 60-second heartbeat runs out. |
-| Plan comments | Steps are the numbered lines of the plan, so a plan without numbers gets only comments on the whole plan. A comment typed while the plan is being made again waits for that turn to end. The comment-and-go is in the console only; the desktop window does not offer it yet. A plan's comments are kept in memory, so they are lost when the console closes. |
+| Plan comments | Steps are the numbered lines of the plan, so a plan without numbers gets only comments on the whole plan. A comment typed while the plan is being made again waits for that turn to end. The desktop window and editors (ACP) keep a plan in memory too: a restart loses it. Their go is the same rule as the console's, and the window shows only one button under a finished plan. |
 
 ## The sandbox on Windows
 

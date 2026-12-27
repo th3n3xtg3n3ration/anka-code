@@ -300,6 +300,10 @@ plan its numbered steps are listed, and the box waits for you:
 A go holds only for the plan on the screen: a plan that changed after it needs a new go.
 Switching the mode with `/mode` or Shift+Tab drops an open plan without any work.
 
+The desktop window and editors (ACP) work the same way. Under a finished plan the window shows
+one "Carry out" button, which sends `go`; in an editor, the message `go`, `başla` or `uygula`
+does it. A comment is any other message.
+
 ### Finding and going on with conversations
 
 `!command` runs on your terminal, as before, so editors and other full-screen programs work; its output

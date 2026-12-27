@@ -27,7 +27,7 @@ from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
 from anka import __version__
-from anka.agent import Agent, AgentEvents, Approval, Decision, ToolOutcome
+from anka.agent import Agent, AgentEvents, Approval, Decision, ToolOutcome, plan_comments
 from anka.agent.hooks import Hooks
 from anka.agent.images import MAX_IMAGE_BYTES, MAX_IMAGES, media_type
 from anka.agent.mcp import PREFIX, McpHub
@@ -134,6 +134,10 @@ class Session:
     programs: Programs
     mcp: McpHub
     mode: str = "ask"
+    # The mode that plan mode was entered from; a go returns to it.
+    before_plan: str = "ask"
+    # The plan of the last plan turn, waiting for comments or the go.
+    plan: Optional[plan_comments.OpenPlan] = None
     # The prompt in progress, and whether the editor asked to stop it.
     task: Optional["asyncio.Future[None]"] = None
     cancelled: bool = False
@@ -940,7 +944,11 @@ class Server:
         return session
 
     def switch(self, session: Session, mode: str, tell: bool = True) -> None:
-        """Change the mode, also of the work in progress."""
+        """Change the mode, also of the work in progress. Leaving plan mode drops an open plan."""
+        if mode == "plan" and session.mode != "plan":
+            session.before_plan = session.mode
+        if mode != "plan":
+            session.plan = None
         session.mode = mode
         if session.agent.turn is not None:
             session.agent.turn.mode = mode
@@ -969,8 +977,34 @@ class Server:
         request, images = read_prompt(params.get("prompt"), session.root)
         session.choice = _choice(params)
         session.cancelled = False
+        if session.plan is not None:
+            request, images = self._plan_message(session, request, images)
         session.task = asyncio.ensure_future(self._turn(session, number, request, images))
         return PENDING
+
+    def _plan_message(
+        self, session: Session, text: str, images: List[Dict[str, str]]
+    ) -> Tuple[str, List[Dict[str, str]]]:
+        """While a plan waits: "go" carries it out in the mode from before; any other message is a
+        comment that makes the plan again. The same rule as in the console."""
+        plan = session.plan
+        assert plan is not None
+        if text.strip().lower() in plan_comments.GO_WORDS - {""}:
+            session.plan = None
+            plan.approve()
+            if not plan.may_run():
+                raise Refused(
+                    INVALID_REQUEST,
+                    t("The plan changed after your go, so nothing was carried out. Say go again"),
+                )
+            self.switch(session, plan.return_mode)
+            return "Carry out the plan.", []
+        step, body = plan_comments.parse_comment(text)
+        try:
+            plan.add(step, body)
+        except ValueError as exc:
+            raise Refused(INVALID_PARAMS, str(exc)) from exc
+        return plan.request(), images
 
     async def _turn(
         self, session: Session, number: Any, request: str, images: List[Dict[str, str]]
@@ -982,6 +1016,10 @@ class Server:
             model = session.choice or await asyncio.to_thread(self._model)
             report = await session.agent.run(request, model=model, mode=session.mode, images=images)
             session.events.check(check="cost", cost_usd=float(report.usage.cost_usd))
+            if session.mode == "plan" and report.text and report.status == "done":
+                session.plan = plan_comments.OpenPlan(report.text, session.before_plan)
+                update = {"sessionUpdate": "anka_plan_ready"}
+                self.notify("session/update", {"sessionId": session.id, "update": update})
             stored = session.agent.sessions.get_or_create_session().session_id
             session.events.check(check="session", id=stored)
             if report.choices:

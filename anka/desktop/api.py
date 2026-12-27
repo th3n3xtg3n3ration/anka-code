@@ -1526,6 +1526,8 @@ class Api:
         elif kind == "current_mode_update" and isinstance(update.get("currentModeId"), str):
             mode = update["currentModeId"]
             self._emit({"type": "mode", "conversation": identity, "mode": mode})
+        elif kind == "anka_plan_ready":  # A plan of the last plan turn waits for the go.
+            self._emit({"type": "planned", "conversation": identity})
 
     # Views of a project -----------------------------------------------------
 
