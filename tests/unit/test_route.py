@@ -574,9 +574,17 @@ def test_what_the_model_leaves_out_is_found_or_asked(text, answers, expected):
         ("split this file", ["parts", "file"], None),
         ("back up my settings", ["backup", "console"], ("backup", "")),
         ("show your log", ["log", "console"], ("log", "")),
+        ("answer shorter from now on", ["style", "console", "short"], ("style", "short")),
+        ("explain this function", ["style explain", "code"], None),
+        ("look after pull request 12", ["follow", "console", "start"], ("follow", "12")),
+        ("stop following the pull request", ["loop_stop", "console", "stop"], ("follow", "stop")),
+        ("stop the timer", ["loop_stop", "console"], ("loop_stop", "")),
+        ("are our packages safe?", ["packages", "console"], ("packages", "")),
+        ("update the packages", ["packages", "code"], None),
+        ("show the shortcuts", ["shortcuts", "console"], ("shortcuts", "")),
     ],
 )
-def test_hooks_parts_backup_and_log_start_from_a_sentence(text, answers, want):
+def test_newer_actions_start_from_a_sentence(text, answers, want):
     assert asyncio.run(route.route(Answers(*answers), SMALL, text)) == want
 
 

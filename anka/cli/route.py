@@ -18,6 +18,7 @@ from typing import Any, Callable, Collection, Dict, Optional, Tuple
 from anka.agent.engine import THINKING
 from anka.agent.hooks import EVENTS
 from anka.agent.specs import NAME as SPEC_NAME
+from anka.agent.styles import BUILT_IN
 from anka.cli import actions, language
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS
 from anka.cli.settings import leaves
@@ -53,6 +54,8 @@ diff - show what has changed in the files
 commit - commit the changes that are there
 pr - open a pull request
 ci - look at the failed checks on GitHub and fix them
+follow - keep looking after a pull request: repair it each time its checks fail or a comment comes; add stop to end that: follow stop
+packages - look whether the packages this project uses are fake, unsafe or have known holes
 comments - deal with the review comments of a pull request
 usage - tokens and money spent
 desktop - open the Anka Desktop window, with its projects, conversations and changes
@@ -93,7 +96,10 @@ copy_code - copy only the code of the last answer; never files
 export - save the conversation as a file
 language - change the console's language; add its code: language de
 theme - change the console's colors
-effort - think more or less; add low, medium, high or off: effort high
+style - how all your answers are worded from now on; add short, explain, teach or off: style short
+shortcuts - show the keyboard shortcuts of this console
+statusline - choose what the line under the input box shows
+effort - you, the agent, shall think harder, longer or less; add low, medium, high or off: effort high
 model - use another model
 recipe - run a saved recipe, or show which there are; add its name if it is said: recipe release
 recipe_new - write a new recipe, a plan of steps that can be run again
@@ -139,6 +145,13 @@ what is waiting in the queue? -> queue_list
 tell me when the checks are through -> watch
 12 numaralı PR'a yorum gelince haber ver -> watch
 when schema.sql changes, update the docs -> watch_do
+look after pull request 7 and repair it until it is merged -> follow
+çekme isteğini artık takip etme -> follow stop
+are our packages safe? -> packages
+update the packages -> none
+keep your answers short from now on -> style short
+bundan sonra adım adım öğreterek anlat -> style teach
+explain this function step by step -> none
 are your notes still right? -> memory_check
 bu konuşma kaydedilmesin -> private
 throw away the chat about the login page -> delete_chat login
@@ -251,6 +264,16 @@ notify - how the end of long work is told
 agents.at_once - how many sub-agents work at the same time
 stay_awake - keep the computer awake
 none - another setting, or none of these"""
+ASK_STYLE = """A user says how a coding agent shall word its answers from now on. Which way is it?
+short - brief, few words. In Turkish: kısa
+explain - with reasons, saying why. In Turkish: neden, sebep
+teach - as a teacher, step by step. In Turkish: öğret, adım adım
+off - normal again, as before, no special way. In Turkish: normal, eskisi gibi
+Reply with one word."""
+ASK_FOLLOW = """A user talks about a pull request that a coding agent looks after. What do they want?
+start - look after it, follow it, watch it, repair it
+stop - end that: no longer follow it. In Turkish: bırak, durdur, artık takip etme
+Reply with one word: start or stop."""
 SETTINGS = (
     "budget.max_usd_per_task",
     "effort",
@@ -278,6 +301,16 @@ Reply with one word: work or file."""
 CHECK_OWN = """A user typed a request to a coding agent called Anka. Whose {what} is it about?
 console - that of the agent itself: Anka's or the agent's own
 code - that of the user's program, server, database or files, or how such a thing is made in code
+Reply with one word: console or code."""
+
+CHECK_PACKAGES = """A user typed a request to a coding agent about packages or libraries. What do they want?
+console - to know whether the packages the project uses are safe, real, or have known holes
+code - anything else: to install, update, remove, choose, write or explain a package
+Reply with one word: console or code."""
+
+CHECK_STYLE = """A user typed a request to a coding agent. What is it about?
+console - the way the agent talks: all its answers from now on shall be short or long, give reasons, teach, or be as before. In Turkish: cevapların, bundan sonra, anlat
+code - one explanation or text now, or the user's own code, page or data
 Reply with one word: console or code."""
 
 CHECK_RECIPE = """This coding agent has recipes: saved plans of steps that it can run again. In Turkish: tarif. A user typed a request to it. What is it about?
@@ -314,7 +347,7 @@ MODEL_ARGUMENT = frozenset(
         "setting",
         "logout",
     }
-    | {"undo_number", "resume_from"}
+    | {"undo_number", "resume_from", "style", "follow"}
 )
 USER_WORDS = frozenset(
     {"plan", "recipe_new", "helper_new", "queue_add", "remember", "side"} | {"parts", "hook_new"}
@@ -365,6 +398,8 @@ def _choice(*words: str) -> Dict[str, Any]:
 
 ASK_ARGUMENT = {
     "helper": (ASK_HELPER, _choice("task", "question")),
+    "style": (ASK_STYLE, _choice(*BUILT_IN, "off")),
+    "follow": (ASK_FOLLOW, _choice("start", "stop")),
     "find": (
         ASK_WORDS,
         {
@@ -503,6 +538,12 @@ def build(
             return None
     elif name == "effort":
         argument = argument.lower() if argument.lower() in EFFORTS else ""
+    elif name == "style":
+        argument = argument.lower() if argument.lower() in (*BUILT_IN, "off") else ""
+    elif name == "follow":  # The number stands in the request itself.
+        numbers = re.findall(r"(?<![\w.])#?(\d+)(?![\w.]*\w)", text)
+        ends = argument.lower() == "stop"
+        argument = "stop" if ends else numbers[0] if len(numbers) == 1 else ""
     elif name == "comments":
         argument = argument if argument.lstrip("#").isdigit() else ""
     elif name == "queue_cancel" and not argument.isdigit():
@@ -567,7 +608,7 @@ def _meaning(name: str) -> str:
     return found[1].partition("; add ")[0] if found else actions.ACTIONS[name].when or name
 
 
-def _is_console(reply: str, answers: Tuple[str, str] = ("console", "code")) -> bool:
+def _is_console(reply: str, answers: Tuple[str, ...] = ("console", "code")) -> bool:
     """Whether the second answer is the first word; one that names both, or neither, is not."""
     words = re.findall(rf"\b(?:{'|'.join(answers)})\b", THINKING.sub("", reply or "").lower())
     return bool(words) and set(words) == {answers[0]}
@@ -618,8 +659,13 @@ def _named_helper(picked: Tuple[str, str], text: str, names: Collection[str]) ->
     return "helper", name  # Whether it should work or be looked at is asked next.
 
 
-def _argument(reply: str) -> str:
+def _argument(name: str, reply: str) -> str:
     """The argument out of the answer to one of ``ASK_ARGUMENT``: words, or a key and its value."""
+    said = ASK_ARGUMENT[name][1]["properties"].get("answer")
+    if said:  # One of these words, in JSON or alone.
+        return next(
+            (word for word in said["enum"] if _is_console(reply, (word, *said["enum"]))), ""
+        )
     answer = json.loads(THINKING.sub("", reply or "").strip())
     if "words" in answer:
         return " ".join(str(answer["words"]).split())
@@ -631,6 +677,7 @@ def _second_question(name: str) -> str:
         words = {"backup": "settings, conversations or backup", "log": "log or errors"}
         return CHECK_OWN.format(what=words[name])
     own = {"hooks": CHECK_HOOKS, "hook_new": CHECK_HOOKS, "parts": CHECK_PARTS}
+    own |= {"packages": CHECK_PACKAGES, "style": CHECK_STYLE}
     own |= {"why": CHECK_WHY, "find": CHECK_FIND, "logout": CHECK_LOGOUT}
     if name in own:
         return own[name]
@@ -673,6 +720,9 @@ async def route(
         names = await asyncio.to_thread(helpers) if helpers and NAMED["helper"].search(text) else ()
         if _only(text, names):
             picked = ("helper", "")
+        # "Stop following the pull request" sounds like the end of a timer or a watch.
+        if picked and picked[0] in ("loop_stop", "watch_stop") and PULL.search(text):
+            picked = ("follow", "stop")
         about_hooks = NAMED["hook"].search(text) and not (
             picked and picked[0] == "hooks" and picked[1].startswith(("off ", "on "))
         )
@@ -715,7 +765,7 @@ async def route(
                 about = _is_console(response.text, ("question", "task"))
                 picked = ("helper_show" if about else "helper", picked[1])
             else:
-                picked = (picked[0], _argument(response.text))
+                picked = (picked[0], _argument(picked[0], response.text))
     except Exception:
         return None
     tests_text = ""

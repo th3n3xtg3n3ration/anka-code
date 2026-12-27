@@ -3,6 +3,26 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.37.0 (2026-12-27)
+
+New for you:
+
+- **Your pull request is looked after until it is merged.** Say "look after pull request 12", or `/pr follow`.
+  Anka repairs failed checks and answers new review comments with commits on that branch, five rounds at most
+  and within your budget. It never merges and never forces, and pushes only its own commit: when you worked
+  there meanwhile, or the repair changes what GitHub runs, it waits for you.
+- **Fake packages are caught before they are installed.** `requets` instead of `requests` is always asked
+  about, also with `npx` and `uvx`, and in manifest files. Nothing is sent for it. "Are our packages safe?", or
+  `/packages`, asks osv.dev for known holes after your yes.
+- **Word, Excel and PowerPoint files are read** as text, with headings, tables, formulas and dates; drop
+  them on the window or name them in a request.
+- **Notebooks as cells.** Anka reads and changes a Jupyter notebook cell by cell, adds cells, and the diff
+  shows the cells instead of JSON.
+- **Answers the way you like them.** "Answer shorter from now on", or `/style short`, `explain`, `teach`, or a
+  file of your own.
+- **Your keys and your status line.** `/keys` shows the shortcuts, which your settings change; `/statusline`
+  chooses what stands under the input box.
+
 ## 0.36.0 (2026-12-27)
 
 New for you:

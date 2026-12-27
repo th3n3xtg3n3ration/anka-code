@@ -60,6 +60,9 @@ ACTIONS: Dict[str, Action] = {
     "review": Action("/review", "", WORK, "find bugs: branch, focus", True),
     "commit": Action("/commit", "", WORK, "commit changes: hint", True),
     "pr": Action("/pr", "", WORK, "open pull request: hint", True),
+    # Asks by itself, whoever starts it; so does the look at the packages.
+    "follow": Action("/pr", "follow ", SHOW, "repair PR until merged: number, stop", True),
+    "packages": Action("/packages", "", SHOW, "unsafe packages"),
     "ci": Action("/ci", "", WORK, "fix failed checks"),
     "comments": Action("/comments", "", WORK, "review comments: number", True),
     "init": Action("/init", "", WORK, "write AGENTS.md"),
@@ -84,6 +87,9 @@ ACTIONS: Dict[str, Action] = {
     "unsummarize": Action("/unsummarize", "", ASK, "undo the summary"),
     "rename": Action("/rename", "", WORK, "title conversation: title", True),
     "language": Action("/language", "", WORK, "console language: code", True),
+    "style": Action("/style", "", WORK, "answers: short, explain, teach, off", True),
+    "shortcuts": Action("/keys", "", SHOW, ""),
+    "statusline": Action("/statusline", "", SHOW, ""),
     "theme": Action("/theme", "", WORK, "colors: name", True),
     "effort": Action("/effort", "", WORK, "effort: low, medium, high, off", True),
     "export": Action("/export", "", WORK, "save as Markdown"),
@@ -171,6 +177,8 @@ def problem(name: str, argument: str) -> str:
         return "copy takes nothing, code, or how many answers back"
     if name == "point" and argument != "again" and len(argument.split()) < 2:
         return "point needs the page and a CSS selector, such as index.html button.save"
+    if name == "follow" and argument not in ("", "stop") and not argument.isdigit():
+        return "follow takes the number of a pull request, or stop"
     if name == "undo_number" and not argument.isdigit():
         return "undo_number takes the number of a request, 1 for the latest"
     if name == "resume_from" and argument not in ("claude", "codex"):

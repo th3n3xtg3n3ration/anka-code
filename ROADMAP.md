@@ -107,26 +107,26 @@ not read, and Cursor, Windsurf, Antigravity, Devin and Gemini CLI are still to b
 
 | | Meaning | Features |
 | --- | --- | --- |
-| ✅ | Anka has it. | 174 |
-| 🔧 | Anka has it, theirs is better: improve. | 64 |
-| 🔨 | Being written. | 4 |
-| ⬜ | Open: to be built, and one step further than theirs. | 44 |
+| ✅ | Anka has it. | 181 |
+| 🔧 | Anka has it, theirs is better: improve. | 62 |
+| 🔨 | Being written. | 3 |
+| ⬜ | Open: to be built, and one step further than theirs. | 40 |
 | ➖ | Not now, with the reason. | 72 |
 
 What comes first, by its worth for one developer:
 
 1. A window that installs and updates itself, and stays reachable when it is closed.
-2. A pull request followed until it is merged, on your one word.
-3. Watching that starts with the computer, without a terminal left open.
+2. Watching that starts with the computer, without a terminal left open.
+3. A review of a pull request that starts by itself when you ask for it once.
 
 <details>
-<summary><b>Install, update, always on</b> · ✅ 15, 🔧 6, ⬜ 4, ➖ 5</summary>
+<summary><b>Install, update, always on</b> · ✅ 15, 🔧 7, ⬜ 3, ➖ 5</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
 | ⬜ | Shows which saved settings are outdated defaults | Kiro Crew | Anka will list saved settings that still hold an old default, so you can keep or update each one. |
 | ⬜ | Runs the agent inside a container | Goose, Hermes, Kiro Crew | Anka will get a container image for a server. A plain install already works inside a dev container. |
-| ⬜ | Writes a log file with adjustable detail | Hermes, Kiro CLI | Anka will write a log file and let you choose how much it records. |
+| 🔧 | Writes a log file with adjustable detail | Hermes, Kiro CLI | `anka log` and `/log` show what Anka wrote down; it will let you choose how much it records. |
 | ⬜ | Starts on its own when the computer starts | Hermes, Kiro Crew | Anka will start its watching at login, so it does not need a terminal left open. |
 | 🔧 | Keeps working when its window is closed | Kiro Crew | Closing the window asks: keep working, stop, or stay; `anka desktop` brings it back. An icon in the menu bar or tray is still to come. |
 | 🔧 | Opens a desktop app that updates itself | Claude Code, Codex, Kiro Crew | Anka has its own window. It will get an installer that updates it, plus pictures, model choice and search. |
@@ -158,25 +158,25 @@ What comes first, by its worth for one developer:
 </details>
 
 <details>
-<summary><b>Console and window</b> · ✅ 22, 🔧 6, 🔨 3, ⬜ 6, ➖ 6</summary>
+<summary><b>Console and window</b> · ✅ 25, 🔧 5, 🔨 2, ⬜ 5, ➖ 6</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
 | 🔨 | Plain text mode for screen readers | Claude Code | Anka will add a plain mode for screen readers. |
 | 🔨 | Draws diagrams in text and opens links | Kiro CLI, Kiro Crew | Anka will draw wide diagrams in characters, and make links in chat open when clicked. |
-| 🔨 | Shows a status line you can set | Claude Code | Anka will let you choose the fields in its status line, and show progress in the terminal. |
+| ✅ | Shows a status line you can set | Claude Code | `/statusline` picks what the line under the box shows: model, branch, cost, context. |
 | ⬜ | Shows changes with a chosen diff tool | Kiro CLI | Anka will let you name your own diff tool; its coloured diff stays the default. |
 | ⬜ | Opens the assistant from any app with a key | Kiro Crew | Anka will add a system-wide key that opens a panel over the current app, to type or speak a request. |
-| ⬜ | Lets you change keyboard shortcuts | Amp, Claude Code, Codex and 3 more | Anka will let you set your own keys; vim keys are there already. |
+| ✅ | Lets you change keyboard shortcuts | Amp, Claude Code, Codex and 3 more | `/keys` shows them; your settings change them, also swapped. Vim keys are there as well. |
 | ⬜ | Opens a session from a web link | Claude Code, Kiro Crew | Anka will open a chat or session from an anka:// link with a prompt filled in. |
 | ⬜ | Tidies up a prompt before it is sent | Kilo Code, Kiro Crew | Anka will offer to rewrite a rough request before it is sent. `/plan` is the nearest today. |
 | ⬜ | Shows occasional tips for unused features | Kiro Crew | Anka will show one tip at a time, at most three times each, and no videos. |
-| 🔧 | Attaches files and pictures to a message | Kiro Crew | Anka will add Word, Excel, audio, video and drag-and-drop; today it attaches with @. |
+| 🔧 | Attaches files and pictures to a message | Kiro Crew | Pictures, PDF, Word, Excel and PowerPoint attach with @ or by dropping them; audio and video are to come. |
 | 🔧 | Holds notices back during set hours | Kiro Crew | Anka will add quiet hours; until then notices can be turned off only in settings. |
-| 🔧 | Previews tables, notebooks and Office files | Kiro Crew | Anka will add table copy and Office and notebook previews; it shows coloured diffs today. |
+| 🔧 | Previews tables, notebooks and Office files | Kiro Crew | The diff of a notebook shows its cells; Anka will add table copy and Office previews. |
 | 🔧 | Adds a message while work is running | Amp, Grok Build, Hermes and 5 more | Enter while Anka works adds to the request. Anka will let you choose steer or wait, and reorder. |
 | 🔧 | Gives several answers to compare | Kiro Crew | `/retry` asks again, and `/fork` and `/ways` compare; Anka will keep answer variants in place. |
-| 🔧 | Picks a named style for replies | Claude Code, Pi | Anka will add named reply styles; until then, say how to answer, or put it in your instructions file. |
+| ✅ | Picks a named style for replies | Claude Code, Pi | `/style short`, `explain`, `teach`, or a file of your own; "answer shorter from now on" is enough. |
 | ✅ | Runs a shell command and shares its output | Kiro CLI, Kiro Crew, OpenCode and 1 more | `!!command` runs it and shows the output; press Tab and the model gets it with your next request, secrets hidden. |
 | ✅ | Sends a screenshot the model can read | Codex, Kiro Crew | Pictures come with @, Ctrl+V or a dropped path, and in the window by drop, paste or a button. |
 | ✅ | Shrinks big screenshots so they fit | OpenCode | macOS does it by itself; Linux and Windows with Pillow. Place data in the picture is left out then. |
@@ -240,7 +240,7 @@ What comes first, by its worth for one developer:
 </details>
 
 <details>
-<summary><b>Tools and code understanding</b> · ✅ 13, 🔧 2, ⬜ 5, ➖ 1</summary>
+<summary><b>Tools and code understanding</b> · ✅ 14, 🔧 2, ⬜ 4, ➖ 1</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
@@ -248,7 +248,7 @@ What comes first, by its worth for one developer:
 | ⬜ | Runs several tool calls from one small program | Claude Code, Goose, OpenCode | Anka will let the model batch several tool calls into one small script, instead of one call at a time. |
 | ⬜ | Tests the agent against fixed replies | Kiro Crew | Anka will offer its scripted test model, with fixed replies, for scheduled scripts too. |
 | ⬜ | Works on several folders in one conversation | Cline | Anka will let one conversation cover several folders; today each conversation uses one folder. |
-| ⬜ | Reads and edits notebooks cell by cell | Cline, Kilo Code | Anka will read and edit notebooks by cell; today a notebook is seen as raw JSON. |
+| ✅ | Reads and edits notebooks cell by cell | Cline, Kilo Code | Anka reads a notebook as its cells, edits and adds them, and shows the cells in the diff. |
 | ✅ | Picks the edit format that suits each model | Aider | Four formats were measured with three small models; one was best for all, so Anka uses that one and made it more forgiving. |
 | 🔧 | Changes several files in one step | OpenCode | Anka applies several edits to a file all or none; it will add changes to many files in one call. |
 | 🔧 | Finds and rewrites code by its shape | Kiro CLI | Anka searches by text or pattern; it will add search and rewrite by the shape of the code. |
@@ -299,15 +299,15 @@ What comes first, by its worth for one developer:
 </details>
 
 <details>
-<summary><b>Tests, review, Git and GitHub</b> · ✅ 11, 🔧 2, ⬜ 3, ➖ 1</summary>
+<summary><b>Tests, review, Git and GitHub</b> · ✅ 13, 🔧 1, ⬜ 2, ➖ 1</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
 | ⬜ | Reviews pull requests when asked or automatically | Codex | Anka will start a pull request review when a label is added, not from a comment mention. |
 | ⬜ | Reviews changes on other code hosting sites | Claude Code, Codex, Kilo Code | Anka works with GitHub only today; it will add other code hosts such as GitLab, Bitbucket and Azure. |
-| ⬜ | Checks new packages for known holes and look-alike names | Cline | Anka does not check new packages today; it will check for known holes and look-alike names. |
+| ✅ | Checks new packages for known holes and look-alike names | Cline | A look-alike is asked about before it is installed, always; known holes from osv.dev when you turn that on, or with `/packages`. |
 | 🔧 | Scans the whole project for security problems | Claude Code, Codex | Anka has `/review` and its own checks; it will add a security scan of the whole project. |
-| 🔧 | Follows a pull request until it is merged | Claude Code | Anka has `/ci`, `/comments` and `/pr`, each on your word; it will also follow a pull request until it is merged. |
+| ✅ | Follows a pull request until it is merged | Claude Code | `/pr follow` repairs failed checks and answers new comments, five rounds at most, and never merges. Not yet tried on a real pull request. |
 | ✅ | Saves each change as a git commit | Aider | Anka commits each change to git automatically, so every edit stays in history. |
 | ✅ | Measures how well agent runs perform | Kilo Code | Anka has `anka bench` to measure agent runs. |
 | ✅ | Runs inside automated build pipelines | Claude Code, Codex | Anka has `anka ci` and `/ci`, plus a GitHub Action for running it in pipelines. |
@@ -391,13 +391,13 @@ What comes first, by its worth for one developer:
 </details>
 
 <details>
-<summary><b>Memory and knowledge</b> · ✅ 8, 🔧 3, ⬜ 1, ➖ 6</summary>
+<summary><b>Memory and knowledge</b> · ✅ 9, 🔧 2, ⬜ 1, ➖ 6</summary>
 
 | | Feature | Seen in | Anka |
 | --- | --- | --- | --- |
 | ⬜ | Searches folders and documents outside the project | Kiro, Kiro CLI, Kiro Crew | Anka searches the project's files as text; it will add folders and documents from outside it. |
 | ✅ | Backs up your settings and memory to one archive | Kiro Crew | `anka backup` leaves keys out. A restore shows what changes, asks for each setting that gives a right, and keeps the state before. |
-| 🔧 | Reads office documents, spreadsheets and slides | Codex, Kiro Crew | Anka reads text and PDF files; it will add Word, Excel and PowerPoint files. |
+| ✅ | Reads office documents, spreadsheets and slides | Codex, Kiro Crew | Word, Excel and PowerPoint files come as text: headings, tables, formulas, dates, notes. They are never changed. |
 | 🔧 | Keeps your preferences and facts across all projects | Kiro Crew | Anka keeps notes per project and a personal instructions file; it will add notes about you for every project. |
 | 🔧 | Shares team standards and skills through the repository | Amp, Kiro, Qwen Code | Anka's `/remember` writes the project instructions file, kept with Git; notes stay private. It will add a shared skill library. |
 | ✅ | Checks saved notes for duplicates and stale rules | Grok Build, Kiro Crew, Qwen Code | `/memory check` lists notes that are old, doubled or no longer true; nothing goes without your yes. |

@@ -106,6 +106,8 @@ installs what it needs after asking.
 - You see the diff before a file changes. `Shift+Tab` switches to editing freely, or to planning only.
 - Commands run without network, without your credentials, and without access outside the project,
   unless you allow one.
+- A fake package is caught before it is installed: `requets` for `requests` is always asked about, and
+  `/packages` looks for known holes.
 - `anka why app.py:12` names the request behind a line, with its tests and its choices.
 - A project someone else made is asked about before its instructions and skills count.
 - `private_files: [customers, "*.csv"]` names what no model may read, in tools, search, Git and commands.
@@ -125,6 +127,8 @@ installs what it needs after asking.
 - "Tell me when the checks are through" watches without a model, so waiting costs nothing.
 - `anka issue 12` turns a GitHub issue into a tested pull request, `anka ci` repairs failed checks,
   `anka review` reviews a pull request.
+- "Look after my pull request" repairs its failed checks and answers new review comments until it is
+  merged, never merges itself, and pushes only its own commits.
 - `anka phone` shows the work on your phone at home, and stops it. `/away` tells what you missed.
 - Up to four sub-agents take whole tasks at the same time, and others answer questions while the work
   goes on. A fresh copy of the project sets itself up first.
@@ -146,7 +150,7 @@ Plain words are enough for all of this. The commands are there if you like them 
 | Type | To |
 | --- | --- |
 | `fix the failing test` | Ask for anything in your own words |
-| `@src/app.py` · `@shot.png` | Mention a file or a picture |
+| `@src/app.py` · `@shot.png` · `@plan.docx` | Mention a file, a picture, a PDF or an Office file |
 | `!git status` | Run a command yourself |
 | `/plan` | Think a change through before touching files |
 | `/review` · `/commit` · `/pr` | Check your changes, commit them, open a pull request |
@@ -160,6 +164,7 @@ Plain words are enough for all of this. The commands are there if you like them 
 | `/why app.py:12` | See which request wrote a line, and what tested it |
 | `/away` | See what finished and what waits for you |
 | `/remember` | Note something for all later conversations |
+| `/style short` · `/keys` · `/statusline` | Shorter answers, your shortcuts, and the line under the box |
 | `/model` · `/theme` | Choose the model, the colors, and the mascot |
 | `/help` | See everything else |
 

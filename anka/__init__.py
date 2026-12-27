@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Anka Code. Writes code. Runs the tests. Fixes what broke."""
 
-__version__ = "0.36.0"
+__version__ = "0.37.0"
 
 import os
 
