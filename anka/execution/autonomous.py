@@ -48,12 +48,13 @@ from anka.cli.ui.run import RunGuidanceRenderer
 from anka.cli.ui.style import printable
 from anka.cli.ui.task_view import TaskView
 from anka.conversation.session import SessionManager
+from anka.execution import kept
 from anka.execution.behaviour import Difference, behaviour_request
 from anka.execution.changes import FileChange, as_patch, decides_tests, is_test_file
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.followup import LastTask, new_id, recall, remember
 from anka.execution.lane import Lane
-from anka.execution.parking import ParkRequested
+from anka.execution.parking import ParkRequested, conflict_action, edit_action, fingerprint
 from anka.execution.schema import mismatches, read_reply
 from anka.execution.threads import in_thread
 from anka.execution.trajectory import (
@@ -475,6 +476,17 @@ class AutonomousExecutor:
         self.park_unattended = False
         self.grant: Optional[Callable[[Dict[str, str]], bool]] = None
         self.parked: Optional[Dict[str, str]] = None  # What the user must allow, when parked.
+        # Set by the worker: the copy of the task is kept while it waits, see anka/execution/kept.py.
+        self.keep_copy = False
+        self._copy_in_use: Optional[WorkspaceCopy] = None
+        self._kept_request = ""
+        self._kept_steps: List[Dict[str, Any]] = []
+        # Fingerprints of the edits the user said yes to in this task; see _granted.
+        self._approved: List[str] = []
+        # The action that waited for a yes, as the record names it; the resumed run does it again.
+        self._pending: Optional[Dict[str, Any]] = None
+        # The copy of the last kept task, after it ended; see keep_changes_elsewhere.
+        self._last_copy: Optional[WorkspaceCopy] = None
         self.attempts = config.unattended.attempts
         # Takes over from the second attempt on; empty means the same model again.
         self.retry_model = config.unattended.retry_model
@@ -904,6 +916,7 @@ class AutonomousExecutor:
         racer.images, racer.last_outcome = list(self.images), None
         racer._trajectory, racer._plain_view = None, None
         racer.attempts, racer.retry_model, racer.timeout_seconds = 1, "", None
+        racer.keep_copy = False  # Each try has a copy of its own, which is not kept.
         return racer
 
     async def _race(
@@ -1266,12 +1279,14 @@ class AutonomousExecutor:
             model or self.model_name or await asyncio.to_thread(self.gateway.gateway.default_model)
         )
         self._model = model
+        # Only the first try can be resumed: a later try starts from the untouched project.
+        folder = self._kept_folder() if outcome.attempts == 1 else None
         with tempfile.TemporaryDirectory(prefix="anka-task-") as directory:
             scratch = Path(directory).resolve()
             self.view.working("Copying the project")
             async with self.lane.lock:
                 self._copied_at = self.lane.version
-                copy = await in_thread(lambda: WorkspaceCopy(self.root_path, scratch / "work"))
+                copy, record = await in_thread(lambda: self._open_copy(folder, scratch))
             mcp = self._mcp_hub(outcome, copy.root)
             # Nothing the agent keeps for itself outlives the copy.
             agent = Agent(
@@ -1301,18 +1316,201 @@ class AutonomousExecutor:
             agent.model_pinned = bool(self.model_name)
             agent.toolbox.project = self.project
             agent.toolbox.park_unattended = self.park_unattended
-            agent.toolbox.grant = self.grant
+            agent.toolbox.grant = self._granted
             # What the project itself hides may be in a file that the copy does not have.
             agent.toolbox.private += patterns_for(self.project)
             self.validator.project = self.project
             work = self._work_until_it_holds if self.until else self._work_and_test
+            self._copy_in_use = copy if folder is not None else None
+            self._last_copy = copy if folder is not None else self._last_copy
+            self._kept_request = user_prompt
             try:
-                return await work(outcome, agent, copy, user_prompt, model, unattended)
+                request = user_prompt
+                if folder is not None:
+                    request = await self._resumed(copy, record, user_prompt)
+                return await work(outcome, agent, copy, request, model, unattended)
+            except ParkRequested as exc:
+                # The copy and this record stay: the answer goes on in them.
+                if folder is not None:
+                    refusal = exc.refusal
+                    self._pending = {
+                        "kind": str(refusal.get("kind", "")),
+                        "text": str(refusal.get("text", "")),
+                        "path": str(refusal.get("path", "")),
+                    }
+                    self._save_kept()
+                raise
             finally:
+                self._copy_in_use = None
                 agent.toolbox.close()
                 if mcp is not None:
                     outcome.mcp_problems += mcp.problems
                     await mcp.close()
+
+    def keep_changes_elsewhere(self, against_git: Sequence[str] = ()) -> bool:
+        """A task that ends without its changes applied keeps them as the last task of the project,
+        where the next request can build on them. True when there is nothing to keep or it is kept;
+        False when they are too large to keep, and the copy must stay. ``against_git`` names files
+        whose project version moved on: their change is the task's, against its own start."""
+        copy = self._last_copy
+        if copy is None:
+            return True
+        try:
+            changes = copy.changes(against_git=against_git)
+        except RuntimeError:
+            return False
+        if not changes:
+            return True
+        request = self._kept_request or self.task_id
+        answer = self.last_outcome.text if self.last_outcome is not None else ""
+        if not remember(self.root_path, LastTask([request], answer, changes, new_id())):
+            return False
+        self.view.notice(
+            t("The changes of this task are kept: the next request in this project continues them.")
+        )
+        return True
+
+    def _kept_folder(self) -> Optional[Path]:
+        """Where the copy of this task is kept while it waits; None when the copy goes at once."""
+        if not self.keep_copy or not self.task_id:
+            return None
+        return kept.folder_for(self.task_id)
+
+    def _open_copy(
+        self, folder: Optional[Path], scratch: Path
+    ) -> Tuple[WorkspaceCopy, Optional[Dict[str, Any]]]:
+        """A new copy, or the kept one with its record; a kept copy that is gone starts again."""
+        if folder is None:
+            return WorkspaceCopy(self.root_path, scratch / "work"), None
+        kept.prepare(folder)
+        record = kept.load(folder)
+        if record is not None:
+            try:
+                copy = WorkspaceCopy.reopen(self.root_path, folder / kept.WORK, record["base"])
+                return copy, record
+            except RuntimeError:
+                pass
+        if record is not None or (folder / kept.WORK).exists():
+            self.view.notice(
+                t("The kept copy of this task is gone or damaged, so the task starts again.")
+            )
+        kept.discard_work(folder)
+        self._kept_steps, self._approved, self._pending = [], [], None
+        return WorkspaceCopy(self.root_path, folder / kept.WORK), None
+
+    async def _resumed(
+        self, copy: WorkspaceCopy, record: Optional[Dict[str, Any]], user_prompt: str
+    ) -> str:
+        """Take up what the user changed meanwhile, check each kept step again, and say so."""
+        if record is None:  # A new copy: its record is written before the first step.
+            self._save_kept()
+            return user_prompt
+        self.validator.project = self.project
+        self._approved = [str(item) for item in record.get("approved", [])]
+        pending = record.get("pending") or None
+        taken, joined, conflicts = await in_thread(copy.take_up)
+        if joined:
+            self.view.notice(t("Joined with your changes: {files}", files=", ".join(joined)))
+        redo: Set[str] = set()
+        if conflicts:
+            refusal = conflict_action(conflicts)
+            if self._granted(refusal):
+                # The user chose the project's version: the task redoes its part on those files.
+                for relative in conflicts:
+                    copy.take_theirs(relative)
+                redo = set(conflicts)
+                self.view.notice(t("Taken from the project: {files}", files=", ".join(conflicts)))
+            elif self.park_unattended:
+                self.keep_changes_elsewhere(against_git=conflicts)
+                raise ParkRequested(refusal)
+            else:
+                raise RuntimeError(
+                    t(
+                        "{files} changed in the project while the task waited, and the task "
+                        "changed them too. Nothing was overwritten.",
+                        files=", ".join(conflicts),
+                    )
+                )
+        done: List[str] = []
+        undone: List[str] = []
+        kept_steps: List[Dict[str, Any]] = []
+        for item in record["steps"]:
+            if set(item["files"]) & redo:
+                item = {**item, "passed": False}
+            if item["passed"]:
+                files = set(item["files"])
+                changes = [change for change in copy.changes() if change.path in files]
+                report = await self.validator.validate_async(changes) if changes else None
+                item = {
+                    **item,
+                    "passed": report is not None and report.status is ValidationStatus.PASSED,
+                }
+            (done if item["passed"] else undone).append(item["text"] or ", ".join(item["files"]))
+            kept_steps.append(item)
+        self._kept_steps = kept_steps[-kept.MAX_STEPS :]
+        self._pending = None  # It is done again below; a later park says what waits then.
+        self._save_kept()
+        if taken:
+            self.view.notice(t("Taken up from the project: {files}", files=", ".join(taken)))
+        next_step = "finish the task"
+        if redo:
+            next_step = f"do again your changes to {', '.join(sorted(redo))}, then finish the task"
+        elif pending:
+            waited = str(pending.get("path") or pending.get("text") or "")
+            next_step = f"do again what waited for a yes ({waited}), then finish the task"
+        return kept.resume_request(user_prompt, done, undone, next_step)
+
+    def _edit_allowed(self, change: FileChange) -> bool:
+        """An edit that a rule asks about goes on only with a yes to this exact change.
+
+        An unattended run that may park stops with the change, which stays in the copy; the yes
+        is kept with the copy, so that the other edits of the task do not ask again."""
+        refusal = edit_action(change.path, change.before, change.after)
+        if self._granted(refusal):
+            return True
+        if self.park_unattended:
+            raise ParkRequested(refusal)
+        return False
+
+    def _granted(self, refusal: Dict[str, Any]) -> bool:
+        """Whether the user's yes covers this action. The yes to an edit is kept with the copy, so
+        that it holds for that edit in every later run of the task, and for no other."""
+        key = fingerprint(refusal)
+        is_edit = refusal.get("kind") == "edit"
+        if is_edit and key in self._approved:
+            return True
+        if self.grant is None or not self.grant(refusal):
+            return False
+        if is_edit:
+            self._approved = [*self._approved, key]
+            self._save_kept()
+        return True
+
+    def _note_step(self, text: str, changes: List[FileChange], report: ValidationReport) -> None:
+        """One round of the work, with the check it was given, is kept with the copy."""
+        if self._copy_in_use is None:
+            return
+        check = " ".join(report.commands or [])
+        passed = report.status is ValidationStatus.PASSED
+        step = kept.step(text, [change.path for change in changes], check, passed)
+        self._kept_steps = [*self._kept_steps, step][-kept.MAX_STEPS :]
+        self._save_kept()
+
+    def _save_kept(self) -> None:
+        folder = self._kept_folder()
+        if folder is None or self._copy_in_use is None:
+            return
+        try:
+            kept.save(
+                folder,
+                self._kept_request,
+                self._copy_in_use.base,
+                self._kept_steps,
+                self._approved,
+                self._pending,
+            )
+        except OSError as exc:
+            self.view.notice(t("The copy of this task cannot be kept: {exc}", exc=str(exc)))
 
     def _mcp_hub(self, outcome: TaskOutcome, root: Path) -> Optional[McpHub]:
         """The servers an unattended run may use; only those the user named, from the copy."""
@@ -1387,6 +1585,8 @@ class AutonomousExecutor:
             for change in changes:
                 # However the file was changed: nothing a rule protects leaves the copy.
                 verdict = self.policy.edit(change.path)
+                if verdict.level == "ask" and unattended and self._edit_allowed(change):
+                    continue
                 if verdict.level in {"deny", "ask"}:
                     raise RuntimeError(
                         f"{change.path} was changed, which is not allowed: {verdict.said}"
@@ -1400,6 +1600,7 @@ class AutonomousExecutor:
             last = outcome.repairs >= self.max_repairs
             report = await self.validator.validate_async(changes, whole=last)
             outcome.validation, outcome.untested_lines = report, None
+            self._note_step(turn.text, changes, report)
             outcome.behaviour = []
             outcome.examples = {}
             outcome.tests_prove_change = None

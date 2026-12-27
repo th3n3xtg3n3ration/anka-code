@@ -81,6 +81,7 @@ from anka.desktop.single import Keeper
 from anka.execution.checkpoint import CheckpointStore
 from anka.gateway import AIGateway
 from anka.gateway.router import FREE_MODEL, endpoint_models, resolve_default_model
+from anka.kernel.store import TaskStore
 from anka.models.adapters.local_ollama import list_local_models
 from anka.screen.data import ScreenData
 from anka.screen.privacy import redact
@@ -626,6 +627,7 @@ class Api:
             "stop": self._stop,
             "set_mode": self._set_mode,
             "answer": self._answer,
+            "task_answer": self._task_answer,
             "undo": self._undo,
             "open_link": self._open_link,
             "run_task": self._run_task,
@@ -1431,6 +1433,26 @@ class Api:
             )
         outcome = {"outcome": "selected", "optionId": option}
         ask.project.engine.answer(ask.number, {"outcome": outcome})
+        return {}
+
+    def _task_answer(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """The user's answer to a queued task that waits: yes queues it again, no cancels it.
+
+        Only this window calls it, for a task of the project it shows; the same as `anka queue answer`.
+        """
+        project = self._project(args)
+        task_id = self._text(args, "task", LIMIT_SHORT)
+        store = TaskStore()
+        try:
+            record = store.get(task_id)
+        except KeyError as exc:
+            raise Refused(t("No task with that number")) from exc
+        if Path(record.workspace) != project.root.resolve():
+            raise Refused(t("No task with that number"))
+        try:
+            store.answer(task_id, args.get("allow") is True)
+        except ValueError as exc:
+            raise Refused(str(exc)) from exc
         return {}
 
     def _engine_exited(self, project: _Project) -> None:

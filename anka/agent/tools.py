@@ -138,7 +138,7 @@ from anka.execution.isolation import (
     run_unrestricted,
 )
 from anka.execution.netproxy import NetProxy, net_unavailable_reason
-from anka.execution.parking import ParkRequested, action, refusal_hint
+from anka.execution.parking import ParkRequested, action, edit_action, refusal_hint
 from anka.execution.process import GIT
 from anka.execution.toolchains import build_environment
 from anka.execution.validation import ValidationStatus
@@ -836,6 +836,21 @@ class Toolbox(WorkspaceTools):
         self.parked.append(refusal)
         raise ParkRequested(refusal)
 
+    def _unattended_refusal(self, verdict: Verdict, approval: Approval) -> Dict[str, Any]:
+        """What an unattended run asks the user about: an edit names its change, for the project's
+        own file as it was, so that the yes holds for that exact edit; else the rule."""
+        change = approval.change
+        if approval.kind != "edit" or change is None:
+            return action("rule", verdict.said)
+        before = change.before
+        if self.project is not None:
+            try:
+                target = resolve_workspace_path(self.project, change.path)
+                before = target.read_bytes() if target.is_file() else None
+            except (OSError, RuntimeError):
+                pass
+        return edit_action(change.path, before, change.after)
+
     @staticmethod
     def _folder_of(args: Dict[str, Any]) -> str:
         return str(args.get("cwd") or args.get("directory") or "")
@@ -851,7 +866,7 @@ class Toolbox(WorkspaceTools):
             return None
         if turn.mode == UNATTENDED:
             self._unattended_stop(
-                action("rule", verdict.said),
+                self._unattended_refusal(verdict, approval),
                 f"nobody is there to answer, and {verdict.said} wants a question first",
             )
             return None

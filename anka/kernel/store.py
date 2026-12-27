@@ -545,13 +545,14 @@ class TaskStore:
             return cursor.rowcount == 1
 
     def cancel(self, task_id: str) -> TaskRecord:
-        """Cancel a queued or paused task now, or ask the worker to stop a running one."""
+        """Cancel a queued, paused or waiting task now, or ask the worker to stop a running one."""
         with self._transaction() as db:
             self._fetch(db, task_id)
             db.execute("DELETE FROM grants WHERE task_id = ?", (task_id,))
             db.execute(
-                "UPDATE tasks SET status = ?, finished_at = ? WHERE id = ? AND status IN (?, ?)",
-                (CANCELLED, time.time(), task_id, QUEUED, PAUSED),
+                "UPDATE tasks SET status = ?, finished_at = ?, question = NULL"
+                " WHERE id = ? AND status IN (?, ?, ?)",
+                (CANCELLED, time.time(), task_id, QUEUED, PAUSED, WAITING),
             )
             db.execute(
                 "UPDATE tasks SET cancel_requested = 1 WHERE id = ? AND status = ?",
