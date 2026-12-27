@@ -387,3 +387,30 @@ def test_an_address_on_this_computer_or_the_local_network_is_not_public():
     ]:
         assert not public_address(address), address
     assert public_address("93.184.216.34")
+
+
+def test_a_site_page_loads_other_public_hosts_but_holds_navigations_and_forms():
+    yes = lambda path: True  # noqa: E731
+    home = ["shop.example.com:443"]
+    # Scripts, pictures and the like from other public hosts load.
+    assert pages.blocked_reason("https://cdn.example.net/app.js", yes, home, web=True) is None
+    # Opening another site as the page is held; a form sent is held unless its click was yes.
+    assert pages.blocked_reason("https://other.example.org/", yes, home, web=True, navigation=True)
+    assert pages.blocked_reason(
+        "https://shop.example.com/pay", yes, home, web=True, navigation=True, method="POST"
+    )
+    assert (
+        pages.blocked_reason(
+            "https://shop.example.com/pay",
+            yes,
+            home,
+            web=True,
+            navigation=True,
+            method="POST",
+            submit_ok=True,
+        )
+        is None
+    )
+    # Nothing on this computer or a private network is loaded, whatever the page asks.
+    assert pages.blocked_reason("http://127.0.0.1:8000/", yes, home, web=True)
+    assert pages.blocked_reason("http://localhost:8000/", yes, home, web=True)

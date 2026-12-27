@@ -39,6 +39,7 @@ from urllib.request import url2pathname
 
 from anka.agent.devtools import Closed, DevTools, DevToolsError, page_socket
 from anka.agent.images import MAX_IMAGE_BYTES
+from anka.execution.netproxy import PROXY_USER, NetProxy
 from anka.execution.process import NEW_GROUP, end_group, ends_with_us, watch_group
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
@@ -105,6 +106,8 @@ class Look:
     pending: Set[str] = field(default_factory=set)
     # The documents that the page itself (not a frame in it) has held so far.
     documents: Set[str] = field(default_factory=set)
+    # Set while a click that the user said yes to may send a form; then one form may go.
+    submit_ok: bool = False
 
 
 def find_browser(configured: Optional[str] = None) -> Optional[str]:
@@ -137,13 +140,24 @@ def places_of(home: Union[str, Iterable[str]] = ()) -> FrozenSet[str]:
 
 
 def blocked_reason(
-    url: str, inside: Callable[[Path], bool], home: Union[str, Iterable[str]] = ()
+    url: str,
+    inside: Callable[[Path], bool],
+    home: Union[str, Iterable[str]] = (),
+    *,
+    web: bool = False,
+    navigation: bool = False,
+    method: str = "GET",
+    submit_ok: bool = False,
 ) -> Optional[str]:
     """Why the browser may not load this address, or None if it may.
 
     ``inside`` tells whether a file of the project may be read; it is the same rule the model's
     own reads follow, so secrets and hidden files stay out of reach here too. ``home`` holds the
     host and port places the user allowed, for a page that is an address.
+
+    ``web`` is a page of the internet: its scripts, pictures and the like may come from any
+    public host, which the proxy checks; opening another site as the page, and a form sent that
+    no yes was given for, are held. Nothing on this computer or a private network loads.
     """
     if url.startswith(("data:", "about:", "blob:")):
         return None
@@ -160,6 +174,14 @@ def blocked_reason(
         return "a file outside the project"
     if parts.scheme == "file":
         return "a file, asked for by a page that is an address"
+    if web and parts.scheme in {"http", "https", "ws", "wss"}:
+        if is_local(parts.hostname):
+            return "another service of this computer"
+        if navigation and _place(url) not in places_of(home):
+            return "another site, opened as the page; open it by its address to ask"
+        if navigation and method.upper() != "GET" and not submit_ok:
+            return "a form sent to a site, which was not asked about"
+        return None
     if parts.scheme in {"http", "https", "ws", "wss"}:
         if _place(url) in places_of(home):
             return None
@@ -261,6 +283,25 @@ def open_page(
     client = None
     guards = ExitStack()
     log = os.path.join(profile, "stderr.log")
+    # A page of the internet goes only through our own proxy: it checks every name's address.
+    web = url.startswith(("http://", "https://")) and not is_local(urlsplit(url).hostname)
+    proxy = NetProxy(None, ports=(443,)) if web else None
+    if proxy is not None:
+        proxy.start()
+        guards.callback(proxy.stop)
+    if proxy is not None:
+        network = [
+            f"--proxy-server=http://127.0.0.1:{proxy.port}",
+            "--proxy-bypass-list=<-loopback>",
+            "--disable-quic",
+        ]
+        rules = "MAP * ~NOTFOUND"
+    else:
+        network = [
+            "--proxy-server=http://127.0.0.1:9",
+            f"--proxy-bypass-list={direct}",
+        ]
+        rules = f"MAP * ~NOTFOUND{known}"
     try:
         with open(log, "w", encoding="utf-8") as stderr:
             proc = subprocess.Popen(
@@ -278,9 +319,8 @@ def open_page(
                     "--disable-component-update",
                     "--disable-default-apps",
                     "--disable-domain-reliability",
-                    f"--host-resolver-rules=MAP * ~NOTFOUND{known}",
-                    "--proxy-server=http://127.0.0.1:9",
-                    f"--proxy-bypass-list={direct}",
+                    f"--host-resolver-rules={rules}",
+                    *network,
                     # WebRTC would go around the proxy.
                     "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
                     # Frames in a process of their own would not ask us before they load.
@@ -299,13 +339,17 @@ def open_page(
         address = page_socket(port, deadline) if port else None
         if address is None:
             raise Closed("the browser did not open a page")
+        auth = (PROXY_USER, proxy.password) if proxy is not None else None
+        answered: Set[str] = set()
         client = DevTools(
             address,
             deadline,
             stop,
-            lambda name, data: _collect(result, names, client, name, data, inside, home),
+            lambda name, data: _collect(
+                result, names, client, name, data, inside, home, web, auth, answered
+            ),
         )
-        _setup(client, width, height)
+        _setup(client, width, height, web)
         local = url.startswith(("http://", "https://")) and is_local(urlsplit(url).hostname)
         page = Page(client, result, width, home, inside, stop, local)
         page.navigate(url)
@@ -336,7 +380,7 @@ def _port(log: str, deadline: float, stop: threading.Event) -> Optional[int]:
     return None
 
 
-def _setup(client: DevTools, width: int, height: int) -> None:
+def _setup(client: DevTools, width: int, height: int, web: bool = False) -> None:
     for name in ("Page", "Runtime", "Log", "Network"):
         client.call(f"{name}.enable")
     # When the page last changed; a step waits until it has been still for a moment.
@@ -346,7 +390,8 @@ def _setup(client: DevTools, width: int, height: int) -> None:
         {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 768},
     )
     # Every request of the page is asked about first, redirects included.
-    client.call("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
+    # A page of the internet answers its proxy's login itself; see _collect.
+    client.call("Fetch.enable", {"patterns": [{"urlPattern": "*"}], "handleAuthRequests": web})
     # Nothing is saved from the page: a download is refused.
     try:
         client.call("Page.setDownloadBehavior", {"behavior": "deny"})
@@ -381,6 +426,9 @@ def _collect(
     data: Dict,
     inside: Callable[[Path], bool],
     home: FrozenSet[str] = frozenset(),
+    web: bool = False,
+    auth: Optional[Tuple[str, str]] = None,
+    answered: Optional[Set[str]] = None,
 ) -> None:
     """Keep what the page did wrong, and answer every request: allowed ones go on, the rest fail."""
     if name == "Page.loadEventFired":
@@ -391,7 +439,15 @@ def _collect(
     elif name == "Fetch.requestPaused" and client is not None:
         request = data.get("request", {})
         url = str(request.get("url", ""))
-        reason = blocked_reason(url, inside, home)
+        reason = blocked_reason(
+            url,
+            inside,
+            home,
+            web=web,
+            navigation=data.get("resourceType") == "Document",
+            method=str(request.get("method", "GET")),
+            submit_ok=bool(result.submit_ok),
+        )
         if reason is None:
             client.send("Fetch.continueRequest", {"requestId": data["requestId"]})
         else:
@@ -400,6 +456,18 @@ def _collect(
                 {"requestId": data["requestId"], "errorReason": "BlockedByClient"},
             )
             _add(result.blocked, f"{_cut(url)} ({reason})")
+    elif name == "Fetch.authRequired" and client is not None:
+        # Only our proxy's login is given, and once per request; anything else is cancelled.
+        request_id = str(data.get("requestId", ""))
+        ours = data.get("authChallenge", {}).get("source") == "Proxy" and auth is not None
+        if ours and answered is not None and request_id not in answered:
+            answered.add(request_id)
+            answer = {"response": "ProvideCredentials", "username": auth[0], "password": auth[1]}
+        else:
+            answer = {"response": "CancelAuth"}
+        client.send(
+            "Fetch.continueWithAuth", {"requestId": request_id, "authChallengeResponse": answer}
+        )
     elif name == "Network.requestWillBeSent":
         names[data.get("requestId", "")] = str(data.get("request", {}).get("url", ""))
         result.pending.add(str(data.get("requestId", "")))
