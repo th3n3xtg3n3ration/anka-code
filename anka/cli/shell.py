@@ -3606,11 +3606,33 @@ class AnkaInteractiveShell:
             self.console.print(line, no_wrap=True, overflow="ellipsis")
         self._show_subagents()
 
+    def _running_keys(self) -> List[str]:
+        """The keys /agents stop takes for each helper that runs: "2" for a sub-agent, "b2" for a
+        background helper."""
+        keys = [
+            f"#{item.number}" for item in self.agent.subagents.items if item.status == "running"
+        ]
+        keys += [f"b{item.number}" for item in self.agent.background.items if not item.task.done()]
+        return keys
+
     def _stop_subagent(self, rest: List[str]) -> None:
         key = rest[0].lstrip("#") if rest else ""
-        if not key:
-            self.console.print(Text(t("Give the number of a sub-agent: /agents stop 2"), LOOK.warn))
+        running = self._running_keys()
+        if not key:  # "Stop the helpers": one that runs is stopped, several are asked about.
+            if not running:
+                self.console.print(Text(t("No helper is running now."), LOOK.muted))
+            elif len(running) > 1:
+                names = ", ".join(running)
+                text = "Several helpers run: {names}. Which one? /agents stop 2"
+                self.console.print(Text(t(text, names=names), LOOK.warn))
+            else:
+                self._stop_key(running[0].lstrip("#"))
             return
+        if key.isdigit() and f"#{key}" not in running and f"b{key}" in running:
+            key = f"b{key}"  # A number that is no sub-agent running: the background helper.
+        self._stop_key(key)
+
+    def _stop_key(self, key: str) -> None:
         try:
             if key.isdigit():
                 said = self.agent.stop_subagent(int(key))
