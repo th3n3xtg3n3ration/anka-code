@@ -31,13 +31,48 @@ WIDTH = 1280
 IDLE = 900.0
 # Clicks that may send, buy, delete, upload or sign in are asked about each time, in every mode.
 # A click whose thing has no name is asked about too: it is not clear what it does.
+# The words are for the eleven languages Anka speaks; a form's own button is asked about anyway.
 RISKY = re.compile(
     r"\b(?:send|submit|buy|purchase|pay|payment|checkout|check out|order|delete|remove|erase|"
     r"upload|download|confirm|sign ?in|log ?in|sign ?up|register|transfer|publish|post|approve|"
-    r"subscribe|cancel|book|reserve|share)\b|gönder|satın|öde|sipariş|sil|yükle|indir|onayla|"
-    r"giriş|kayıt|kaydol|rezerv|paylaş",
+    r"subscribe|cancel|book|reserve|share)\b|"
+    # Turkish
+    r"gönder|satın|öde|sipariş|sil|yükle|indir|onayla|giriş|kayıt|kaydol|rezerv|paylaş|"
+    # German, French, Spanish, Italian, Portuguese
+    r"kaufen|bestell|senden|absend|lösch|hochlad|herunterlad|bezahl|anmeld|registrier|bestätig|"
+    r"acheter|commander|envoyer|supprimer|télécharg|télévers|payer|valider|confirmer|connexion|"
+    r"s'inscrire|publier|partager|réserver|"
+    r"comprar|pagar|enviar|eliminar|borrar|subir|descargar|confirmar|iniciar sesión|registrarse|"
+    r"publicar|reservar|compartir|finalizar|"
+    r"acquist|ordina|invia|elimina|carica|scarica|conferma|accedi|registrati|pubblica|prenota|"
+    r"condividi|"
+    r"excluir|apagar|carregar|baixar|cadastr|compartilhar|finalizar|"
+    # Russian, Chinese, Japanese, Korean
+    r"купит|заказат|оплат|отправ|удал|загруз|скачат|подтверд|войти|регистрац|опублик|"
+    r"забронир|поделит|"
+    r"购买|下单|付款|支付|提交|发送|删除|上传|下载|确认|登录|注册|发布|预订|分享|结账|"
+    r"購入|注文|支払|送信|削除|アップロード|ダウンロード|確認|ログイン|登録|公開|予約|共有|"
+    r"구매|주문|결제|보내기|제출|삭제|업로드|다운로드|확인|로그인|가입|등록|게시|예약|공유",
     re.IGNORECASE,
 )
+
+# Pages of other sites, as opposed to the project's own files and this computer's localhost.
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def is_remote(url: str) -> bool:
+    """Whether a page address is one of the internet's sites, not a file or localhost."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if parts.scheme not in {"http", "https"} or not host:
+        return False
+    return host not in LOCAL_HOSTS and not host.endswith((".localhost", ".test"))
+
+
+def known_words(text: str, asked: Iterable[str]) -> bool:
+    """Whether the text to type stands in one of the user's own requests of this conversation."""
+    wanted = " ".join(text.split()).lower()
+    return bool(wanted) and any(wanted in " ".join(request.split()).lower() for request in asked)
 
 
 # Names of fields that take a code, a card or an account number: not typed by Anka either.
@@ -51,12 +86,21 @@ class BrowseError(Exception):
     """A step that did not work; the text says what the page has instead."""
 
 
-def risky(item: Dict[str, Any]) -> bool:
-    """Whether a click on this thing may do something that is asked about each time."""
+def risky(item: Dict[str, Any], remote: bool = False) -> bool:
+    """Whether a click on this thing may do something that is asked about each time.
+
+    On a site of the internet a button of a form is asked about whatever it says: it may send.
+    """
     name = str(item.get("name") or "")
     if not name.strip():
         return True
     if item.get("tag") == "input" and item.get("type") in {"submit", "image"}:
+        return True
+    if (
+        remote
+        and item.get("form")
+        and (item.get("tag") == "button" or item.get("role") == "button")
+    ):
         return True
     return bool(RISKY.search(name))
 

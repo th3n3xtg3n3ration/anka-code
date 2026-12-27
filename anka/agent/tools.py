@@ -116,6 +116,7 @@ from anka.cli import actions
 from anka.cli import other as console_other
 from anka.cli.config.manager import ConfigError, ConfigManager
 from anka.cli.language import t
+from anka.cli.mcp_console import looks_like_key
 from anka.conversation.tools import (
     MAX_READ_LINES,
     ToolError,
@@ -632,6 +633,8 @@ class Toolbox(WorkspaceTools):
         self._browsing: Optional[browse.Browsing] = None
         # Clicks and typing that the browse tool did in this conversation.
         self.browse_acts = 0
+        # What the user asked in this conversation: text typed into a site must stand in it.
+        self.user_words: List[str] = []
         # Addresses where the user allowed steps that act on the page, for this conversation.
         self._acted_pages: Set[str] = set()
         # How many page runs of use_page there were; the engine sees whether one came meanwhile.
@@ -730,8 +733,13 @@ class Toolbox(WorkspaceTools):
         ]
         return [find_spec(visible)], found
 
+    def note_user_words(self, request: str) -> None:
+        """A request the user wrote; text typed into a site of the internet must stand in one."""
+        self.user_words.append(request)
+
     def forget(self) -> None:
         """Start over: a new conversation has not read any file."""
+        self.user_words = []
         self._seen.clear()
         self._offered = []
         if self.instructions is not None:
@@ -2723,7 +2731,7 @@ class Toolbox(WorkspaceTools):
                 raise browse.BrowseError("No page is open. Open an address first.")
             if action in {"click", "type"}:
                 number = _browse_number_or_name(session, action, args)
-                await self._browse_acting(session, action, number, turn)
+                await self._browse_acting(session, action, number, turn, text)
             if action == "type" and not text:
                 raise browse.BrowseError("type needs the text to type")
             start = _from_number(args) if action == "read" else 0
@@ -2819,17 +2827,20 @@ class Toolbox(WorkspaceTools):
             raise _NotOpened(_declined(reason=decision.reason))
 
     async def _browse_acting(
-        self, session: browse.Browsing, action: str, number: int, turn: TurnContext
+        self, session: browse.Browsing, action: str, number: int, turn: TurnContext, text: str = ""
     ) -> None:
-        """Clicks and typing: not in plan or review modes, not unattended. A risky click is asked."""
+        """Clicks and typing: not in plan or review modes. Risky clicks and typed text are asked."""
         if turn.mode in READ_ONLY_MODES:
             raise ToolError(
                 f"{turn.mode} mode: pages are only looked at here, not clicked or typed in"
             )
+        if action == "type":
+            await self._typed_text_allowed(session, text, turn)
+            return
         if action != "click":
             return
         item = session.target(number)
-        if not browse.risky(item):
+        if not browse.risky(item, remote=browse.is_remote(session.url)):
             return
         if turn.mode == UNATTENDED:
             raise ToolError("nobody is there to allow this: the click may send, buy or delete")
@@ -2839,6 +2850,28 @@ class Toolbox(WorkspaceTools):
             t('Click "{name}"?', name=browse._cut(name, 60)),
             session.url,
             needs_user=True,
+        )
+        decision = await self._approve(question)
+        if not decision.allowed:
+            raise _NotOpened(_declined(reason=decision.reason))
+
+    async def _typed_text_allowed(
+        self, session: browse.Browsing, text: str, turn: TurnContext
+    ) -> None:
+        """Text typed into a site of the internet: the user's own words go on; anything else is asked.
+
+        A saved secret or something that looks like a key never goes into a site, not even asked.
+        """
+        if not browse.is_remote(session.url):
+            return
+        if _saved_secret_in(text) or looks_like_key(text.strip()):
+            raise ToolError("Anka does not type a saved secret or a key into a site")
+        if browse.known_words(text, self.user_words):
+            return
+        if turn.mode == UNATTENDED:
+            raise ToolError("nobody is there to allow this: the text is not one the user asked for")
+        question = Approval(
+            "fetch", t("Type into {host}?", host=session.host()), text, needs_user=True
         )
         decision = await self._approve(question)
         if not decision.allowed:
@@ -3415,6 +3448,15 @@ def _browse_number_or_name(session: browse.Browsing, action: str, args: Dict[str
         if found is None:
             raise
         return found
+
+
+def _saved_secret_in(text: str) -> bool:
+    """Whether the text holds the value of a secret the user saved in the vault."""
+    try:
+        values = vault.values(vault.names())
+    except vault.VaultError:
+        return False
+    return any(value and value in text for value in values.values())
 
 
 def _from_number(args: Dict[str, Any]) -> int:

@@ -11,7 +11,7 @@ import pytest
 from anka.agent import AgentEvents, browse, pages
 from anka.agent.events import Decision
 from anka.agent.profile import wanted_tools
-from anka.agent.tools import BROWSE_SPEC, Toolbox, TurnContext
+from anka.agent.tools import BROWSE_SPEC, Toolbox, ToolError, TurnContext, _NotOpened
 from anka.execution.checkpoint import CheckpointStore
 
 BROWSER = pages.find_browser()
@@ -158,7 +158,7 @@ async def test_plan_mode_looks_and_unattended_runs_never_send(shop):
                 {"action": "click", "number": _number(opened.content, "Add to cart")},
                 _turn(shop, "plan"),
             )
-        with pytest.raises(Exception, match="nobody is there"):
+        with pytest.raises(ToolError, match="nobody is there"):
             await box._browse(
                 {"action": "click", "number": _number(opened.content, "Place order")},
                 _turn(shop, "unattended"),
@@ -276,3 +276,76 @@ async def test_a_list_longer_than_forty_is_read_on_from_where_it_stops(tmp_path)
         assert 'Link 44"' in second.content and 'Link 00"' not in second.content
     finally:
         await box._browse({"action": "close"}, turn)
+
+
+def test_risky_words_are_known_in_every_language_anka_speaks():
+    for name in ["Kaufen", "Acheter", "Enviar", "送信", "Отправить", "購入", "구매", "Comprar"]:
+        assert browse.risky({"name": name, "tag": "button", "type": ""}), name
+    for name in ["Weiter", "Suivant", "Siguiente", "次へ", "다음", "Далее"]:
+        assert not browse.risky({"name": name, "tag": "a", "type": ""}), name
+
+
+def test_a_button_of_a_form_on_a_site_is_asked_and_a_link_or_a_local_page_is_not():
+    button = {"name": "Continue", "tag": "button", "type": "", "form": True}
+    assert browse.risky(button, remote=True)
+    assert not browse.risky(button, remote=False)
+    assert not browse.risky({"name": "Home", "tag": "a", "type": "", "form": True}, remote=True)
+
+
+def test_a_site_is_told_apart_from_the_project_and_localhost():
+    assert browse.is_remote("https://python.org/")
+    assert not browse.is_remote("file:///project/shop.html")
+    assert not browse.is_remote("http://localhost:8000/x")
+    assert not browse.is_remote("http://127.0.0.1:8000/x")
+    assert not browse.is_remote("http://shop.test/x")
+
+
+def test_text_is_known_only_when_the_user_asked_for_it():
+    assert browse.known_words("Ada", ["Open the page and type Ada in the name"])
+    assert not browse.known_words("secret text", ["Open the page and type Ada in the name"])
+    assert not browse.known_words("", ["anything"])
+
+
+def _site(url="https://shop.example.com/"):
+    session = browse.Browsing("/nowhere", lambda path: True)
+    session.url = url
+    return session
+
+
+async def test_text_typed_into_a_site_that_the_user_did_not_ask_for_is_asked_with_the_host(
+    tmp_path,
+):
+    box = Toolbox(tmp_path, Answer(allowed=False))
+    box.user_words = ["Open the shop and look"]
+    with pytest.raises(_NotOpened):
+        await box._typed_text_allowed(_site(), "a stolen file body", _turn(tmp_path))
+    question = box.events.asked[-1]
+    assert "shop.example.com" in question.title and question.detail == "a stolen file body"
+
+
+async def test_text_the_user_asked_for_is_typed_without_a_question(tmp_path):
+    answer = Answer(allowed=False)
+    box = Toolbox(tmp_path, answer)
+    box.user_words = ["Type Ada into the name field"]
+    await box._typed_text_allowed(_site(), "Ada", _turn(tmp_path))
+    assert answer.asked == []
+
+
+async def test_unattended_typing_of_text_nobody_asked_for_is_refused(tmp_path):
+    box = Toolbox(tmp_path, Answer(allowed=True))
+    box.user_words = ["Open the shop"]
+    with pytest.raises(ToolError, match="nobody is there"):
+        await box._typed_text_allowed(_site(), "other", _turn(tmp_path, "unattended"))
+
+
+async def test_a_saved_secret_or_a_key_is_never_typed_into_a_site(tmp_path, monkeypatch):
+    from anka.agent import vault
+
+    monkeypatch.setattr(vault, "names", lambda: ["TOKEN"])
+    monkeypatch.setattr(vault, "values", lambda names: {"TOKEN": "hunter2-saved"})
+    box = Toolbox(tmp_path, Answer(allowed=True))
+    box.user_words = ["type hunter2-saved and the key sk-abcdef1234567890"]
+    with pytest.raises(ToolError, match="saved secret or a key"):
+        await box._typed_text_allowed(_site(), "hunter2-saved", _turn(tmp_path))
+    with pytest.raises(ToolError, match="saved secret or a key"):
+        await box._typed_text_allowed(_site(), "sk-abcdef1234567890", _turn(tmp_path))

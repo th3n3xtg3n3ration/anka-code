@@ -747,6 +747,8 @@ class Agent:
             **({"images": list(images)} if images else {}),
             **({} if own else {"unattended": True}),  # Not the user's own words: no decisions.
         )
+        if own or mode == UNATTENDED:
+            self.toolbox.note_user_words(request)
         if own:
             self._offer_remember(request)
         try:
