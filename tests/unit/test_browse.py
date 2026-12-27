@@ -414,3 +414,20 @@ def test_a_site_page_loads_other_public_hosts_but_holds_navigations_and_forms():
     # Nothing on this computer or a private network is loaded, whatever the page asks.
     assert pages.blocked_reason("http://127.0.0.1:8000/", yes, home, web=True)
     assert pages.blocked_reason("http://localhost:8000/", yes, home, web=True)
+
+
+def test_enter_in_a_search_box_or_a_get_form_with_the_users_words_needs_no_question():
+    search = {
+        "name": "Search",
+        "type": "search",
+        "role": "searchbox",
+        "form": True,
+        "form_method": "post",
+    }
+    assert not browse.enter_asked(search, "shoes", ["find shoes"])
+    get_form = {"name": "Q", "type": "text", "form": True, "form_method": "get"}
+    assert not browse.enter_asked(get_form, "shoes", ["find shoes"])
+    assert browse.enter_asked(get_form, "other", ["find shoes"])
+    post_form = {"name": "Email", "type": "text", "form": True, "form_method": "post"}
+    assert browse.enter_asked(post_form, "shoes", ["find shoes"])
+    assert not browse.enter_asked({"name": "Q", "type": "text", "form": False}, "x", [])
