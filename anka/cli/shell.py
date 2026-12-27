@@ -66,6 +66,7 @@ from anka.cli import (
     board,
     free_notes,
     helper_console,
+    hooks_console,
     import_session,
     language,
     recipe_console,
@@ -415,6 +416,7 @@ class AnkaInteractiveShell:
         finally:
             self.agent.toolbox.close()
             self.screen.set_title("")
+        self._tell_session_end()
         self.console.print(f"[dim]{t('Goodbye.')}[/dim]")
         leaving = self._leaving_line()
         if leaving:
@@ -1068,6 +1070,16 @@ class AnkaInteractiveShell:
 
     async def _command_helper(self, argument: str) -> None:
         await helper_console.command(self, argument)
+
+    async def _command_hooks(self, argument: str) -> None:
+        await hooks_console.command(self, argument)
+
+    def _tell_session_end(self) -> None:
+        """The user's hooks hear that the console closes. They have five seconds; the exit goes on."""
+        try:
+            asyncio.run(self.agent.toolbox.hooks.ended(self.root_path))
+        except Exception:
+            pass
 
     async def _command_plan(self, argument: str) -> None:
         self.state.mode = "plan"

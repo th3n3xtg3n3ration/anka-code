@@ -35,6 +35,12 @@ COMMAND_LIST = (
         "/review", "Look for bugs in your changes, or since a branch", "Work", "[branch] [focus]"
     ),
     Command(
+        "/hooks",
+        "Your hooks: the list, one off or on, or one written from words",
+        "Work",
+        "[off|on NUMBER | new WHAT]",
+    ),
+    Command(
         "/helper",
         "Your agents with their own notes and tasks: a page, a task, work, a goal",
         "Work",

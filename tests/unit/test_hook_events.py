@@ -6,6 +6,7 @@ import asyncio
 import json
 import subprocess
 import sys
+import time
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,7 +15,7 @@ import pytest
 from rich.console import Console
 
 from anka.agent import hooks as hooks_module
-from anka.agent.hooks import GO_ON, GUARD, MAX_GO_ON, Hooks, read_answer
+from anka.agent.hooks import GO_ON, GUARD, MAX_GO_ON, Hooks, hook_id, read_answer
 from anka.cli import language, notify
 from anka.cli.config.manager import ConfigError, ConfigManager
 from anka.cli.notify import Notifier, folder_name
@@ -22,7 +23,7 @@ from anka.cli.ui.agent_view import AgentView
 from anka.execution.autonomous import AutonomousExecutor
 from anka.protocols.messages import MessageRole
 from tests.scripted import MODEL, ScriptedGateway, call
-from tests.unit.test_agent import make
+from tests.unit.test_agent import make, needs_commands
 
 WRITE = call("write_file", path="new.txt", content="x")
 
@@ -416,3 +417,80 @@ def test_a_hook_gets_no_secret_from_the_environment(monkeypatch):
     env = hook_environment()
     assert "LAB_TOKEN" not in env and "ANTHROPIC_API_KEY" not in env
     assert "PATH" in env
+
+
+@needs_commands
+async def test_session_end_is_told_at_once(root, tmp_path):
+    log = tmp_path / "log"
+    await Hooks(session_end=[logged(log)]).ended(root)
+    assert events_in(log) == [{"event": "session_end", "project": str(root)}]
+
+
+@needs_commands
+async def test_a_session_end_hook_that_hangs_is_stopped_in_time(root, monkeypatch):
+    monkeypatch.setattr(hooks_module, "SESSION_END_SECONDS", 0.5)
+    started = time.monotonic()
+    await Hooks(session_end=["sleep 30", "sleep 30"]).ended(root)
+    assert time.monotonic() - started < 10
+
+
+@needs_commands
+async def test_helpers_tell_their_start_and_their_end(root, tmp_path):
+    log = tmp_path / "log"
+    hooks = Hooks(helper_start=[logged(log)], helper_end=[logged(log)])
+    await hooks.helper(root, "helper_start", "reviewer")
+    await hooks.helper(root, "helper_end", "reviewer", "done")
+    start, end = events_in(log)
+    assert (start["event"], start["helper"]) == ("helper_start", "reviewer")
+    assert (end["event"], end["status"]) == ("helper_end", "done")
+
+
+@needs_commands
+async def test_a_broken_helper_hook_never_breaks_the_helper(root):
+    await Hooks(helper_end=["exit 7", "echo boom >&2; exit 1"]).helper(
+        root, "helper_end", "reviewer", "failed"
+    )
+
+
+@needs_commands
+async def test_a_changed_file_is_told_by_path_and_kind_only(root, tmp_path):
+    log = tmp_path / "log"
+    hooks = Hooks(file_changed=[logged(log)])
+    agent, _gateway, _events = make(
+        root, call("write_file", path="new.txt", content="SECRET-BODY"), "Done.", hooks=hooks
+    )
+    await agent.run("go", model=MODEL, mode="auto")
+    [event] = events_in(log)
+    assert (event["path"], event["kind"]) == ("new.txt", "created")
+    assert "SECRET-BODY" not in log.read_text(encoding="utf-8")
+
+
+def test_a_switched_off_hook_does_not_run(root):
+    hooks = Hooks(
+        before_tool={"run_command": "exit 2"},
+        done=["exit 3"],
+        disabled=[hook_id("before_tool", "run_command", "exit 2"), hook_id("done", "", "exit 3")],
+    )
+    assert asyncio.run(hooks.before("run_command", {}, root, "auto")) == ("", None)
+    assert asyncio.run(hooks.finished(root, "done", [], "")).problems == []
+
+
+@pytest.mark.parametrize(
+    "states, status", [(["done"], "done"), (["done", "failed"], "failed"), ([], "failed")]
+)
+async def test_a_helper_is_done_only_when_its_tasks_are(root, states, status):
+    from types import SimpleNamespace
+
+    from anka.cli.helper_console import _told
+
+    said = []
+
+    class Seen(Hooks):
+        async def helper(self, root, event, name, status=""):
+            said.append((event, status))
+
+    toolbox = SimpleNamespace(hooks=Seen())
+    shell = SimpleNamespace(root_path=root, agent=SimpleNamespace(toolbox=toolbox))
+    async with _told(shell, "reviewer") as ended:
+        ended += [SimpleNamespace(state=state) for state in states]
+    assert said == [("helper_start", ""), ("helper_end", status)]

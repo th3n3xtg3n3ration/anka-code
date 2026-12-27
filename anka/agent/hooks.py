@@ -20,6 +20,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from anka.execution.isolation import run_hook
 
 HOOK_SECONDS = 60.0
+# The hooks for the end of the console: the console must close at once.
+SESSION_END_SECONDS = 5.0
 MAX_ANSWER_CHARS = 4_000
 # A hook that keeps printing is stopped, so that it cannot fill the disk.
 MAX_PRINTED_CHARS = 2_000_000
@@ -32,6 +34,28 @@ GUARD = ("allow", "deny")
 GO_ON = ("continue",)
 # A before-tool hook may answer with the input to use instead; it cannot change the name.
 INPUT = "input"
+EVENTS = (
+    "before_tool",
+    "after_tool",
+    "done",
+    "session_start",
+    "prompt",
+    "needs_input",
+    "compact",
+    "permission",
+    "session_end",
+    "helper_start",
+    "helper_end",
+    "file_changed",
+)
+# Events whose hooks are named by a tool pattern, the other events have a list of commands.
+BY_TOOL = ("before_tool", "after_tool")
+
+
+def hook_id(event: str, pattern: str, command: str) -> str:
+    """How a hook is named in the user's settings when it is switched off."""
+    head = f"{event} {pattern}" if pattern else event
+    return f"{head}: {command}"
 
 
 @dataclass
@@ -78,6 +102,11 @@ class Hooks:
         needs_input: Sequence[str] = (),
         compact: Sequence[str] = (),
         permission: Sequence[str] = (),
+        session_end: Sequence[str] = (),
+        helper_start: Sequence[str] = (),
+        helper_end: Sequence[str] = (),
+        file_changed: Sequence[str] = (),
+        disabled: Sequence[str] = (),
     ) -> None:
         self.before_tool = dict(before_tool or {})
         self.after_tool = dict(after_tool or {})
@@ -87,6 +116,12 @@ class Hooks:
         self.needs_input = list(needs_input)
         self.compact = list(compact)
         self.permission = list(permission)
+        self.session_end = list(session_end)
+        self.helper_start = list(helper_start)
+        self.helper_end = list(helper_end)
+        self.file_changed = list(file_changed)
+        # Hooks the user switched off; see hook_id. The console may change this while it runs.
+        self.disabled = set(disabled)
 
     async def before(
         self, name: str, args: Dict[str, Any], root: Path, mode: str
@@ -96,7 +131,7 @@ class Hooks:
         A hook that breaks stops the call as well: it may be there to protect something.
         """
         changed = None
-        for command in _matching(self.before_tool, name):
+        for command in self._matching("before_tool", self.before_tool, name):
             about = {"event": "before_tool", "project": str(root), "mode": mode, "tool": name}
             answer = await _ask(command, root, {**about, "arguments": args}, GUARD)
             if refusal := _refusal(answer):
@@ -109,7 +144,7 @@ class Hooks:
         self, name: str, args: Dict[str, Any], root: Path, mode: str, failed: bool
     ) -> str:
         """Return what the model should hear about the finished call, or nothing."""
-        for command in _matching(self.after_tool, name):
+        for command in self._matching("after_tool", self.after_tool, name):
             about = {"event": "after_tool", "project": str(root), "mode": mode, "tool": name}
             answer = await _ask(command, root, {**about, "arguments": args, "failed": failed})
             if answer.problem or answer.context:
@@ -126,7 +161,7 @@ class Hooks:
         told = Told()
         event = {"event": "prompt", "project": str(root), "mode": mode, "text": text}
         contexts = []
-        for command in self.prompt:
+        for command in self._live("prompt", self.prompt):
             answer = await _ask(command, root, event, GUARD)
             if refusal := _refusal(answer):
                 told.refusal = refusal
@@ -154,7 +189,7 @@ class Hooks:
             "detail": request.detail,
             "needs_user": request.needs_user,
         }
-        for command in self.permission:
+        for command in self._live("permission", self.permission):
             answer = await _ask(command, root, event, GUARD)
             if answer.decision == "deny":
                 return False, answer.reason or "a hook of the user said no"
@@ -175,6 +210,36 @@ class Hooks:
         about = {"event": "done", "project": str(root), "status": status, "went_on": went_on}
         return await self._tell(self.done, root, {**about, "changed": changed, "text": text}, GO_ON)
 
+    async def ended(self, root: Path) -> None:
+        """Tell that the console closes. The hooks run together, for five seconds at most; nothing
+        they say is shown, and nothing they do stops the exit."""
+        event = {"event": "session_end", "project": str(root)}
+        commands = self._live("session_end", self.session_end)
+        await asyncio.gather(*(_quietly(c, root, event, SESSION_END_SECONDS) for c in commands))
+
+    async def helper(self, root: Path, event: str, name: str, status: str = "") -> None:
+        """Tell that a helper starts (helper_start) or ends (helper_end) a task."""
+        about = {"event": event, "project": str(root), "helper": name, "status": status}
+        for command in self._live(event, getattr(self, event)):
+            await _quietly(command, root, about, HOOK_SECONDS)
+
+    async def changed(self, root: Path, path: str, kind: str) -> None:
+        """Tell that Anka changed a file: its path in the project and created, edited or deleted."""
+        event = {"event": "file_changed", "project": str(root), "path": path, "kind": kind}
+        for command in self._live("file_changed", self.file_changed):
+            await _quietly(command, root, event, HOOK_SECONDS)
+
+    def _live(self, event: str, commands: Sequence[str]) -> List[str]:
+        return [command for command in commands if hook_id(event, "", command) not in self.disabled]
+
+    def _matching(self, event: str, hooks: Dict[str, str], name: str) -> List[str]:
+        return [
+            command
+            for patterns, command in hooks.items()
+            if hook_id(event, patterns, command) not in self.disabled
+            and any(fnmatchcase(name, pattern.strip()) for pattern in patterns.split(","))
+        ]
+
     async def _tell(
         self,
         commands: Sequence[str],
@@ -184,7 +249,7 @@ class Hooks:
     ) -> Told:
         told = Told()
         reasons, contexts = [], []
-        for command in commands:
+        for command in self._live(event["event"], commands):
             answer = await _ask(command, root, event, decisions)
             if answer.problem:
                 told.problems.append(f"{command}: {answer.problem}")
@@ -193,14 +258,6 @@ class Hooks:
             contexts.append(answer.context)
         told.go_on, told.context = _joined(reasons), _joined(contexts)
         return told
-
-
-def _matching(hooks: Dict[str, str], name: str) -> List[str]:
-    return [
-        command
-        for patterns, command in hooks.items()
-        if any(fnmatchcase(name, pattern.strip()) for pattern in patterns.split(","))
-    ]
 
 
 def _joined(parts: Sequence[str]) -> str:
@@ -260,10 +317,23 @@ def _one_answer(text: str, decisions: Sequence[str]) -> Answer:
     return Answer(decision, reason, context, changed=changed)
 
 
+async def _quietly(command: str, root: Path, event: Dict[str, Any], seconds: float) -> None:
+    """A hook whose answer nothing uses: a broken one changes nothing, and a stop still stops."""
+    try:
+        await _ask(command, root, event, (), seconds)
+    except Exception:
+        return
+
+
 async def _ask(
-    command: str, root: Path, event: Dict[str, Any], decisions: Sequence[str] = ()
+    command: str,
+    root: Path,
+    event: Dict[str, Any],
+    decisions: Sequence[str] = (),
+    seconds: Optional[float] = None,
 ) -> Answer:
-    """Run one hook and return what it said."""
+    """Run one hook and return what it said; a hook gets the time limit of its event."""
+    seconds = HOOK_SECONDS if seconds is None else seconds
     cancelled = threading.Event()
     printed = [0]
 
@@ -274,7 +344,7 @@ async def _ask(
 
     data = json.dumps(event, ensure_ascii=False).encode("utf-8", errors="replace")
     task = asyncio.ensure_future(
-        asyncio.to_thread(run_hook, command, Path.home(), HOOK_SECONDS, cancelled, count, data)
+        asyncio.to_thread(run_hook, command, Path.home(), seconds, cancelled, count, data)
     )
     try:
         result = await asyncio.shield(task)
@@ -291,7 +361,7 @@ async def _ask(
     if printed[0] > MAX_PRINTED_CHARS:  # Output written just before the end counts too.
         return Answer(problem="the hook printed too much and was stopped")
     if result.timed_out:
-        return Answer(problem=f"the hook took longer than {HOOK_SECONDS:.0f} seconds")
+        return Answer(problem=f"the hook took longer than {seconds:.0f} seconds")
     if result.returncode != 0:
         said = result.output.strip()[:MAX_ANSWER_CHARS]
         return Answer(problem=said or f"exit code {result.returncode}")

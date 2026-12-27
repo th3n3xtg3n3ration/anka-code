@@ -18,6 +18,7 @@ from typer.testing import CliRunner
 
 from anka.agent import trust
 from anka.agent.helpers import HelperStore
+from anka.agent.hooks import Hooks
 from anka.cli import helper as cli
 from anka.cli import helper_console
 from anka.cli import recipe as recipe_cli
@@ -203,7 +204,9 @@ def console_shell(root, gateway, screen, private=False, yes=True):
         console=console,
         screen=screen,
         gateway=gateway,
-        agent=types.SimpleNamespace(private=object() if private else None),
+        agent=types.SimpleNamespace(
+            private=object() if private else None, toolbox=types.SimpleNamespace(hooks=Hooks())
+        ),
         _confirmed=confirmed,
         asked=asked,
         _beside=lambda label: contextlib.nullcontext(),

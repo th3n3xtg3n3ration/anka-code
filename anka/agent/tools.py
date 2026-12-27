@@ -1331,6 +1331,8 @@ class Toolbox(WorkspaceTools):
             trust.note_own_change(self.root_path, relative, before)
         turn.leftovers.discard(relative)
         turn.revision += 1
+        kind = "deleted" if after is None else ("created" if before is None else "edited")
+        await self.hooks.changed(self.root_path, relative, kind)
         if after is None:
             self._seen.pop(relative, None)
             return ToolOutcome(f"Deleted {relative}", change=change)

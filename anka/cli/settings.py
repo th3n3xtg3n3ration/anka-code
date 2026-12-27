@@ -58,9 +58,14 @@ _asks(
         "lsp",
         *(f"hooks.{name}" for name in ("before_tool", "after_tool", "done", "session_start")),
         *(f"hooks.{name}" for name in ("prompt", "needs_input", "compact", "permission")),
+        *(
+            f"hooks.{name}"
+            for name in ("session_end", "helper_start", "helper_end", "file_changed")
+        ),
     ],
     "Anka will start these programs itself: {value}.",
 )
+_asks(["hooks.disabled"], "Anka will not run these hooks of yours: {value}.")
 _asks(["browser"], "Anka will start this browser to look at pages: {value}.")
 _asks(["copy.setup"], "Each fresh copy of the project will run these commands: {value}.")
 _asks(["copy.files"], "Each fresh copy will get these ignored files copied in: {value}.")
