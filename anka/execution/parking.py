@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from anka.cli.language import t
 
 GRANT_SECONDS = 24 * 60 * 60
+PREVIEW = 600
 
 
 def refusal_hint() -> str:
@@ -36,6 +37,22 @@ class ParkRequested(Exception):
 def action(kind: str, text: str, folder: str = "") -> Dict[str, Any]:
     """The action as data: what kind it is, its full text, and the folder it runs in."""
     return {"kind": str(kind), "text": str(text), "folder": str(folder)}
+
+
+def edit_action(path: str, before: Optional[bytes], after: Optional[bytes]) -> Dict[str, Any]:
+    """An edit that needs a yes: its file, the hash of the file before and of the content after.
+
+    A yes holds for this exact change only; a change to the content gives another fingerprint.
+    ``path`` and ``preview`` tell the user what it is, and are not part of the fingerprint."""
+    text = f"{path}\nbefore {_digest(before)}\nafter {_digest(after)}"
+    refusal = dict(action("edit", text, ""))
+    refusal["path"] = str(path)
+    refusal["preview"] = "" if after is None else after[:PREVIEW].decode("utf-8", "replace")
+    return refusal
+
+
+def _digest(data: Optional[bytes]) -> str:
+    return "none" if data is None else hashlib.sha256(data).hexdigest()
 
 
 def fingerprint(refusal: Dict[str, Any]) -> str:

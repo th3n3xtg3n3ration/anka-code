@@ -14,7 +14,7 @@ import json
 import re
 import shutil
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from anka.kernel.store import CANCELLED, FAILED, SUCCEEDED, TaskStore
 from anka.workspace import atomic_write, config_root
@@ -55,6 +55,12 @@ def load(folder: Path) -> Optional[Dict[str, Any]]:
         return None
     if not all(_step_ok(step) for step in steps):
         return None
+    approved = data.get("approved", [])
+    if not isinstance(approved, list) or not all(isinstance(item, str) for item in approved):
+        return None
+    pending = data.get("pending")
+    if pending is not None and not isinstance(pending, dict):
+        return None
     return data
 
 
@@ -69,13 +75,25 @@ def _step_ok(step: Any) -> bool:
     )
 
 
-def save(folder: Path, request: str, base: Dict[str, str], steps: List[Dict[str, Any]]) -> None:
-    """Write the record in one piece: a stop during the write leaves the old record whole."""
+def save(
+    folder: Path,
+    request: str,
+    base: Dict[str, str],
+    steps: List[Dict[str, Any]],
+    approved: Sequence[str] = (),
+    pending: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Write the record in one piece: a stop during the write leaves the old record whole.
+
+    ``approved`` are the fingerprints of the edits the user said yes to in this task; ``pending``
+    is the action that waited for a yes, which the resumed run does again."""
     data = {
         "version": VERSION,
         "request": request[:2000],
         "base": base,
         "steps": steps[-MAX_STEPS:],
+        "approved": [str(item) for item in approved],
+        "pending": pending,
     }
     folder.mkdir(parents=True, exist_ok=True)
     atomic_write(folder / RECORD, json.dumps(data, ensure_ascii=False).encode("utf-8"))
