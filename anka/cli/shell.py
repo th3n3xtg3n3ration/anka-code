@@ -3851,7 +3851,7 @@ class AnkaInteractiveShell:
             return
         self.permissions.try_rule(rule)
         self.console.print(
-            f"[green]✓[/green] {t('Try this rule for a week first: Anka notes it and still asks. After the week, one yes makes it count.')}"
+            f"[green]✓[/green] {t('Try this rule for a week first: Anka notes it and still asks. After the week a yes makes it count; an always makes it count at once.')}"
         )
 
     def _rule_hint(self, rule: str, meanings: Dict[str, str]) -> str:

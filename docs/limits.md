@@ -232,7 +232,8 @@ after you said yes to that file. Where it cannot hide them:
 - "Yes, always" counts at once. A rule you want to check first can be tried for a week with
   `/permissions try RULE` (for example `/permissions try write:pytest -q`): while on trial it does
   not count, each call it would have allowed is counted, and `/permissions` shows the count. After
-  the week you are asked again, and a yes then makes it count. A rule that is already allowed for
+  the week you are asked again, and a yes then makes it count. An "always" at any time ends the trial
+  and counts at once. A rule that is already allowed for
   good cannot be put on trial; take it back first. A timed yes ("for an hour") counts even beside a
   trial.
 - "Yes, for 4 hours: every command in the sandbox" lets commands that may change project files run

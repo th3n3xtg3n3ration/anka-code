@@ -221,10 +221,9 @@ class Permissions:
 
     def _grant_for_good(self, rule: str) -> None:
         if rule in self.trial:
-            # Still on trial: nothing changes. Once it is over, this yes is what makes it count.
-            if self._now() >= self.trial[rule]:
-                del self.trial[rule]
-                self.shadow.pop(rule, None)
+            # An explicit always ends the trial, and counts at once.
+            del self.trial[rule]
+            self.shadow.pop(rule, None)
             self.until.pop(rule, None)
             return
         if rule in self.rules and rule not in self.until:

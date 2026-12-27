@@ -235,12 +235,12 @@ def test_a_rule_tried_first_is_noted_for_a_week_and_does_not_count(clock, projec
     assert not Permissions(project).allows(RULE)  # Still on trial.
 
 
-def test_a_yes_during_the_trial_changes_nothing(clock, project):
+def test_an_always_during_the_trial_ends_it_and_counts_at_once(clock, project):
     Permissions(project).try_rule(RULE)
-    before = Permissions(project).trial[RULE]
-    clock.now += DAY
+    assert not Permissions(project).allows(RULE)
     Permissions(project).grant(RULE)
-    assert Permissions(project).trial[RULE] == before
+    assert Permissions(project).allows(RULE)
+    assert Permissions(project).trial_state(RULE) is None
 
 
 def test_after_the_trial_the_rule_waits_for_a_yes(clock, project):
@@ -328,3 +328,12 @@ def test_saving_the_time_does_not_write_back_a_rule_another_console_took_back(cl
     first.trial_state(RULE)  # Reads the time without reloading the rules it holds.
     assert RULE not in Permissions(project).rules
     assert not Permissions(project).allows(RULE)
+
+
+async def test_always_at_the_question_while_on_trial_counts_at_once(clock, project):
+    Permissions(project).try_rule(RULE)
+    box = Toolbox(project, AgentEvents())
+    request = Approval("command", "Run this command?", "pytest -q", rule=RULE)
+    box._grant(request, Decision(True, always=True), RULE)
+    assert Permissions(project).allows(RULE)
+    assert Permissions(project).trial_state(RULE) is None
