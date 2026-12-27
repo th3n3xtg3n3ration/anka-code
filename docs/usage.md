@@ -440,6 +440,16 @@ and nothing it finds becomes a note in the same request.
 `/pr` needs the GitHub CLI (`gh`), signed in. You see every command that pushes or
 creates something before it runs, unless you allowed exactly that one for good.
 
+`/pr follow [number]` looks at a pull request from time to time, without a model. One yes at the
+start names all of it: Anka repairs failed checks (the request of `/ci`) and answers new review
+comments of people with write access (the request of `/comments`), with commits on the pull
+request's own branch, at most five rounds and up to the budget per task. It pushes those commits to
+that branch and never forces. It does nothing when the folder has uncommitted changes, when the tests
+of a repair fail, or when the branch on GitHub has moved. When you committed something meanwhile, or
+the repair changes what GitHub runs (`.github/`), the commit stays here for you to look at. It never
+merges. A conflict, a merge or a
+closing is only told. `/pr follow stop` ends it; it ends by itself after 24 hours.
+
 A Markdown file in `.anka/commands/` or `~/.anka/commands/` becomes a command:
 `explain.md` is `/explain`, and `$ARGUMENTS` stands for what you type after it.
 
