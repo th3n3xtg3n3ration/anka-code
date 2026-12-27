@@ -22,6 +22,7 @@ from anka.gateway.base import EFFORTS, GatewayRequest, GatewayResponse
 from anka.models.adapters.anthropic import AnthropicAdapter
 from anka.models.adapters.compatible import CompatibleAdapter, is_local, list_endpoint_models
 from anka.models.adapters.deepseek import DeepSeekAdapter
+from anka.models.adapters.fixed import FixedAdapter
 from anka.models.adapters.google import GoogleAdapter
 from anka.models.adapters.http import EmptyReplyError, ProviderError
 from anka.models.adapters.local_ollama import LOCAL_PREFIX, OllamaAdapter, list_local_models
@@ -35,6 +36,8 @@ logger = logging.getLogger("anka.gateway.router")
 
 MAX_RETRY_AFTER_SECONDS = 30.0
 FREE_MODEL = "openrouter/free"
+# fixed:FILE answers from the replies of a JSON file; see anka/models/adapters/fixed.py.
+FIXED_PREFIX = "fixed:"
 # A watched request must show signs of life. Shared free capacity gets less
 # patience than a provider the user pays for or a model loading from disk.
 FIRST_OUTPUT_SECONDS = {"openrouter/free": 20.0}
@@ -266,6 +269,7 @@ class AIGateway:
         self.project = ""
         self._installed_models: Set[str] = set()
         self._slow_until: Dict[str, float] = {}
+        self._fixed_readers: Dict[str, FixedAdapter] = {}
         # Models that refused an effort setting; it is not sent to them again.
         self.no_effort: Set[str] = set()
         # The free model the last request used; a task that goes on keeps it.
@@ -339,13 +343,19 @@ class AIGateway:
 
     def is_known_model(self, model_name: str) -> bool:
         """Accept registered models and any locally installed Ollama tag."""
-        return model_name in self.SUPPORTED_MODELS or (
-            bool(model_name)
-            and self.resolve_provider_for_model(model_name) in {"ollama", *self.endpoints}
+        return (
+            model_name.startswith(FIXED_PREFIX)
+            or model_name in self.SUPPORTED_MODELS
+            or (
+                bool(model_name)
+                and self.resolve_provider_for_model(model_name) in {"ollama", *self.endpoints}
+            )
         )
 
     def resolve_provider_for_model(self, model_name: str) -> str:
         """Resolve provider name for a given model string."""
+        if model_name.startswith(FIXED_PREFIX):
+            return "fixed"
         source = free.source_of(model_name)
         if source is not None:
             return source.provider
@@ -417,7 +427,8 @@ class AIGateway:
                 and not creds.ollama_configured
                 and self._is_installed(model, creds.ollama_host)
             )
-            own_endpoint = provider_name in self.endpoints
+            # A fixed reply file needs no key: it never leaves the computer.
+            own_endpoint = provider_name in self.endpoints or provider_name == "fixed"
             if not (is_local_choice or own_endpoint) and not creds.is_provider_configured(
                 provider_name
             ):
@@ -621,6 +632,8 @@ class AIGateway:
 
     def _stays_here(self, model: str) -> bool:
         provider = self.resolve_provider_for_model(model)
+        if provider == "fixed":
+            return True
         endpoint = self.endpoints.get(provider)
         if endpoint is not None:
             return is_local(endpoint)
@@ -637,7 +650,8 @@ class AIGateway:
             local = list_local_models(creds.ollama_host)
             self._installed_models.update(local)
             return local[:1]
-        if self.resolve_provider_for_model(model) in {"ollama", *self.endpoints}:
+        # A fixed reply file never hands over to a model that is paid for.
+        if self.resolve_provider_for_model(model) in {"ollama", "fixed", *self.endpoints}:
             return []
         return [name for name in self.FALLBACK_CHAIN if name != model]
 
@@ -687,6 +701,12 @@ class AIGateway:
         if provider_name in self.endpoints:
             endpoint = self.endpoints[provider_name]
             return CompatibleAdapter(model.partition("/")[2], provider_name, endpoint)
+        if provider_name == "fixed":
+            # One reader per file, so that its next reply is the next one, not the first again.
+            path = model[len(FIXED_PREFIX) :]
+            if path not in self._fixed_readers:
+                self._fixed_readers[path] = FixedAdapter(Path(path))
+            return self._fixed_readers[path]
         if provider_name == "ollama":
             return OllamaAdapter(model_name=model, host=creds.ollama_host)
         if provider_name == "openai":

@@ -736,6 +736,11 @@ stderr. The exit code is 0 only when the task succeeded. Each kind of failure ha
 
 Every failure is non-zero, so a script that only tests for 0 still works.
 
+To test a script or a scheduled run without any model, give `--model fixed:FILE`. FILE is a JSON list
+of replies, in order: each a text, or `{"text": "...", "calls": [{"name": "read_file", "arguments": {"path": "a.py"}}]}`.
+Nothing goes over the network and nothing is billed. When the replies are used up the run fails with exit
+code 1 and is never answered by another model. Each `anka run` starts again from the first reply.
+
 ```bash
 pytest 2>&1 | anka run "Why do these fail?" --stdin
 anka run "Add type hints to utils.py" --approval-mode Plan --json | jq -r .diff > hints.patch
