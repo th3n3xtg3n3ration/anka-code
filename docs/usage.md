@@ -1310,8 +1310,11 @@ because a download failed, Anka is told to change nothing and say so.
 
 `anka review --pr N` reads the pull request from the host of the project's `origin` remote.
 GitHub uses the GitHub CLI, as before. A GitLab project (gitlab.com) reads and reviews its merge
-request through the GitLab API, with the token in `GITLAB_TOKEN`; the token is sent only to that
-host, and a redirect is refused. A Bitbucket Cloud repository reads and reviews its pull requests the same
+request through the GitLab API, with the token in `GITLAB_TOKEN`. The host is compared by exact
+name, after lower-casing and dropping a trailing dot; a user part or a look-alike name gets nothing.
+A GitLab of your own is allowed only when you name it in `GITLAB_HOST` (for example
+`GITLAB_HOST=gitlab.corp.test`); a project's own files cannot name it. Any other host that looks
+like GitLab gets no request at all, and Anka says how to allow it. A redirect is refused. A Bitbucket Cloud repository reads and reviews its pull requests the same
 way, with `BITBUCKET_TOKEN`. An Azure DevOps repository (dev.azure.com) does the same with `AZURE_DEVOPS_TOKEN`
 (a personal access token; it is sent as Basic authentication, only to Azure).
 
@@ -1383,7 +1386,9 @@ after it was marked shows as `New` again. Outside a git repository the command s
 
 Each security finding (a check named `security`) is labelled `proven` or `guess`. The model
 writes one test for it; the test runs in the sandbox on a copy of the project, and only a failing
-assertion with the finding's marker proves it. A test that does not reach its assertion is retried
+assertion with the finding's marker proves it, and only when the test ran the finding's own line,
+or the function that holds it (a small trace records this). A test that replaces what it checks or
+writes files is refused. A finding in a file that is not Python stays a guess. A test that does not reach its assertion is retried
 once with its error, then the finding stays a guess. Pull requests from others, and machines without
 a sandbox, get guesses only: nothing is run. A guess never blocks anything.
 
