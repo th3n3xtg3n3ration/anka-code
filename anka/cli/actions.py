@@ -149,6 +149,7 @@ ACTIONS: Dict[str, Action] = {
     "hook_new": Action("/hooks", "new ", ASK, "", True, small_only=True),
     "backup": Action("/backup", "", ASK, "Anka's settings, chats"),
     "log": Action("/log", "", SHOW, "Anka's errors"),
+    "record": Action("/record", "", SHOW, "what was allowed or refused here"),
     "helper": Action("/helper", "", ASK, "name, task", True),
     "helper_new": Action("/helper", "new ", ASK, "", True, small_only=True),
     "helper_all": Action("/helper", "all ", ASK, "", True, small_only=True),

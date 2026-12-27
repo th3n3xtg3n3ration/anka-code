@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from anka.agent import known_bad
 from anka.agent.plugins import KINDS, MANIFESTS, MARKER, NAME, Plugin, installed, plugins_root
 from anka.cli.language import t
 from anka.cli.ui.style import printable
@@ -84,6 +85,7 @@ def prepare_add(source: str, ref: str = "") -> Proposal:
         raise PluginError(t("The ref {ref} is not allowed", ref=ref))
     # A folder is stored as its full path, so a later update finds the same one.
     plugin, files = _fetch(address if local else source.strip(), address, local, fallback, ref)
+    _refuse_known_bad(plugin, files)
     if plugin.folder.exists():
         raise PluginError(
             t(
@@ -102,12 +104,29 @@ def prepare_update(name: str) -> Proposal:
         raise PluginError(
             t("The plugin now calls itself {name}; remove it and add it again", name=plugin.name)
         )
+    _refuse_known_bad(plugin, files)
     old = _read_folder(current.folder)
     return Proposal(plugin, files, current, _diff(old, files))
 
 
+def _refuse_known_bad(plugin: Plugin, files: Dict[str, bytes]) -> None:
+    """Nothing on the list of known bad add-ons is installed, not even by an update."""
+    reasons = known_bad.found(plugin.name, plugin.source, files)
+    if reasons:
+        raise PluginError(
+            t(
+                "Not installed: {name} is on the list of known bad add-ons ({why}). "
+                "Remove it from {file} to allow it",
+                name=plugin.name,
+                why=", ".join(reasons),
+                file=known_bad.FILE_NAME,
+            )
+        )
+
+
 def apply(proposal: Proposal) -> Plugin:
     """Write the files and the record of a proposal, replacing an older install of the same name."""
+    _refuse_known_bad(proposal.plugin, proposal.files)
     root = plugins_root()
     root.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=str(root)))

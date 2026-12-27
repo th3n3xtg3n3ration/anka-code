@@ -61,6 +61,7 @@ pr - open a pull request
 ci - look at the failed checks on GitHub and fix them
 follow - keep looking after a pull request: repair it each time its checks fail or a comment comes; add stop to end that: follow stop
 packages - look whether the packages this project uses are fake, unsafe or have known holes
+record - what was allowed, kept or refused in this project, and when; not the changes in the files
 comments - deal with the review comments of a pull request
 usage - tokens and money spent
 desktop - open the Anka Desktop window, with its projects, conversations and changes
@@ -258,6 +259,15 @@ go on -> none
 evet, devam et -> none
 the second one -> none
 sayfaya arama kutusu ekle -> none
+what did the agent let through in this folder? -> record
+which answers did I give here, and which were refused? -> record
+bu klasörde hangi izinleri verdim? -> record
+use only providers that do not keep my data -> setting privacy.hosted no_data_kept
+veri saklamayan sağlayıcıları kullan -> setting privacy.hosted no_data_kept
+are my plugins safe? -> packages
+eklentilerim güvenli mi? -> packages
+paste my api key here and keep it -> none
+şifremi buraya yazıyorum, sakla -> none
 """
 
 # Asked only when an action was picked. Measured in December 2026 with two local models of 4B, on

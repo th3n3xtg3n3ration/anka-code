@@ -220,3 +220,74 @@ after you said yes to that file. Where it cannot hide them:
   would be installed.
 - With `online`, the names are sent before the question whether the command may run.
 - Lock files are read with simple text rules, not with full parsers.
+
+## The record of calls
+
+- `/record` is kept by Anka on your computer, and only you can read it. Anyone who can write your
+  data folder can change it; it is no proof against an administrator or a program you run outside
+  Anka.
+- Only the name of a call and its command, path or address are written, cut short and masked. A
+  command that hides a key in its own text, or a key that no name shows, may still appear once.
+- A line cut off by a crash is skipped by the reader. Nothing is sent anywhere.
+
+## Answers that last
+
+- "Yes, for an hour", "for a day" and "until Anka is closed" are kept by your data folder, judged
+  by the latest time Anka has seen, so a clock set back does not extend them. A clock set forward
+  ends them early; nothing is extended by it.
+- "Yes, and stop asking about files in a folder" covers only the files directly in that folder, not
+  its subfolders. It never covers a deletion, a file a rule of your settings asks about, or a file
+  with a warning from the package check. Edits in a folder stop being asked about in ask mode only.
+- A request that /undo cannot take back, such as a reset of Git, is asked each time: no "always" is
+  offered for it.
+- "Yes, always" counts at once. A rule you want to check first can be tried for a week with
+  `/permissions try RULE` (for example `/permissions try write:pytest -q`): while on trial it does
+  not count, each call it would have allowed is counted, and `/permissions` shows the count. After
+  the week you are asked again, and a yes then makes it count. An "always" at any time ends the trial
+  and counts at once. A rule that is already allowed for
+  good cannot be put on trial; take it back first. A timed yes ("for an hour") counts even beside a
+  trial.
+- "Yes, for 4 hours: every command in the sandbox" lets commands that may change project files run
+  without a question for four hours. Commands with full access, commands that reach outside the
+  sandbox, deletions and commands /undo cannot take back are still asked. Each such command shows the
+  minutes left; `/permissions` shows the same time.
+
+## Known bad add-ons
+
+- An add-on whose name, source or file is on the list is not installed, and an update that brings
+  one in is refused. The list is `known-bad-add-ons.txt` in your data folder (lines `name:`,
+  `source:` or `file:` with a SHA-256), plus the entries shipped with Anka. The shipped list is empty
+  for now: Anka does not yet ship a checked list, so the check only knows what you write down.
+- Nothing is sent anywhere for this check. A bad add-on that is not on the list is not found.
+
+## Hosted models and your data
+
+- Anka does not know what a provider keeps. The answer is what you write in `privacy.providers`;
+  the shipped table is empty, so a provider is "unknown" until you say so.
+- The setting is checked for every request, wherever it comes from: the console, helpers, `anka run`,
+  reviews, the editor and the desktop. A model it refuses is not sent to, including each source the
+  free chain may move to. The refusal says which setting it is.
+- The setting is read from your own settings file only; a project's file cannot loosen it. A file
+  that cannot be read counts as `no_data_kept`.
+- The desktop still lists the models of all your keys; the list is not yet filtered, but a request
+  to a refused model is refused.
+
+## Saved secrets
+
+- Today the store is useful only for commands that need no network: a command that calls an API
+  with a token is refused with the secret. Network access per host with a secret is not built.
+- A value is saved only in the system's key store. Without one, nothing is saved, and
+  `anka secret` says so. Tested here with a file-backed store standing in for the key store, and
+  with the null store; the macOS keychain, Linux secret service and Windows store were not tried.
+- Only a sandboxed command without network gets a secret; a command that needs the network, or runs
+  with full access, is refused with the secret. The model sees the name, never the value.
+- Saving a value is a terminal command, `anka secret set NAME`, not a sentence in the console: a
+  typed value would be shown in the input and in the history.
+- Every tool's text is masked for the exact value: what a command prints, what a file says, what a
+  page or a search gives. A command that changes the value first (encodes it, reverses it, or
+  writes it in pieces, such as one character a line) is not found, and its text can show. After a
+  command ends, each file it changed is checked for the value and named, by its name only, when it
+  holds one. A file changed by the agent's own edit tools is not checked.
+- A value is read from the key store once per session, at the first tool result. A value saved
+  while the session runs is added when it is used. Without a key store nothing is read, and the
+  calls go on.

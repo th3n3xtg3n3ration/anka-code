@@ -218,12 +218,25 @@ Each step appears above a prompt that stays open.
 | `/logout provider` | Remove a saved API key from this computer, after a yes. An environment variable with the key is only named: remove it in your shell |
 | `/mcp [add\|list\|remove\|restart]` | Tools from MCP servers. `/mcp add` adds one from a pasted command, an address or a JSON block, after a yes; `/mcp list` shows well-known servers made by others; `/mcp remove NAME` and `/mcp restart NAME` touch only that server; `/mcp` and `/mcp restart` work as before |
 | `/skills` | The skills Anka can use |
+| `/agents` | Your own agents, and the sub-agents of this session |
+| `/permissions` | What you allowed, and taking it back. Rules for an hour or a day show the time left. `/permissions try RULE` notes a rule for a week before it counts |
+| `anka secret set\|list\|remove NAME` | A secret a command may use as `$NAME` but the model never sees. The value is typed hidden in a terminal and kept in the system's key store; only a command in the sandbox without network gets it, and its output is masked |
+| `/config privacy.hosted no_data_kept` | Offer only the hosted models whose provider keeps nothing you send. Say per provider with `privacy.providers` (`keeps` or `does_not_keep`); a provider nobody has said about is not offered while this is on. Local models are always offered |
+| `/record` | The last calls and answers of this project: what ran, what was allowed, what was refused. Kept in your data folder, not in the project, about 1 MB with one older part; keys are masked |
 | `/agents` | Your own agents, and the sub-agents of this session; a running one shows its seconds, last step and cost. `/agents stop 2` stops only sub-agent 2 and keeps none of its changes; the model is told not to start it again. Esc stops all |
 | `/permissions` | What you allowed for good, and taking it back |
 | `/config` | Configuration files and limits. `/config budget.max_usd_per_task 2` changes one value of your own `anka.yaml` after the schema has checked it, and shows the old one; `/config KEY` shows a value; `/config undo` takes the last change back in this console, if the file has not changed since, and puts its exact old text back. Effort, notification and editing change without a question; a limit such as the budget asks only when it goes up; every other setting asks with a sentence of what it allows. A value the console reads at once (budget, effort, git commits, keeping awake) applies now, the others from the next start. Keys, passwords, endpoints and MCP servers are not written here; a file with comments is not rewritten, so it is changed by hand. The project's `.anka.yaml` is never written |
 | `/doctor` | Diagnose the installation |
 | `/help [all]` | Show the most used commands; `/help all` shows every command |
 | `/exit` | Leave Anka |
+
+**What the secret store is good for today.** It keeps a value that a command in the sandbox without
+network needs, such as the password of a local database that a test starts, or a key that a local
+build checks. Save it with `anka secret set NAME` in a terminal, typing the value hidden, then ask
+for the command in a plain sentence. The approval says the command uses your saved secret NAME, and
+its output hides the value. It does not help with a command that calls a server over the network,
+such as an API that needs a token: that command is refused with the secret, because the sandbox
+without network cannot reach the server. Full access is refused too.
 
 Some commands have a short form: `/quit` and `/q` leave, `/info` shows the status, `/?` shows the help, `/models` chooses the model, `/mascot` and `/colors` open the theme, `/sessions` lists the conversations to resume, and `/tools` shows the status.
 
@@ -328,6 +341,11 @@ one always stay.
 When Anka asks before an edit or a command, `No, and say why` (`w`) lets you
 type why. Anka gets your words and goes on without that step, where a plain
 `No, stop here` ends the turn.
+
+A question shows three choices: `Yes`, `Allow longer...` and `No, stop here`. `Allow longer...`
+opens the rest, and only those that fit the action: for this folder, for 4 hours in the sandbox,
+for an hour, for a day, until Anka is closed, and always. Every key still answers at once (`y`,
+`l`, `n`, `f`, `s`, `h`, `d`, `c`, `a`, `w`), and Esc in the longer list goes back to the three.
 
 To write in the box with vim keys, set this in your global settings
 (`anka.yaml`); the box then says `INSERT` or `NORMAL`:

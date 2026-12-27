@@ -67,10 +67,11 @@ from anka.agent.instructions import described
 from anka.agent.mcp import RESOURCE_MENTION, McpHub, McpResult, prompt_arguments, resources_in
 from anka.agent.notes import NoteError, Notes
 from anka.agent.pages import find_browser
-from anka.agent.permissions import Permissions
+from anka.agent.permissions import KINDS, Permissions
 from anka.agent.policy import policy_from
 from anka.agent.programs import Programs
 from anka.agent.prompts import INSTRUCTION_FILES, project_instructions, remember, safe_to_send
+from anka.agent.record import Record
 from anka.agent.skills import find_skills
 from anka.agent.specialists import find_specialists
 from anka.agent.specs import Plan, Spec, SpecError, Task
@@ -174,7 +175,15 @@ from anka.execution.validation import (
     WorkspaceValidator,
 )
 from anka.execution.worker import TaskWorker
-from anka.gateway import EFFORTS, AIGateway, TaskUsage, free, ledger, resolve_default_model
+from anka.gateway import (
+    EFFORTS,
+    AIGateway,
+    TaskUsage,
+    free,
+    ledger,
+    resolve_default_model,
+    retention,
+)
 from anka.gateway.router import FREE_MODEL, ROLE_LABELS, endpoint_models, save_model
 from anka.github import GitHubError, read_failed_checks
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
@@ -1188,7 +1197,16 @@ class AnkaInteractiveShell:
             for model, provider in self.gateway.SUPPORTED_MODELS.items()
             if provider in configured
         ]
-        return [*endpoint_models(self.gateway.endpoints), *remote, *self._local_models()]
+        models = [*endpoint_models(self.gateway.endpoints), *remote, *self._local_models()]
+        # Your privacy setting may leave out the providers that keep what is sent to them.
+        privacy = self.cfg.privacy
+        return [
+            model
+            for model in models
+            if retention.allowed(
+                self.gateway.resolve_provider_for_model(model), privacy.hosted, privacy.providers
+            )
+        ]
 
     # Commands: work -----------------------------------------------------
 
@@ -1204,6 +1222,10 @@ class AnkaInteractiveShell:
         except (backup_cmd.BackupError, OSError) as exc:
             raise RuntimeError(str(exc)) from exc
         for line in backup_cmd.backup_lines(report):
+            self.console.print(Text(printable(line)))
+
+    async def _command_record(self, _argument: str) -> None:
+        for line in Record(self.root_path).shown(30):
             self.console.print(Text(printable(line)))
 
     async def _command_log(self, _argument: str) -> None:
@@ -3799,8 +3821,10 @@ class AnkaInteractiveShell:
             return urlsplit(self.gateway.endpoints[provider].url)._replace(query="").geturl()
         if provider == "ollama":
             return t("on this computer, free")
-        return t(
-            "{provider}, free" if model == FREE_MODEL else "{provider}, paid", provider=provider
+        kept = retention.label(provider, self.cfg.privacy.providers)
+        return (
+            t("{provider}, free" if model == FREE_MODEL else "{provider}, paid", provider=provider)
+            + f" · {t(kept)}"
         )
 
     async def _command_logout(self, argument: str) -> None:
@@ -4011,7 +4035,11 @@ class AnkaInteractiveShell:
                 line.append(f"  [{names}]", LOOK.muted)
             self.console.print(line, no_wrap=True, overflow="ellipsis")
 
-    async def _command_permissions(self, _argument: str) -> None:
+    async def _command_permissions(self, argument: str) -> None:
+        verb, _, rest = argument.strip().partition(" ")
+        if verb == "try":
+            self._try_rule(rest.strip())
+            return
         render_rules(self.console, self.policy, str(self.config_mgr.global_config_path))
         self.console.print()
         if not self.permissions.rules:
@@ -4034,15 +4062,65 @@ class AnkaInteractiveShell:
             "program": t("keeps running, outside the sandbox"),
             "format": t("formats changed files"),
             "search": t("web search"),
+            "folder": t("files directly in this folder, without asking"),
+            "sandbox": t("every command in the sandbox, without asking"),
         }
         options = [
-            Option(rule, rule.partition(":")[2][:60], t(meanings.get(rule.partition(":")[0], "")))
+            Option(rule, rule.partition(":")[2][:60], self._rule_hint(rule, meanings))
             for rule in self.permissions.rules
         ]
         rule = await self.screen.choose_async(t("Allowed without asking. Take one back?"), options)
         if rule:
             self.permissions.revoke(rule)
             self.console.print(f"[green]✓[/green] {t('Anka will ask again.')}")
+
+    def _try_rule(self, rule: str) -> None:
+        """Note a rule for a week before it counts: Anka still asks, and a yes after the week counts."""
+        if not rule:
+            self.console.print(
+                Text(
+                    t("Write the rule after it, for example: /permissions try write:pytest -q"),
+                    LOOK.muted,
+                )
+            )
+            return
+        if rule.partition(":")[0] not in KINDS or ":" not in rule:
+            self.console.print(
+                Text(t("Anka does not know a rule called {rule}.", rule=rule), LOOK.warn)
+            )
+            return
+        if self.permissions.for_good(rule):
+            self.console.print(
+                Text(
+                    t(
+                        "{rule} is already allowed for good; take it back first, then try it.",
+                        rule=rule,
+                    ),
+                    LOOK.warn,
+                )
+            )
+            return
+        self.permissions.try_rule(rule)
+        self.console.print(
+            f"[green]✓[/green] {t('Try this rule for a week first: Anka notes it and still asks. After the week a yes makes it count; an always makes it count at once.')}"
+        )
+
+    def _rule_hint(self, rule: str, meanings: Dict[str, str]) -> str:
+        """What a kept rule allows, and how long it has left if it is not for good."""
+        hint = t(meanings.get(rule.partition(":")[0], ""))
+        minutes = int(self.permissions.remaining(rule) // 60) + 1
+        if self.permissions.remaining(rule):
+            hint = f"{hint} · {t('{minutes} min left', minutes=minutes)}".strip(" ·")
+        state = self.permissions.trial_state(rule)
+        if state is not None:
+            shadow, days = state
+            trial = t(
+                "on trial: {count} would have been allowed, {days} days left",
+                count=shadow,
+                days=int(days) + 1,
+            )
+            hint = f"{hint} · {trial}".strip(" ·")
+        return hint
 
     async def _command_config(self, argument: str) -> None:
         words = argument.strip()

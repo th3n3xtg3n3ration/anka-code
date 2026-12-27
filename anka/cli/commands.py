@@ -307,7 +307,11 @@ COMMAND_LIST = (
         "Settings",
         anytime=True,
     ),
-    Command("/permissions", "What you allowed for good, and taking it back", "Settings"),
+    Command(
+        "/permissions",
+        "What you allowed for good, taking one back, or trying a rule for a week first",
+        "Settings",
+    ),
     Command(
         "/config",
         "Configuration files and limits; a setting changes with its new value, undo takes it back",
@@ -320,6 +324,7 @@ COMMAND_LIST = (
     Command("/exit", "Leave Anka", "Settings", anytime=True),
     Command("/backup", "Your settings, notes and conversations in one file", "Settings", "[FILE]"),
     Command("/log", "What Anka wrote down about its last runs and errors", "Settings"),
+    Command("/record", "What was allowed, refused and run in this project", "Project"),
     Command(
         "/keys", "The keys of the console, and whether each is yours or the default", "Settings"
     ),

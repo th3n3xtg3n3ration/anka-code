@@ -35,7 +35,7 @@ from typing import (
 )
 from urllib.parse import urlsplit
 
-from anka.agent import packages, play, trust
+from anka.agent import hidden, packages, play, trust, vault
 from anka.agent.arguments import fitted, shape, tool_name
 from anka.agent.choices import CHOICE_SPEC, MAX_PER_TASK, Choice, from_args
 from anka.agent.danger import address_reason, locked_paths, undoable
@@ -73,7 +73,7 @@ from anka.agent.notes import (
 )
 from anka.agent.office import is_office, read_office
 from anka.agent.pages import PAGE_SUFFIXES, is_local, look, render
-from anka.agent.permissions import Permissions, command_rule, fetch_rule
+from anka.agent.permissions import SANDBOX_RULE, Permissions, command_rule, fetch_rule
 from anka.agent.policy import Policy, Verdict
 from anka.agent.profile import OPTIONAL, wanted_tools
 from anka.agent.programs import (
@@ -86,6 +86,7 @@ from anka.agent.programs import (
     Work,
     on_loop,
 )
+from anka.agent.record import Record
 from anka.agent.research import MAX_QUESTIONS, RESEARCH_SPEC, read_questions
 from anka.agent.review import CodeReviewer
 from anka.agent.skills import SKILL_SPEC, Skill
@@ -154,6 +155,8 @@ MAX_LISTED_FILES = 300
 MAX_HINTED = 1_000
 MAX_MAPPED = 20_000
 MAX_COMMAND_SECONDS = 600
+# A changed file this big is not searched for a saved secret; its name is still known.
+SECRET_FILE_BYTES = 2_000_000
 MAX_USERS = 12
 MAX_CHANGED_NAMES = 4
 MAX_RENAMED_LINES = 100
@@ -401,6 +404,11 @@ def _asked_about_data(verdict: Verdict, url: str) -> Verdict:
     return verdict
 
 
+def _folder_rule(folder: str) -> str:
+    """What "always in this folder" keeps: the files directly in one folder of the project."""
+    return f"folder:{folder}"
+
+
 @dataclass
 class ToolOutcome:
     """A tool's result for the model, and what the interface may show about it."""
@@ -493,6 +501,9 @@ class Toolbox(WorkspaceTools):
         super().__init__(root_path)
         self.events = events
         self.permissions = permissions or Permissions(self.root_path)
+        self.record = Record(self.root_path)
+        self._hidden: Optional[List[str]] = None  # The keys to hide, read on the first outcome.
+        self._vault_read = False  # Saved secrets are read once, at the first outcome of a session.
         self.reviewer = CodeReviewer()
         self.mcp = mcp
         self.web = web
@@ -711,6 +722,49 @@ class Toolbox(WorkspaceTools):
 
     async def call(self, call: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         """Run one call. Problems become text that the model can react to."""
+        outcome = await self._call(call, turn)
+        self._hide_outcome(outcome, str(call.get("name", "")) == "run_command")
+        self._record_call(call, outcome)
+        return outcome
+
+    def _known_values(self) -> List[str]:
+        """The values to hide: provider keys, and saved secrets, read once when first needed."""
+        if self._hidden is None:
+            self._hidden = hidden.known_values()
+        if not self._vault_read:
+            self._vault_read = True
+            try:
+                saved = vault.names()
+                if saved:
+                    self._hidden = [*self._hidden, *vault.values(saved).values()]
+            except vault.VaultError:
+                pass  # No key store here: nothing saved can be read, and nothing else fails.
+        return self._hidden
+
+    def _hide_outcome(self, outcome: ToolOutcome, command: bool) -> None:
+        """No tool's text reaches the model, the screen or a saved result with a key or secret in it.
+
+        A command's output also has its key-shaped text redacted. Other text gets only the exact
+        values, so what a file says still matches an edit of it.
+        """
+        values = self._known_values()
+        hide = hidden.hide if command else hidden.hide_exact
+        outcome.content = hide(outcome.content, values)
+        outcome.note = hide(outcome.note, values)
+        if outcome.command is not None:
+            outcome.command.output = hide(outcome.command.output, values)
+
+    def _record_call(self, call: Dict[str, Any], outcome: ToolOutcome) -> None:
+        """Keep the name and the one argument that says what the call does, never the rest."""
+        arguments = call.get("arguments")
+        arguments = arguments if isinstance(arguments, dict) else {}
+        said = next(
+            (str(arguments[key]) for key in ("command", "path", "url") if key in arguments), ""
+        )
+        answer = "refused" if outcome.declined else "failed" if outcome.failed else "done"
+        self.record.add("tool", f"{call.get('name', '')} {said}".strip(), answer, "tool")
+
+    async def _call(self, call: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         specs = self.catalog  # A tool left out of the short list still runs.
         # Before anything else: the permission and hook rules must see the real name.
         name, args = tool_name(call["name"], [item["name"] for item in specs]), call["arguments"]
@@ -807,13 +861,27 @@ class Toolbox(WorkspaceTools):
         request.needs_user = request.needs_user or bool(request.asked_by)
         said = await self.hooks.allowed(request, self.root_path)
         if said is None:
-            return await self.events.approve(request)
+            decision = await self.events.approve(request)
+            self._record_approval(request, decision, "you")
+            return decision
         allowed, reason = said
+        self._record_approval(request, Decision(allowed, reason=reason), "hook")
         if allowed:
             self.events.notice(t("A hook of the user allowed: {title}", title=request.title))
         else:
             self.events.notice(t("A hook of the user refused: {title}", title=request.title))
         return Decision(allowed, reason=reason)
+
+    def _grant(self, request: Approval, decision: Decision, rule: str) -> None:
+        """Keep an answer of "always" for the span the user chose, unless the request forbids it."""
+        if request.remember:
+            self.permissions.grant(rule, decision.span)
+
+    def _record_approval(self, request: Approval, decision: Decision, by: str) -> None:
+        answer = "allowed" if decision.allowed else "refused"
+        if decision.always:
+            answer = f"always {decision.span}".strip()
+        self.record.add(f"approval:{request.kind}", request.title, answer, by)
 
     # Rules --------------------------------------------------------------
 
@@ -1432,6 +1500,9 @@ class Toolbox(WorkspaceTools):
             rule="edits",
             needs_user=change.after is None,  # A deletion of data.
         )
+        folder = str(PurePosixPath(relative).parent)
+        if after is not None and folder != ".":
+            question.folder = f"{folder}/"
         review = None
         if after is not None:
             old = (before or b"").decode("utf-8", errors="replace")
@@ -1443,21 +1514,29 @@ class Toolbox(WorkspaceTools):
             )
         if review is not None and review.lines():
             question.detail = "\n".join(review.lines())
+        if verdict.level == "ask":
+            question.folder = ""  # What a rule asks about each time is not kept for a folder.
         refused = await self._rule_question(verdict, turn, question)
         if refused is not None:
             return refused
         asked = verdict.level == "ask" or (turn.mode == "ask" and verdict.level != "allow")
         flagged = review is not None and review.alerts and verdict.level != "ask"
-        if flagged:  # A look-alike or a known hole is asked about, whatever the rules allow.
+        # A look-alike or a known hole is asked about, whatever the rules allow.
+        if flagged:
+            question.folder = ""  # A warning is not kept for a folder either.
             decision = await self._approve(question)
             if not decision.allowed:
                 return _declined(change=change, reason=decision.reason)
             asked = True
+        if asked and verdict.level != "ask" and not flagged and question.folder:
+            asked = not self.permissions.allows(_folder_rule(question.folder))
         if asked:
             if verdict.level != "ask" and not flagged:
                 decision = await self._approve(question)
                 if decision.always:
                     turn.mode, turn.edits_always = "auto", True
+                if decision.folder and question.folder:
+                    self.permissions.grant(_folder_rule(question.folder))
                 if not decision.allowed:
                     return _declined(change=change, reason=decision.reason)
             target = self.root_path / relative
@@ -1600,6 +1679,12 @@ class Toolbox(WorkspaceTools):
             detail = "In the sandbox: may change project files, no network"
         if undo := undoable(command):
             detail += "\n" + t("This cannot be taken back by /undo: {what}.", what=undo)
+        secrets = self._secrets_for(command, access)
+        if secrets:
+            detail += "\n" + t(
+                "Uses your saved secret {names}; its value stays hidden",
+                names=", ".join(secrets),
+            )
         review = await self._package_review(packages.review_command(command, self.root_path))
         if review is not None and turn.mode == UNATTENDED and review.refusal():
             raise ToolError(
@@ -1609,15 +1694,33 @@ class Toolbox(WorkspaceTools):
         if review is not None and review.lines():
             detail += "\n" + "\n".join(review.lines())
         question = Approval(
-            "command", "Run this command?", f"{command}\n{detail}", needs_user=access == "full"
+            "command",
+            "Run this command?",
+            f"{command}\n{detail}",
+            needs_user=access == "full" or bool(secrets),
         )
+        # What cannot be taken back by /undo is asked each time, never kept by "always".
+        question.remember = not undoable(command) and not secrets
+        if access == "write" and question.remember:
+            question.wide = SANDBOX_RULE  # Only in the sandbox: a full access is always asked.
         refused = await self._rule_question(verdict, turn, question)
         if refused is not None:
             return refused
         # Unattended runs get the hosts the user listed, and nobody is asked about them.
         asks = access == "full" or (access == "net" and turn.mode != UNATTENDED)
         asks = asks or (access == "write" and turn.mode == "ask")
-        if (
+        if secrets:
+            # A command with a saved secret is asked each time, by a person, in every mode: no
+            # rule, no "always", no routine sandbox right and no hook decides for it.
+            if turn.mode == UNATTENDED:
+                raise ToolError(
+                    "nobody is there to allow a command that uses a saved secret. Run it "
+                    "yourself with anka, or do without the secret and say what is missing"
+                )
+            decision = await self._approve(question)
+            if not decision.allowed:
+                return _declined(reason=decision.reason)
+        elif (
             review is not None
             and review.alerts
             and verdict.level != "ask"
@@ -1627,13 +1730,21 @@ class Toolbox(WorkspaceTools):
             decision = await self._approve(question)
             if not decision.allowed:
                 return _declined(reason=decision.reason)
+        elif asks and question.wide and self.permissions.allows(question.wide):
+            # Routine, for the hours the user set: and the time left is said each time.
+            minutes = int(self.permissions.remaining(question.wide) // 60) + 1
+            self.events.notice(
+                t("Sandbox commands are allowed for {minutes} more minutes", minutes=minutes)
+            )
         elif asks and verdict.level not in {"ask", "allow"}:
             rule = command_rule(command, access)
             if not self.permissions.allows(rule):
                 question.rule = rule
                 decision = await self._approve(question)
                 if decision.always:
-                    self.permissions.grant(rule)
+                    self._grant(question, decision, rule)
+                if decision.wide and question.wide:
+                    self.permissions.grant(question.wide, "hours")
                 if not decision.allowed:
                     return _declined(reason=decision.reason)
 
@@ -1642,7 +1753,7 @@ class Toolbox(WorkspaceTools):
         known = {*snapshot.kept, *turn.checkpoint.changed} if snapshot else set()
         before = set(turn.checkpoint.changed)
         launched = turn.revision
-        job = self._launch(command, access, float(timeout), hosts)
+        job = self._launch(command, access, float(timeout), hosts, secrets)
         turn.commands.append(command)
         notes: List[str] = []
         loop = asyncio.get_running_loop()
@@ -1658,6 +1769,7 @@ class Toolbox(WorkspaceTools):
                 turn,
                 notes,
                 launched,
+                secrets,
             )
         )
         if background:
@@ -1731,6 +1843,7 @@ class Toolbox(WorkspaceTools):
         turn: TurnContext,
         notes: List[str],
         launched: int,
+        secrets: Optional[Dict[str, str]] = None,
     ) -> None:
         """Record what a command changed, and apply the deny rules, once it has ended."""
         current = turn.revision
@@ -1738,8 +1851,13 @@ class Toolbox(WorkspaceTools):
             notes.append("")
         else:
             self._record_side_effects(snapshot, turn)
-            notes.append(self._put_back(sorted(set(turn.checkpoint.changed) - before), turn))
+            changed = sorted(set(turn.checkpoint.changed) - before)
+            notes.append(self._put_back(changed, turn))
             turn.leftovers.update(set(turn.checkpoint.changed) - known)
+            if secrets and (holding := self._files_holding(changed, secrets)):
+                # Names only: the text of the file is never shown with the value.
+                notes[0] = "\n".join(part for part in (notes[0], holding) if part)
+                self.events.notice(holding)
         if job.result is not None:
             self._note_command_result(command, job.result, turn)
         passed = job.result is not None and job.result.returncode == 0
@@ -1748,6 +1866,29 @@ class Toolbox(WorkspaceTools):
             turn.tested_revision = turn.revision
         if job.detached and notes[0]:
             self.events.notice(notes[0])
+
+    def _files_holding(self, paths: Sequence[str], secrets: Dict[str, str]) -> str:
+        """Which of these files now holds the value of a saved secret, told by the name only."""
+        lines = []
+        for relative in paths:
+            path = self.root_path / relative
+            try:
+                if not path.is_file() or path.stat().st_size > SECRET_FILE_BYTES:
+                    continue
+                data = path.read_bytes()
+            except OSError:
+                continue
+            for name, value in secrets.items():
+                if value.encode() in data:
+                    lines.append(
+                        t(
+                            "{path} now holds the value of your saved secret {name}. Its text "
+                            "is not shown: take that part out of the file.",
+                            path=relative,
+                            name=name,
+                        )
+                    )
+        return "\n".join(lines)
 
     def _adopt(self, job: Background) -> None:
         if self.programs is None:
@@ -1879,7 +2020,7 @@ class Toolbox(WorkspaceTools):
                 question.rule, question.asked_by = ("", verdict.said) if forced else (rule, "")
                 decision = await self._approve(question)
                 if decision.always and not forced:
-                    self.permissions.grant(rule)
+                    self._grant(question, decision, rule)
                 if not decision.allowed:
                     self._unwanted.add(template)
                     continue
@@ -1913,7 +2054,7 @@ class Toolbox(WorkspaceTools):
             question.rule = rule
             decision = await self._approve(question)
             if decision.always:
-                self.permissions.grant(rule)
+                self._grant(question, decision, rule)
             if not decision.allowed:
                 return _declined(reason=decision.reason)
         program = await self.programs.start(command)
@@ -1984,10 +2125,41 @@ class Toolbox(WorkspaceTools):
             )
         return hosts
 
-    def _launch(self, command: str, access: str, timeout: float, hosts: Sequence[str] = ()):
+    def _secrets_for(self, command: str, access: str) -> Dict[str, str]:
+        """The saved secrets a command names, with their values, for this one command only.
+
+        Only a command in the sandbox without network gets them: nothing there can carry them out.
+        The values are masked from then on, as the command's output is.
+        """
+        try:
+            wanted = vault.referenced(command)
+            found = vault.values(wanted) if wanted else {}
+        except vault.VaultError as exc:
+            raise ToolError(str(exc)) from exc
+        if not wanted:
+            return {}
+        if access != "write":
+            raise ToolError(
+                "a saved secret goes only to a command in the sandbox without network; "
+                "leave the secret out, or ask for write access"
+            )
+        if len(found) != len(wanted):
+            missing = ", ".join(name for name in wanted if name not in found)
+            raise ToolError(f"no value is saved for {missing}; save it with anka secret set")
+        self._hidden = [*self._known_values(), *found.values()]
+        return found
+
+    def _launch(
+        self,
+        command: str,
+        access: str,
+        timeout: float,
+        hosts: Sequence[str] = (),
+        secrets: Optional[Dict[str, str]] = None,
+    ):
         """Start a command in a thread; its sandbox and rights are the same in the background."""
         loop = asyncio.get_running_loop()
-        job = Background(command, self._worker(command, access, hosts), timeout)
+        job = Background(command, self._worker(command, access, hosts, secrets or {}), timeout)
         job.show = lambda fragment: (
             None if job.detached else on_loop(loop, self.events.tool_output, fragment)
         )
@@ -2005,7 +2177,13 @@ class Toolbox(WorkspaceTools):
             raise RuntimeError(job.failure)
         return job.result
 
-    def _worker(self, command: str, access: str, hosts: Sequence[str]) -> Work:
+    def _worker(
+        self,
+        command: str,
+        access: str,
+        hosts: Sequence[str],
+        secrets: Optional[Dict[str, str]] = None,
+    ) -> Work:
         def work(write, cancelled, limit) -> CommandResult:
             if access == "full":
                 return run_unrestricted(command, self.root_path, limit, cancelled, write)
@@ -2018,6 +2196,8 @@ class Toolbox(WorkspaceTools):
             ]
             env, caches = build_environment(self.root_path, self.project)
             env["PATH"] = os.pathsep.join([*paths, os.environ.get("PATH", os.defpath)])
+            if secrets and access == "write":  # Only here: see _secrets_for.
+                env.update(secrets)
             if access == "read":
                 env["PYTEST_ADDOPTS"] = "-p no:cacheprovider"
             options = {
@@ -2166,7 +2346,7 @@ class Toolbox(WorkspaceTools):
             question.rule = rule
             decision = await self._approve(question)
             if decision.always:
-                self.permissions.grant(rule)
+                self._grant(question, decision, rule)
             if not decision.allowed:
                 return _declined(reason=decision.reason)
         text = await asyncio.to_thread(_fetch, url, parts.hostname)
@@ -2222,7 +2402,7 @@ class Toolbox(WorkspaceTools):
                 decision = await self._approve(question)
                 asked = True
                 if decision.always:
-                    self.permissions.grant(rule)
+                    self._grant(question, decision, rule)
                 if not decision.allowed:
                     raise _NotOpened(_declined(reason=decision.reason))
             if asked and acting and turn.mode == "ask":
@@ -2422,9 +2602,10 @@ class Toolbox(WorkspaceTools):
         # A query can carry something private, so the first one is shown.
         rule = f"search:{self.web.name}"
         if not self.permissions.allows(rule):
-            decision = await self._approve(Approval("search", self.web.name, query, rule=rule))
+            request = Approval("search", self.web.name, query, rule=rule)
+            decision = await self._approve(request)
             if decision.always:
-                self.permissions.grant(rule)
+                self._grant(request, decision, rule)
             if not decision.allowed:
                 return _declined(reason=decision.reason)
         try:
@@ -2521,7 +2702,7 @@ class Toolbox(WorkspaceTools):
             question.rule = tool.rule
             decision = await self._approve(question)
             if decision.always:
-                self.permissions.grant(tool.rule)
+                self._grant(question, decision, tool.rule)
             if not decision.allowed:
                 return _declined(reason=decision.reason)
         # The program may have changed files, so tests have to look again.

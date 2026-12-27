@@ -1154,3 +1154,23 @@ def test_the_real_console_gives_a_helper_its_task(console_shell, monkeypatch):
     monkeypatch.setattr(console_shell, "_confirmed", yes)
     subprocess.run(["git", "init", "-q"], check=True)
     assert "Task 1 is done: all fine" in console_shell.run("/helper reviewer Check calc.py")
+
+
+def test_permissions_try_notes_a_rule_for_a_week_and_says_so(console_shell):
+    shown = console_shell.run("/permissions try write:pytest -q")
+    assert "Try this rule for a week first" in shown
+    shadow, days = console_shell.permissions.trial_state("write:pytest -q")
+    assert shadow == 0 and round(days) == 7
+    assert not console_shell.permissions.allows("write:pytest -q")
+
+
+def test_permissions_try_refuses_what_is_no_rule_or_already_for_good(console_shell):
+    assert "does not know a rule called nonsense" in console_shell.run("/permissions try nonsense")
+    console_shell.permissions.grant("write:pytest -q")
+    shown = console_shell.run("/permissions try write:pytest -q")
+    assert "already allowed for good" in shown
+    assert console_shell.permissions.allows("write:pytest -q")
+
+
+def test_permissions_try_without_a_rule_shows_an_example(console_shell):
+    assert "/permissions try write:pytest -q" in console_shell.run("/permissions try")
