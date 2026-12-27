@@ -82,3 +82,24 @@ def test_anka_help_in_the_terminal_needs_no_model(tmp_path):
     result = CliRunner().invoke(app, ["help", "resume"], env={"ANKA_CONFIG_DIR": str(tmp_path)})
     assert result.exit_code == 0
     assert "/resume" in result.output
+
+
+def test_an_installed_copy_reads_the_guide_beside_the_package(tmp_path):
+    # A built package holds anka/guide; the repository's docs folder is only the fallback.
+    import importlib.util
+
+    import anka.agent.guide as guide_module
+
+    tree = tmp_path / "anka"
+    (tree / "agent").mkdir(parents=True)
+    (tree / "guide").mkdir()
+    source = Path(guide_module.__file__)
+    copied = tree / "agent" / "guide.py"
+    copied.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+    (tree / "guide" / "usage.md").write_text("# Usage\n", encoding="utf-8")
+    (tree / "guide" / "limits.md").write_text("# Limits\n", encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("installed_guide", copied)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.guide_folder() == tree / "guide"
+    assert guide_module.guide_folder() == Path(guide_module.__file__).resolve().parents[2] / "docs"

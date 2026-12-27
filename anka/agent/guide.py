@@ -38,7 +38,10 @@ ANKA_HELP_SPEC: Dict[str, Any] = {
 
 
 def guide_folder() -> Path:
-    """The docs folder beside the package; a guide that is not there is said so, not invented."""
+    """The guide copied into an installed package, else the docs folder of the repository."""
+    copied = Path(__file__).resolve().parent.parent / "guide"
+    if all((copied / name).is_file() for name in GUIDE_FILES):
+        return copied
     return Path(__file__).resolve().parents[2] / "docs"
 
 
