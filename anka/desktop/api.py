@@ -1465,6 +1465,15 @@ class Api:
         """Messages from the engine: its steps and texts, and its questions."""
         method = message.get("method")
         params = message.get("params") if isinstance(message.get("params"), dict) else {}
+        if method == "_anka/model":
+            # The model that really answers may differ from the chosen one: a free source took over.
+            engine_id, model = params.get("sessionId"), params.get("modelId")
+            if isinstance(engine_id, str) and isinstance(model, str):
+                identity = project.alias.get(engine_id, engine_id)
+                self._emit(
+                    {"type": "model", "conversation": identity, "model": model[:LIMIT_SHORT]}
+                )
+            return
         if method == "session/update":
             update = params.get("update")
             engine_id = params.get("sessionId")
@@ -1514,15 +1523,6 @@ class Api:
                 if isinstance(item, dict)
             ]
             self._emit({"type": "plan", "conversation": identity, "items": items})
-        elif kind == "current_model_update" and isinstance(update.get("modelId"), str):
-            # The model that really answers: it may differ from the one chosen (a free source took over).
-            self._emit(
-                {
-                    "type": "model",
-                    "conversation": identity,
-                    "model": update["modelId"][:LIMIT_SHORT],
-                }
-            )
         elif kind == "current_mode_update" and isinstance(update.get("currentModeId"), str):
             mode = update["currentModeId"]
             self._emit({"type": "mode", "conversation": identity, "mode": mode})

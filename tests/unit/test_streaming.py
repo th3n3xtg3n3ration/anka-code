@@ -214,4 +214,4 @@ async def test_answer_is_printed_once_and_tool_calls_stay_hidden():
     assert "Second" in console.file.getvalue()  # Finished paragraphs do not wait.
     view.message("First paragraph.\n\nSecond one.\n\n```py\nx = 1\n\ny = 2\n```")
     lines = [line.strip() for line in console.file.getvalue().splitlines() if line.strip()]
-    assert lines == ["● First paragraph.", "Second one.", "x = 1", "y = 2"]
+    assert lines == ["First paragraph.", "Second one.", "x = 1", "y = 2"]

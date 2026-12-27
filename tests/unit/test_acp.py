@@ -333,11 +333,14 @@ async def test_idle_sessions_make_room_for_new_ones(project, editors, monkeypatc
 
 
 def test_streamed_text_comes_by_lines_without_reasoning_or_calls_written_as_text():
-    sent = []
+    sent, models = [], []
 
     class Listener:
-        def notify(self, _method, params):
-            sent.append(params["update"])
+        def notify(self, method, params):
+            if method == acp.MODEL_ANSWERS:
+                models.append(params["modelId"])
+            else:
+                sent.append(params["update"])
 
     events = acp.EditorEvents(Listener(), Path("/project"))
     events.session = SimpleNamespace(id="s", mode="ask")
@@ -351,6 +354,7 @@ def test_streamed_text_comes_by_lines_without_reasoning_or_calls_written_as_text
     for piece in ("It sums.\nThat ", "is all."):
         events.stream("text", piece)
     events.message("It sums.\nThat is all.")
+    assert models == ["model"]  # Told once, under a name that is not one of the protocol's.
     assert [item["sessionUpdate"] for item in sent][0] == "agent_thought_chunk"
     assert [item["content"]["text"] for item in sent[1:]] == [
         "Let me look.\n",
