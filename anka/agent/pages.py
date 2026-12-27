@@ -39,7 +39,7 @@ from urllib.request import url2pathname
 
 from anka.agent.devtools import Closed, DevTools, DevToolsError, page_socket
 from anka.agent.images import MAX_IMAGE_BYTES
-from anka.execution.netproxy import PROXY_USER, NetProxy
+from anka.execution.netproxy import NetProxy
 from anka.execution.process import NEW_GROUP, end_group, ends_with_us, watch_group
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
@@ -285,7 +285,10 @@ def open_page(
     log = os.path.join(profile, "stderr.log")
     # A page of the internet goes only through our own proxy: it checks every name's address.
     web = url.startswith(("http://", "https://")) and not is_local(urlsplit(url).hostname)
-    proxy = NetProxy(None, ports=(443,)) if web else None
+    # Chrome does not answer the proxy's password here, so this proxy asks for none: it listens on
+    # this computer only, on a random port, for this browser's life, and forwards only to public
+    # names on port 443. Its address is not told to anyone else.
+    proxy = NetProxy(None, ports=(443,), require_auth=False) if web else None
     if proxy is not None:
         proxy.start()
         guards.callback(proxy.stop)
@@ -295,7 +298,7 @@ def open_page(
             "--proxy-bypass-list=<-loopback>",
             "--disable-quic",
         ]
-        rules = "MAP * ~NOTFOUND"
+        rules = None  # Names are looked up by the proxy alone; a rule here would stop it.
     else:
         network = [
             "--proxy-server=http://127.0.0.1:9",
@@ -319,7 +322,7 @@ def open_page(
                     "--disable-component-update",
                     "--disable-default-apps",
                     "--disable-domain-reliability",
-                    f"--host-resolver-rules={rules}",
+                    *([f"--host-resolver-rules={rules}"] if rules else []),
                     *network,
                     # WebRTC would go around the proxy.
                     "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
@@ -339,17 +342,13 @@ def open_page(
         address = page_socket(port, deadline) if port else None
         if address is None:
             raise Closed("the browser did not open a page")
-        auth = (PROXY_USER, proxy.password) if proxy is not None else None
-        answered: Set[str] = set()
         client = DevTools(
             address,
             deadline,
             stop,
-            lambda name, data: _collect(
-                result, names, client, name, data, inside, home, web, auth, answered
-            ),
+            lambda name, data: _collect(result, names, client, name, data, inside, home, web),
         )
-        _setup(client, width, height, web)
+        _setup(client, width, height)
         local = url.startswith(("http://", "https://")) and is_local(urlsplit(url).hostname)
         page = Page(client, result, width, home, inside, stop, local)
         page.navigate(url)
@@ -380,7 +379,7 @@ def _port(log: str, deadline: float, stop: threading.Event) -> Optional[int]:
     return None
 
 
-def _setup(client: DevTools, width: int, height: int, web: bool = False) -> None:
+def _setup(client: DevTools, width: int, height: int) -> None:
     for name in ("Page", "Runtime", "Log", "Network"):
         client.call(f"{name}.enable")
     # When the page last changed; a step waits until it has been still for a moment.
@@ -390,8 +389,7 @@ def _setup(client: DevTools, width: int, height: int, web: bool = False) -> None
         {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 768},
     )
     # Every request of the page is asked about first, redirects included.
-    # A page of the internet answers its proxy's login itself; see _collect.
-    client.call("Fetch.enable", {"patterns": [{"urlPattern": "*"}], "handleAuthRequests": web})
+    client.call("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
     # Nothing is saved from the page: a download is refused.
     try:
         client.call("Page.setDownloadBehavior", {"behavior": "deny"})
@@ -427,8 +425,6 @@ def _collect(
     inside: Callable[[Path], bool],
     home: FrozenSet[str] = frozenset(),
     web: bool = False,
-    auth: Optional[Tuple[str, str]] = None,
-    answered: Optional[Set[str]] = None,
 ) -> None:
     """Keep what the page did wrong, and answer every request: allowed ones go on, the rest fail."""
     if name == "Page.loadEventFired":
@@ -456,18 +452,6 @@ def _collect(
                 {"requestId": data["requestId"], "errorReason": "BlockedByClient"},
             )
             _add(result.blocked, f"{_cut(url)} ({reason})")
-    elif name == "Fetch.authRequired" and client is not None:
-        # Only our proxy's login is given, and once per request; anything else is cancelled.
-        request_id = str(data.get("requestId", ""))
-        ours = data.get("authChallenge", {}).get("source") == "Proxy" and auth is not None
-        if ours and answered is not None and request_id not in answered:
-            answered.add(request_id)
-            answer = {"response": "ProvideCredentials", "username": auth[0], "password": auth[1]}
-        else:
-            answer = {"response": "CancelAuth"}
-        client.send(
-            "Fetch.continueWithAuth", {"requestId": request_id, "authChallengeResponse": answer}
-        )
     elif name == "Network.requestWillBeSent":
         names[data.get("requestId", "")] = str(data.get("request", {}).get("url", ""))
         result.pending.add(str(data.get("requestId", "")))

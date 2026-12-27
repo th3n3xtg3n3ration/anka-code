@@ -152,11 +152,13 @@ class NetProxy:
         max_connections: int = MAX_CONNECTIONS,
         idle_seconds: float = IDLE_SECONDS,
         ports: Sequence[int] = (PORT,),
+        require_auth: bool = True,
     ) -> None:
         # None: every name is allowed, as the browser needs for the sites it is asked to open;
         # the address of each name is still checked to be public.
         self.allowed: Optional[AllowList] = None if hosts is None else AllowList(hosts)
         self.ports = tuple(ports)
+        self.require_auth = require_auth
         self.password = secrets.token_urlsafe(24)
         self._resolver = resolver
         self._connector = connector
@@ -284,7 +286,7 @@ class NetProxy:
         for line in lines[1:]:
             name, _, value = line.partition(":")
             headers[name.strip().lower()] = value.strip()
-        if not self._authorized(headers.get("proxy-authorization", "")):
+        if self.require_auth and not self._authorized(headers.get("proxy-authorization", "")):
             realm = 'Proxy-Authenticate: Basic realm="anka"'
             self._refuse("a request without the password of this run")
             _reply(client, "407 Proxy Authentication Required", realm)
