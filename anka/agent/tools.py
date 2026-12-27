@@ -35,7 +35,7 @@ from typing import (
 )
 from urllib.parse import urlsplit
 
-from anka.agent import packages, play, trust
+from anka.agent import hidden, packages, play, trust
 from anka.agent.arguments import fitted, shape, tool_name
 from anka.agent.choices import CHOICE_SPEC, MAX_PER_TASK, Choice, from_args
 from anka.agent.danger import address_reason, locked_paths, undoable
@@ -494,6 +494,7 @@ class Toolbox(WorkspaceTools):
         self.events = events
         self.permissions = permissions or Permissions(self.root_path)
         self.record = Record(self.root_path)
+        self._hidden: Optional[List[str]] = None  # The keys to hide, read on the first command.
         self.reviewer = CodeReviewer()
         self.mcp = mcp
         self.web = web
@@ -694,8 +695,18 @@ class Toolbox(WorkspaceTools):
     async def call(self, call: Dict[str, Any], turn: TurnContext) -> ToolOutcome:
         """Run one call. Problems become text that the model can react to."""
         outcome = await self._call(call, turn)
+        if str(call.get("name", "")) == "run_command":
+            self._hide_output(outcome)
         self._record_call(call, outcome)
         return outcome
+
+    def _hide_output(self, outcome: ToolOutcome) -> None:
+        """What a command printed holds no key: the model, the screen and the saved result get it masked."""
+        if self._hidden is None:
+            self._hidden = hidden.known_values()
+        outcome.content = hidden.hide(outcome.content, self._hidden)
+        if outcome.command is not None:
+            outcome.command.output = hidden.hide(outcome.command.output, self._hidden)
 
     def _record_call(self, call: Dict[str, Any], outcome: ToolOutcome) -> None:
         """Keep the name and the one argument that says what the call does, never the rest."""

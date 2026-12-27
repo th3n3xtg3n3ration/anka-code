@@ -13,6 +13,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tup
 from rich.console import Console, Group, RenderableType
 from rich.text import Text
 
+from anka.agent import hidden
 from anka.agent.events import AgentEvents, Approval, Decision, FileChange
 from anka.agent.mcp import PREFIX
 from anka.agent.tools import ToolOutcome
@@ -152,6 +153,7 @@ class AgentView(AgentEvents):
         # The path of a file that was read, or else a sentence.
         self.explored: List[Tuple[str, str]] = []
         self.output = ""
+        self._hidden: Optional[List[str]] = None  # The keys a command must not show; see hidden.py.
         self.mood = "thinking"
         self.feeling, self.feeling_until = "", 0.0
         self._shown_change = self._shown_note = False
@@ -369,7 +371,10 @@ class AgentView(AgentEvents):
         self.mood = MOODS.get(name, "thinking")
 
     def tool_output(self, fragment: str) -> None:
-        self.output = (self.output + fragment)[-20_000:]
+        if self._hidden is None:
+            self._hidden = hidden.known_values()
+        # Masked again as a whole: a key cut in two by one fragment shows once the next one lands.
+        self.output = hidden.hide(self.output + fragment, self._hidden)[-20_000:]
         self.last_output = time.monotonic()
 
     def tool_finished(self, name: str, args: Dict[str, Any], outcome: ToolOutcome) -> None:
