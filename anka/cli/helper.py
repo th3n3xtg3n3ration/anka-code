@@ -106,6 +106,10 @@ def listing(root: Path) -> List[Tuple[str, str, int, str]]:
     return rows
 
 
+# "doing" is a word for the store; people read that it runs.
+SHOWN_STATE = {"open": "open", "doing": "running", "done": "done", "failed": "failed"}
+
+
 def page(store: HelperStore) -> List[str]:
     """The lines of a helper's page: goal, open tasks, last results, notes."""
     lines: List[str] = []
@@ -117,12 +121,16 @@ def page(store: HelperStore) -> List[str]:
     tasks = store.tasks()
     lines.append(t(PAGE_OPEN))
     open_tasks = [task for task in tasks if task["state"] in ("open", "doing")]
-    lines += [f"  {task['id']}. [{task['state']}] {task['text']}" for task in open_tasks]
+    lines += [
+        f"  {task['id']}. [{t(SHOWN_STATE[task['state']])}] {task['text']}" for task in open_tasks
+    ]
     if not open_tasks:
         lines.append(f"  {t(PAGE_NONE)}")
     lines.append(t(PAGE_DONE))
     finished = [task for task in tasks if task["state"] in ("done", "failed")][-5:]
-    lines += [f"  {task['id']}. [{task['state']}] {task['result']}" for task in finished]
+    lines += [
+        f"  {task['id']}. [{t(SHOWN_STATE[task['state']])}] {task['result']}" for task in finished
+    ]
     if not finished:
         lines.append(f"  {t(PAGE_NONE)}")
     lines.append(t(PAGE_NOTES))
@@ -393,7 +401,8 @@ def _round_line(number: int, state: str, text: str) -> str:
 
 def say_result(console: Console, result: Result) -> None:
     shown = _round_line(result.number, result.state, printable(result.text))
-    console.print(Text(shown, LOOK.good if result.state == "done" else LOOK.warn))
+    style = LOOK.good if result.state == "done" else LOOK.warn
+    console.print(Text(shown, style))
 
 
 def show_page(console: Console, store: HelperStore, name: str) -> None:
