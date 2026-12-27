@@ -414,3 +414,9 @@ def test_the_answerer_is_made_before_any_loop_runs():
     for _ in range(2):
         assert asyncio.run(answer("files", "Ready?", [])) == "decline"
     assert len(said) == 4
+
+
+def test_a_name_before_the_command_is_the_name(tmp_path):
+    draft = mcp_console.parse("echo npx -y @example/echo-server", tmp_path)
+    assert draft.name == "echo"
+    assert "npx" in str(draft) and mcp_console.parse("npx -y foo", tmp_path).name != "npx -y"

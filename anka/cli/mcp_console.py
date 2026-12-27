@@ -130,6 +130,9 @@ def parse(text: str, root: Path) -> Draft:
             draft = _from_known(entry, words[1:])
         elif words[:3] in (["claude", "mcp", "add"], ["codex", "mcp", "add"]):
             draft = _from_cli(words[3:])
+        elif len(words) > 2 and words[1] in LAUNCHERS and NAME.fullmatch(words[0]):
+            draft = _from_command(words[1:])  # "echo npx ...", as other tools write it.
+            draft.name = words[0]
         elif URL.fullmatch(body):
             draft = Draft(url=body, name=_url_name(body))
         elif server_in(body) and server_in(body) != body:  # "connect this: npx ..."
