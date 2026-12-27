@@ -17,6 +17,7 @@ from rich.text import Text
 from anka.agent.helper_bundle import export_text, install, read_bundle, write_new
 from anka.agent.helpers import HelperError, HelperStore
 from anka.cli import helper as cli
+from anka.cli import helper_all
 from anka.cli import recipe as recipe_cli
 from anka.cli.language import t
 from anka.cli.specs import make_ask
@@ -38,9 +39,15 @@ ASK_NOTE = "The start of the note to strike?"
 ASK_CLEAR = "Remove everything {name} kept about this project?"
 AT_WORK = "{name} is working"
 NOT_SAID = "Nothing was done."
+ALL_USAGE = "Use /helper all WHAT, for one question to every helper, for example: /helper all what do you know about payments"  # noqa: E501
+ALL_ASK = "Ask {count} helpers at once, read only: {names}. Each may spend up to {budget} USD, the budget split over them"  # noqa: E501
+ALL_WORK = "{count} helpers are answering"
+ALL_JOINT = "Joint answer"
+ALL_OPEN = "Enter opens the first answer, a number another one. Esc closes."
 NONE_YET = "No helpers yet. Make one with: /helper new what it is for"
 NEW_SHOWN = "This is the helper. Anka saves it only after a yes."
 FIND_USAGE = "Use /helper NAME find WORDS, for words the note must hold"
+EXPORT_USAGE = "Say which helper: /helper NAME export FILE, for example /helper reviewer export reviewer.anka-helper.json"  # noqa: E501
 IMPORT_USAGE = "Use /helper import FILE, then /helper import FILE yes to take it in"
 
 
@@ -58,10 +65,17 @@ async def command(shell: Any, argument: str) -> None:
         raise RuntimeError(t(USAGE))
     elif head == "import":
         _import(shell, argument.split(None, 1)[1] if len(words) > 1 else "")
+    elif head == "all":  # One question to every helper: /helper all WHAT.
+        await _ask_all(shell, argument.split(None, 1)[1] if len(words) > 1 else "")
     elif len(words) > 1 and words[1] == "find":
         _find(shell, _name(shell, head), argument.split(None, 2)[2] if len(words) > 2 else "")
     elif len(words) == 3 and words[1] == "export":
         _export(shell, _name(shell, head), words[2])
+    elif head == "export":  # Without a helper's name: say which one, then the usage.
+        raise RuntimeError(t(EXPORT_USAGE))
+    elif len(words) == 2 and words[1] == "page":  # The page alone: a question, no menu to answer.
+        name = _name(shell, head)
+        cli.show_page(shell.console, _store(shell, name), name, cli.head_of(shell.root_path, name))
     elif len(words) == 1:
         await _page(shell, _name(shell, head))
     elif words[1] == "later":
@@ -213,6 +227,53 @@ async def _told(shell: Any, name: str) -> AsyncIterator[List[Any]]:
         done = bool(ended) and all(result.state == "done" for result in ended)
         status = "done" if done else "failed"
         await hooks.helper(shell.root_path, "helper_end", name, status)
+
+
+async def _ask_all(shell: Any, question: str) -> None:
+    """Ask one yes, then the question to every helper, read only; then the answers, folded."""
+    names = [name for name, *_rest in cli.listing(shell.root_path)]
+    if not question.strip():
+        raise RuntimeError(t(ALL_USAGE))
+    if not names:
+        shell.console.print(Text(t(cli.NONE_YET), LOOK.muted))
+        return
+    budget = recipe_cli.budget_of(shell.root_path)
+    each = helper_all.share(budget, len(names))
+    shown = t(ALL_ASK, count=len(names), names=", ".join(names), budget=f"{each:.2f}")
+    if not await shell._confirmed(shown):
+        shell.console.print(Text(t(NOT_SAID), LOOK.muted))
+        return
+    sink: List[helper_all.Answer] = []
+    try:
+        with shell._beside(t(ALL_WORK, count=len(names))):
+            await helper_all.ask_all(
+                shell.root_path, names, question, shell.gateway, shell._model_name(), budget, sink
+            )
+    finally:  # Also when Esc stops them: what was answered stays on the screen.
+        answers = sorted(sink, key=lambda answer: names.index(answer.name))
+        for answer in answers:
+            shell.console.print(Text(answer.name, "bold"))
+            shell.console.print(Text(f"  {helper_all.line(answer)}", LOOK.muted), overflow="fold")
+    joint = await helper_all.joint(shell.gateway, shell._model_name(), question, answers)
+    if joint:
+        shell.console.print(Text(t(ALL_JOINT), "bold"))
+        shell.console.print(Text(joint), overflow="fold")
+    await _open_answers(shell, answers)
+
+
+async def _open_answers(shell: Any, answers: List[helper_all.Answer]) -> None:
+    """Enter opens the first answer, a number another one; Esc closes."""
+    options = [
+        Option(str(index), f"{index + 1}. {answer.name}", key=str(index + 1))
+        for index, answer in enumerate(answers)
+    ]
+    options.append(Option("close", t("Close"), key="c"))
+    while options:
+        choice = await shell.screen.choose_async(t(ALL_OPEN), options, options[0].value)
+        if not choice or choice == "close":
+            return
+        answer = answers[int(choice)]
+        shell.console.print(Text(f"{answer.name}: {answer.text or '(no answer)'}"), overflow="fold")
 
 
 async def _confirmed_runs(shell: Any, name: str, given: Optional[str]) -> None:
