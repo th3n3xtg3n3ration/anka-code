@@ -659,6 +659,7 @@
 "Ready": "Pronto",
 "Done": "Concluído",
 "Stopped": "Interrompido",
+"This changes which providers may get your requests: {value}.": "Isto muda quais provedores podem receber seus pedidos: {value}.",
 "Stopped at your word. What was done is kept.": "Parado como você pediu. O que foi feito fica guardado.",
 "Not taken, the work had ended. Send it again: {text}": "Não recebido, o trabalho já tinha terminado. Envie de novo: {text}",
 "This session is not working": "Esta sessão não está trabalhando",

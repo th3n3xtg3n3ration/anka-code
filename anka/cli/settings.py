@@ -113,8 +113,15 @@ _asks(
     "Unattended work may then run differently, with nobody watching: {value}.",
 )
 _asks(
-    ["models.plan", "models.subagents", "models.review", "models.summary", "fallback_models"],
+    [
+        *(f"models.{job}" for job in ("plan", "write", "subagents", "review", "summary")),
+        "fallback_models",
+    ],
     "Anka will send these jobs to this model: {value}.",
+)
+_asks(
+    ["privacy.hosted", "privacy.providers"],
+    "This changes which providers may get your requests: {value}.",
 )
 _asks(["instructions.others"], "Anka will read the rule files of other tools: {value}.")
 _asks(["memory"], "Anka will keep notes for later conversations: {value}.")

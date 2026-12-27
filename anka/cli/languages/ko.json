@@ -659,6 +659,7 @@
 "Ready": "준비됨",
 "Done": "완료",
 "Stopped": "중지됨",
+"This changes which providers may get your requests: {value}.": "요청을 받을 수 있는 제공업체가 바뀝니다: {value}.",
 "Stopped at your word. What was done is kept.": "요청대로 중지했습니다. 완료된 작업은 유지됩니다.",
 "Not taken, the work had ended. Send it again: {text}": "작업이 이미 끝나 받지 못했습니다. 다시 보내세요: {text}",
 "This session is not working": "이 세션은 지금 작업 중이 아닙니다",

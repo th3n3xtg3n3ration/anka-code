@@ -659,6 +659,7 @@
 "Ready": "就绪",
 "Done": "完成",
 "Stopped": "已停止",
+"This changes which providers may get your requests: {value}.": "这会改变哪些提供商可以收到你的请求：{value}。",
 "Stopped at your word. What was done is kept.": "已按你的要求停止。已完成的内容会保留。",
 "Not taken, the work had ended. Send it again: {text}": "未接收：工作已经结束。请重新发送：{text}",
 "This session is not working": "此会话当前没有在工作",

@@ -659,6 +659,7 @@
 "Ready": "Готов",
 "Done": "Готово",
 "Stopped": "Остановлено",
+"This changes which providers may get your requests: {value}.": "Это меняет, какие провайдеры могут получать ваши запросы: {value}.",
 "Stopped at your word. What was done is kept.": "Остановлено по вашему слову. Сделанное сохранено.",
 "Not taken, the work had ended. Send it again: {text}": "Не принято: работа уже закончилась. Отправьте ещё раз: {text}",
 "This session is not working": "Этот сеанс сейчас не работает",

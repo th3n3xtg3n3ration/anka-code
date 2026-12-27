@@ -696,6 +696,7 @@ TURKISH: Dict[str, str] = {
     "Ready": "Hazır",
     "Done": "Bitti",
     "Stopped": "Durduruldu",
+    "This changes which providers may get your requests: {value}.": "İsteklerinin hangi sağlayıcılara gidebileceği değişir: {value}.",
     "Stopped at your word. What was done is kept.": "Sen deyince durdum. Yapılanlar korundu.",
     "Not taken, the work had ended. Send it again: {text}": "Alınmadı, iş bitmişti. Yeniden gönder: {text}",
     "This session is not working": "Bu oturum şu an çalışmıyor",
