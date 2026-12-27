@@ -2865,5 +2865,9 @@
 "Scan the whole project for security problems, the rules and then the model": "Analizza tutto il progetto alla ricerca di problemi di sicurezza, prima le regole poi il modello",
 "scan the whole project for security problems; no-model: rules only": "analizza tutto il progetto alla ricerca di problemi di sicurezza; no-model: solo regole",
 "This folder is not a git repository": "Questa cartella non è un repository git",
-"Nothing changed against {base}": "Nessuna modifica rispetto a {base}"
+"Nothing changed against {base}": "Nessuna modifica rispetto a {base}",
+"Type into {host}?": "Scrivere su {host}?",
+"The browser was closed, so Anka opened {url} again.": "Il browser era chiuso, quindi Anka ha riaperto {url}.",
+"nobody is there to allow this: the text is not one the user asked for": "Nessuno può consentirlo: il testo non è quello chiesto dall'utente",
+"Anka does not type a saved secret or a key into a site": "Anka non scrive un segreto salvato o una chiave su un sito"
 }

@@ -2865,5 +2865,9 @@
 "Scan the whole project for security problems, the rules and then the model": "프로젝트 전체의 보안 문제를 검사합니다. 규칙을 먼저 검사한 뒤 모델로 검사합니다",
 "scan the whole project for security problems; no-model: rules only": "프로젝트 전체의 보안 문제를 검사합니다. no-model: 규칙만 사용",
 "This folder is not a git repository": "이 폴더는 git 저장소가 아닙니다",
-"Nothing changed against {base}": "{base}과(와) 비교해 바뀐 것이 없습니다"
+"Nothing changed against {base}": "{base}과(와) 비교해 바뀐 것이 없습니다",
+"Type into {host}?": "{host}에 입력할까요?",
+"The browser was closed, so Anka opened {url} again.": "브라우저가 닫혀 있어서 Anka가 {url}을(를) 다시 열었습니다.",
+"nobody is there to allow this: the text is not one the user asked for": "허용할 사람이 없습니다: 이 텍스트는 사용자가 요청한 것이 아닙니다",
+"Anka does not type a saved secret or a key into a site": "Anka는 저장된 비밀 값이나 키를 사이트에 입력하지 않습니다"
 }

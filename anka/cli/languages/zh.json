@@ -2865,5 +2865,9 @@
 "Scan the whole project for security problems, the rules and then the model": "扫描整个项目的安全问题，先按规则再按模型",
 "scan the whole project for security problems; no-model: rules only": "扫描整个项目的安全问题；no-model：仅按规则",
 "This folder is not a git repository": "此文件夹不是 git 仓库",
-"Nothing changed against {base}": "与 {base} 相比没有任何更改"
+"Nothing changed against {base}": "与 {base} 相比没有任何更改",
+"Type into {host}?": "在 {host} 上输入？",
+"The browser was closed, so Anka opened {url} again.": "浏览器已关闭，因此 Anka 重新打开了 {url}。",
+"nobody is there to allow this: the text is not one the user asked for": "无人可以允许：这段文字不是用户要求的",
+"Anka does not type a saved secret or a key into a site": "Anka 不会把已保存的机密或密钥输入网站"
 }

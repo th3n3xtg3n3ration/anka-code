@@ -2865,5 +2865,9 @@
 "Scan the whole project for security problems, the rules and then the model": "Проверить весь проект на проблемы безопасности: сначала правила, затем модель",
 "scan the whole project for security problems; no-model: rules only": "проверить весь проект на проблемы безопасности; no-model: только правила",
 "This folder is not a git repository": "Эта папка не является репозиторием git",
-"Nothing changed against {base}": "Ничего не изменилось относительно {base}"
+"Nothing changed against {base}": "Ничего не изменилось относительно {base}",
+"Type into {host}?": "Ввести на {host}?",
+"The browser was closed, so Anka opened {url} again.": "Браузер был закрыт, и Anka снова открыла {url}.",
+"nobody is there to allow this: the text is not one the user asked for": "Некому разрешить: текст не тот, о котором просил пользователь",
+"Anka does not type a saved secret or a key into a site": "Anka не вводит сохранённый секрет или ключ на сайт"
 }

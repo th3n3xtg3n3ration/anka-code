@@ -773,6 +773,8 @@ class Agent:
             if report.status != "stopped":  # A stop word ends the turn at once, as Esc does.
                 await self._settle_background()
         finally:
+            if report.status == "stopped":  # A stop word closes the browser, as Esc does.
+                self.toolbox.close_browser()
             await self.toolbox.stop_background()  # Stopped or failed: nothing goes on writing.
             await self.background.close()
             self.turn = None

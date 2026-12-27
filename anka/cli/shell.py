@@ -673,6 +673,7 @@ class AnkaInteractiveShell:
         if typed and not self.screen.buffer.text:
             self.screen.buffer.insert_text("\n".join(typed))
         self._work.cancel()
+        self.agent.toolbox.close_browser()  # Esc closes the browser; the next step reopens it.
         return True
 
     async def handle(self, text: str) -> None:

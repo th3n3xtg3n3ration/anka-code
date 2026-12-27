@@ -2865,5 +2865,9 @@
 "Scan the whole project for security problems, the rules and then the model": "プロジェクト全体のセキュリティ問題をスキャンします。ルール、次にモデルの順に行います",
 "scan the whole project for security problems; no-model: rules only": "プロジェクト全体のセキュリティ問題をスキャンします。no-model：ルールのみ",
 "This folder is not a git repository": "このフォルダは git リポジトリではありません",
-"Nothing changed against {base}": "{base} と比べて変更はありません"
+"Nothing changed against {base}": "{base} と比べて変更はありません",
+"Type into {host}?": "{host} に入力しますか？",
+"The browser was closed, so Anka opened {url} again.": "ブラウザが閉じていたので、Anka は {url} を開き直しました。",
+"nobody is there to allow this: the text is not one the user asked for": "許可できる人がいません: そのテキストは利用者が頼んだものではありません",
+"Anka does not type a saved secret or a key into a site": "Anka は保存された秘密や鍵をサイトに入力しません"
 }

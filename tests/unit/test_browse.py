@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The browse tool: numbers a person would name, what is asked first, and what is never typed."""
 
+import asyncio
 import json
 import re
 import subprocess
@@ -349,3 +350,25 @@ async def test_a_saved_secret_or_a_key_is_never_typed_into_a_site(tmp_path, monk
         await box._typed_text_allowed(_site(), "hunter2-saved", _turn(tmp_path))
     with pytest.raises(ToolError, match="saved secret or a key"):
         await box._typed_text_allowed(_site(), "sk-abcdef1234567890", _turn(tmp_path))
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
+async def test_a_turn_keeps_the_browser_and_a_closed_one_opens_the_last_address_again(shop):
+    box = Toolbox(shop, Answer(allowed=True))
+    box.browser = BROWSER
+    turn = _turn(shop)
+    try:
+        await box._browse({"action": "open", "url": "shop.html"}, turn)
+        await box.stop_background()  # The end of a turn: the page stays open for the next request.
+        assert box._browsing is not None and box._browsing.is_open
+        box.close_browser()  # Esc: closed, the address kept.
+        for _ in range(100):
+            if not box._browsing.is_open:
+                break
+            await asyncio.sleep(0.1)
+        assert not box._browsing.is_open
+        again = await box._browse({"action": "read"}, turn)
+        assert "opened" in again.content and "shop.html" in again.content
+        assert "Things to use, by number" in again.content
+    finally:
+        await box._browse({"action": "close"}, turn)

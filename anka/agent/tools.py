@@ -738,8 +738,11 @@ class Toolbox(WorkspaceTools):
         self.user_words.append(request)
 
     def forget(self) -> None:
-        """Start over: a new conversation has not read any file."""
+        """Start over: a new conversation has not read any file, and no page stays open."""
         self.user_words = []
+        browsing, self._browsing = self._browsing, None
+        if browsing is not None:
+            browsing.cancel()
         self._seen.clear()
         self._offered = []
         if self.instructions is not None:
@@ -1899,11 +1902,15 @@ class Toolbox(WorkspaceTools):
             await asyncio.sleep(0)  # What it changed is recorded in the loop, just before.
             self._awaited.pop(0)
 
+    def close_browser(self) -> None:
+        """Close the browser now, as Esc, a stop word, /clear or the end of the console do.
+
+        The page is kept, so that a later step that needs it can open it again.
+        """
+        if self._browsing is not None:
+            self._browsing.cancel()
+
     async def stop_background(self) -> None:
-        # The browse tool's browser ends with the turn, also when Esc stops it between steps.
-        browsing, self._browsing = self._browsing, None
-        if browsing is not None:
-            await asyncio.to_thread(browsing.close)
         if not self._awaited:
             return
         for job in self._awaited:
@@ -2727,8 +2734,14 @@ class Toolbox(WorkspaceTools):
                 return await self._browse_open(session, args, turn)
             # "value" is what a model often calls the text to type; it is taken as "text".
             number, text = 0, str(args.get("text") or args.get("value") or "")
-            if action != "read" and not session.is_open:
-                raise browse.BrowseError("No page is open. Open an address first.")
+            if not session.is_open:
+                if not session.url:
+                    raise browse.BrowseError("No page is open. Open an address first.")
+                # Closed after a while or by Esc: the last address is opened again, and said so.
+                address = session.url
+                listing = await asyncio.to_thread(session.open, address, session.places)
+                notice = t("The browser was closed, so Anka opened {url} again.", url=address)
+                return ToolOutcome(notice + "\n" + listing)
             if action in {"click", "type"}:
                 number = _browse_number_or_name(session, action, args)
                 await self._browse_acting(session, action, number, turn, text)
