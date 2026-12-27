@@ -296,6 +296,11 @@ COMMAND_LIST = (
     Command("/backup", "Your settings, notes and conversations in one file", "Settings", "[FILE]"),
     Command("/log", "What Anka wrote down about its last runs and errors", "Settings"),
     Command(
+        "/models",
+        "The models you can choose, as /model lists them",
+        "Settings",
+    ),
+    Command(
         "/import",
         "Bring Kiro's tool servers and agents over, after showing each one",
         "Settings",

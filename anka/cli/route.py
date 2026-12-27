@@ -116,6 +116,12 @@ hooks - show the agent's hooks, or switch one off or on; add off or on and its e
 hook_new - make a hook of the agent: run something each time it is done, asks, or changes a file
 backup - put the agent's own settings, notes and conversations into one file, to keep them safe
 log - show the agent's own log: its last runs, warnings and errors
+bug_report - make a report to attach to a bug: the version, the system and the log, redacted, shown first; nothing is sent
+changes - what changed in a release: add the version, such as changes 0.37.0; the newest one by default
+outdated - which saved settings still hold an old default
+models - the models the user can choose from
+kiro_import - take over the settings and agents of Kiro, after showing each one: import kiro
+feedback - a message to the makers: add the words, such as feedback the console is slow
 helper - give work to a named helper; add its name: helper reviewer
 helper_new - make a new helper with its own job
 helper_show - show the helpers, or what one helper knows; add its name if it is said
@@ -236,6 +242,37 @@ go on -> none
 evet, devam et -> none
 the second one -> none
 sayfaya arama kutusu ekle -> none
+write a bug report for this -> bug_report
+prepare a report to attach to my bug -> bug_report
+hata bildirimi için rapor hazırla -> bug_report
+report the bug in cart.py -> none
+the bug report template is wrong, fix it -> none
+what changed in version 0.37.0 -> changes 0.37.0
+what changed in the last release -> changes
+0.36 sürümünde neler değişti -> changes 0.36.0
+what is new in 0.38 -> changes 0.38.0
+what changed in my files -> diff
+write the changelog entry for my change -> none
+which of my saved settings have an old default -> outdated
+are any of my settings outdated -> outdated
+ayarlarımdan eski varsayılan kalan var mı -> outdated
+which setting controls the budget -> none
+which models can I choose -> models
+list the models I can use -> models
+hangi modelleri seçebilirim -> models
+which model is best for Python -> none
+take over my Kiro settings -> kiro_import
+bring my kiro agents and servers over -> kiro_import
+kiro ayarlarımı al -> kiro_import
+what does Kiro do -> none
+send feedback: the console is great -> feedback the console is great
+I want to tell the makers that the window is slow -> feedback the window is slow
+yapımcılara geri bildirim: konsol çok iyi -> feedback konsol çok iyi
+give me feedback on my code -> none
+write more to the log -> setting log_detail info
+log less, only the errors -> setting log_detail errors
+günlüğe daha fazla yaz -> setting log_detail info
+show the log -> log
 """
 
 # Asked only when an action was picked. Measured in December 2026 with two local models of 4B, on

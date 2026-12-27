@@ -77,6 +77,7 @@ from anka.cli import (
     import_session,
     keys_console,
     kiro_import,
+    models_cmd,
     language,
     log_cmd,
     look_setting,
@@ -1126,6 +1127,13 @@ class AnkaInteractiveShell:
         except (backup_cmd.BackupError, OSError) as exc:
             raise RuntimeError(str(exc)) from exc
         for line in backup_cmd.backup_lines(report):
+            self.console.print(Text(printable(line)))
+
+    async def _command_models(self, _argument: str) -> None:
+        found = await asyncio.to_thread(models_cmd.entries, self.cred_mgr)
+        for line in models_cmd.as_lines(found) or [
+            t("No model is available: run `anka login` or add a server")
+        ]:
             self.console.print(Text(printable(line)))
 
     async def _command_import(self, argument: str) -> None:

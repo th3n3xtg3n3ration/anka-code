@@ -138,6 +138,8 @@ ACTIONS: Dict[str, Action] = {
     "hook_new": Action("/hooks", "new ", ASK, "", True, small_only=True),
     "backup": Action("/backup", "", ASK, "Anka's settings, chats"),
     "log": Action("/log", "", SHOW, "Anka's errors"),
+    "outdated": Action("/config", "outdated", SHOW, "saved settings with an old default"),
+    "models": Action("/models", "", SHOW, "models you can choose"),
     "kiro_import": Action("/import", "kiro", ASK, "take over Kiro settings and agents"),
     "feedback": Action("/feedback", "", ASK, "send feedback to the maker: words", True),
     "changes": Action("/changes", "", SHOW, "what changed in a release: version", True),

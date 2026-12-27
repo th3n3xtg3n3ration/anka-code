@@ -2835,6 +2835,7 @@ TURKISH: Dict[str, str] = {
     "a server with this name exists already": "bu adla bir sunucu zaten var",
     "Import {count} servers into {file}?": "{count} sunucu {file} dosyasına içe aktarılsın mı?",
     "Imported {name}.": "{name} içe aktarıldı.",
+    "The models you can choose, as /model lists them": "/model'in listelediği, seçebileceğin modeller",
     "not an agent": "bir ajan değil",
     "left out, it would widen rights: {fields}": "dışarıda bırakıldı, haklarını genişletirdi: {fields}",
     "only a prompt written in the file comes over": "yalnız dosyada yazılı bir istem gelir",
