@@ -473,3 +473,24 @@ def test_a_switched_off_hook_does_not_run(root):
     )
     assert asyncio.run(hooks.before("run_command", {}, root, "auto")) == ("", None)
     assert asyncio.run(hooks.finished(root, "done", [], "")).problems == []
+
+
+@pytest.mark.parametrize(
+    "states, status", [(["done"], "done"), (["done", "failed"], "failed"), ([], "failed")]
+)
+async def test_a_helper_is_done_only_when_its_tasks_are(root, states, status):
+    from types import SimpleNamespace
+
+    from anka.cli.helper_console import _told
+
+    said = []
+
+    class Seen(Hooks):
+        async def helper(self, root, event, name, status=""):
+            said.append((event, status))
+
+    toolbox = SimpleNamespace(hooks=Seen())
+    shell = SimpleNamespace(root_path=root, agent=SimpleNamespace(toolbox=toolbox))
+    async with _told(shell, "reviewer") as ended:
+        ended += [SimpleNamespace(state=state) for state in states]
+    assert said == [("helper_start", ""), ("helper_end", status)]
