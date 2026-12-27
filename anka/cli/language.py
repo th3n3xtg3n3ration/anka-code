@@ -1394,6 +1394,7 @@ TURKISH: Dict[str, str] = {
     "Write the rule after it, for example: /permissions try write:pytest -q": "Kuralı arkasına yaz, örneğin: /permissions try write:pytest -q",
     "Anka does not know a rule called {rule}.": "{rule} diye bir kuralı Anka tanımıyor.",
     "{rule} is already allowed for good; take it back first, then try it.": "{rule} zaten kalıcı izinli; önce geri al, sonra dene.",
+    "Allow longer...": "Daha uzun...",
     "Try this rule for a week first: Anka notes it and still asks. After the week, one yes makes it count.": "Bu kuralı önce bir hafta dene: Anka onu not eder ve yine sorar. Haftanın sonunda bir kez evet dersen sayılır.",
     "What you allowed for good, and taking it back": "Kalıcı izinlerin; geri de alabilirsin",
     "Configuration files and limits": "Ayar dosyaları ve sınırlar",

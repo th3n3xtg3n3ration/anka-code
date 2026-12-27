@@ -163,7 +163,10 @@ class Picking:
     def set_title(self, text):
         pass
 
-    async def choose_async(self, _title, options):
+    def rows(self):
+        return 40
+
+    async def choose_async(self, _title, options, **_kwargs):
         self.options = [option.value for option in options]
         return self.key
 

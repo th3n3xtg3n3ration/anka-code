@@ -26,12 +26,16 @@ VISIBLE = 10
 
 @dataclass(frozen=True)
 class Option:
-    """One menu entry; ``key`` selects it directly."""
+    """One menu entry; ``key`` selects it directly.
+
+    An option that is not ``listed`` is not drawn and cannot be moved to, but its key still answers.
+    """
 
     value: str
     label: str
     hint: str = ""
     key: str = ""
+    listed: bool = True
 
 
 class MenuView:
@@ -64,7 +68,7 @@ class MenuView:
         self.on_done = on_done
         self.filter = ""
         self.filterable = len(self.options) > 4 and not any(item.key for item in self.options)
-        values = [option.value for option in self.options]
+        values = [option.value for option in self.options if option.listed]
         self.index = values.index(selected) if selected in values else 0
         self.window = Window(
             FormattedTextControl(
@@ -80,7 +84,8 @@ class MenuView:
         return [
             option
             for option in self.options
-            if all(word in f"{option.label} {option.hint}".casefold() for word in words)
+            if option.listed
+            and all(word in f"{option.label} {option.hint}".casefold() for word in words)
         ]
 
     def _render(self) -> StyleAndTextTuples:

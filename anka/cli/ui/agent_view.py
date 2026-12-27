@@ -9,6 +9,7 @@ import io
 import json
 import re
 import time
+from dataclasses import replace
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 from rich.console import Console, Group, RenderableType
@@ -831,28 +832,43 @@ class AgentView(AgentEvents):
             self.console.print(
                 Text(f"  {t('A rule asks about this: {rule}', rule=request.asked_by)}", LOOK.warn)
             )
-        if request.asked_by:
-            choices = [yes, no]
-        elif request.change is None and not request.remember:
-            choices = [yes, no]
+        # What lasts longer than this one answer: listed only after "Allow longer...". The keys
+        # of the rest still answer at once, as they did when every choice was listed.
+        longer: List[Option] = []
+        if not request.asked_by and (request.change is not None or request.remember):
+            if request.change is not None and request.folder:
+                folder = t("Yes, and stop asking about files in {folder}", folder=request.folder)
+                longer.append(Option("folder", folder, key="f"))
+            if request.wide:
+                longer.append(
+                    Option("wide", t("Yes, for 4 hours: every command in the sandbox"), key="s")
+                )
+            if request.change is None:
+                longer += timed
+            longer.append(always)
+
+        def unlisted(option: Option) -> Option:
+            return replace(option, listed=False)
+
+        why = Option("why", t("No, and say why"), key="w", listed=not longer)
+        if longer:
+            short = [yes, Option("longer", t("Allow longer..."), key="l"), no]
+            first_list = [*short, *(unlisted(item) for item in longer), why]
+            second_list = [*longer, unlisted(yes), unlisted(no), why]
         else:
-            choices = [yes, always, *timed, no] if request.change is None else [yes, always, no]
-        if request.wide and not request.asked_by:
-            wide = Option("wide", t("Yes, for 4 hours: every command in the sandbox"), key="s")
-            choices = [yes, always, *timed, wide, no]
-        if request.change is not None and request.folder and not request.asked_by:
-            folder = Option(
-                "folder",
-                t("Yes, and stop asking about files in {folder}", folder=request.folder),
-                key="f",
-            )
-            choices = [yes, always, folder, no]
-        why = Option("why", t("No, and say why"), key="w")
-        options = [*choices, why]
-        if self.QUIET and thing is not None:
-            answer = await self._question_with(title, options, request.kind, request.title, thing)
-        else:
-            answer = await self._question(title, options, request.kind, request.title)
+            first_list = [yes, no, why]
+            second_list = []
+
+        async def ask(options: Sequence[Option]) -> Optional[str]:
+            if self.QUIET and thing is not None:
+                return await self._question_with(title, options, request.kind, request.title, thing)
+            return await self._question(title, options, request.kind, request.title)
+
+        answer = await ask(first_list)
+        while answer == "longer":
+            answer = await ask(second_list)
+            if answer is None:  # Escape goes back to the short list.
+                answer = await ask(first_list)
         if answer == "always" and request.kind == "edit":
             self.on_always()
         if answer == "why":
