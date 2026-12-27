@@ -276,17 +276,47 @@ def test_a_key_by_its_shape_or_its_variable_name_is_refused():
 # Settings: only the server's own lines change --------------------------------------------------
 
 
-def test_the_settings_file_changes_only_by_whole_lines(tmp_path):
+def test_the_settings_file_keeps_every_line_the_user_wrote(tmp_path):
     path = tmp_path / "anka.yaml"
-    path.write_text("effort: 'high'\n", encoding="utf-8")
-    with pytest.raises(file_settings.SettingsError, match="other lines"):
-        file_settings.plan_server(path, "demo", {"command": "x"})
+    hand = 'effort: high\nmcp_servers:\n  issues:\n    command: npx\n    args: ["-y", "x"]\n'
+    path.write_text(hand, encoding="utf-8")
+    before, after = file_settings.plan_server(path, "docs", {"url": "https://example.com/mcp"})
+    assert after.startswith(hand) and after.endswith("  docs:\n    url: https://example.com/mcp\n")
     path.write_text("effort: high\n", encoding="utf-8")
-    before, after = file_settings.plan_server(path, "demo", {"command": "x"})
-    assert after.startswith("effort: high\n") and "demo" in after
+    _before, after = file_settings.plan_server(path, "demo", {"command": "x"})
+    assert after.startswith("effort: high\nmcp_servers:\n  demo:\n    command: x\n")
+    path.write_text("mcp_servers: {}\n", encoding="utf-8")
+    _before, after = file_settings.plan_server(path, "demo", {"command": "x"})
+    assert after.startswith("mcp_servers:\n  demo:\n")
+
+
+def test_a_removed_server_leaves_the_others_and_an_empty_block_goes(tmp_path):
+    path = tmp_path / "anka.yaml"
+    both = (
+        "effort: high\nmcp_servers:\n  issues:\n    command: npx\n"
+        '    args: ["-y", "x"]\n  docs:\n    url: https://example.com/mcp\n'
+    )
+    path.write_text(both, encoding="utf-8")
+    _before, after = file_settings.plan_server(path, "docs", None)
+    assert (
+        after == 'effort: high\nmcp_servers:\n  issues:\n    command: npx\n    args: ["-y", "x"]\n'
+    )
+    path.write_text(after, encoding="utf-8")
+    _before, after = file_settings.plan_server(path, "issues", None)
+    assert after == "effort: high\n"
+
+
+def test_a_settings_file_that_cannot_be_changed_safely_is_refused(tmp_path):
+    path = tmp_path / "anka.yaml"
     path.write_text("# a note\neffort: high\n", encoding="utf-8")
     with pytest.raises(file_settings.SettingsError, match="comments"):
         file_settings.plan_server(path, "demo", {"command": "x"})
+    path.write_text("mcp_servers: [1]\n", encoding="utf-8")
+    with pytest.raises(file_settings.SettingsError):
+        file_settings.plan_server(path, "demo", {"command": "x"})
+    path.write_text("effort: high\n", encoding="utf-8")
+    with pytest.raises(file_settings.SettingsError, match="not valid"):
+        file_settings.plan_server(path, "demo", {"command": "x", "url": "https://x.example"})
 
 
 # Lists, removal and restart ---------------------------------------------------------------------
