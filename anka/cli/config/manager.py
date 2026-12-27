@@ -190,6 +190,15 @@ class PackagesConfig(BaseModel):
     check: Literal["names", "online"] = "names"
 
 
+class PrivacyConfig(BaseModel):
+    """Which hosted models may be chosen, by what their providers do with the data sent."""
+
+    # "no_data_kept" offers only the providers you stated keep nothing; see anka.gateway.retention.
+    hosted: Literal["any", "no_data_kept"] = "any"
+    # Per provider, as the provider's own terms say: "keeps" or "does_not_keep".
+    providers: Dict[str, Literal["keeps", "does_not_keep"]] = Field(default_factory=dict)
+
+
 class UnattendedConfig(BaseModel):
     """How hard Anka tries when nobody watches."""
 
@@ -305,6 +314,7 @@ class AnkaCLIConfig(BaseModel):
     editing: Literal["normal", "vim"] = "normal"
     unattended: UnattendedConfig = Field(default_factory=UnattendedConfig)
     packages: PackagesConfig = Field(default_factory=PackagesConfig)
+    privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
     agents: AgentsConfig = Field(default_factory=AgentsConfig)
     git: GitConfig = Field(default_factory=GitConfig)
     # How hard the model thinks. Empty sends nothing about it, and the model decides.

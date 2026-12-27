@@ -157,7 +157,15 @@ from anka.execution.validation import (
     WorkspaceValidator,
 )
 from anka.execution.worker import TaskWorker
-from anka.gateway import EFFORTS, AIGateway, TaskUsage, free, ledger, resolve_default_model
+from anka.gateway import (
+    EFFORTS,
+    AIGateway,
+    TaskUsage,
+    free,
+    ledger,
+    resolve_default_model,
+    retention,
+)
 from anka.gateway.router import FREE_MODEL, ROLE_LABELS, endpoint_models, save_model
 from anka.github import read_failed_checks
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
@@ -1105,7 +1113,16 @@ class AnkaInteractiveShell:
             for model, provider in self.gateway.SUPPORTED_MODELS.items()
             if provider in configured
         ]
-        return [*endpoint_models(self.gateway.endpoints), *remote, *self._local_models()]
+        models = [*endpoint_models(self.gateway.endpoints), *remote, *self._local_models()]
+        # Your privacy setting may leave out the providers that keep what is sent to them.
+        privacy = self.cfg.privacy
+        return [
+            model
+            for model in models
+            if retention.allowed(
+                self.gateway.resolve_provider_for_model(model), privacy.hosted, privacy.providers
+            )
+        ]
 
     # Commands: work -----------------------------------------------------
 
@@ -3466,8 +3483,10 @@ class AnkaInteractiveShell:
             return urlsplit(self.gateway.endpoints[provider].url)._replace(query="").geturl()
         if provider == "ollama":
             return t("on this computer, free")
-        return t(
-            "{provider}, free" if model == FREE_MODEL else "{provider}, paid", provider=provider
+        kept = retention.label(provider, self.cfg.privacy.providers)
+        return (
+            t("{provider}, free" if model == FREE_MODEL else "{provider}, paid", provider=provider)
+            + f" · {t(kept)}"
         )
 
     async def _command_logout(self, argument: str) -> None:

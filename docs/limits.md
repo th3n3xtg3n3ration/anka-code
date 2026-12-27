@@ -221,3 +221,10 @@ after you said yes to that file. Where it cannot hide them:
   for now: Anka does not yet ship a checked list, so the check only knows what you write down.
 - Nothing is sent anywhere for this check. A bad add-on that is not on the list is not found.
 
+## Hosted models and your data
+
+- Anka does not know what a provider keeps. The answer is what you write in `privacy.providers`;
+  the shipped table is empty, so a provider is "unknown" until you say so.
+- The setting filters the choice in `/model` and the models it offers. An `ANKA_MODEL` variable or a
+  model picked automatically is not checked against it yet.
+
