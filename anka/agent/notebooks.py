@@ -1,17 +1,21 @@
 # Copyright 2026 The Anka Code Authors
 # SPDX-License-Identifier: MIT
-"""Jupyter notebooks as cells: shown as their source, edited one cell at a time."""
+"""Jupyter notebooks as cells: shown as their source and edited there, not in the JSON."""
 
 from __future__ import annotations
 
 import json
 import re
+import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 from anka.agent.edits import edited
 from anka.conversation.tools import ToolError
 
 OUTPUT_CHARS = 600
+# The line that stands above each cell; in new_text it begins a new cell.
+HEAD = re.compile(r"^## Cell(?: \d+)? \((code|markdown|raw)\)[ \t]*\n?", re.MULTILINE)
+HOW = "[A cell is changed with edit_file. To add one, put the line ## Cell (code) above its text.]"
 
 
 class NotebookError(ToolError):
@@ -59,80 +63,119 @@ def load(raw: str) -> Dict[str, Any]:
     return notebook
 
 
-def read_notebook(raw: str, outputs: bool = True) -> str:
-    """Cells with numbers, kinds, sources and short text outputs; the JSON is left out."""
-    notebook = load(raw)
+def _view(notebook: Dict[str, Any]) -> Tuple[List[str], List[Tuple[int, int]]]:
+    """The lines shown for a notebook, and where the source of each cell begins and ends there."""
     lines: List[str] = []
+    places: List[Tuple[int, int]] = []
     for number, cell in enumerate(notebook["cells"], start=1):
-        if not isinstance(cell, dict):
-            continue
-        kind = cell.get("cell_type", "")
-        lines.append(f"## Cell {number} ({kind})")
-        lines.append(_source(cell))
-        if outputs and kind == "code":
-            for shown in _outputs(cell):
-                lines.append(f"[output]\n{shown}")
+        cell = cell if isinstance(cell, dict) else {}
+        lines.append(f"## Cell {number} ({cell.get('cell_type', '')})")
+        begin = len(lines) + 1
+        lines += _source(cell).splitlines()
+        places.append((begin, len(lines)))
+        lines += _shown_outputs(cell)
         lines.append("")
-    return "\n".join(lines).rstrip() + "\n"
+    return lines, places
 
 
-def edit_cell(
-    raw: str,
-    old: str,
-    new: str,
-    cell: Optional[int] = None,
-    every: bool = False,
+def _shown_outputs(cell: Dict[str, Any]) -> List[str]:
+    found = _outputs(cell) if cell.get("cell_type") == "code" else []
+    return [line for text in found for line in ("[output]", *text.splitlines())]
+
+
+def read_notebook(raw: str) -> str:
+    """Cells with numbers, kinds, sources and short text outputs; the JSON is left out."""
+    return "\n".join([*_view(load(raw))[0], HOW]) + "\n"
+
+
+def is_notebook(raw: str) -> bool:
+    try:
+        load(raw)
+    except NotebookError:
+        return False
+    return True
+
+
+def edit_cells(
+    raw: str, old: str, new: str, line: Optional[int] = None, every: bool = False
 ) -> Tuple[str, str, str]:
-    """Return the notebook after the edit, and its source before and after, for the diff.
+    """Return the notebook after the edit, and the cell as shown before and after, for the diff.
 
-    The text is found in the source of one cell (by number) or in the cells that hold it.
-    The edited cell loses its outputs; the other metadata, ids and indentation stay as they are.
+    ``line`` is a line of what read_notebook shows; it says which cell is meant when several
+    hold the text. A changed code cell loses its outputs, which no longer belong to it.
     """
     notebook = load(raw)
     cells = notebook["cells"]
     if not old:
         raise NotebookError("old_text is empty; give the text of the cell to replace")
-    if cell is not None:
-        if not 1 <= cell <= len(cells) or not isinstance(cells[cell - 1], dict):
-            raise NotebookError(f"cell {cell} does not exist; the notebook has {len(cells)} cells")
-        targets = [cell - 1]
+    places = _view(notebook)[1]
+    at = next((n for n, (_, end) in enumerate(places) if line and line <= end), None)
+    holding = [n for n, item in enumerate(cells) if isinstance(item, dict) and old in _source(item)]
+    if every and holding:
+        targets = holding
+    elif len(holding) == 1:
+        targets = holding
+    elif at is not None and (at in holding or not holding):
+        targets = [at]  # Not found word for word: the edit itself forgives spaces, or says why.
+    elif holding:
+        numbers = ", ".join(str(number + 1) for number in holding)
+        raise NotebookError(f"cells {numbers} hold this text; give the line of the one you mean")
     else:
-        targets = [
-            number
-            for number, item in enumerate(cells)
-            if isinstance(item, dict) and old in _source(item)
-        ]
-        if not targets:
-            raise NotebookError("no cell holds this text")
-        if len(targets) > 1 and not every:
-            numbers = ", ".join(str(number + 1) for number in targets)
-            raise NotebookError(f"several cells hold this text: {numbers}; give the cell number")
-    before_text, after_text = [], []
-    for number in targets:
+        raise NotebookError("no cell holds this text; read the notebook again")
+    before: List[str] = []
+    after: List[str] = []
+    for number in reversed(targets):  # From the end, as new cells move those after them.
         item = cells[number]
-        source = _source(item)
-        if old not in source:
-            raise NotebookError(f"cell {number + 1} does not hold this text")
-        after = edited(source, old, new, every, None)
-        before_text.append(f"## Cell {number + 1} ({item.get('cell_type', '')})\n{source}")
-        after_text.append(f"## Cell {number + 1} ({item.get('cell_type', '')})\n{after}")
-        item["source"] = after.splitlines(keepends=True)
-        if item.get("cell_type") == "code":
-            item["outputs"] = []
-            item["execution_count"] = None
-    return dump(notebook, raw), "\n".join(before_text), "\n".join(after_text)
+        inside = line - places[number][0] + 1 if line and not every else None
+        source = edited(_source(item), old, new, every, inside)
+        made = _split(source, item, notebook)
+        before[:0] = _described(number, [item])
+        cells[number : number + 1] = made
+        after[:0] = _described(number, made)
+    return dump(notebook, raw), "\n".join(before) + "\n", "\n".join(after) + "\n"
+
+
+def _split(source: str, item: Dict[str, Any], notebook: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The cell with its new source, and the cells that head lines in it begin."""
+    first, *rest = HEAD.split(source)
+    kinds, texts = rest[::2], rest[1::2]
+    if texts:
+        first = first.rstrip("\n")
+        texts = [text.strip("\n") for text in texts]
+    changed = dict(item, source=first.splitlines(keepends=True))
+    if item.get("cell_type") == "code":
+        changed.update(outputs=[], execution_count=None)
+    made = [changed] if first or not texts else []
+    for kind, text in zip(kinds, texts):
+        cell: Dict[str, Any] = {"cell_type": kind, "metadata": {}}
+        if any("id" in other for other in notebook["cells"] if isinstance(other, dict)):
+            cell["id"] = uuid.uuid4().hex[:8]
+        if kind == "code":
+            cell.update(execution_count=None, outputs=[])
+        made.append(dict(cell, source=text.splitlines(keepends=True)))
+    return made
+
+
+def _described(number: int, cells: List[Dict[str, Any]]) -> List[str]:
+    """Cells as the diff shows them, with the outputs that an edit takes away."""
+    lines: List[str] = []
+    for place, cell in enumerate(cells, start=number + 1):
+        lines.append(f"## Cell {place} ({cell.get('cell_type', '')})")
+        lines += [*_source(cell).splitlines(), *_shown_outputs(cell)]
+    return lines
 
 
 def dump(notebook: Dict[str, Any], raw: str) -> str:
-    """JSON in the indentation and line ends the file had, with its last line end."""
-    indent = _indent(raw)
-    text = json.dumps(notebook, indent=indent, ensure_ascii=False) + "\n"
-    if "\r\n" in raw:
-        text = text.replace("\n", "\r\n")
-    return text
+    """JSON in the indentation, line ends and way of writing letters that the file had."""
+    escaped = raw.isascii() and "\\u" in raw
+    text = json.dumps(notebook, indent=_indent(raw), ensure_ascii=escaped)
+    text += "\n" if raw.endswith("\n") else ""
+    return text.replace("\n", "\r\n") if "\r\n" in raw else text
 
 
 def _indent(raw: str) -> Any:
+    if "\n" not in raw.strip():
+        return None
     found = re.search(r"^( +|\t)\S", raw, re.MULTILINE)
     if found is None:
         return 1

@@ -91,7 +91,6 @@ def test_the_edit_schema_stays_small_and_takes_edits(project):  # noqa: F811
     assert spec["parameters"]["required"] == ["path", "line"]
     assert set(spec["parameters"]["properties"]) == {
         "path",
-        "cell",  # Only for a notebook, one optional number.
         "old_text",
         "new_text",
         "line",

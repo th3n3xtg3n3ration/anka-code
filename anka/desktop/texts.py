@@ -41,7 +41,7 @@ TEXTS: Dict[str, str] = {
     "composer_placeholder": "Tell Anka something",
     "attach": "Attach file",
     "attachment_remove": "Remove {name}",
-    "attachment_type": "{name} is not a picture or a PDF",
+    "attachment_type": "{name} is not a picture, a PDF or an Office file",
     "attachment_size": "{name} is too large",
     "attachments_many": "At most {count} files can be attached",
     "trust_new": "This project brings its own instructions for Anka: {list}. Use them?",

@@ -33,7 +33,7 @@
     modelFilter: '',
     draftModel: '', // the model picked for a new job, sent once its conversation exists
     trust: {}, // project root -> { question, declined, shown }: the question about its own files
-    attachments: [], // pictures and PDF files for the next message: { name, data (base64) }
+    attachments: [], // pictures, PDF and Office files for the next message: { name, data (base64) }
     specError: '',
     undoError: '',
     points: {}, // project root -> the Page view: address, picture, marked element, check
@@ -2594,7 +2594,7 @@
 
   // Files come from the user's own drop, paste or choice, never from a path in a message.
   const ATTACH_TYPE = /^(image\/(png|jpeg|gif|webp)|application\/pdf)$/
-  const ATTACH_NAME = /\.(png|jpe?g|gif|webp|pdf)$/i
+  const ATTACH_NAME = /\.(png|jpe?g|gif|webp|pdf|docx|xlsx|pptx)$/i
   const MAX_ATTACH_FILES = 10
   const MAX_ATTACH_BYTES = 50 * 1024 * 1024
 

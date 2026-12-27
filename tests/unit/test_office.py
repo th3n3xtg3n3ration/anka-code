@@ -142,6 +142,78 @@ def test_declarations_are_refused_and_never_expanded(tmp_path):
         read_office(tmp_path / "bomb.docx")
 
 
+@pytest.mark.parametrize("encoding", ["utf-16", "iso-8859-1"])
+def test_another_encoding_cannot_hide_a_declaration(tmp_path, encoding):
+    text = f'<?xml version="1.0" encoding="{encoding}"?><!DOCTYPE w [<!ENTITY a "b">]><w>&a;</w>'
+    (tmp_path / "bomb.docx").write_bytes(package({"word/document.xml": text.encode(encoding)}))
+    with pytest.raises(RuntimeError, match="not UTF-8"):
+        read_office(tmp_path / "bomb.docx")
+
+
+def test_a_part_that_is_larger_than_allowed_is_not_unpacked_whole(tmp_path, monkeypatch):
+    (tmp_path / "plan.docx").write_bytes(docx())
+    monkeypatch.setattr(office, "MAX_PART_BYTES", 100)
+    with pytest.raises(RuntimeError, match="too large to read"):
+        read_office(tmp_path / "plan.docx")
+
+
+def test_word_in_another_language_and_its_fields_and_breaks(tmp_path):
+    styles = (
+        f'<w:styles xmlns:w="{W}"><w:style w:styleId="Balk1"><w:name w:val="heading 1"/></w:style>'
+        "</w:styles>"
+    )
+    body = (
+        f'<w:document xmlns:w="{W}" xmlns:mc="urn:mc"><w:body>'
+        '<w:p><w:pPr><w:pStyle w:val="Balk1"/></w:pPr><w:r><w:t>Giriş</w:t></w:r></w:p>'
+        "<w:sdt><w:sdtContent><w:p><w:r><w:t>In a field</w:t></w:r></w:p></w:sdtContent></w:sdt>"
+        "<w:p><w:r><w:t>a</w:t><w:tab/><w:t>b</w:t><w:br/><w:t>c</w:t></w:r></w:p>"
+        "<w:p><mc:AlternateContent><mc:Choice><w:t>Box</w:t></mc:Choice>"
+        "<mc:Fallback><w:t>Box</w:t></mc:Fallback></mc:AlternateContent></w:p>"
+        "</w:body></w:document>"
+    )
+    parts = {"word/document.xml": body, "word/styles.xml": styles}
+    (tmp_path / "plan.docx").write_bytes(package(parts))
+    assert read_office(tmp_path / "plan.docx") == "# Giriş\nIn a field\na\tb\nc\nBox"
+
+
+def test_excel_dates_times_and_yes_or_no_are_shown_as_such(tmp_path):
+    x = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    rel = "http://schemas.openxmlformats.org/package/2006/relationships"
+    styles = (
+        f'<styleSheet xmlns="{x}"><numFmts><numFmt numFmtId="164" formatCode="dd/mm/yyyy hh:mm"/>'
+        '<numFmt numFmtId="165" formatCode="0.0 &quot;days&quot;"/><numFmt numFmtId="166" '
+        'formatCode="[Red]0"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/>'
+        '<xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="20"/><xf numFmtId="166"/>'
+        "</cellXfs></styleSheet>"
+    )
+    cells = "".join(
+        f'<c r="{column}1" s="{style}"><v>{value}</v></c>'
+        for column, style, value in (
+            ("A", 0, 45658),
+            ("B", 1, 45658),
+            ("C", 2, 45658.5),
+            ("D", 3, 45658),
+            ("E", 4, 0.25),
+            ("F", 5, 7),
+        )
+    )
+    parts = {
+        "xl/workbook.xml": f'<workbook xmlns="{x}" xmlns:r="{r}"><sheets>'
+        '<sheet name="Old" state="hidden" r:id="a"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": f'<Relationships xmlns="{rel}">'
+        '<Relationship Id="a" Target="worksheets/sheet1.xml"/></Relationships>',
+        "xl/styles.xml": styles,
+        "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{x}"><sheetData><row r="1">{cells}'
+        '<c r="G1" t="b"><v>1</v></c></row></sheetData></worksheet>',
+    }
+    (tmp_path / "dates.xlsx").write_bytes(package(parts))
+    assert read_office(tmp_path / "dates.xlsx") == (
+        "## Sheet: Old (hidden)\nrow 1: A1: 45658 | B1: 2025-01-01 | C1: 2025-01-01 12:00:00 | "
+        "D1: 45658 | E1: 06:00:00 | F1: 7 | G1: TRUE"
+    )
+
+
 def test_packages_that_expand_too_much_or_are_not_zips_are_refused(tmp_path, monkeypatch):
     (tmp_path / "plan.docx").write_bytes(docx())
     monkeypatch.setattr(office, "MAX_PARTS", 1)

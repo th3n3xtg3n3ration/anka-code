@@ -7,7 +7,7 @@ import json
 import pytest
 
 from anka.agent.events import FileChange
-from anka.agent.notebooks import NotebookError, edit_cell, read_notebook
+from anka.agent.notebooks import NotebookError, edit_cells, read_notebook
 from anka.execution.changes import as_patch
 from tests.scripted import MODEL, call
 from tests.unit.test_agent import YES, make, project  # noqa: F401
@@ -59,7 +59,7 @@ def test_cells_come_numbered_with_short_outputs_and_no_json():
 
 def test_an_edited_cell_loses_its_outputs_and_the_rest_stays(tmp_path):
     raw = notebook()
-    after, before_text, after_text = edit_cell(raw, "print(x)", "print(x + 1)", cell=2)
+    after, before_text, after_text = edit_cells(raw, "print(x)", "print(x + 1)")
     data = json.loads(after)
     cell = data["cells"][1]
     assert cell["source"] == ["x = 1\n", "print(x + 1)"]
@@ -69,30 +69,55 @@ def test_an_edited_cell_loses_its_outputs_and_the_rest_stays(tmp_path):
     assert data["cells"][0] == json.loads(raw)["cells"][0]
     assert after.endswith("\n") and "\r" not in after
     assert "print(x + 1)" in after_text and "print(x)" in before_text
+    assert "[output]\n3" in before_text and "[output]" not in after_text  # What goes is shown.
 
 
 def test_indent_and_line_ends_of_the_file_are_kept():
     raw = notebook(indent=2, crlf=True)
-    after, _, _ = edit_cell(raw, "y = 2", "y = 3", cell=3)
+    after, _, _ = edit_cells(raw, "y = 2", "y = 3")
     assert after.count("\n") == after.count("\r\n")
     assert '\n  "cells": [' in after.replace("\r\n", "\n")
 
 
-def test_text_in_several_cells_needs_the_cell_number():
+def test_text_in_several_cells_needs_the_line_that_read_file_shows():
     raw = notebook()
-    with pytest.raises(NotebookError, match="several cells hold this text: 2, 3") as error:
-        edit_cell(raw, "= ", "== ")
-    assert "give the cell number" in str(error.value)
-    after, _, _ = edit_cell(raw, "= ", "== ", every=True)
-    assert json.loads(after)["cells"][2]["source"] == ["y == 2"]
+    with pytest.raises(NotebookError, match="cells 2, 3 hold this text; give the line"):
+        edit_cells(raw, "= ", "== ")
+    shown = read_notebook(raw).splitlines()
+    for line, cell, source in (
+        (shown.index("x = 1") + 1, 1, ["x == 1\n", "print(x)"]),
+        (shown.index("y = 2") + 1, 2, ["y == 2"]),
+    ):
+        after, _, _ = edit_cells(raw, "= ", "== ", line)
+        assert json.loads(after)["cells"][cell]["source"] == source
+    after, _, _ = edit_cells(raw, "= ", "== ", every=True)
+    assert [c["source"] for c in json.loads(after)["cells"][1:]] == [
+        ["x == 1\n", "print(x)"],
+        ["y == 2"],
+    ]
 
 
-def test_a_missing_cell_or_text_is_explained():
-    raw = notebook()
-    with pytest.raises(NotebookError, match="cell 9 does not exist; the notebook has 3 cells"):
-        edit_cell(raw, "x", "z", cell=9)
+def test_a_head_line_in_the_new_text_begins_a_new_cell():
+    new = "y = 2\n\n## Cell (markdown)\nWhy\n## Cell 5 (code)\nz = 3\n"
+    after, before_text, after_text = edit_cells(notebook(), "y = 2", new)
+    cells = json.loads(after)["cells"]
+    assert [c["cell_type"] for c in cells] == ["markdown", "code", "code", "markdown", "code"]
+    assert [c["source"] for c in cells[2:]] == [["y = 2"], ["Why"], ["z = 3"]]
+    assert cells[2]["id"] == "c3" and len({c["id"] for c in cells}) == 5
+    assert "outputs" not in cells[3] and cells[4]["outputs"] == []
+    assert "## Cell 5 (code)\nz = 3" in after_text and "Why" not in before_text
+
+
+def test_a_file_on_one_line_and_escaped_letters_stay_so():
+    raw = json.dumps(json.loads(notebook().replace("Notes", "Größe")))
+    assert "\\u00f6" in raw
+    after, _, _ = edit_cells(raw, "y = 2", "y = 3")
+    assert "\n" not in after and "\\u00f6" in after
+
+
+def test_a_missing_text_is_explained():
     with pytest.raises(NotebookError, match="no cell holds this text"):
-        edit_cell(raw, "nothing", "z")
+        edit_cells(notebook(), "nothing", "z")
     with pytest.raises(NotebookError, match="not valid JSON"):
         read_notebook("{ nope")
     with pytest.raises(NotebookError, match="has no cells"):
@@ -101,7 +126,7 @@ def test_a_missing_cell_or_text_is_explained():
 
 def test_the_diff_shows_the_source_not_the_json():
     raw = notebook()
-    after, before_text, after_text = edit_cell(raw, "x = 1", "x = 5", cell=2)
+    after, before_text, after_text = edit_cells(raw, "x = 1", "x = 5")
     change = FileChange("n.ipynb", raw.encode(), after.encode(), readable=(before_text, after_text))
     patch = as_patch([change])
     assert "-x = 1" in patch and "+x = 5" in patch
@@ -113,7 +138,7 @@ async def test_the_model_reads_and_edits_one_cell(project):  # noqa: F811
     agent, gateway, events = make(
         project,
         call("read_file", path="lab.ipynb"),
-        call("edit_file", path="lab.ipynb", line=0, cell=2, old_text="x = 1", new_text="x = 7"),
+        call("edit_file", path="lab.ipynb", line=5, old_text="x = 1", new_text="x = 7"),
         "Done.",
         answers=[YES],
     )
@@ -125,3 +150,20 @@ async def test_the_model_reads_and_edits_one_cell(project):  # noqa: F811
     assert saved["cells"][1]["outputs"] == []
     asked = events.asked[0]
     assert "+x = 7" in as_patch([asked.change])
+
+
+async def test_a_broken_notebook_is_repaired_as_text_and_none_is_written_as_text(project):  # noqa: F811
+    (project / "lab.ipynb").write_text('{"cells": [,]}\n', encoding="utf-8")
+    agent, gateway, _events = make(
+        project,
+        call("read_file", path="lab.ipynb"),
+        call("edit_file", path="lab.ipynb", line=1, old_text="[,]", new_text="[]"),
+        call("write_file", path="new.ipynb", content="## Cell 1 (code)\nx = 1\n"),
+        "Done.",
+        answers=[YES],
+    )
+    await agent.run("go", model=MODEL)
+    assert '1: {"cells": [,]}' in gateway.results()[0]
+    assert (project / "lab.ipynb").read_text(encoding="utf-8") == '{"cells": []}\n'
+    assert "holds JSON with cells" in gateway.results()[2]
+    assert not (project / "new.ipynb").exists()

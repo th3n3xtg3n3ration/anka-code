@@ -1701,10 +1701,12 @@ if they are in the project. Scanned pages without text cannot be read.
 Name a `.docx`, `.xlsx` or `.pptx` file in your request, as with a PDF, and its text comes
 along: Word headings, lists and tables; per Excel sheet the cells with their addresses and
 formulas; per PowerPoint slide the title, the text and the notes. Office files are read only:
-Anka says so when asked to change one. A Jupyter notebook (`.ipynb`) is read as its cells,
-with numbers, sources and short text outputs. Anka changes one cell at a time (`cell` is the
-number that the read shows); the edited cell loses its outputs, and the rest of the file stays
-as it was. Undo works as for any file.
+Anka says so when asked to change one. In Anka Desktop you can drop them on the box.
+
+A Jupyter notebook (`.ipynb`) is read as its cells, with numbers, sources and short text outputs,
+and changed there: Anka edits a cell, or adds new ones after it. You see the cells in the diff, not
+the JSON. A changed code cell loses its outputs, which the diff shows as well, and the rest of the
+file stays as it was. Undo works as for any file.
 
 ## Pictures
 
