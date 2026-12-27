@@ -1321,6 +1321,7 @@ TURKISH: Dict[str, str] = {
     "Decided for you:": "Senin yerine karar verdim:",
     "Anka made no choices in the last task": "Anka son işte senin yerine bir karar vermedi",
     "There is no choice {number} in the last task": "Son işte {number} numaralı bir karar yok",
+    "Ask one question at a time until the task is clear; enough ends it, then the task goes on": 'Görev netleşene kadar her seferinde bir soru sor; "yeter" bunu bitirir, sonra görev devam eder',
     "Keep working until a command of yours succeeds": "Sizin bir komutunuz başarılı olana kadar çalış",
     "Keep working until a command of yours succeeds, or until a rough aim is met: it becomes one checkable goal first": "Sizin bir komutunuz başarılı olana ya da kaba bir amaç karşılanana kadar çalış; önce tek bir denetlenebilir hedefe dönüşür",
     "Goal set: {command}": "Hedef belirlendi: {command}",
