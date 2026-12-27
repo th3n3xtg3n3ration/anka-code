@@ -752,9 +752,8 @@ class Agent:
             self._offer_remember(request)
         try:
             await self._watched(request, model, turn, report)
-            if self.toolbox.click_missing(
-                request
-            ):  # Once: the answer skipped a click it was asked for.
+            # Once: the answer skipped a click it was asked for. Not after a stop word or a no.
+            if report.status == "done" and self.toolbox.click_missing(request):
                 self._add(MessageRole.USER, CLICK_REMINDER)
                 await self._watched(request, model, turn, report)
             went_on = 0

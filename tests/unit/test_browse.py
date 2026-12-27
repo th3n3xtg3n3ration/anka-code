@@ -488,3 +488,22 @@ async def test_a_plain_address_is_opened_and_asked_about_as_a_secure_one(tmp_pat
             {"action": "open", "url": "http://shop.example.com:8080/"}, _turn(tmp_path)
         )
     assert len(events.asked) == 1
+
+
+@pytest.mark.parametrize("status, turns", [("stopped", 1), ("declined", 1), ("done", 2)])
+async def test_a_stop_word_or_a_no_is_not_followed_by_the_reminder_to_click(
+    tmp_path, monkeypatch, status, turns
+):
+    from tests.unit.test_agent import make
+
+    agent, _gateway, _events = make(tmp_path)
+    ran = []
+
+    async def watched(_request, _model, _turn, report):
+        ran.append(1)
+        report.status = status
+
+    monkeypatch.setattr(agent, "_watched", watched)
+    monkeypatch.setattr(agent.toolbox, "click_missing", lambda _request: True)
+    await agent.run("click the button", model="test-model")
+    assert len(ran) == turns

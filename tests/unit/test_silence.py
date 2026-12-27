@@ -159,4 +159,4 @@ def test_every_turn_goes_through_the_watch():
     # The loop is entered only from the watch, so no turn can leave it out.
     source = inspect.getsource(engine)
     assert source.count("self._loop(") == 1
-    assert source.count("self._watched(") == 3
+    assert "self._loop(" in inspect.getsource(engine.Agent._watched)
