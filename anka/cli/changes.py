@@ -15,7 +15,10 @@ from typing import Dict, List, Optional, Tuple
 from anka.cli.language import t
 
 PUBLISHED = "https://github.com/th3n3xtg3n3ration/anka-code/blob/main/CHANGELOG.md"
-CHANGELOG = Path(__file__).resolve().parents[2] / "CHANGELOG.md"
+# An installed copy carries the changelog beside its guide (see setup.py); a repository has it at the root.
+_INSTALLED = Path(__file__).resolve().parents[1] / "guide" / "CHANGELOG.md"
+_REPOSITORY = Path(__file__).resolve().parents[2] / "CHANGELOG.md"
+CHANGELOG = _INSTALLED if _INSTALLED.is_file() else _REPOSITORY
 HEADING = re.compile(r"^## (\S+)")
 VERSION = re.compile(r"^v?(\d+\.\d+\.\d+[0-9A-Za-z.+-]*)$")
 
