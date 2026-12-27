@@ -2970,6 +2970,19 @@ TURKISH: Dict[str, str] = {
     "Quiet hours look like 22:00-08:00": "Sessiz saatler 22:00-08:00 gibi görünmeli.",
     "Quiet hours need two different times": "Sessiz saatler için iki farklı saat gerekir.",
     "Held in quiet hours: {texts}": "Sessiz saatlerde bekletildi: {texts}",
+    "What shall we do?": "Ne yapalım?",
+    "Write or drop a file here": "Yaz ya da bir dosya bırak",
+    "or write what you want instead": "ya da ne istediğini yaz",
+    "You can write while Anka works": "Çalışırken de yazabilirsin",
+    "Goes when Anka is done: {text}": "Anka bitince gidecek: {text}",
+    "Close": "Kapat",
+    "More options": "Diğer seçenekler",
+    "a step failed": "bir adım başarısız",
+    "Choose one of the answers above": "Yukarıdaki yanıtlardan birini seç",
+    "Appearance": "Görünüm",
+    "System": "Sistem",
+    "Dark": "Koyu",
+    "Light": "Açık",
 }
 
 
