@@ -124,7 +124,7 @@ Each step appears above a prompt that stays open.
 
 | Key | Action |
 | --- | --- |
-| `Enter` while Anka works | Add to the request, read at Anka's next step. A message that says something for later conversations ("from now on", "never", "bundan sonra") is offered once as `/remember` |
+| `Enter` while Anka works | Add to the request, read at Anka's next step. A message that says something for later conversations ("from now on", "never", "bundan sonra") is offered once as `/remember`. A message that is only a stop word ("stop", "enough", "that's enough", "dur", "yeter", "bırak", with or without a full stop) stops the work as `Esc` does, and what was done is kept. A question about the work ("why did you leave those out?", "neden böyle yaptın?") is answered at once, without tools, and the work goes on. A longer message with a stop word in it ("stop using tabs") is an order, never a stop |
 | `Esc` | Stop the current work |
 | `Shift+Tab` | Ask before edits, edit without asking, or plan only |
 | `/` | The most used commands; type a word after it to find one by what it does, in English or Turkish (`/back` and `/geri` find `/undo` and `/rewind`); `Tab` or `Enter` inserts, `Esc` closes |
