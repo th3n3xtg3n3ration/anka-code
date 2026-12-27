@@ -344,6 +344,13 @@ class AnkaCLIConfig(BaseModel):
 
     # Look once a day whether a newer Anka exists; see ``anka.cli.update``.
     update_check: bool = True
+    # Checked where they are used, not here: a bad value is told once and the default stays.
+    # Keys of the console as "action: key"; see anka.cli.keys_console.
+    keys: Any = None
+    # Fields of the line under the box, in order; see anka.cli.status_line. None keeps the default.
+    status_line: Any = None
+    # off, short, explain, teach, or a file of the user's; see anka.agent.styles.
+    style: Any = "off"
 
 
 # A repository must not choose where code is sent, what is spent, which programs start, or
@@ -369,6 +376,9 @@ PERSONAL_SETTINGS = (
     "memory",
     "instructions",
     "update_check",
+    "keys",
+    "status_line",
+    "style",
 )
 
 

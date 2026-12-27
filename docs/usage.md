@@ -1561,6 +1561,27 @@ has the model write one hook from your words as one JSON object with `event`, `t
 saves it to your settings only after a yes; it never runs the command to try it. Hooks come only
 from your own settings: a project cannot add one.
 
+### Keys, the status line and reply styles
+
+`/keys` lists the keys of the console and whether each one is your setting or the default.
+Set your own under `keys:` in your `anka.yaml`, one action and key per line, for example
+`newline: ctrl+k`. The actions are `newline`, `search`, `editor`, `details`, `paste_image`,
+`draft`, `clear`, and `stop` (an extra key besides Esc). A key is Ctrl with a letter;
+Ctrl+M, Ctrl+I and Ctrl+H are Enter, Tab and Backspace for a terminal, so they are not free.
+Esc and Ctrl+C always stop Anka. A key that cannot be used, or is used twice, is told once at start,
+and the default stays. Keys are read at start, so a change takes effect with the next start.
+A project cannot choose keys.
+
+`/statusline` picks from a menu what stands at the right of the line under the box: model, Git
+branch, cost, context. The mode at the left always stays. It is kept in `status_line:` after a yes.
+Without that setting, the line stays as it is.
+
+`/style short`, `/style explain`, and `/style teach` change how answers are worded: short answers
+first, explanations of the main choice, or small steps with one question. `/style off` turns it
+off. A name of your own is a file `styles/NAME.md` in your Anka folder, at most 2,000 characters.
+A style is added last to the instructions of the model and changes only the wording: it never
+changes tools, rights, or checks. The setting is `style:`.
+
 Names of tools can hold `*`, and several are separated by commas. Hooks run
 outside the sandbox with your access, but without your model keys. They apply to
 unattended tasks as well, where `project` is the copy during the work.

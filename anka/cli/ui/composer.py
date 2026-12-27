@@ -44,6 +44,7 @@ from rich.padding import Padding
 from rich.text import Text
 
 from anka import __version__
+from anka.cli import keys_console, status_line
 from anka.cli.commands import COMMAND_LIST, COMMANDS, COMMON, KEYS, find_commands
 from anka.cli.language import t
 from anka.cli.ui import drafts
@@ -262,9 +263,16 @@ class TerminalComposer:
         prompt_input: Any = None,
         prompt_output: Any = None,
         vim: bool = False,
+        keys: Optional[Dict[str, str]] = None,
+        status_fields: Optional[List[str]] = None,
     ) -> None:
         self.state = state
         self.vim = vim
+        # The user's own keys (anka.cli.keys_console) and status line fields; None is the default.
+        self.keys: Dict[str, str] = dict(keys or {})
+        self.status_fields: Optional[List[str]] = (
+            None if status_fields is None else list(status_fields)
+        )
         self.root_path = root_path.resolve()
         self.console = console or Console()
         self.completer = AnkaCompleter(
@@ -456,6 +464,12 @@ class TerminalComposer:
         # Only what matters now: a context that fills up. /context and /usage tell the rest.
         if state.context >= 0.5 and width >= 60:
             right_parts.append(t("{share} context", share=f"{state.context:.0%}"))
+        fields = getattr(self, "status_fields", None)
+        if fields is not None:  # The user's choice; how many requests wait is always told.
+            right_parts = [
+                *right_parts[: 1 if state.queued else 0],
+                *status_line.values(state, fields),
+            ]
         right = " · ".join(right_parts)
         gap = self._room() - cell_len(left) - cell_len(right)
         if gap < 1:
@@ -681,7 +695,8 @@ class TerminalComposer:
                 buffer.insert_text(" ")
 
         @bindings.add("escape", "enter")
-        @bindings.add("c-j")
+        @bindings.add("c-j")  # Terminals send it for a line feed: never the sending key.
+        @bindings.add(keys_console.key_for(self.keys, "newline"))
         def _newline(_event) -> None:
             buffer.insert_text("\n")
 
@@ -697,11 +712,11 @@ class TerminalComposer:
         def _mode(_event) -> None:
             self.state.cycle_mode()
 
-        @bindings.add("c-l")
+        @bindings.add(keys_console.key_for(self.keys, "clear"))
         def _clear(event) -> None:
             event.app.renderer.clear()
 
-        @bindings.add("c-s")
+        @bindings.add(keys_console.key_for(self.keys, "draft"))
         def _draft(_event) -> None:
             self._put_aside()
 

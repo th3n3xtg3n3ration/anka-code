@@ -262,6 +262,20 @@ COMMAND_LIST = (
     Command("/exit", "Leave Anka", "Settings", anytime=True),
     Command("/backup", "Your settings, notes and conversations in one file", "Settings", "[FILE]"),
     Command("/log", "What Anka wrote down about its last runs and errors", "Settings"),
+    Command(
+        "/keys", "The keys of the console, and whether each is yours or the default", "Settings"
+    ),
+    Command(
+        "/statusline",
+        "Choose the fields of the line under the box",
+        "Settings",
+    ),
+    Command(
+        "/style",
+        "How answers are worded: short, explain, teach, off, or a style of your own",
+        "Settings",
+        "[short|explain|teach|off|NAME]",
+    ),
 )
 
 COMMANDS: Dict[str, Command] = {command.name: command for command in COMMAND_LIST}

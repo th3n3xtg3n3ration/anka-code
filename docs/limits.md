@@ -128,3 +128,12 @@ after you said yes to that file. Where it cannot hide them:
 - The list is read when a conversation starts. A mistake in a settings file never opens the files:
   when the list cannot be read, all files are closed until the file is right again.
 - The screen (`anka screen`) and Anka Desktop show the diffs of changed files to you, as before.
+
+## Keys, the status line and reply styles
+
+- Keys are read at start: a change in `keys:` takes effect with the next start. Only Ctrl+letter
+  can be given. A key that the terminal or a built-in shortcut of the input box
+  already uses is not checked against those; the one given wins in the box.
+- Hints on the screen, such as "Ctrl+O shows all", name the default keys; `/keys` names yours.
+- A reply style changes the answers to you and `/btw` only. Helpers, checks and compaction do not
+  get it. A style is wording, not a rule: it cannot give a right, and the model may still ignore it.

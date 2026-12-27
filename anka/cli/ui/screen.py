@@ -28,6 +28,7 @@ from rich.console import Console, RenderableType
 from rich.text import Text
 
 from anka.agent.images import clipboard_image
+from anka.cli import keys_console
 from anka.cli.language import t
 from anka.cli.ui.activity_view import ActivityPanel
 from anka.cli.ui.composer import ComposerState, Status, TerminalComposer, rule
@@ -386,11 +387,15 @@ class Screen(TerminalComposer):
         def _no_reason(_event) -> None:
             self._reason.set_result("")
 
-        @bindings.add(
-            "escape", filter=~listing & Condition(lambda: self.busy) & ~panel & ~asking_reason
-        )
+        stop_when = ~listing & Condition(lambda: self.busy) & ~panel & ~asking_reason
+
+        @bindings.add("escape", filter=stop_when)
         def _stop(_event) -> None:
             self.on_interrupt()
+
+        # Esc always stops; the user may add one key for it (anka.cli.keys_console).
+        if self.keys.get("stop"):
+            bindings.add(self.keys["stop"], filter=stop_when)(_stop)
 
         @bindings.add("escape", filter=panel & ~listing & ~asking_reason)
         def _close_panel(_event) -> None:
@@ -453,15 +458,15 @@ class Screen(TerminalComposer):
             self.state.cycle_mode()
             self.on_mode()
 
-        @bindings.add("c-o")
+        @bindings.add(keys_console.key_for(self.keys, "details"))
         def _details(_event) -> None:
             self.on_details()
 
-        @bindings.add("c-g")
+        @bindings.add(keys_console.key_for(self.keys, "editor"))
         def _editor(event) -> None:
             event.current_buffer.open_in_editor()
 
-        @bindings.add("c-r")
+        @bindings.add(keys_console.key_for(self.keys, "search"))
         def _history(event) -> None:
             event.app.create_background_task(self._search_history())
 
@@ -474,7 +479,7 @@ class Screen(TerminalComposer):
                 text = label
             self.buffer.insert_text(text)
 
-        @bindings.add("c-v")
+        @bindings.add(keys_console.key_for(self.keys, "paste_image"))
         def _picture(event) -> None:
             event.app.create_background_task(self._paste_image())
 
