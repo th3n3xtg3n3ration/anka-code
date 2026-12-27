@@ -127,7 +127,9 @@ class Finding:
     path: str
     line: int
     text: str
-    proven: bool = False  # Stage two, with the model and the proof, sets this.
+    proven: bool = False  # Stage two: a test fails on the code, with the model's test.
+    verdict: str = ""  # Stage two: "real", "not real", or empty when not judged.
+    why: str = ""  # The model's reason, shortened.
 
 
 def check_rules() -> None:
@@ -199,10 +201,27 @@ def scan_project(root: Path, state_path: Optional[Path] = None) -> List[Finding]
             if state_path is not None:
                 _save(state_path, state)
         findings.extend(found)
-    findings.sort(
-        key=lambda item: (not item.proven, SEVERITY_ORDER[item.severity], item.path, item.line)
-    )
+    findings.sort(key=sort_key)
     return findings
+
+
+def sort_key(item: Finding):
+    """Proven first, then the real or unjudged, then not real; worst severity first in each."""
+    return (
+        0 if item.proven else 1,
+        2 if item.verdict == "not real" else 1 if item.verdict == "real" else 1.5,
+        SEVERITY_ORDER[item.severity],
+        item.path,
+        item.line,
+    )
+
+
+JUDGED = "__judgements__"
+
+
+def judge_key(item: Finding, text: str) -> str:
+    """Which judgement a finding has: its place, rule and line text, so an edit makes it new."""
+    return f"{item.path}:{item.line}:{item.rule}:{_digest(text)[:12]}"
 
 
 def state_file(root: Path) -> Optional[Path]:

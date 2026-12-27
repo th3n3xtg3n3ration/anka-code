@@ -167,6 +167,7 @@ Each step appears above a prompt that stays open.
 | `/goal <command> [-- task]` | Keep working until a command of yours succeeds; `/goal` shows it, `/goal clear` drops it |
 | `/diff` | Show uncommitted changes |
 | `/guide` | Changed files in reading order; `/guide mark FILE` remembers one as seen |
+| `/scan` | Scans the whole project: the rules, then the model judges each place; `/scan --no-model` runs only the rules |
 | `/merge` | Merge a pull request you name, once approved and its checks passed: `/merge NUMBER [merge\|squash\|rebase]` |
 | `/desktop` | Open Anka Desktop, a window for this project |
 | `/point <page> <selector> [note]`, `/point again` | Show Anka an element of a page, or tell what changed since; see below |
@@ -1336,11 +1337,16 @@ has uncommitted changes. `--json` adds a `fix` object, and each finding has a `f
 
 ### Scanning the whole project
 
-`anka scan` reads every text file of the project and reports what the rules find: shell commands
+`anka scan` (or "check the whole project for security problems" in the console) reads every text file of the project and reports what the rules find: shell commands
 built from strings, SQL built from strings, unsafe deserialising, disabled certificate checks,
 weak random values named as secrets, keys written into files, paths made from input, and open file
 permissions. Each finding shows its severity, rule, file, line and the line itself, worst first.
-`--json` prints the list. The exit code is 0 unless you ask for `--exit-code`. The state is kept in
+Then the model reads each place with the function around it, one question per place, and says
+whether it is real and why. A real place gets one test from the model, and only a failing test
+with its marker proves it, as in `anka review`. `--no-model` keeps the rules alone, `--budget N`
+(20 by default) is the most questions a scan asks, and a scan that stops keeps its judgements: the
+next run judges only what is left. Proven findings come first. `--json` prints the list. The exit
+code is 0 unless you ask for `--exit-code`. The state is kept in
 the git directory after each file, so a scan that stops can go on, and a file that did not change
 is not read again. The files are only read, never run.
 

@@ -135,6 +135,12 @@ COMMAND_LIST = (
     ),
     Command("/diff", "Show uncommitted changes", "Project", anytime=True),
     Command(
+        "/scan",
+        "Scan the whole project for security problems, the rules and then the model",
+        "Project",
+        "[--no-model]",
+    ),
+    Command(
         "/merge",
         "Merge a pull request you name, once it is approved and its checks passed",
         "Project",

@@ -2989,6 +2989,8 @@ TURKISH: Dict[str, str] = {
     "Merge a pull request you name, once it is approved and its checks passed": "Adını verdiğin çekme isteğini, onaylanıp kontrolleri geçince birleştirir",
     "merge a pull request: number, method": "çekme isteğini birleştir: numara, yöntem",
     "No findings in the rules.": "Kurallarda bulgu yok.",
+    "Scan the whole project for security problems, the rules and then the model": "Projeyi güvenlik sorunları için tara: önce kurallar, sonra model",
+    "scan the whole project for security problems; no-model: rules only": "projeyi güvenlik sorunları için tara; no-model: yalnız kurallar",
     "This folder is not a git repository": "Bu klasör bir git deposu değil",
     "Nothing changed against {base}": "{base} ile karşılaştırınca bir değişiklik yok",
 }

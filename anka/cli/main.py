@@ -1488,23 +1488,40 @@ if HAS_TYPER:
         exit_code: bool = typer.Option(
             False, "--exit-code", help="Exit 1 when a finding is found; otherwise exit 0"
         ),
+        no_model: bool = typer.Option(
+            False, "--no-model", help="Rules only: no model judges the places found"
+        ),
+        budget: int = typer.Option(
+            20, "--budget", min=0, help="Most model questions this scan may ask"
+        ),
+        model: Optional[str] = typer.Option(None, "--model", "-m", help="Model ID"),
         root: Optional[Path] = ROOT_OPTION,
     ) -> None:
-        """Scan the whole project for security problems; worst first, with file and line."""
-        from anka import scan
+        """Scan the whole project for security problems; proven first, then worst first."""
+        from anka import scan_model
+        from anka.review_pr import ReviewError
 
         workspace = resolve_workspace(root)
         console = make_console(sys.stderr) if as_json else make_console()
-        findings = scan.scan_project(workspace, scan.state_file(workspace))
+        try:
+            findings = scan_model.run_scan(
+                workspace, use_model=not no_model, model=model or "", max_questions=budget
+            )
+        except (GitHubError, ReviewError) as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(code=1) from exc
         if as_json:
             print(json.dumps([asdict(item) for item in findings], ensure_ascii=False, indent=2))
         elif not findings:
             console.print(t("No findings in the rules."))
         for item in [] if as_json else findings:
+            label = "proven" if item.proven else item.verdict or "rule"
             console.print(
-                f"{item.severity:<6} {escape(item.rule)} {escape(item.path)}:{item.line}  "
-                f"{escape(item.text)}"
+                f"{item.severity:<6} {label:<8} {escape(item.rule)} "
+                f"{escape(item.path)}:{item.line}  {escape(item.text)}"
             )
+            if item.why:
+                console.print(f"       {escape(item.why)}")
         if exit_code and findings:
             raise typer.Exit(code=1)
 

@@ -111,7 +111,7 @@ def test_a_symlink_is_not_followed(tmp_path):
 
 def test_the_command_prints_json_and_exits_zero_by_default(tmp_path):
     (tmp_path / "a.py").write_text("obj = pickle.loads(b)\n", encoding="utf-8")
-    result = CliRunner().invoke(main.app, ["scan", "--json", "--root", str(tmp_path)])
+    result = CliRunner().invoke(main.app, ["scan", "--json", "--no-model", "--root", str(tmp_path)])
     assert result.exit_code == 0
     data = json.loads(result.stdout)
     assert data[0]["rule"] == "unsafe_deserialize" and data[0]["line"] == 1
@@ -119,5 +119,5 @@ def test_the_command_prints_json_and_exits_zero_by_default(tmp_path):
 
 def test_the_command_exits_one_only_when_asked(tmp_path):
     (tmp_path / "a.py").write_text("obj = pickle.loads(b)\n", encoding="utf-8")
-    result = CliRunner().invoke(main.app, ["scan", "--exit-code", "--root", str(tmp_path)])
+    result = CliRunner().invoke(main.app, ["scan", "--exit-code", "--no-model", "--root", str(tmp_path)])
     assert result.exit_code == 1

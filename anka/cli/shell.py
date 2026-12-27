@@ -42,7 +42,7 @@ from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
-from anka import __version__, merge_pr
+from anka import __version__, merge_pr, scan_model
 from anka.agent import Agent, TurnReport, choices, context_view, point, properties, specs, trust
 from anka.agent.danger import ADMIN_LINE, started_as_admin
 from anka.agent.documents import find_documents
@@ -1594,6 +1594,29 @@ class AnkaInteractiveShell:
             self.console.print(f"[red]{escape(str(exc))}[/red]")
             return
         self.console.print(f"[dim]{t('Anka Desktop is opening.')}[/dim]")
+
+    async def _command_scan(self, argument: str) -> None:
+        # The rules first, then the model judges each place within its budget; proven on top.
+        words = argument.lower().split()
+        no_model = any(word in {"--no-model", "no-model"} for word in words)
+        try:
+            found = await asyncio.to_thread(
+                scan_model.run_scan, self.root_path, use_model=not no_model
+            )
+        except (GitHubError, ReviewError) as exc:
+            raise RuntimeError(str(exc)) from exc
+        if not found:
+            self.console.print(f"[dim]{t('No findings in the rules.')}[/dim]")
+            return
+        for item in found:
+            label = "proven" if item.proven else item.verdict or "rule"
+            self.console.print(
+                f"{item.severity:<6} {label:<8} {item.rule} {item.path}:{item.line}  {item.text}",
+                markup=False,
+                highlight=False,
+            )
+            if item.why:
+                self.console.print(f"       {item.why}", markup=False, highlight=False)
 
     async def _command_merge(self, argument: str) -> None:
         # Names a pull request; the one question shows its title, branch and target first.
