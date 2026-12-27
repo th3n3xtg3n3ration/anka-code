@@ -36,8 +36,11 @@ REASON_SAME = "the same checks failed again after a repair"
 REASON_MERGED = "the pull request is merged"
 REASON_CLOSED = "the pull request is closed"
 REASON_STOPPED = "stopped by you"
+# What GitHub runs with the secrets of the project. A log or a comment may have led the model
+# there, so such a repair waits for the user's eyes.
+GITHUB_RUNS = (".github/", ".gitlab-ci.yml", ".circleci/", "azure-pipelines")
 Run = when.Run
-Fire = Callable[[str], Awaitable[Any]]
+Fire = Callable[[str, float], Awaitable[Any]]  # The request, and what it may cost.
 Tell = Callable[[str], None]
 LOOK_ERRORS = when.LOOK_ERRORS + (subprocess.SubprocessError,)
 
@@ -159,8 +162,16 @@ async def drive(
             break
         try:
             acted = await tick(follow, root, busy, fire, tell, run, sleep, poll)
-        except LOOK_ERRORS:
-            acted = False  # A look that fails is no news; the next look tries again.
+            follow.said.discard("look")
+        except LOOK_ERRORS as exc:
+            acted = False  # The next look tries again.
+            why = (str(exc).strip() or type(exc).__name__).splitlines()[0]
+            _once(
+                follow,
+                "look",
+                tell,
+                t("Could not look at it now; Anka keeps trying: {why}", why=why),
+            )
         if not follow.active:
             break
         follow.interval = (
@@ -233,6 +244,8 @@ async def tick(
                 follow.pending = replace(found, items=fresh) if fresh else None
             follow.ids = pull.ids
     failing = snap.checks[0].startswith("failed:")
+    if snap.checks[0] == "passed":
+        follow.repaired = ""  # The repair worked; the same check may break again later.
     if failing and follow.repaired == snap.checks[0]:
         follow.stop(REASON_SAME)
         return True
@@ -247,6 +260,11 @@ async def tick(
         return True
     if follow.spent >= follow.budget:
         follow.stop(REASON_BUDGET)
+        return True
+    # First the user's own work ends: it may commit, change files or take another branch.
+    while busy() and follow.active:
+        await sleep(poll)
+    if not follow.active:
         return True
     dirty = await asyncio.to_thread(autocommit.start, root)
     if dirty.refused or dirty.dirty is None or dirty.dirty:
@@ -266,7 +284,7 @@ async def tick(
         )
         return False
     follow.said.discard("remote")
-    if await asyncio.to_thread(_run, ["git", "rev-parse", "HEAD"], root) != before:
+    if await asyncio.to_thread(_here, root) != (follow.branch, before):
         _once(
             follow,
             "ahead",
@@ -279,8 +297,9 @@ async def tick(
         try:
             checks = await asyncio.to_thread(read_failed_checks, root)
         except GitHubError as exc:
-            tell(str(exc))
+            _once(follow, "log", tell, str(exc))
             return False
+        follow.said.discard("log")
         request, prints = checks.request, set()
         what = t("failed checks: {names}", names=", ".join(checks.names))
         label = f"fix failed checks {', '.join(checks.names)}"
@@ -290,10 +309,8 @@ async def tick(
         prints = {fingerprint(item) for item in follow.pending.items}
         what = t("new review comments")
         label = "answer review comments"
-    while busy() and follow.active:
-        await sleep(poll)
-    if not follow.active:
-        return True
+    if busy() or not follow.active:
+        return True  # The user was faster; the next look comes soon.
     follow.rounds += 1
     follow.answered |= prints
     if kind == "checks":
@@ -301,7 +318,7 @@ async def tick(
     else:
         follow.pending = None
     tell(t("Repair {number} of {max}: {what}", number=follow.rounds, max=MAX_ROUNDS, what=what))
-    report = await fire(request)
+    report = await fire(request, follow.budget - follow.spent)
     if report is not None:
         follow.spent += report.usage.cost_usd
     await finish(follow, root, report, label, before, remote, tell)
@@ -337,7 +354,10 @@ async def finish(
             await asyncio.to_thread(
                 autocommit.commit_turn, root, report.changed, set(), report.mixed, label
             )
-        here = await asyncio.to_thread(_run, ["git", "rev-parse", "HEAD"], root)
+        branch, here = await asyncio.to_thread(_here, root)
+        count = await asyncio.to_thread(
+            _run, ["git", "rev-list", "--count", f"{before}..{here}"], root
+        )
     except (
         autocommit.Refused,
         RuntimeError,
@@ -350,6 +370,21 @@ async def finish(
     if here == before:
         tell(t("The repair changed no file that Git keeps; nothing is pushed."))
         return
+    if branch != follow.branch or count != "1" or report.mixed:
+        # Someone else worked here meanwhile: what is theirs is not Anka's to push.
+        tell(
+            t("Committed here, not pushed: other changes came in between. Look and push yourself.")
+        )
+        return
+    runs = [path for path in report.changed if path.startswith(GITHUB_RUNS)]
+    if runs:
+        tell(
+            t(
+                "Committed here, not pushed: {files} decides what GitHub runs. Look and push yourself.",
+                files=", ".join(runs),
+            )
+        )
+        return
     try:
         now = await asyncio.to_thread(_remote_sha, root, remote, follow.branch)
         if now != before:
@@ -361,12 +396,20 @@ async def finish(
             )
             return
         await asyncio.to_thread(
-            _run, ["git", "push", remote, f"HEAD:refs/heads/{follow.branch}"], root
+            _run, ["git", "push", remote, f"{here}:refs/heads/{follow.branch}"], root
         )
     except GitHubError as exc:
         tell(t("Committed here, not pushed: {why}", why=str(exc)))
         return
     tell(t("Pushed to {branch}: {files}", branch=follow.branch, files=", ".join(report.changed)))
+
+
+def _here(root: Path) -> Tuple[str, str]:
+    """The branch checked out now, and its commit."""
+    return (
+        _run(["git", "branch", "--show-current"], root),
+        _run(["git", "rev-parse", "HEAD"], root),
+    )
 
 
 def _remote(root: Path, branch: str) -> str:

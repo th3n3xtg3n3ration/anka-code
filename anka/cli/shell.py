@@ -370,7 +370,7 @@ class AnkaInteractiveShell:
         self._watches: List[Tuple[Any, asyncio.Future[None]]] = []
         # The /pr follow watches, and the repair turns they wait for by their request text.
         self._follows: List[Tuple[Any, asyncio.Future[None]]] = []
-        self._follow_turns: Dict[str, asyncio.Future[Any]] = {}
+        self._follow_turns: Dict[str, Tuple[asyncio.Future[Any], float]] = {}
         self.last_report: Any = None
         # The goal of /goal, kept after it ends so that /goal can show how it went.
         self.goal: Optional[Goal] = None
@@ -513,6 +513,9 @@ class AnkaInteractiveShell:
         self.screen.echo(text)
         self.console.print()
         self.last_report = None
+        waiting = self._follow_turns.pop(text, None)  # A repair of /pr follow, and its budget.
+        if waiting is not None:
+            self.agent.max_budget_usd = waiting[1]
         try:
             await self.handle(text)
         except (ExitConsole, asyncio.CancelledError) as exc:
@@ -524,11 +527,13 @@ class AnkaInteractiveShell:
             self.screen.outcome = Status("waiting", "Stopped")
         except Exception as exc:
             self._show_error(exc)
+        finally:
+            if waiting is not None:
+                self.agent.max_budget_usd = self.cfg.budget.max_usd_per_task
+                if not waiting[0].done():
+                    waiting[0].set_result(self.last_report)
         self.console.print()
         await asyncio.to_thread(self._refresh_state)
-        waiting = self._follow_turns.pop(text, None)  # A repair of /pr follow is done.
-        if waiting is not None and not waiting.done():
-            waiting.set_result(self.last_report)
 
     async def _handle_beside(self, text: str) -> None:
         self.screen.echo(text)
@@ -1207,17 +1212,24 @@ class AnkaInteractiveShell:
             label = t("Follow")
             self.console.print(Text(f"! {label} #{pull.number}: {printable(news)}", LOOK.warn))
 
-        def fire(text: str) -> asyncio.Future[Any]:
+        def busy() -> bool:  # Plan mode changes nothing, so a repair waits for its end.
+            return self._timer_busy() or self.state.mode == "plan"
+
+        def fire(text: str, most: float) -> asyncio.Future[Any]:
             future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
-            self._follow_turns[text] = future
+            self._follow_turns[text] = (future, most)
             self._timer_fire(text)
             return future
 
         async def follow() -> None:
-            await pr_follow.drive(watcher, self.root_path, self._timer_busy, fire, tell)
-            self._follows = [pair for pair in self._follows if pair[0] is not watcher]
+            try:
+                await pr_follow.drive(watcher, self.root_path, busy, fire, tell)
+            except Exception as exc:  # Never in silence: the user counts on the following.
+                watcher.stop(str(exc) or type(exc).__name__)
+            finally:
+                self._follows = [pair for pair in self._follows if pair[0] is not watcher]
             self.console.print(
-                Text(f"! {t('Follow')} #{pull.number}: {t(watcher.reason)}", LOOK.muted)
+                Text(f"! {t('Follow')} #{pull.number}: {printable(t(watcher.reason))}", LOOK.muted)
             )
 
         self._follows.append((watcher, asyncio.ensure_future(follow())))

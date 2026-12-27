@@ -170,7 +170,7 @@ def test_failed_checks_are_repaired_and_pushed(tmp_path, monkeypatch):
     monkeypatch.setattr(follow, "read_failed_checks", lambda root: checks())
     fired = []
 
-    async def fire(text):
+    async def fire(text, _most):
         fired.append(text)
         edit(work, "two\n")
         return turn()
@@ -186,7 +186,7 @@ def test_a_repair_the_console_already_committed_is_pushed(tmp_path, monkeypatch)
     work, _bare = make_repo(tmp_path)
     monkeypatch.setattr(follow, "read_failed_checks", lambda root: checks())
 
-    async def fire(text):
+    async def fire(text, _most):
         edit(work, "two\n")
         git(work, "commit", "-q", "-am", "the console's own commit")
         return turn()
@@ -202,7 +202,7 @@ def test_commits_not_yet_on_github_stop_a_repair(tmp_path, monkeypatch):
     edit(work, "local only\n")
     git(work, "commit", "-q", "-am", "not pushed")
 
-    async def fire(text):
+    async def fire(text, _most):
         raise AssertionError("commits that are not on GitHub are not repaired over")
 
     told = run_follow(Follow("12", "feat", 5.0), work, Github(work, failing=True), fire, 2)
@@ -214,7 +214,7 @@ def test_failed_tests_keep_the_repair_here(tmp_path, monkeypatch):
     monkeypatch.setattr(follow, "read_failed_checks", lambda root: checks())
     before = remote_head(work)
 
-    async def fire(text):
+    async def fire(text, _most):
         edit(work, "two\n")
         failed = SimpleNamespace(status=ValidationStatus.FAILED)
         return turn(validation=failed)
@@ -229,7 +229,7 @@ def test_a_dirty_folder_is_never_repaired(tmp_path, monkeypatch):
     monkeypatch.setattr(follow, "read_failed_checks", lambda root: checks())
     (work / "mine.txt").write_text("my own work\n")
 
-    async def fire(text):
+    async def fire(text, _most):
         raise AssertionError("a dirty folder must not start a repair")
 
     told = run_follow(Follow("12", "feat", 5.0), work, Github(work, failing=True), fire, 2)
@@ -241,7 +241,7 @@ def test_the_same_failure_after_a_repair_stops(tmp_path, monkeypatch):
     monkeypatch.setattr(follow, "read_failed_checks", lambda root: checks())
     fired = []
 
-    async def fire(text):
+    async def fire(text, _most):
         fired.append(text)
         edit(work, f"change {len(fired)}\n")
         return turn()
@@ -267,7 +267,7 @@ def test_a_new_trusted_comment_starts_one_repair(tmp_path, monkeypatch):
     github = Github(work)
     fired = []
 
-    async def fire(text):
+    async def fire(text, _most):
         fired.append(text)
         edit(work, "renamed\n")
         return turn()
@@ -298,7 +298,7 @@ def test_a_new_trusted_comment_starts_one_repair(tmp_path, monkeypatch):
 def test_a_merged_pull_request_ends_the_following(tmp_path, monkeypatch):
     work, _bare = make_repo(tmp_path)
 
-    async def fire(text):
+    async def fire(text, _most):
         raise AssertionError("a merged pull request needs no repair")
 
     watcher = Follow("12", "feat", 5.0)
@@ -310,7 +310,7 @@ def test_a_merged_pull_request_ends_the_following(tmp_path, monkeypatch):
 def test_a_conflict_is_told_once_and_nothing_is_done(tmp_path):
     work, _bare = make_repo(tmp_path)
 
-    async def fire(text):
+    async def fire(text, _most):
         raise AssertionError("a conflict is only told")
 
     told = run_follow(
@@ -323,7 +323,7 @@ def test_another_checked_out_branch_is_not_repaired(tmp_path, monkeypatch):
     work, _bare = make_repo(tmp_path)
     git(work, "checkout", "-q", "-b", "other")
 
-    async def fire(text):
+    async def fire(text, _most):
         raise AssertionError("only the head branch is repaired")
 
     told = run_follow(Follow("12", "feat", 5.0), work, Github(work, failing=True), fire, 2)
@@ -338,7 +338,7 @@ def test_a_moved_remote_branch_is_not_pushed(tmp_path, monkeypatch):
     git(other, "config", "user.email", "dev@example.test")
     git(other, "config", "user.name", "Dev")
 
-    async def fire(text):
+    async def fire(text, _most):
         edit(work, "mine\n")
         (other / "b.txt").write_text("someone else\n")
         git(other, "add", "b.txt")
@@ -363,7 +363,7 @@ def test_five_rounds_then_it_stops(tmp_path, monkeypatch):
     github = Github(work)
     fired = []
 
-    async def fire(text):
+    async def fire(text, _most):
         fired.append(text)
         edit(work, f"round {len(fired)}\n")
         return turn()
@@ -380,3 +380,96 @@ def test_five_rounds_then_it_stops(tmp_path, monkeypatch):
     asyncio.run(drive(watcher, work, lambda: False, fire, lambda _t: None, github, sleep, 0.0))
     assert len(fired) == follow.MAX_ROUNDS
     assert watcher.reason == follow.REASON_ROUNDS
+
+
+def test_the_users_own_commit_during_a_repair_is_not_pushed(tmp_path, monkeypatch):
+    work, _bare = make_repo(tmp_path)
+    before = head(work)
+    monkeypatch.setattr(follow, "read_failed_checks", lambda root: checks())
+
+    async def fire(text, _most):
+        (work / "mine.txt").write_text("not finished\n")
+        git(work, "add", "mine.txt")
+        git(work, "commit", "-q", "-m", "work in progress")
+        edit(work, "two\n")
+        return turn()
+
+    told = run_follow(Follow("12", "feat", 5.0), work, Github(work, failing=True), fire, 1)
+    assert remote_head(work) == before
+    assert any("other changes came in between" in line for line in told)
+
+
+def test_another_branch_taken_during_a_repair_is_not_pushed(tmp_path, monkeypatch):
+    work, _bare = make_repo(tmp_path)
+    before = head(work)
+    monkeypatch.setattr(follow, "read_failed_checks", lambda root: checks())
+
+    async def fire(text, _most):
+        git(work, "checkout", "-q", "-b", "other")
+        edit(work, "two\n")
+        return turn()
+
+    told = run_follow(Follow("12", "feat", 5.0), work, Github(work, failing=True), fire, 1)
+    assert remote_head(work) == before
+    assert any("other changes came in between" in line for line in told)
+
+
+def test_what_the_user_commits_while_anka_waits_is_seen_before_the_repair(tmp_path, monkeypatch):
+    work, _bare = make_repo(tmp_path)
+    monkeypatch.setattr(follow, "read_failed_checks", lambda root: checks())
+    asked = []
+
+    def busy():
+        asked.append(1)
+        if len(asked) == 2:
+            edit(work, "the user's\n")
+            git(work, "commit", "-q", "-am", "the user's own")
+        return len(asked) < 3
+
+    async def fire(text, _most):
+        raise AssertionError("no repair on top of commits that are not on GitHub")
+
+    watcher = Follow("12", "feat", 5.0)
+    told = run_follow(watcher, work, Github(work, failing=True), fire, 3, busy)
+    assert any("commits not on GitHub yet" in line for line in told)
+
+
+def test_a_change_of_what_github_runs_waits_for_the_user(tmp_path, monkeypatch):
+    work, _bare = make_repo(tmp_path)
+    before = head(work)
+    monkeypatch.setattr(follow, "read_failed_checks", lambda root: checks())
+
+    async def fire(text, _most):
+        (work / ".github" / "workflows").mkdir(parents=True)
+        (work / ".github" / "workflows" / "ci.yml").write_text("on: push\n")
+        return turn([".github/workflows/ci.yml"])
+
+    told = run_follow(Follow("12", "feat", 5.0), work, Github(work, failing=True), fire, 1)
+    assert remote_head(work) == before and head(work) != before
+    assert any("decides what GitHub runs" in line for line in told)
+
+
+def test_a_repair_gets_only_what_is_left_of_the_budget(tmp_path, monkeypatch):
+    work, _bare = make_repo(tmp_path)
+    monkeypatch.setattr(follow, "read_failed_checks", lambda root: checks())
+    given = []
+
+    async def fire(text, most):
+        given.append(most)
+        edit(work, "two\n")
+        return turn(cost=1.5)
+
+    watcher = Follow("12", "feat", 5.0, spent=2.0)
+    run_follow(watcher, work, Github(work, failing=True), fire, 1)
+    assert given == [3.0] and watcher.spent == 3.5
+
+
+def test_a_look_that_fails_is_told_once(tmp_path):
+    def broken(argv, cwd):
+        raise RuntimeError("gh is signed out")
+
+    async def fire(text, _most):
+        raise AssertionError
+
+    told = run_follow(Follow("12", "feat", 5.0), tmp_path, broken, fire, 3)
+    assert len(told) == 1 and "gh is signed out" in told[0]

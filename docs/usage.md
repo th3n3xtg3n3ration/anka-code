@@ -444,7 +444,9 @@ start names all of it: Anka repairs failed checks (the request of `/ci`) and ans
 comments of people with write access (the request of `/comments`), with commits on the pull
 request's own branch, at most five rounds and up to the budget per task. It pushes those commits to
 that branch and never forces. It does nothing when the folder has uncommitted changes, when the tests
-of a repair fail, or when the branch on GitHub has moved. It never merges. A conflict, a merge or a
+of a repair fail, or when the branch on GitHub has moved. When you committed something meanwhile, or
+the repair changes what GitHub runs (`.github/`), the commit stays here for you to look at. It never
+merges. A conflict, a merge or a
 closing is only told. `/pr follow stop` ends it; it ends by itself after 24 hours.
 
 A Markdown file in `.anka/commands/` or `~/.anka/commands/` becomes a command:
