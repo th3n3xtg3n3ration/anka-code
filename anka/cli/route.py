@@ -35,7 +35,7 @@ PROMPT = """You sort what a user types into a coding agent's console, in any lan
 none - everything else: questions about the code, and writing, changing, adding, fixing or explaining code, even if it says to find bugs and fix them, to commit afterwards, or to build a thing that is named like an action. Also none if it is unclear.
 goal - keep working until the tests (or a command) pass
 test - only run the tests now
-loop - repeat a request every few minutes or hours; add the interval: loop 20m
+loop - repeat a request every few minutes or hours, not days or nights; add the interval: loop 20m
 loop_stop - stop repeating
 always - do something regularly at a time of day or on certain days, also when this console is closed: every morning, each Friday, nightly
 always_list - show the orders that run regularly at set times
@@ -324,14 +324,19 @@ console - the way the agent talks: all its answers from now on shall be short or
 code - one explanation or text now, or the user's own code, page or data
 Reply with one word: console or code."""
 
+CHECK_PIN = """A user typed a request to a coding agent. What shall be pinned?
+console - this conversation, talk or chat with the agent. In Turkish: bu konuşma, sohbet
+code - anything else: a part of a page, a version of a package, a map, a post
+Reply with one word: console or code."""
+
 CHECK_SKILL = """This coding agent has skills: saved instructions that it can use again. In Turkish: beceri. A user typed a request to it. What do they want?
 console - that the agent writes a new skill for itself, or keeps what was just done as one
 code - anything else: skills in the user's own program, page or game, or a question about the skills there are
 Reply with one word: console or code."""
 
 CHECK_ALWAYS = """A user typed a request to a coding agent. What do they want?
-console - that the agent itself does some work regularly at set times, such as every morning or each Friday; or to see which such orders there are
-code - a change in the user's own program, such as a timer, a schedule, a cron job or a daily mail that the program shall have
+console - do something for the user regularly: run, check, look for, update, write or build something every morning, every night or each Friday; or show what is done regularly
+code - change the user's own program or page, so that the program does something regularly: add a timer, a schedule, a cron job, a daily mail
 Reply with one word: console or code."""
 
 ASK_ALWAYS = """A user wants work done regularly. Read the time and the work out of the request.
@@ -733,7 +738,12 @@ def _second_question(name: str) -> str:
         words = {"backup": "settings, conversations or backup", "log": "log or errors"}
         return CHECK_OWN.format(what=words[name])
     own = {"hooks": CHECK_HOOKS, "hook_new": CHECK_HOOKS, "parts": CHECK_PARTS}
-    own |= {"skill_new": CHECK_SKILL, "always": CHECK_ALWAYS, "always_list": CHECK_ALWAYS}
+    own |= {
+        "pin": CHECK_PIN,
+        "skill_new": CHECK_SKILL,
+        "always": CHECK_ALWAYS,
+        "always_list": CHECK_ALWAYS,
+    }
     own |= {"packages": CHECK_PACKAGES, "style": CHECK_STYLE}
     own |= {"why": CHECK_WHY, "find": CHECK_FIND, "logout": CHECK_LOGOUT}
     if name in own:

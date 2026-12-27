@@ -163,6 +163,7 @@ Each step appears above a prompt that stays open.
 | `/retry` | Send the last request again |
 | `/loop <5m> <request>` | Run a request again on a timer; `/loop` lists them, `/loop stop` ends it |
 | `/when <what> -> <request>` | Look at checks, a pull request, a file or a command from time to time; start the request when it changes; `/when stop` ends it |
+| `/always [add\|log\|pause\|resume\|remove] …` | Work at set times, also when this console is closed: `/always add at 09:00 mon-fri run the tests`; `/always` lists it |
 | `/goal <command> [-- task]` | Keep working until a command of yours succeeds; `/goal` shows it, `/goal clear` drops it |
 | `/diff` | Show uncommitted changes |
 | `/desktop` | Open Anka Desktop, a window for this project |
@@ -505,7 +506,9 @@ the requests, the commands that ran and the files written. The model drafts one 
 checked (front matter, a new name, at most 80 lines, no key, e-mail address or home folder path,
 and only commands that ran here or are marked `not tried` on the same line). You see it whole and
 pick: for me, for this project, or no. `/skill remove NAME` asks, then moves the skill to the
-trash folder of Anka's data, from where it can be put back.
+trash folder of Anka's data, from where it can be put back. After a request in which three or more
+commands failed before it worked, one line offers `/skill new`, at most once a day;
+`suggest_skills: false` ends that.
 
 Your own commands in `.anka/commands` or the data folder's `commands` take placeholders:
 `$ARGUMENTS` is the whole argument as before, `${1}` to `${9}` a word of it (quoted words count
@@ -1135,6 +1138,11 @@ anka always log 1
 anka always pause 1
 anka always remove 1
 ```
+
+In the console, say it in a sentence, such as "run the tests every morning at nine", or type
+`/always add every 2h look for outdated packages`, `/always add at 09:00 mon-fri !pytest -q` (a
+command, without a model) or `/always add on 2026-01-05T09:00 send the note`. Anka shows the order
+and the most it may cost each time, and asks before it keeps it.
 
 A `--run` command runs in the sandbox without a model. The model is woken only when the command
 fails, and it gets the output as data. Three failures in a row pause the order and tell you once;
@@ -1992,7 +2000,7 @@ In the console, a plain sentence or a pasted line adds one. `/mcp add` reads a c
 `claude mcp add` or `codex mcp add` line. Anka shows what it will keep and that the
 program starts with your rights, with the look-alike warnings for packages, and asks
 before it writes anything. After a yes it adds only the server's own lines to
-`~/.anka/anka.yaml` and starts only that server. The name comes from the command, or
+`~/.anka/anka.yaml`, where your comments stay, and starts only that server. The name comes from the command, or
 `--as NAME` sets it: `/mcp add --as docs https://example.com/mcp`.
 
 A value that looks like a key is never written into the file. Put the key in your
@@ -2001,7 +2009,7 @@ pasted text is refused, and the text is not sent to the model.
 
 `/mcp list` shows well-known servers, made by others, with what each one needs, such as
 `filesystem` (the folders after its name), `fetch`, `git`, `playwright`, `context7`, or
-`github` (a sign-in). `/mcp remove NAME` asks first and then stops the server's tools.
+`github` (a token in the variable `GITHUB_TOKEN`). `/mcp remove NAME` asks first and then stops the server's tools.
 
 A server can ask you something during a call, such as your name or a choice. Anka shows
 who asks and the text the server sends, then the fields one after the other. You can say

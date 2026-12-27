@@ -317,6 +317,8 @@ def _holds_key(word: str) -> bool:
     name, equals, value = word.partition("=")
     if equals and KEY_NAME.search(name) and value.lower() not in PLAIN_VALUES and "${" not in value:
         return True
+    if re.search(r"://[^/@\s:]*:(?!\$\{)[^/@\s]+@", word):
+        return True
     return looks_like_key(word) or looks_like_key(value) or redact(word) != word
 
 

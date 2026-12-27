@@ -308,9 +308,6 @@ def test_a_removed_server_leaves_the_others_and_an_empty_block_goes(tmp_path):
 
 def test_a_settings_file_that_cannot_be_changed_safely_is_refused(tmp_path):
     path = tmp_path / "anka.yaml"
-    path.write_text("# a note\neffort: high\n", encoding="utf-8")
-    with pytest.raises(file_settings.SettingsError, match="comments"):
-        file_settings.plan_server(path, "demo", {"command": "x"})
     path.write_text("mcp_servers: [1]\n", encoding="utf-8")
     with pytest.raises(file_settings.SettingsError):
         file_settings.plan_server(path, "demo", {"command": "x"})
