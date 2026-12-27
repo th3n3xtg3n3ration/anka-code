@@ -2498,6 +2498,8 @@ TURKISH: Dict[str, str] = {
     "Nothing was changed.": "Hiçbir şey değiştirilmedi.",
     "The file changed since the last /config change, so nothing was taken back": "Dosya son /config değişikliğinden beri değişti; bu yüzden hiçbir şey geri alınmadı",
     "Nothing in the guide matches these words. In the console, say what you want in plain words: Anka then does what the matching command would do.": "Kılavuzda bu kelimelerle eşleşen bir şey yok. Konsolda istediğini sade sözlerle yaz: Anka, eşleşen komutun yapacağını yapar.",
+    "… {count} characters before are left out": "… önce {count} karakter gösterilmiyor",
+    "… {count} characters after are left out": "… sonra {count} karakter gösterilmiyor",
 }
 
 

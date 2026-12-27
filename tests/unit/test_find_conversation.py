@@ -93,3 +93,44 @@ def test_enter_shows_the_whole_place(shell):
     assert title == "Which place?" and len(options) == 1
     shown = shell.console.file.getvalue()
     assert "last line" in shown and "first line" in shown
+
+
+def test_a_long_place_shows_about_four_thousand_characters_around_the_hit():
+    from anka.cli.find import SHOWN_PLACE_CHARS, excerpt
+
+    text = "a" * 20_000 + " the needle sits here " + "b" * 20_000
+    shown = excerpt(text, "needle")
+    assert len(shown.text) <= SHOWN_PLACE_CHARS
+    assert "needle" in shown.text
+    assert shown.before + len(shown.text) + shown.after == len(text)
+    first, last = shown.marks[0]
+    assert shown.text[first:last] == "needle"
+
+
+def test_every_match_in_the_shown_part_is_marked_with_turkish_letters_folded():
+    from anka.cli.find import excerpt
+
+    shown = excerpt("İstanbul ve istanbul, ISTANBUL.", "istanbul")
+    assert shown.text == "İstanbul ve istanbul, ISTANBUL."
+    assert [shown.text[first:last] for first, last in shown.marks] == [
+        "İstanbul",
+        "istanbul",
+        "ISTANBUL",
+    ]
+
+
+def test_a_short_place_is_shown_whole_without_a_note(shell):
+    from anka.cli.find import excerpt
+
+    shown = excerpt("short text", "short")
+    assert shown.text == "short text" and shown.before == shown.after == 0
+
+
+def test_the_shell_says_what_is_left_out_of_a_long_place(shell):
+    shell.agent.messages = [answer("x" * 9_000 + " findme " + "y" * 9_000)]
+    shell.answer = "0"
+    asyncio.run(shell._command_find("findme"))
+    shown = shell.console.file.getvalue()
+    assert "characters before are left out" in shown
+    assert "characters after are left out" in shown
+    assert shown.count("x") + shown.count("y") < 4_100

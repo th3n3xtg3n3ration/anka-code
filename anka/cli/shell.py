@@ -92,6 +92,7 @@ from anka.cli.context import WorkspaceDetector
 from anka.cli.copy_text import answer_back, code_blocks, first_line
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, CredentialManager
 from anka.cli.diagnostics import render_checks, run_checks
+from anka.cli.find import excerpt as search_excerpt
 from anka.cli.find import search as search_conversation
 from anka.cli.free_notes import wait_text
 from anka.cli.language import counted, t
@@ -1826,9 +1827,22 @@ class AnkaInteractiveShell:
         choice = await self.screen.choose_async(t("Which place?"), options) or ""
         if not choice:
             return
-        place = hits[int(choice)].place
+        hit = hits[int(choice)]
+        place = hit.place
         self.console.print(Text(self._find_label(place), LOOK.muted))
-        self.console.print(Text(printable(place.text), style=LOOK.muted))
+        shown = search_excerpt(place.text, hit.needle)
+        if shown.before:
+            self.console.print(
+                Text(t("… {count} characters before are left out", count=shown.before), LOOK.muted)
+            )
+        body = Text(printable(shown.text), style=LOOK.muted)
+        for first, last in shown.marks:
+            body.stylize("bold", first, last)
+        self.console.print(body)
+        if shown.after:
+            self.console.print(
+                Text(t("… {count} characters after are left out", count=shown.after), LOOK.muted)
+            )
 
     def _find_label(self, place: Any) -> str:
         """What a place is: its kind, and the number of the request it belongs to."""
