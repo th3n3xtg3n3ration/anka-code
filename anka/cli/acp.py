@@ -27,7 +27,7 @@ from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
 from anka import __version__
-from anka.agent import Agent, AgentEvents, Approval, Decision, ToolOutcome
+from anka.agent import Agent, AgentEvents, Approval, Decision, ToolOutcome, talk
 from anka.agent.hooks import Hooks
 from anka.agent.images import MAX_IMAGE_BYTES, MAX_IMAGES, media_type
 from anka.agent.mcp import PREFIX, McpHub
@@ -210,7 +210,14 @@ class EditorEvents(AgentEvents):
         self.session: Optional[Session] = None
         self._calls = 0
         self._open: List[Call] = []
+        self.waiting: List[
+            str
+        ] = []  # Messages typed during the work; the work takes them at its next step.
         self.begin()
+
+    def take_messages(self) -> List[str]:
+        typed, self.waiting = self.waiting, []
+        return typed
 
     def begin(self) -> None:
         """Start a new turn."""
@@ -542,6 +549,23 @@ def _picture(block: Dict[str, Any], number: int) -> Dict[str, str]:
     return {"name": f"image-{number}", "media_type": kind, "data": data}
 
 
+def _text_only(prompt: Any) -> bool:
+    """Whether a prompt is only text: a prompt with pictures waits for its own turn."""
+    return (
+        isinstance(prompt, list)
+        and all(isinstance(block, dict) and block.get("type") == "text" for block in prompt)
+        and bool(_text_of(prompt).strip())
+    )
+
+
+def _text_of(prompt: Any) -> str:
+    return (
+        "\n\n".join(str(block.get("text", "")) for block in prompt)
+        if isinstance(prompt, list)
+        else ""
+    )
+
+
 def read_prompt(prompt: Any, root: Path) -> Tuple[str, List[Dict[str, str]]]:
     """Turn the content blocks of a prompt into a request and its pictures."""
     if not isinstance(prompt, list) or len(prompt) > MAX_BLOCKS:
@@ -610,6 +634,7 @@ class Server:
             "session/new": self._new_session,
             "session/load": self._load_session,
             "session/prompt": self._prompt,
+            "session/message": self._message,
             "session/set_mode": self._set_mode,
         }
 
@@ -965,6 +990,11 @@ class Server:
     async def _prompt(self, number: Any, params: Dict[str, Any]) -> Any:
         session = self._session(params)
         if session.task is not None:
+            # A prompt during the work is a message for it: a stop word stops it, the rest is taken.
+            if _text_only(params.get("prompt")):
+                text = _text_of(params.get("prompt"))
+                taken = self._message_to(session, text)
+                return {"stopReason": "cancelled" if taken == "stopped" else "end_turn"}
             raise Refused(INVALID_REQUEST, t("This session is still working on the last prompt"))
         request, images = read_prompt(params.get("prompt"), session.root)
         session.choice = _choice(params)
@@ -997,10 +1027,38 @@ class Server:
                 message = t(str(exc)) or type(exc).__name__
                 answer = {"error": {"code": INTERNAL_ERROR, "message": message}}
         finally:
+            for (
+                text
+            ) in session.events.take_messages():  # Typed as the work ended: said, not dropped.
+                session.events.notice(
+                    t("Not taken, the work had ended. Send it again: {text}", text=text[:200])
+                )
             session.events.end()
             session.task, session.cancelled = None, False
             session.used = time.monotonic()
             self._send({"id": number, **answer})
+
+    async def _message(self, number: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        """A message typed while the session works: the same as a prompt during the work."""
+        session = self._session(params)
+        text = params.get("text")
+        if (
+            session.task is None
+            or session.task.done()
+            or not isinstance(text, str)
+            or not text.strip()
+        ):
+            raise Refused(INVALID_REQUEST, t("This session is not working"))
+        return {"outcome": self._message_to(session, text)}
+
+    def _message_to(self, session: Session, text: str) -> str:
+        """ "stopped" for a stop word, "taken" for a message the work takes at its next step."""
+        if talk.is_stop(text):
+            session.cancelled = True
+            session.task.cancel()
+            return "stopped"
+        session.events.waiting.append(text)
+        return "taken"
 
     def _cancel(self, params: Dict[str, Any]) -> None:
         name = params.get("sessionId")
