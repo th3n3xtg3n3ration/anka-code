@@ -3589,7 +3589,11 @@ class AnkaInteractiveShell:
             line.append(printable(skill.description), LOOK.muted)
             self.console.print(line, no_wrap=True, overflow="ellipsis")
 
-    async def _command_agents(self, _argument: str) -> None:
+    async def _command_agents(self, argument: str) -> None:
+        words = argument.split()
+        if words[:1] == ["stop"]:  # One sub-agent by its number; Esc stops all of them.
+            self._stop_subagent(words[1:])
+            return
         agents = find_specialists(self.root_path)
         if not agents:
             folder = self.root_path / ".anka" / "agents"
@@ -3602,6 +3606,18 @@ class AnkaInteractiveShell:
             self.console.print(line, no_wrap=True, overflow="ellipsis")
         self._show_subagents()
 
+    def _stop_subagent(self, rest: List[str]) -> None:
+        number = rest[0].lstrip("#") if rest else ""
+        if not number.isdigit():
+            self.console.print(Text(t("Give the number of a sub-agent: /agents stop 2"), LOOK.warn))
+            return
+        try:
+            said = self.agent.stop_subagent(int(number))
+        except LookupError as exc:
+            self.console.print(Text(t(str(exc)), LOOK.warn))
+            return
+        self.console.print(Text(t(said), LOOK.good))
+
     def _show_subagents(self) -> None:
         items = self.agent.subagents.items
         self.console.print()
@@ -3613,6 +3629,11 @@ class AnkaInteractiveShell:
         for item in items:
             line = Text.assemble((f"#{item.number}", "bold"), "  ")
             line.append(f"{t(item.mode)}  {t(item.status)}  ", LOOK.muted)
+            if item.status == "running" and item.started:
+                seconds = int(time.monotonic() - item.started)
+                line.append(
+                    f"{seconds}s  {printable(item.step) or '-'}  ${item.cost:.4f}  ", LOOK.muted
+                )
             if item.name or item.agent:
                 line.append(f"{printable(item.name or item.agent)}  ", "bold")
             line.append(printable(item.task))

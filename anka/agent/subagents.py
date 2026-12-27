@@ -132,6 +132,12 @@ class SubAgent:
     request: int = 0
     # The whole task, compared as same_task makes it; task above is cut for the console.
     asked: str = field(default="", repr=False)
+    # For /agents: when it started, what it does last, what it has cost so far, and how to stop it.
+    started: float = field(default=0.0, repr=False)
+    step: str = ""
+    cost: float = 0.0
+    task_ref: Any = field(default=None, repr=False)
+    stop_asked: bool = field(default=False, repr=False)
 
 
 class SubAgentLedger:
@@ -193,6 +199,15 @@ class SubAgentLedger:
         """Forget changes that were applied, so that they leave room for others."""
         self._held -= item.held_bytes
         item.changes, item.held_bytes = [], 0
+
+    def stop(self, number: int) -> SubAgent:
+        """Stop one sub-agent that is running; its changes are not kept, and the others go on."""
+        item = self.find(number)
+        if item.status != "running" or item.task_ref is None:
+            raise LookupError(f"sub-agent {number} is not running")
+        item.stop_asked = True
+        item.task_ref.cancel()
+        return item
 
     def clear(self) -> None:
         self.items = []

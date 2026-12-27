@@ -10,6 +10,7 @@ left "running" when the request ends or is cancelled.
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from anka.agent.events import AgentEvents
@@ -96,8 +97,9 @@ class PooledUsage(TaskUsage):
     request starts once it is used up.
     """
 
-    def __init__(self, pool: SharedBudget) -> None:
+    def __init__(self, pool: SharedBudget, item: Optional[SubAgent] = None) -> None:
         super().__init__()
+        self.item = item
         self.pool = pool
 
     def check_budget(self) -> None:
@@ -108,6 +110,8 @@ class PooledUsage(TaskUsage):
 
     def record(self, response: GatewayResponse) -> None:
         super().record(response)
+        if self.item is not None:  # Shown live in /agents.
+            self.item.cost += max(0.0, response.cost_usd)
         self.pool.add(response.cost_usd)
         if self.pool.limit is not None and self.pool.spent > self.pool.limit:
             raise BudgetExceededError(
@@ -138,6 +142,7 @@ class SubAgentEvents(HelperEvents):
 
     def tool_started(self, name: str, args: Dict[str, Any]) -> None:
         super().tool_started(name, args)
+        self.item.step = name.replace("_", " ")
         self.board.update(self.item.number, f"{t(self.item.mode)}: {name.replace('_', ' ')}")
 
 
@@ -162,6 +167,7 @@ async def run_batch(
     free = asyncio.Semaphore(limit)
 
     async def one(item: SubAgent, task: Dict[str, Any]) -> str:
+        item.started = time.monotonic()
         events = SubAgentEvents(item, parent.tool_output, board)
         parent.notice(
             t(
@@ -187,8 +193,11 @@ async def run_batch(
         except RuntimeError as exc:
             item.status, answer = "failed", f"(failed: {exc})"
         except asyncio.CancelledError:
-            item.status = "cancelled"
-            raise
+            if not item.stop_asked:  # The whole request was cancelled: the batch goes too.
+                item.status = "cancelled"
+                raise
+            # The user stopped this one alone: nothing of it is kept, the others go on.
+            item.status, answer, changes = "stopped", "(stopped by the user)", []
         finally:
             board.update(item.number, t(item.status))
             parent.notice(
@@ -203,6 +212,8 @@ async def run_batch(
         return report_of(item, answer, changes, kept)
 
     tasks_running = [asyncio.ensure_future(one(item, task)) for item, task in zip(items, tasks)]
+    for item, future in zip(items, tasks_running):
+        item.task_ref = future
     try:
         return list(await asyncio.gather(*tasks_running))
     except asyncio.CancelledError:

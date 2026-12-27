@@ -877,6 +877,16 @@ class Agent:
         for item in self.background.take():
             self._add(MessageRole.USER, answer_note(item))
 
+    def stop_subagent(self, number: int) -> str:
+        """Stop one running sub-agent; the model is told, so that it does not start it again."""
+        item = self.subagents.stop(number)
+        self._add(
+            MessageRole.USER,
+            f"The user stopped sub-agent {item.number} ({item.task}). Do not start it again; "
+            "go on without its answer.",
+        )
+        return f"Stopped sub-agent {item.number}."
+
     def _grant_to(
         self, helper: "Agent", specialist: Specialist, ceiling: Sequence[str] = SPECIALIST_TOOLS
     ) -> None:
@@ -1019,7 +1029,7 @@ class Agent:
         limit = 1 if _is_local(model) else self.at_once
 
         async def runner(item, task, pool, events):
-            usage = PooledUsage(pool)
+            usage = PooledUsage(pool, item)
             try:
                 return await self._run_subagent(item, task, model, usage, events)
             finally:
