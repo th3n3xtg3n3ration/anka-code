@@ -1532,6 +1532,7 @@ class Toolbox(WorkspaceTools):
             raise ToolError(
                 f"{turn.mode} mode: files cannot be changed. Describe the change instead"
             )
+        self.language_servers.warm(relative)
         question = Approval(
             "edit",
             f"{change.verb} {relative}?",

@@ -17,7 +17,7 @@ bozduğunu düzeltir. Her adımı görürsün, "bunu geri al" dersen hepsi geri 
 
 ![Anka bir hatayı buluyor, düzenlemeden önce soruyor, düzeltiyor ve testi çalıştırıyor](docs/assets/demo.gif)
 
-<p align="center"><sub>Ücretsiz bir modelle gerçek bir oturum, gerçek hızında.</sub></p>
+<p align="center"><sub>Ekran gerçek. Görsel hep aynı kalsın diye cevaplar hazır bir metinden geliyor.</sub></p>
 
 ## Neden Anka
 

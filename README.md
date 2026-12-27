@@ -17,7 +17,7 @@ broke. You see every step, and saying "take that back" undoes it all.
 
 ![Anka finds a bug, asks before editing, fixes it, and runs the test](docs/assets/demo.gif)
 
-<p align="center"><sub>A real session with a free model, in real time.</sub></p>
+<p align="center"><sub>The real console. The answers come from a script, so that the picture stays the same.</sub></p>
 
 ## Why Anka
 
