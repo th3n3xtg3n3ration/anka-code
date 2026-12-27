@@ -229,5 +229,5 @@ after you said yes to that file. Where it cannot hide them:
 
 ## Rules loaded by name
 
-- `/rule` loads a rule into the conversation as reference text, not as project instructions. It is not in the instructions the model gets at the start, and it is not kept after the conversation ends.
+- `/rule` loads a rule into the conversation as reference text, not as project instructions. It is a message in this conversation, so it is saved with it and can be shortened by a summary; it is not part of the instructions the model gets at the start.
 - A rule that fits the request is not loaded by itself yet; only the name starts it.
