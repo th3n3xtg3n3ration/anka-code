@@ -41,7 +41,18 @@ from anka.agent.plugins import installed
 from anka.agent.policy import Policy, policy_from
 from anka.bench import BenchResult, as_dict, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
-from anka.cli import acp, board, copy_cmd, language, log_cmd, plugins, recipe, together, update
+from anka.cli import (
+    acp,
+    board,
+    copy_cmd,
+    language,
+    log_cmd,
+    packages_cmd,
+    plugins,
+    recipe,
+    together,
+    update,
+)
 from anka.cli import helper as helper_cli
 from anka.cli import settings as file_settings
 from anka.cli import worktree as worktrees
@@ -130,6 +141,10 @@ if HAS_TYPER:
     app.add_typer(worktree_app, name="worktree")
     copy_app = typer.Typer(help="Fresh copies of the project: their setup", no_args_is_help=True)
     app.add_typer(copy_app, name="copy")
+    packages_app = typer.Typer(
+        help="Packages the project uses: look-alikes and known holes", no_args_is_help=True
+    )
+    app.add_typer(packages_app, name="packages")
     mcp_app = typer.Typer(help="Sign in to MCP servers on the network", no_args_is_help=True)
     app.add_typer(mcp_app, name="mcp")
     auth_app = typer.Typer(help="Saved API keys: remove one", no_args_is_help=True)
@@ -611,6 +626,13 @@ if HAS_TYPER:
     ) -> None:
         """Show, keep or try the setup that a fresh copy of this project gets."""
         copy_cmd.setup_command(commands, yes, try_copy)
+
+    @packages_app.command("check")
+    def packages_check(
+        yes: bool = typer.Option(False, "--yes", help="Send the names without asking"),
+    ) -> None:
+        """Look at the lock files: names that look like well-known ones, and known holes."""
+        packages_cmd.check_command(yes, Path.cwd())
 
     @worktree_app.command("list")
     def worktree_list() -> None:
