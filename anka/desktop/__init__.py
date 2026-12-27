@@ -36,7 +36,7 @@ def run(folder: Optional[Path] = None) -> None:
         hint = t("Anka Desktop needs pywebview. Install it with: {command}", command=command)
         raise DesktopError(hint) from exc
     from anka.desktop import single
-    from anka.desktop.api import Api
+    from anka.desktop.api import Api, personal_appearance
     from anka.desktop.page import render
 
     language.load()
@@ -45,11 +45,11 @@ def run(folder: Optional[Path] = None) -> None:
     api = Api(folder=folder)
     window = webview.create_window(
         "Anka Desktop",
-        html=render(),
+        html=render(personal_appearance()),
         js_api=api,
         width=1200,
         height=800,
-        min_size=(900, 600),
+        min_size=(420, 480),
     )
     api._window = window  # Set after creation: pywebview needs the api to make the window.
     # pywebview lets the window close unless this returns False: work may go on hidden.

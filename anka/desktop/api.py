@@ -210,6 +210,18 @@ class _Project:
         )
 
 
+APPEARANCES = ("system", "dark", "light")
+
+
+def personal_appearance() -> str:
+    """`appearance` from the user's own settings; the computer's look when it is missing or wrong."""
+    try:
+        choice = ConfigManager(workspace_path=config_root()).load_config().appearance
+    except Exception:  # A settings file that does not load gives the default look.
+        return "system"
+    return choice if choice in APPEARANCES else "system"
+
+
 def _personal_close() -> str:
     """`desktop_close` from the user's own settings, never from a project's."""
     try:
@@ -627,6 +639,7 @@ class Api:
             "find_conversations": self._find_conversations,
             "delete_conversation": self._delete_conversation,
             "close_answer": self._close_answer,
+            "set_appearance": self._set_appearance,
             "update_state": self._update_state,
             "update_now": self._update_now,
             "restart": self._restart,
@@ -802,10 +815,26 @@ class Api:
         return {
             "texts": {key: t(english) for key, english in TEXTS.items()},
             "language": language.current(),
-            "theme": "system",
+            "appearance": personal_appearance(),
             "projects": self._summary(),
             "version": __version__,
         }
+
+    def _set_appearance(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """The look is the user's own setting, kept in the user's settings file; a project never sets it."""
+        from anka.cli import settings as file_settings
+        from anka.cli.config.manager import ConfigError
+
+        value = self._text(args, "appearance", LIMIT_SHORT)
+        if value not in APPEARANCES:
+            raise Refused(t("Known appearances: {names}", names=", ".join(APPEARANCES)))
+        path = ConfigManager(workspace_path=config_root()).global_config_path
+        try:
+            _change, _before, after = file_settings.plan(path, "appearance", value)
+            file_settings.write_text(path, after)
+        except (file_settings.SettingsError, ConfigError) as exc:
+            raise Refused(str(exc)) from exc
+        return {"appearance": value}
 
     def _events_call(self, _args: Dict[str, Any]) -> Dict[str, Any]:
         with self._cond:
