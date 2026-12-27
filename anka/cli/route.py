@@ -96,7 +96,7 @@ effort - think more or less; add low, medium, high or off: effort high
 model - use another model
 recipe - run a saved recipe, or show which there are; add its name if it is said: recipe release
 recipe_new - write a new recipe, a plan of steps that can be run again
-recipe_go_on - go on with the recipe that stopped
+recipe_go_on - go on with the recipe that stopped, or do its failed step again
 helper - give work to a named helper; add its name: helper reviewer
 helper_new - make a new helper with its own job
 helper_show - show the helpers, or what one helper knows; add its name if it is said
@@ -141,6 +141,7 @@ run the release recipe -> recipe release
 hangi tarifler var? -> recipe
 show my recipes -> recipe
 go on with the unfinished recipe -> recipe_go_on
+tarif yarıda kaldı, sürdür -> recipe_go_on
 make a recipe that updates the packages -> recipe_new
 add a recipe page to the food site -> none
 ask the reviewer helper to look at calc.py -> helper reviewer
@@ -243,7 +244,7 @@ SETTINGS = (
 )
 
 CHECK_RECIPE = """This coding agent has recipes: saved plans of steps that it can run again. In Turkish: tarif. A user typed a request to it. What is it about?
-console - the agent's recipes: run one, show them, continue one, or write a new one
+console - the agent's recipes: run one, show them, continue one that stopped, do its failed step again, or write a new one
 code - recipes in the user's own program or page: a recipe page, list, model, table, method, or food
 A recipe that does work, such as one that checks, builds or updates something, is console. A recipe added to a page or fixed in a page is code.
 Reply with one word: console or code."""
