@@ -11,7 +11,7 @@
 "{command}: no sandbox is available, so it did not run": "{command}: 利用できるサンドボックスがないため、実行しませんでした",
 "{command}: {problem}": "{command}: {problem}",
 "Preparing the copy: {command}": "コピーを準備中: {command}",
-"{command}: failed without network; name the hosts it needs in sandbox.allowed_hosts": "{command}: ネットワークなしで失敗しました。必要なホストを sandbox.allowed_hosts に指定してください",
+"It ran without network; name the hosts it needs in sandbox.allowed_hosts.": "ネットワークなしで実行しました。必要なホストを sandbox.allowed_hosts に指定してください。",
 "{command}: stopped after {minutes} minutes": "{command}: {minutes} 分で停止しました",
 "{command}: failed with code {code}; output in {log}": "{command}: コード {code} で失敗しました。出力は {log} にあります",
 "{command}: done in {seconds} s": "{command}: {seconds} 秒で完了しました",

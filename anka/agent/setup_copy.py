@@ -186,18 +186,15 @@ def _run(copy: Path, command: str, config: Any, log: Path) -> str:
         return t(
             "{command}: stopped after {minutes} minutes", command=command, minutes=SECONDS // 60
         )
-    if result.returncode != 0 and not hosts:
-        return t(
-            "{command}: failed without network; name the hosts it needs in sandbox.allowed_hosts",
-            command=command,
-        )
     if result.returncode != 0:
-        return t(
+        said = t(
             "{command}: failed with code {code}; output in {log}",
             command=command,
             code=result.returncode,
             log=str(log),
         )
+        hint = t("It ran without network; name the hosts it needs in sandbox.allowed_hosts.")
+        return said if hosts else f"{said}. {hint}"
     return t("{command}: done in {seconds} s", command=command, seconds=seconds)
 
 

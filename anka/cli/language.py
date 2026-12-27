@@ -47,7 +47,7 @@ TURKISH: Dict[str, str] = {
     "{command}: no sandbox is available, so it did not run": "{command}: kum havuzu yok, bu yüzden çalıştırılmadı",
     "{command}: {problem}": "{command}: {problem}",
     "Preparing the copy: {command}": "Kopya hazırlanıyor: {command}",
-    "{command}: failed without network; name the hosts it needs in sandbox.allowed_hosts": "{command}: ağ olmadan başarısız oldu; gereken adresleri sandbox.allowed_hosts içine yaz",
+    "It ran without network; name the hosts it needs in sandbox.allowed_hosts.": "Ağ olmadan çalıştı; gereken adresleri sandbox.allowed_hosts içine yaz.",
     "{command}: stopped after {minutes} minutes": "{command}: {minutes} dakika sonra durduruldu",
     "{command}: failed with code {code}; output in {log}": "{command}: {code} koduyla başarısız; çıktı: {log}",
     "{command}: done in {seconds} s": "{command}: {seconds} sn'de tamamlandı",

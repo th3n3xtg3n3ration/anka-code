@@ -11,7 +11,7 @@
 "{command}: no sandbox is available, so it did not run": "{command}: 사용할 수 있는 샌드박스가 없어 실행하지 않음",
 "{command}: {problem}": "{command}: {problem}",
 "Preparing the copy: {command}": "복사본 준비 중: {command}",
-"{command}: failed without network; name the hosts it needs in sandbox.allowed_hosts": "{command}: 네트워크 없이 실패함. 필요한 호스트를 sandbox.allowed_hosts에 적으세요",
+"It ran without network; name the hosts it needs in sandbox.allowed_hosts.": "네트워크 없이 실행했습니다. 필요한 호스트를 sandbox.allowed_hosts에 적어 주세요.",
 "{command}: stopped after {minutes} minutes": "{command}: {minutes}분 후 중지됨",
 "{command}: failed with code {code}; output in {log}": "{command}: 코드 {code}로 실패함. 출력은 {log}에 있음",
 "{command}: done in {seconds} s": "{command}: {seconds}초 만에 완료됨",

@@ -141,7 +141,8 @@ def test_without_allowed_hosts_a_setup_runs_with_no_network(project, monkeypatch
     config = setup_copy.ConfigManager(project).load_config()
     log = tmp_path / "log.txt"
     assert "make: done" in setup_copy._run(project, "make", config, log)
-    assert "failed without network" in setup_copy._run(project, "npm ci", config, log)
+    said = setup_copy._run(project, "npm ci", config, log)
+    assert "failed with code 1" in said and "without network" in said
     assert given == [None, None]
 
 

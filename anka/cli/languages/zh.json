@@ -11,7 +11,7 @@
 "{command}: no sandbox is available, so it did not run": "{command}：没有可用的沙箱，因此未运行",
 "{command}: {problem}": "{command}：{problem}",
 "Preparing the copy: {command}": "正在准备副本：{command}",
-"{command}: failed without network; name the hosts it needs in sandbox.allowed_hosts": "{command}：无网络时失败；请在 sandbox.allowed_hosts 中写明所需的主机",
+"It ran without network; name the hosts it needs in sandbox.allowed_hosts.": "该命令在没有网络的情况下运行；请在 sandbox.allowed_hosts 中写明所需的主机。",
 "{command}: stopped after {minutes} minutes": "{command}：{minutes} 分钟后已停止",
 "{command}: failed with code {code}; output in {log}": "{command}：以代码 {code} 失败；输出见 {log}",
 "{command}: done in {seconds} s": "{command}：{seconds} 秒内完成",

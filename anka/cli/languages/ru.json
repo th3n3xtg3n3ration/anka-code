@@ -11,7 +11,7 @@
 "{command}: no sandbox is available, so it did not run": "{command}: песочница недоступна, поэтому не запущено",
 "{command}: {problem}": "{command}: {problem}",
 "Preparing the copy: {command}": "Подготовка копии: {command}",
-"{command}: failed without network; name the hosts it needs in sandbox.allowed_hosts": "{command}: сбой без сети; укажите нужные хосты в sandbox.allowed_hosts",
+"It ran without network; name the hosts it needs in sandbox.allowed_hosts.": "Команда работала без сети; укажите нужные хосты в sandbox.allowed_hosts.",
 "{command}: stopped after {minutes} minutes": "{command}: остановлено через {minutes} мин",
 "{command}: failed with code {code}; output in {log}": "{command}: сбой с кодом {code}; вывод в {log}",
 "{command}: done in {seconds} s": "{command}: готово за {seconds} с",

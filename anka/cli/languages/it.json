@@ -11,7 +11,7 @@
 "{command}: no sandbox is available, so it did not run": "{command}: nessuna sandbox disponibile, quindi non è stato eseguito",
 "{command}: {problem}": "{command}: {problem}",
 "Preparing the copy: {command}": "Preparazione della copia: {command}",
-"{command}: failed without network; name the hosts it needs in sandbox.allowed_hosts": "{command}: fallito senza rete; indica gli host necessari in sandbox.allowed_hosts",
+"It ran without network; name the hosts it needs in sandbox.allowed_hosts.": "È stato eseguito senza rete; indica gli host necessari in sandbox.allowed_hosts.",
 "{command}: stopped after {minutes} minutes": "{command}: interrotto dopo {minutes} minuti",
 "{command}: failed with code {code}; output in {log}": "{command}: fallito con codice {code}; output in {log}",
 "{command}: done in {seconds} s": "{command}: completato in {seconds} s",
