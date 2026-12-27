@@ -43,7 +43,7 @@ def test_a_saved_switch_that_does_not_exist_is_refused_when_loading(home):
 def test_the_command_says_none_is_in_progress(home):
     result = CliRunner().invoke(app, ["experiments"])
     assert result.exit_code == 0, result.output
-    assert "No experiment is in progress." in result.output
+    assert "There are no experiments in progress now" in result.output
 
 
 def test_a_broken_settings_file_is_a_failure_not_a_crash(home):

@@ -36,6 +36,7 @@ EXIT_CODES = {
     "timeout": 7,
     "schema": 8,
     "interrupted": 9,
+    "no_model": 10,
 }
 # A part of the name ends like this: OPENAI_API_KEY and AUTHTOKEN, but not KEYBOARD_LAYOUT.
 SECRET_NAME = re.compile(

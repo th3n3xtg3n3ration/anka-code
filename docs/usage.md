@@ -733,6 +733,7 @@ stderr. The exit code is 0 only when the task succeeded. Each kind of failure ha
 | 7 | The task ran longer than `--timeout` |
 | 8 | The result did not match `--schema` |
 | 9 | Interrupted, such as by Ctrl+C |
+| 10 | No model is available: no key is saved, no server or Ollama model is set up |
 
 Every failure is non-zero, so a script that only tests for 0 still works.
 
@@ -2352,7 +2353,7 @@ settings, and of Ollama. `anka models --json` prints one object `{"models": [{id
 scripts. With no model at all it says so and exits with 1. Only a local Ollama server is asked.
 
 `anka experiments` lists the parts still being tried and whether each is on. A part is off until you turn it on
-with `/config experiments.NAME on`; a name that is not listed is refused. Today no part is in progress.
+with `/config experiments.NAME on`; a name that is not listed is refused. Today there are none.
 
 `anka changes [VERSION]` prints the notes of one release, `0.38.0` or `v0.38.0`, or of the newest one
 when no version is given. It exits with 1 for an unknown version and lists the known ones. The notes come

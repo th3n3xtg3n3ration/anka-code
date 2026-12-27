@@ -78,7 +78,7 @@ from anka.gateway import (
     MeteredGateway,
     TaskUsage,
 )
-from anka.gateway.router import FREE_MODEL
+from anka.gateway.router import FREE_MODEL, NoProviderError
 from anka.private_files import patterns_for
 from anka.screen.live import LiveWatch
 from anka.workspace import config_root, resolve_workspace_path
@@ -285,6 +285,7 @@ FAILURES = (
     (OvertakenError, "overtaken"),
     (TimedOutError, "timeout"),
     (SchemaError, "schema"),
+    (NoProviderError, "no_model"),
 )
 
 

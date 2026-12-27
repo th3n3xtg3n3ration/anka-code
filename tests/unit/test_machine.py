@@ -357,3 +357,13 @@ def test_exit_code_of_an_outcome_is_its_failure_or_1(failure, code):
 
     assert exit_code(TaskOutcome(status="failed", failure=failure)) == code
     assert exit_code(TaskOutcome(status="applied")) == 0
+
+
+def test_a_missing_model_has_its_own_exit_code():
+    from anka.cli.machine import EXIT_CODES
+    from anka.execution.autonomous import FAILURES
+    from anka.gateway.router import NoProviderError
+
+    assert (NoProviderError, "no_model") in FAILURES
+    assert EXIT_CODES["no_model"] == 10
+    assert EXIT_CODES["no_model"] not in (0, 1, 2)

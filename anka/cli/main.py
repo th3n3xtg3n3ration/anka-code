@@ -2375,7 +2375,7 @@ if HAS_TYPER:
         """Parts still being tried, and whether each is on. Turn one on with `/config experiments.NAME on`."""
         found = experiments.rows(ConfigManager().load_config())
         if not found:
-            typer.echo(t("No experiment is in progress."))
+            typer.echo(t("There are no experiments in progress now. A new one would be listed here, switched off."))
         for name, on, text in found:
             typer.echo(f"{name}: {t('on') if on else t('off')}  {t(text)}")
 

@@ -2837,7 +2837,9 @@ TURKISH: Dict[str, str] = {
     "Imported {name}.": "{name} içe aktarıldı.",
     "Import one server into {file}?": "Bir sunucu {file} dosyasına içe aktarılsın mı?",
     "Nothing was imported.": "Hiçbir şey içe aktarılmadı.",
-    "No experiment is in progress.": "Şu an denenmekte olan bir özellik yok.",
+    "There are no experiments in progress now. A new one would be listed here, switched off.": (
+        "Şu an denenmekte olan bir deney yok. Yenisi çıkarsa burada kapalı olarak listelenir."
+    ),
     "No model is available: run `anka login` or add a server": (
         "Kullanılabilir model yok: `anka login` çalıştır ya da bir sunucu ekle"
     ),
