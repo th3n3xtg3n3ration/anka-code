@@ -18,6 +18,7 @@ from rich.markup import escape
 from rich.text import Text
 
 from anka.agent import Agent, recipes, trust
+from anka.agent.policy import policy_from
 from anka.agent.recipes import Outcome, Progress, Recipe, RecipeError, Report, Runner, Step
 from anka.agent.specialists import SPECIALIST_TOOLS, Specialist
 from anka.cli.config import ConfigManager
@@ -90,6 +91,12 @@ def make_gateway() -> AIGateway:
 def budget_of(workspace: Path) -> float:
     """The most a whole run may spend, as the configuration says."""
     return ConfigManager(workspace).load_config().budget.max_usd_per_task
+
+
+def rules_of(workspace: Path) -> Dict[str, Any]:
+    """What the user's settings forbid; an agent beside the main one is never allowed more."""
+    config = ConfigManager(workspace).load_config()
+    return {"policy": policy_from(config), "other_rules": config.instructions.others}
 
 
 def money_matters(gateway: Any, model: str) -> bool:
@@ -201,6 +208,7 @@ async def _reader(
             session_manager=SessionManager(Path(folder) / "sessions"),
             checkpoints=CheckpointStore(workspace, Path(folder) / "checkpoints"),
             max_budget_usd=budget,
+            **rules_of(workspace),
         )
         helper.toolbox.only = SPECIALIST_TOOLS
         helper.instructions = specialist.instructions

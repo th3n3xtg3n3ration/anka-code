@@ -254,6 +254,7 @@ async def run_task(
                 session_manager=SessionManager(Path(folder) / "sessions"),
                 checkpoints=CheckpointStore(root, Path(folder) / "checkpoints"),
                 max_budget_usd=budget,
+                **recipe_cli.rules_of(root),
             )
             agent.toolbox.only = SPECIALIST_TOOLS
             agent.toolbox.helper = run

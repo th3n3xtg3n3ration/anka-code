@@ -19,6 +19,7 @@ from typer.testing import CliRunner
 from anka.agent import trust
 from anka.agent.helpers import HelperStore
 from anka.agent.hooks import Hooks
+from anka.agent.specialists import find_specialists
 from anka.cli import helper as cli
 from anka.cli import helper_console
 from anka.cli import recipe as recipe_cli
@@ -464,3 +465,19 @@ def test_with_no_helper_both_places_name_the_easy_way(tmp_path, monkeypatch):
     shell = console_shell(empty, ScriptedGateway(), Screen())
     asyncio.run(helper_console.command(shell, ""))
     assert "/helper new what it is for" in shell.output()
+
+
+def test_a_helper_and_a_reader_of_a_recipe_obey_the_deny_rules_of_the_user(root, monkeypatch):
+    settings = config_root() / "anka.yaml"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text('permissions:\n  deny: ["cat *"]\n', encoding="utf-8")
+    steps = [call("run_command", command="cat calc.py")]
+    gateway = ScriptedGateway(steps, "Done.")
+    use(monkeypatch, gateway)
+    assert invoke(root, "task", "reviewer", "Check", "--yes").exit_code == 0
+    assert 'the rule "cat *"' in str(gateway.requests[-1].messages[-1].content)
+
+    reader = next(iter(find_specialists(root).values()))
+    gateway = ScriptedGateway(steps, "Done.")
+    asyncio.run(recipe_cli._reader(root, "scripted", gateway, reader, "Check", 1.0))
+    assert 'the rule "cat *"' in str(gateway.requests[-1].messages[-1].content)
