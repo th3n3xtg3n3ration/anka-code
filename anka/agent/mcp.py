@@ -142,7 +142,7 @@ class McpServer:
         self.on_change: Optional[Callable[[], None]] = None
         # Asked when the server wants an answer from the user; None means nobody can answer.
         self.on_elicit: Optional[Callable[..., Awaitable[Any]]] = None
-        # Seconds spent waiting for the user; a call's time limit does not run meanwhile.
+        # Questions open now, and the seconds all questions took: no call's time limit runs then.
         self._asking = 0
         self._asked = 0.0
 
@@ -194,7 +194,6 @@ class McpServer:
             "initialize",
             {
                 "protocolVersion": PROTOCOL_VERSION,
-                # Roots: the server may ask which folder it works on.
                 # Roots: the server may ask which folder it works on. Elicitation: it may ask the user.
                 "capabilities": {"roots": {}, "elicitation": {"form": {}}},
                 "clientInfo": {"name": "anka-code", "version": __version__},
@@ -378,7 +377,7 @@ class McpServer:
         """Wait for an answer, but not for the time the user takes to answer a question first."""
         loop = asyncio.get_running_loop()
         task = asyncio.ensure_future(awaiting)
-        ends = loop.time() + seconds
+        ends = loop.time() + seconds - self._asked
         try:
             while not task.done():
                 if self._asking:

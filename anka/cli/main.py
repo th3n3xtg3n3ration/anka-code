@@ -43,6 +43,7 @@ from anka.bench import BenchResult, as_dict, run_bench, summary
 from anka.bench_tasks import ALL_TASKS
 from anka.cli import (
     acp,
+    always_cmd,
     board,
     copy_cmd,
     language,
@@ -73,7 +74,6 @@ from anka.cli.machine import (
     known_secrets,
     stdout_for_events,
 )
-from anka.cli import always_cmd
 from anka.cli.notify import Notifier
 from anka.cli.rules import explain, parts_of, render_rules
 from anka.cli.shell import AnkaInteractiveShell

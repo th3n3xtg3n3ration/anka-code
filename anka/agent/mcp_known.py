@@ -18,6 +18,7 @@ class Known:
     command: str = ""
     args: Tuple[str, ...] = ()
     url: str = ""
+    headers: Tuple[Tuple[str, str], ...] = ()
     # The words after the name are folders the server may use, and are kept as arguments.
     takes_paths: bool = False
     # Where the maker says it is; shown with the entry, so the user can check it.
@@ -101,8 +102,9 @@ KNOWN: List[Known] = [
     Known(
         "github",
         "Issues, pull requests and code of GitHub",
-        "a sign-in: anka mcp login github",
+        "a GitHub token in the variable GITHUB_TOKEN",
         url="https://api.githubcopilot.com/mcp/",
+        headers=(("Authorization", "Bearer ${GITHUB_TOKEN}"),),
         maker="api.githubcopilot.com/mcp",
     ),
     Known(
@@ -125,13 +127,6 @@ KNOWN: List[Known] = [
         "a sign-in: anka mcp login notion",
         url="https://mcp.notion.com/mcp",
         maker="mcp.notion.com",
-    ),
-    Known(
-        "figma",
-        "Designs of Figma",
-        "a sign-in: anka mcp login figma",
-        url="https://mcp.figma.com/mcp",
-        maker="mcp.figma.com",
     ),
 ]
 

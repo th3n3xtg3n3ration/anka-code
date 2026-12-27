@@ -21,6 +21,7 @@ from anka.agent.specs import NAME as SPEC_NAME
 from anka.agent.styles import BUILT_IN
 from anka.cli import actions, language
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS
+from anka.cli.mcp_console import server_in
 from anka.cli.settings import leaves
 from anka.gateway.base import GatewayRequest
 from anka.gateway.metering import TaskUsage
@@ -36,6 +37,8 @@ goal - keep working until the tests (or a command) pass
 test - only run the tests now
 loop - repeat a request every few minutes or hours; add the interval: loop 20m
 loop_stop - stop repeating
+always - do something regularly at a time of day or on certain days, also when this console is closed: every morning, each Friday, nightly
+always_list - show the orders that run regularly at set times
 watch - tell me once something happens: the CI checks finish, a pull request gets an answer, a file changes
 watch_do - once that happens, do some work: when the checks finish, repair what failed
 watch_stop - stop watching for that
@@ -66,6 +69,7 @@ away - what finished, failed or waits for an answer since the user was last here
 programs - programs or servers still running in the background
 agents - list the agents
 skills - list the skills
+skill_new - keep what was just done as a skill of the agent, or write a new skill for it
 config - where the settings are
 help - what the console can do
 queue_add - do this task later, put it in the queue
@@ -77,6 +81,7 @@ memory_list - show what is remembered
 all - everything that runs or waits in all projects on this computer
 memory_check - look for old or wrong notes among what is remembered
 new - start a new conversation, forget this one
+pin - pin this conversation, so that it stays at the top and is never cleaned up
 private - start a private conversation that is not saved
 delete_chat - delete a saved conversation, never code or files; add a word of its title: delete_chat parser
 resume - continue an earlier conversation, such as yesterday's
@@ -125,6 +130,10 @@ masaüstü uygulamasını aç -> desktop
 bu ay kaç para yaktım -> usage
 don't stop before the tests are green -> goal
 run the tests every 20 minutes -> loop 20m
+every morning at nine, check the build -> always
+hafta içi her gün 18:00'de testleri çalıştır -> always
+send an e-mail every morning in the app -> none
+what runs every day? -> always_list
 undo that -> undo
 az önceki değişikliği geri çevir -> undo
 take back my third request, keep what came after -> undo_number 3
@@ -154,6 +163,8 @@ bundan sonra adım adım öğreterek anlat -> style teach
 explain this function step by step -> none
 are your notes still right? -> memory_check
 bu konuşma kaydedilmesin -> private
+pin this chat -> pin
+keep what we just did as a skill -> skill_new
 throw away the chat about the login page -> delete_chat login
 delete the login page -> none
 run the release recipe -> recipe release
@@ -313,6 +324,24 @@ console - the way the agent talks: all its answers from now on shall be short or
 code - one explanation or text now, or the user's own code, page or data
 Reply with one word: console or code."""
 
+CHECK_SKILL = """This coding agent has skills: saved instructions that it can use again. In Turkish: beceri. A user typed a request to it. What do they want?
+console - that the agent writes a new skill for itself, or keeps what was just done as one
+code - anything else: skills in the user's own program, page or game, or a question about the skills there are
+Reply with one word: console or code."""
+
+CHECK_ALWAYS = """A user typed a request to a coding agent. What do they want?
+console - that the agent itself does some work regularly at set times, such as every morning or each Friday; or to see which such orders there are
+code - a change in the user's own program, such as a timer, a schedule, a cron job or a daily mail that the program shall have
+Reply with one word: console or code."""
+
+ASK_ALWAYS = """A user wants work done regularly. Read the time and the work out of the request.
+time - the time of day as HH:MM in 24 hours; morning is 09:00, noon 12:00, evening 18:00, night 02:00 when no hour is said
+days - daily, mon-fri for working days (hafta içi), sat,sun for the weekend, or one day: mon, tue, wed, thu, fri, sat, sun
+work - what shall be done, copied from the request without the time
+every Friday evening, update the changelog -> {"time": "18:00", "days": "fri", "work": "update the changelog"}
+her sabah 8'de testleri çalıştır -> {"time": "08:00", "days": "daily", "work": "testleri çalıştır"}
+Reply with this JSON only."""
+
 CHECK_RECIPE = """This coding agent has recipes: saved plans of steps that it can run again. In Turkish: tarif. A user typed a request to it. What is it about?
 console - the agent's recipes: run one, show them, continue one that stopped, do its failed step again, or write a new one
 code - recipes in the user's own program or page: a recipe page, list, model, table, method, or food
@@ -350,7 +379,8 @@ MODEL_ARGUMENT = frozenset(
     | {"undo_number", "resume_from", "style", "follow"}
 )
 USER_WORDS = frozenset(
-    {"plan", "recipe_new", "helper_new", "queue_add", "remember", "side"} | {"parts", "hook_new"}
+    {"plan", "recipe_new", "helper_new", "skill_new", "queue_add", "remember", "side"}
+    | {"parts", "hook_new"}
 )
 # Asked about although a strong model's choice would run: a wrong undo or new loses work, and
 # the others are named like things people have built ("rename cart.py", "add a dark theme").
@@ -396,7 +426,20 @@ def _choice(*words: str) -> Dict[str, Any]:
     }
 
 
+DAY_WORDS = ("daily", "mon-fri", "sat,sun", "mon", "tue", "wed", "thu", "fri", "sat", "sun")
 ASK_ARGUMENT = {
+    "always": (
+        ASK_ALWAYS,
+        {
+            "type": "object",
+            "properties": {
+                "time": {"type": "string", "pattern": "^[0-2][0-9]:[0-5][0-9]$"},
+                "days": {"type": "string", "enum": list(DAY_WORDS)},
+                "work": {"type": "string", "maxLength": 200},
+            },
+            "required": ["time", "days", "work"],
+        },
+    ),
     "helper": (ASK_HELPER, _choice("task", "question")),
     "style": (ASK_STYLE, _choice(*BUILT_IN, "off")),
     "follow": (ASK_FOLLOW, _choice("start", "stop")),
@@ -454,6 +497,8 @@ def worth_asking(text: str) -> bool:
     body = text.strip()
     if not 0 < len(body) <= MAX_CHARACTERS or "\n" in body or "\r" in body:
         return False
+    if MCP.search(body) and "```" not in body:
+        return not body.startswith(("/", "!", "#"))  # Its packages have an @ in their names.
     return "@" not in body and "```" not in body and not body.startswith(("/", "!", "#"))
 
 
@@ -544,6 +589,13 @@ def build(
         numbers = re.findall(r"(?<![\w.])#?(\d+)(?![\w.]*\w)", text)
         ends = argument.lower() == "stop"
         argument = "stop" if ends else numbers[0] if len(numbers) == 1 else ""
+    elif name == "mcp_add":  # What to add stands in the request itself, or it is a normal turn.
+        argument = server_in(text)
+        if not argument:
+            return None
+    elif name == "always":  # The console shows it whole and asks before anything is kept.
+        if not re.match(r"at \d\d:\d\d \S+ \S", argument):
+            return None
     elif name == "comments":
         argument = argument if argument.lstrip("#").isdigit() else ""
     elif name == "queue_cancel" and not argument.isdigit():
@@ -566,6 +618,7 @@ def _says(text: str, words: str) -> bool:
 
 OTHER_AGENTS = re.compile(r"\b(claude|codex)\b", re.IGNORECASE)
 # "app.py:12", "line 12 of app.py", "app.py dosyasının 10-20. satırları"
+MCP = re.compile(r"\bmcp\b", re.IGNORECASE)
 FILE = re.compile(
     r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+(?:\.[\w-]+)*\.[A-Za-z]\w{0,9})(?::(\d+(?:-\d+)?))?"
 )
@@ -667,6 +720,9 @@ def _argument(name: str, reply: str) -> str:
             (word for word in said["enum"] if _is_console(reply, (word, *said["enum"]))), ""
         )
     answer = json.loads(THINKING.sub("", reply or "").strip())
+    if "work" in answer:
+        work = " ".join(str(answer["work"]).split())
+        return f"at {answer['time']} {answer['days']} {work}" if work else ""
     if "words" in answer:
         return " ".join(str(answer["words"]).split())
     return f"{answer['setting']} {str(answer['value']).strip()}"
@@ -677,6 +733,7 @@ def _second_question(name: str) -> str:
         words = {"backup": "settings, conversations or backup", "log": "log or errors"}
         return CHECK_OWN.format(what=words[name])
     own = {"hooks": CHECK_HOOKS, "hook_new": CHECK_HOOKS, "parts": CHECK_PARTS}
+    own |= {"skill_new": CHECK_SKILL, "always": CHECK_ALWAYS, "always_list": CHECK_ALWAYS}
     own |= {"packages": CHECK_PACKAGES, "style": CHECK_STYLE}
     own |= {"why": CHECK_WHY, "find": CHECK_FIND, "logout": CHECK_LOGOUT}
     if name in own:
@@ -723,6 +780,8 @@ async def route(
         # "Stop following the pull request" sounds like the end of a timer or a watch.
         if picked and picked[0] in ("loop_stop", "watch_stop") and PULL.search(text):
             picked = ("follow", "stop")
+        if server_in(text) and MCP.search(text):  # Its command or address says enough.
+            picked = ("mcp_add", "")
         about_hooks = NAMED["hook"].search(text) and not (
             picked and picked[0] == "hooks" and picked[1].startswith(("off ", "on "))
         )

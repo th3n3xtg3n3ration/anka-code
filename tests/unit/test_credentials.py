@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from anka.cli import credentials
-from anka.cli.credentials import CredentialManager
+from anka.cli.credentials import CredentialManager, ollama_address
 
 
 @pytest.fixture
@@ -72,6 +72,22 @@ def test_ollama_requires_explicit_configuration(temp_config_dir, monkeypatch):
     monkeypatch.setenv("OLLAMA_HOST", "http://localhost:11434")
     assert cm.load_credentials().ollama_configured is True
     assert "ollama" in cm.list_configured_providers()
+
+
+@pytest.mark.parametrize(
+    "given, address",
+    [
+        ("", "http://localhost:11434"),
+        ("127.0.0.1:11500", "http://127.0.0.1:11500"),
+        ("0.0.0.0", "http://127.0.0.1:11434"),
+        (":11500", "http://127.0.0.1:11500"),
+        ("[::1]", "http://[::1]:11434"),
+        ("my-server", "http://my-server:11434"),
+        ("https://ollama.example/", "https://ollama.example"),
+    ],
+)
+def test_the_address_of_ollama_is_read_as_ollama_reads_it(given, address):
+    assert ollama_address(given) == address
 
 
 def test_a_key_store_that_waits_for_an_answer_does_not_hold_the_work(temp_config_dir, monkeypatch):

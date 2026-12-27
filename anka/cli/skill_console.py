@@ -35,6 +35,24 @@ async def command(shell: Any, argument: str) -> None:
         raise RuntimeError(t("Say /skill new [words] or /skill remove NAME"))
 
 
+def suggest(shell: Any, report: Any) -> None:
+    """One quiet line after a request that took a few tries: at most once a day."""
+    if report.status != "done" or not shell.cfg.suggest_skills or shell.agent.private is not None:
+        return
+    if skill_writer.failed_commands(shell.agent.messages) < 3:
+        return
+    mark = config_root() / "skill-suggested"
+    today = time.strftime("%Y-%m-%d")
+    try:
+        if mark.exists() and mark.read_text(encoding="utf-8") == today:
+            return
+        mark.write_text(today, encoding="utf-8")
+    except OSError:
+        return  # Without the mark it would come after every request.
+    line = t("This took a few tries. Keep what worked as a skill? /skill new")
+    shell.console.print(Text(line, LOOK.muted))
+
+
 async def _new(shell: Any, words: str) -> None:
     requests, commands, files = skill_writer.facts(shell.agent.messages)
     if not words and not requests:
@@ -92,8 +110,9 @@ async def _remove(shell: Any, name: str) -> None:
     if ":" in skill.name:
         raise RuntimeError(t("A skill of a plugin is removed with the plugin."))
     question = t(
-        "Move the skill {name} to the trash? It can be put back from the trash folder.",
+        "Move the skill {name} ({folder}) to the trash? It can be put back from the trash folder.",
         name=skill.name,
+        folder=printable(str(skill.folder)),
     )
     if not await shell._yes(question):
         return

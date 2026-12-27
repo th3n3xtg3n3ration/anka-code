@@ -4,6 +4,7 @@
 no model and no sandbox is reached, and no file outside the test folder is written."""
 
 import os
+import subprocess
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -12,10 +13,11 @@ import pytest
 from typer.testing import CliRunner
 
 from anka.cli import always_cmd, standing
-from anka.cli.always_cmd import always_app, apply_steps, login_item, logout_item, take_lock
+from anka.cli.always_cmd import always_app, apply_steps, login_item, logout_item, program
 from anka.cli.notify import Notifier
 from anka.cli.quiet import is_quiet, parse_quiet
 from anka.cli.standing import Busy, Runner
+from anka.execution.filelock import take
 
 WINDOWS = os.name == "nt"
 
@@ -393,36 +395,38 @@ def test_a_question_is_never_held_back(tmp_path):
 # Login item: only the content is checked; nothing is installed.
 def test_macos_item_is_a_launch_agent_without_keys(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-secret-value")
-    steps = login_item("darwin", tmp_path, ["/usr/bin/python3", "-m", "anka", "always", "run"])
+    steps = login_item("darwin", tmp_path, ["/usr/bin/python3", "-m", "anka.cli", "always", "run"])
     kind, (path, text) = steps[0]
     assert (
         kind == "file" and path == tmp_path / "Library" / "LaunchAgents" / "com.anka.always.plist"
     )
-    assert "<string>anka</string>" in text and "<string>always</string>" in text
+    assert "<string>anka.cli</string>" in text and "<string>always</string>" in text
     assert "sk-test-secret-value" not in text and "API_KEY" not in text
     assert "RunAtLoad" in text
 
 
 def test_linux_item_is_a_user_unit(tmp_path):
-    steps = login_item("linux", tmp_path, ["/usr/bin/python3", "-m", "anka", "always", "run"])
+    steps = login_item("linux", tmp_path, ["/usr/bin/python3", "-m", "anka.cli", "always", "run"])
     path, text = steps[0][1]
     assert path == tmp_path / ".config" / "systemd" / "user" / "anka-always.service"
-    assert "ExecStart=/usr/bin/python3 -m anka always run" in text
+    assert 'ExecStart="/usr/bin/python3" "-m" "anka.cli" "always" "run"' in text
     assert steps[1] == ("command", ["systemctl", "--user", "enable", "anka-always.service"])
 
 
 def test_windows_item_is_a_logon_task_for_the_current_user(tmp_path):
     steps = login_item(
-        "win32", tmp_path, ["C:\\Program Files\\py\\python.exe", "-m", "anka", "always", "run"]
+        "win32", tmp_path, ["C:\\Program Files\\py\\python.exe", "-m", "anka.cli", "always", "run"]
     )
     kind, argv = steps[0]
     assert kind == "command" and argv[:2] == ["schtasks", "/Create"]
     assert argv[argv.index("/SC") + 1] == "ONLOGON" and "/RU" not in argv
-    assert '"C:\\Program Files\\py\\python.exe" -m anka always run' in argv[argv.index("/TR") + 1]
+    assert (
+        '"C:\\Program Files\\py\\python.exe" -m anka.cli always run' in argv[argv.index("/TR") + 1]
+    )
 
 
 def test_off_removes_exactly_what_on_made(tmp_path):
-    on = login_item("darwin", tmp_path, ["python", "-m", "anka", "always", "run"])
+    on = login_item("darwin", tmp_path, ["python", "-m", "anka.cli", "always", "run"])
     off = logout_item("darwin", tmp_path)
     assert off == [("remove", on[0][1][0])]
     assert logout_item("linux", tmp_path)[1] == (
@@ -433,7 +437,7 @@ def test_off_removes_exactly_what_on_made(tmp_path):
 
 def test_apply_steps_writes_then_runs_and_stops_on_failure(tmp_path):
     written, ran = [], []
-    steps = login_item("linux", tmp_path, ["python", "-m", "anka", "always", "run"])
+    steps = login_item("linux", tmp_path, ["python", "-m", "anka.cli", "always", "run"])
     apply_steps(
         steps, lambda p, t: written.append(p), lambda argv: ran.append(argv) or 0, lambda p: None
     )
@@ -442,14 +446,48 @@ def test_apply_steps_writes_then_runs_and_stops_on_failure(tmp_path):
         apply_steps(steps, lambda p, t: None, lambda argv: 1, lambda p: None)
 
 
-def test_one_run_at_a_time(tmp_path):
+def test_one_run_at_a_time_and_a_dead_one_leaves_no_lock(tmp_path):
     lock = tmp_path / "always.lock"
-    assert take_lock(lock)
-    lock.write_text(str(os.getppid()), encoding="utf-8")  # Another live process holds it now.
-    assert not take_lock(lock)
-    lock.write_text("999999999", encoding="utf-8")  # A process that is gone.
-    assert take_lock(lock)
-    assert lock.read_text(encoding="utf-8").strip() == str(os.getpid())
+    held = take(lock)
+    assert held is not None and take(lock) is None
+    os.close(held)
+    again = take(lock)
+    assert again is not None
+    os.close(again)
+
+
+def test_the_program_of_the_login_item_exists():
+    # A wrong module name would only show at the next login, as nothing at all.
+    done = subprocess.run([*program(), "--help"], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and "30 seconds" in done.stdout
+
+
+def test_the_login_item_gets_the_path_of_the_user(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", "/opt/my tools/bin:/usr/bin")
+    plist = login_item("darwin", tmp_path, program())[0][1][1]
+    assert "<string>/opt/my tools/bin:/usr/bin</string>" in plist
+    unit = login_item("linux", tmp_path, program())[0][1][1]
+    assert 'Environment="PATH=/opt/my tools/bin:/usr/bin"' in unit
+
+
+@pytest.mark.parametrize(
+    "words, rule, kind, text",
+    [
+        ("every 2h tidy the notes", "2h", "request", "tidy the notes"),
+        ("at 09:00 mon-fri run the tests", "mon,tue,wed,thu,fri 09:00", "request", "run the tests"),
+        ("at 9:30 look at the build", "09:30", "request", "look at the build"),
+        ("every 30m !pytest -q", "30m", "run", "pytest -q"),
+    ],
+)
+def test_the_console_reads_an_order_from_words(tmp_path, words, rule, kind, text):
+    order = standing.from_words(words, tmp_path)
+    assert (order.rule, order.kind, order.text) == (rule, kind, text)
+
+
+def test_words_without_a_time_are_no_order(tmp_path):
+    for words in ("", "every 2h", "tidy the notes"):
+        with pytest.raises(ValueError):
+            standing.from_words(words, tmp_path)
 
 
 def test_serve_stops_when_asked(tmp_path):
@@ -524,8 +562,9 @@ def test_on_with_yes_writes_the_item_and_off_removes_it(cli, tmp_path, monkeypat
 def test_run_refuses_a_second_instance(cli, tmp_path, monkeypatch):
     lock = tmp_path / "state" / "always.lock"
     lock.parent.mkdir(parents=True)
-    lock.write_text(str(os.getppid()), encoding="utf-8")  # Another live process holds it.
+    held = take(lock)
     result = cli.invoke(always_app, ["run"])
+    os.close(held)
     assert result.exit_code == 1 and "already running" in result.output
 
 

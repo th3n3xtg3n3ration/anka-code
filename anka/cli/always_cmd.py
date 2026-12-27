@@ -21,11 +21,14 @@ from typing import Any, Callable, List, Optional, Sequence, Tuple
 from xml.sax.saxutils import escape
 
 import typer
+from rich.text import Text
 
 from anka.cli import standing
 from anka.cli.language import t
 from anka.cli.standing import Busy, Order, Runner
-from anka.execution.process import pid_alive
+from anka.cli.ui.palette import LOOK
+from anka.cli.ui.style import printable
+from anka.execution.filelock import take
 from anka.workspace import config_root
 
 LABEL = "com.anka.always"
@@ -45,7 +48,7 @@ always_app = typer.Typer(
 
 def program() -> List[str]:
     """The command the login item starts. It holds no key: keys come from where Anka keeps them."""
-    return [sys.executable, "-m", "anka", "always", "run"]
+    return [sys.executable, "-m", "anka.cli", "always", "run"]
 
 
 def login_item(system: str, home: Path, command: Sequence[str]) -> List[Step]:
@@ -97,9 +100,9 @@ def logout_item(system: str, home: Path) -> List[Step]:
 
 
 def _environment() -> List[Tuple[str, str]]:
-    # Only the folder of the orders: a path, never a key.
-    configured = os.environ.get("ANKA_CONFIG_DIR")
-    return [("ANKA_CONFIG_DIR", configured)] if configured else []
+    # Only paths, never a key. A login item starts with a short PATH that lacks gh, node and more.
+    names = ("ANKA_CONFIG_DIR", "PATH")
+    return [(name, os.environ[name]) for name in names if os.environ.get(name)]
 
 
 def _plist(command: Sequence[str]) -> str:
@@ -122,8 +125,12 @@ def _plist(command: Sequence[str]) -> str:
 
 
 def _unit(command: Sequence[str]) -> str:
-    line = " ".join(f'"{part}"' if " " in part else part for part in command)
-    lines = [f"Environment={name}={value}" for name, value in _environment()]
+    def quoted(text: str) -> str:  # systemd reads % and the backslash itself.
+        text = text.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+        return f'"{text}"'
+
+    line = " ".join(quoted(part) for part in command)
+    lines = [f"Environment={quoted(f'{name}={value}')}" for name, value in _environment()]
     return "\n".join(
         [
             "[Unit]",
@@ -190,27 +197,6 @@ def _run_command(argv: List[str]) -> int:
     return subprocess.run(argv, check=False, capture_output=True).returncode
 
 
-def take_lock(path: Path) -> bool:
-    """One `always run` at a time: a lock file with the process number. A lock whose process is
-    gone is taken over. Returns False when another run is alive."""
-    for _ in range(2):
-        try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            try:
-                owner = int(path.read_text(encoding="utf-8").strip() or 0)
-            except (OSError, ValueError):
-                owner = 0
-            if owner and owner != os.getpid() and pid_alive(owner):
-                return False
-            _remove(path)
-            continue
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(str(os.getpid()))
-        return True
-    return False
-
-
 def serve(
     runner: Runner,
     stop: threading.Event,
@@ -221,8 +207,10 @@ def serve(
     while not stop.is_set():
         try:
             runner.tick()
-        except ValueError as exc:  # A damaged orders file: told, and the next look tries again.
-            tell_error(str(exc))
+        except (
+            Exception
+        ) as exc:  # Such as a damaged orders file: told, and the next look tries again.
+            tell_error(f"{type(exc).__name__}: {exc}")
         stop.wait(interval)
 
 
@@ -298,6 +286,13 @@ def _folder(root: Optional[Path]) -> Path:
     return (root or Path.cwd()).expanduser().resolve()
 
 
+def keep(order: Order) -> None:
+    """Give the order its number and write it down."""
+    with standing.changing(standing.default_paths()["orders"]) as orders:
+        order.id = standing.next_id(orders)
+        orders.append(order)
+
+
 def _find(orders: List[Order], number: int) -> Order:
     for order in orders:
         if order.id == number:
@@ -327,9 +322,7 @@ def add_cmd(
 ) -> None:
     """Add a standing order for a project folder."""
     folder = _folder(root)
-    path = standing.default_paths()["orders"]
     try:
-        orders = standing.load(path)
         order = standing.make(
             folder,
             request=request,
@@ -343,9 +336,7 @@ def add_cmd(
         )
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
-    order.id = standing.next_id(orders)
-    orders.append(order)
-    standing.save(path, orders)
+    keep(order)
     typer.echo(t("Added standing order {id}: {text}", id=order.id, text=standing.describe(order)))
 
 
@@ -362,20 +353,16 @@ def list_cmd() -> None:
 @always_app.command("remove")
 def remove_cmd(number: int = typer.Argument(..., help="The number of the order")) -> None:
     """Remove a standing order."""
-    path = standing.default_paths()["orders"]
-    orders = standing.load(path)
-    orders.remove(_find(orders, number))
-    standing.save(path, orders)
+    with standing.changing(standing.default_paths()["orders"]) as orders:
+        orders.remove(_find(orders, number))
     typer.echo(t("Removed standing order {id}.", id=number))
 
 
 def _set_paused(number: int, paused: bool) -> None:
-    path = standing.default_paths()["orders"]
-    orders = standing.load(path)
-    order = _find(orders, number)
-    order.paused = paused
-    order.failures = 0
-    standing.save(path, orders)
+    with standing.changing(standing.default_paths()["orders"]) as orders:
+        order = _find(orders, number)
+        order.paused = paused
+        order.failures = 0
     typer.echo(
         t("Paused standing order {id}.", id=number)
         if paused
@@ -439,8 +426,8 @@ def off_cmd(yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask firs
 def run_cmd() -> None:
     """Look at the standing orders every 30 seconds. This is what the login item starts."""
     lock = config_root() / "always.lock"
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    if not take_lock(lock):
+    held = take(lock)
+    if held is None:
         typer.echo(t("Anka always is already running."), err=True)
         raise typer.Exit(code=1)
     stop = threading.Event()
@@ -453,8 +440,61 @@ def run_cmd() -> None:
     except KeyboardInterrupt:
         pass
     finally:
-        if lock.exists() and lock.read_text(encoding="utf-8").strip() == str(os.getpid()):
-            _remove(lock)
+        os.close(held)
+
+
+async def console(shell: Any, argument: str) -> None:
+    """/always: the standing orders, seen and changed from the console."""
+    verb, _, rest = argument.strip().partition(" ")
+    verb, rest = verb.lower(), rest.strip()
+    path = standing.default_paths()["orders"]
+    try:
+        if verb == "add":
+            order = standing.from_words(rest, shell.root_path)
+            question = t(
+                "Do this without asking again, for up to {budget} dollars each time: {what}?",
+                budget=f"{order.budget:g}",
+                what=standing.describe(order),
+            )
+            if order.kind == "run":
+                question = t("Run this in the sandbox: {what}?", what=standing.describe(order))
+            if not await shell._yes(printable(question)):
+                shell.console.print(Text(t("Nothing was added."), LOOK.muted))
+                return
+            keep(order)
+        elif verb in ("remove", "pause", "resume") and rest.isdigit():
+            with standing.changing(path) as orders:
+                order = _find(orders, int(rest))
+                if verb == "remove":
+                    orders.remove(order)
+                else:
+                    order.paused, order.failures = verb == "pause", 0
+        elif verb not in ("", "list"):
+            raise ValueError(t("Usage: {usage}", usage=CONSOLE_USAGE))
+        orders = standing.load(path)
+    except (ValueError, typer.BadParameter) as exc:
+        raise RuntimeError(str(exc)) from exc
+    if not orders:
+        shell.console.print(Text(t("No standing orders yet."), LOOK.muted))
+        return
+    for order in orders:
+        shell.console.print(Text(printable(standing.describe(order))))
+    if not running():
+        note = t("They run only while Anka looks at them. Start that at each login: anka always on")
+        shell.console.print(Text(note, LOOK.muted))
+
+
+CONSOLE_USAGE = (
+    "/always add every 2h REQUEST | add at 09:00 [mon-fri] REQUEST | remove N | pause N | resume N"
+)
+
+
+def running() -> bool:
+    """Whether `anka always run` looks at the orders now."""
+    held = take(config_root() / "always.lock")
+    if held is not None:
+        os.close(held)
+    return held is None
 
 
 def build() -> typer.Typer:

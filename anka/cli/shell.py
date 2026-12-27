@@ -63,6 +63,7 @@ from anka.agent.specs import Plan, Spec, SpecError, Task
 from anka.agent.websearch import WebSearch
 from anka.cli import (
     actions,
+    always_cmd,
     away,
     backup_cmd,
     board,
@@ -868,6 +869,7 @@ class AnkaInteractiveShell:
         self.notifier.turn_ended(report.seconds, of_turn(report))
         if mode == "plan" and self.state.mode == "plan" and report.text:
             await self._offer_plan()
+        skill_console.suggest(self, report)
         if report.console is not None and report.status == "done":
             # "Try again" and "copy that" are about what came before this request.
             self.last_request, self.view.last_answer = before
@@ -1855,6 +1857,9 @@ class AnkaInteractiveShell:
 
     def _program_notice(self, template: str, fields: Dict[str, Any]) -> None:
         self.view.notice(t(template, **fields))
+
+    async def _command_always(self, argument: str) -> None:
+        await always_cmd.console(self, argument)
 
     async def _command_when(self, argument: str) -> None:
         """Look at a thing from time to time, without a model; news starts the request."""

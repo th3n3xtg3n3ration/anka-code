@@ -63,6 +63,18 @@ ACTIONS: Dict[str, Action] = {
     # Asks by itself, whoever starts it; so does the look at the packages.
     "follow": Action("/pr", "follow ", SHOW, "repair PR until merged: number, stop", True),
     "packages": Action("/packages", "", SHOW, "unsafe packages"),
+    # These three ask by themselves as well.
+    "always": Action(
+        "/always",
+        "add ",
+        SHOW,
+        "at set times: at 09:00 mon-fri <request>, every 2h <request>",
+        True,
+    ),
+    "always_list": Action("/always", "", SHOW, ""),
+    "mcp_add": Action("/mcp", "add ", SHOW, "add MCP server: command or address", True),
+    "skill_new": Action("/skill", "new ", WORK, "write a skill: about", True),
+    "pin": Action("/pin", "", SHOW, "this conversation"),
     "ci": Action("/ci", "", WORK, "fix failed checks"),
     "comments": Action("/comments", "", WORK, "review comments: number", True),
     "init": Action("/init", "", WORK, "write AGENTS.md"),
@@ -169,7 +181,7 @@ def problem(name: str, argument: str) -> str:
             return "watch takes checks, pr 12, file <path> or command <command>, then -> request"
     if name == "choice" and not argument.isdigit():
         return "choice takes the number of a choice, such as 1"
-    if name in ("find", "logout", "helper_new") and not argument:
+    if name in ("find", "logout", "helper_new", "always", "mcp_add") and not argument:
         return f"{name} needs its words"
     if name == "setting" and len(argument.split()) < 2:
         return "setting needs the key and its new value, such as budget.max_usd_per_task 2"

@@ -350,3 +350,47 @@ async def test_other_mcp_forms_stay_as_they_were(shell):
     assert await mcp_console.command(shell, "restart") is False
     with pytest.raises(RuntimeError, match="Usage"):
         await mcp_console.command(shell, "list please")
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["-y", "x", "--token=abc123"],
+        ["-y", "x", "--api-key", "abc"],
+        ["x", "postgres://me:hunter2secret@db.example/app"],
+    ],
+)
+def test_a_key_among_the_arguments_is_never_kept(args):
+    with pytest.raises(RuntimeError):
+        mcp_console._check_keys(mcp_console.Draft(name="x", command="npx", args=args))
+
+
+def test_a_variable_among_the_arguments_is_fine():
+    draft = mcp_console.Draft(name="x", command="npx", args=["--token", "${TOKEN}", "--key=${K}"])
+    mcp_console._check_keys(draft)
+
+
+def test_a_windows_path_keeps_its_backslashes(monkeypatch):
+    monkeypatch.setattr(mcp_console.os, "name", "nt")
+    assert mcp_console._words(r'"C:\My Tools\x.exe" --root C:\src') == [
+        r"C:\My Tools\x.exe",
+        "--root",
+        r"C:\src",
+    ]
+
+
+def test_a_server_is_added_to_a_file_with_comments_and_every_line_stays(tmp_path):
+    path = tmp_path / "anka.yaml"
+    before = "# mine\nmodel: a/b  # the good one\nmcp_servers:\n  old:\n    command: x\n"
+    path.write_text(before, encoding="utf-8")
+    _old, after = file_settings.plan_server(path, "new", {"command": "npx", "args": ["y"]})
+    assert after.startswith(before)
+    path.write_text(after, encoding="utf-8")
+    assert file_settings.plan_server(path, "new", None)[1] == before
+
+
+def test_a_block_with_another_indent_is_left_to_the_user(tmp_path):
+    path = tmp_path / "anka.yaml"
+    path.write_text("mcp_servers:\n    old:\n        command: x\n", encoding="utf-8")
+    with pytest.raises(file_settings.SettingsError):
+        file_settings.plan_server(path, "new", {"command": "npx"})

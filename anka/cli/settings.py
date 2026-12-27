@@ -35,6 +35,7 @@ HARMLESS = frozenset(
         "notify",
         "notify_sound",
         "quiet_hours",
+        "suggest_skills",
         "desktop_close",
         "editing",
         "private_files",
@@ -267,13 +268,6 @@ def plan_server(
     it. A block that is not in the usual form is refused, and the user changes it by hand.
     Nothing is written here.
     """
-    if _read(path) is None:
-        raise SettingsError(
-            t(
-                "{file} has comments: /config would write it again without them. Change it by hand.",
-                file=str(path),
-            )
-        )
     before = read_text(path)
     lines = (before or "").splitlines(keepends=True)
     if server is None:
@@ -282,7 +276,20 @@ def plan_server(
         lines = _with_server(lines, name, server)
     after = "".join(lines)
     try:
-        AnkaCLIConfig.model_validate(yaml.safe_load(after) or {})
+        raw = yaml.safe_load(after) or {}
+        AnkaCLIConfig.model_validate(raw)
+        # The lines were changed as text: what they now say must be exactly what was meant.
+        meant = yaml.safe_load(before or "") or {}
+        servers = {key: value for key, value in (meant.get("mcp_servers") or {}).items()}
+        servers.pop(name, None)
+        servers.update({name: server} if server is not None else {})
+        same = {k: v for k, v in raw.items() if k != "mcp_servers"} == {
+            k: v for k, v in meant.items() if k != "mcp_servers"
+        }
+        if not same or (raw.get("mcp_servers") or {}) != servers:
+            raise SettingsError(
+                t("The servers are written in a form Anka does not change: change it by hand.")
+            )
     except (ValidationError, yaml.YAMLError) as exc:
         problem = " ".join(str(exc).split())[:300]
         raise SettingsError(t("The server is not valid: {problem}", problem=problem)) from exc

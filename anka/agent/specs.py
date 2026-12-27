@@ -10,7 +10,6 @@ import json
 import os
 import re
 import secrets
-import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +17,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from anka.agent.prompts import safe_to_send
 from anka.cli.language import t
+from anka.execution.filelock import exclusive
 from anka.kernel.store import owner_name, worker_alive_here
 from anka.screen.privacy import redact
 from anka.workspace import atomic_write, config_root, stays_inside
@@ -763,30 +763,8 @@ def _state_lock(spec: Spec) -> Iterator[None]:
     folder, so that it never shows up among the changes of the project."""
     name = hashlib.sha256(str(spec.path(TASKS).resolve().parent).encode("utf-8")).hexdigest()[:16]
     lock = config_root() / "locks" / f"spec-{name}.lock"
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock, "a+b") as handle:
-        if sys.platform == "win32":
-            import msvcrt
-
-            handle.seek(0)
-            while True:
-                try:
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-                    break
-                except OSError:  # Busy for about ten seconds: try again.
-                    continue
-        else:
-            import fcntl
-
-            fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            if sys.platform == "win32":
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+    with exclusive(lock):
+        yield
 
 
 def _update_state(spec: Spec, change: Callable[[Dict[str, Any]], Any]) -> Any:

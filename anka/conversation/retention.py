@@ -4,7 +4,7 @@
 
 The first start after the setting was changed counts them and asks. A yes is kept in the state
 folder, and later starts remove older ones without asking while it stands. A no removes nothing
-and the question comes again at the next start. Pinned conversations and the open one are never
+and the question comes again after a week. Pinned conversations and the open one are never
 removed, and nobody is asked where no one can answer.
 """
 
@@ -20,6 +20,7 @@ from anka.workspace import config_root
 
 STATE = "retention.json"
 DAY_SECONDS = 86_400
+QUIET_SECONDS = 7 * DAY_SECONDS  # After a no, the question waits this long.
 
 
 def _state() -> dict:
@@ -30,10 +31,11 @@ def _state() -> dict:
         return {}
 
 
-def _save(days: int, allowed: bool) -> None:
+def _save(days: int, allowed: bool, refused: float = 0.0) -> None:
     folder = config_root()
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / STATE).write_text(json.dumps({"days": days, "allowed": allowed}), encoding="utf-8")
+    state = {"days": days, "allowed": allowed, "refused": refused}
+    (folder / STATE).write_text(json.dumps(state), encoding="utf-8")
 
 
 def stale(manager: SessionManager, days: int, now: Optional[float] = None) -> List[str]:
@@ -93,6 +95,9 @@ def at_console(t: Callable[..., str]) -> None:
     days = _configured_days()
     if days <= 0 or not _at_terminal():
         return
+    last = _state()
+    if last.get("days") == days and time.time() - float(last.get("refused") or 0) < QUIET_SECONDS:
+        return  # The user said no this week.
 
     def ask(count: int) -> bool:
         print(
@@ -108,6 +113,8 @@ def at_console(t: Callable[..., str]) -> None:
             choice = input(f"{t('Choose 1 or 2')}: ").strip()
         except EOFError:
             choice = ""
+        if choice != "1":
+            _save(days, False, time.time())
         return choice == "1"
 
     keep_old(Manager(), days, ask)

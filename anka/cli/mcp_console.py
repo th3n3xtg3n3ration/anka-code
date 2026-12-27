@@ -9,6 +9,7 @@ the variable that holds it instead. The program starts with the user's rights, s
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -30,6 +31,7 @@ from anka.cli.language import counted, t
 from anka.cli.ui.palette import LOOK
 from anka.cli.ui.select import Option
 from anka.cli.ui.style import printable
+from anka.screen.privacy import redact
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 URL = re.compile(r"https?://\S+")
@@ -95,6 +97,19 @@ def looks_like_key(value: str) -> bool:
     )
 
 
+def server_in(text: str) -> str:
+    """The one server that a sentence names: a JSON block, a command or an address; or nothing."""
+    block = re.search(r"\{.*\bmcpServers\b.*\}", text, re.DOTALL)
+    if block:
+        return block[0]
+    launchers = "|".join(sorted(LAUNCHERS, key=len, reverse=True))
+    command = re.search(rf"(?:^|\s)((?:(?:claude|codex) mcp add|{launchers})\s+\S.*)$", text)
+    if command:
+        return command[1].strip().rstrip(".")
+    urls = re.findall(r"https?://[^\s,;\"'<>]+", text)
+    return urls[0].rstrip(".") if len(urls) == 1 else ""
+
+
 def parse(text: str, root: Path) -> Draft:
     """The server a sentence or a pasted command means; a text that means none is refused."""
     given = re.search(r"(?:^|\s)--as\s+(\S+)", text)
@@ -113,6 +128,8 @@ def parse(text: str, root: Path) -> Draft:
             draft = _from_cli(words[3:])
         elif URL.fullmatch(body):
             draft = Draft(url=body, name=_url_name(body))
+        elif server_in(body) and server_in(body) != body:  # "connect this: npx ..."
+            return parse(server_in(text), root)
         else:
             draft = _from_command(words)
     draft.name = given.group(1) if given else draft.name
@@ -132,6 +149,9 @@ def _unfenced(body: str) -> str:
 
 def _words(body: str) -> List[str]:
     try:
+        if os.name == "nt":  # There a backslash belongs to the path.
+            words = shlex.split(body, posix=False)
+            return [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in words]
         return shlex.split(body)
     except ValueError as exc:
         raise RuntimeError(t("The command has a quote that is not closed.")) from exc
@@ -141,7 +161,13 @@ def _from_known(entry: Any, rest: Sequence[str]) -> Draft:
     if not entry.takes_paths:
         if rest:
             raise RuntimeError(t("{name} takes no words after its name.", name=entry.name))
-        return Draft(name=entry.name, command=entry.command, args=list(entry.args), url=entry.url)
+        return Draft(
+            name=entry.name,
+            command=entry.command,
+            args=list(entry.args),
+            url=entry.url,
+            headers=dict(entry.headers),
+        )
     folders = [os.path.abspath(os.path.expanduser(word)) for word in rest]
     if not folders:
         raise RuntimeError(
@@ -240,7 +266,9 @@ def _from_command(words: Sequence[str]) -> Draft:
         raise RuntimeError(t("Usage: {usage}", usage=ADD_USAGE))
     program = words[0]
     # A word such as "make" is on many computers too: only launchers and paths are programs.
-    launched = program in LAUNCHERS or "/" in program or program.startswith(("~", "."))
+    launched = (
+        program in LAUNCHERS or "/" in program or "\\" in program or program.startswith(("~", "."))
+    )
     if not launched or not (shutil.which(program) or os.path.isfile(os.path.expanduser(program))):
         raise RuntimeError(
             t(
@@ -284,9 +312,21 @@ def _text_map(value: Any) -> Dict[str, str]:
     return {str(name): _text_value(item) for name, item in value.items()}
 
 
+def _holds_key(word: str) -> bool:
+    """An argument such as --token=abc, a password in an address, or a key by its shape."""
+    name, equals, value = word.partition("=")
+    if equals and KEY_NAME.search(name) and value.lower() not in PLAIN_VALUES and "${" not in value:
+        return True
+    return looks_like_key(word) or looks_like_key(value) or redact(word) != word
+
+
 def _check_keys(draft: Draft) -> None:
     """No key is written into the settings; a variable's name is written instead."""
-    if KEY_QUERY.search(draft.url):
+    if (
+        KEY_QUERY.search(draft.url)
+        or urlparse(draft.url).password
+        or redact(draft.url) != draft.url
+    ):
         raise RuntimeError(t("The address holds a key. {no}", no=t(NO_KEYS)))
     for name, value in draft.env.items():
         named = KEY_NAME.search(name) and value.lower() not in PLAIN_VALUES
@@ -307,7 +347,11 @@ def _check_keys(draft: Draft) -> None:
             and (KEY_NAME.search(name) or name.lower() == "authorization" or looks_like_key(value))
         ):
             raise RuntimeError(t("A header holds a key. {no}", no=t(NO_KEYS)))
-    if any(looks_like_key(word) for word in draft.args):
+    after_key_option = any(
+        first.startswith("-") and KEY_NAME.search(first) and "=" not in first and "${" not in second
+        for first, second in zip(draft.args, draft.args[1:])
+    )
+    if after_key_option or any(_holds_key(word) for word in [draft.command, *draft.args]):
         raise RuntimeError(t("An argument looks like a key. {no}", no=t(NO_KEYS)))
 
 
@@ -451,7 +495,13 @@ def _show(shell: Any, servers: Sequence[McpServer]) -> None:
 def answerer(shell: Any):
     """What a server's question does in the console: the user answers each field, or says no."""
 
+    lock = asyncio.Lock()  # The fields of two servers would mix in one box.
+
     async def answer(server: str, text: str, fields: Sequence[Dict[str, Any]]) -> Any:
+        async with lock:
+            return await asked(server, text, fields)
+
+    async def asked(server: str, text: str, fields: Sequence[Dict[str, Any]]) -> Any:
         shell.console.print(
             Text(printable(t("{server} asks you something.", server=server)), LOOK.warn)
         )
@@ -493,14 +543,16 @@ async def _field(shell: Any, server: str, item: Dict[str, Any]) -> Any:
             title, [Option("yes", t("Yes"), key="y"), Option("no", t("No"), key="n")], ""
         )
         return None if choice is None else choice == "yes"
-    typed = (await shell.screen.ask_reason(title)).strip()
-    if not typed:
-        return None if item["required"] else ""
-    if item["kind"] == "number":
-        return _number(typed, float)
-    if item["kind"] == "integer":
-        return _number(typed, int)
-    return typed
+    while True:
+        typed = (await shell.screen.ask_reason(title)).strip()
+        if not typed:
+            return None if item["required"] else ""
+        if item["kind"] == "string":
+            return typed
+        number = _number(typed, float if item["kind"] == "number" else int)
+        if number is not None:
+            return number
+        shell.console.print(Text(t("This is no number: {text}", text=printable(typed)), LOOK.warn))
 
 
 def _number(text: str, kind: Any) -> Any:

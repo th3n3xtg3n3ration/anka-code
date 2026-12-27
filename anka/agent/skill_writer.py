@@ -39,11 +39,29 @@ SYSTEM = (
 )
 
 
+def _failed(messages: Iterable[Any]) -> Set[str]:
+    """The calls of commands that did not end well."""
+    return {
+        str(message.metadata.get("tool_call_id"))
+        for message in messages
+        if message.role is MessageRole.TOOL
+        and re.search(r"^\[(exit code (?!0\])|stopped after)", str(message.content), re.MULTILINE)
+    }
+
+
+def failed_commands(messages: List[Any]) -> int:
+    """How many commands failed since the user's last request."""
+    start = max((i for i, m in enumerate(messages) if m.role is MessageRole.USER), default=0)
+    return len(_failed(messages[start:]))
+
+
 def facts(messages: Iterable[Any]) -> Tuple[List[str], List[str], List[str]]:
     """The requests of the user, the commands that ran, and the files the agent wrote."""
     requests: List[str] = []
     commands: List[str] = []
     files: List[str] = []
+    messages = list(messages)
+    failed = _failed(messages)
     for message in messages:
         if message.role is MessageRole.USER:
             requests.append(" ".join(str(message.content).split())[:500])
@@ -52,7 +70,8 @@ def facts(messages: Iterable[Any]) -> Tuple[List[str], List[str], List[str]]:
                 continue
             args = call.get("arguments") if isinstance(call.get("arguments"), dict) else {}
             if call.get("name") == "run_command" and isinstance(args.get("command"), str):
-                commands.append(args["command"].strip())
+                if str(call.get("id")) not in failed:  # Only what worked is worth keeping.
+                    commands.append(args["command"].strip())
             elif call.get("name") in ("edit_file", "write_file") and isinstance(
                 args.get("path"), str
             ):

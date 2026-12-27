@@ -375,6 +375,8 @@ class AnkaCLIConfig(BaseModel):
     # Conversations not used for this many days are removed at start, after asking once; 0 keeps all.
     # Read from the global file alone; see anka.conversation.retention.
     keep_conversations_days: int = Field(default=0, ge=0)
+    # One line that offers /skill new after a request that took several tries, at most once a day.
+    suggest_skills: bool = True
 
 
 # A repository must not choose where code is sent, what is spent, which programs start, or

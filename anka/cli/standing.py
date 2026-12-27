@@ -13,15 +13,17 @@ import json
 import os
 import re
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 from anka.cli.language import t
 from anka.cli.quiet import is_quiet, parse_quiet  # noqa: F401  (re-exported for the runner)
 from anka.cli.when import LOOK_ERRORS, Look, Watch, prompt_for
 from anka.cli.when import parse as parse_watch
+from anka.execution.filelock import exclusive
 from anka.kernel.schedule import DAYS, next_time
 from anka.workspace import config_root
 
@@ -129,6 +131,26 @@ def make(
     return order
 
 
+def from_words(text: str, folder: Path) -> Order:
+    """An order as the console takes it: every 2h REQUEST, at 09:00 mon-fri REQUEST, on DATE
+    REQUEST. A request that starts with ! is a command that no model sees unless it fails."""
+    word, _, rest = text.strip().partition(" ")
+    time_word, _, rest = rest.strip().partition(" ")
+    given = {"every": "", "at": "", "days": "", "on": ""}
+    if word.lower() not in ("every", "at", "on") or not rest.strip():
+        raise ValueError(t("Say when and what, such as: every 2h run the tests"))
+    given[word.lower()] = time_word
+    if word.lower() == "at":
+        days, _, after = rest.strip().partition(" ")
+        try:
+            given["days"], rest = (days if _days(days) else ""), after
+        except ValueError:
+            pass  # No days: the word belongs to the request.
+    what = rest.strip()
+    kind = {"run": what[1:].strip()} if what.startswith("!") else {"request": what}
+    return make(folder, **given, **kind)
+
+
 def _clock(at: str, days: str) -> str:
     match = _TIME.match(at.strip())
     if match is None or int(match[1]) > 23 or int(match[2]) > 59:
@@ -185,6 +207,15 @@ def load(path: Path) -> List[Order]:
                 path=path,
             )
         ) from exc
+
+
+@contextmanager
+def changing(path: Path) -> Iterator[List[Order]]:
+    """The orders to change; they are written at the end, and nobody else writes meanwhile."""
+    with exclusive(path.with_name(path.name + ".lock")):
+        orders = load(path)
+        yield orders
+        save(path, orders)
 
 
 def save(path: Path, orders: List[Order]) -> None:
@@ -306,12 +337,11 @@ class Runner:
     def _persist(self, order: Order, *names: str) -> None:
         """Write the fields the runner owns into the latest file. What the user changed meanwhile,
         such as a pause or a new order, is kept: the file is never written whole from an old copy."""
-        latest = load(self.paths["orders"])
-        for item in latest:
-            if item.id == order.id:
-                for name in names:
-                    setattr(item, name, getattr(order, name))
-        save(self.paths["orders"], latest)
+        with changing(self.paths["orders"]) as latest:
+            for item in latest:
+                if item.id == order.id:
+                    for name in names:
+                        setattr(item, name, getattr(order, name))
 
     def _hold(self, order: Order, text: str) -> None:
         # Told once for each reason: a waiting order is not announced on every pass.
@@ -379,6 +409,8 @@ class Runner:
             note(self.paths["log"], order, t("The run did not start: {error}", error=str(exc)), now)
             ok = False
         else:
+            if ok:
+                self.tell(t("Standing order {id} is done. See it with /away", id=order.id))
             note(
                 self.paths["log"],
                 order,

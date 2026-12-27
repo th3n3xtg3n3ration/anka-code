@@ -127,6 +127,19 @@ class InsecureFilePermissionError(CredentialError):
     pass
 
 
+def ollama_address(host: str) -> str:
+    """The address of an OLLAMA_HOST, which Ollama also reads as "127.0.0.1:11434" or "0.0.0.0"."""
+    host = host.strip().rstrip("/")
+    if "://" in host:
+        return host
+    name, colon, port = host.rpartition(":")
+    if not colon or port.endswith("]"):  # No port, or an IPv6 address such as [::1].
+        name, port = host, "11434"
+    if name in ("", "0.0.0.0", "[::]"):  # Where a server listens is no address to call.
+        name = "127.0.0.1" if host else "localhost"
+    return f"http://{name}:{port}"
+
+
 class CredentialManager:
     """Thread-safe Manager for API Key storage, retrieval, and validation."""
 
@@ -259,7 +272,7 @@ class CredentialManager:
             cloudflare_api_key=self._resolve_key("cloudflare", file_data),
             cloudflare_account_id=os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
             or file_data.get("cloudflare_account_id"),
-            ollama_host=self._resolve_key("ollama", file_data) or "http://localhost:11434",
+            ollama_host=ollama_address(self._resolve_key("ollama", file_data) or ""),
             ollama_configured=ollama_configured,
         )
 

@@ -122,6 +122,12 @@ COMMAND_LIST = (
         "[checks | pr N | file PATH | command CMD] -> [request] | stop",
     ),
     Command(
+        "/always",
+        "Orders that Anka carries out at set times, also without this console",
+        "Work",
+        "[add every 2h REQUEST | remove N | pause N | resume N]",
+    ),
+    Command(
         "/goal",
         "Keep working until a command of yours succeeds",
         "Work",
