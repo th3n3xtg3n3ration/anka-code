@@ -234,3 +234,12 @@ async def test_the_page_a_request_names_is_opened_before_the_first_answer(shop):
         assert not box.click_missing("Open shop.html and read it")
     finally:
         await box._browse({"action": "close"}, turn)
+
+
+def test_a_number_written_as_target_or_a_value_is_taken_as_the_number_and_text():
+    from anka.agent.tools import _browse_number
+
+    assert _browse_number({"target": "[3]"}) == 3
+    assert _browse_number({"number": "4"}) == 4
+    with pytest.raises(browse.BrowseError, match="give the number"):
+        _browse_number({"target": "Your name"})

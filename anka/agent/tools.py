@@ -2440,7 +2440,8 @@ class Toolbox(WorkspaceTools):
         try:
             if action == "open":
                 return await self._browse_open(session, args, turn)
-            number, text = 0, str(args.get("text") or "")
+            # "value" is what a model often calls the text to type; it is taken as "text".
+            number, text = 0, str(args.get("text") or args.get("value") or "")
             if action != "read" and not session.is_open:
                 raise browse.BrowseError("No page is open. Open an address first.")
             if action in {"click", "type"}:
@@ -3093,10 +3094,16 @@ def _same(before: Content, after: Content) -> bool:
 
 
 def _browse_number(args: Dict[str, Any]) -> int:
+    """The number of the thing: "number", or the same number written as "target" ("[3]" or "3")."""
+    raw = args.get("number", args.get("target"))
+    if isinstance(raw, str):
+        raw = raw.strip().strip("[]").strip()
     try:
-        return int(args.get("number"))
+        return int(raw)
     except (TypeError, ValueError) as exc:
-        raise browse.BrowseError("give the number of the thing, from the listing") from exc
+        raise browse.BrowseError(
+            'give the number of the thing in the listing, as {"action": "click", "number": 3}'
+        ) from exc
 
 
 class _NotOpened(Exception):
