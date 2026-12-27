@@ -86,6 +86,12 @@ COMMAND_LIST = (
     Command("/init", "Write AGENTS.md: what Anka should know about this project", "Work"),
     Command("/remember", "Note something for all later conversations", "Work", "<note>"),
     Command(
+        "/rule",
+        "Rule files kept for you to name: list them, or load one into this conversation",
+        "Work",
+        "[number|name]",
+    ),
+    Command(
         "/source",
         "A web page kept as a searchable source: add (after your yes), find, update, remove",
         "Work",

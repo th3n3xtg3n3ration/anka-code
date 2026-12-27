@@ -226,3 +226,8 @@ after you said yes to that file. Where it cannot hide them:
 - Only with an embedding model that Ollama on this computer has installed; without one, `/memory find` is word search only.
 - The vectors are made again on every search (no cache). The score cut-off is set by hand and not measured yet.
 - Only the notes are searched, not conversations or files.
+
+## Rules loaded by name
+
+- `/rule` loads a rule into the conversation as reference text, not as project instructions. It is not in the instructions the model gets at the start, and it is not kept after the conversation ends.
+- A rule that fits the request is not loaded by itself yet; only the name starts it.
