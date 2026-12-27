@@ -4,7 +4,9 @@
 
 import importlib
 import json
+import os
 import subprocess
+import sys
 
 import pytest
 from typer.testing import CliRunner
@@ -254,3 +256,50 @@ def test_a_console_sentence_starts_the_guide():
     action = actions.ACTIONS["review_guide"]
     assert action.command == "/guide"
     assert "review_guide" in actions.description()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the child uses the POSIX lock")
+def test_two_processes_marking_at_once_keep_both_marks(tmp_path):
+    # A real second process holds the lock; this process must wait for it, then both marks stay.
+    import sys as _sys
+    import threading
+
+    from anka import review_guide
+
+    git(tmp_path, "init", "-q", "-b", "main")
+    lock = tmp_path / ".git" / LOCK_FILE
+    holder = subprocess.Popen(
+        [
+            _sys.executable,
+            "-c",
+            "import sys, pathlib\n"
+            "from anka.execution.filelock import exclusive\n"
+            "with exclusive(pathlib.Path(sys.argv[1])):\n"
+            "    print('held', flush=True)\n"
+            "    sys.stdin.readline()\n",
+            str(lock),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        env={**os.environ, "PYTHONPATH": os.getcwd()},
+    )
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        done = threading.Event()
+
+        def mark():
+            review_guide.mark_seen(tmp_path, {"b.py": "two\n"})
+            done.set()
+
+        worker = threading.Thread(target=mark)
+        worker.start()
+        assert not done.wait(0.5)  # Blocked by the other process: the lock is real.
+        holder.stdin.write("\n")
+        holder.stdin.flush()
+        worker.join(30)
+        assert done.is_set()
+    finally:
+        holder.communicate(timeout=30)
+    review_guide.mark_seen(tmp_path, {"a.py": "one\n"})
+    assert set(load_seen(tmp_path)) == {"b.py", "a.py"}
