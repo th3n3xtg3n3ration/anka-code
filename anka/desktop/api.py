@@ -1474,6 +1474,12 @@ class Api:
                     {"type": "model", "conversation": identity, "model": model[:LIMIT_SHORT]}
                 )
             return
+        if method == "_anka/plan":  # A plan of the last plan turn waits for the go.
+            engine_id = params.get("sessionId")
+            if isinstance(engine_id, str):
+                identity = project.alias.get(engine_id, engine_id)
+                self._emit({"type": "planned", "conversation": identity})
+            return
         if method == "session/update":
             update = params.get("update")
             engine_id = params.get("sessionId")
@@ -1526,8 +1532,6 @@ class Api:
         elif kind == "current_mode_update" and isinstance(update.get("currentModeId"), str):
             mode = update["currentModeId"]
             self._emit({"type": "mode", "conversation": identity, "mode": mode})
-        elif kind == "anka_plan_ready":  # A plan of the last plan turn waits for the go.
-            self._emit({"type": "planned", "conversation": identity})
 
     # Views of a project -----------------------------------------------------
 

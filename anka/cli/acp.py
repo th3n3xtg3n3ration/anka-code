@@ -203,6 +203,8 @@ def _title(name: str, args: Dict[str, Any]) -> str:
 
 
 MODEL_ANSWERS = "_anka/model"
+# A finished plan waits for the go: under a name of our own too, which other editors pass over.
+PLAN_READY = "_anka/plan"
 
 
 class EditorEvents(AgentEvents):
@@ -1018,8 +1020,7 @@ class Server:
             session.events.check(check="cost", cost_usd=float(report.usage.cost_usd))
             if session.mode == "plan" and report.text and report.status == "done":
                 session.plan = plan_comments.OpenPlan(report.text, session.before_plan)
-                update = {"sessionUpdate": "anka_plan_ready"}
-                self.notify("session/update", {"sessionId": session.id, "update": update})
+                self.notify(PLAN_READY, {"sessionId": session.id})
             stored = session.agent.sessions.get_or_create_session().session_id
             session.events.check(check="session", id=stored)
             if report.choices:

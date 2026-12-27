@@ -1548,7 +1548,8 @@ class AnkaInteractiveShell:
         why = refusal(command, str(self.root_path))
         if why:
             raise RuntimeError(why)
-        goal_commands.remember(self.root_path, command)
+        if self.agent.private is None:  # A private conversation leaves nothing behind.
+            goal_commands.remember(self.root_path, command)
         goal = Goal(command, task, budget_usd=self.cfg.budget.max_usd_per_task)
         self.goal = goal
         self.console.print(escape(printable(t("Goal set: {command}", command=command))))
@@ -1585,7 +1586,8 @@ class AnkaInteractiveShell:
         if picked != "yes":
             self.console.print(Text(t("Nothing was started."), LOOK.muted))
             return
-        goal_commands.remember(self.root_path, found.command)
+        if self.agent.private is None:  # A private conversation leaves nothing behind.
+            goal_commands.remember(self.root_path, found.command)
         goal = Goal(found.command, found.sentence, budget_usd=self.cfg.budget.max_usd_per_task)
         self.goal = goal
         await self._go_goal(goal)

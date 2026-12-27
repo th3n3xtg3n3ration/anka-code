@@ -1300,7 +1300,7 @@ TURKISH: Dict[str, str] = {
     "Making the plan again with your comments.": "Planı yorumlarınla yeniden yapıyorum.",
     "Carrying out the plan.": "Plan uygulanıyor.",
     "Plan left. Nothing was changed.": "Plan bırakıldı. Hiçbir şey değiştirilmedi.",
-    "The plan changed after your go, so nothing was carried out. Say go again": "Go dedikten sonra plan değişti, bu yüzden hiçbir şey uygulanmadı. Yeniden go de",
+    "The plan changed after your go, so nothing was carried out. Say go again": "Başla dedikten sonra plan değişti, bu yüzden hiçbir şey uygulanmadı. Yeniden başla de",
     # Command list
     "Work": "Çalışma",
     "Project": "Proje",
@@ -3065,7 +3065,7 @@ TURKISH: Dict[str, str] = {
     "Asks before changes and commands, unless a rule already allows them.": "Değişikliklerden ve komutlardan önce sorar; bir kural izin veriyorsa sormaz.",
     "Accept edits": "Düzenlemeleri kabul et",
     "Makes changes without asking. Commands are still asked unless a rule allows them.": "Değişiklikleri sormadan yapar. Komutlar bir kural izin vermedikçe yine sorulur.",
-    "Changes nothing. Comment on the plan, then say go.": "Hiçbir şeyi değiştirmez. Plana yorum yaz, sonra go de.",
+    "Changes nothing. Comment on the plan, then say go.": "Hiçbir şeyi değiştirmez. Plana yorum yaz, sonra başla de.",
     "Carry out": "Uygula",
     "Add to the message": "Mesaja ekle",
     "Add a file": "Dosya ekle",

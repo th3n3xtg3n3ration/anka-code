@@ -3,6 +3,8 @@
 # ruff: noqa: F811  (the console fixture is shared with test_console)
 """/goal with a check command runs it directly; with an aim, a model is asked first."""
 
+import asyncio
+
 import pytest
 
 from anka.cli import goal_commands
@@ -107,3 +109,16 @@ def test_a_damaged_memory_file_is_no_memory(tmp_path, monkeypatch):
     assert goal_commands.remembered(tmp_path) == []
     goal_commands.remember(tmp_path, "sh check.sh")
     assert goal_commands.remembered(tmp_path) == ["sh check.sh"]
+
+
+def test_a_private_conversation_leaves_no_command_behind(console_shell, monkeypatch):
+    async def nothing(_goal):
+        return None
+
+    monkeypatch.setattr(console_shell, "_go_goal", nothing)
+    console_shell.agent.private = object()
+    asyncio.run(console_shell._command_goal("pytest -q"))
+    assert goal_commands.remembered(console_shell.root_path) == []
+    console_shell.agent.private = None
+    asyncio.run(console_shell._command_goal("pytest -q"))
+    assert goal_commands.remembered(console_shell.root_path) == ["pytest -q"]
