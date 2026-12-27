@@ -149,6 +149,9 @@ after you said yes to that file. Where it cannot hide them:
 - `never_write` is enforced for commands on macOS (sandbox-exec) and on Linux with `bwrap`. On
   Windows, commands are not restricted by it; the editing tools still refuse. This was not tried
   on Windows.
+- `never_write` does not reach a command run with full access (outside the sandbox, with your own
+  rights), nor a program started with `start_program`, nor the language servers, which run in the
+  sandbox but without the read-only list. The editing tools still refuse edits everywhere.
 - A `never_write` pattern is checked against the files that exist when a command starts. A file
   that a command creates and that matches a pattern is not stopped during that same command.
 - Running as administrator is detected from the process: a root process on macOS and Linux, and
