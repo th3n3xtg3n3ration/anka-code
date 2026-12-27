@@ -34,6 +34,7 @@ HARMLESS = frozenset(
         "effort",
         "notify",
         "notify_sound",
+        "quiet_hours",
         "desktop_close",
         "editing",
         "private_files",

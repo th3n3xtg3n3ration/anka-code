@@ -8,11 +8,13 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 from anka.cli.language import t
+from anka.cli.quiet import is_quiet
 from anka.execution.validation import passed_count
 from anka.kernel.store import CANCELLED, FAILED, SUCCEEDED
 
@@ -159,8 +161,14 @@ class Notifier:
         ring: Optional[Callable[[], None]] = None,
         start: Callable[[List[str]], Any] = _start,
         sound: bool = False,
+        quiet: str = "",
+        clock: Callable[[], float] = time.time,
     ) -> None:
         self.how = how
+        # Quiet hours such as 22:00-08:00: notices wait, and a question never does.
+        self.quiet = quiet
+        self.clock = clock
+        self._held: List[str] = []
         self.root = root.resolve()
         self.ring = ring or (lambda: None)
         self.start = start
@@ -172,11 +180,11 @@ class Notifier:
 
     def needs_you(self) -> None:
         """Anka waits for an approval or an answer."""
-        self._send(t("Anka needs you"), terminal=True)
+        self._send(t("Anka needs you"), terminal=True, question=True)
 
     def window_needs_you(self) -> None:
         """The window is hidden and Anka waits for an approval or an answer."""
-        self._send(t("Anka needs you"), terminal=False)
+        self._send(t("Anka needs you"), terminal=False, question=True)
 
     def window_kept(self) -> None:
         """The window was hidden while work runs: how to get it back."""
@@ -224,7 +232,26 @@ class Notifier:
             for thread in sent:
                 thread.join(TOOL_SECONDS)
 
-    def _send(self, text: str, terminal: bool) -> None:
+    def notice(self, text: str) -> None:
+        """A plain notice for the desktop, such as a standing order that needs the user."""
+        self._send(text, terminal=False)
+
+    def release(self) -> None:
+        """Tell what waited in quiet hours, once they are over."""
+        if self._held and not is_quiet(self.quiet, self.clock()):
+            with self._lock:
+                held, self._held = self._held, []
+            self._deliver(t("Held in quiet hours: {texts}", texts="; ".join(held)), False)
+
+    def _send(self, text: str, terminal: bool, question: bool = False) -> None:
+        if not question and is_quiet(self.quiet, self.clock()):
+            with self._lock:
+                self._held.append(text)
+            return
+        self.release()
+        self._deliver(text, terminal)
+
+    def _deliver(self, text: str, terminal: bool) -> None:
         # Output that goes into a file or a pipe has nobody in front of it.
         if self.how == "off" or (terminal and not sys.stdout.isatty()):
             return

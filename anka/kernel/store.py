@@ -378,6 +378,26 @@ class TaskStore:
             )
             return self._fetch(db, row["id"])
 
+    def claim_task(self, task_id: str, owner: str) -> Optional[TaskRecord]:
+        """Take one queued task by its id, unless another worker is busy in its workspace."""
+        now = time.time()
+        with self._transaction() as db:
+            row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            if row is None or row["status"] != QUEUED:
+                return None
+            busy = db.execute(
+                "SELECT 1 FROM tasks WHERE workspace = ? AND status = ? AND owner != ?",
+                (row["workspace"], RUNNING, owner),
+            ).fetchone()
+            if busy is not None:
+                return None
+            db.execute(
+                "UPDATE tasks SET status = ?, owner = ?, heartbeat_at = ?, started_at = ?,"
+                " attempts = attempts + 1 WHERE id = ?",
+                (RUNNING, owner, now, now, task_id),
+            )
+            return self._fetch(db, task_id)
+
     def heartbeat(self, task_id: str, owner: str) -> bool:
         """Report progress; return False once the task should stop."""
         with self._transaction() as db:
