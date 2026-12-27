@@ -224,6 +224,9 @@ after you said yes to that file. Where it cannot hide them:
 - `/folder` searches text only, and only the folders you add. Office files, PDFs and documents are not read yet.
 - The model searches these folders only with the search tool's `where: added`, as plain words that must all be on one line; a search with no `where` never reads them. Office files and PDFs are not read.
 - Up to 2,000 files and 300 KB a file are read per search; `find` shows at most 50 lines.
+- `/sources` lists folders first and pages after them, and numbers them in that order; the old `/source` and `/folder` keep their own numbers.
+- The plain sentences (`/sources`, `/forget`, `/memory about`, `/memory personal`, `/rule`, `/skill`, `/overview`, `/guidance`) are matched by fixed patterns in English and Turkish only, and not in the other languages. Other wordings go to the model, which cannot run these commands: it is not told about them.
+- `/forget` matches words against each note's text; when several notes hold the words, it asks which one. A note can be taken back with `/memory history`.
 
 ## Web pages as sources
 

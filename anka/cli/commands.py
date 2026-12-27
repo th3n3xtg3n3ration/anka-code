@@ -104,16 +104,16 @@ COMMAND_LIST = (
         "[number|name]",
     ),
     Command(
-        "/source",
-        "A web page kept as a searchable source: add (after your yes), find, update, remove",
+        "/sources",
+        "Your sources: folders outside the project and web pages you added; list, add a path or an address, find, update, remove",
         "Work",
-        "[add <address>|find <words>|update <number>|remove <number>]",
+        "[add <path or address>|find <words>|update <number>|remove <number>]",
     ),
     Command(
-        "/folder",
-        "Folders outside the project to search as text, read only: add, find, remove",
+        "/forget",
+        "Remove a note that these words name, or ask which one; the history can take it back",
         "Work",
-        "[add <path>|find <words>|remove <number>]",
+        "[words]",
     ),
     Command(
         "/memory",
@@ -360,7 +360,12 @@ COMMAND_LIST = (
     ),
 )
 
-COMMANDS: Dict[str, Command] = {command.name: command for command in COMMAND_LIST}
+# Older names that still work when typed, and are not listed: /sources replaces both.
+OLD_NAMES = (
+    Command("/source", "Same as /sources, for web pages", "Work"),
+    Command("/folder", "Same as /sources, for folders", "Work"),
+)
+COMMANDS: Dict[str, Command] = {command.name: command for command in (*COMMAND_LIST, *OLD_NAMES)}
 # The keys of the console, for /help and for "?" in the empty box.
 KEYS = (
     ("Enter while Anka works", "Add to the request; Anka reads it at the next step"),

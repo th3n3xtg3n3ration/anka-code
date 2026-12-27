@@ -93,7 +93,14 @@ languages of the console, and Anka does what the matching command would do:
 - "keep at it until the tests pass" asks first, then runs `/goal pytest -q`
 - "run the tests every 5 minutes" asks first, then runs `/loop 5m ...`
 - "look my changes over for bugs" runs `/review`
+- "add this folder /path/to/docs" and "add this page as a source https://..." run `/sources add`
+- "search my sources for invoice" runs `/sources find invoice`
+- "what do you remember about me?" runs `/memory about`
+- "forget that" asks which note, then removes it; "remember this for all my projects: short answers" asks first, then runs `/memory personal`
+- "load the rule style-guide", "add this skill ~/skills/x", "write a project overview" and "use the guidance at https://..." run `/rule`, `/skill add`, `/overview` and `/guidance add`
 
+These work in English and Turkish, and need no model. A sentence with no path or address, or
+with no rule name, is an ordinary request; so is "add a folder for tests".
 Anka shows the command it runs as `→ /command`, so you learn the command, and
 you can always type it yourself. Commands stay for those who like them.
 
@@ -159,11 +166,11 @@ Each step appears above a prompt that stays open.
 | `/comments [number] [everyone]` | Work through the open review comments of this branch's pull request |
 | `/init` | Write AGENTS.md: what Anka should know about this project |
 | `/remember <note>` | Note something for this project or for all your projects |
-| `/source [add <address>\|find <words>\|update <number>\|remove <number>]` | A web page kept as a searchable source. `add` fetches it once, after a yes; its text stays on this computer, outside the project, and is never put into the model's instructions. `find` searches the kept text without fetching; `update` reads it again, after a yes. Up to ten pages; a page older than a week is marked |
+| `/forget [words]` | Remove a note about this project or about you: the one these words name; otherwise a list asks which one. `/memory history` can take it back |
+| `/sources [add <path or address>\|find <words>\|update <number>\|remove <number>]` | The folders outside the project and the web pages you added, in one numbered list. `add` takes a folder (read only, never changed) or a web address (fetched once, after a yes; its text stays on this computer). `find` searches both; `update` reads a page again after a yes; `remove` stops using one. The numbers run over the folders first, then the pages. `/source` and `/folder` still work as before, with their own numbers |
 | `/guidance [add <address>\|accept <number>\|refresh <number>\|remove <number>]` | Project guidance from a web address. `add` fetches it once after your yes and keeps it as a proposal; `accept` makes it count for this project, after a second yes that shows the text. `refresh` fetches again; a changed text waits for its yes and the accepted one stays until then. Up to five addresses; kept outside the project |
 | `/overview [check]` | Writes `PROJECT-OVERVIEW.md` into the project after your yes: the folders at the top, the languages by file ending, the manifests and the test and build commands it names. No model is used and no file text is copied. `check` says whether the project changed since it was written. A file of that name that Anka did not make is never replaced |
 | `/rule [number\|name]` | Lists rule files kept for you to name (Kiro manual, Cursor without `alwaysApply`, Windsurf manual, Cline files with no paths). A number or name loads one into this conversation as reference text, after a request has been sent; it never loads by itself |
-| `/folder [add <path>\|find <words>\|remove <number>]` | Folders outside the project to search as text, read only; up to five, named by you, never changed. `find` lists each line with its file and number. Links, binary files, hidden folders and files that look like keys are skipped |
 | `/memory [add\|remove\|edit\|check\|history\|restore\|find] …` | The notes about this project, then those about you for all projects, in one numbered list; `remove` and `edit` take either; `check` looks for old ones, `history` and `restore` take a change back; `find <words>` searches the words, and also by meaning when Ollama has an embedding model installed |
 | `/retry` | Send the last request again |
 | `/loop <5m> <request>` | Run a request again on a timer; `/loop` lists them, `/loop stop` ends it |

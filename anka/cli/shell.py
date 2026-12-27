@@ -96,6 +96,7 @@ from anka.cli import (
     mcp_console,
     packages_cmd,
     parts_console,
+    plain_words,
     recipe_console,
     route,
     skill_console,
@@ -699,6 +700,11 @@ class AnkaInteractiveShell:
         )  # The user's own words are the yes, as for a typed command.
         if plain is not None:
             await self._console_action(plain[0], plain[1], True, asked=True)
+            return True
+        # Sentences about sources, notes, rules and skills; one that changes something asks first.
+        sentence = plain_words.pick(text)
+        if sentence is not None:
+            await self._console_action(sentence[0], sentence[1], True)
             return True
         if not route.worth_asking(text):
             return False
@@ -1540,6 +1546,93 @@ class AnkaInteractiveShell:
             done += t(" (shortened)")
         self.console.print(Text.assemble(("✓ ", LOOK.good), done))
 
+    async def _command_sources(self, argument: str) -> None:
+        """One list of the folders and pages the user added; each action goes to its old command."""
+        action, _, value = argument.partition(" ")
+        value = value.strip()
+        folders = OutsideFolders(self.root_path).all()
+        store = WebSources(self.root_path)
+        pages = store.all()
+        if not action:
+            self._show_sources_all(folders, store, pages)
+            return
+        if action == "find":
+            self._require(value, "/sources find")
+            await self._command_folder(f"find {value}")
+            await self._command_source(f"find {value}")
+            return
+        if action == "add":
+            self._require(value, "/sources add")
+            # An address is a web page, anything else is a folder of the computer.
+            if re.match(r"https?://", value, re.IGNORECASE):
+                await self._command_source(f"add {value}")
+            else:
+                await self._command_folder(f"add {value}")
+            return
+        if action in {"update", "remove"}:
+            total = len(folders) + len(pages)
+            if not value.isdigit() or not 1 <= int(value) <= total:
+                raise RuntimeError(t("There is no source {number}", number=value or "?"))
+            number = int(value)
+            if number <= len(folders):
+                if action == "update":
+                    raise RuntimeError(
+                        t("Only a web page is read again; {number} is a folder", number=number)
+                    )
+                await self._command_folder(f"remove {number}")
+            else:
+                await self._command_source(f"{action} {number - len(folders)}")
+            return
+        usage = (
+            "/sources [add <path or address> | find <words> | update <number> | remove <number>]"
+        )
+        raise RuntimeError(t("Usage: {usage}", usage=usage))
+
+    def _show_sources_all(self, folders: List[str], store: WebSources, pages: List[Any]) -> None:
+        if not folders and not pages:
+            none = t("No folder or web page is added. /sources add <path or address> adds one.")
+            self.console.print(Text(none, LOOK.muted))
+            return
+        number = 0
+        for folder in folders:
+            number += 1
+            self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(folder)))
+        for page in pages:
+            number += 1
+            old = t(" (old: /sources update {number})", number=number) if store.is_old(page) else ""
+            self.console.print(Text(f"{number:>3}  {printable(page.url)}{old}", LOOK.muted))
+
+    async def _command_forget(self, argument: str) -> None:
+        notes = self.notes
+        if notes is None:
+            where = self.config_mgr.global_config_path
+            off = t("Notes are switched off with memory: false in {path}", path=where)
+            raise RuntimeError(off)
+        pairs = self._memory_pairs(notes)
+        if not pairs:
+            raise RuntimeError(t("No notes to forget yet."))
+        words = " ".join(argument.casefold().split())
+        number = int(words) if words.isdigit() else 0
+        if not number and words:
+            found = [
+                position
+                for position, (_store, text) in enumerate(pairs, start=1)
+                if all(word in text.casefold() for word in words.split())
+            ]
+            number = found[0] if len(found) == 1 else 0
+        if not number:  # Not said, or several match: the user says which one.
+            options = [
+                Option(str(position), printable(text)[:80], key="")
+                for position, (_store, text) in enumerate(pairs, start=1)
+            ]
+            choice = await self.screen.choose_async(
+                t("Which note shall be forgotten?"), options, ""
+            )
+            if not choice:
+                return
+            number = int(choice)
+        await self._command_memory(f"remove {number}")
+
     async def _command_source(self, argument: str) -> None:
         store = WebSources(self.root_path)
         action, _, value = argument.partition(" ")
@@ -1678,6 +1771,9 @@ class AnkaInteractiveShell:
         if action == "find":
             self._find_memories(notes, value)
             return
+        if action == "about":  # Only the notes about the user, for all projects.
+            self._show_about_user()
+            return
         try:
             if action == "restore":
                 if not value.isdigit():
@@ -1686,6 +1782,14 @@ class AnkaInteractiveShell:
             elif action == "add":
                 self._require(value, "/memory add")
                 done = t("Noted: {note}", note=printable(notes.add(value)))
+            elif action == "personal":  # A note for all projects, written after the user's yes.
+                self._require(value, "/memory personal")
+                try:
+                    stored = Notes.about_user().add(value)
+                except NoteError as exc:
+                    raise RuntimeError(t(exc.template, **exc.values)) from exc
+                self.agent.notes_changed()
+                done = t("Noted for all your projects: {note}", note=printable(stored))
             elif action in {"remove", "edit"}:
                 number, _, new = value.partition(" ")
                 # One list: the project's notes first, then those about the user.
@@ -1793,6 +1897,15 @@ class AnkaInteractiveShell:
         """Every note in /memory's order, each with the store it is kept in."""
         own = Notes.about_user()
         return [(notes, text) for text in notes.all()] + [(own, text) for text in own.all()]
+
+    def _show_about_user(self) -> None:
+        user = Notes.about_user().shown()
+        if not user:
+            none = t("No note about you yet. /memory personal <note> writes one for all projects.")
+            self.console.print(Text(none, LOOK.muted))
+            return
+        for number, note in enumerate(user, start=1):
+            self.console.print(Text.assemble((f"{number:>3}  ", LOOK.muted), printable(note)))
 
     def _show_notes(self, notes: Notes) -> None:
         own = Notes.about_user()

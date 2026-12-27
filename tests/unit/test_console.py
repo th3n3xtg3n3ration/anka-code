@@ -85,7 +85,8 @@ def test_every_command_has_a_handler_and_help(console_shell):
     for command in COMMAND_LIST:
         assert callable(console_shell.handlers[command.name])
         assert command.name in help_text
-    assert len(COMMANDS) == len(COMMAND_LIST)
+    # The old names /source and /folder are typed still, and not listed.
+    assert set(COMMANDS) - {command.name for command in COMMAND_LIST} == {"/source", "/folder"}
 
 
 def test_short_help_lists_the_common_commands_and_says_how_many_more(console_shell):
