@@ -1,3 +1,5 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
 """Editing one of several equal places, and what small models get wrong about it."""
 
 import random
