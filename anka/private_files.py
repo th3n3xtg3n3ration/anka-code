@@ -21,8 +21,30 @@ def patterns_for(root: Path) -> List[str]:
     try:
         return list(ConfigManager(workspace_path=root).load_config().private_files)
     except ConfigError:
-        # The settings are reported when the agent starts; the built-in names still apply.
-        return []
+        return _in_broken_settings(root)
+
+
+def _in_broken_settings(root: Path) -> List[str]:
+    """A mistake anywhere in the settings, also in the project's, must not show the files."""
+    import yaml
+
+    from anka.cli.config.manager import ConfigManager
+
+    manager = ConfigManager(workspace_path=root)
+    found: List[str] = []
+    for path in (manager.global_config_path, manager.workspace_config_path):
+        try:
+            said = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+            return ["*"]  # Whatever it names cannot be told, so nothing is shown.
+        named = said.get("private_files") if isinstance(said, dict) else None
+        if isinstance(named, (str, list)):
+            found += [named] if isinstance(named, str) else [str(item) for item in named]
+        elif named is not None:
+            return ["*"]
+    return found
 
 
 def _clean(pattern: str) -> str:

@@ -454,8 +454,9 @@ class TurnContext:
 
 # Git commands that print the content of committed files, which the sandbox cannot hide.
 GIT_CONTENT = re.compile(
-    r"\bgit\b[^;&|]*?\s(?:show|cat-file|blame|archive|grep|format-patch|diff|stash)\b"
-    r"|\bgit\b[^;&|]*?\slog\b[^;&|]*?(?:\s-p\b|--patch|\s-u\b)",
+    r"\bgit(?:\s+-\S+(?:\s+[^\s;&|-]\S*)?)*\s+(?:show|cat-file|blame|annotate|archive|grep|"
+    r"format-patch|diff|diff-\w+|stash|bundle|fast-export|difftool|log\b[^;&|]*?\s(?:-p|-u|"
+    r"--patch\S*|-L\S*|-c|--cc|-G\S*|-S\S*))(?![\w-])"
 )
 
 

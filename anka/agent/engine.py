@@ -932,6 +932,7 @@ class Agent:
             sub.depth = 1
             sub.toolbox.only = READ_TOOLS if mode == "read" else write_tools()
             sub.toolbox.project = self.toolbox.project
+            sub.toolbox.private = list(self.toolbox.private)
             sub.max_steps = MAX_SUBAGENT_STEPS
             # A specialist adds its instructions; it gets no tool or right of its own.
             sub.instructions = specialist.instructions if specialist is not None else ""

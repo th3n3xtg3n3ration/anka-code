@@ -13,7 +13,7 @@ import fnmatch
 import os
 import re
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
 from anka.execution.workspace_copy import IGNORED_DIRECTORIES
 from anka.private_files import is_private, pathspecs, patterns_for
@@ -43,10 +43,15 @@ TOOL_CALL = re.compile(r"^\s*(?:```\w*\s*)?TOOL\s*:?\s*(?=\{)")
 def secret_files(*roots: Path, private: Optional[Sequence[str]] = None) -> List[Path]:
     """Return the files of projects that commands must not read, in whatever folder.
 
-    ``private`` are the user's ``private_files`` globs; by default those of the first project.
+    ``private`` are the user's ``private_files`` globs; by default those of all the projects.
     """
     found, visited = set(), 0
-    globs = patterns_for(roots[0]) if private is None else list(private)
+    own: Set[Path] = set()  # Named in the settings; a folder counts as a whole.
+    globs = (
+        list(private)
+        if private is not None
+        else [glob for root in roots for glob in patterns_for(root)]
+    )
     for root in roots:
         places = [*root.glob("*"), *root.glob("[!.]*/*")]  # Also behind links to folders.
         found.update(path for path in places if SENSITIVE_NAMES.search(path.name))
@@ -66,16 +71,29 @@ def secret_files(*roots: Path, private: Optional[Sequence[str]] = None) -> List[
                     if SENSITIVE_NAMES.search(entry.name):
                         found.add(folder / entry.name)
                     elif is_private(_under(folder / entry.name, root), globs):
-                        found.add(folder / entry.name)
-                        if entry.is_dir(follow_symlinks=False):
-                            found.update(_files_below(folder / entry.name))
+                        own.add(folder / entry.name)
                     elif entry.is_dir(follow_symlinks=False):
                         if entry.name not in IGNORED_DIRECTORIES:
                             deeper.append(folder / entry.name)
             level = deeper
     # A command line has a limit. Passwords are in .env files more often than elsewhere.
     files = sorted(found, key=lambda path: (not path.name.startswith(".env"), len(path.parts)))
-    return [path for path in files if path.is_file()][:MAX_SECRET_FILES]
+    if os.name == "nt":  # There the rights are taken from each file.
+        own = {
+            Path(folder) / name
+            for path in own
+            for folder, _folders, names in (
+                os.walk(path) if path.is_dir() else [(path.parent, [], [path.name])]
+            )
+            for name in names
+        }
+    room = MAX_SECRET_FILES - len(own)
+    if room < 0 or visited >= MAX_SECRET_FOLDERS and globs:
+        raise RuntimeError(
+            "there are more private files than the sandbox can hide, so no command runs; name "
+            "their folder in private_files instead"
+        )
+    return [*sorted(own), *[path for path in files if path.is_file()][:room]]
 
 
 def _under(path: Path, root: Path) -> str:
@@ -83,16 +101,6 @@ def _under(path: Path, root: Path) -> str:
         return path.relative_to(root).as_posix()
     except ValueError:
         return path.name
-
-
-def _files_below(folder: Path) -> List[Path]:
-    """Every file in a folder that is private as a whole, up to the limit of secret files."""
-    below: List[Path] = []
-    for dirpath, _dirnames, filenames in os.walk(folder):
-        below.extend(Path(dirpath) / name for name in filenames)
-        if len(below) >= MAX_SECRET_FILES:
-            break
-    return below[:MAX_SECRET_FILES]
 
 
 class ToolError(ValueError):

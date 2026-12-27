@@ -114,11 +114,13 @@ the model: reading, search, the file list, the code map, `@file` attachments, pa
 files, and the output of `git_diff`. A project's `.anka.yaml` can only add to the list, and only
 after you said yes to that file. Where it cannot hide them:
 
-- Without a sandbox, a command runs with full access and can read any file. The sandbox is
-  missing when `commands_isolated()` is false; then nothing hides private files from commands.
+- A command with full access can read any file, so look at it before you say yes. On Windows, and
+  on Linux without `bwrap`, every command is one of these.
 - With private files set, `run_command` refuses `git show`, `git cat-file`, `git blame`,
   `git grep`, `git diff`, `git stash` and `git log -p`, because git reads committed files from its
-  own store, which the sandbox does not hide. Use `git_diff` or `read_file` instead.
-- An unattended task works in a copy of the project. Only the private globs of your own settings
-  are carried into that copy; globs that only the project's `.anka.yaml` adds are not.
+  own store, which the sandbox does not hide. Use `git_diff` or `read_file` instead. This is a
+  check of the command's words: a script written to get around it could still read old versions
+  that were committed. A file that must stay secret does not belong in the repository.
+- The list is read when a conversation starts. A mistake in a settings file never opens the files:
+  when the list cannot be read, all files are closed until the file is right again.
 - The screen (`anka screen`) and Anka Desktop show the diffs of changed files to you, as before.

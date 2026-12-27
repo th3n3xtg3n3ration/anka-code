@@ -217,7 +217,9 @@ def _linux_wrapper(
     for path in _nested_repositories(writable):
         wrapper += ["--ro-bind", str(path), str(path)]
     for path in hidden:
-        wrapper += ["--ro-bind", "/dev/null", str(path)]
+        wrapper += (
+            ["--tmpfs", str(path)] if path.is_dir() else ["--ro-bind", "/dev/null", str(path)]
+        )
     return [*wrapper, "--bind", str(scratch), str(scratch)]
 
 
