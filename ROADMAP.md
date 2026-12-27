@@ -56,6 +56,22 @@ in [published measurements](docs/research.md). A part stays only if paired runs 
 | | **Shows its proof** | Every finished task says what was tested, what was not, and how to see it for yourself. |
 | | **Open numbers** | Anyone can repeat the comparison with one command, and the tasks we lose are listed too. |
 
+## When every feature is in: making it excellent
+
+More features do not make a good product. When the list below is built, no new ones come in until these rounds
+are done. Each round starts with a measurement, repairs the worst thing first, and measures again; what does not
+help goes out, also when it was much work.
+
+| | Round | How it goes | Done when |
+| --- | --- | --- | --- |
+| | **As its user** | Thirty everyday jobs, from the first start to the merged change, in the window and in the console, by someone who knows no command. Every moment of waiting, guessing or being stuck is written down. | Every job is finished without reading a guide, and none needs more questions than it did before. |
+| | **Fewer things** | Every screen, question, setting and command has to show what it is for. What two things do, one does. | The screens show no more than in the plain design, and nothing that people use is lost. |
+| | **Small models** | The harder tasks with a small local model and with free ones, three rounds each. The causes of the lost tasks are repaired one at a time. | More tasks solved than each measured agent with the same model. |
+| | **Papers** | New papers on coding agents, small models, memory and testing are read; an idea becomes a small trial with numbers in [research](docs/research.md), also when it fails. | Every idea that was kept has a before and an after. |
+| | **Breaking it** | Power cuts, full disks, lost networks, hostile pages and projects, two consoles at once, many hours of work. | No lost work, no leaked secret and no wider right in any of them. |
+| | **Quick and light** | Start, first answer, memory and length of the requests are measured on an old computer too. | None is slower or larger than before the features came in. |
+| | **Clean code** | Parts that do the same are joined, files that grew too long are split, unused code goes. | A stranger finds the place of a change in minutes, and all tests stay green. |
+
 ## The best of the others, one step further
 
 What people like most in other agents, and what Anka adds to it. Each part is done when its last column

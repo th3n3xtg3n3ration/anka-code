@@ -102,7 +102,7 @@ ACTIONS: Dict[str, Action] = {
     "style": Action("/style", "", WORK, "answers: short, explain, teach, off", True),
     "shortcuts": Action("/keys", "", SHOW, ""),
     "statusline": Action("/statusline", "", SHOW, ""),
-    "theme": Action("/theme", "", WORK, "colors: name", True),
+    "theme": Action("/theme", "", WORK, "colors, mascot or look: name", True),
     "effort": Action("/effort", "", WORK, "effort: low, medium, high, off", True),
     "export": Action("/export", "", WORK, "save as Markdown"),
     "together": Action("/together", "", SHOW, "copies: names", True),

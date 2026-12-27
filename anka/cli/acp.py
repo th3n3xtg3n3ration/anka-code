@@ -257,6 +257,8 @@ class EditorEvents(AgentEvents):
                     )
                 )
             self.model = fragment
+            if self.session is not None:  # The window shows the model that really answers.
+                self._update("current_model_update", modelId=fragment)
             self._raw, self._sent = "", 0
         elif kind == "reasoning":
             self._update("agent_thought_chunk", content=_text(fragment))

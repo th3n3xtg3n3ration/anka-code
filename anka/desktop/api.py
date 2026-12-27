@@ -19,6 +19,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -79,7 +80,7 @@ from anka.desktop.review import ReviewError
 from anka.desktop.single import Keeper
 from anka.execution.checkpoint import CheckpointStore
 from anka.gateway import AIGateway
-from anka.gateway.router import FREE_MODEL, endpoint_models
+from anka.gateway.router import FREE_MODEL, endpoint_models, resolve_default_model
 from anka.models.adapters.local_ollama import list_local_models
 from anka.screen.data import ScreenData
 from anka.screen.privacy import redact
@@ -208,6 +209,18 @@ class _Project:
             command=command,
             env={**os.environ, trust.WINDOW_ENV: trust.WINDOW_RECORD},
         )
+
+
+APPEARANCES = ("system", "dark", "light")
+
+
+def personal_appearance() -> str:
+    """`appearance` from the user's own settings; the computer's look when it is missing or wrong."""
+    try:
+        choice = ConfigManager(workspace_path=config_root()).load_config().appearance
+    except Exception:  # A settings file that does not load gives the default look.
+        return "system"
+    return choice if choice in APPEARANCES else "system"
 
 
 def _personal_close() -> str:
@@ -489,6 +502,27 @@ def _attachments(given: Any) -> Tuple[List[Dict[str, Any]], List[str]]:
     return pictures, documents
 
 
+def _default_model() -> str:
+    """The model a conversation uses when none is chosen; empty when there is no way to tell."""
+    try:
+        creds = CredentialManager()
+        return resolve_default_model(creds.load_credentials())
+    except Exception:  # The row still shows something; the sheet says what is usable.
+        return ""
+
+
+def _vision(model: str) -> bool:
+    """Whether the model can see pictures, as its own adapter says. Unknown counts as no."""
+    if not model:
+        return False
+    try:
+        creds = CredentialManager()
+        adapter = AIGateway(credential_manager=creds)._make_adapter(model, creds.load_credentials())
+        return bool(adapter.capabilities().supports_vision)
+    except Exception:
+        return False
+
+
 def _usable_models() -> List[Dict[str, str]]:
     """The models the console offers, free ones first, then on this computer, your own servers and
     the paid ones of the keys you gave. Names and groups only: no key is read or shown here."""
@@ -627,6 +661,8 @@ class Api:
             "find_conversations": self._find_conversations,
             "delete_conversation": self._delete_conversation,
             "close_answer": self._close_answer,
+            "set_appearance": self._set_appearance,
+            "open_settings": self._open_settings,
             "update_state": self._update_state,
             "update_now": self._update_now,
             "restart": self._restart,
@@ -802,10 +838,59 @@ class Api:
         return {
             "texts": {key: t(english) for key, english in TEXTS.items()},
             "language": language.current(),
-            "theme": "system",
+            "appearance": personal_appearance(),
             "projects": self._summary(),
             "version": __version__,
         }
+
+    def _open_settings(self, _args: Dict[str, Any]) -> Dict[str, Any]:
+        """The user's own settings file, in the editor the computer uses for text. The page gives no path."""
+        from anka.cli import settings as file_settings
+        from anka.cli.config.manager import ConfigError
+
+        path = ConfigManager(workspace_path=config_root()).global_config_path
+        try:
+            if not path.exists():
+                file_settings.write_text(path, "")
+        except OSError as exc:
+            raise Refused(
+                t("The settings file cannot be made: {kind}", kind=type(exc).__name__)
+            ) from exc
+        except ConfigError as exc:
+            raise Refused(str(exc)) from exc
+        if os.name == "nt":
+            # Notepad is always there; a .yaml file often has no program of its own.
+            command = ["notepad", str(path)]
+        else:
+            command = (
+                ["open", "-t", str(path)] if sys.platform == "darwin" else ["xdg-open", str(path)]
+            )
+        try:
+            subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError as exc:  # No editor to open it with, as on a bare Linux.
+            raise Refused(t("Open this file yourself: {path}", path=path)) from exc
+        return {}
+
+    def _set_appearance(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """The look is the user's own setting, kept in the user's settings file; a project never sets it."""
+        from anka.cli import look_setting
+        from anka.cli import settings as file_settings
+        from anka.cli.config.manager import ConfigError
+
+        value = self._text(args, "appearance", LIMIT_SHORT)
+        if value not in APPEARANCES:
+            raise Refused(t("Known appearances: {names}", names=", ".join(APPEARANCES)))
+        path = ConfigManager(workspace_path=config_root()).global_config_path
+        try:
+            look_setting.save(path, value)
+        except (file_settings.SettingsError, ConfigError) as exc:
+            raise Refused(str(exc)) from exc
+        return {"appearance": value}
 
     def _events_call(self, _args: Dict[str, Any]) -> Dict[str, Any]:
         with self._cond:
@@ -1090,7 +1175,15 @@ class Api:
 
     def _models(self, args: Dict[str, Any]) -> Dict[str, Any]:
         record = self._conversation(args)[1] if args.get("conversation") else {}
-        return {"models": _usable_models(), "current": record.get("model", "")}
+        chosen = record.get("model", "")
+        draft = self._text(args, "model", LIMIT_SHORT) if args.get("model") else ""
+        default = _default_model()
+        return {
+            "models": _usable_models(),
+            "current": chosen,
+            "default": default,
+            "vision": _vision(chosen or draft or default),
+        }
 
     def _set_model(self, args: Dict[str, Any]) -> Dict[str, Any]:
         _, record = self._conversation(args)
@@ -1421,6 +1514,15 @@ class Api:
                 if isinstance(item, dict)
             ]
             self._emit({"type": "plan", "conversation": identity, "items": items})
+        elif kind == "current_model_update" and isinstance(update.get("modelId"), str):
+            # The model that really answers: it may differ from the one chosen (a free source took over).
+            self._emit(
+                {
+                    "type": "model",
+                    "conversation": identity,
+                    "model": update["modelId"][:LIMIT_SHORT],
+                }
+            )
         elif kind == "current_mode_update" and isinstance(update.get("currentModeId"), str):
             mode = update["currentModeId"]
             self._emit({"type": "mode", "conversation": identity, "mode": mode})
