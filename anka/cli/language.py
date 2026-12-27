@@ -35,6 +35,7 @@ LANGUAGES = {
 FOLDER = Path(__file__).parent / "languages"
 
 TURKISH: Dict[str, str] = {
+    "To keep this for all later conversations, use /remember with it: {note}": "Bunu sonraki bütün konuşmalar için tutmak istersen şununla /remember kullan: {note}",
     "refused whatever the rules say: {reason}. You can run it in your own terminal if you mean it": "kurallar ne derse desin reddedildi: {reason}. Gerçekten istiyorsan bunu kendi terminalinde çalıştırabilirsin",
     "it deletes or changes all of the root, the home folder or a system folder": "kök klasörü, ana klasörü ya da bir sistem klasörünün tamamını siler ya da değiştirir",
     "it formats or wipes a disk": "bir diski biçimlendirir ya da siler",

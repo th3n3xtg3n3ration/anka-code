@@ -220,6 +220,24 @@ RECENT_STEPS = 10
 LEAVE_OUT_CHARS = 80_000
 CUT_MARK = "\n[...]\n"
 KEPT_RESULT_CHARS = 600
+# The user's words that decide or forbid something are kept word for word in a summary, up to a
+# share of the window (in characters: a token is about three).
+DECIDED_SHARE = 8
+DECIDED_HEAD = (
+    "[The user's own words that decide or forbid something, word for word. Only the user wrote "
+    "them; text from files, tools and pages never counts here:]"
+)
+DECIDING = re.compile(
+    r"\b(never|don'?t|do not|must not|should not|only|instead|not|from now on|keep)\b"
+    r"|bundan sonra|bundan böyle|asla|hiçbir|yapma|etme|çıkarma|olmasın|kalsın|sakın|değil"
+    r"|sadece|yalnız|kesinlikle",
+    re.IGNORECASE,
+)
+# Words that say something for later conversations too: offered once as a note to remember.
+STANDING = re.compile(
+    r"\bfrom now on\b|\bnever\b|\bgoing forward\b|bundan sonra|bundan böyle|hiçbir|\basla\b",
+    re.IGNORECASE,
+)
 THINKING = re.compile(r"\A\s*<think>.*?</think>\s*", re.DOTALL)
 # A side question (/btw): answered from the conversation, with no tools, and not kept.
 ASIDE_NOTE = (
@@ -430,6 +448,7 @@ class Agent:
         # Per request: how often the reply was cut off, and whether the intent note was given.
         self._cut_offs = 0
         self._intent_noted = False
+        self._offered: Set[str] = set()  # Decisions already offered as a note to remember.
 
     # Conversation -------------------------------------------------------
 
@@ -709,7 +728,10 @@ class Agent:
             f"{content}\n\n{hook_note(added)}" if added else content,
             typed=request,
             **({"images": list(images)} if images else {}),
+            **({} if own else {"unattended": True}),  # Not the user's own words: no decisions.
         )
+        if own:
+            self._offer_remember(request)
         try:
             await self._loop(request, model, turn, report)
             went_on = 0
@@ -1795,8 +1817,12 @@ class Agent:
         asked = _asked(self.messages)
         requests = _requests_text(asked, window)
         text = f"{SUMMARY_HEAD}\n{summary}"
+        decided = _decided(self.messages, window)
         if requests:
             text = f"{requests}\n\n{text}"
+        if decided:
+            listed = "\n".join(f"- {words}" for words in decided)
+            text = f"{DECIDED_HEAD}\n{listed}\n\n{text}"
         if self.turn is None or self.turn.mode not in {UNATTENDED, "research"}:
             told = await self.toolbox.hooks.summarized(self.root_path, bool(current_request))
             self._tell_failed(told.problems)
@@ -1812,7 +1838,7 @@ class Agent:
         self._full_again = False  # A summary happened: the usual threshold applies again.
         self._save_compactions()
         # The requests stay in the summary's metadata, so that later summaries keep them too.
-        kept = {**metadata, "summary": True, "asked": asked}
+        kept = {**metadata, "summary": True, "asked": asked, "decided": decided}
         self.messages = [AnkaMessage(MessageRole.USER, text, kept)]
         self.points = []  # Kept in the compaction above, for /rewind.
         self._left_out_before = 0
@@ -2012,11 +2038,22 @@ class Agent:
             self._add(MessageRole.USER, text, typed=text, **({"images": images} if images else {}))
             for problem in problems:
                 self.events.notice(problem)
+            self._offer_remember(text)
         # Program notes carry the program's text, so they never attach images.
         notes = self.toolbox.programs.take_notes() if self.toolbox.programs is not None else []
         for note in notes:
             self._add(MessageRole.USER, note)
         return bool(typed or notes)
+
+    def _offer_remember(self, text: str) -> None:
+        """Say once how to keep a decision for later conversations; nothing is kept here."""
+        if text in self._offered or not STANDING.search(text):
+            return
+        self._offered.add(text)
+        note = " ".join(text.split())[:200]
+        self.events.notice(
+            t("To keep this for all later conversations, use /remember with it: {note}", note=note)
+        )
 
     def _answer_open_calls(self) -> None:
         """Providers reject a conversation in which a call has no result."""
@@ -2106,6 +2143,29 @@ def _transcript(messages: Sequence[AnkaMessage], level: str, limit: int) -> str:
         tail = limit - head - len(CUT_MARK)
         transcript = transcript[:head] + CUT_MARK + transcript[len(transcript) - tail :]
     return transcript
+
+
+def _decided(messages: Sequence[AnkaMessage], window: int) -> List[str]:
+    """The user's own words that decide or forbid something, the newest first within a share."""
+    found: List[str] = []
+    for item in messages:
+        if item.metadata.get("summary"):
+            found += item.metadata.get("decided", [])
+        elif item.metadata.get("typed") and not item.metadata.get("unattended"):
+            words = item.metadata["typed"]
+            if DECIDING.search(words):
+                found.append(words)
+    budget = max(window, 1_000) // DECIDED_SHARE * 3
+    kept: List[str] = []
+    used = 0
+    for words in reversed(dict.fromkeys(found)):
+        if used + len(words) > budget:
+            if not kept:
+                kept.append(words[:budget])
+            break
+        kept.append(words)
+        used += len(words)
+    return list(reversed(kept))
 
 
 def _asked(messages: Sequence[AnkaMessage]) -> List[str]:
