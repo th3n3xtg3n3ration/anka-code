@@ -820,6 +820,8 @@ class Agent:
                 f"{self.background.running()} agents already work in the background; "
                 "wait for one to finish, or ask without wait"
             )
+        if left is not None:  # The agent itself and the helpers at work spend from it too.
+            left /= self.background.running() + 2
         item = self.background.start(
             agent.name, self._helper_later(agent, task, model, report, left)
         )
