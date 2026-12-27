@@ -2133,10 +2133,15 @@ step shows the page again, with new numbers.
   Only a site you allowed is loaded; a link or redirect to another site is not loaded, and the
   model is told which address it was. It must ask for that address with `open`, and you are asked.
 - A page of the project, or of this computer, needs no question to look at, as before.
+- Plain `http://` addresses do not load yet; `https://` addresses do.
 - A click that may send, buy, pay, delete, upload, download or sign in is asked about every time,
   also in the freest mode, in English and in the eleven languages Anka speaks. So is a button of a
   form on a site, and a click on something without a name. Plan and review modes only read.
   Unattended runs click only what cannot send, buy or delete, and never type into a site.
+- A site's own scripts, pictures and styles may come from other public hosts; they load through
+  Anka's own proxy, which checks every name's address and refuses any address on this computer or
+  a private network. Opening another site as the page is held, and a form that sends is asked
+  about before its click. Enter in a search box is not asked about; Enter in another form is.
 - Text typed into a site must be words you wrote in this conversation. Any other text is asked
   about with the site's name and the whole text. A saved secret, or something shaped like a key,
   is never typed into a site.
