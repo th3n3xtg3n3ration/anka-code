@@ -20,7 +20,7 @@ What Anka Code cannot do yet, or where you should be careful. Version 0.38.
 | Own agents | They advise and cannot change files. `tools` in files made for other programs is ignored. |
 | GitHub | `anka issue` needs the GitHub CLI and works with the remote `origin`. `anka ci` reads GitHub Actions only, not checks of other services. |
 | `anka screen` | Read-only: approvals and changes stay in the terminal. A rename shows as one deleted and one new file. |
-| Anka Desktop | Tried on macOS only. It shows what happened since the window was opened; earlier conversations are in the console. Linux needs GTK or Qt. |
+| Anka Desktop | Tried on macOS only. It shows what happened since the window was opened; earlier conversations are in the console. Linux needs GTK or Qt. The window is one column and is 420 px wide at least; the layout was checked at 420 and 1120 px in both looks, not in a real window on Windows or Linux. Settings are not in the window yet: change them in the console. A text sent while Anka works waits for the turn to end and then goes. |
 | Another way | `/fork` rebuilds the files of a request from the checkpoints. A file that changed by hand or by a command after a recorded change is named and asked about; a file no checkpoint ever touched is taken as it is now. Only the 50 latest requests keep their checkpoints; an older request refuses. Ignored files, symbolic links and submodules are not copied, and `/fork` works from the top folder of the project only. A copy of a copy is not made. |
 | Plugins | Hooks and MCP servers of a plugin are left out and named. The download from Git has no size limit of its own; the plugin itself has. |
 | Language servers | They must be installed already. Not on Windows, whose sandbox runs only Python tests. |
