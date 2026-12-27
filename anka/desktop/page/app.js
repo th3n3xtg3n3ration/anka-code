@@ -116,6 +116,45 @@
     element.hidden = !text
   }
 
+  // One quiet line for the window's own questions: closing with work running, a newer version.
+  const hideNote = () => {
+    $('window-note').hidden = true
+  }
+  const showNote = (text, actions = []) => {
+    $('note-text').textContent = text || ''
+    const buttons = actions.map(([label, handler]) => {
+      const button = node('button', { type: 'button', class: 'btn', text: label })
+      button.addEventListener('click', () => {
+        hideNote()
+        handler()
+      })
+      return button
+    })
+    $('note-actions').replaceChildren(...buttons)
+    $('window-note').hidden = !text
+  }
+  const askClose = () =>
+    showNote(t('close_ask_text'), [
+      [t('keep_go'), () => call('close_answer', { choice: 'keep' })],
+      [t('stop_go'), () => call('close_answer', { choice: 'stop' })],
+      [t('cancel_go'), () => call('close_answer', { choice: 'cancel' })],
+    ])
+  const runUpdate = async () => {
+    showNote(t('update_running'))
+    const answer = await call('update_now')
+    if (!answer.ok) showNote(answer.error, [[t('dismiss_go'), () => {}]])
+  }
+  const updateDone = (event) =>
+    showNote(
+      event.text || t('update_failed'),
+      event.ok
+        ? [
+            [t('restart_go'), () => call('restart')],
+            [t('dismiss_go'), () => {}],
+          ]
+        : [[t('dismiss_go'), () => {}]],
+    )
+
   const translate = () => {
     for (const element of document.querySelectorAll('[data-t]')) {
       element.textContent = t(element.dataset.t)
@@ -224,6 +263,19 @@
   const handle = (event) => {
     if (event.type === 'changed') {
       changed.add(event.root)
+      return
+    }
+    if (event.type === 'projects') {
+      state.projects = event.projects || []
+      for (const entry of state.projects) changed.add(entry.root)
+      return
+    }
+    if (event.type === 'close_ask') {
+      askClose()
+      return
+    }
+    if (event.type === 'update_done') {
+      updateDone(event)
       return
     }
     if (event.type === 'mode') {
@@ -2967,6 +3019,13 @@
     await Promise.all(state.projects.map((entry) => refresh(entry.root)))
     if (state.projects.length) state.selected = firstSelection(state.projects[0].root)
     await Promise.all(state.projects.map((entry) => checkTrust(entry.root)))
+    const newer = await call('update_state')
+    if (newer.ok && newer.newer) {
+      showNote(newer.newer, [
+        [t('update_go'), runUpdate],
+        [t('dismiss_go'), () => {}],
+      ])
+    }
     $('body').replaceChildren()
     render()
     pump()

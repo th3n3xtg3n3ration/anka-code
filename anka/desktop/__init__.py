@@ -16,6 +16,7 @@ from typing import Optional
 from anka.cli import language
 from anka.cli.language import t
 from anka.desktop.install import install_command
+from anka.desktop.single import Keeper
 
 
 class DesktopError(RuntimeError):
@@ -30,10 +31,13 @@ def run(folder: Optional[Path] = None) -> None:
         command = " ".join(shlex.quote(part) for part in install_command())
         hint = t("Anka Desktop needs pywebview. Install it with: {command}", command=command)
         raise DesktopError(hint) from exc
+    from anka.desktop import single
     from anka.desktop.api import Api
     from anka.desktop.page import render
 
     language.load()
+    if single.ask_shown(str(folder) if folder is not None else ""):
+        return  # The window that is open came back; a second one would only compete with it.
     api = Api(folder=folder)
     window = webview.create_window(
         "Anka Desktop",
@@ -44,12 +48,22 @@ def run(folder: Optional[Path] = None) -> None:
         min_size=(900, 600),
     )
     api._window = window  # Set after creation: pywebview needs the api to make the window.
+    # pywebview lets the window close unless this returns False: work may go on hidden.
+    window.events.closing += api.on_closing
+    keeper = Keeper(api.show)
+    try:
+        keeper.start()
+        api._keeper = keeper
+    except OSError:
+        pass  # Without the lock a second start opens a second window: the old behaviour.
+    api.watch_idle()
     try:
         webview.start()
     except webview.errors.WebViewException as exc:  # Linux without GTK or Qt, for one.
         raise DesktopError(str(exc)) from exc
     finally:
         api._shutdown()
+        keeper.stop()
 
 
 __all__ = ["DesktopError", "run"]

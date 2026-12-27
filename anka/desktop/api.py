@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import binascii
 import difflib
+import io
 import json
 import logging
 import os
@@ -20,6 +21,7 @@ import signal
 import subprocess
 import tempfile
 import threading
+import time
 import uuid
 import webbrowser
 from collections import deque
@@ -28,6 +30,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlsplit
+
+from rich.console import Console
 
 from anka import __version__
 from anka.agent import point, trust
@@ -59,8 +63,9 @@ from anka.agent.specs import (
     set_sentence,
     spec_map,
 )
-from anka.cli import language, together
+from anka.cli import language, notify, together, update
 from anka.cli import worktree as worktrees
+from anka.cli.config.manager import ConfigManager
 from anka.cli.credentials import CredentialManager
 from anka.cli.language import t
 from anka.cli.worktree import WorktreeError
@@ -70,6 +75,7 @@ from anka.desktop import copies as copy_view
 from anka.desktop import review
 from anka.desktop.client import STOP_WAIT_SECONDS, AcpClient, EngineError, anka_command
 from anka.desktop.review import ReviewError
+from anka.desktop.single import Keeper
 from anka.execution.checkpoint import CheckpointStore
 from anka.gateway import AIGateway
 from anka.gateway.router import FREE_MODEL, endpoint_models
@@ -81,6 +87,10 @@ from anka.workspace import atomic_write, config_root
 logger = logging.getLogger("anka.desktop.api")
 
 EVENT_WAIT_SECONDS = 20.0
+# A window hidden with no work running ends after this long without being opened again.
+IDLE_SECONDS = 600.0
+IDLE_STEP_SECONDS = 5.0
+CLOSE_CHOICES = ("keep", "stop", "cancel")
 EVENT_LIMIT = 2_000
 LIMIT_TEXT = 20_000
 LIMIT_SHORT = 200
@@ -194,6 +204,15 @@ class _Project:
             command=command,
             env={**os.environ, trust.WINDOW_ENV: trust.WINDOW_RECORD},
         )
+
+
+def _personal_close() -> str:
+    """`desktop_close` from the user's own settings, never from a project's."""
+    try:
+        choice = ConfigManager(workspace_path=config_root()).load_config().desktop_close
+    except Exception:  # A settings file that does not load asks, as the default does.
+        return "ask"
+    return choice if choice in ("ask", "keep", "stop") else "ask"
 
 
 def _end(process: subprocess.Popen) -> None:
@@ -537,6 +556,12 @@ class Api:
         self._asks: Dict[str, _Ask] = {}
         self._last_together: Dict[str, Any] = {}  # main folder -> the last check of its copies.
         self._closed = False
+        # Hidden by "keep working": the work goes on, and the window comes back when asked for.
+        self._hidden = False
+        self._leaving = False
+        self._seen = time.monotonic()  # When the window was last shown, or work last ended.
+        self._updating = False
+        self._keeper: Optional[Keeper] = None  # Set by run(): answers `anka desktop` starts.
         self._methods: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
             "start": self._start,
             "events": self._events_call,
@@ -582,6 +607,10 @@ class Api:
             "set_model": self._set_model,
             "find_conversations": self._find_conversations,
             "delete_conversation": self._delete_conversation,
+            "close_answer": self._close_answer,
+            "update_state": self._update_state,
+            "update_now": self._update_now,
+            "restart": self._restart,
         }
         for path in _remembered():
             if os.path.isdir(path):
@@ -740,6 +769,7 @@ class Api:
         """Called when the window closes: every engine and spec run ends with it."""
         with self._cond:
             projects = list(self._projects.values())
+            self._projects.clear()
             self._closed = True
             self._cond.notify_all()
         for project in projects:
@@ -771,6 +801,161 @@ class Api:
             while len(self._events) > EVENT_LIMIT:
                 self._events.popleft()
             self._cond.notify_all()
+            hidden = self._hidden
+        if hidden:
+            self._tell(event)
+
+    def _tell(self, event: Dict[str, Any]) -> None:
+        """While hidden, give the notice the console gives when a job waits or ends."""
+        kind = event.get("type")
+        if kind not in ("approval", "finished", "failed"):
+            return
+        with self._cond:
+            if kind != "approval":
+                self._seen = time.monotonic()
+            root = next(
+                (
+                    project.root
+                    for project in self._projects.values()
+                    if event.get("conversation") in project.conversations
+                ),
+                Path.home(),
+            )
+        notifier = notify.Notifier("desktop", root)
+        if kind == "approval":
+            notifier.window_needs_you()
+        elif kind == "failed":
+            notifier.window_ended(notify.Result("error"))
+        else:
+            reason = event.get("reason")
+            notifier.window_ended(notify.DONE if reason == "end_turn" else notify.Result("stopped"))
+
+    # The window: closing, hiding and coming back ---------------------------
+
+    def working(self) -> bool:
+        """Whether an engine conversation or a spec run is still doing or waiting for something."""
+        with self._cond:
+            return any(
+                project.runs
+                or any(record["state"] in WORKING for record in project.conversations.values())
+                for project in self._projects.values()
+            )
+
+    def on_closing(self) -> bool:
+        """Asked by the window before it closes: True lets it close, False keeps it open."""
+        if self._leaving or not self.working():
+            return True
+        choice = _personal_close()
+        if choice == "stop":
+            self._leave(close_window=False)  # The window is closing already: it must not be asked.
+            return True
+        if choice == "keep":
+            self._keep()
+            return False
+        self._emit({"type": "close_ask"})
+        return False
+
+    def _close_answer(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        choice = self._text(args, "choice", LIMIT_SHORT)
+        if choice not in CLOSE_CHOICES:
+            raise Refused(t("Choose keep, stop or cancel"))
+        if choice == "keep":
+            self._keep()
+        elif choice == "stop":
+            self._leave()
+        return {}
+
+    def _keep(self) -> None:
+        """Hide the window; the work goes on in the engines."""
+        with self._cond:
+            self._hidden = True
+            self._seen = time.monotonic()
+        if self._window is not None:
+            self._window.hide()
+
+    def show(self, folder: str = "") -> None:
+        """Show the window again, for `anka desktop` in another start; it may open a folder."""
+        with self._cond:
+            if self._leaving:
+                return
+            self._hidden = False
+            self._seen = time.monotonic()
+        if folder and os.path.isabs(folder) and os.path.isdir(folder):
+            self._open(Path(folder))
+            self._emit({"type": "projects", "projects": self._summary()})
+        if self._window is not None:
+            self._window.show()
+
+    def watch_idle(self, limit: float = IDLE_SECONDS, step: float = IDLE_STEP_SECONDS) -> None:
+        """Start the thread that ends a hidden window once its work is over and nobody came back."""
+        threading.Thread(
+            target=self._idle, args=(limit, step), name="anka-desktop-idle", daemon=True
+        ).start()
+
+    def _idle(self, limit: float, step: float) -> None:
+        while not self._closed:
+            time.sleep(step)
+            with self._cond:
+                due = self._hidden and time.monotonic() - self._seen >= limit
+            if due and not self.working():
+                self._leave()
+                return
+
+    def _leave(self, restart: bool = False, close_window: bool = True) -> None:
+        """End everything: stop the runs and engines, and close the window unless it is closing."""
+        with self._cond:
+            if self._leaving:
+                return
+            self._leaving = True
+        self._shutdown()
+        if self._keeper is not None:
+            self._keeper.stop()  # Before a restart starts the next window.
+        if restart:
+            subprocess.Popen(
+                anka_command("desktop"),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        if close_window and self._window is not None:
+            self._window.destroy()
+
+    # Updates: the same code as `anka update`, pressed by the user ----------
+
+    def _update_state(self, _args: Dict[str, Any]) -> Dict[str, Any]:
+        """A newer version that the daily look found, as the console's line says it."""
+        return {"newer": update.notice(update.personal_setting())}
+
+    def _update_now(self, _args: Dict[str, Any]) -> Dict[str, Any]:
+        with self._cond:
+            if self._updating:
+                raise Refused(t("The update is already running"))
+            if self.working():
+                raise Refused(t("Work is still running: update when it is done"))
+            self._updating = True
+        threading.Thread(target=self._run_update, name="anka-desktop-update", daemon=True).start()
+        return {}
+
+    def _run_update(self) -> None:
+        output = io.StringIO()
+        console = Console(file=output, width=100, color_system=None, force_terminal=False)
+        try:
+            code = update.update(console)
+        except Exception:  # The page shows that it failed; the reason is in the console log.
+            logger.debug("update failed", exc_info=True)
+            code = 1
+        finally:
+            with self._cond:
+                self._updating = False
+        text = output.getvalue().strip()[:LIMIT_TEXT]
+        self._emit({"type": "update_done", "ok": code == 0, "text": text})
+
+    def _restart(self, _args: Dict[str, Any]) -> Dict[str, Any]:
+        if self.working():
+            raise Refused(t("Work is still running: restart when it is done"))
+        self._leave(restart=True)
+        return {}
 
     # Conversations ---------------------------------------------------------
 

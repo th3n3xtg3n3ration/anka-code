@@ -929,6 +929,18 @@ the budget and the hiding of secrets work as in the console. Undo is the console
 Spec runs are `anka spec run`. The folders you open are remembered in the Anka folder; a
 folder that no longer exists is dropped. In the console, `/desktop` opens the window too.
 
+Closing the window while work runs asks once: **Keep working** hides the window and the work
+goes on; **Stop it** ends the work; **Cancel** keeps the window open. The choice is kept as
+`desktop_close` (`ask`, `keep` or `stop`) in your own settings, never in a project's. A hidden
+window tells you by a system notice when a job needs you or ends, and it ends by itself ten
+minutes after the work is over if nobody opened it again. Running `anka desktop` while a window
+is open shows that window (and opens the folder you gave) instead of a second one. The window
+is hidden, not in a tray: no tray icon is made.
+
+When the daily check knows a newer version, the window shows one line with **Update**. It runs
+the same code as `anka update`, is refused while work runs, and then offers **Restart**. Nothing
+updates by itself.
+
 ### Pictures and PDF files
 
 Drop a picture or a PDF into the box, paste one, or use **Attach file**. Each one shows as a chip that
