@@ -218,6 +218,48 @@ RECENT_STEPS = 10
 LEAVE_OUT_CHARS = 80_000
 CUT_MARK = "\n[...]\n"
 KEPT_RESULT_CHARS = 600
+# A message typed while Anka works is read with what a short one points to: the last answer and
+# the open request, each cut, so that a small model with a shorter history still knows them.
+POINTS_BACK_WORDS = 12
+POINTS_BACK_CHARS = 300
+POINTING_START = frozenset(
+    (
+        "no not why but then and also so yes ok okay that those this it again show add remove "
+        "hayır hayir evet neden niye ama peki bunu onu şunu bunları onları hepsini hepsi bir "
+        "ayrıca yani o bu şu göster ekle çıkar tamam"
+    ).split()
+)
+MID_WORK_NOTE = (
+    "[Note: the user wrote this while you were working. Answer it in one or two sentences "
+    "first, then go on with the open work. If it changes the work, say so and change the plan.]"
+)
+POINTS_BACK_NOTE = (
+    "[Note: a short message may point back to these. Your last answer: {answer}\n"
+    "The open request: {request}]"
+)
+# Once, when the model ends without the work done: the request may still be open.
+OPEN_REMINDER = (
+    "[Note: the user's earlier request may still be open: {request}\n"
+    "If it is done, say so in one line. If not, go on with it now.]"
+)
+# The user's words that decide or forbid something are kept word for word in a summary, up to a
+# share of the window (in characters: a token is about three).
+DECIDED_SHARE = 8
+DECIDED_HEAD = (
+    "[The user's own words that decide or forbid something, word for word. Only the user wrote "
+    "them; text from files, tools and pages never counts here:]"
+)
+DECIDING = re.compile(
+    r"\b(never|don'?t|do not|must not|should not|only|instead|not|from now on|keep)\b"
+    r"|bundan sonra|bundan böyle|asla|hiçbir|yapma|etme|çıkarma|olmasın|kalsın|sakın|değil"
+    r"|sadece|yalnız|kesinlikle",
+    re.IGNORECASE,
+)
+# Words that say something for later conversations too: offered once as a note to remember.
+STANDING = re.compile(
+    r"\bfrom now on\b|\bnever\b|\bgoing forward\b|bundan sonra|bundan böyle|hiçbir|\basla\b",
+    re.IGNORECASE,
+)
 THINKING = re.compile(r"\A\s*<think>.*?</think>\s*", re.DOTALL)
 # A side question (/btw): answered from the conversation, with no tools, and not kept.
 ASIDE_NOTE = (
@@ -415,6 +457,8 @@ class Agent:
         # Per request: how often the reply was cut off, and whether the intent note was given.
         self._cut_offs = 0
         self._intent_noted = False
+        self._typed_now = False  # Whether the last take of messages had some.
+        self._offered: Set[str] = set()  # Decisions already offered as a note to remember.
 
     # Conversation -------------------------------------------------------
 
@@ -692,7 +736,10 @@ class Agent:
             f"{content}\n\n{hook_note(added)}" if added else content,
             typed=request,
             **({"images": list(images)} if images else {}),
+            **({"said": True} if own else {}),
         )
+        if own:
+            self._offer_remember(request)
         try:
             await self._loop(request, model, turn, report)
             went_on = 0
@@ -1039,10 +1086,13 @@ class Agent:
         lints, linted_revision = 0, -1
         plays_at_start, played_asked, kept_at = self.toolbox.page_plays, False, -1
         kept_sent: Set[str] = set()
+        # A message typed meanwhile was answered, but the work may still be open.
+        answered_meanwhile = reminded_open = False
         for step in range(self.max_steps):
             if step == self.max_steps - 1:
                 self._add(MessageRole.USER, LAST_STEP_NOTE)
-            self._take_messages()
+            self._take_messages(request)
+            answered_meanwhile = answered_meanwhile or self._typed_now
             self._take_helpers()
             await self._compact_if_needed(model, request, report)
             response = await self._request(model, report)
@@ -1065,6 +1115,7 @@ class Agent:
                 self.events.message(text)
 
             if calls:
+                answered_meanwhile = False
                 early = await self._ask_together(calls, turn, model)
                 pictures: List[Dict[str, str]] = []
                 stuck = False
@@ -1124,7 +1175,14 @@ class Agent:
                     )
                 continue
 
-            if self._take_messages():
+            if self._take_messages(request):
+                answered_meanwhile = answered_meanwhile or self._typed_now
+                continue
+            if answered_meanwhile and not reminded_open:
+                reminded_open = True
+                self._add(
+                    MessageRole.USER, OPEN_REMINDER.format(request=request[:POINTS_BACK_CHARS])
+                )
                 continue
             if not text and not nudged:
                 nudged = True
@@ -1695,8 +1753,12 @@ class Agent:
         asked = _asked(self.messages)
         requests = _requests_text(asked, window)
         text = f"{SUMMARY_HEAD}\n{summary}"
+        decided = _decided(self.messages, window)
         if requests:
             text = f"{requests}\n\n{text}"
+        if decided:
+            listed = "\n".join(f"- {words}" for words in decided)
+            text = f"{DECIDED_HEAD}\n{listed}\n\n{text}"
         if self.turn is None or self.turn.mode not in {UNATTENDED, "research"}:
             told = await self.toolbox.hooks.summarized(self.root_path, bool(current_request))
             self._tell_failed(told.problems)
@@ -1712,7 +1774,7 @@ class Agent:
         self._full_again = False  # A summary happened: the usual threshold applies again.
         self._save_compactions()
         # The requests stay in the summary's metadata, so that later summaries keep them too.
-        kept = {**metadata, "summary": True, "asked": asked}
+        kept = {**metadata, "summary": True, "asked": asked, "decided": decided}
         self.messages = [AnkaMessage(MessageRole.USER, text, kept)]
         self.points = []  # Kept in the compaction above, for /rewind.
         self._left_out_before = 0
@@ -1904,19 +1966,55 @@ class Agent:
             is_error=failed,
         )
 
-    def _take_messages(self) -> bool:
+    def _take_messages(self, request: str = "") -> bool:
         """Add what the user typed meanwhile; return whether there was anything."""
         typed = self.events.take_messages()
+        self._typed_now = bool(typed)
         for text in typed:
             images, problems = find_images(text, self.root_path)
-            self._add(MessageRole.USER, text, typed=text, **({"images": images} if images else {}))
+            self._add(
+                MessageRole.USER,
+                text,
+                typed=text,
+                said=True,
+                **({"images": images} if images else {}),
+            )
             for problem in problems:
                 self.events.notice(problem)
+            self._offer_remember(text)
+        if typed:
+            self._add(MessageRole.USER, MID_WORK_NOTE)
+            if request and any(points_back(text) for text in typed):
+                answer = next(
+                    (
+                        item.content.strip()
+                        for item in reversed(self.messages)
+                        if item.role is MessageRole.ASSISTANT and item.content.strip()
+                    ),
+                    "",
+                )
+                self._add(
+                    MessageRole.USER,
+                    POINTS_BACK_NOTE.format(
+                        answer=answer[:POINTS_BACK_CHARS],
+                        request=request[:POINTS_BACK_CHARS],
+                    ),
+                )
         # Program notes carry the program's text, so they never attach images.
         notes = self.toolbox.programs.take_notes() if self.toolbox.programs is not None else []
         for note in notes:
             self._add(MessageRole.USER, note)
         return bool(typed or notes)
+
+    def _offer_remember(self, text: str) -> None:
+        """Say once how to keep a decision for later conversations; nothing is kept here."""
+        if text in self._offered or not STANDING.search(text):
+            return
+        self._offered.add(text)
+        note = " ".join(text.split())[:200]
+        self.events.notice(
+            t("To keep this for all later conversations, use /remember with it: {note}", note=note)
+        )
 
     def _answer_open_calls(self) -> None:
         """Providers reject a conversation in which a call has no result."""
@@ -2006,6 +2104,36 @@ def _transcript(messages: Sequence[AnkaMessage], level: str, limit: int) -> str:
         tail = limit - head - len(CUT_MARK)
         transcript = transcript[:head] + CUT_MARK + transcript[len(transcript) - tail :]
     return transcript
+
+
+def points_back(text: str) -> bool:
+    """Whether a message typed during work is short, or begins like an answer to the last one."""
+    words = text.split()
+    first = words[0].lower().strip(".,!?:;") if words else ""
+    return len(words) < POINTS_BACK_WORDS or first in POINTING_START
+
+
+def _decided(messages: Sequence[AnkaMessage], window: int) -> List[str]:
+    """The user's own words that decide or forbid something, the newest first within a share."""
+    found: List[str] = []
+    for item in messages:
+        if item.metadata.get("summary"):
+            found += item.metadata.get("decided", [])
+        elif item.metadata.get("said"):
+            words = item.metadata.get("typed") or item.content
+            if DECIDING.search(words):
+                found.append(words)
+    budget = max(window, 1_000) // DECIDED_SHARE * 3
+    kept: List[str] = []
+    used = 0
+    for words in reversed(dict.fromkeys(found)):
+        if used + len(words) > budget:
+            if not kept:
+                kept.append(words[:budget])
+            break
+        kept.append(words)
+        used += len(words)
+    return list(reversed(kept))
 
 
 def _asked(messages: Sequence[AnkaMessage]) -> List[str]:
