@@ -69,6 +69,7 @@ What do you want to do?
 **Give Anka more to read and use**
 
 - [PDF files](#pdf-files)
+- [Word, Excel, PowerPoint and notebooks](#word-excel-powerpoint-and-notebooks)
 - [Pictures](#pictures)
 - [Web search](#web-search)
 - [MCP servers](#mcp-servers)
@@ -1715,6 +1716,18 @@ deleted; you can delete the folder at any time.
 Name a PDF file in your request, such as `@spec.pdf` or a path outside the project, and
 its text comes along, up to about 60,000 characters. Anka reads longer ones page by page
 if they are in the project. Scanned pages without text cannot be read.
+
+## Word, Excel, PowerPoint and notebooks
+
+Name a `.docx`, `.xlsx` or `.pptx` file in your request, as with a PDF, and its text comes
+along: Word headings, lists and tables; per Excel sheet the cells with their addresses and
+formulas; per PowerPoint slide the title, the text and the notes. Office files are read only:
+Anka says so when asked to change one. In Anka Desktop you can drop them on the box.
+
+A Jupyter notebook (`.ipynb`) is read as its cells, with numbers, sources and short text outputs,
+and changed there: Anka edits a cell, or adds new ones after it. You see the cells in the diff, not
+the JSON. A changed code cell loses its outputs, which the diff shows as well, and the rest of the
+file stays as it was. Undo works as for any file.
 
 ## Pictures
 

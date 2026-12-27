@@ -125,7 +125,7 @@ def _run_page_script() -> dict:
 def test_files_are_kept_only_when_they_are_pictures_or_pdfs_and_shown_as_chips():
     out = _run_page_script()
     assert out["afterChoice"]["files"] == ["shot.png", "spec"]
-    assert out["afterChoice"]["error"] == "notes.txt is not a picture or a PDF"
+    assert out["afterChoice"]["error"] == "notes.txt is not a picture, a PDF or an Office file"
     assert out["chips"] == ["shot.png", "spec"]
     assert out["hiddenBox"] is False
     assert out["removeLabel"] == "Remove shot.png"

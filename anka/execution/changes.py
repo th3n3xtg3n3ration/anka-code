@@ -7,7 +7,7 @@ from __future__ import annotations
 import difflib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Tuple
 
 # Files that decide which tests run, and how.
 TEST_SETTINGS = {
@@ -30,6 +30,8 @@ class FileChange:
     after: Optional[bytes]
     # Permissions of a new file; an existing one keeps its own.
     mode: int = 0o644
+    # What the diff shows, when the file's bytes are not what a person reads (a notebook).
+    readable: Optional[Tuple[str, str]] = None
 
     @staticmethod
     def _text(data: Optional[bytes]) -> str:
@@ -87,9 +89,10 @@ def as_patch(changes: Sequence[FileChange]) -> str:
             lines.append(f"Binary files a/{path} and b/{path} differ\n")
         else:
             # Split at \n only, as Git does; form feeds and the like are content.
+            old_text, new_text = change.readable or (change.original, change.content)
             body = difflib.unified_diff(
-                _lines(change.original),
-                _lines(change.content),
+                _lines(old_text),
+                _lines(new_text),
                 "/dev/null" if change.before is None else f"a/{path}",
                 "/dev/null" if change.after is None else f"b/{path}",
             )
