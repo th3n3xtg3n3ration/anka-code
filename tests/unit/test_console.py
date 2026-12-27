@@ -416,7 +416,8 @@ async def test_a_whole_session_by_keyboard(live_shell):
     assert "be brief" in sent
     text = shell.output.getvalue()
     assert "Create made.txt  +1" in text and "All done." in text
-    assert shell.screen.status().hint == "/undo takes it back"
+    # The grey line after the answer says what changed; the box has no hint of its own now.
+    assert "made.txt +1 -0" in text.splitlines()[-2]
 
     pipe.send_text("/undo\r")
     await until(lambda: not Path("made.txt").exists())
@@ -560,7 +561,10 @@ async def test_looks_are_tried_on_before_choosing(live_shell):
     shell, pipe = live_shell, live_shell.pipe
     running = asyncio.ensure_future(shell.screen.run(shell._serve))
     await asyncio.sleep(0.1)
-    for last_key, expected in (("\x1b", ("kor", "yavru")), ("\r", ("safak", "kanat"))):
+    for last_key, expected in (
+        ("\x1b", ("kor", "yavru", "system")),
+        ("\r", ("safak", "kanat", "system")),
+    ):
         pipe.send_text("/theme\r")
         await until(lambda: shell.screen.menu is not None)
         await asyncio.sleep(0.3)
@@ -571,15 +575,19 @@ async def test_looks_are_tried_on_before_choosing(live_shell):
         await asyncio.sleep(0.3)
         pipe.send_text("\x1b[B")
         await until(lambda: LOOK.mascot == "kanat")
+        if last_key == "\r":  # The third menu asks for the look; Enter keeps the one in force.
+            pipe.send_text("\r")
+            await until(lambda: shell.screen.menu and "look" in shell.screen.menu.title.lower())
+            await asyncio.sleep(0.3)
         pipe.send_text(last_key)
         await until(lambda: shell._work is None and shell.screen.menu is None)
-        assert (LOOK.theme, LOOK.mascot) == expected
+        assert (LOOK.theme, LOOK.mascot, LOOK.appearance) == expected
     pipe.send_text("\x04")
     await asyncio.wait_for(running, 5)
 
 
 @pytest.mark.parametrize("width", [60, 92, 140])
-def test_the_header_shows_the_whole_model_name(tmp_path, width):
+def test_the_header_is_one_line_with_the_folder_and_branch(tmp_path, width):
     folder = tmp_path / ("a-long-folder-name-" * 4)
     folder.mkdir()
     stream = StringIO()
@@ -591,8 +599,10 @@ def test_the_header_shows_the_whole_model_name(tmp_path, width):
         prompt_output=DummyOutput(),
     )
     composer.render_welcome()
-    lines = [line.rstrip() for line in stream.getvalue().splitlines()]
-    assert "openrouter/free" in lines and any("Anka Code" in line for line in lines)
+    lines = [line.rstrip() for line in stream.getvalue().splitlines() if line.strip()]
+    # The model and the version are in /status; the head names the folder and the branch.
+    assert len(lines) == 1 and "Anka" in lines[0] and "main" in lines[0]
+    assert "openrouter/free" not in stream.getvalue()
     assert max(len(line) for line in lines) <= width
 
 

@@ -151,6 +151,9 @@ class AgentView(AgentEvents):
         self.explored: List[Tuple[str, str]] = []
         self.output = ""
         self.mood = "thinking"
+        # The files changed in this turn (path -> added, removed, binary), and the tests' verdict.
+        self.turn_files: Dict[str, Tuple[int, int, bool]] = {}
+        self.turn_tests: Tuple[str, str] = ("", "")
         self.feeling, self.feeling_until = "", 0.0
         self._shown_change = self._shown_note = False
         self._first = True
@@ -163,9 +166,30 @@ class AgentView(AgentEvents):
         self.tool, self.tool_input = "", ""
 
     def end(self) -> None:
-        """Print what is still held back."""
+        """Print what is still held back, and the line that sums up the turn."""
         self._flush_explored()
+        if self.QUIET:
+            self._summary()
         self.activity.end_turn()
+
+    def _summary(self) -> None:
+        """One grey line under the answer: the files with their lines, the tests, the time."""
+        parts: List[Tuple[str, str]] = []
+        for path, (added, removed, binary) in self.turn_files.items():
+            if parts:
+                parts.append((", ", LOOK.muted))
+            parts.append((printable(path), LOOK.muted))
+            if binary:
+                parts.append((f" {t('binary file')}", LOOK.muted))
+            else:
+                parts += [(f" +{added}", LOOK.good), (f" -{removed}", LOOK.bad)]
+        tests, color = self.turn_tests
+        if not self.turn_files and not tests:
+            return  # An answer with nothing changed or tested needs no line of its own.
+        if tests:
+            parts += [(" · ", LOOK.faint), (t(tests), color or LOOK.muted)]
+        parts += [(" · ", LOOK.faint), (duration(time.monotonic() - self.started), LOOK.muted)]
+        self.console.print(Text.assemble(*parts), no_wrap=True, overflow="ellipsis")
 
     # Printing -----------------------------------------------------------
 
@@ -226,9 +250,7 @@ class AgentView(AgentEvents):
             return
         merged = self._explored_lines()
         self.explored = []
-        if self.QUIET:
-            self._space(True)
-            self._line(self._headline("Explored", ", ".join(merged)))
+        if self.QUIET:  # Folded: Ctrl+T shows what was read.
             return
         if not self._first:
             self.console.print()
@@ -259,7 +281,29 @@ class AgentView(AgentEvents):
                 lines.append(text)
         return lines
 
+    def _record(self, change: FileChange) -> None:
+        added, removed = diff_stats(change)
+        self.turn_files[printable(change.path)] = (added, removed, change.is_binary)
+
+    def _asked_change(self, change: FileChange) -> None:
+        """The change that a question is about: its name and its full diff, shown before the question."""
+        head = self._wish(f"{change.verb} {change.path}")
+        if change.is_binary:
+            self._block(head, Text(f"  {t('binary file')}", style=LOOK.muted))
+            return
+        added, removed = diff_stats(change)
+        head.append(f"  +{added}", style=LOOK.good)
+        head.append(f" -{removed}", style=LOOK.bad)
+        lines = diff_lines(change)
+        self._block(head)
+        render_diff_lines(self.console, lines, limit=0)
+        self._remember("\n".join(lines))
+
     def _change(self, change: FileChange, color: str = "", limit: int = DIFF_LINES) -> None:
+        if self.QUIET:  # Folded into the line after the answer; the diff is behind Ctrl+O.
+            self._record(change)
+            self._remember("\n".join(diff_lines(change)))
+            return
         if change.is_binary:
             self._step(self._headline(change.verb, change.path, t("binary file"), color))
             return
@@ -346,7 +390,10 @@ class AgentView(AgentEvents):
     def _print_text(self, block: str, first: bool) -> None:
         if not block.strip():
             return
-        rendered = gutter(AnswerMarkdown(block.strip("\n")), "●" if first else " ", "bold")
+        if self.QUIET:
+            rendered: RenderableType = AnswerMarkdown(block.strip("\n"))
+        else:
+            rendered = gutter(AnswerMarkdown(block.strip("\n")), "●" if first else " ", "bold")
         if first:
             self._block(rendered)
         else:
@@ -379,6 +426,10 @@ class AgentView(AgentEvents):
         if outcome.declined or told_why:  # With a reason, the work goes on.
             self.console.print(Text("  ⎿ " + t("Declined"), style=LOOK.warn))
         elif outcome.change is not None:
+            if (
+                self.QUIET
+            ):  # Counted in the line after the answer, even when its question showed it.
+                self._record(outcome.change)
             if not self._shown_change:
                 self._change(outcome.change)
             if outcome.note and outcome.note != "no change":
@@ -387,11 +438,16 @@ class AgentView(AgentEvents):
             for change in outcome.changes:
                 self._change(change)
             subject = f"{args['old']} → {args['new']}"
-            self._step(self._headline("Renamed", subject, note=outcome.note))
+            if not self.QUIET:
+                self._step(self._headline("Renamed", subject, note=outcome.note))
         elif outcome.command is not None:
             self._show_command(str(args["command"]), outcome, elapsed)
         elif name in {"list_files", "read_file", "search", "code_map"}:
-            self.explored.append(self._exploration(name, args, outcome))
+            path, text = self._exploration(name, args, outcome)
+            if self.QUIET and outcome.failed:
+                self._block(Text(f"  ✗ {text}", style=LOOK.bad))
+            else:
+                self.explored.append((path, text))
         elif name == "ask_user":
             answer = outcome.note or t("no answer")
             self._block(
@@ -402,9 +458,10 @@ class AgentView(AgentEvents):
             server, _, tool = name[len(PREFIX) :].partition("__")
             summary = json.dumps(args, ensure_ascii=False) if args else ""
             color = LOOK.muted if outcome.failed else ""
-            self._step(
-                self._headline("Used", f"{server} · {tool} {summary}", color=color, limit=160)
-            )
+            if not self.QUIET or outcome.failed:
+                self._step(
+                    self._headline("Used", f"{server} · {tool} {summary}", color=color, limit=160)
+                )
             self._show_result(outcome.note or outcome.content)
         elif name == "research" and not outcome.failed:
             questions = outcome.note.splitlines()
@@ -418,10 +475,12 @@ class AgentView(AgentEvents):
         elif name in PROGRAM_VERBS and not outcome.content.startswith("Error:"):
             subject = str(args.get("command") or f"#{args.get('number')}")
             color = LOOK.bad if outcome.failed else ""
-            self._step(self._headline(PROGRAM_VERBS[name], subject, color=color, limit=160))
+            if not self.QUIET or outcome.failed:
+                self._step(self._headline(PROGRAM_VERBS[name], subject, color=color, limit=160))
             self._show_result(outcome.note)
         elif name == "web_search" and not outcome.failed:
-            self._step(self._headline("Searched", str(args["query"]), limit=100))
+            if not self.QUIET:
+                self._step(self._headline("Searched", str(args["query"]), limit=100))
             self._show_result(outcome.note or outcome.content)
         elif name in {"remember", "forget"}:
             self._show_note(name == "remember", outcome)
@@ -446,7 +505,7 @@ class AgentView(AgentEvents):
                     self._headline(verb, subject, color=LOOK.muted, limit=100),
                     Text(f"  ⎿ {printable(reason)}", style=LOOK.muted),
                 )
-            else:
+            elif not self.QUIET:
                 self._step(self._headline(verb, subject, limit=100))
 
     def _finished_in_activity(self, name: str, outcome: ToolOutcome) -> None:
@@ -546,8 +605,6 @@ class AgentView(AgentEvents):
             "Ran", first + (" …" if more else ""), color=LOOK.good if good else LOOK.bad, limit=300
         )
         if self.QUIET and good:
-            head.append(f"  {duration(elapsed)}", style=LOOK.muted)
-            self._step(head)
             self._remember(f"$ {command}\n{plain(result.output)}")
             return
         self._step(head)
@@ -582,9 +639,7 @@ class AgentView(AgentEvents):
         if not self.QUIET:
             for note in notes:
                 self._plan_note(note)
-        elif notes and notes[0].kind == "head":  # Later the box says which step it is.
-            names = " → ".join(item.text for item in self.activity.steps)
-            self._step(self._headline("Plan", names, color=LOOK.muted))
+        # The console shows the plan with Ctrl+T, not in the flow of the answer.
 
     def _plan_note(self, note: PlanNote) -> None:
         """The plan in the flow: all of it when it is new, then only what changed."""
@@ -631,7 +686,11 @@ class AgentView(AgentEvents):
     def tests(self, report: Any, attempt: int) -> None:
         if report.status in {ValidationStatus.PASSED, ValidationStatus.FAILED}:
             self._feel(report.status is ValidationStatus.PASSED)
-        if report.status is ValidationStatus.PASSED:
+        if report.status is ValidationStatus.FAILED and self.QUIET:
+            self.turn_tests = ("Tests failed", LOOK.bad)
+        if report.status is ValidationStatus.PASSED and self.QUIET:
+            self.turn_tests = ("Tests passed", LOOK.good)
+        elif report.status is ValidationStatus.PASSED:
             title = t("Tests passed after the repair") if attempt else t("Tests passed")
             note = f"{', '.join(report.commands)} · {duration(report.duration_seconds)}"
             self._step(self._headline(title, note=note, color=LOOK.good))
@@ -645,7 +704,10 @@ class AgentView(AgentEvents):
                 self._line((f"  {note}", LOOK.muted))
             self._remember(plain(report.output))
         elif "no runnable tests" not in report.reason:
-            self._step(self._headline("Not tested", note=t(report.reason), color=LOOK.muted))
+            if self.QUIET:
+                self.turn_tests = ("Not tested", LOOK.warn)
+            else:
+                self._step(self._headline("Not tested", note=t(report.reason), color=LOOK.muted))
 
     def proof(self, proven: bool) -> None:
         if proven:
@@ -683,7 +745,10 @@ class AgentView(AgentEvents):
         yes, no = Option("yes", t("Yes"), key="y"), Option("no", t("No, stop here"), key="n")
         if request.change is not None:
             # In full: nobody should approve lines they were not shown.
-            self._change(request.change, limit=0)
+            if self.QUIET:
+                self._asked_change(request.change)
+            else:
+                self._change(request.change, limit=0)
             self._shown_change = True
             always = Option("always", t("Yes, and stop asking about edits"), "⇧Tab", key="a")
         else:
@@ -701,8 +766,16 @@ class AgentView(AgentEvents):
             if request.kind == "program":
                 command = request.detail
                 meaning = "Outside the sandbox. Keeps running until it is stopped or you leave Anka"
+            # In the console the question itself says what is wanted; the header only names a tool.
+            header = (
+                []
+                if self.QUIET and request.kind in {"command", "program"}
+                else [
+                    self._wish(t(wish), request.title if request.kind in {"mcp", "search"} else "")
+                ]
+            )
             self._block(
-                self._wish(t(wish), request.title if request.kind in {"mcp", "search"} else ""),
+                *header,
                 gutter(Text(printable(command), style="bold"), " "),
                 *([Text(f"  {t(meaning)}", style=LOOK.warn)] if meaning else []),
             )
@@ -774,7 +847,7 @@ class AgentView(AgentEvents):
         self.screen.set_title(t("● Anka needs you"))
         telling = asyncio.ensure_future(self.on_waiting(kind, about)) if self.on_waiting else None
         try:
-            return await self.screen.choose_async(title, options)
+            return await self.screen.choose_async(title, options, inline=self.QUIET)
         finally:
             if telling is not None:
                 # The user is back, so nobody has to be called any more.
@@ -793,6 +866,15 @@ class AgentView(AgentEvents):
 
     def render(self) -> Optional[RenderableType]:
         """Draw what the step in progress produced so far, if anything."""
+        if self.QUIET:  # One line says what Anka does now; the rest is behind Ctrl+T and Ctrl+O.
+            label = self.status().title
+            return Text.assemble(
+                ("● ", LOOK.accent),
+                (label, LOOK.muted),
+                (f"  {t(self.STOP_HINT)}" if self.STOP_HINT else "", LOOK.faint),
+                no_wrap=True,
+                overflow="ellipsis",
+            )
         rows: List[RenderableType] = [] if self._first else [Text("")]
         pending = self.text[self.committed :]
         if pending.strip():

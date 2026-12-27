@@ -137,6 +137,7 @@ def test_the_status_line_measures_columns(monkeypatch):
         _columns=lambda: 100,
         _room=lambda: 80,
         status=lambda: SimpleNamespace(hint=""),
+        status_fields=["model"],  # The status line is off without the user's choice.
     )
     parts = TerminalComposer._status_line(box)
     assert sum(cell_len(text) for _style, text in parts) == 82
