@@ -105,6 +105,21 @@ def risky(item: Dict[str, Any], remote: bool = False) -> bool:
     return bool(RISKY.search(name))
 
 
+def enter_asked(item: Dict[str, Any], text: str, asked: Iterable[str]) -> bool:
+    """Whether pressing Enter in this field may send a form, which is asked about first.
+
+    A search box is not asked about, nor a form that sends with GET (a search again) when the
+    text is one the user wrote; any other form may send something, so it is asked.
+    """
+    if not item.get("form"):
+        return False
+    if item.get("type") == "search" or item.get("role") == "search":
+        return False
+    if str(item.get("form_method") or "get") == "get" and known_words(text, asked):
+        return False
+    return True
+
+
 def refused_field(item: Dict[str, Any]) -> Optional[str]:
     """Why text may not be typed here, or None. Passwords, codes and files are the user's to type."""
     if item.get("password") or item.get("type") == "file":
@@ -189,7 +204,13 @@ class Browsing:
         return found[0] if len(found) == 1 else None
 
     def perform(
-        self, action: str, number: int = 0, text: str = "", start: int = 0
+        self,
+        action: str,
+        number: int = 0,
+        text: str = "",
+        start: int = 0,
+        enter: bool = False,
+        submit: bool = False,
     ) -> Tuple[str, Optional[Dict[str, str]]]:
         """One step on the open page; then the page again. Returns the text and a picture, if taken.
 
@@ -199,6 +220,8 @@ class Browsing:
             self.start = max(0, start) if action == "read" else 0
             if self.page is None or self.result is None:
                 raise BrowseError("No page is open. Open an address first.")
+            # A form may be sent only in the step that the user said yes to.
+            self.result.submit_ok = submit
             self._touch()
             client = self.page.client
             seen = (len(self.result.blocked), len(self.result.problems))
@@ -209,7 +232,7 @@ class Browsing:
                 if action == "click":
                     note = self._click(number, started)
                 elif action == "type":
-                    note = self._type(number, text, started)
+                    note = self._type(number, text, started, enter)
                 elif action == "back":
                     play._evaluate(client, "history.back()")
                     self.page.client.pump(0.5)
@@ -222,6 +245,8 @@ class Browsing:
                     note = "Picture taken; it is attached."
             except play.Refused as exc:
                 raise BrowseError(str(exc.text)) from exc
+            finally:
+                self.result.submit_ok = False
             return self._done(note, *seen), picture
 
     def cancel(self) -> None:
@@ -271,7 +296,7 @@ class Browsing:
         play._rest(page, started)
         return f'Clicked "{_cut(item["name"] or item["tag"])}".'
 
-    def _type(self, number: int, text: str, started: float) -> str:
+    def _type(self, number: int, text: str, started: float, enter: bool = False) -> str:
         page = self.page
         assert page is not None
         item = self.target(number)
@@ -284,6 +309,19 @@ class Browsing:
         play._click(page.client, x, y)
         play._call(page.client, play.SELECT, item["id"])
         page.client.call("Input.insertText", {"text": text})
+        if enter:  # The key as a person presses it: the form of the field, if any, is sent.
+            for kind in ("keyDown", "keyUp"):
+                page.client.call(
+                    "Input.dispatchKeyEvent",
+                    {
+                        "type": kind,
+                        "key": "Enter",
+                        "code": "Enter",
+                        "windowsVirtualKeyCode": 13,
+                        "nativeVirtualKeyCode": 13,
+                        "text": "\r" if kind == "keyDown" else "",
+                    },
+                )
         play._rest(page, started)
         return f'Typed into "{_cut(item["name"] or item["tag"])}".'
 

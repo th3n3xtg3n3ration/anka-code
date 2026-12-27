@@ -89,6 +89,7 @@ LIST = """(query) => {
       password: tag === 'input' && type === 'password',
       interactive: interactive,
       form: !!el.closest('form'),
+      form_method: el.closest('form') ? (el.closest('form').getAttribute('method') || 'get').toLowerCase() : '',
       disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
       field: tag === 'select' || tag === 'textarea' || (tag === 'input' && !isButton && type !== 'checkbox' && type !== 'radio') || el.isContentEditable || ['textbox', 'combobox', 'searchbox', 'spinbutton'].includes(el.getAttribute('role')),
       box: { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) },

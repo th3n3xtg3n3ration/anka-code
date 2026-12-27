@@ -381,6 +381,7 @@ BROWSE_SPEC = _tool(
     url=_string("For open: an https address, or an HTML page of the project"),
     number={"type": "integer", "description": "For click and type: the number in the listing"},
     text=_string("For type: the text to type"),
+    enter={"type": "boolean", "description": "For type: press Enter after the text"},
     **{
         "from": {"type": "integer", "description": "For read: the first number of the list to show"}
     },
@@ -2742,13 +2743,17 @@ class Toolbox(WorkspaceTools):
                 listing = await asyncio.to_thread(session.open, address, session.places)
                 notice = t("The browser was closed, so Anka opened {url} again.", url=address)
                 return ToolOutcome(notice + "\n" + listing)
+            enter = action == "type" and _is_yes(args.get("enter"))
+            submit = False
             if action in {"click", "type"}:
                 number = _browse_number_or_name(session, action, args)
-                await self._browse_acting(session, action, number, turn, text)
+                submit = await self._browse_acting(session, action, number, turn, text, enter)
             if action == "type" and not text:
                 raise browse.BrowseError("type needs the text to type")
             start = _from_number(args) if action == "read" else 0
-            said, picture = await asyncio.to_thread(session.perform, action, number, text, start)
+            said, picture = await asyncio.to_thread(
+                session.perform, action, number, text, start, enter, submit
+            )
             if action in {"click", "type"}:
                 self.browse_acts += 1
         except _NotOpened as stopped:
@@ -2840,21 +2845,45 @@ class Toolbox(WorkspaceTools):
             raise _NotOpened(_declined(reason=decision.reason))
 
     async def _browse_acting(
-        self, session: browse.Browsing, action: str, number: int, turn: TurnContext, text: str = ""
-    ) -> None:
-        """Clicks and typing: not in plan or review modes. Risky clicks and typed text are asked."""
+        self,
+        session: browse.Browsing,
+        action: str,
+        number: int,
+        turn: TurnContext,
+        text: str = "",
+        enter: bool = False,
+    ) -> bool:
+        """Clicks and typing: not in plan or review modes. Risky clicks and typed text are asked.
+
+        Returns whether the user said yes to a form that this step may send.
+        """
         if turn.mode in READ_ONLY_MODES:
             raise ToolError(
                 f"{turn.mode} mode: pages are only looked at here, not clicked or typed in"
             )
         if action == "type":
             await self._typed_text_allowed(session, text, turn)
-            return
+            item = session.target(number)
+            if not (
+                enter
+                and browse.is_remote(session.url)
+                and browse.enter_asked(item, text, self.user_words)
+            ):
+                return False
+            if turn.mode == UNATTENDED:
+                raise ToolError("nobody is there to allow this: the form may be sent")
+            question = Approval(
+                "fetch", t("Send the form on {host}?", host=session.host()), text, needs_user=True
+            )
+            decision = await self._approve(question)
+            if not decision.allowed:
+                raise _NotOpened(_declined(reason=decision.reason))
+            return True
         if action != "click":
-            return
+            return False
         item = session.target(number)
         if not browse.risky(item, remote=browse.is_remote(session.url)):
-            return
+            return False
         if turn.mode == UNATTENDED:
             raise ToolError("nobody is there to allow this: the click may send, buy or delete")
         name = str(item.get("name") or item.get("tag") or "")
@@ -2867,6 +2896,7 @@ class Toolbox(WorkspaceTools):
         decision = await self._approve(question)
         if not decision.allowed:
             raise _NotOpened(_declined(reason=decision.reason))
+        return True  # The user said yes to this click, which may send a form.
 
     async def _typed_text_allowed(
         self, session: browse.Browsing, text: str, turn: TurnContext
@@ -3470,6 +3500,11 @@ def _saved_secret_in(text: str) -> bool:
     except vault.VaultError:
         return False
     return any(value and value in text for value in values.values())
+
+
+def _is_yes(value: Any) -> bool:
+    """A flag the model gives as true, or as the word for it."""
+    return value is True or str(value).strip().lower() in {"true", "1", "yes"}
 
 
 def _from_number(args: Dict[str, Any]) -> int:
