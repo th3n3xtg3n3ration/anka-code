@@ -582,9 +582,9 @@ copy:
 
 Without a setup of your own, a project with a lock file (`package-lock.json`, `uv.lock`,
 `Cargo.lock`, `go.mod`, `Gemfile.lock`, `composer.lock`) gets a proposal, which nothing runs before
-`anka copy setup --yes`. A setup has a five-minute limit; a failure is written to one line in
-`anka copy setup --try` or in a note beside the copy, and the work goes on. A setup needs the
-hosts it uses in `sandbox: allowed_hosts:` of your own settings file.
+`anka copy setup --yes`. Each command has a five-minute limit; a failure
+is told in one line, and the work goes on. Commands run without network until your own settings file
+names the hosts they need in `sandbox: allowed_hosts:`.
 
 ## One task from the command line
 

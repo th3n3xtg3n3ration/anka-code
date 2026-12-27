@@ -50,6 +50,7 @@ class Session:
     folder: Path  # Where the console starts: the same place inside the worktree as here.
     main: Path  # The main folder of the repository.
     base: str  # The commit the branch started from; empty when that is not known.
+    notes: Tuple[str, ...] = ()  # What its setup did, line by line.
 
 
 @dataclass(frozen=True)
@@ -170,8 +171,11 @@ def _dirty(folder: Path) -> str:
     )
 
 
-def start(cwd: Path, name: str = "") -> Session:
-    """Find or make the worktree of a name, and say where the console starts."""
+def start(cwd: Path, name: str = "", tell: Callable[[str], None] = lambda _line: None) -> Session:
+    """Find or make the worktree of a name, and say where the console starts.
+
+    A new one sets itself up first; ``tell`` hears of each command before it runs.
+    """
     if name:
         check_name(name)
     root = _repository(cwd)
@@ -222,20 +226,22 @@ def start(cwd: Path, name: str = "") -> Session:
         _done(root, "worktree", "add", "-q", str(path), branch)
     else:
         _done(root, "worktree", "add", "-q", "-b", branch, str(path), base)
-    _set_up(main, path, home, name)
-    return Session(name, branch, path, _folder_inside(cwd, root, path), main, base)
+    notes = _set_up(main, path, home, name, tell)
+    return Session(name, branch, path, _folder_inside(cwd, root, path), main, base, tuple(notes))
 
 
-def _set_up(main: Path, path: Path, home: Path, name: str) -> None:
-    """Copy the files and run the setup of a new copy; what happened is kept beside it.
+def _set_up(
+    main: Path, path: Path, home: Path, name: str, tell: Callable[[str], None]
+) -> List[str]:
+    """Copy the files and run the setup of a new copy; return what happened.
 
-    A failure is written down and the copy is still given: the work goes on without the setup.
+    A failure is one of the lines, and the copy is still given: the work goes on without the setup.
     """
     try:
-        lines = setup_copy.prepare(main, path, home / f"{name}.setup.log")
+        lines = setup_copy.prepare(main, path, home / f"{name}.setup.log", tell)
     except Exception as exc:  # Any failure of the setup stays in the note, never in the copy.
         lines = [t("setup: {problem}", problem=" ".join(str(exc).split()))]
-    (home / f"{name}.setup.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return lines
 
 
 def _folder_inside(cwd: Path, root: Path, path: Path) -> Path:

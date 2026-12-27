@@ -406,7 +406,10 @@ async def _side_by_side(
     budget: float,
 ) -> Tuple[bool, float]:
     try:
-        sessions = [worktree.start(spec.root, worktree.generated_name()) for _ in wave]
+        sessions = [  # In a thread: a copy may set itself up for minutes.
+            await asyncio.to_thread(worktree.start, spec.root, worktree.generated_name())
+            for _ in wave
+        ]
     except WorktreeError:  # Not a Git project, or no copy can be made: one after another.
         ok, spent = True, 0.0
         for task in wave:

@@ -51,11 +51,11 @@ def test_a_proposal_is_shown_once_and_nothing_runs_from_it(project, monkeypatch)
     (project / "go.mod").write_text("module x\n", encoding="utf-8")
     ran = []
     monkeypatch.setattr(setup_copy, "_run", lambda *args: ran.append(args) or "")
-    copy = worktree.start(project, "first-copy").path
+    session = worktree.start(project, "first-copy")
     assert ran == []
-    assert "go mod download" in (worktree._home(project) / "first-copy.setup.txt").read_text()
+    assert "go mod download" in session.notes[0]
     assert setup_copy._entry(project)["shown"] is True
-    assert copy.exists()
+    assert session.path.exists() and worktree.start(project, "next").notes == ()
 
 
 def test_a_setup_from_the_project_file_runs_in_the_new_copy(project, monkeypatch):
@@ -102,9 +102,10 @@ def test_a_changed_setup_in_the_project_file_is_asked_about_again(project):
 def test_a_failing_setup_is_told_in_one_line_and_the_copy_is_kept(project, monkeypatch):
     monkeypatch.setattr(setup_copy, "commands_isolated", lambda: False)
     (project / ".anka.yaml").write_text("copy:\n  setup:\n    - npm ci\n", encoding="utf-8")
-    worktree.start(project, "no-sandbox")
-    text = (worktree._home(project) / "no-sandbox.setup.txt").read_text()
-    assert text.strip() == "npm ci: no sandbox is available, so it did not run"
+    told = []
+    session = worktree.start(project, "no-sandbox", told.append)
+    assert session.notes == ("npm ci: no sandbox is available, so it did not run",)
+    assert told == ["Preparing the copy: npm ci"]
 
 
 def test_a_command_that_fails_writes_its_output_aside(project, monkeypatch, tmp_path):
@@ -128,14 +129,28 @@ def test_a_command_that_fails_writes_its_output_aside(project, monkeypatch, tmp_
     assert log.read_text() == "boom\n"
 
 
-def test_a_setup_without_allowed_hosts_is_refused_without_running(project, monkeypatch, tmp_path):
+def test_without_allowed_hosts_a_setup_runs_with_no_network(project, monkeypatch, tmp_path):
     monkeypatch.setattr(setup_copy, "commands_isolated", lambda: True)
-    monkeypatch.setattr(setup_copy, "net_unavailable_reason", lambda: None)
-    called = []
-    monkeypatch.setattr(setup_copy, "run_isolated", lambda *a, **k: called.append(a))
+    given = []
+
+    def run(*_args, **options):
+        given.append(options["proxy_port"])
+        return CommandResult(returncode=len(given) - 1, output="", duration_seconds=0.1)
+
+    monkeypatch.setattr(setup_copy, "run_isolated", run)
     config = setup_copy.ConfigManager(project).load_config()
-    line = setup_copy._run(project, "npm ci", config, tmp_path / "log.txt")
-    assert "no hosts are allowed" in line and called == []
+    log = tmp_path / "log.txt"
+    assert "make: done" in setup_copy._run(project, "make", config, log)
+    assert "failed without network" in setup_copy._run(project, "npm ci", config, log)
+    assert given == [None, None]
+
+
+def test_a_file_that_git_would_take_for_a_change_is_not_copied(project):
+    (project / "draft.txt").write_text("mine\n", encoding="utf-8")
+    copy = project / "copy"
+    copy.mkdir()
+    assert setup_copy.copy_files(project, copy, ["draft.txt"], exact=set()) == []
+    assert not (copy / "draft.txt").exists()
 
 
 def test_copy_setup_command_keeps_what_the_user_says(project, monkeypatch):

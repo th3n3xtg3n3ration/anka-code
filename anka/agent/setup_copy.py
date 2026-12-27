@@ -13,10 +13,12 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import time
+from contextlib import nullcontext
 from pathlib import Path
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Callable, Dict, List, Set, Tuple
 
 import yaml
 
@@ -26,7 +28,7 @@ from anka.cli.language import t
 from anka.conversation.tools import SENSITIVE_NAMES, secret_files
 from anka.execution.isolation import commands_isolated, run_isolated, user_environment
 from anka.execution.netproxy import NetProxy, net_unavailable_reason
-from anka.execution.process import shell_command
+from anka.execution.process import GIT, shell_command
 from anka.workspace import config_root
 
 SECONDS = 300  # A setup that takes longer is stopped and told.
@@ -99,10 +101,25 @@ def settings(main: Path) -> Tuple[List[str], List[str]]:
     return [str(command) for command in setup], list(config.files)
 
 
+def _ignored(main: Path) -> Callable[[Path], bool]:
+    """Whether Git ignores a file, so that a copy of it is no change of the project."""
+    done = subprocess.run(
+        [*GIT, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
+        cwd=main,
+        capture_output=True,
+        timeout=60,
+    )
+    names = {os.fsdecode(name).rstrip("/") for name in done.stdout.split(b"\0") if name}
+    return lambda relative: any(
+        "/".join(relative.parts[:count]) in names for count in range(1, len(relative.parts) + 1)
+    )
+
+
 def copy_files(main: Path, copy: Path, patterns: List[str], exact: Set[str]) -> List[str]:
     """Copy git-ignored files the patterns name from the main folder into a copy; told in lines."""
     lines: List[str] = []
     copied = 0
+    ignored = _ignored(main)
     for pattern in patterns:
         if os.path.isabs(pattern) or ".." in Path(pattern).parts:
             lines.append(t("skipped {pattern}: only files inside the project", pattern=pattern))
@@ -112,6 +129,8 @@ def copy_files(main: Path, copy: Path, patterns: List[str], exact: Set[str]) -> 
                 return [*lines, t("stopped after {count} files", count=MAX_FILES)]
             relative = path.relative_to(main)
             if ".git" in relative.parts or path.is_symlink() or not path.is_file():
+                continue
+            if not ignored(relative):  # Git would take it for a change made in the copy.
                 continue
             # A folder that is a link out of the project would bring in files from elsewhere.
             if not path.resolve().is_relative_to(main.resolve()):
@@ -144,28 +163,20 @@ def _run(copy: Path, command: str, config: Any, log: Path) -> str:
         return t("{command}: a rule asks first, so it did not run", command=command)
     if not commands_isolated():
         return t("{command}: no sandbox is available, so it did not run", command=command)
-    reason = net_unavailable_reason()
-    if reason is not None:
-        return t("{command}: {problem}", command=command, problem=reason)
-    hosts = list(config.sandbox.allowed_hosts)
-    if not hosts:
-        return t(
-            "{command}: no hosts are allowed for network access; add them under sandbox:",
-            command=command,
-        )
+    hosts = [] if net_unavailable_reason() else list(config.sandbox.allowed_hosts)
     started = time.monotonic()
     try:
         with tempfile.TemporaryDirectory(prefix="anka-setup-") as scratch:
-            with NetProxy(hosts) as proxy:
+            with NetProxy(hosts) if hosts else nullcontext() as proxy:
                 result = run_isolated(
                     shell_command(command),
                     copy,
                     Path(scratch),
                     SECONDS,
-                    {**user_environment(), **proxy.environment()},
+                    {**user_environment(), **(proxy.environment() if proxy else {})},
                     writable=[copy],
                     hidden=secret_files(copy),
-                    proxy_port=proxy.port,
+                    proxy_port=proxy.port if proxy else None,
                 )
     except (RuntimeError, OSError) as exc:
         return t("{command}: {problem}", command=command, problem=" ".join(str(exc).split()))
@@ -174,6 +185,11 @@ def _run(copy: Path, command: str, config: Any, log: Path) -> str:
     if result.timed_out:
         return t(
             "{command}: stopped after {minutes} minutes", command=command, minutes=SECONDS // 60
+        )
+    if result.returncode != 0 and not hosts:
+        return t(
+            "{command}: failed without network; name the hosts it needs in sandbox.allowed_hosts",
+            command=command,
         )
     if result.returncode != 0:
         return t(
@@ -185,7 +201,9 @@ def _run(copy: Path, command: str, config: Any, log: Path) -> str:
     return t("{command}: done in {seconds} s", command=command, seconds=seconds)
 
 
-def prepare(main: Path, copy: Path, log: Path) -> List[str]:
+def prepare(
+    main: Path, copy: Path, log: Path, tell: Callable[[str], None] = lambda _line: None
+) -> List[str]:
     """Copy the files and run the setup of a new copy. Failures are told in lines; work goes on."""
     try:
         config = ConfigManager(workspace_path=main).load_config()
@@ -207,5 +225,6 @@ def prepare(main: Path, copy: Path, log: Path) -> List[str]:
             )
         return lines
     for command in setup:
+        tell(t("Preparing the copy: {command}", command=command))
         lines.append(_run(copy, command, config, log))
     return lines

@@ -47,10 +47,8 @@ def keep(main: Path, commands: List[str], yes: bool) -> None:
 def try_once(main: Path) -> None:
     """Make a copy and run its setup, tell the lines; the copy stays, to be looked at or removed."""
     name = worktrees.generated_name()
-    session = worktrees.start(main, name)
-    note = worktrees._home(main) / f"{name}.setup.txt"
-    lines = note.read_text(encoding="utf-8").splitlines() if note.exists() else []
-    for line in lines or [t("No setup ran")]:
+    session = worktrees.start(main, name, typer.echo)
+    for line in session.notes or [t("No setup ran")]:
         typer.echo(line)
     typer.echo(t("The copy stays here: {folder}", folder=str(session.path)))
 

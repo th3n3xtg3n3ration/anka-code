@@ -231,10 +231,12 @@ def run_in_worktree(
     """Run the console in its own worktree, and say what became of that worktree afterwards."""
     language.load()
     try:
-        session = worktrees.start(Path.cwd(), name)
+        session = worktrees.start(Path.cwd(), name, typer.echo)
     except WorktreeError as exc:
         _worktree_failed(exc)
     console = make_console()
+    for line in session.notes:
+        console.print(line, markup=False, highlight=False)
     if (
         not session_id
     ):  # A copy of /fork does have the uncommitted changes, and has said where it is.
