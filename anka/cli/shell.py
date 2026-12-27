@@ -48,6 +48,7 @@ from anka.agent.danger import ADMIN_LINE, started_as_admin
 from anka.agent.documents import find_documents
 from anka.agent.excerpts import find_excerpts
 from anka.agent.goal import Goal, describe_goal, parse_goal, run_goal
+from anka.agent.guidance import GuidanceStore
 from anka.agent.hooks import Hooks
 from anka.agent.images import find_images, image_names
 from anka.agent.instructions import Source, described
@@ -1350,6 +1351,94 @@ class AnkaInteractiveShell:
 
     def _is_ours(self, path: Path) -> bool:
         return path.parent == self.root_path
+
+    async def _command_guidance(self, argument: str) -> None:
+        store = GuidanceStore(self.root_path)
+        action, _, value = argument.partition(" ")
+        value = value.strip()
+        try:
+            if not action:
+                self._show_guidance(store)
+                return
+            if action == "add":
+                self._require(value, "/guidance add")
+                checked_url(value)
+                if (
+                    not await self.screen.choose_async(
+                        t("Fetch this address once and keep its text, waiting for your yes?"),
+                        [Option("yes", t("Yes, fetch it"), value), Option("no", t("No"), "")],
+                    )
+                    == "yes"
+                ):
+                    return
+                item = await asyncio.to_thread(store.add, value)
+                done = t(
+                    "Fetched; it counts after your yes: /guidance accept {number}",
+                    number=len(store.all()),
+                )
+            elif action in {"accept", "refresh", "remove"}:
+                url = self._guidance_at(store, value)
+                if action == "remove":
+                    store.remove(url)
+                    done = t("No longer kept: {page}", page=printable(url))
+                elif action == "refresh":
+                    if (
+                        not await self.screen.choose_async(
+                            t("Fetch this address again? A changed text waits for your yes."),
+                            [Option("yes", t("Yes, fetch it"), url), Option("no", t("No"), "")],
+                        )
+                        == "yes"
+                    ):
+                        return
+                    await asyncio.to_thread(store.refresh, url)
+                    done = t(
+                        "Fetched again; a changed text waits for your yes: {page}",
+                        page=printable(url),
+                    )
+                else:
+                    item = next(i for i in store.all() if i.url == url)
+                    shown = printable((item.proposed or "")[:600])
+                    if (
+                        not await self.screen.choose_async(
+                            t("Let this text count for this project?"),
+                            [Option("yes", t("Yes, it counts"), shown), Option("no", t("No"), "")],
+                        )
+                        == "yes"
+                    ):
+                        return
+                    store.accept(url)
+                    self.agent.notes_changed()
+                    done = t("Counts now: {page}", page=printable(url))
+            else:
+                usage = "/guidance [add <address> | accept <number> | refresh <number> | remove <number>]"
+                raise RuntimeError(t("Usage: {usage}", usage=usage))
+        except SourceError as exc:
+            raise RuntimeError(t(exc.template, **exc.values)) from exc
+        self.console.print(Text.assemble(("✓ ", LOOK.good), done))
+
+    def _guidance_at(self, store: GuidanceStore, number: str) -> str:
+        known = store.all()
+        if not number.isdigit() or not 1 <= int(number) <= len(known):
+            raise RuntimeError(t("There is no address {number}", number=number or "?"))
+        return known[int(number) - 1].url
+
+    def _show_guidance(self, store: GuidanceStore) -> None:
+        known = store.all()
+        if not known:
+            none = t(
+                "No guidance from a web address. /guidance add <address> keeps one, after your yes."
+            )
+            self.console.print(Text(none, LOOK.muted))
+            return
+        for number, item in enumerate(known, start=1):
+            state = t("counts") if item.accepted else t("waiting for your yes")
+            if item.proposed is not None and item.accepted:
+                state = t("counts; a change waits for your yes")
+            self.console.print(
+                Text.assemble(
+                    (f"{number:>3}  ", LOOK.muted), printable(item.url), (f"  {state}", LOOK.muted)
+                )
+            )
 
     async def _command_rule(self, argument: str) -> None:
         rules = named_rules(self.root_path)

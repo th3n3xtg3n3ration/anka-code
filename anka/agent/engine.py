@@ -33,6 +33,7 @@ from anka.agent.checks import (
 from anka.agent.choices import Choice, settle
 from anka.agent.delegation import PooledUsage, SharedBudget, run_batch
 from anka.agent.events import AgentEvents
+from anka.agent.guidance import GuidanceStore
 from anka.agent.helpers import goal_for_run, instructions_with_notes, notes_for_run
 from anka.agent.hooks import MAX_GO_ON, Hooks
 from anka.agent.images import find_images, image_names
@@ -1835,12 +1836,17 @@ class Agent:
         user_notes = (
             Notes.about_user(read_only=True).shown() if self.toolbox.notes is not None else []
         )
+        # Only what the user accepted: a fetched text waits for a yes first.
+        guidance = [
+            (item.url, item.accepted or "") for item in GuidanceStore(self.root_path).active()
+        ]
         self.system_prompt = build_system_prompt(
             self.root_path,
             self.toolbox._files(),
             self.toolbox.skills,
             notes=notes,
             user_notes=user_notes,
+            guidance=guidance,
             instructions=self.toolbox.instructions,
         )
         self.toolbox.tell_about_instructions()

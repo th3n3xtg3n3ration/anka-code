@@ -241,3 +241,9 @@ after you said yes to that file. Where it cannot hide them:
 
 - The server is asked for with `/skill server` only; nothing starts when a skill is loaded or added.
 - A skill of a plugin takes the plugin's name with a colon, which a server name cannot have; such a skill is refused for a server.
+
+## Guidance from web addresses
+
+- Only the accepted text is given to the model, under its own heading; a proposal never is.
+- A page that is fetched is read as text only, the same as a web source; redirects to another address are not followed.
+- Nothing is fetched again on its own; `refresh` needs your yes.
