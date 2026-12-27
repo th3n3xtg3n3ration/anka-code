@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from anka.execution import kept
 from anka.execution.autonomous import AutonomousExecutor
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.parking import fingerprint
@@ -59,6 +60,8 @@ class TaskWorker:
 
     async def run(self, watch: bool = False, poll_seconds: float = 2.0) -> None:
         """Drain the queue; with ``watch``, keep waiting for new tasks."""
+        # Copies of tasks that ended or were cancelled while they waited are removed now.
+        kept.sweep(self.store)
         workers = [
             asyncio.ensure_future(self._work_through(watch, poll_seconds))
             for _ in range(self.parallel)
@@ -117,6 +120,8 @@ class TaskWorker:
         executor.on_free_wait = lambda until: self.store.set_wait(task.id, self.owner, until)
         executor.task_id = task.id
         executor.park_unattended = self.park
+        # The copy stays while the task waits; it is removed when the task ends (see _record).
+        executor.keep_copy = True
         executor.grant = lambda refusal: self.store.use_grant(task.id, fingerprint(refusal))
         if self.on_started is not None:
             self.on_started(task, executor)
@@ -177,6 +182,7 @@ class TaskWorker:
         self.completed += status == SUCCEEDED
         self.failed += status == FAILED
         self.store.finish(task.id, self.owner, status, error, result)
+        kept.discard(task.id)
         record = self.store.get(task.id)
         if self.on_finished is not None:
             self.on_finished(record)

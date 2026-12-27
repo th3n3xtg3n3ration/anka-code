@@ -697,7 +697,7 @@ sandbox, so nothing can be downloaded or installed.
 | `anka queue add "<task>"` | Queue a task for `anka work`. Options: `--budget`, `--every`, `--until`, `--root` |
 | `anka queue list`, `anka queue show <id>`, `anka queue cancel <id>` | List recent tasks, show one task as JSON, or cancel it. `list` takes `--root` |
 | `anka queue answer <id> yes` or `no` | For a task that waits for you: `yes` allows its one action (a command outside the sandbox, or a rule that asks) and queues the task again; `no` cancels it. The allowance lasts one use and a day, and is void when the task is cancelled. Only your own command line and console answer; a page, a tool or a helper cannot |
-| `anka queue pause <id>`, `anka queue resume <id>` | Hold a task, or stop a running one before it writes anything, and put it back in the queue later. Its attempt does not count; the steps it finished are not kept, so it starts again from the beginning |
+| `anka queue pause <id>`, `anka queue resume <id>` | Hold a task, or stop a running one before it writes anything, and put it back in the queue later. Its attempt does not count; its copy and the steps it finished are kept, and the steps are checked again when it goes on. A copy of a task that ends or is cancelled is removed |
 | `anka --worktree [NAME]` | Start the console in its own Git worktree and branch, see below |
 | `anka worktree list`, `anka worktree remove NAME` | List the worktrees of consoles, or remove one that has nothing left in it |
 | `anka worktree together [NAME...] [--bring-in \| --remove]` | Try copies together on one result; bring them in as uncommitted changes, or remove brought copies |

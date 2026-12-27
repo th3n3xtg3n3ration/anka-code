@@ -1633,6 +1633,10 @@ TURKISH: Dict[str, str] = {
         "Görevin sen gelene kadar beklemesi için ayarlarda unattended.ask değerini park yap."
     ),
     "This task does not wait for an answer": "Bu iş senin cevabını beklemiyor",
+    "The kept copy of this task is gone or damaged, so the task starts again.": "Bu işin tutulan kopyası yok ya da bozuk, o yüzden iş baştan başlıyor.",
+    "{files} changed in the project while the task waited, and the task changed them too. Nothing was overwritten.": "{files} sen beklerken projede değişti, iş de bunları değiştirdi. Hiçbir şeyin üzerine yazılmadı.",
+    "Taken up from the project: {files}": "Projeden alındı: {files}",
+    "The copy of this task cannot be kept: {exc}": "Bu işin kopyası tutulamıyor: {exc}",
     "No news for {minutes} minutes. The model or a tool may be stuck: wait, or press Esc to stop.": (
         "{minutes} dakikadır ses yok. Model ya da bir araç takılmış olabilir: bekle ya da durdurmak için Esc'ye bas."
     ),

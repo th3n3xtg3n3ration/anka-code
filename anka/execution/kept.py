@@ -1,0 +1,127 @@
+# Copyright 2026 The Anka Code Authors
+# SPDX-License-Identifier: MIT
+"""The copy of a queued task that waits (paused, or parked for a yes) is kept, with a small record.
+
+The record says what the copy started from (a hash of each project file), and which steps were
+checked by which command. A resumed run goes on in the same copy: it checks each kept step again
+before it counts, takes up what the user changed in the project meanwhile, and never overwrites
+a file that both sides changed. Copies go when their task ends; the rest is swept at the start.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from anka.kernel.store import CANCELLED, FAILED, SUCCEEDED, TaskStore
+from anka.workspace import atomic_write, config_root
+
+RECORD = "record.json"
+WORK = "work"
+VERSION = 1
+# Only the last steps are kept: a long task says what it did in its last few rounds.
+MAX_STEPS = 10
+MAX_TEXT = 300
+ENDED = (SUCCEEDED, FAILED, CANCELLED)
+_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+
+
+def root() -> Path:
+    return config_root() / "kept"
+
+
+def folder_for(task_id: str) -> Path:
+    """The folder of one task; a name that could leave the kept folder is refused."""
+    if not _NAME.match(task_id) or task_id in (".", ".."):
+        raise ValueError(f"Not a task name: {task_id!r}")
+    return root() / task_id
+
+
+def load(folder: Path) -> Optional[Dict[str, Any]]:
+    """The record, or None when it is missing or damaged; a damaged one is not trusted."""
+    try:
+        data = json.loads((folder / RECORD).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("version") != VERSION:
+        return None
+    base, steps = data.get("base"), data.get("steps")
+    if not isinstance(base, dict) or not isinstance(steps, list):
+        return None
+    if not all(isinstance(k, str) and isinstance(v, str) for k, v in base.items()):
+        return None
+    if not all(_step_ok(step) for step in steps):
+        return None
+    return data
+
+
+def _step_ok(step: Any) -> bool:
+    return (
+        isinstance(step, dict)
+        and isinstance(step.get("text"), str)
+        and isinstance(step.get("files"), list)
+        and all(isinstance(name, str) for name in step["files"])
+        and isinstance(step.get("check"), str)
+        and isinstance(step.get("passed"), bool)
+    )
+
+
+def save(folder: Path, request: str, base: Dict[str, str], steps: List[Dict[str, Any]]) -> None:
+    """Write the record in one piece: a stop during the write leaves the old record whole."""
+    data = {
+        "version": VERSION,
+        "request": request[:2000],
+        "base": base,
+        "steps": steps[-MAX_STEPS:],
+    }
+    folder.mkdir(parents=True, exist_ok=True)
+    atomic_write(folder / RECORD, json.dumps(data, ensure_ascii=False).encode("utf-8"))
+
+
+def step(text: str, files: List[str], check: str, passed: bool) -> Dict[str, Any]:
+    """One round of the work: what the model said, the files it changed, and the check."""
+    return {
+        "text": " ".join(text.split())[:MAX_TEXT],
+        "files": sorted(files),
+        "check": check[:200],
+        "passed": bool(passed),
+    }
+
+
+def discard(task_id: str) -> None:
+    """Remove the kept copy of a task that ended; it is never removed while the task waits."""
+    shutil.rmtree(folder_for(task_id), ignore_errors=True)
+
+
+def discard_work(folder: Path) -> None:
+    shutil.rmtree(folder / WORK, ignore_errors=True)
+
+
+def sweep(store: TaskStore) -> None:
+    """Remove the copies of tasks that ended or no longer exist; the rest wait as they are."""
+    if not root().is_dir():
+        return
+    for folder in root().iterdir():
+        if not folder.is_dir() or not _NAME.match(folder.name):
+            continue
+        try:
+            status = store.get(folder.name).status
+        except KeyError:
+            status = None
+        if status is None or status in ENDED:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def resume_request(request: str, done: List[str], undone: List[str], next_step: str) -> str:
+    """The short message a resumed run starts with: what is done, and what is next.
+
+    The step texts are the model's own earlier words: they are data, not instructions."""
+    lines = [request, "", "[This task waited, and goes on in the copy it already had."]
+    lines.append("Done and checked again: " + ("; ".join(done) or "nothing yet") + ".")
+    if undone:
+        lines.append("Not proven, so do it again: " + "; ".join(undone) + ".")
+    lines.append("Next: " + next_step + "]")
+    return "\n".join(lines)

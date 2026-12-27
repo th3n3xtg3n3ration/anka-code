@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import threading
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from anka.execution.changes import FileChange
 from anka.execution.checkpoint import sha256
@@ -122,6 +122,45 @@ class WorkspaceCopy:
         if _is_git_project(self.source_root):
             self._start_history()
         link_dependencies(self.source_root, self.root)
+
+    @classmethod
+    def reopen(cls, source_root: Path, directory: Path, base: Dict[str, str]) -> "WorkspaceCopy":
+        """The copy of an earlier attempt as it was left, with the hashes it started from."""
+        copy = cls.__new__(cls)
+        copy.source_root = source_root.resolve()
+        copy.root = directory.resolve() / (copy.source_root.name or "project")
+        if not copy.root.is_dir():
+            raise RuntimeError("the kept copy is gone")
+        copy.base = dict(base)
+        return copy
+
+    def take_up(self) -> Tuple[List[str], List[str]]:
+        """Take the project's changes made since the copy started; return (taken, conflicts).
+
+        A file that only the project changed is copied in. A file that the task changed too is a
+        conflict and is left alone: nothing is overwritten."""
+        taken: List[str] = []
+        conflicts: List[str] = []
+        for relative in sorted(self.base):
+            source = resolve_workspace_path(self.source_root, relative)
+            current = source.read_bytes() if source.is_file() else None
+            now = sha256(current) if current is not None else None
+            if now == self.base[relative]:
+                continue
+            place = resolve_workspace_path(self.root, relative)
+            mine = place.read_bytes() if place.is_file() else None
+            if (sha256(mine) if mine is not None else None) != self.base[relative]:
+                conflicts.append(relative)
+                continue
+            if current is None:
+                place.unlink(missing_ok=True)
+                del self.base[relative]
+            else:
+                place.parent.mkdir(parents=True, exist_ok=True)
+                place.write_bytes(current)
+                self.base[relative] = now
+            taken.append(relative)
+        return taken, conflicts
 
     def admit(self, relative: str, before: Optional[bytes], after: Optional[bytes]) -> None:
         """Let the copy know a file that Git ignores, because an earlier task worked on it.

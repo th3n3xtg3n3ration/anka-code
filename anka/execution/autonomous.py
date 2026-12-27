@@ -48,6 +48,7 @@ from anka.cli.ui.run import RunGuidanceRenderer
 from anka.cli.ui.style import printable
 from anka.cli.ui.task_view import TaskView
 from anka.conversation.session import SessionManager
+from anka.execution import kept
 from anka.execution.behaviour import Difference, behaviour_request
 from anka.execution.changes import FileChange, as_patch, decides_tests, is_test_file
 from anka.execution.checkpoint import CheckpointStore
@@ -475,6 +476,11 @@ class AutonomousExecutor:
         self.park_unattended = False
         self.grant: Optional[Callable[[Dict[str, str]], bool]] = None
         self.parked: Optional[Dict[str, str]] = None  # What the user must allow, when parked.
+        # Set by the worker: the copy of the task is kept while it waits, see anka/execution/kept.py.
+        self.keep_copy = False
+        self._copy_in_use: Optional[WorkspaceCopy] = None
+        self._kept_request = ""
+        self._kept_steps: List[Dict[str, Any]] = []
         self.attempts = config.unattended.attempts
         # Takes over from the second attempt on; empty means the same model again.
         self.retry_model = config.unattended.retry_model
@@ -904,6 +910,7 @@ class AutonomousExecutor:
         racer.images, racer.last_outcome = list(self.images), None
         racer._trajectory, racer._plain_view = None, None
         racer.attempts, racer.retry_model, racer.timeout_seconds = 1, "", None
+        racer.keep_copy = False  # Each try has a copy of its own, which is not kept.
         return racer
 
     async def _race(
@@ -1266,12 +1273,14 @@ class AutonomousExecutor:
             model or self.model_name or await asyncio.to_thread(self.gateway.gateway.default_model)
         )
         self._model = model
+        # Only the first try can be resumed: a later try starts from the untouched project.
+        folder = self._kept_folder() if outcome.attempts == 1 else None
         with tempfile.TemporaryDirectory(prefix="anka-task-") as directory:
             scratch = Path(directory).resolve()
             self.view.working("Copying the project")
             async with self.lane.lock:
                 self._copied_at = self.lane.version
-                copy = await in_thread(lambda: WorkspaceCopy(self.root_path, scratch / "work"))
+                copy, record = await in_thread(lambda: self._open_copy(folder, scratch))
             mcp = self._mcp_hub(outcome, copy.root)
             # Nothing the agent keeps for itself outlives the copy.
             agent = Agent(
@@ -1306,13 +1315,102 @@ class AutonomousExecutor:
             agent.toolbox.private += patterns_for(self.project)
             self.validator.project = self.project
             work = self._work_until_it_holds if self.until else self._work_and_test
+            self._copy_in_use = copy if folder is not None else None
+            self._kept_request = user_prompt
             try:
-                return await work(outcome, agent, copy, user_prompt, model, unattended)
+                request = user_prompt
+                if folder is not None:
+                    request = await self._resumed(copy, record, user_prompt)
+                return await work(outcome, agent, copy, request, model, unattended)
             finally:
+                self._copy_in_use = None
                 agent.toolbox.close()
                 if mcp is not None:
                     outcome.mcp_problems += mcp.problems
                     await mcp.close()
+
+    def _kept_folder(self) -> Optional[Path]:
+        """Where the copy of this task is kept while it waits; None when the copy goes at once."""
+        if not self.keep_copy or not self.task_id:
+            return None
+        return kept.folder_for(self.task_id)
+
+    def _open_copy(
+        self, folder: Optional[Path], scratch: Path
+    ) -> Tuple[WorkspaceCopy, Optional[Dict[str, Any]]]:
+        """A new copy, or the kept one with its record; a kept copy that is gone starts again."""
+        if folder is None:
+            return WorkspaceCopy(self.root_path, scratch / "work"), None
+        record = kept.load(folder)
+        if record is not None:
+            try:
+                copy = WorkspaceCopy.reopen(self.root_path, folder / kept.WORK, record["base"])
+                return copy, record
+            except RuntimeError:
+                pass
+        if record is not None or (folder / kept.WORK).exists():
+            self.view.notice(
+                t("The kept copy of this task is gone or damaged, so the task starts again.")
+            )
+        kept.discard_work(folder)
+        self._kept_steps = []
+        return WorkspaceCopy(self.root_path, folder / kept.WORK), None
+
+    async def _resumed(
+        self, copy: WorkspaceCopy, record: Optional[Dict[str, Any]], user_prompt: str
+    ) -> str:
+        """Take up what the user changed meanwhile, check each kept step again, and say so."""
+        if record is None:  # A new copy: its record is written before the first step.
+            self._save_kept()
+            return user_prompt
+        self.validator.project = self.project
+        taken, conflicts = await in_thread(copy.take_up)
+        if conflicts:
+            raise RuntimeError(
+                t(
+                    "{files} changed in the project while the task waited, and the task changed "
+                    "them too. Nothing was overwritten.",
+                    files=", ".join(conflicts),
+                )
+            )
+        done: List[str] = []
+        undone: List[str] = []
+        kept_steps: List[Dict[str, Any]] = []
+        for item in record["steps"]:
+            if item["passed"]:
+                files = set(item["files"])
+                changes = [change for change in copy.changes() if change.path in files]
+                report = await self.validator.validate_async(changes) if changes else None
+                item = {
+                    **item,
+                    "passed": report is not None and report.status is ValidationStatus.PASSED,
+                }
+            (done if item["passed"] else undone).append(item["text"] or ", ".join(item["files"]))
+            kept_steps.append(item)
+        self._kept_steps = kept_steps[-kept.MAX_STEPS :]
+        self._save_kept()
+        if taken:
+            self.view.notice(t("Taken up from the project: {files}", files=", ".join(taken)))
+        return kept.resume_request(user_prompt, done, undone, "finish the task")
+
+    def _note_step(self, text: str, changes: List[FileChange], report: ValidationReport) -> None:
+        """One round of the work, with the check it was given, is kept with the copy."""
+        if self._copy_in_use is None:
+            return
+        check = " ".join(report.commands or [])
+        passed = report.status is ValidationStatus.PASSED
+        step = kept.step(text, [change.path for change in changes], check, passed)
+        self._kept_steps = [*self._kept_steps, step][-kept.MAX_STEPS :]
+        self._save_kept()
+
+    def _save_kept(self) -> None:
+        folder = self._kept_folder()
+        if folder is None or self._copy_in_use is None:
+            return
+        try:
+            kept.save(folder, self._kept_request, self._copy_in_use.base, self._kept_steps)
+        except OSError as exc:
+            self.view.notice(t("The copy of this task cannot be kept: {exc}", exc=str(exc)))
 
     def _mcp_hub(self, outcome: TaskOutcome, root: Path) -> Optional[McpHub]:
         """The servers an unattended run may use; only those the user named, from the copy."""
@@ -1400,6 +1498,7 @@ class AutonomousExecutor:
             last = outcome.repairs >= self.max_repairs
             report = await self.validator.validate_async(changes, whole=last)
             outcome.validation, outcome.untested_lines = report, None
+            self._note_step(turn.text, changes, report)
             outcome.behaviour = []
             outcome.examples = {}
             outcome.tests_prove_change = None
