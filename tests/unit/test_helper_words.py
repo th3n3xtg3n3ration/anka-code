@@ -20,7 +20,7 @@ NAMES = ["reviewer", "okur"]
         ("yardımcıları durdur", ("agents", "stop")),
         ("what does reviewer know about payments", ("helper", "reviewer find payments")),
         ("reviewer yardımcısı ödemeler hakkında ne biliyor?", ("helper", "reviewer find ödemeler")),
-        ("what does reviewer know", ("helper_show", "reviewer")),
+        ("what does reviewer know", ("helper", "reviewer page")),
         ("take this helper with me", ("helper", "reviewer export reviewer.anka-helper.json")),
         (
             "import this helper file reviewer.anka-helper.json",
@@ -72,3 +72,17 @@ def test_a_near_miss_still_reaches_the_model():
     import asyncio
 
     assert asyncio.run(route.route(Says(), "any", "stop the tests", helpers=lambda: NAMES)) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("stop helper 1", True),
+        ("stop the helpers", True),
+        ("what are the helpers doing", True),
+        ("what does reviewer know about payments", False),  # the notes wait for the turn's end
+        ("stop the tests", False),
+    ],
+)
+def test_a_sentence_to_stop_or_see_helpers_is_carried_out_while_the_agent_works(text, expected):
+    assert helper_words.beside(text) is expected

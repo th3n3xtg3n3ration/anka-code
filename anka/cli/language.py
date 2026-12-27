@@ -300,6 +300,13 @@ TURKISH: Dict[str, str] = {
     "There is no helper named {name}. A helper is an agent you describe in a file, such as .anka/agents/{name}.md": "{name} adında bir yardımcı yok. Yardımcı, bir dosyada tarif ettiğin bir ajandır, örneğin .anka/agents/{name}.md",
     "There is no open task": "Açık görev yok",
     "No helper is running now.": "Şu an çalışan yardımcı yok.",
+    "Use /helper all WHAT, for one question to every helper, for example: /helper all what do you know about payments": "Kullanım: /helper all NE, bütün yardımcılara tek soru, örneğin: /helper all ödemeler hakkında ne biliyorsunuz",  # noqa: E501
+    "Ask {count} helpers at once, read only: {names}. Each may spend up to {budget} USD, the budget split over them": "{count} yardımcıya birden, yalnızca okuyarak sorulsun: {names}. Her biri en çok {budget} USD harcayabilir, bütçe aralarında bölünmüş",  # noqa: E501
+    "{count} helpers are answering": "{count} yardımcı yanıtlıyor",
+    "Joint answer": "Ortak yanıt",
+    "Close": "Kapat",
+    "Say which helper: /helper NAME export FILE, for example /helper reviewer export reviewer.anka-helper.json": "Hangi yardımcı: /helper ADI export DOSYA, örneğin /helper reviewer export reviewer.anka-helper.json",  # noqa: E501
+    "Enter opens the first answer, a number another one. Esc closes.": "Enter ilk yanıtı açar, bir numara başkasını açar. Esc kapatır.",
     "Several helpers run: {names}. Which one? /agents stop 2": "Birkaç yardımcı çalışıyor: {names}. Hangisi? /agents stop 2",
     "Written {path}: {name} with its file, notes, goal and open tasks. Move that file, nothing else.": "{path} yazıldı: {name}; dosyası, notları, hedefi ve açık görevleriyle. Yalnız bu dosyayı taşı.",
     "A helper moved here: {name}. Its file, shown in full:": "Buraya taşınmış bir yardımcı: {name}. Dosyası tamamıyla:",

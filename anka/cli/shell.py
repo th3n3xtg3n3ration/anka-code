@@ -69,6 +69,7 @@ from anka.cli import (
     board,
     free_notes,
     helper_console,
+    helper_words,
     hooks_console,
     import_session,
     keys_console,
@@ -522,6 +523,9 @@ class AnkaInteractiveShell:
         if self._work is not None and command is not None and command.anytime:
             asyncio.ensure_future(self._handle_beside(text))
             return
+        if self._work is not None and not text.startswith(("/", "!")) and helper_words.beside(text):
+            asyncio.ensure_future(self._handle_beside(text))  # Stopping a helper cannot wait.
+            return
         assert self._inbox is not None
         if self._work is None:
             self._inbox.put_nowait(text)
@@ -654,6 +658,13 @@ class AnkaInteractiveShell:
 
         The request itself goes nowhere: it is not kept, and what came before stays as it was.
         """
+        names = await asyncio.to_thread(lambda: list(find_specialists(self.root_path)))
+        plain = helper_words.pick(
+            text, names
+        )  # The user's own words are the yes, as for a typed command.
+        if plain is not None:
+            await self._console_action(plain[0], plain[1], True, asked=True)
+            return True
         if not route.worth_asking(text):
             return False
         model = await asyncio.to_thread(self._model_name)

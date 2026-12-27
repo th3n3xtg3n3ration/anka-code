@@ -29,6 +29,10 @@ TAKE = re.compile(r"take (?:this |the )?helper with me|bu yardımcıyı (?:yanı
 IMPORT = re.compile(
     r"import (?:this |the )?helper(?: file)?|bu yardımcı dosyasını (?:içe )?aktar", re.I
 )
+ASK_ALL = re.compile(
+    r"(?:ask all helpers|ask the helpers|bütün yardımcılara sor|tüm yardımcılara sor)\s*:\s*(.+)",
+    re.IGNORECASE | re.DOTALL,
+)
 MAY = re.compile(
     r"helper|yardımcı|take |import|stop|durdur|know|biliyor|ask all|bütün|tüm|aktar|yanıma",
     re.IGNORECASE,
@@ -45,10 +49,20 @@ def _named(words: str, names: Collection[str]) -> str:
     return said[0] if len(said) == 1 else ""
 
 
+def beside(text: str) -> bool:
+    """Whether a plain sentence is about the sub-agents and helpers that run now, so that it is
+    carried out while the agent works, as /agents is; it does not wait as a message would."""
+    picked = pick(text, ())
+    return picked is not None and picked[0] == "agents"
+
+
 def pick(text: str, names: Collection[str] = ()) -> Optional[Tuple[str, str]]:
     """The console action and its argument for a plain sentence about helpers, or None."""
     if not MAY.search(text):
         return None
+    asked = ASK_ALL.fullmatch(text.strip())
+    if asked:  # The question is kept as it was typed.
+        return "helper_all", asked.group(1).strip()
     line = _clean(text)
     if STATUS.fullmatch(line):
         return "agents", ""
@@ -59,8 +73,8 @@ def pick(text: str, names: Collection[str] = ()) -> Optional[Tuple[str, str]]:
         return "agents", "stop"
     if TAKE.fullmatch(line):
         name = _named(line, names) or (next(iter(names)) if len(names) == 1 else "")
-        if not name:  # Which one is not said and there are several: the console lists them.
-            return ("helper_show", "") if names else None
+        if not name:  # Which one is not said and there are several: the console says so.
+            return ("helper", "export") if names else None
         return "helper", f"{name} export {name}.anka-helper.json"
     if IMPORT.match(line):
         rest = IMPORT.sub("", line, count=1).strip()
@@ -72,5 +86,5 @@ def pick(text: str, names: Collection[str] = ()) -> Optional[Tuple[str, str]]:
             name = found.group(1).lower()
             subject = (found.group(2) or "").strip()
             real = next(item for item in names if item.lower() == name)
-            return ("helper", f"{real} find {subject}") if subject else ("helper_show", real)
+            return ("helper", f"{real} find {subject}") if subject else ("helper", f"{real} page")
     return None

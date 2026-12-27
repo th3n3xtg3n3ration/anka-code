@@ -566,8 +566,19 @@ per helper; nothing of it goes into the project or to a model except the text of
 /helper reviewer find payments    the notes of this helper that hold those words; no model is asked
 /helper reviewer export moved.json   writes its file, notes, goal and open tasks to a new file
 /helper import moved.json        shows a moved helper's file; /helper import moved.json yes takes it in
+/helper all what about payments  one question to every helper at once: one yes first, read only, four at a time; each answer is one folded line with done, failed or stopped, Enter or a number opens it, and a joint answer says where they agree
+/helper reviewer page            the page without a menu; a plain sentence uses this
 /helper new a reviewer of docs   writes an agent file from words, saved after a yes
 ```
+
+The same words are plain sentences too, in English and Turkish, with no command to learn. They are
+read by their exact words, not by a model: "what are the helpers doing" (`yardımcılar ne yapıyor`),
+"stop helper 2" (`2. yardımcıyı durdur`), "stop the helpers" (one that runs stops; with several,
+Anka asks which), "what does reviewer know about payments" (`reviewer yardımcısı ödemeler hakkında
+ne biliyor`; without a subject it shows the page), "take this helper with me" (writes the helper's
+file), "import this helper file moved.json" and "ask all helpers: what about payments" (`bütün
+yardımcılara sor: ...`). A sentence that is almost one of these goes to the model as before. The
+sentences about the helpers that run are carried out at once, also while Anka works.
 
 In a terminal the same is:
 
