@@ -14,6 +14,7 @@ from rich.text import Text
 from anka.agent import packages
 from anka.cli.language import t
 from anka.cli.ui.palette import LOOK
+from anka.cli.ui.select import Option
 from anka.cli.ui.style import printable
 
 NONE_FOUND = "No lock file or pinned requirements with package names were found here."
@@ -69,10 +70,12 @@ async def command(shell: Any, _argument: str) -> None:
     if not review.similar:
         shell.console.print(Text(t(NO_IMITATION), LOOK.muted))
     question = t(
-        "Look at {count} packages: their names and versions go to api.osv.dev, nothing else",
+        "Ask osv.dev about {count} packages? Their names and versions are sent, nothing else.",
         count=min(len(entries), packages.MAX_CHECKED),
     )
-    if not await shell._confirmed(question):
+    options = [Option("", t("No"), key="n"), Option("yes", t("Yes"), key="y")]
+    if not await shell.screen.choose_async(question, options, ""):
+        shell.console.print(Text(t("Nothing was sent."), LOOK.muted))
         return
     with shell._beside(t("Asking osv.dev")):
         review = await asyncio.to_thread(packages.check_review, review)

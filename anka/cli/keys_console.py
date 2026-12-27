@@ -27,7 +27,7 @@ ACTIONS: Dict[str, Tuple[str, str]] = {
     "paste_image": ("c-v", "Attach the picture in the clipboard"),
     "draft": ("c-s", "Put the request aside; in the empty box, bring it back"),
     "clear": ("c-l", "Redraw the screen"),
-    "stop": ("", "Stop the current work, besides Esc"),
+    "stop": ("", "Stop the current work"),
 }
 # Keys that Anka uses for something else already; no action may take them. For a terminal
 # Ctrl+M is Enter, Ctrl+I is Tab, and Ctrl+H is Backspace.
@@ -37,7 +37,7 @@ _CTRL = re.compile(r"(?:ctrl\+|c-)([a-z])")
 BAD_SHAPE = "keys must be a list of action and key, such as newline: ctrl+k. The default keys stay."
 UNKNOWN = "Unknown key action {action}; the actions are {names}. It is left out."
 NOT_A_KEY = "{key} is not a key Anka can use: only Ctrl with a letter. {action} keeps {default}."
-TAKEN_KEY = "{key} is taken by Anka itself. {action} keeps {default}."
+TAKEN_KEY = "{key} is taken by Anka or the terminal. {action} keeps {default}."
 USED = "{key} is already used by {other}. {action} keeps {default}."
 ALWAYS = "Esc and Ctrl+C always stop Anka."
 NO_WORDS = "/keys shows the keys. Change them in the file of your settings, under keys:"
@@ -123,12 +123,10 @@ def command(shell: Any, argument: str) -> None:
     print_(Text(t("Keys of the console"), style=LOOK.warn))
     for action, (default, meaning) in ACTIONS.items():
         key = own.get(action)
-        if action == "stop":
+        shown = label(key or default)
+        if action == "stop":  # Esc always does; the user's key comes beside it.
             shown = f"Esc, {label(key)}" if key else "Esc"
-            source = t("your setting") if key else t("default")
-        else:
-            shown = label(key or default)
-            source = t("your setting") if key else t("default")
+        source = t("your setting") if key else t("default")
         print_(f"  {shown:<16}{t(meaning):<60}{source}")
     print_(Text(f"  {t(ALWAYS)}"))
     for note in shell.key_notes:
