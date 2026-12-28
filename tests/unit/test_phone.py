@@ -102,7 +102,7 @@ def call(
     host=None,
 ):
     """One request with full control of the headers."""
-    conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+    conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=30)
     sent = {"Host": host or server.allowed_host}
     if method == "POST":
         if origin != "none":

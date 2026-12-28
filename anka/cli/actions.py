@@ -39,6 +39,8 @@ class Action:
 # These ask once themselves, with the whole effect in their own question; the outer question is
 # left out for a plain sentence (anka/cli/shell.py). Each one must ask at least once on that path.
 ASKS_OWN = (
+    "pr_reviews",  # /when reviews asks once, with the daily limit, before it starts.
+    "github_labels",  # Its own question, Yes or No, with the file's name in it.
     "queue_commit",  # Its own one question, No first; the sentence does not ask it again.
     "link_setup",
     "desk_entry",
@@ -132,6 +134,9 @@ ACTIONS: Dict[str, Action] = {
     "skill_new": Action("/skill", "new ", WORK, "about", True),
     "pin": Action("/pin", "", SHOW, ""),
     "ci": Action("/ci", "", WORK, "fix failed checks"),
+    "github_labels": Action(
+        "/labels", "", ASK, "write the GitHub workflow that starts work by a label"
+    ),
     "comments": Action("/comments", "", WORK, "review comments: number", True),
     "init": Action("/init", "", WORK, "write AGENTS.md"),
     "retry": Action("/retry", "", WORK, "resend last request"),
@@ -323,6 +328,8 @@ ACTIONS: Dict[str, Action] = {
     "voice_speak": Action("/voice", "speak ", SHOW, "", True, small_only=True),
     "voice_hush": Action("/voice", "hush", SHOW, "", small_only=True),
     # The plugin ones ask before they change anything; their handlers ask, so these are not ASK.
+    # Starts the watch of new pull requests; the command asks before it starts.
+    "pr_reviews": Action("/when", "reviews", SHOW, "", small_only=True),
     "plugins_list": Action("/plugins", "", SHOW, "", small_only=True),
     "plugins_browse": Action("/plugins", "browse", SHOW, "", small_only=True),
     "plugins_allow": Action("/plugins", "allow ", SHOW, "", True, small_only=True),
@@ -407,6 +414,8 @@ ACTIONS: Dict[str, Action] = {
     "site_check": Action("/check-site", "", SHOW, "", small_only=True),
     "site_start": Action("/check-site", "start", SHOW, "", small_only=True),
     "site_forms": Action("/check-site", "forms", SHOW, "", small_only=True),
+    # The page use_page keeps open (anka/agent/page_session.py): the sentence closes it.
+    "page_close": Action("/close-page", "", SHOW, "", small_only=True),
     "chat_note": Action(
         "/note",
         "",
@@ -420,6 +429,9 @@ ACTIONS: Dict[str, Action] = {
 PLAIN_QUESTIONS = {
     "new": "Start a new conversation?",
     "undo": "Take back the last change?",
+    "status": "Show how things stand?",
+    "diff": "Show what changed?",
+    "away": "Show what I missed?",
 }
 
 

@@ -307,7 +307,7 @@ class Watcher:
         if len(names) > SHOWN_NAMES:
             facts[0] += f" +{len(names) - SHOWN_NAMES}"
         if report.status is NOT_RUN:
-            mark, title, color = "–", t("Not tested"), LOOK.muted
+            mark, title, color = "–", t("Tests did not run"), LOOK.muted
             facts.append(printable(t(report.reason)))
         else:
             good = report.status is PASSED

@@ -77,6 +77,9 @@ class MeteredGateway:
     def role_model(self, job: str) -> str:
         return self.gateway.role_model(job)
 
+    def role_models(self, job: str) -> list:
+        return self.gateway.role_models(job)
+
     def check_roles(self) -> None:
         self.gateway.check_roles()
 

@@ -3,6 +3,52 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.42.0 (2026-12-28)
+
+Safer:
+
+- **A project cannot run its files as part of Anka.** `anka keep` and the picture of the pointer started a second Anka
+  in the project's folder in a way that also loaded Python files lying there: a downloaded project with a file named
+  `json.py` could run it outside the sandbox, without a question. Every such start now ignores the project's folder.
+  Please update.
+- What looks like a secret key in a sentence goes to a model only after a yes, and is not written to the history file.
+- A page's question ("Delete it?") is agreed to only when it is the one that was meant.
+
+New for you:
+
+- **Anka leads small models.** "Split this up, give the parts to small models and check the results yourself": Anka
+  shows the parts, hands each to a worker in its own copy, answers its questions, looks at the result, sends it back
+  with what is wrong, and brings the parts together with the tests passing. You can speak to one part while it works.
+  Models take turns, the number of tries and the money are limited, and nothing enters your project without your yes.
+  Each part says what stands behind it: tests that passed, or only a look at the change. With a very small model
+  (4B, on this computer) it did not beat one conversation in our first measurements; see `docs/limits.md`.
+- **Nothing is lost when Anka is killed.** After a crash, a closed terminal or a power cut, opening the conversation
+  asks about the request that did not finish: go on, take its changes back, or leave them.
+- **Every feature by a plain sentence.** What had only a command, such as "show my permission rules" or "3 numaralı
+  bakışı duraklat", now has its sentence. What changes, sends or deletes something asks once, No first.
+- **A page stays open between steps.** Anka goes on in the same page, answers the questions the page asks, works in
+  frames of the same site, and reports buttons that do nothing. The browser ends with Anka, however Anka ends;
+  on Windows everything Anka started now does.
+- **Times as people say them**: "every weekday at 9", "her ayın ilk günü 08:30", cron lines and time zones; the next
+  three runs are shown before your yes.
+- **Work from GitHub labels**: "start on issues with a label" writes a workflow that solves an issue labelled `anka`
+  and reviews a pull request labelled `anka-review`; only people with write access can start it.
+- **It offers, once, what you would have to look for**: to keep a lasting wish as a note, to commit each finished task,
+  to use the project's own formatter, to review new pull requests. At most one offer after a request.
+- **The window** lists your saved conversations and has a settings sheet.
+- When one request cannot be taken back alone, `/undo` says which later one is in the way and offers the ways on.
+- `/model auto` can start easy requests on a cheaper model of yours and move to the stronger one after a failed check;
+  a model for small approval questions can be named. Both are off until you set them.
+- Voice starts and stops by a sentence or F5; the price of a picture is asked once and kept; a missing language server
+  is told once with the line that installs it; `/status` names your sign-in sources.
+
+For small models:
+
+- An edit that is already done, sent again, is said to be done instead of failing.
+- A test run that ran nothing names the project's own test command.
+- A local model that stops with a compute error is loaded again once, instead of ending the work.
+- A task that needs no splitting is done, not only called too small.
+
 ## 0.41.0 (2026-12-28)
 
 Safer:

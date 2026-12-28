@@ -41,6 +41,9 @@ class ScriptedGateway:
     def role_model(self, job):
         return self.roles.get(job, "")
 
+    def role_models(self, job):
+        return [name.strip() for name in self.roles.get(job, "").split(",") if name.strip()]
+
     def check_roles(self):
         pass
 

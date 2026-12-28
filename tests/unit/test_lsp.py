@@ -516,3 +516,29 @@ def test_a_windows_path_in_the_settings_keeps_its_backslashes(monkeypatch):
         patch.setattr(os, "name", "nt")
         specs = lsp.server_specs({"fake": entry})
     assert specs[-1].commands == ((r"C:\tools\server.exe", "--stdio"),)
+
+
+def test_a_missing_server_is_said_once_per_project(tmp_path, monkeypatch):
+    monkeypatch.setattr(LanguageServers, "says_missing", True)
+    monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path / "settings"))
+    monkeypatch.setattr("anka.agent.lsp.shutil.which", lambda _name: None)
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "app.py").write_text("x = 1\n")
+    notices = []
+    LanguageServers(project, notices.append, settings={}, sandboxed=lambda: True).offered()
+    assert len(notices) == 1
+    assert "Python" in notices[0] and "pip install pyright" in notices[0]
+    assert "Anka does not install it" in notices[0]
+    again = []
+    LanguageServers(project, again.append, settings={}, sandboxed=lambda: True).offered()
+    assert again == []  # Told before for this project, so not again after a restart.
+
+
+def test_no_notice_for_a_language_the_project_does_not_use(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path / "settings"))
+    monkeypatch.setattr("anka.agent.lsp.shutil.which", lambda _name: None)
+    (tmp_path / "notes.txt").write_text("plain text\n")
+    notices = []
+    LanguageServers(tmp_path, notices.append, settings={}, sandboxed=lambda: True).offered()
+    assert notices == []

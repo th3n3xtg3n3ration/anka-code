@@ -10,6 +10,7 @@ taken for a server. A server's requests that would change files are refused.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import ntpath
 import os
@@ -30,6 +31,7 @@ from anka.cli.config.manager import ConfigManager
 from anka.cli.language import t
 from anka.execution.isolation import SandboxedProcess, commands_isolated, start_isolated
 from anka.execution.validation import split_command
+from anka.workspace import config_root
 
 START_SECONDS = 20.0
 ANSWER_SECONDS = 15.0
@@ -156,6 +158,48 @@ def _inside(path: Path, root: Path) -> bool:
     except (ValueError, OSError):
         return False
     return True
+
+
+# The language, and the line that installs its server: text for the user, never run by Anka.
+INSTALL: Dict[str, Tuple[str, str]] = {
+    "python": ("Python", "pip install pyright"),
+    "typescript": (
+        "TypeScript and JavaScript",
+        "npm install -g typescript typescript-language-server",
+    ),
+    "go": ("Go", "go install golang.org/x/tools/gopls@latest"),
+    "rust": ("Rust", "rustup component add rust-analyzer"),
+    "clangd": ("C and C++", "brew install llvm (macOS) or apt install clangd (Linux)"),
+}
+# The projects that were told once; a file of the settings folder, so a restart does not say it again.
+TOLD_FILE = "lsp-told.json"
+
+
+def _told(root: Path) -> bool:
+    try:
+        told = json.loads((config_root() / TOLD_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(told, list) and _digest(root) in told
+
+
+def _mark_told(root: Path) -> None:
+    path = config_root() / TOLD_FILE
+    try:
+        told = json.loads(path.read_text(encoding="utf-8"))
+        told = told if isinstance(told, list) else []
+    except (OSError, ValueError):
+        told = []
+    told = sorted({*told, _digest(root)})
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(told), encoding="utf-8")
+    except OSError:
+        pass  # Saying it again next time is harmless; failing the tools is not.
+
+
+def _digest(root: Path) -> str:
+    return hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()
 
 
 def _program(commands: Tuple[Tuple[str, ...], ...], root: Path) -> Optional[List[str]]:
@@ -718,6 +762,10 @@ def _symbol_lines(result: Any, wanted: str) -> List[str]:
 class LanguageServers:
     """The language servers of one project and session."""
 
+    # Whether a missing server is told: only in the console. An editor brings its own servers, and
+    # there or in a script the line would stand in the middle of the answer.
+    says_missing = False
+
     def __init__(
         self,
         root: Path,
@@ -761,6 +809,7 @@ class LanguageServers:
                     self.settings if self.settings is not None else _configured(self.root)
                 )
                 extensions = project_extensions(self.root)
+                missing: List[str] = []
                 for spec in specs:
                     program = _program(spec.commands, self.root)
                     if spec in KNOWN_SERVERS and spec.name == "typescript":
@@ -769,7 +818,30 @@ class LanguageServers:
                             self._options[spec.name] = {"tsserver": {"path": library}}
                     if program is not None and extensions & set(spec.extensions):
                         self._found.append((spec, program))
+                    elif (
+                        program is None
+                        and spec.name in INSTALL
+                        and extensions & set(spec.extensions)
+                    ):
+                        missing.append(spec.name)
+                self._say_missing(missing)
         return self._found
+
+    def _say_missing(self, names: List[str]) -> None:
+        """Once per project: which language server is missing, what it would give, and the line that
+        installs it. Anka never installs one itself."""
+        if not self.says_missing or not names or _told(self.root):
+            return
+        for name in names:
+            language, command = INSTALL[name]
+            self.notice(
+                t(
+                    "The {language} language server is not installed, so Anka cannot find definitions and references in {language} code. To install it, run: {command}. Anka does not install it.",
+                    language=language,
+                    command=command,
+                )
+            )
+        _mark_told(self.root)
 
     def _for(self, relative: str) -> Optional[Tuple[ServerSpec, List[str]]]:
         suffix = Path(relative).suffix.lower()

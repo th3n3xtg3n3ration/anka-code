@@ -184,10 +184,16 @@ class OllamaAdapter(ModelAdapter):
         self.sent_effort = "think" in payload
 
         url = f"{self.host.rstrip('/')}/api/chat"
-        if self.on_stream is not None:
-            result = await self._stream(url, payload, self.on_stream, timeout_seconds)
-        else:
-            result = await post_json(url, {}, payload, timeout=timeout_seconds)
+        try:
+            result = await self._ask(url, payload, timeout_seconds)
+        except ProviderError as exc:
+            # Short of memory, the model's server breaks and refuses every request from then on
+            # until the model is loaded anew.
+            if "compute error" not in str(exc).lower():
+                raise
+            unload = {"model": self.model_name, "keep_alive": 0}
+            await post_json(f"{self.host.rstrip('/')}/api/generate", {}, unload, timeout=30.0)
+            result = await self._ask(url, payload, timeout_seconds)
         reply = result.get("message", {})
         calls = read_tool_calls(reply)
         content = reply.get("content") or ""
@@ -205,6 +211,11 @@ class OllamaAdapter(ModelAdapter):
             finish_reason=str(result.get("done_reason") or "stop"),
             raw_response=result,
         )
+
+    async def _ask(self, url: str, payload: Dict[str, Any], timeout: float) -> Dict[str, Any]:
+        if self.on_stream is None:
+            return await post_json(url, {}, payload, timeout=timeout)
+        return await self._stream(url, payload, self.on_stream, timeout)
 
     @staticmethod
     async def _stream(

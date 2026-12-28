@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional
 
 from anka.agent import choices
 from anka.agent.specs import find_specs, load_state
+from anka.cli import pr_review_watch
 from anka.cli.free_notes import wait_text
 from anka.cli.language import t
 from anka.conversation.session import ConversationSession, SessionManager
@@ -277,6 +278,24 @@ def _specs(root: Path, since: Optional[float]) -> List[Dict[str, Any]]:
     return entries
 
 
+def _reviews(root: Path, since: Optional[float]) -> List[Dict[str, Any]]:
+    """The reviews `/when reviews` made of new pull requests, as they were written."""
+    entries: List[Dict[str, Any]] = []
+    for item in pr_review_watch.recorded(root):
+        if not _after(_number(item.get("at")), since):
+            continue
+        number = _shown(item.get("number"), 20)
+        text = t(
+            "pull request {number}: {summary}", number=number, summary=_shown(item.get("text"))
+        )
+        entries.append(_entry(FINISHED, text, number=_number_or_zero(number)))
+    return entries
+
+
+def _number_or_zero(text: str) -> int:
+    return int(text) if text.isdigit() else 0
+
+
 def _live(root: Path) -> List[Dict[str, Any]]:
     entries: List[Dict[str, Any]] = []
     for run in ScreenData(root).live()["runs"]:
@@ -322,7 +341,7 @@ def gather(
     root = root.expanduser().resolve()
     sessions = _sessions(root) if talks else []
     found: Dict[str, List] = {WAITS: [], DECIDED: [], FINISHED: []}
-    entries = _queue(root, since) + _specs(root, since) + _live(root)
+    entries = _queue(root, since) + _specs(root, since) + _live(root) + _reviews(root, since)
     entries += _console(sessions, session_id, since)
     for entry in entries:
         found[entry["section"]].append(entry)

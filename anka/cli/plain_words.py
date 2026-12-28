@@ -36,7 +36,7 @@ MAY = re.compile(
     r"|news|haber|quiet|sessiz|messages?\b|mesaj"
     r"|stop job|show the result|numaralı|bulut işlerim|by yourself|sormadan|burada kullan|use job"
     r"|\bsite\b|siteyi|sitemi|button|buton|düğme|dugme"
-    r"|knowledge|bilgi bankas|add-?ons?|packages?|again|yeniden|smart home|akıllı ev|e-?mail|\bmail\b|e-?posta|google drive|documents|belgelerim"
+    r"|label|etiket|knowledge|bilgi bankas|add-?ons?|packages?|again|yeniden|smart home|akıllı ev|e-?mail|\bmail\b|e-?posta|google drive|documents|belgelerim"
     r"|job|iş|stop|log|publish|yayınla|sayfa|kopya|remove the copy|sil\b|burada dur|devam et",
     re.IGNORECASE,
 )
@@ -98,6 +98,12 @@ PROPOSALS = re.compile(
     r"(?:show|list) (?:my )?proposals|(?:önerilerimi|önerileri) (?:göster|listele)", re.I
 )
 START_PROPOSAL = re.compile(r"start proposal (\d+)|öneri (\d+)\S* başlat", re.I)
+# "Review new pull requests by yourself": starts the watch of `/when reviews`, which asks itself.
+PR_REVIEWS = re.compile(
+    r"review (?:the )?new (?:pull requests?|prs?) (?:by yourself|yourself|on your own)"
+    r"|yeni (?:açılan )?(?:pull request|pr)['’]?\w* (?:kendin|kendi kendine) (?:incele|kontrol et)",
+    re.IGNORECASE,
+)
 PLUGIN_BROWSE = re.compile(
     r"show me (?:the )?plugins (?:i|you) can install|(?:which|what) plugins can i install"
     r"|list (?:the )?plugins (?:i|you) can install|hangi eklentileri kurabilirim"
@@ -105,8 +111,9 @@ PLUGIN_BROWSE = re.compile(
     re.IGNORECASE,
 )
 PLUGIN_ALLOW = re.compile(
-    r"turn on the (?:servers|servers and hooks|hooks and servers) of (?:the )?plugin ([A-Za-z0-9_-]{1,32})"
-    r"|([A-Za-z0-9_-]{1,32}) eklentisinin (?:sunucularını|sunucu ve kancalarını|sunucularını ve kancalarını|kancalarını ve sunucularını) aç",
+    r"(?:turn on|allow) the (?:servers|hooks|servers and hooks|hooks and servers) of (?:the )?plugin ([A-Za-z0-9_-]{1,32})"
+    r"|(?:turn on|allow) (?:the )?plugin ([A-Za-z0-9_-]{1,32})(?:'s|’s)? (?:servers and hooks|hooks and servers|servers|hooks)"
+    r"|([A-Za-z0-9_-]{1,32}) eklentisinin (?:sunucularını|sunucu ve kancalarını|sunucularını ve kancalarını|kancalarını ve sunucularını|kancalarını|sunucularını) aç",
     re.IGNORECASE,
 )
 PLUGIN_CATALOG = re.compile(
@@ -572,6 +579,15 @@ SETUP_RULES = [(re.compile(pattern, re.I), name, value) for pattern, name, value
 CHAT_RULES = [(re.compile(pattern, re.I), name, value) for pattern, name, value in CHAT]
 # The site check (anka/agent/site_check.py): test the site, press its buttons, or only start its server.
 SITE_RULES = [
+    # The page use_page keeps open: a sentence closes it, in either language.
+    (
+        re.compile(
+            rf"close (?:the |this |that )?page|(?:şu |bu )?sayfayı kapat(?:sana|ın|ıver)?{END}",
+            re.I,
+        ),
+        "page_close",
+        "",
+    ),
     # The forms too: the sentence names the sending, and the check asks once more what is sent.
     (
         re.compile(
@@ -688,6 +704,14 @@ PLACE_NAMED = re.compile(
     r"|bunu ([a-z][a-z0-9-]{0,31}) üzerinde çalıştır\s*:\s*(\S.*)",
     re.IGNORECASE,
 )
+# The label workflow: "anka" on an issue starts it, "anka-review" on a pull request reviews it.
+LABEL_WORKFLOW = re.compile(
+    r"start (?:on |work on )?(?:issues?|tickets?) (?:with|when|by) (?:a |the )?label[\s?.!]*"
+    r"|etiketli (?:issue|sorun|konu)\w*(?: \S+)? (?:ile |ile birlikte )?(?:başla|üzerinde çalış)\w*"
+    r"|etiket ile (?:issue|sorun|konu)\w* (?:başla|çalış)\w*"
+    r"|(?:issue|sorun)\w* (?:bir )?etiket ile (?:başla|çalış)\w*",
+    re.IGNORECASE,
+)
 PLACE_LIST = re.compile(r"show my places|yerlerimi göster", re.IGNORECASE)
 # Jobs in the user's own cloud, Lagari Core (anka/execution/lagari_jobs.py): "my cloud" is said so
 # that it is not the place of a computer; the numbers are the jobs' numbers in Lagari.
@@ -697,13 +721,13 @@ CLOUD_RUN = re.compile(
 CLOUD_ASK = re.compile(
     r"stop starting cloud jobs by yourself|bulut işlerini bana sormadan başlatma", re.IGNORECASE
 )
-CLOUD_HERE = re.compile(
-    r"use job (\d{1,12}) here|(\d{1,12}) numaralı işi burada kullan", re.IGNORECASE
-)
+# Eight hexadecimal digits, as Lagari gives them; twelve name a job of a place, below.
+RUN = r"([0-9a-f]{8}|[0-9]{1,11})"
+CLOUD_HERE = re.compile(rf"use job {RUN} here|{RUN} numaralı işi burada kullan", re.IGNORECASE)
 CLOUD_JOBS = re.compile(r"how are my cloud jobs|bulut işlerim ne durumda", re.IGNORECASE)
-CLOUD_STOP = re.compile(r"stop job (\d{1,12})|(\d{1,12}) numaralı işi durdur", re.IGNORECASE)
+CLOUD_STOP = re.compile(rf"stop job {RUN}|{RUN} numaralı işi durdur", re.IGNORECASE)
 CLOUD_SHOW = re.compile(
-    r"show the result of job (\d{1,12})|(\d{1,12}) numaralı işin sonucunu göster", re.IGNORECASE
+    rf"show the result of job {RUN}|{RUN} numaralı işin sonucunu göster", re.IGNORECASE
 )
 # A job is named by its 12-character number, as /place shows it. Turkish puts the verb at the end.
 JOB = r"([0-9a-f]{12})"
@@ -924,6 +948,8 @@ def pick(text: str) -> Optional[Tuple[str, str]]:
     if found:
         value = _first(found)
         return ("skill_add", value) if PATH_LIKE.match(value) else None
+    if PR_REVIEWS.fullmatch(line):
+        return "pr_reviews", ""
     if PLUGIN_BROWSE.fullmatch(line):
         return "plugins_browse", ""
     found = PLUGIN_ALLOW.fullmatch(line)
@@ -949,6 +975,8 @@ def pick(text: str) -> Optional[Tuple[str, str]]:
             )
     if PLACE_LIST.fullmatch(line):
         return "place_list", ""
+    if LABEL_WORKFLOW.fullmatch(line.strip()):
+        return "github_labels", ""
     # A place's job has twelve characters, so it is looked for before a cloud job's shorter number.
     found = JOB_STOP.fullmatch(line)
     if found:

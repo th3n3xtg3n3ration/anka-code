@@ -1306,3 +1306,96 @@ def test_a_message_during_work_that_the_work_refuses_stays_with_the_page(project
     refused = api.call("send", {"conversation": conversation, "text": "why this change?"})
     assert refused["ok"] is False and "not working" in refused["error"]
     api._projects[str(project)].conversations[conversation]["state"] = "done"
+
+
+def test_saved_conversations_come_newest_first_a_page_at_a_time(
+    project, desk, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path / "config"))
+    made = [
+        stored_talk(project.resolve(), f"Talk number {number:02d}", "An answer", tmp_path)
+        for number in range(25)
+    ]
+    api = desk(project)
+    first = api.call("earlier_conversations", {"root": str(project), "offset": 0})
+    assert first["ok"] is True and len(first["conversations"]) == 20 and first["more"] is True
+    second = api.call("earlier_conversations", {"root": str(project), "offset": 20})
+    assert len(second["conversations"]) == 5 and second["more"] is False
+    listed = [item["id"] for item in first["conversations"] + second["conversations"]]
+    assert sorted(listed) == sorted(made)
+    assert len(set(listed)) == 25  # No conversation twice across the pages.
+
+
+def test_an_open_conversation_is_not_listed_as_saved(project, desk, earlier):
+    api = desk(project)
+    api._projects[str(project.resolve())].conversations[earlier["cart"]] = {
+        "id": earlier["cart"],
+        "title": "Show the cart total",
+        "state": "idle",
+        "updated": "now",
+    }
+    listed = api.call("earlier_conversations", {"root": str(project), "offset": 0})
+    assert earlier["cart"] not in [item["id"] for item in listed["conversations"]]
+    assert earlier["tax"] in [item["id"] for item in listed["conversations"]]
+
+
+def test_a_bad_page_number_is_refused(project, desk):
+    api = desk(project)
+    refused = api.call("earlier_conversations", {"root": str(project), "offset": "many"})
+    assert refused["ok"] is False
+
+
+def test_the_window_settings_are_read_and_written_like_config(project, desk, tmp_path, monkeypatch):
+    from anka.cli.config.manager import ConfigManager
+
+    monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path / "config"))
+    api = desk(project)
+    view = api.call("settings_view", {})
+    assert view["ok"] is True and view["notify"] == "bell" and view["quiet_hours"] == ""
+    assert view["appearance"] in ("system", "dark", "light")
+    saved = api.call("settings_set", {"key": "notify", "value": "desktop"})
+    assert saved == {"ok": True, "saved": "notify", "value": "desktop"}
+    path = ConfigManager(workspace_path=tmp_path / "config").global_config_path
+    assert "notify: desktop" in path.read_text(encoding="utf-8")
+    assert api.call("settings_view", {})["notify"] == "desktop"
+    assert api.call("settings_set", {"key": "quiet_hours", "value": "22:00-08:00"})["ok"] is True
+
+
+def test_a_setting_outside_the_window_or_a_bad_value_is_refused(
+    project, desk, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path / "config"))
+    api = desk(project)
+    outside = api.call("settings_set", {"key": "audit", "value": "false"})
+    assert outside["ok"] is False and "settings file" in outside["error"]
+    bad = api.call("settings_set", {"key": "quiet_hours", "value": "soon"})
+    assert bad["ok"] is False
+    unknown = api.call("settings_set", {"key": "language", "value": "xx"})
+    assert unknown["ok"] is False
+
+
+def test_a_change_with_a_question_is_asked_before_it_is_written(
+    project, desk, tmp_path, monkeypatch
+):
+    from anka.cli import settings as file_settings
+
+    monkeypatch.setenv("ANKA_CONFIG_DIR", str(tmp_path / "config"))
+    real_plan = file_settings.plan
+
+    def asking(path, key, text):
+        change, before, after = real_plan(path, key, text)
+        return (
+            file_settings.Change(key, change.old, change.new, "Really change it?"),
+            before,
+            after,
+        )
+
+    monkeypatch.setattr(file_settings, "plan", asking)
+    api = desk(project)
+    asked = api.call("settings_set", {"key": "notify", "value": "off"})
+    assert asked == {"ok": True, "question": "Really change it?", "key": "notify", "value": "off"}
+    assert not (tmp_path / "config" / "anka.yaml").exists() or "notify: off" not in (
+        tmp_path / "config" / "anka.yaml"
+    ).read_text(encoding="utf-8")
+    done = api.call("settings_set", {"key": "notify", "value": "off", "confirmed": True})
+    assert done["saved"] == "notify"

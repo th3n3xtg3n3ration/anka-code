@@ -104,9 +104,9 @@ def test_a_short_new_text_that_is_in_the_file_proves_nothing():
         edited("def f(a):\n    return x\n", "return y", "return x")
 
 
-def test_a_mistyped_old_text_near_the_new_text_is_an_error():
+def test_a_mistyped_old_text_whose_new_text_is_in_the_file_is_already_there():
     line = "    return sum(item.price for item in items)"
-    with pytest.raises(ToolError, match="closest part"):
+    with pytest.raises(AlreadyThere, match="already at lines 2-2"):
         edited(
             f"def total(items):\n{line}\n", "    return sum(item.prices for item in items)", line
         )
@@ -134,3 +134,34 @@ async def test_several_edits_count_as_reading_and_as_one_approval_diff(project):
     await agent.run("Fix the total", model=MODEL)
     assert events.asked[0].change.content == "def cart_total(items):\n    return sum(items)\n"
     assert "read it first" not in gateway.results()[2]
+
+
+def test_a_done_edit_sent_again_is_already_there_though_the_new_text_is_like_the_old():
+    old = 'return parse(text).get("database_url")'
+    new = 'return parse(text).get("database_url", None)'
+    with pytest.raises(AlreadyThere, match="already at lines 2-2"):
+        edited(f"def database(text):\n    {new}\n", old, new)
+    old, new = "if len(self.entries) > self.limit:", "if len(self.entries) >= self.limit:"
+    with pytest.raises(AlreadyThere):  # Another line with some of the same words is no match.
+        edited(f"if self.entries and self.entries[-1] == entry:\n    return\n{new}\n", old, new)
+
+
+def test_another_place_that_is_closer_to_the_old_text_is_named():
+    old = 'return parse(text).get("database_url")'
+    new = 'return parse(text).get("database_url", None)'
+    # Another place that is close to the old text is still named.
+    other = (
+        f'def database(text):\n    {new}\n\ndef two(t):\n    return parse(t).get("database_url")\n'
+    )
+    with pytest.raises(ToolError, match="closest part"):
+        edited(other, old, new)
+
+
+async def test_a_test_run_without_tests_names_the_projects_own_command(project):  # noqa: F811
+    (project / "test_cart.py").write_text("def test_one():\n    assert True\n", encoding="utf-8")
+    agent, gateway, _events = make(
+        project, call("run_command", command="echo 'Ran 0 tests in 0.0s'"), "Done.", answers=[YES]
+    )
+    await agent.run("run the tests", model=MODEL)
+    assert "This project's tests run with:" in gateway.results()[0]
+    assert "pytest" in gateway.results()[0]

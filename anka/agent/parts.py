@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, List, Optional, Set, Tuple
 
@@ -64,6 +64,12 @@ class Part:
     commit: str = ""  # What it left when it was done; the parts that need it start from there.
     session: str = ""  # Its conversation, for /resume.
     pid: int = 0  # The process that works on it now.
+    model: str = ""  # The model that works on it first; empty means the console's model.
+    questions: int = 0  # Questions it asked its lead.
+    checks: int = 0  # Times the lead or the tests sent it back.
+    rejoined: bool = False  # Whether it was given the failure of the joined tests once.
+    told: List[str] = field(default_factory=list)  # What the person said to it while it worked.
+    last_points: str = ""  # What the lead or the tests found when it was last sent back.
 
 
 @dataclass
@@ -74,6 +80,7 @@ class Plan:
     created: float = 0.0
     budget: float = 0.0  # The most all parts may spend together, in USD.
     brought: bool = False  # Whether the result was brought into the project.
+    spent: float = 0.0  # What all model calls of this goal cost so far, in USD.
 
     def part(self, number: int) -> Part:
         return self.parts[number - 1]
@@ -269,9 +276,16 @@ def save(root: Path, plan: Plan) -> None:
                 "commit": part.commit,
                 "session": part.session,
                 "pid": part.pid,
+                "model": part.model,
+                "questions": part.questions,
+                "checks": part.checks,
+                "rejoined": part.rejoined,
+                "last_points": part.last_points,
+                "told": part.told,
             }
             for part in plan.parts
         ],
+        "spent": plan.spent,
     }
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -294,6 +308,12 @@ def load(root: Path) -> Optional[Plan]:
                 commit=str(item.get("commit", "")),
                 session=str(item.get("session", "")),
                 pid=int(item.get("pid", 0)),
+                model=str(item.get("model", "")),
+                questions=int(item.get("questions", 0)),
+                checks=int(item.get("checks", 0)),
+                rejoined=bool(item.get("rejoined", False)),
+                last_points=str(item.get("last_points", "")),
+                told=[str(words) for words in item.get("told", [])],
             )
             for item in data["parts"]
         ]
@@ -304,6 +324,7 @@ def load(root: Path) -> Optional[Plan]:
             created=float(data.get("created", 0.0)),
             budget=float(data.get("budget", 0.0)),
             brought=bool(data.get("brought", False)),
+            spent=float(data.get("spent", 0.0)),
         )
     except (OSError, ValueError, KeyError, TypeError):
         return None

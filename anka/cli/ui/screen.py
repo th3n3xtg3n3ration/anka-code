@@ -143,6 +143,8 @@ class Screen(TerminalComposer):
         self.on_interrupt: Callable[[], bool] = lambda: False
         # Ctrl+B with an empty box: the command that runs goes on in the background.
         self.on_background: Callable[[], bool] = lambda: False
+        # F5 starts or stops the recording of /voice: a terminal cannot tell a key held down, so a press toggles.
+        self.on_voice_key: Callable[[], None] = lambda: None
         # Enter in an empty box while a browser waits for a go: True when it went on.
         self.on_go_on: Callable[[], bool] = lambda: False
         self.browse_waiting: Callable[[], bool] = lambda: False
@@ -674,6 +676,10 @@ class Screen(TerminalComposer):
         @bindings.add("c-b", filter=Condition(lambda: self.busy and not self.buffer.text))
         def _background(_event) -> None:
             self.on_background()
+
+        @bindings.add("f5", filter=Condition(lambda: self.menu is None))
+        def _voice(_event) -> None:
+            self.on_voice_key()
 
         for number in "123":
 

@@ -395,8 +395,8 @@ async def test_a_replaced_model_is_named_once(project):
 
     agent, _gateway, events = make(project, busy, busy_again)
     await agent.run("look", model=MODEL)
-    assert [note for note in events.notes if "llama3:8b answers instead" in note] == events.notes
-    assert len(events.notes) == 1
+    # The missing language server may be told once too, where none is installed.
+    assert len([note for note in events.notes if "llama3:8b answers instead" in note]) == 1
 
 
 async def test_ignored_files_are_only_open_to_who_wrote_them(tmp_path):

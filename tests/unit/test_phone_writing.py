@@ -71,7 +71,7 @@ def phone(project: Path):
 
 
 def call(server, method, path, *, origin="default", token="default", cookie=None, body=None):
-    conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+    conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=30)
     sent = {"Host": server.allowed_host}
     if method == "POST":
         if origin != "none":

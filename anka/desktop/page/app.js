@@ -39,6 +39,10 @@
     queued: {}, // conversation id -> {text, files}: written while Anka works, sent when it is done
     planOpen: false, // the plan card of a new job is shown
     appearance: 'system', // 'system', 'dark' or 'light': the user's own setting
+    earlier: {}, // project root -> { items, more }: the saved conversations not open here, a page at a time
+    settingsView: null, // the settings the sheet shows, as the window last read them
+    settingsError: '',
+    settingAsk: null, // { key, value, question }: a change that asks first, until answered
   theme: document.documentElement.dataset.theme || 'kor', // 'kor' (standard), 'gece', 'orman' or 'kum'
     answering: {}, // conversation -> the model that really answers its last turn
     modelNone: [], // the two plain sentences when no model is ready
@@ -233,6 +237,18 @@
   const refresh = async (root) => {
     state.data[root] = await call('project', { root })
     return state.data[root]
+  }
+
+  // The first page of saved conversations, or, with no reset, the next one after the rows shown.
+  const loadEarlier = async (root, reset = false) => {
+    const have = reset ? [] : ((state.earlier[root] || {}).items || [])
+    const answer = await call('earlier_conversations', { root, offset: have.length })
+    if (!answer.ok) {
+      state.sendError = answer.error
+      return render()
+    }
+    state.earlier[root] = { items: [...have, ...answer.conversations], more: answer.more }
+    render()
   }
 
   const firstSelection = (root) => {
@@ -446,13 +462,19 @@
 
   // The list of every project's conversations, the ones that wait for the user first. A copy of a
   // project is a second line of its conversation, and the specs come last.
-  const rowTitle = (row) => (row.spec ? row.spec.title : row.conversation.title || t('untitled'))
+  const rowTitle = (row) => (row.more ? '' : row.spec ? row.spec.title : row.conversation.title || t('untitled'))
   const listRows = () => {
     const rows = []
     for (const entry of state.projects.filter((item) => !item.copy_of)) {
       for (const conversation of project(entry.root).conversations || []) {
         rows.push({ root: entry.root, name: entry.name, conversation, copy: '' })
       }
+      // The saved conversations of the folder that are not open here: newest first, a page at a time.
+      for (const item of (state.earlier[entry.root] || {}).items || []) {
+        const conversation = { id: item.id, title: item.title, state: 'earlier', updated: item.updated }
+        rows.push({ root: entry.root, name: entry.name, conversation, copy: '', stored: true })
+      }
+      if ((state.earlier[entry.root] || {}).more) rows.push({ root: entry.root, name: entry.name, more: true })
       // A pinned conversation that is not open stays in the list, so its pin shows after a restart.
       for (const item of project(entry.root).stored || []) {
         if (!item.pinned) continue
@@ -469,7 +491,8 @@
       }
     }
     const rank = (row) => {
-      if (row.spec) return 2
+      if (row.spec) return 3
+      if (row.more || (row.stored && !row.conversation.pinned)) return 2.5
       if (isWaiting(row.conversation)) return 0
       return isRunning(row.conversation) ? 1 : 2
     }
@@ -589,6 +612,11 @@
   }
 
   const listRow = (row) => {
+    if (row.more) {
+      return node('li', { class: 'more-row' },
+        node('button', { type: 'button', class: 'menu-item', onclick: () => loadEarlier(row.root) },
+          node('span', { class: 't', text: t('show_earlier') })))
+    }
     const selected = state.selected
     const current = row.spec
       ? Boolean(selected && selected.kind === 'spec' && selected.id === row.spec.id)
@@ -2763,6 +2791,7 @@
     state.selected = { kind: 'conversation', root, id: item.id }
     state.pop = ''
     await refresh(root)
+    await loadEarlier(root, true)
     render()
   }
 
@@ -3800,6 +3829,99 @@
     return node('div', { class: 'cloud' }, ...parts)
   }
 
+  // The settings of the sheet. Each change is written the way /config writes it; a change that
+  // asks first shows its question here, and No is the default.
+  const loadSettings = async () => {
+    const answer = await call('settings_view', {})
+    if (answer.ok) state.settingsView = answer
+    else state.settingsError = answer.error
+  }
+  const saveSetting = async (key, value, confirmed = false) => {
+    state.settingsError = ''
+    const answer = await call('settings_set', { key, value, confirmed })
+    if (!answer.ok) {
+      state.settingsError = answer.error
+      return render()
+    }
+    if (answer.question) {
+      state.settingAsk = { key, value, question: answer.question }
+      return render()
+    }
+    state.settingAsk = null
+    if (key === 'language') return window.location.reload() // the window's own texts are read at start
+    await loadSettings()
+    render()
+  }
+  // A mode that lets Anka change files without asking is a loosening: it is asked first.
+  const chooseMode = (mode) => {
+    if (mode === 'auto' && modeNow() !== 'auto') {
+      state.settingAsk = { key: 'mode', value: mode, question: t('settings_mode_ask') }
+      return render()
+    }
+    setMode(mode)
+  }
+  const choiceSegment = (label, options, current, onpick) =>
+    node('span', { class: 'segment', role: 'group', 'aria-label': label },
+      options.map(([value, name]) =>
+        node('button', { type: 'button', class: 'segment-button', 'aria-pressed': String(value === current), text: name, onclick: () => onpick(value) })))
+  const settingsSection = () => {
+    const view = state.settingsView
+    if (!view) return node('p', { class: 'empty-note', text: state.settingsError || t('settings_loading') })
+    const row = (label, control) => node('div', { class: 'menu-row settings-row' }, node('span', { text: label }), control)
+    const language = node('select', {
+      'aria-label': t('settings_language'),
+      onchange: (event) => saveSetting('language', event.target.value),
+    }, ...view.languages.map(([code, name]) => node('option', { value: code, text: name })))
+    language.value = view.language
+    const quiet = node('input', {
+      type: 'text',
+      'aria-label': t('settings_quiet'),
+      placeholder: '22:00-08:00',
+      maxlength: '20',
+      value: view.quiet_hours || '',
+      onkeydown: (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          saveSetting('quiet_hours', event.currentTarget.value.trim())
+        }
+      },
+    })
+    const parts = [
+      row(t('settings_language'), language),
+      row(t('appearance'), choiceSegment(t('appearance'), [['system', t('appearance_system')], ['dark', t('appearance_dark')], ['light', t('appearance_light')]], state.appearance, (look) => setLook(look))),
+      row(t('model_title'), node('span', { class: 'row-end' },
+        node('span', { class: 'sub', text: currentModel() || t('model_auto') }),
+        node('button', { type: 'button', class: 'link-button', text: t('settings_model_change'), onclick: () => openModels() }))),
+      row(t('mode_label'), choiceSegment(t('mode_label'), MODES.map((mode) => [mode, MODE_WORDS[mode]().short]), modeNow(), chooseMode)),
+      row(t('settings_notify'), choiceSegment(t('settings_notify'), [
+        ['bell', t('settings_notify_bell')],
+        ['desktop', t('settings_notify_desktop')],
+        ['off', t('settings_notify_off')],
+      ], view.notify, (value) => saveSetting('notify', value))),
+      row(t('settings_quiet'), node('span', { class: 'row-end' }, quiet,
+        cloudButton(t('settings_quiet_save'), () => saveSetting('quiet_hours', quiet.value.trim())))),
+    ]
+    if (state.settingAsk) {
+      const ask = state.settingAsk
+      parts.push(node('div', { class: 'settings-ask' },
+        node('p', { class: 'sub', text: ask.question }),
+        node('div', { class: 'cloud-row' },
+          cloudButton(t('settings_no'), () => { state.settingAsk = null; render() }, true),
+          cloudButton(t('settings_yes'), () => {
+            state.settingAsk = null
+            if (ask.key === 'mode') return setMode(ask.value)
+            return saveSetting(ask.key, ask.value, true)
+          }))))
+    }
+    if (state.settingsError) parts.push(node('p', { class: 'sub', text: state.settingsError }))
+    parts.push(node('div', { class: 'cloud-row' },
+      cloudButton(t('settings_file'), async () => {
+        const answer = await call('open_settings', {})
+        if (!answer.ok) sendError(answer.error)
+      })))
+    return node('div', { class: 'settings' }, ...parts)
+  }
+
   const renderSheet = () => {
     const sheet = state.sheet
     if (sheet !== 'watch') {
@@ -3834,6 +3956,11 @@
       $('aside-sub').textContent = ''
       $('undo').hidden = true
       $('aside-body').replaceChildren(watchSection(state.selected))
+    } else if (sheet === 'settings') {
+      $('aside-title').textContent = t('settings')
+      $('aside-sub').textContent = t('settings_sub')
+      $('undo').hidden = true
+      $('aside-body').replaceChildren(settingsSection())
     } else if (sheet === 'places') {
       $('aside-title').textContent = t('places_title')
       $('aside-sub').textContent = ''
@@ -5125,6 +5252,8 @@
     await Promise.all(state.projects.map((entry) => refresh(entry.root)))
     if (inPane) state.selected = paneWanted || (state.projects.length ? firstSelection(state.projects[0].root) : null)
     else if (state.projects.length) state.selected = firstSelection(state.projects[0].root)
+    // After the selection: the list is drawn when each folder's saved conversations arrive.
+    await Promise.all(state.projects.map((entry) => loadEarlier(entry.root, true)))
     await Promise.all(state.projects.map((entry) => checkTrust(entry.root)))
     const newer = inPane ? { ok: false } : await call('update_state')
     if (newer.ok && newer.newer) {
@@ -5301,10 +5430,11 @@
     event.preventDefault()
     setMode(MODES[(MODES.indexOf(modeNow()) + 1) % MODES.length])
   })
-  // The settings file opens in the user's editor; the page names no path.
+  // The most used settings, in a sheet; the settings file opens from a button in it.
   $('settings-item').addEventListener('click', async () => {
-    const answer = await call('open_settings', {})
-    if (!answer.ok) sendError(answer.error)
+    openSheet('settings', $('more-button'))
+    await loadSettings()
+    render()
   })
   // Focus rings show for the keyboard only: a pointer press turns them off.
   document.addEventListener('keydown', () => document.documentElement.classList.add('keys'), true)

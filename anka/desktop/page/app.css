@@ -941,3 +941,14 @@ code, pre { font-family: var(--mono); }
 :root[data-appearance="dark"][data-theme="gece"] { --link: #8ab8ff; --focus: #8ab8ff; }
 :root[data-appearance="dark"][data-theme="orman"] { --link: #8fd39c; --focus: #8fd39c; }
 :root[data-appearance="dark"][data-theme="kum"] { --link: #f0b765; --focus: #f0b765; }
+
+/* The settings sheet: the same rows as the look and mode rows of the menu, wrapping at 420 px. */
+.settings { display: grid; gap: 2px; padding: 4px 0; }
+.settings-row { flex-wrap: wrap; row-gap: 6px; }
+.row-end { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.settings input[type="text"] {
+  width: 120px; min-height: 28px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 7px;
+  background: transparent; color: var(--ink); font-size: 13px;
+}
+.settings-ask { display: grid; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
+.more-row .menu-item { color: var(--sub); }

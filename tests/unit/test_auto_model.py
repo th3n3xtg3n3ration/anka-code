@@ -62,9 +62,13 @@ def test_the_saved_choice_is_read_and_resolved_to_a_free_model(local):
 def test_the_console_picks_per_request_and_stops_when_nothing_is_free(local, monkeypatch):
     class Stub:
         model_override = AUTO
+        agent = type("Agent", (), {"escalate_to": ""})()
 
         def __init__(self, creds):
             self.cred_mgr = type("Manager", (), {"load_credentials": lambda _s: creds})()
+
+        def _easy_models(self, text):  # Off unless the user turned easy_first on.
+            return None
 
     shell_method = shell.AnkaInteractiveShell._model_for_request
     creds = keys(openrouter_api_key="test-key")

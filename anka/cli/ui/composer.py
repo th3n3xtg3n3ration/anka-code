@@ -23,7 +23,7 @@ from prompt_toolkit.document import Document
 from prompt_toolkit.enums import EditingMode
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import StyleAndTextTuples
-from prompt_toolkit.history import FileHistory, History, InMemoryHistory
+from prompt_toolkit.history import History, InMemoryHistory
 from prompt_toolkit.input.typeahead import clear_typeahead
 from prompt_toolkit.key_binding import KeyBindings, merge_key_bindings
 from prompt_toolkit.key_binding.bindings.auto_suggest import load_auto_suggest_bindings
@@ -46,6 +46,7 @@ from rich.text import Text
 from anka.cli import keys_console, status_line
 from anka.cli.commands import COMMAND_LIST, COMMON, KEYS, find_commands, resolve_command
 from anka.cli.language import t
+from anka.cli.typed_key import KeylessHistory
 from anka.cli.ui import drafts
 from anka.cli.ui.mascot import BODY_WIDTH, pixels
 from anka.cli.ui.mascot import COLORS as COLOR_OF
@@ -685,7 +686,7 @@ class TerminalComposer:
             os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
         except OSError:
             return InMemoryHistory()
-        return FileHistory(str(path))
+        return KeylessHistory(str(path))
 
     # Keys ---------------------------------------------------------------
 

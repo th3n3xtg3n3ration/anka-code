@@ -66,7 +66,9 @@ def notes(version: str = "", path: Optional[Path] = None) -> Tuple[int, List[str
         name = next(iter(releases))  # The file lists the newest release first.
     else:
         match = VERSION.match(wanted)
-        name = match.group(1) if match else wanted
+        name = match.group(1) if match else wanted.lstrip("vV")
+        if name not in releases and f"{name}.0" in releases:
+            name = f"{name}.0"  # "0.38" is how people say 0.38.0.
         if name not in releases:
             known = ", ".join(list(releases)[:12])
             return 1, [

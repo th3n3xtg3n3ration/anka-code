@@ -18,6 +18,9 @@ from anka.desktop.texts import TEXTS
 
 ROOT = Path(__file__).resolve().parents[2]
 APP_CALLS = {
+    "earlier_conversations",
+    "settings_view",
+    "settings_set",
     "note_graph",
     "session_stop",
     "session_after",

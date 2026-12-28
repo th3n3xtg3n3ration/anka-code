@@ -359,6 +359,44 @@ class CheckpointStore:
         manifest = self._path(checkpoint_id) / "manifest.json"
         return json.loads(manifest.read_text(encoding="utf-8"))["files"]
 
+    def files_of(self, checkpoint_id: str) -> List[str]:
+        """The paths a checkpoint changed; none when it is gone or cannot be read."""
+        try:
+            return [entry["path"] for entry in self._entries_of(checkpoint_id)]
+        except (OSError, ValueError, KeyError, RuntimeError):
+            return []
+
+    def restore_files(self, checkpoint_id: str) -> Tuple[List[str], List[str]]:
+        """Put back each file of a checkpoint that still holds what its request left; name the others.
+
+        A file that was changed since, or by someone else in between, is left alone and named.
+        The record stays when some file was left, so that its old content is not lost.
+        Return the restored paths and the left ones.
+        """
+        directory = self._path(checkpoint_id)
+        if not (directory / "manifest.json").is_file():
+            return [], []
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+        restored: List[str] = []
+        left: List[str] = []
+        for entry in manifest["files"]:
+            path = _target(self.root_path, entry["path"], entry.get("folder"), True)
+            current, before = _state(path), _before(entry, directory)
+            if current == before and (entry["blob"] is None or _mode_now(path) == entry["mode"]):
+                continue  # Already as before the request.
+            if entry.get("mixed") or current != entry["after"]:
+                left.append(entry["path"])
+                continue
+            if entry["blob"] is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                put_back(directory / entry["blob"], path, entry["mode"])
+            restored.append(entry["path"])
+        if not left:
+            shutil.rmtree(directory, ignore_errors=True)
+        return restored, left
+
     def _path(self, checkpoint_id: str) -> Path:
         if not re.fullmatch(r"[0-9]+-[0-9a-f]+", checkpoint_id):
             raise RuntimeError(

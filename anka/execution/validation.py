@@ -60,6 +60,8 @@ from anka.execution.workspace_copy import (
 from anka.workspace import resolve_workspace_path
 
 PYTEST_NO_TESTS = 5
+# Files that hold words for a person, not code: a change to them is not a test question.
+TEXT_ONLY = {".md", ".txt", ".rst"}
 # Tests that take longer are not followed line by line.
 MAX_TRACED_SECONDS = 20.0
 TRACE_SECONDS = 60.0
@@ -528,6 +530,9 @@ class WorkspaceValidator:
                 if self._has_python_tests(project):
                     needed = " and ".join(self._pytest_modules(project))
                     reason = f"no Python with {needed} was found; create a .venv for the project"
+                # A change to text files only has nothing to test: no reason is said about tests.
+                if changes and all(Path(item.path).suffix.lower() in TEXT_ONLY for item in changes):
+                    reason = "no runnable tests were found"
                 return ValidationReport(ValidationStatus.NOT_RUN, reason)
             if found is None:
                 return self._run(commands, project, scratch, cancelled)

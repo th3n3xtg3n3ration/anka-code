@@ -66,6 +66,46 @@ class ConversationTurn:
 PIN_COLOURS = ("red", "green", "blue", "yellow", "magenta", "cyan")
 
 
+# A request of the conversation that did not finish: its turn is kept as a placeholder until then.
+UNFINISHED = "UNFINISHED"
+# What a tool call left without a result says to the model: its effect is not known.
+INTERRUPTED = "interrupted, not known whether it was done; look first"
+
+
+def close_unfinished(session: "ConversationSession", note: str) -> None:
+    """Close the request that did not finish in the stored messages, as the engine does.
+
+    A call without a result gets one that says it is not known whether it ran; the note is added
+    as the user's words, and the placeholder turn takes the note as its answer.
+    """
+    last = next(
+        (item for item in reversed(session.messages) if item.get("role") == "assistant"), None
+    )
+    answered = {
+        item.get("metadata", {}).get("tool_call_id")
+        for item in session.messages
+        if item.get("role") == "tool"
+    }
+    for call in (last or {}).get("metadata", {}).get("tool_calls", []):
+        if call["id"] not in answered:
+            session.messages.append(
+                {
+                    "role": "tool",
+                    "content": INTERRUPTED,
+                    "metadata": {
+                        "tool_call_id": call["id"],
+                        "name": call["name"],
+                        "is_error": True,
+                    },
+                }
+            )
+    session.messages.append({"role": "user", "content": note, "metadata": {}})
+    for turn in session.turns:
+        if turn.intent_group == UNFINISHED:
+            turn.intent_group, turn.assistant_response = "AGENT", note
+    session.unfinished = {}
+
+
 @dataclass
 class ConversationSession:
     """Represents a complete multi-turn conversation session."""
@@ -85,6 +125,9 @@ class ConversationSession:
     workspace: str = ""
     # Given by the user; shown instead of the first request where conversations are listed.
     title: str = ""
+    # The request that is being worked on, while it is: its text, its checkpoint and its start.
+    # It is cleared when the turn ends, so a file that still holds it was not finished.
+    unfinished: Dict[str, Any] = field(default_factory=dict)
 
     def add_turn(self, turn: ConversationTurn) -> None:
         self.turns.append(turn)
@@ -206,6 +249,9 @@ class SessionManager:
                     messages=data.get("messages", []),
                     workspace=data.get("workspace", ""),
                     title=str(data.get("title") or ""),
+                    unfinished=(
+                        data.get("unfinished") if isinstance(data.get("unfinished"), dict) else {}
+                    ),
                 )
                 session.created_at = data.get("created_at", session.created_at)
                 known = {item.name for item in fields(ConversationTurn)}
@@ -243,6 +289,7 @@ class SessionManager:
             "created_at": session.created_at,
             "workspace": session.workspace,
             "title": session.title,
+            "unfinished": session.unfinished,
             "messages": session.messages,
             "turns": [
                 {

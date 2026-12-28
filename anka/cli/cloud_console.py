@@ -268,7 +268,7 @@ async def _jobs(shell: "AnkaShell", call) -> None:
 
 
 async def _show(shell: "AnkaShell", call, run: str) -> None:
-    if not run.isdigit():
+    if not jobs.JOB_NUMBER.fullmatch(run):
         raise RuntimeError(t("Usage: {usage}", usage="/place cloud show N"))
     record = jobs.find_run(run)
     if record is None:
@@ -283,7 +283,7 @@ def _here(shell: "AnkaShell", run: str) -> None:
     try:
         record, framed = service.use_here(run)
     except service.Refused as exc:
-        found = jobs.find_run(run) if run.isdigit() else None
+        found = jobs.find_run(run)
         if found is not None and found.get("given"):
             shell.console.print(
                 t("Job {run} was already given to the model", run=run),
@@ -302,7 +302,7 @@ def _here(shell: "AnkaShell", run: str) -> None:
 
 
 async def _stop(shell: "AnkaShell", call, run: str) -> None:
-    if not run.isdigit():
+    if not jobs.JOB_NUMBER.fullmatch(run):
         raise RuntimeError(t("Usage: {usage}", usage="/place cloud stop N"))
     if not await shell._yes(t("Stop job {run} in your cloud? What it did so far stays.", run=run)):
         shell.console.print(f"[dim]{t('Nothing was stopped.')}[/dim]")

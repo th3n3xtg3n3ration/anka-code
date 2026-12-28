@@ -56,6 +56,7 @@ def stub(enabled=True, private=None, auto_commit=False, answer="Done."):
         _offered=None,
         _to_send=None,
         _attach_output=lambda: False,
+        _commits_here=lambda: auto_commit,
     )
 
 

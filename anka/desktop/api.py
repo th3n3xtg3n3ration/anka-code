@@ -90,7 +90,7 @@ from anka.cli.language import t
 from anka.cli.worktree import WorktreeError
 from anka.conversation import chats, export, inbox, saved_file
 from anka.conversation.forget import Open, forget
-from anka.conversation.session import SessionManager
+from anka.conversation.session import SessionManager, close_unfinished
 from anka.desktop import chatlist, note_graph, review, sessions_board, task_commit
 from anka.desktop import copies as copy_view
 from anka.desktop.client import STOP_WAIT_SECONDS, AcpClient, EngineError, anka_command
@@ -99,6 +99,7 @@ from anka.desktop.review import ReviewError
 from anka.desktop.single import Keeper
 from anka.execution import places
 from anka.execution.checkpoint import CheckpointStore
+from anka.execution.lagari_jobs import JOB_NUMBER
 from anka.gateway import AIGateway
 from anka.gateway.router import FREE_MODEL, endpoint_models, resolve_default_model
 from anka.kernel.store import TaskStore
@@ -133,6 +134,10 @@ LIMIT_SENTENCE = 600
 MAX_ATTACHMENTS = MAX_IMAGES
 MAX_UPLOAD_CHARS = MAX_DOCUMENT_BYTES * 4 // 3 + 4
 FIND_LIMIT = 50
+# How many saved conversations the list shows at a time; "show more" asks for the next page.
+EARLIER_PAGE = 20
+# The settings the window changes, each written by the same function as /config (see _settings_set).
+WINDOW_SETTINGS = ("notify", "quiet_hours")
 FINISHED = ("done", "proved")
 MODES = ("ask", "auto", "plan")
 WORKING = ("working", "waiting")
@@ -782,6 +787,8 @@ class Api:
             "send_comments": self._send_comments,
             "spec_send_comments": self._spec_send_comments,
             "take_back": self._take_back,
+            "unfinished": self._unfinished,
+            "unfinished_answer": self._unfinished_answer,
             "proof": self._proof,
             "open_conversation": self._open_conversation,
             "browse_steps": self._browse_steps,
@@ -796,6 +803,9 @@ class Api:
             "trust_state": self._trust_state,
             "trust_shown": self._trust_shown,
             "trust_answer": self._trust_answer,
+            "earlier_conversations": self._earlier_conversations,
+            "settings_view": self._settings_view,
+            "settings_set": self._settings_set,
             "models": self._models,
             "set_model": self._set_model,
             "find_conversations": self._find_conversations,
@@ -1129,7 +1139,7 @@ class Api:
 
     def _lagari_stop(self, args: Dict[str, Any]) -> Dict[str, Any]:
         run = args.get("run")
-        if not isinstance(run, str) or not run.isdigit():
+        if not isinstance(run, str) or not JOB_NUMBER.fullmatch(run):
             raise Refused(t("Give the number of the job"))
         return self._lagari_call(
             args, "lagari/stop", {"run": run, "confirmed": args.get("confirmed") is True}
@@ -1137,7 +1147,7 @@ class Api:
 
     def _lagari_here(self, args: Dict[str, Any]) -> Dict[str, Any]:
         run = args.get("run")
-        if not isinstance(run, str) or not run.isdigit():
+        if not isinstance(run, str) or not JOB_NUMBER.fullmatch(run):
             raise Refused(t("Give the number of the job"))
         # Without an open conversation the answer would go into a session nobody sees, and the job
         # would count as given: so the window asks for the conversation first.
@@ -1617,6 +1627,90 @@ class Api:
         if found is not None:
             self._trust_seen[str(project.root)] = found
             raise Refused(t("Answer the question about this project's files first"))
+
+    def _earlier_conversations(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Saved conversations of this folder that are not open here or pinned, newest first, a page
+        at a time. Opening one is one click; the list shows them below the open ones."""
+        project = self._project(args)
+        try:
+            offset = min(max(int(args.get("offset") or 0), 0), 100_000)
+        except (TypeError, ValueError):
+            raise Refused(t("The page of conversations is not a number")) from None
+        with self._cond:
+            open_now = _known_ids(project)
+        manager = SessionManager()
+        pinned = set(manager.pinned_ids())
+        wanted = offset + EARLIER_PAGE + len(open_now) + len(pinned) + 1
+        found, _ = manager.summaries(str(project.root), "", wanted, strict=True)
+        rows = [
+            item
+            for item in found
+            if item.session_id not in open_now and item.session_id not in pinned
+        ]
+        page = rows[offset : offset + EARLIER_PAGE]
+        return {
+            "conversations": [
+                {
+                    "id": item.session_id,
+                    "title": item.title or item.first_request,
+                    "updated": datetime.fromtimestamp(item.updated).strftime("%Y-%m-%d %H:%M"),
+                }
+                for item in page
+            ],
+            "more": len(rows) > offset + EARLIER_PAGE,
+        }
+
+    def _settings_view(self, _args: Dict[str, Any]) -> Dict[str, Any]:
+        """The settings the window shows: language, look, notices and quiet hours, as the file says."""
+        from anka.cli.config.manager import ConfigError
+
+        try:
+            config = ConfigManager(workspace_path=config_root()).load_config()
+        except ConfigError as exc:
+            raise Refused(str(exc)) from exc
+        return {
+            "language": language.current(),
+            "languages": [[code, name] for code, name in language.LANGUAGES.items()],
+            "appearance": personal_appearance(),
+            "notify": config.notify,
+            "quiet_hours": config.quiet_hours,
+        }
+
+    def _settings_set(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """One setting, written the way /config writes it. A change that needs a question comes back
+        as that question first; the page asks it and sends the same change again with confirmed."""
+        from anka.cli import settings as file_settings
+        from anka.cli.config.manager import ConfigError
+
+        key = self._text(args, "key", LIMIT_SHORT)
+        value = self._text(args, "value", LIMIT_SHORT).strip()
+        if key == "language":
+            if value not in language.LANGUAGES:
+                raise Refused(t("Choose one of: {names}", names=", ".join(language.LANGUAGES)))
+            language.use(value)
+            language.save(value)
+            return {"saved": key, "value": value}
+        if key == "appearance":
+            self._set_appearance({"appearance": value})
+            return {"saved": key, "value": value}
+        if key not in WINDOW_SETTINGS:
+            raise Refused(
+                t("The window does not change this setting; change it in the settings file")
+            )
+        path = ConfigManager(workspace_path=config_root()).global_config_path
+        try:
+            change, _before, after = file_settings.plan(path, key, value)
+        except (file_settings.SettingsError, ConfigError) as exc:
+            raise Refused(str(exc)) from exc
+        if change.question and args.get("confirmed") is not True:
+            return {"question": change.question, "key": key, "value": value}
+        try:
+            file_settings.write_text(path, after)
+        except OSError as exc:
+            raise Refused(
+                t("The settings file cannot be written: {kind}", kind=type(exc).__name__)
+            ) from exc
+        return {"saved": key, "value": value}
 
     def _find_conversations(self, args: Dict[str, Any]) -> Dict[str, Any]:
         """Earlier conversations of this folder whose titles, requests or answers match the search."""
@@ -3084,6 +3178,66 @@ class Api:
             raise Refused(str(exc)) from exc
         self._emit({"type": "changed", "conversation": "", "root": str(project.root)})
         return {"taken": taken}
+
+    def _unfinished(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """The request of a conversation of this folder that did not finish, and its files; none if
+        another living process has the conversation open, or it is working here (anka/conversation/session.py)."""
+        project = self._project(args)
+        name = self._own_conversation(project, args)
+        manager = SessionManager()
+        with self._cond:
+            working = project.conversations.get(name, {}).get("state") in WORKING
+        session = manager.resume(name)
+        if not session.unfinished or working or manager.open_elsewhere(name):
+            return {"session": name, "request": "", "files": []}
+        checkpoint = str(session.unfinished.get("checkpoint") or "")
+        files = CheckpointStore(project.root).files_of(checkpoint) if checkpoint else []
+        return {
+            "session": name,
+            "request": str(session.unfinished.get("request") or ""),
+            "files": files,
+        }
+
+    def _unfinished_answer(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Take the changes of the request that did not finish back, or leave them as they are.
+
+        Going on needs the console's agent, so the window refuses it. A file changed since is named
+        and left alone, as /undo does.
+        """
+        project = self._project(args)
+        name = self._own_conversation(project, args)
+        choice = args.get("choice")
+        if choice not in ("back", "leave"):
+            raise Refused(t("Choose: take the changes back, or leave them as they are"))
+        manager = SessionManager()
+        with self._cond:
+            working = project.conversations.get(name, {}).get("state") in WORKING
+        if working or project.runs or manager.open_elsewhere(name):
+            raise Refused(t("Wait until the work stops, then take back"))
+        session = manager.resume(name)
+        if not session.unfinished:
+            raise Refused(t("There is no request that did not finish"))
+        checkpoint = str(session.unfinished.get("checkpoint") or "")
+        restored, left = ([], [])
+        if choice == "back" and checkpoint:
+            try:
+                restored, left = CheckpointStore(project.root).restore_files(checkpoint)
+            except RuntimeError as exc:
+                raise Refused(str(exc)) from exc
+        note = "[The request did not finish. The user "
+        if choice == "back":
+            note += "took its changes back."
+            if left:
+                note += (
+                    " These files had changed since and were left alone: " + ", ".join(left) + "."
+                )
+        else:
+            note += "left its changes as they are."
+        close_unfinished(session, note + "]")
+        manager.save_session(session)
+        if restored:
+            self._emit({"type": "changed", "conversation": name, "root": str(project.root)})
+        return {"restored": restored, "left": left}
 
     def _proof(self, args: Dict[str, Any]) -> Dict[str, Any]:
         project, record = self._conversation(args)

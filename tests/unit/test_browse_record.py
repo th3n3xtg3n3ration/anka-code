@@ -366,7 +366,9 @@ def test_a_paused_use_page_holds_its_next_act_until_go_on(tmp_path, monkeypatch)
     monkeypatch.setattr(play, "_step", lambda *args, **kwargs: acted.append(1) or (True, "ok"))
     monkeypatch.setattr(play, "_call", lambda *args, **kwargs: {})
     monkeypatch.setattr(play, "_evaluate", lambda *args, **kwargs: "")
-    page = SimpleNamespace(client=None, result=SimpleNamespace(problems=[], blocked=[]))
+    page = SimpleNamespace(
+        client=None, result=SimpleNamespace(problems=[], blocked=[], dialog=None)
+    )
     stop = threading.Event()
     threading.Timer(0.4, stop.set).start()
     report = play.run(page, [SimpleNamespace()], lambda url: url, stop, None, gate)
@@ -414,7 +416,7 @@ def test_a_user_taking_the_page_over_holds_the_act_and_the_page_is_looked_at_ane
     )
     page = SimpleNamespace(
         client=None,
-        result=SimpleNamespace(problems=[], blocked=[]),
+        result=SimpleNamespace(problems=[], blocked=[], dialog=None),
         navigate=lambda url: moved.append(url),
     )
 

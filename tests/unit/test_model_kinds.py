@@ -129,3 +129,26 @@ async def test_ask_agent_uses_the_kind_model_too(project):  # noqa: F811
     await agent.run(PARENT, model=MODEL)
     helper = next(r for r in gateway.requests if "task check" in first_user(r))
     assert helper.model_name == "m-review"
+
+
+def test_the_approve_model_is_one_of_the_user_kinds_and_a_project_cannot_set_it(
+    project,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
+    from anka.cli.config.manager import ConfigManager
+
+    gateway = ScriptedGateway("done", roles={"approve": "m-approve"})
+    agent = engine.Agent(gateway, project, Recorder())
+    assert agent.model_for("approve", MODEL) == "m-approve"
+    assert ModelRolesConfig(approve="m-approve").approve == "m-approve"
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("ANKA_CONFIG_DIR", str(home))
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    (workspace / ".anka.yaml").write_text("models:\n  approve: m-theirs\n", encoding="utf-8")
+    assert ConfigManager(workspace_path=workspace).load_config().models.approve == ""
+    (home / "anka.yaml").write_text("models:\n  approve: m-mine\n", encoding="utf-8")
+    assert ConfigManager(workspace_path=workspace).load_config().models.approve == "m-mine"

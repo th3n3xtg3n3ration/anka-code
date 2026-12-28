@@ -37,14 +37,14 @@ RUNS_SCHEMA = {
     "properties": {
         "project": {"type": "string"},
         "agent": {"type": "string"},
-        "run": {"type": "integer"},
+        "run": {"type": "string"},
         "key": {"type": "string"},
     },
     "required": ["project"],
 }
 STOP_SCHEMA = {
     "type": "object",
-    "properties": {"project": {"type": "string"}, "run": {"type": "integer"}},
+    "properties": {"project": {"type": "string"}, "run": {"type": "string"}},
     "required": ["project", "run"],
 }
 
@@ -85,7 +85,7 @@ def run(args, data):
                     return fail("run-key-conflict", "This key is used for another job")
                 return {"ok": True, "runs": [public(item)]}
     item = {
-        "id": data["next"],
+        "id": f"a{data['next']:07x}",  # Eight hexadecimal digits, as in Lagari.
         "key": key,
         "project": args["project"],
         "agent": args["agent"],

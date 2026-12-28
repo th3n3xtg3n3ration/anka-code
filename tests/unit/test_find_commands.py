@@ -57,3 +57,11 @@ def test_completion_after_the_slash_uses_the_meaning():
 def test_a_mistyped_name_suggests_the_nearest_command_or_the_one_it_means():
     assert suggest_command("/undoo") == "/undo"
     assert suggest_command("/zzzq") is None
+
+
+def test_a_phrase_in_plain_words_finds_the_command_it_names():
+    # Every meaningful word of the phrase finds a word of the command; "the" and "my" count for nothing.
+    assert [command.name for command in find_commands("undo the last change")][0] == "/undo"
+    # Most of the words are enough when one of them is the command's own name.
+    assert "/commit" in [command.name for command in find_commands("commit my work")]
+    assert "/rewind" in [command.name for command in find_commands("go back to an earlier point")]

@@ -14,7 +14,7 @@ import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass, field, replace
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
@@ -102,7 +102,7 @@ from anka.cli.language import t
 from anka.company import rules as company_rules
 from anka.conversation import inbox, presence, talk_tools
 from anka.conversation.private import PrivateFolder
-from anka.conversation.session import ConversationTurn, SessionManager
+from anka.conversation.session import INTERRUPTED, UNFINISHED, ConversationTurn, SessionManager
 from anka.conversation.tools import ToolError
 from anka.execution import why
 from anka.execution.behaviour import behaviour_request
@@ -420,6 +420,8 @@ class Agent:
         self.toolbox.browse_folder = self._browse_folder
         self.toolbox.model_approve = self._model_approves
         self.formatters = formatters or {}
+        # A stronger model that takes over an easy request after a failed check; "" when none.
+        self.escalate_to = ""
         self.second_look = second_look
         self.behaviour = behaviour
         self.examples = examples
@@ -445,6 +447,8 @@ class Agent:
         self._full_again = False
         # The request in progress; its mode may be changed meanwhile.
         self.turn: Optional[TurnContext] = None
+        # A request of the opened conversation that did not finish; see resume and unfinished_request.
+        self._unfinished: Optional[Dict[str, Any]] = None
         # Models that turned out to lack native tool calling.
         self._text_models: set[str] = set()
         # A model that sends real calls means JSON at the end of its answer as part of the answer.
@@ -530,6 +534,7 @@ class Agent:
 
     def _reset(self) -> None:
         self.messages, self.system_prompt, self.context_tokens = [], "", 0
+        self._unfinished = None
         self._brief = None  # A new conversation walks the project again, once.
         self.points = []
         self.compactions: List[Compaction] = []
@@ -675,12 +680,16 @@ class Agent:
 
     def resume(self, session_id: str) -> int:
         """Continue a stored conversation; return its number of turns."""
+        elsewhere = self.sessions.open_elsewhere(session_id)
         session = self.sessions.resume(session_id)
         self.sessions.mark_open(session_id)
         presence.announce(self.sessions, session_id)
         self._reset()
         for stored in session.messages:
             self.messages.append(_message(stored))
+        self._unfinished = None
+        if session.unfinished and not elsewhere and self.private is None:
+            self._unfinished = self._unfinished_of(session.unfinished)
         try:
             self.compactions = [
                 Compaction(
@@ -748,10 +757,12 @@ class Agent:
         images: Sequence[Dict[str, str]] = (),
         into: Optional[TaskUsage] = None,
         console: bool = False,
+        resuming: bool = False,
     ) -> TurnReport:
         """Work on one request until it is answered, declined, or stopped.
 
-        ``into`` collects the usage, also when the request fails.
+        ``into`` collects the usage, also when the request fails. ``resuming`` goes on with a request
+        that is already in the conversation (see go_on_unfinished): nothing is added for it again.
         """
         started = time.monotonic()
         if mode == UNATTENDED:  # A rule that forbids work without the user, before anything runs.
@@ -764,6 +775,9 @@ class Agent:
         report = TurnReport(usage=into or TaskUsage())
         # Whoever starts helpers and unattended work runs the hooks around them.
         own = mode not in {UNATTENDED, "research"}
+        own_request = own and not resuming
+        if self._unfinished is not None and not resuming:
+            self.leave_unfinished()  # A new request: the one that did not finish keeps its files.
         # Settings that changed since the last request, the project's hooks included.
         problem = self.toolbox.hooks.refresh()
         if problem and problem != self._hooks_problem_said:
@@ -772,13 +786,13 @@ class Agent:
                 t("The hooks cannot be read, so the last ones are used: {problem}", problem=problem)
             )
         added = ""
-        if own:
+        if own_request:
             refusal, added = await self._ask_hooks(request, mode, model)
             if refusal:  # Before anything is sent, started, or remembered.
                 report.status, report.text = "refused", refusal
                 report.seconds = time.monotonic() - started
                 return report
-        named = named_request(request) if own else None
+        named = named_request(request) if own_request else None
         if named is not None:
             # "let AGENT do: ..." goes to that other coding agent, when it is one the user has.
             text = await self._named_turn(named, model, report)
@@ -825,13 +839,17 @@ class Agent:
         self.toolbox.request_profile = (request, mode) if small else None
         if not self.system_prompt:
             self._write_system_prompt()
+        # Going on, the placeholder turn of the request is already there: the point is before it.
+        held = 1 if resuming and self._keeps_unfinished() else 0
         point = RewindPoint(
             request,
             len(self.messages),
-            len(self.sessions.get_or_create_session().turns),
+            len(self.sessions.get_or_create_session().turns) - held,
             checkpoint.id,
         )
         self.points.append(point)
+        if not resuming and self._keeps_unfinished():
+            self._begin_unfinished(request, checkpoint.id)  # Its placeholder turn, see _save.
         if self.toolbox.only is None:
             self.subagents.begin_request()
             self.background.begin_request()
@@ -853,21 +871,25 @@ class Agent:
         if hints:  # Kept with the request, so that every later step sees the same text.
             content = f"{content}\n\n{hints}"
         # A page the request names is opened now, so the first answer starts from what it shows.
-        shown = await self.toolbox.open_for_request(request, turn)
+        shown = await self.toolbox.open_for_request(request, turn) if not resuming else None
         if shown:
             content = f"{content}\n\nAnka went to the page this request names before your first step. What came of it:\n{shown}"
-        self._add(
-            MessageRole.USER,
-            f"{content}\n\n{hook_note(added)}" if added else content,
-            typed=request,
-            **({"images": list(images)} if images else {}),
-            **({} if own else {"unattended": True}),  # Not the user's own words: no decisions.
-        )
-        if own:  # The words of an issue or of another agent are not the user's.
+        if resuming:
+            self._answer_interrupted()
+        else:
+            self._add(
+                MessageRole.USER,
+                f"{content}\n\n{hook_note(added)}" if added else content,
+                typed=request,
+                **({"images": list(images)} if images else {}),
+                **({} if own else {"unattended": True}),  # Not the user's own words: no decisions.
+            )
+        self._keep_unfinished()
+        if own_request:  # The words of an issue or of another agent are not the user's.
             self.toolbox.note_user_words(request)
             self._offer_remember(request)
         # A key typed in the request goes to a hosted model as written; say so before it is sent.
-        if own and not _is_local(model) and hidden.holds_key(request):
+        if own_request and not _is_local(model) and hidden.holds_key(request):
             self.events.notice(
                 t(
                     "This request holds what looks like a key, and it goes to {model} as written. "
@@ -940,6 +962,126 @@ class Agent:
         except Exception:
             logger.debug("why: the record of a request was not kept", exc_info=True)
 
+    # A request that did not finish --------------------------------------
+
+    def _keeps_unfinished(self) -> bool:
+        """Only the user's own console or window requests are kept as they go; see go_on_unfinished."""
+        return (
+            self.private is None
+            and not self.depth
+            and self.turn is not None
+            and self.turn.mode != UNATTENDED
+        )
+
+    def _begin_unfinished(self, request: str, checkpoint_id: str) -> None:
+        """Put the request into the conversation at its start, as a placeholder turn of its own."""
+        session = self.sessions.get_or_create_session()
+        if session.turns and session.turns[-1].intent_group == UNFINISHED:
+            session.turns.pop()  # Of a request that ended before its first step.
+        session.turns.append(
+            ConversationTurn(
+                turn_id=f"turn-{uuid.uuid4().hex[:8]}",
+                user_prompt=request,
+                assistant_response="",
+                intent_group=UNFINISHED,
+            )
+        )
+        session.unfinished = {
+            "request": request,
+            "checkpoint": checkpoint_id,
+            "started": datetime.now(timezone.utc).isoformat(),
+        }
+        session.workspace = str(self.root_path)  # Found by the window and the list, as in _save.
+        session.messages = [_stored(item) for item in self.messages]
+        self.sessions.save_session(session)
+
+    def _keep_unfinished(self) -> None:
+        """Write what the request has so far (its messages) into the file, at each step."""
+        if not self._keeps_unfinished():
+            return
+        session = self.sessions.get_or_create_session()
+        if not session.unfinished:
+            return
+        session.messages = [_stored(item) for item in self.messages]
+        self.sessions.save_session(session)
+
+    def _unfinished_of(self, unfinished: Dict[str, Any]) -> Dict[str, Any]:
+        """What the console or window asks about: the request, and the files its checkpoint changed."""
+        checkpoint = str(unfinished.get("checkpoint") or "")
+        files = self.checkpoints.files_of(checkpoint) if checkpoint else []
+        return {
+            "request": str(unfinished.get("request") or ""),
+            "checkpoint": checkpoint,
+            "files": files,
+        }
+
+    def unfinished_request(self) -> Optional[Dict[str, Any]]:
+        """The request the opened conversation did not finish, and the files it changed; None if none."""
+        return dict(self._unfinished) if self._unfinished else None
+
+    def _answer_interrupted(self) -> None:
+        """Every call of the last answer that has no result gets one that says it is not known."""
+        last = next(
+            (item for item in reversed(self.messages) if item.role is MessageRole.ASSISTANT), None
+        )
+        answered = {
+            item.metadata.get("tool_call_id")
+            for item in self.messages
+            if item.role is MessageRole.TOOL
+        }
+        for call in last.metadata.get("tool_calls", []) if last is not None else []:
+            if call["id"] not in answered:
+                self._add_result(call, INTERRUPTED, True)
+
+    async def go_on_unfinished(
+        self, model: str, mode: str = "ask", console: bool = True
+    ) -> TurnReport:
+        """Go on with the request that did not finish, from the messages it left in the conversation."""
+        pending, self._unfinished = self._unfinished, None
+        if pending is None:
+            raise RuntimeError(t("There is no unfinished request in this conversation"))
+        return await self.run(
+            pending["request"], model=model, mode=mode, console=console, resuming=True
+        )
+
+    def take_back_unfinished(self) -> Tuple[List[str], List[str]]:
+        """Put back the files the unfinished request changed; return those restored and those left alone."""
+        pending, self._unfinished = self._unfinished, None
+        if pending is None:
+            raise RuntimeError(t("There is no unfinished request in this conversation"))
+        restored, left = (
+            self.checkpoints.restore_files(pending["checkpoint"])
+            if pending["checkpoint"]
+            else ([], [])
+        )
+        note = "[The request did not finish. The user took its changes back."
+        if left:
+            note += " These files had changed since and were left alone: " + ", ".join(left) + "."
+        self._close_unfinished(pending["request"], note + "]")
+        return restored, left
+
+    def leave_unfinished(self) -> None:
+        """Leave the files of the unfinished request as they are, and close it in the conversation."""
+        pending, self._unfinished = self._unfinished, None
+        if pending is None:
+            raise RuntimeError(t("There is no unfinished request in this conversation"))
+        self._close_unfinished(
+            pending["request"],
+            "[The request did not finish. The user left its changes as they are.]",
+        )
+
+    def _close_unfinished(self, request: str, note: str) -> None:
+        """Mark the unfinished request as closed: its placeholder turn says what was done with it."""
+        self._answer_interrupted()
+        self._add(MessageRole.USER, note)
+        session = self.sessions.get_or_create_session()
+        session.messages = [_stored(item) for item in self.messages]
+        session.unfinished = {}
+        for turn in session.turns:
+            if turn.intent_group == UNFINISHED and turn.user_prompt == request:
+                turn.intent_group, turn.assistant_response = "AGENT", note
+        self.sessions.save_session(session)
+
     async def _ask_hooks(self, request: str, mode: str, model: str) -> Tuple[str, str]:
         """Return why the user's hooks refuse the request, and what they add to it."""
         hooks = self.toolbox.hooks
@@ -1000,12 +1142,11 @@ class Agent:
                 return False
         except ConfigError:
             return False
-        return await approver.decide(
-            request,
-            self.gateway,
-            self.model_for("approve", self.gateway.default_model()),
-            self.root_path,
-        )
+        try:
+            model = self.model_for("approve", self.gateway.default_model())
+        except RuntimeError:  # The approve model the user set cannot be used: the user is asked.
+            return False
+        return await approver.decide(request, self.gateway, model, self.root_path)
 
     def model_for(self, job: str, model: str) -> str:
         """Return the model the user set for a job; ``model`` if none is set or one was named."""
@@ -1496,6 +1637,7 @@ class Agent:
         site = await self._site_begin()
         kept_sent: Set[str] = set()
         for step in range(self.max_steps):
+            self._keep_unfinished()  # The step before is complete: what it did is kept.
             if step == self.max_steps - 1:
                 self._add(MessageRole.USER, LAST_STEP_NOTE)
             await self._take_talk(model, report)
@@ -1522,6 +1664,8 @@ class Agent:
                 **({"native": response.native} if response.native else {}),
                 **({"sources": sources} if sources else {}),
             )
+            if calls:  # Written down before the calls run: a crash in one of them is then known.
+                self._keep_unfinished()
             if sources:
                 report.page_sources = sources
             if text:
@@ -1659,6 +1803,10 @@ class Agent:
                 self._add(MessageRole.USER, note)
                 continue
             repairs += 1
+            if self.escalate_to and model != self.escalate_to:
+                # An easy request that failed its check goes on with the stronger model.
+                self.events.notice(t("The check failed: the stronger model takes over"))
+                model = self.escalate_to
             self._add(
                 MessageRole.USER,
                 repair_request(failure),
@@ -2674,6 +2822,9 @@ class Agent:
         session.messages = [_stored(item) for item in self.messages]
         session.model_name = next(reversed(report.usage.models), model)
         session.workspace = str(self.root_path)
+        if session.unfinished and session.turns and session.turns[-1].intent_group == UNFINISHED:
+            session.turns.pop()  # The placeholder of this request is replaced by its turn.
+        session.unfinished = {}
         session.add_turn(
             ConversationTurn(
                 turn_id=f"turn-{uuid.uuid4().hex[:8]}",
@@ -2867,7 +3018,15 @@ def _can_be_left_out(message: AnkaMessage) -> bool:
         message.role is MessageRole.TOOL
         and len(message.content) > KEPT_RESULT_CHARS
         and message.metadata.get("name")
-        not in {"ask_user", "use_skill", "research", "ask_agent", "delegate", "ask_stronger"}
+        not in {
+            "ask_user",
+            "use_skill",
+            "research",
+            "ask_agent",
+            "delegate",
+            "ask_stronger",
+            "ask_lead",
+        }
     )
 
 

@@ -40,7 +40,8 @@ KEY = re.compile(r"[0-9a-f]{32}")
 NAME = re.compile(r"[^\x00-\x1f\x7f]{1,128}")
 # Names of agents and projects in Lagari: no slash, no dots at the start, so a name is never a path.
 LAGARI_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:\.[A-Za-z0-9_-]{1,32})?")
-JOB_NUMBER = re.compile(r"[0-9]{1,12}")
+# Lagari names a job by eight hexadecimal digits; it is a text there, never a number.
+JOB_NUMBER = re.compile(r"[0-9a-f]{1,32}")
 
 Call = Callable[[str, Dict[str, Any]], Awaitable[Any]]
 
@@ -588,7 +589,7 @@ async def look(
     """Ask runs once and update the records; returns the changes (run, old state, new state)."""
     args: Dict[str, Any] = {"project": project}
     if run is not None:
-        args["run"] = int(run)
+        args["run"] = str(run)
     if key:
         args["key"] = key
     payload = await call("runs", args)
@@ -678,7 +679,7 @@ async def stop(call: Call, run: str, approved: bool) -> Dict[str, Any]:
         raise CloudError(
             "unknown-job", t("No job {run} is known here; ask for the jobs first", run=run)
         )
-    payload = await call("stop", {"project": record["project"], "run": int(run)})
+    payload = await call("stop", {"project": record["project"], "run": str(run)})
     found = jobs_of(payload)
     if found:
         _update(record, found[0])

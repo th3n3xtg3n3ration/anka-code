@@ -127,9 +127,9 @@ async def second_look(
 def behaviour_notice(differences: Sequence[Difference]) -> str:
     """The one line the user sees about changed behaviour."""
     shown = (
-        "Behaviour changed for {count} kind of calls: {calls}"
+        "New result for {count} kind of call: {calls}"
         if len(differences) == 1
-        else "Behaviour changed for {count} kinds of calls: {calls}"
+        else "New results for {count} kinds of calls: {calls}"
     )
     calls = "; ".join(item.text() for item in differences[:2])
     return t(shown, count=len(differences), calls=calls)

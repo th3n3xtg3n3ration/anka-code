@@ -108,3 +108,12 @@ def test_only_anka_or_a_standing_slash_command_offers_the_guide(shell):
         "rename the anka/ folder to nka",
     ):
         assert "anka_help" not in wanted_tools(request, "auto"), request
+
+
+def test_status_names_the_sign_in_sources_by_name_and_never_a_key(tmp_path, monkeypatch):
+    from anka.cli.credentials import CredentialManager
+
+    monkeypatch.setattr(CredentialManager, "list_configured_providers", lambda self: ["anthropic"])
+    result = CliRunner().invoke(app, ["status"], env={"ANKA_CONFIG_DIR": str(tmp_path)})
+    assert result.exit_code == 0
+    assert "Providers" in result.output and "anthropic" in result.output

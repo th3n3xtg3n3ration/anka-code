@@ -2667,6 +2667,9 @@ if HAS_TYPER:
                 "Git": project.git_branch,
                 "Model": resolve_default_model(CredentialManager().load_credentials())
                 or t("none is ready: see /login or /model"),
+                # The names of the sign-in sources only; no key is ever shown.
+                "Providers": ", ".join(CredentialManager().list_configured_providers())
+                or t("none (run `anka login`)"),
                 "Queue": t(
                     "{queued} queued, {running} running",
                     queued=counts.get(QUEUED, 0),

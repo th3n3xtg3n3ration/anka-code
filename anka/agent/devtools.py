@@ -49,6 +49,9 @@ class DevTools:
         self.deadline = deadline
         self.stop = stop
         self.on_event = on_event
+        # Set by the page: true while a question of the page is open. Then a command that waits
+        # for the page (a click that the question blocks) gives up at once; the answer is sent.
+        self.asking: Optional[Callable[[], bool]] = None
         self.buffer = bytearray()
         self.next_id = 0
         self.sock = socket.create_connection((parts.hostname, parts.port), timeout=0.2)
@@ -73,6 +76,8 @@ class DevTools:
 
     def call(self, method: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Send a command and wait for its answer; events that come meanwhile are passed on."""
+        if method != "Page.handleJavaScriptDialog" and self._asking():
+            return {}  # The page holds a question: nothing answers until it is answered.
         self.next_id += 1
         wanted = self.next_id
         self._send_text({"id": wanted, "method": method, "params": params or {}})
@@ -86,6 +91,11 @@ class DevTools:
                     raise DevToolsError(str(message["error"].get("message", "error")))
                 return message.get("result", {})
             self._event(message)
+            if method != "Page.handleJavaScriptDialog" and self._asking():
+                return {}
+
+    def _asking(self) -> bool:
+        return bool(self.asking and self.asking())
 
     def send(self, method: str, params: Optional[Dict[str, Any]] = None) -> None:
         """Send a command whose answer is not waited for, such as one that lets a request on."""

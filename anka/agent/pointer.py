@@ -56,23 +56,43 @@ def known_key(name: str) -> bool:
 
 # Runs in the page: where a selected element is, whether it is in view, and what covers it.
 # Nothing of the page is changed; the element is only scrolled into view.
-LOCATE = """(selector) => {
-  const el = document.querySelector(selector);
-  if (!el) return null;
+LOCATE = r"""(selector) => {
+  const resolve = (text) => {
+    const m = /^\[data-anka-play="(\d+)"\]$/.exec(text);
+    if (m && window.__ankaRefs) return window.__ankaRefs[Number(m[1])] || null;
+    return document.querySelector(text);
+  };
+  let dx = 0;
+  let dy = 0;
+  const offset = (el) => {
+    let win = el.ownerDocument.defaultView;
+    while (win && win !== window.top && win.frameElement) {
+      const frame = win.frameElement;
+      const at = frame.getBoundingClientRect();
+      dx += at.left + frame.clientLeft;
+      dy += at.top + frame.clientTop;
+      win = win.parent;
+    }
+  };
+  const el = resolve(selector);
+  if (!el || !el.isConnected) return null;
   el.scrollIntoView({ block: 'center', inline: 'center' });
+  offset(el);
   // An inline element that wraps has several boxes; the first is where a person would see it.
   const rects = el.getClientRects();
   const box = rects.length ? rects[0] : el.getBoundingClientRect();
-  const x = box.left + box.width / 2;
-  const y = box.top + box.height / 2;
+  const ix = box.left + box.width / 2;
+  const iy = box.top + box.height / 2;
+  const x = dx + ix;
+  const y = dy + iy;
   const sized = box.width > 0 && box.height > 0;
   const hit = (px, py) => {
-    const top = document.elementFromPoint(px, py);
+    const top = el.ownerDocument.elementFromPoint(px, py);
     if (!top || top === el || el.contains(top) || top.contains(el)) return '';
     return top.tagName.toLowerCase() + (top.id ? '#' + top.id : '');
   };
   // Covered at the middle or at a second point of it: a cover over one part is a cover.
-  const cover = sized ? (hit(x, y) || hit(box.left + box.width * 0.25, box.top + box.height * 0.25)) : '';
+  const cover = sized ? (hit(ix, iy) || hit(box.left + box.width * 0.25, box.top + box.height * 0.25)) : '';
   const view = x >= 0 && y >= 0 && x <= window.innerWidth && y <= window.innerHeight;
   const name = (el.getAttribute('aria-label') || el.innerText || el.textContent || '')
     .replace(/\\s+/g, ' ').trim().slice(0, 160);
@@ -81,11 +101,29 @@ LOCATE = """(selector) => {
 }"""
 
 # Runs in the page: the viewport test of a scroll step, and the scroll of one wheel step.
-VISIBLE = """(selector) => {
-  const el = document.querySelector(selector);
+VISIBLE = r"""(selector) => {
+  const resolve = (text) => {
+    const m = /^\[data-anka-play="(\d+)"\]$/.exec(text);
+    if (m && window.__ankaRefs) return window.__ankaRefs[Number(m[1])] || null;
+    return document.querySelector(text);
+  };
+  let dx = 0;
+  let dy = 0;
+  const offset = (el) => {
+    let win = el.ownerDocument.defaultView;
+    while (win && win !== window.top && win.frameElement) {
+      const frame = win.frameElement;
+      const at = frame.getBoundingClientRect();
+      dx += at.left + frame.clientLeft;
+      dy += at.top + frame.clientTop;
+      win = win.parent;
+    }
+  };
+  const el = resolve(selector);
   if (!el) return null;
+  offset(el);
   const box = el.getBoundingClientRect();
-  return { top: box.top, bottom: box.bottom, left: box.left, right: box.right, width: box.width,
+  return { top: box.top + dy, bottom: box.bottom + dy, left: box.left + dx, right: box.right + dx, width: box.width,
     vw: window.innerWidth, vh: window.innerHeight };
 }"""
 

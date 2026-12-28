@@ -470,7 +470,7 @@ class EditorEvents(AgentEvents):
                 text += f"\n\n{note}"
             self._say(text, new=True)
         elif "no runnable tests" not in report.reason:
-            self._say(f"{t('Not tested')}: {t(report.reason)}", new=True)
+            self._say(f"{t('Tests did not run')}: {t(report.reason)}", new=True)
 
     def site_check(self, result) -> None:
         # The proof card reads it; the console says the head line itself (see the engine).

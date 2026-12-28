@@ -120,6 +120,11 @@ COMMAND_LIST = (
     ),
     Command("/ci", "Fix what the failed GitHub checks of this branch complain about", "Work"),
     Command(
+        "/labels",
+        "Write the GitHub workflow that starts work on an issue labelled anka, or reviews a pull request labelled anka-review, after a yes",
+        "Work",
+    ),
+    Command(
         "/comments",
         "Work through the open review comments of this branch's pull request",
         "Work",
@@ -299,6 +304,7 @@ COMMAND_LIST = (
     Command(
         "/check-site", "Open the project's site, press its buttons and say what is wrong", "Project"
     ),
+    Command("/close-page", "Close the page Anka keeps open", "Project"),
     Command(
         "/activity",
         "What Anka is doing now: the plan, its steps, helpers and programs",
@@ -750,6 +756,12 @@ def resolve_command(name: str) -> Optional[Command]:
     return COMMANDS.get(ALIASES.get(lowered, lowered))
 
 
+# Words that a phrase may carry without meaning for the command it asks for.
+LOOSE_WORDS = frozenset(
+    {"a", "an", "and", "for", "in", "it", "me", "my", "of", "on", "the", "to", "with"}
+)
+
+
 def find_commands(query: str) -> List[Command]:
     """Commands that fit the words typed after the slash: names first, then meanings."""
     typed = query.lower().strip()
@@ -757,6 +769,8 @@ def find_commands(query: str) -> List[Command]:
         return [COMMANDS[name] for name in COMMON if not is_hidden(name)]
     if is_hidden(typed):  # A name this build hides suggests nothing, so Enter keeps what was typed.
         return []
+    # A phrase finds a command when each of its meaningful words finds a word of the command.
+    parts = [part for part in re.findall(r"\w+", typed) if part not in LOOSE_WORDS]
     ranked = []
     for position, command in enumerate(COMMAND_LIST):
         if is_hidden(command.name):
@@ -766,12 +780,26 @@ def find_commands(query: str) -> List[Command]:
             rank = 0
         elif any(word.startswith(typed) for word in words):
             rank = 1
+        elif len(parts) > 1 and _phrase_rank(parts, command, words):
+            rank = _phrase_rank(parts, command, words)
         elif len(typed) >= 3 and difflib.get_close_matches(typed, words, n=1, cutoff=0.8):
             rank = 2  # A small typo is forgiven.
         else:
             continue
         ranked.append((rank, position, command))
     return [command for _rank, _position, command in sorted(ranked, key=lambda item: item[:2])]
+
+
+def _phrase_rank(parts: List[str], command: Command, words: List[str]) -> int:
+    """1 when every word of a phrase finds a word of the command, 2 when most do or its name does; else 0."""
+    hits = sum(any(word.startswith(part) for word in words) for part in parts)
+    if hits == len(parts):
+        return 1
+    if hits >= 2 and hits * 2 >= len(parts):
+        return 2
+    if any(command.name[1:].startswith(part) for part in parts):
+        return 2
+    return 0
 
 
 def _words(command: Command) -> List[str]:

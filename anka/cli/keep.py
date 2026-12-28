@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Deque, List, Optional, Sequence, Tuple
 
 from anka.cli.language import t
+from anka.own_process import SAFE_PATH, anka_command, module_command
 from anka.workspace import config_root
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,15}")
@@ -167,11 +168,7 @@ def _set_size(fd: int, rows: int, cols: int) -> None:
 
 
 def _console_command() -> Sequence[str]:
-    return [
-        sys.executable,
-        "-c",
-        "import sys; sys.argv=['anka']; from anka.cli.main import main; main()",
-    ]
+    return anka_command()
 
 
 # Run first in the console's process: its terminal becomes its own, then it becomes the console.
@@ -230,7 +227,7 @@ def serve(name: str, project: Path, command: Optional[Sequence[str]] = None) -> 
     _set_size(master, 40, 120)
     argv = list(command) if command else list(_console_command())
     child = subprocess.Popen(
-        [sys.executable, "-c", WRAP, *argv],
+        [sys.executable, "-c", SAFE_PATH + WRAP, *argv],
         stdin=slave,
         stdout=slave,
         stderr=slave,
@@ -342,7 +339,7 @@ def start(name: str, project: Path) -> None:
     if name in names():
         raise KeepError(t("A console named {name} is already kept.", name=name))
     subprocess.Popen(
-        [sys.executable, "-m", "anka.cli.keep", "--serve", name, str(project)],
+        module_command("anka.cli.keep", "--serve", name, str(project)),
         cwd=str(project),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,

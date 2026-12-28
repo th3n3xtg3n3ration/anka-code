@@ -21,6 +21,7 @@ import time
 from typing import IO, Any, Callable, Dict, List, Optional, Tuple
 
 from anka.cli.language import t
+from anka.own_process import module_command
 
 GLIDE_STEPS = 12
 GLIDE_PAUSE = 0.015
@@ -123,7 +124,7 @@ class Pointer:
 def _spawn() -> subprocess.Popen:
     """The helper process: this module run as a program, its input a pipe that closes with the run."""
     return subprocess.Popen(
-        [sys.executable, "-m", "anka.agent.desk_pointer", "--helper"],
+        module_command("anka.agent.desk_pointer", "--helper"),
         stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

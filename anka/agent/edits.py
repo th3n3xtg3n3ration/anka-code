@@ -108,7 +108,11 @@ def _already(text: str, old: str, new: str) -> None:
     """
     if len(new.strip()) < ALREADY_MIN_CHARS or text.count(new) != 1:
         return
-    if "The closest part is" in _not_found(text.split("\n"), old.strip("\n").split("\n")):
+    # The new text is often close to the old one, so it does not count as a place itself. Without
+    # this a model that sends a done edit again is told "not found", and sends it for ever.
+    at = text.index(new)
+    rest = text[:at] + text[at + len(new) :]
+    if _likeness(old, rest) >= _likeness(old, new):
         return  # The old text was meant for another place: say so instead.
     first = text.count("\n", 0, text.index(new)) + 1
     last = first + new.count("\n")
@@ -116,6 +120,13 @@ def _already(text: str, old: str, new: str) -> None:
         f"Nothing was changed: the new text is already at lines {first}-{last}. "
         "If you meant another place, copy its old text exactly."
     )
+
+
+def _likeness(old: str, text: str) -> float:
+    """How close the longest line of ``old`` comes to a line of ``text``, from 0 to 1."""
+    anchor = max((line.strip() for line in old.split("\n")), key=len)
+    lines = {line.strip() for line in text.split("\n")}
+    return max(difflib.SequenceMatcher(None, anchor, line).ratio() for line in lines)
 
 
 def _find(

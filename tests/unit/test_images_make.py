@@ -59,7 +59,13 @@ def server(monkeypatch):
 
 
 def config(**values):
-    base = dict(provider="local", base_url="http://127.0.0.1:9/v1", model="pic", price_usd=0.0)
+    base = dict(
+        provider="local",
+        base_url="http://127.0.0.1:9/v1",
+        model="pic",
+        price_usd=0.0,
+        price_asked=True,
+    )
     base.update(values)
     return SimpleNamespace(**base)
 
@@ -253,3 +259,20 @@ def test_the_project_cannot_choose_where_pictures_go(tmp_path):
     )
     loaded = ConfigManager(workspace_path=project).load_config()
     assert loaded.images.provider == "" and loaded.images.base_url == ""
+
+
+def test_an_unknown_price_is_asked_once_before_the_first_yes(console_shell, server):
+    console_shell.cfg.images = config(provider="local", base_url=server, price_asked=False)
+    answers = []
+
+    async def ask_reason(_title):
+        return answers.pop(0)
+
+    console_shell.screen.ask_reason = ask_reason
+    saved = []
+    console_shell._write_personal = lambda key, value: saved.append((key, value))
+    answers.append("I do not know")
+    chooser(console_shell, ["yes"])
+    out = console_shell.run("/image a boat")
+    assert saved == [("images.price_asked", True)]
+    assert "price is not known" in out

@@ -364,7 +364,7 @@ class TaskStore:
             f"every-{uuid.uuid4().hex[:8]}",
             description.strip(),
             budget_usd,
-            " ".join(rule.lower().split()),
+            " ".join(rule.split()),
             next_time(rule, now),
         )
         with self._transaction() as db:

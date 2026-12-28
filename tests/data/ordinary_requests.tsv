@@ -1,0 +1,102 @@
+add a phone field to the form	none
+formdaki kişi kaydına telefon alanı ekle	none
+yarış puanlarını sırala	none
+sort the race results by time	none
+the race condition in the cache lock, fix it	none
+yarış durumunu (race condition) düzelt	none
+stop the loop when the list is empty	none
+hepsini durdur demeden önce döngünün koşulunu kontrol et	none
+the function stops everything when the input is None	none
+bu fonksiyon girdi boşsa hiçbir şey döndürmesin	none
+retry the request three times on timeout	none
+zaman aşımında isteği üç kez yeniden dene	none
+the retry decorator should back off exponentially	none
+başarısız testleri yeniden çalıştırma mantığını kaldır	none
+write a bug report template in markdown	none
+hata raporu şablonu için bir Python sınıfı yaz	none
+link the two modules in the import graph	none
+iki modülü içe aktarma grafiğinde birbirine bağla	none
+the link tag in the html has no href	none
+html'deki bağlantı etiketinin href değeri yok	none
+tidy up the imports in utils.py	none
+utils.py içindeki importları düzenle	none
+clean up the mess in the reducer and remove dead code	none
+diff tool output is empty for binary files: fix the parser	none
+fark (diff) çıktısı ikili dosyalarda boş geliyor, ayrıştırıcıyı düzelt	none
+share the state between the two threads safely	none
+iki iş parçacığı arasında durumu güvenli şekilde paylaş	none
+copy the context object into the new request	none
+bağlam nesnesini yeni isteğe kopyala	none
+review the pull request template text for typos	none
+review pull request functions: are the tests enough?	none
+commit message format: use the imperative mood	none
+commit hash'i ile ilgili fonksiyonu yaz	none
+voice command parser: split the text on spaces	none
+ses dosyası okuma fonksiyonunda buffer boyutunu artır	none
+always return a list, even when empty	none
+girişte listeyi her zaman sırala	none
+check for a newer version of the library in requirements.txt	none
+requirements.txt'de kütüphanenin daha yeni sürümünü kontrol eden testi yaz	none
+what changed in the diff of this function? explain	none
+bu fonksiyondaki farkı açıkla, neyi değiştirdi	none
+release notes template for the changelog file	none
+changelog dosyası için sürüm notu şablonu hazırla	none
+import the csv data into a pandas dataframe	none
+csv verisini pandas dataframe'e aktar	none
+open an issue in my code: the parser crashes on empty lines	none
+ekranı yenile: bileşen state'i temizlenmiyor	none
+the screen flickers when resizing the window	none
+ekran titriyor, pencere boyutu değişince	none
+install the package requests in the code	none
+the plugin system needs a loader for entry points	none
+eklenti sistemi için giriş noktası yükleyicisi yaz	none
+sign in to the tool server is failing in the tests, fix the mock	none
+tip sunucusuna giriş testi neden başarısız, mock'u düzelt	none
+save the secret key in the config class's __init__ method	none
+turn the tips into a markdown list in the readme	none
+maskeyi (mask) ruh hali renkleriyle hizala	none
+show the older versions of this api in the docs	none
+bu API'nin eski sürümlerini dokümanda göster	none
+are any of my settings outdated? no, that is a question about code: what is the default in settings.py	none
+play the sound effect in the ui test	none
+kaydı oynatma fonksiyonunu test et	none
+permission rules are checked twice in this function, remove one	none
+izin kurallarını bu fonksiyonda iki kez kontrol ediyor, birini kaldır	none
+write the folder path to the log file	none
+klasör yolunu günlük dosyasına yaz	none
+together with the tests, add the docstring	none
+birlikte çalışan iki modül için arayüz tanımla	none
+hepsini tek tek test et, sonra raporla	none
+run every test one by one and report	none
+telefon numarası alanını doğrula	none
+validate the phone number field in the form	none
+bu fonksiyonu yarış koşulundan koru	none
+protect this function from a race between threads	none
+the commit function should return the hash	none
+commit fonksiyonu hash değerini döndürmeli	none
+add a retry with jitter to the upload function	none
+upload fonksiyonuna jitter'lı bir yeniden deneme ekle	none
+turn the phone field into a dropdown	none
+telefon alanını açılır listeye çevir	none
+sort the leaderboard by points descending	none
+lider tablosunu puana göre azalan sırala	none
+the link between the two classes is too tight	none
+iki sınıf arasındaki bağlantı çok sıkı	none
+write a function that tidies the list of tags	none
+etiket listesini düzenleyen bir fonksiyon yaz	none
+which diff tool does the test helper use in the repo	none
+test yardımcısı depoda hangi fark aracını kullanıyor	none
+explain why the share button in the template is hidden	none
+şablondaki paylaş düğmesi neden gizli	none
+make the screen show the error message in red	none
+ekran hata mesajını kırmızı göstersin	none
+stop the animation when the window is closed	none
+pencere kapanınca animasyonu durdur	none
+open the chat window's settings file and fix the color	none
+sohbet penceresinin ayar dosyasında rengi düzelt	none
+record the video of the bug for the report in the readme	none
+readme'deki rapor için hatanın kaydını metne yaz	none
+the together function returns a tuple, change it to a list	none
+together fonksiyonu tuple döndürüyor, listeye çevir	none
+kill the zombie processes after the tests	none
+testlerden sonra kalan süreçleri öldür	none

@@ -141,3 +141,11 @@ test('a long request goes through a pipe, and a task is continued by its id', as
   await start({ outcome: { status: 'answered' }, log }, { taskId: 'ab' }).promise
   assert.ok(!JSON.parse(fs.readFileSync(log)).includes('--task'))
 })
+
+// The follow-up of the panel carries the editor's notes too; checked in the source, since VS Code is not started here.
+test('a follow-up request carries the editor notes as a new request does', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8')
+  const body = source.slice(source.indexOf('async function followUp'), source.indexOf('async function review'))
+  assert.match(body, /editorNotesFor\(root\)/)
+  assert.match(source, /function editorNotesFor/)
+})

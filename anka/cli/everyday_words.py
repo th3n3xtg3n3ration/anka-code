@@ -73,6 +73,41 @@ _UNDO_TURKISH = tuple(
 # Written with Turkish letters; the matching folds both sides, so either spelling is the same.
 _PHRASES: List[Tuple[str, str, Tuple[str, ...]]] = [
     (
+        "phone_stop",
+        "",
+        (
+            "telefon bağlantısını kapat",
+            "turn the phone link off",
+            "stop the phone link",
+        ),
+    ),
+    (
+        "retry",
+        "",
+        (
+            "başarısız adımı tekrar dene",
+            "retry the failed step",
+            "try the failed step again",
+        ),
+    ),
+    (
+        "bug_report",
+        "",
+        (
+            "hata raporu yaz",
+            "bug raporu hazırla",
+            "write a bug report",
+        ),
+    ),
+    (
+        "diff_tool",
+        "",
+        (
+            "fark aracını değiştir",
+            "change the diff tool",
+        ),
+    ),
+    (
         "commit",
         "",
         (

@@ -1,0 +1,22 @@
+# Works on an issue once, when it gets the label `anka`. Copy it to .github/workflows/.
+# Whoever may set labels can start it, so issues from strangers wait for you.
+name: Anka on label
+on:
+  issues:
+    types: [labeled]
+jobs:
+  solve:
+    if: github.event.label.name == 'anka'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      # Install what your tests need here.
+      - uses: th3n3xtg3n3ration/anka-code@v0.42.0
+        with:
+          model: openrouter/free
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}

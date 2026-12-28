@@ -125,7 +125,9 @@ class TaskView(AgentView):
     def tests(self, report: Any, attempt: int) -> None:
         if report.status is ValidationStatus.NOT_RUN:
             # Unlike in a conversation, this decides what happens to the change.
-            self._block(self._headline("Not tested", note=t(report.reason), color=LOOK.muted))
+            self._block(
+                self._headline("Tests did not run", note=t(report.reason), color=LOOK.muted)
+            )
             return
         super().tests(report, attempt)
 

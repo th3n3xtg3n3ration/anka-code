@@ -8,6 +8,7 @@ import os
 import random
 import subprocess
 from io import StringIO
+from types import SimpleNamespace
 
 import pytest
 from prompt_toolkit.input import create_pipe_input
@@ -617,3 +618,91 @@ def test_requests_keep_their_order_while_the_clock_stands_still(tmp_path, monkey
     for number in reversed(range(1, 12)):
         store.undo()
         assert (root / "a.txt").read_bytes() == f"{number - 1}\n".encode()
+
+
+def test_a_clash_is_a_typed_refusal_that_names_the_later_request(tmp_path):
+    root, store = workspace(tmp_path)
+    (root / "a.txt").write_bytes(b"one\ntwo\nthree\n")
+    request(store, "first", {"a.txt": b"one\nTWO\nthree\n"})
+    request(store, "second", {"a.txt": b"one\nTWO!\nthree\n"})
+    with pytest.raises(takeback.Clash) as caught:
+        takeback.plan(store, 2)
+    assert caught.value.path == "a.txt" and caught.value.line == 2
+    assert caught.value.number == 1  # The later request, 1 being the latest.
+    assert "second" in caught.value.request
+
+
+def test_undo_of_a_clash_offers_the_ways_and_writes_nothing(tmp_path, monkeypatch):
+    root, store = workspace(tmp_path)
+    (root / "a.txt").write_bytes(b"one\ntwo\nthree\n")
+    request(store, "first", {"a.txt": b"one\nTWO\nthree\n"})
+    request(store, "second", {"a.txt": b"one\nTWO!\nthree\n"})
+    before = files(root)
+    shell = AnkaInteractiveShell.__new__(AnkaInteractiveShell)
+    shell.agent = type("Agent", (), {"checkpoints": store})()
+    shown, asked, ran = [], [], []
+    shell.console = type(
+        "Console", (), {"print": lambda self, line, **_: shown.append(str(line))}
+    )()
+
+    async def choose(question, options):
+        asked.append([option.value for option in options])
+        return "agent"
+
+    shell.screen = type("Screen", (), {"choose_async": staticmethod(choose)})()
+
+    async def run_agent(text, *args, **kwargs):
+        ran.append(text)
+
+    shell._run_agent = run_agent
+    asyncio.run(shell._take_back("2"))
+    assert files(root) == before
+    assert asked == [["", "rewind", "agent"]]
+    assert "Request 2" in " ".join(shown) and "line 2" in " ".join(shown)
+    assert ran and "a.txt" in ran[0]
+    assert "-two" in ran[0] and "+TWO" in ran[0]  # The model is told what is to go.
+
+
+def test_going_back_at_a_clash_goes_to_that_very_request(tmp_path):
+    root, store = workspace(tmp_path)
+    (root / "a.txt").write_bytes(b"one\ntwo\n")
+    request(store, "first", {"a.txt": b"one\nTWO\n"})
+    request(store, "second", {"a.txt": b"one\nTWO!\n"})
+    names = sorted(path.name for path in store.directory.iterdir() if path.is_dir())
+    points = [SimpleNamespace(checkpoint_id=name) for name in names]
+    shell = AnkaInteractiveShell.__new__(AnkaInteractiveShell)
+    shell.agent = SimpleNamespace(checkpoints=store, rewind_points=lambda: points)
+    shell.console = SimpleNamespace(print=lambda *_, **__: None)
+    went = []
+
+    async def choose(question, options):
+        return "rewind"
+
+    async def rewind_to(found, index):
+        went.append(index)
+
+    shell.screen = SimpleNamespace(choose_async=choose)
+    shell._rewind_to = rewind_to
+    asyncio.run(shell._take_back("2"))
+    assert went == [0]
+
+
+def test_choosing_no_at_a_clash_says_nothing_was_done(tmp_path):
+    root, store = workspace(tmp_path)
+    (root / "a.txt").write_bytes(b"one\ntwo\nthree\n")
+    request(store, "first", {"a.txt": b"one\nTWO\nthree\n"})
+    request(store, "second", {"a.txt": b"one\nTWO!\nthree\n"})
+    shown = []
+    shell = AnkaInteractiveShell.__new__(AnkaInteractiveShell)
+    shell.agent = type("Agent", (), {"checkpoints": store})()
+    shell.console = type(
+        "Console", (), {"print": lambda self, line, **_: shown.append(str(line))}
+    )()
+
+    async def choose(question, options):
+        return ""
+
+    shell.screen = type("Screen", (), {"choose_async": staticmethod(choose)})()
+    asyncio.run(shell._take_back("2"))
+    assert any("Nothing was done." in line for line in shown)
+    assert (root / "a.txt").read_bytes() == b"one\nTWO!\nthree\n"

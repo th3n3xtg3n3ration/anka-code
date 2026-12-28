@@ -14,7 +14,7 @@ from rich.console import Console
 
 from anka.agent.prompts import CONSOLE_NOTE
 from anka.agent.tools import USE_CONSOLE_SPEC, console_spec
-from anka.cli import actions, language
+from anka.cli import actions, language, plain_words
 from anka.cli import shell as shell_module
 from anka.cli.commands import COMMANDS
 from anka.cli.shell import AnkaInteractiveShell
@@ -551,3 +551,11 @@ def test_stopping_everything_is_asked_only_when_a_model_chose_it(shell, monkeypa
     shell.answer = ""
     asyncio.run(shell._console_action("stop_all", "", True))
     assert len(shell.questions) == 1 and ran == [""]
+
+
+def test_a_cloud_job_is_named_by_eight_hexadecimal_digits():
+    # Lagari's own names: 3fa9c1d2 was no number for Anka, so a job could not be stopped or shown.
+    assert plain_words.CLOUD_STOP.fullmatch("3fa9c1d2 numaralı işi durdur")[2] == "3fa9c1d2"
+    assert plain_words.CLOUD_SHOW.fullmatch("show the result of job 3fa9c1d2")[1] == "3fa9c1d2"
+    assert not plain_words.CLOUD_STOP.fullmatch("stop job 3fa9c1d2aa00")  # A job of a place.
+    assert not plain_words.CLOUD_STOP.fullmatch("stop job deployer")

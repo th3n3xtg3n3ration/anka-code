@@ -121,6 +121,10 @@ def _counted_note(note: str) -> str:
     return t(f"{{count}} {what}", count=count) if count.isdigit() else note
 
 
+# Tools that may change files without saying which.
+CHANGES_UNSEEN = {"run_command", "apply_delegated", "delegate"}
+
+
 class AgentView(AgentEvents):
     """Print finished steps above the prompt and draw the current one live."""
 
@@ -182,6 +186,9 @@ class AgentView(AgentEvents):
         # The files changed in this turn (path -> added, removed, binary), and the tests' verdict.
         self.turn_files: Dict[str, Tuple[int, int, bool]] = {}
         self.turn_tests: Tuple[str, str] = ("", "")
+        # Whether the person said no to a change in this turn, and whether anything may have changed
+        # all the same: if not, the answer's words ("updated") must not be the last word.
+        self.turn_declined = self.turn_touched = False
         # Asked at the end of a turn for the step to offer on its line: (label, request) or None.
         self.pick_step: Optional[Callable[[bool, bool], Optional[Tuple[str, str]]]] = None
         self.feeling, self.feeling_until = "", 0.0
@@ -202,6 +209,8 @@ class AgentView(AgentEvents):
         self._flush_explored()
         if self.QUIET:
             self._summary()
+        if self.turn_declined and not self.turn_touched:
+            self.console.print(Text(t("Nothing was changed: you said no."), LOOK.warn))
         self._event("done", t("Done."))
         self.activity.end_turn()
 
@@ -475,7 +484,11 @@ class AgentView(AgentEvents):
         self.label, self.subject, self.output = "Thinking", "", ""
         self.mood = "thinking"
         told_why = outcome.note == "declined" and name not in {"remember", "forget"}
-        if outcome.declined or told_why:  # With a reason, the work goes on.
+        refused = outcome.declined or told_why
+        if not refused and (outcome.change is not None or name in CHANGES_UNSEEN):
+            self.turn_touched = True
+        if refused:  # With a reason, the work goes on.
+            self.turn_declined = self.turn_declined or "path" in args
             if self.QUIET:
                 what = args.get("path") or args.get("command") or args.get("url") or name
                 said = t("Refused: {what}", what=printable(str(what)))
@@ -784,9 +797,11 @@ class AgentView(AgentEvents):
             self._remember(plain(report.output))
         elif "no runnable tests" not in report.reason:
             if self.QUIET:
-                self.turn_tests = ("Not tested", LOOK.warn)
+                self.turn_tests = ("Tests did not run", LOOK.warn)
             else:
-                self._step(self._headline("Not tested", note=t(report.reason), color=LOOK.muted))
+                self._step(
+                    self._headline("Tests did not run", note=t(report.reason), color=LOOK.muted)
+                )
 
     def proof(self, proven: bool) -> None:
         if proven:
@@ -931,7 +946,7 @@ class AgentView(AgentEvents):
             self.console.print(
                 Text(f"  {t('A rule asks about this: {rule}', rule=request.asked_by)}", LOOK.warn)
             )
-        # What lasts longer than this one answer: listed only after "Allow longer...". The keys
+        # What lasts longer than this one answer: listed only after "More choices...". The keys
         # of the rest still answer at once, as they did when every choice was listed.
         longer: List[Option] = []
         if not request.asked_by and (request.change is not None or request.remember):
@@ -956,7 +971,7 @@ class AgentView(AgentEvents):
 
         why = Option("why", t("No, and say why"), key="w", listed=not longer, takes_text=True)
         if longer:
-            short = [yes, Option("longer", t("Allow longer..."), key="l", reveals=True), no]
+            short = [yes, Option("longer", t("More choices..."), key="l", reveals=True), no]
             first_list = [*short, *(unlisted(item) for item in longer), why]
             second_list = [*longer, unlisted(yes), unlisted(no), why]
         else:

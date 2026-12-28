@@ -138,3 +138,49 @@ def commit_turn(
     line = CONTROL.sub(" ", " ".join(request.split()))[:SUMMARY_CHARACTERS]
     _git(root, "commit", "-q", "-m", f"Anka: {line or 'changes'}", "--", *paths)
     return Result(paths, left_out)
+
+
+# The answer to "commit at the end of each task?" for one project. It is kept in the person's own
+# config folder, never in the project, so a project's files cannot switch commits on.
+CHOICE_FILE = "autocommit.json"
+YES = "yes"
+NEVER = "never"
+
+
+def _choice_store() -> Path:
+    from anka.workspace import config_root
+
+    return config_root() / CHOICE_FILE
+
+
+def saved_choice(root: Path) -> Optional[str]:
+    """The kept answer for this project: "yes", "never", or None when it was never decided."""
+    import json
+
+    try:
+        data = json.loads(_choice_store().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    value = data.get(str(root.resolve()))
+    return value if value in (YES, NEVER) else None
+
+
+def save_choice(root: Path, value: str) -> None:
+    """Keep the answer for this project; any other value is refused."""
+    import json
+
+    from anka.workspace import atomic_write, config_root
+
+    if value not in (YES, NEVER):
+        raise ValueError(value)
+    try:
+        data = json.loads(_choice_store().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    data[str(root.resolve())] = value
+    config_root().mkdir(parents=True, exist_ok=True)
+    atomic_write(_choice_store(), json.dumps(data, indent=2).encode("utf-8"))

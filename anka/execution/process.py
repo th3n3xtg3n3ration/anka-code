@@ -72,6 +72,8 @@ def watch_group(pid: int) -> None:
         return
     kernel = _kernel()
     job = kernel.CreateJobObjectW(None, None)
+    if job:
+        _ends_with_us(kernel, job)
     process = kernel.OpenProcess(0x0101, False, pid)  # May be put into a job, and ended.
     if job and process and kernel.AssignProcessToJobObject(job, process):
         _JOBS[pid] = job
@@ -79,6 +81,17 @@ def watch_group(pid: int) -> None:
         kernel.CloseHandle(job)
     if process:
         kernel.CloseHandle(process)
+
+
+def _ends_with_us(kernel: Any, job: int) -> None:
+    """The system ends what is in the job when its last handle closes: also when Anka is killed."""
+    import ctypes
+
+    from anka.execution.winbox import _Limits
+
+    limits = _Limits()
+    limits.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
 
 
 def _kernel() -> Any:
@@ -90,6 +103,12 @@ def _kernel() -> Any:
     kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
     kernel.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
     kernel.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    kernel.SetInformationJobObject.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+    ]
     kernel.TerminateJobObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
     kernel.CloseHandle.argtypes = [ctypes.c_void_p]
     return kernel

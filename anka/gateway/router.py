@@ -253,6 +253,8 @@ ROLE_LABELS = {
     "review": "review",
     "summary": "summary",
     "write": "write",
+    "approve": "small approval questions",
+    "easy": "easy requests",
     "stronger": "a stronger model",
 }
 
@@ -377,12 +379,22 @@ class AIGateway:
         return dict(self.role_settings)
 
     def role_model(self, role: str) -> str:
-        """Return the model the user set for a job, after checking it; "" if none is set."""
-        model = self.role_settings.get(role, "")
-        problem = self._role_problem(role, model) if model else ""
-        if problem:
-            raise RuntimeError(problem)
-        return model
+        """Return the model the user set for a job, after checking it; "" if none is set.
+
+        A job that names several models answers with the first one; see role_models.
+        """
+        names = self.role_models(role)
+        return names[0] if names else ""
+
+    def role_models(self, role: str) -> List[str]:
+        """Every model the user set for a job, each checked; [] if none is set."""
+        names = [name.strip() for name in self.role_settings.get(role, "").split(",")]
+        names = [name for name in names if name]
+        for model in names:
+            problem = self._role_problem(role, model)
+            if problem:
+                raise RuntimeError(problem)
+        return names
 
     def check_roles(self) -> None:
         """Refuse to start work when a job's model is unknown or cannot be used."""

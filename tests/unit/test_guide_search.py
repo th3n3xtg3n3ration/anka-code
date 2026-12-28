@@ -37,6 +37,7 @@ CASES = [
     ),
 ]
 # Held apart while the ranking was made, to see that it does not fit only the questions above.
+# For 0.42 the guide itself got a plainer first sentence on speaking and on Ctrl+B.
 MORE = [
     ("How do I take back the last change?", "/undo"),
     ("How can I speak instead of typing?", "/voice"),

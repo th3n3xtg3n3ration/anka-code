@@ -10,6 +10,7 @@ import copy
 import dataclasses
 import getpass
 import hashlib
+import json
 import logging
 import os
 import re
@@ -44,7 +45,7 @@ from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
-from anka import __version__, merge_pr, private_files, scan_model
+from anka import __version__, formatter_detect, merge_pr, private_files, scan_model
 from anka.agent import (
     Agent,
     TurnReport,
@@ -58,6 +59,7 @@ from anka.agent import (
     goal_check,
     knowledge,
     mcp_skills,
+    note_offer,
     overview,
     page_versions,
     plan_comments,
@@ -78,6 +80,7 @@ from anka.agent import (
     video,
 )
 from anka.agent.danger import ADMIN_LINE, refusal, started_as_admin
+from anka.agent.difficulty import judge
 from anka.agent.documents import find_documents, media_notes, sound_words
 from anka.agent.excerpts import find_excerpts
 from anka.agent.goal import Goal, describe_goal, parse_goal, run_goal
@@ -97,7 +100,7 @@ from anka.agent.mcp_oauth import OAuthError
 from anka.agent.meaning import ranked
 from anka.agent.named_rules import RuleError, named_rules
 from anka.agent.named_rules import load as load_rule
-from anka.agent.notes import NoteError, Notes
+from anka.agent.notes import NoteError, Notes, today_text
 from anka.agent.outside import Hit, OutsideError, OutsideFolders, check_folder
 from anka.agent.pages import find_browser
 from anka.agent.permissions import KINDS, Permissions
@@ -137,12 +140,15 @@ from anka.cli import (
     import_session,
     keys_console,
     kiro_import,
+    labels_console,
     language,
     language_offer,
+    lead_words,
     log_cmd,
     look_setting,
     mcp_console,
     models_cmd,
+    more_features,
     next_step,
     no_model,
     outdated,
@@ -154,6 +160,7 @@ from anka.cli import (
     plain_words,
     plugin_view_console,
     plugins,
+    pr_review_watch,
     publish_console,
     recipe_console,
     request_size,
@@ -171,6 +178,7 @@ from anka.cli import (
     tips,
     update,
     voice_console,
+    voice_words,
     ways,
     website_console,
     when,
@@ -192,6 +200,7 @@ from anka.cli.commands import (
 )
 from anka.cli.comments import show_answers, show_found
 from anka.cli.config import ConfigManager
+from anka.cli.config.manager import ConfigError
 from anka.cli.context import WorkspaceDetector
 from anka.cli.copy_text import answer_back, code_blocks, first_line
 from anka.cli.credentials import SEARCH_SERVICES, SUPPORTED_PROVIDERS, CredentialManager
@@ -217,6 +226,7 @@ from anka.cli.specs import (
 )
 from anka.cli.tables import find_tables as tables_of
 from anka.cli.tables import to_csv, to_markdown
+from anka.cli.typed_key import typed_key
 from anka.cli.ui import ComposerState
 from anka.cli.ui.activity_view import ActivityPanel
 from anka.cli.ui.agent_view import AgentView
@@ -308,6 +318,7 @@ from anka.models.adapters.local_ollama import (
     local_embedding_model,
 )
 from anka.models.fast import fast_price
+from anka.own_process import anka_command
 from anka.protocols.messages import AnkaMessage, MessageRole
 from anka.pull_comments import read_pull_comments
 from anka.review_guide import guide_lines
@@ -390,13 +401,16 @@ SITE_REPAIR = (
 
 
 # The local API for paired programs, started as one of Anka's listed programs (see /programs).
-PAIR_SERVER_COMMAND = shell_join(
-    [sys.executable, "-m", "anka.cli.main", "pair", "serve", "--port", "8765"]
-)
+PAIR_SERVER_COMMAND = shell_join(anka_command("pair", "serve", "--port", "8765"))
 
 
 class AnkaInteractiveShell:
     """Read requests and commands until the user leaves."""
+
+    # Set when a conversation with a request that did not finish was opened; see _ask_unfinished.
+    _unfinished_due = False
+    # Set while the request that did not finish is carried on, instead of a new one being run.
+    _going_on = False
 
     # True while a plain sentence runs its command: that command asks the one question it needs.
     _from_sentence: bool = False
@@ -530,6 +544,12 @@ class AnkaInteractiveShell:
         self.mcp.ask_view = self._ask_view
         # The file of the project, asked once for each version; see _ask_project_servers.
         self._project_asked = ""
+        # The digest of each plugin's file that was asked about; a change of the file asks again.
+        self._plugin_asked: Dict[str, str] = {}
+        # Set when the question was answered No: asked again only in a later session.
+        self._commit_asked = False
+        # True while an unattended request (a timer, a queued task) runs: no question is asked then.
+        self._turn_unattended = False
         # Skills of tool servers asked about, by server and fingerprint; see _ask_server_skills.
         self._skills_asked: set = set()
         self.mcp.ask = mcp_console.answerer(self)
@@ -652,11 +672,14 @@ class AnkaInteractiveShell:
             else:
                 missing = t("There are no earlier conversations in this project")
                 self.console.print(Text(missing, LOOK.muted))
+        self._unfinished_due = self.agent.unfinished_request() is not None
         self.screen.on_submit = self._submitted
         self.screen.on_go_on = self._browse_go_on
         self.screen.browse_waiting = lambda: self.agent.toolbox.browse_waiting()
         self.screen.on_interrupt = self._interrupt
         self.screen.on_background = self.agent.toolbox.background_now
+        self.agent.toolbox.language_servers.says_missing = True
+        self.screen.on_voice_key = self._voice_key
         self.screen.on_details = self.view.show_details
         self.screen.on_mode = self._mode_changed
         self.screen.plan_open = lambda: self.open_plan is not None
@@ -743,6 +766,7 @@ class AnkaInteractiveShell:
             else:  # Ready to be sent, or changed first.
                 self.screen.buffer.text = text
                 self.screen.buffer.cursor_position = len(text)
+        await self._ask_unfinished()
         while True:
             text = await self._inbox.get()
             if text in self.screen.withdrawn:  # Taken back for editing meanwhile.
@@ -761,6 +785,7 @@ class AnkaInteractiveShell:
             failed, self._after_failure = self._after_failure, None
             if failed is not None:
                 await self._choose_after_failure(*failed)
+            await self._ask_unfinished()  # A /resume just now may have opened one.
             # Typed too late to reach the agent within its turn.
             leftover, self.screen.waiting = self.screen.waiting, []
             for item in leftover:
@@ -785,6 +810,9 @@ class AnkaInteractiveShell:
             return
         if self._work is not None and not text.startswith(("/", "!")) and helper_words.beside(text):
             asyncio.ensure_future(self._handle_beside(text))  # Stopping a helper cannot wait.
+            return
+        if self._work is not None and not text.startswith(("/", "!")) and lead_words.beside(text):
+            asyncio.ensure_future(self._handle_beside(text))  # Words for a part go at once.
             return
         # The cost, "stop everything": a known answer runs at once, not behind the work.
         if self._work is not None and not text.startswith(("/", "!")) and plain_words.beside(text):
@@ -893,6 +921,9 @@ class AnkaInteractiveShell:
 
     async def handle(self, text: str) -> None:
         """Dispatch one line of input."""
+        if self._going_on:  # A request that was a request before: no command is looked for in it.
+            await self._run_agent(text)
+            return
         if text.lower() in {"exit", "quit", ":q"}:
             if await self._may_leave():
                 raise ExitConsole
@@ -957,6 +988,7 @@ class AnkaInteractiveShell:
             return
         console = text not in self._automatic
         self._automatic.discard(text)
+        self._turn_unattended = not console
         if console:  # Once, for the first sentence typed in another language.
             await language_offer.offer(self, text)
         if console and await self._answer_asks(text):
@@ -977,12 +1009,22 @@ class AnkaInteractiveShell:
 
         The request itself goes nowhere: it is not kept, and what came before stays as it was.
         """
+        if typed_key(text) and not await self._send_with_key(text):
+            return True
         names = await asyncio.to_thread(lambda: list(find_specialists(self.root_path)))
         plain = helper_words.pick(
             text, names
         )  # The user's own words are the yes, as for a typed command.
         if plain is not None:
             await self._console_action(plain[0], plain[1], True, asked=True)
+            return True
+        lead = lead_words.pick(text)  # Its own question is /parts' yes, with the plan shown.
+        if lead is not None:
+            await self._console_action(lead[0], lead[1], True, asked=True)
+            return True
+        spoken = voice_words.pick(text)  # "let me talk": the voice starts, no model is asked.
+        if spoken is not None:
+            await self._console_action(spoken[0], spoken[1], True, asked=True)
             return True
         parts = plain_words.pick_parts(text)  # "How much did this cost? Then stop everything."
         if parts is not None:
@@ -1015,6 +1057,12 @@ class AnkaInteractiveShell:
         if sentence is not None:
             await self._console_action(*sentence, True, asked=sentence[0] == "stop_all")
             return True
+        feature = more_features.pick(
+            text
+        )  # A command that had only its typed form, now a sentence.
+        if feature is not None:
+            await self._feature_sentence(feature[0], feature[1], text)
+            return True
         if not route.worth_asking(text) or not await asyncio.to_thread(self._has_usable_model):
             return False
         model = await asyncio.to_thread(self._model_name)
@@ -1038,7 +1086,16 @@ class AnkaInteractiveShell:
         finally:
             self._count(usage.total_tokens, usage.cost_usd)
         if choice is None:
-            return False
+            # Only a sentence about Anka, or about nothing in the code, gets the second question.
+            usage = TaskUsage()
+            try:
+                row = await more_features.ask(self.agent.gateway, model, text, usage=usage)
+            finally:
+                self._count(usage.total_tokens, usage.cost_usd)
+            if row is None:
+                return False
+            await self._feature_sentence(row, {}, text)
+            return True
         name, argument = choice
         if name == "new" and argument:
             await self._new_with(argument, text)
@@ -1053,6 +1110,117 @@ class AnkaInteractiveShell:
             return False  # The small model may have misread it: the text goes on as a request.
         await self._console_action(name, argument, True, asked=True)
         return True
+
+    async def _send_with_key(self, text: str) -> bool:
+        """What looks like a key goes to a model only after a yes; without it the text is given back."""
+        if await self._yes(
+            t("There is what looks like a secret key in your text. Send it to the model as it is?")
+        ):
+            return True
+        if not self.screen.buffer.text:
+            self.screen.buffer.insert_text(text)
+        self.console.print(
+            Text(
+                t('Nothing was sent. To keep a key, say "save a secret key": it is typed hidden.'),
+                LOOK.muted,
+            )
+        )
+        return False
+
+    async def _feature_sentence(
+        self, feature: more_features.Feature, given: Dict[str, str], text: str
+    ) -> None:
+        """A feature of the table, run from the console's own sentence: its values asked when missing,
+        one question for a change, the hidden prompt for a key, and never an option from the words."""
+        values = dict(given)
+        for name in more_features.missing(feature, values):
+            what = t(more_features.VALUE_WORDS[name])
+            answer = await self._visible_line(t("Which {what}?", what=what))
+            if not answer:
+                self.console.print(Text(t("Nothing was done."), LOOK.muted))
+                return
+            values[name] = answer
+        problem = more_features.refusal(feature, values)
+        if problem:
+            self.console.print(Text(t("Nothing was done: {problem}", problem=problem), LOOK.warn))
+            return
+        if feature.kind == more_features.SECRET:
+            await self._feature_secret(values["name"])
+            return
+        shown = more_features.console_text(feature, values)
+        if feature.kind != more_features.LOOKS and feature.key not in more_features.ASKS_ITSELF:
+            question = t(feature.plain, **values)
+            options = [
+                Option("", t("No"), key="n"),
+                Option("yes", t("Yes"), hint=printable(shown), key="y"),
+            ]
+            if not await self.screen.choose_async(printable(question), options, ""):
+                self.console.print(Text(t("Nothing was done."), LOOK.muted))
+                return
+        self.console.print(Text(f"→ {printable(shown)}", LOOK.muted))
+        if feature.command.startswith("/"):
+            command, _, argument = more_features.console_text(feature, values).partition(" ")
+            self._from_sentence = feature.key not in more_features.ASKS_ITSELF
+            try:
+                await self.handlers[command](argument)
+            finally:
+                self._from_sentence = False
+            return
+        await self._feature_terminal(feature, values)
+
+    async def _feature_secret(self, name: str) -> None:
+        """The key is typed in the hidden prompt, as `anka secret set` does; it is never a sentence."""
+        from anka.agent import vault
+
+        key = await self._hidden_line(t("Value for {name} (hidden): ", name=name))
+        if not key:
+            self.console.print(Text(t("Nothing was saved."), LOOK.muted))
+            return
+        vault.save(name, key)
+        self.console.print(
+            Text(
+                t("Saved {name}. Commands in the sandbox can use it as ${name}.", name=name),
+                LOOK.muted,
+            )
+        )
+
+    async def _feature_terminal(
+        self, feature: more_features.Feature, values: Dict[str, str]
+    ) -> None:
+        """A terminal command, as a child process of this Anka: its arguments are a list, never a
+        shell line. Long-running ones start in the background, as the desktop does."""
+        command = anka_command(*more_features.argv(feature, values))
+        if feature.background:
+            subprocess.Popen(
+                command,
+                cwd=str(self.root_path),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=os.name != "nt",
+            )
+            self.console.print(Text(t("Started in the background."), LOOK.muted))
+            return
+        child = await asyncio.create_subprocess_exec(
+            *command,
+            cwd=str(self.root_path),
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        assert child.stdout is not None
+        try:
+            # Line by line: long work is seen as it goes, and a sign-in address can be opened.
+            while line := await child.stdout.readline():
+                shown = line.decode("utf-8", "replace").rstrip()
+                self.console.print(Text(printable(shown)))
+            code = await child.wait()
+        finally:
+            if child.returncode is None:  # Esc: the work ends with the wait for it.
+                child.terminate()
+                await child.wait()
+        if code:
+            self.console.print(Text(t("It ended with an error."), LOOK.warn))
 
     async def _ask_console(self, words: str) -> Optional[Tuple[str, str]]:
         """The route's question for the words of the tool's "other"; None when it is not clear."""
@@ -1213,6 +1381,8 @@ class AnkaInteractiveShell:
         console, self._console_turn = self._console_turn, False
         self.view.refused = False  # Only a no in the request that is still the last counts.
         await self._ask_project_servers()
+        if not self._from_chat and not self._turn_unattended:
+            await self._ask_plugin_parts()
         self._next_step = None  # A step is for the answer that showed it, not for this request.
         # A template from the project must not attach the user's files.
         typed = text if typed is None else typed
@@ -1274,9 +1444,10 @@ class AnkaInteractiveShell:
         self.agent.toolbox.offer_console = not route.is_small(model, self.gateway.endpoints)
         # What was dirty before is the user's own; it stays out of an automatic commit.
         start = None
-        if (
-            self.cfg.git.auto_commit and not self._from_chat
-        ):  # A chat turn changes nothing on its own.
+        # A chat turn changes nothing on its own. An undecided project takes the snapshot too, so
+        # that the question after an accepted change can commit that change as well.
+        asks = not self._from_chat and self._commit_undecided()
+        if (self._commits_here() or asks) and not self._from_chat:
             start = await asyncio.to_thread(autocommit.start, self.root_path)
         size_note = request_size.warning(text, self.gateway.context_window(model))
         if size_note:
@@ -1287,9 +1458,12 @@ class AnkaInteractiveShell:
             self.watch.begin(typed, mode, model)
         try:
             with self._busy(self.view.render, self.view.status):
-                report = await self.agent.run(
-                    text, model=model, mode=mode, images=images, console=console
-                )
+                if self._going_on:  # The request that did not finish: its messages are carried on.
+                    report = await self.agent.go_on_unfinished(model, mode=mode, console=console)
+                else:
+                    report = await self.agent.run(
+                        text, model=model, mode=mode, images=images, console=console
+                    )
         except Exception:
             self.notifier.turn_failed(time.monotonic() - self.view.started)
             raise
@@ -1308,8 +1482,18 @@ class AnkaInteractiveShell:
         self._handover_back(report)
         if report.status == "declined":
             self._stop_timer("a permission was declined")
+        offered = False
         if start is not None and report.status == "done":
-            await self._auto_commit(report, start, text)
+            offered = asks and await self._ask_auto_commit(report, start, text)
+            if self._commits_here():
+                await self._auto_commit(report, start, text)
+        # One offer after a request, never a row of questions; the next one comes another time.
+        if report.status == "done" and not self._from_chat and not offered:
+            # What a console action carries out now needs no note.
+            if self.notes is not None and report.console is None:
+                offered = await self._offer_note(typed, model)
+            if report.changed and not offered and not self._turn_unattended:
+                await self._offer_formatter()
         if report.status == "refused":
             said = t("A hook of yours refused this request: {reason}", reason=report.text)
             self.console.print(Text(f"! {printable(said)}", style=LOOK.warn))
@@ -1398,6 +1582,108 @@ class AnkaInteractiveShell:
         if not choice and not no:
             self.console.print(Text(t("Nothing was done."), LOOK.muted))
         return bool(choice)
+
+    async def _offer_note(self, typed: str, model: str) -> bool:
+        """After a turn: a lasting wish of the user is offered as a note for this project.
+
+        The wish is found by plain patterns in what the user typed; one short model call turns it
+        into a note. Nothing from files, pages or tools is read here. Unattended work keeps the
+        wish for the next look at the user instead.
+        """
+        root = self.root_path
+        if note_offer.never_here(root):
+            return False
+        found = note_offer.wish_in(typed)
+        if self._turn_unattended:
+            if found:
+                note_offer.keep_pending(root, found)
+            return False
+        waiting = note_offer.pending(root)
+        sentence = waiting or found
+        if not sentence:
+            return False
+        if waiting:
+            note_offer.keep_pending(root, None)
+        note = await note_offer.distill(sentence, make_ask(self.gateway, model))
+        notes = self.notes
+        assert notes is not None
+        try:
+            notes.check(note)  # Not twice the same note; no secret, and not past the limit.
+        except NoteError:
+            return False
+        old = note_offer.similar(note, notes.all())
+        if old is not None:
+            question = t(
+                "This changes the note '{old}'. Replace it with '{note}'?", old=old, note=note
+            )
+            options = [Option("", t("No"), key="n"), Option("yes", t("Yes"), key="y")]
+        else:
+            question = t("Remember this for this project? '{note}'", note=note)
+            options = [
+                Option("", t("No"), key="n"),
+                Option("never", t("Do not ask again"), key="d"),
+                Option("yes", t("Yes"), key="y"),
+            ]
+        choice = await self.screen.choose_async(printable(question), options, "")
+        if choice == "never":
+            note_offer.keep_never(root)
+            return True
+        if choice != "yes":
+            return True
+        try:
+            if old is not None:
+                notes.replace(old, note)
+            else:
+                notes.add(note, {"written": today_text()})
+        except NoteError as exc:
+            raise RuntimeError(str(exc)) from exc
+        self.console.print(Text(t("Kept as a note for this project: {note}", note=note), LOOK.good))
+        return True
+
+    def _commits_here(self) -> bool:
+        """Whether each finished task is committed here: the setting, or a kept yes for this project."""
+        return self.cfg.git.auto_commit or autocommit.saved_choice(self.root_path) == autocommit.YES
+
+    def _commit_undecided(self) -> bool:
+        """Whether the question about commits may be asked here: no kept answer, none this session."""
+        # Work that runs with nobody there would wait at the question for ever.
+        if self.cfg.git.auto_commit or self._commit_asked or self._turn_unattended:
+            return False
+        return autocommit.saved_choice(self.root_path) is None
+
+    async def _ask_auto_commit(
+        self, report: TurnReport, start: autocommit.Start, request: str
+    ) -> bool:
+        """Ask once whether each finished task is committed; the answer is kept for this project.
+
+        Only after an accepted change: the tests passed. No is for this time; the question comes
+        again after the next accepted change unless the answer is kept.
+        """
+        validation = report.validation
+        if not report.changed or validation is None or start.dirty is None:
+            return False
+        if validation.status is not ValidationStatus.PASSED or start.refused:
+            return False
+        choice = await self.screen.choose_async(
+            t("Commit at the end of each task?"),
+            [
+                Option("", t("No"), key="n"),
+                Option("never", t("Not in this project"), key="x"),
+                Option("yes", t("Yes"), key="y"),
+            ],
+            "",
+        )
+        if choice == "yes":
+            autocommit.save_choice(self.root_path, autocommit.YES)
+            self.console.print(
+                Text(t("Commits are made at the end of each task here."), LOOK.muted)
+            )
+        elif choice == "never":
+            autocommit.save_choice(self.root_path, autocommit.NEVER)
+            self.console.print(Text(t("No commits in this project."), LOOK.muted))
+        else:
+            self._commit_asked = True
+        return True
 
     async def _auto_commit(self, report: TurnReport, start: autocommit.Start, request: str) -> None:
         """Commit what the request changed, but only once its tests passed."""
@@ -1603,7 +1889,7 @@ class AnkaInteractiveShell:
             return None
         last = self.agent.messages[-1] if self.agent.messages else None
         answer = last.content if last is not None and last.role is MessageRole.ASSISTANT else ""
-        pick = next_step.pick(changed, tested, answer, self.cfg.git.auto_commit)
+        pick = next_step.pick(changed, tested, answer, self._commits_here())
         if pick is None:
             return None
         self._next_step = pick[1]
@@ -1652,8 +1938,25 @@ class AnkaInteractiveShell:
     def _model_for_request(self, mode: str, text: str) -> str:
         """The model for one request; "auto" picks it by the kind of request, and stops if none is free."""
         if auto_wanted(self.model_override):
+            easy = self._easy_models(text)
+            if easy:
+                self.agent.escalate_to = easy[1]
+                return easy[0]
+            self.agent.escalate_to = ""
             return auto_model(self.cred_mgr.load_credentials(), request_kind(mode, text))
+        self.agent.escalate_to = ""
         return self._model_name()
+
+    def _easy_models(self, text: str) -> Optional[Tuple[str, str]]:
+        """(easy model, stronger model) for an easy request, when the user turned it on and named both."""
+        if not self.cfg.agents.easy_first or judge(text) != "easy":
+            return None
+        try:
+            easy = self.gateway.role_model("easy")
+            stronger = self.gateway.role_model("stronger")
+        except RuntimeError:
+            return None
+        return (easy, stronger) if easy and stronger else None
 
     def _local_models(self) -> Iterable[str]:
         return list_local_models(self.cred_mgr.load_credentials().ollama_host)
@@ -1908,6 +2211,46 @@ class AnkaInteractiveShell:
 
     async def _command_hooks(self, argument: str) -> None:
         await hooks_console.command(self, argument)
+
+    async def _offer_formatter(self) -> None:
+        """Offer once, after Anka changed files here, the formatter the project names in its own files."""
+        if self.cfg.format:
+            return
+        key = str(self.root_path.resolve())
+        own = self.config_mgr.load_config()
+        if key in own.format_declined:
+            return
+        found = formatter_detect.find(self.root_path)
+        if found is None:
+            return
+        name, formatters = found
+        question = t(
+            "Run {tool} on the files Anka changes in this project, after each edit? It runs in the sandbox; the yes is kept for this project only.",
+            tool=name,
+        )
+        if await self._yes(printable(question)):
+            value = {**own.format_projects, key: formatters}
+            self._write_personal("format_projects", value)
+            self.cfg.format = formatters
+            self.agent.formatters = formatters
+            self.console.print(
+                Text(t("Formatting is on for this project: {tool}.", tool=name), LOOK.muted)
+            )
+        else:
+            self._write_personal("format_declined", [*own.format_declined, key])
+
+    def _write_personal(self, key: str, value: Any) -> None:
+        """One setting in the user's own file, the same way /config writes it."""
+        path = self.config_mgr.global_config_path
+        try:
+            _change, _before, after = file_settings.plan(path, key, json.dumps(value))
+            file_settings.write_text(path, after)
+        except (file_settings.SettingsError, ConfigError) as error:
+            raise RuntimeError(str(error)) from error
+        self._reload_settings(key)
+
+    async def _command_labels(self, argument: str) -> None:
+        await labels_console.command(self, argument, lambda question: self._yes(question))
 
     async def _command_keys(self, argument: str) -> None:
         keys_console.command(self, argument)
@@ -3177,7 +3520,6 @@ class AnkaInteractiveShell:
     async def _command_desktop(self, argument: str) -> None:
         """Open the desktop window in its own process, so the console keeps working."""
         from anka.desktop import install
-        from anka.desktop.client import anka_command
 
         if argument.strip().lower() == "install":
             await self._desktop_entry()
@@ -3416,6 +3758,59 @@ class AnkaInteractiveShell:
         self.agent.tell(f"the user brought back your changes to {names}")
         self.agent.toolbox.forget()
 
+    async def _clash_ways(self, number: int, clash: takeback.Clash) -> None:
+        """Request N cannot go back alone: say what is in the way, and offer the ways there are."""
+        store = self.agent.checkpoints
+        later = [row for row in takeback.overview(store) if row.number < number]
+        lost = ", ".join(
+            f"{row.number}. {' '.join(row.description.split())[:40]}" for row in later
+        ) or t("nothing later")
+        self.console.print(
+            Text(
+                printable(
+                    t(
+                        "Request {number} cannot be taken back alone: request {later} changed line {line} of {path} too.",
+                        number=number,
+                        later=clash.number,
+                        line=clash.line,
+                        path=clash.path,
+                    )
+                ),
+                LOOK.warn,
+            )
+        )
+        options = [
+            Option("", t("No, keep everything"), key="n"),
+            Option(
+                "rewind",
+                t("Go back to before request {number}", number=number),
+                t("also takes back {requests} and the conversation after it", requests=lost),
+                key="r",
+            ),
+            Option(
+                "agent",
+                t("Let Anka take only this part out"),
+                t("an ordinary edit, shown and asked before it is made"),
+                key="a",
+            ),
+        ]
+        choice = await self.screen.choose_async(t("What shall happen?"), options)
+        if not choice:
+            self.console.print(Text(t("Nothing was done."), LOOK.muted))
+        elif choice == "rewind":
+            points = self.agent.rewind_points()
+            index = next(
+                (i for i, item in enumerate(points) if item.checkpoint_id == clash.name), None
+            )
+            # Made in another conversation, or by a job: this one has no such place to go back to.
+            await (self._command_rewind("") if index is None else self._rewind_to(points, index))
+        elif choice == "agent":
+            await self._run_agent(
+                f"Take this earlier change to {clash.path} out again, and keep every change made to "
+                f"the file after it. This is the change, as a diff:\n{clash.difference}",
+                typed="",
+            )
+
     async def _take_back(self, argument: str) -> None:
         """Take back request N and keep the later ones; ``list`` shows which can be taken back."""
         store = self.agent.checkpoints
@@ -3432,7 +3827,11 @@ class AnkaInteractiveShell:
         if not argument.isdigit():
             raise RuntimeError(t("Give the number of the request, or list"))
         number = int(argument)
-        shown = takeback.plan(store, number)
+        try:
+            shown = takeback.plan(store, number)
+        except takeback.Clash as clash:
+            await self._clash_ways(number, clash)
+            return
         for line in takeback.describe(shown):
             self.console.print(Text(printable(line), LOOK.muted))
         if not await self._confirmed(f"/undo {number}"):
@@ -3482,7 +3881,9 @@ class AnkaInteractiveShell:
         choice = await self.screen.choose_async(t("Go back to before which request?"), options)
         if not choice:
             return
-        index = int(choice)
+        await self._rewind_to(points, int(choice))
+
+    async def _rewind_to(self, points: Sequence[Any], index: int) -> None:
         changed = sorted({path for point in points[index:] for path in point.changed})
         files = "yes"
         if changed:
@@ -3506,6 +3907,13 @@ class AnkaInteractiveShell:
     async def _command_activity(self, _argument: str) -> None:
         assert self.screen.activity is not None
         self.screen.activity.show()
+
+    async def _command_close_page(self, argument: str) -> None:
+        """Close the page that use_page keeps open; the next call with its address opens it again."""
+        closed = self.agent.toolbox.close_page()
+        self.console.print(
+            Text(t("The page is closed.") if closed else t("No page is open."), LOOK.muted)
+        )
 
     async def _command_check_site(self, argument: str) -> None:
         """Check the project's site now, with "start" only start its server, with "forms" send its forms.
@@ -3758,6 +4166,10 @@ class AnkaInteractiveShell:
             spec = when.parse(argument, self.root_path)
         except ValueError as exc:
             raise RuntimeError(t(str(exc))) from exc
+        if spec.kind == "reviews":
+            self._owes_question()  # The watch asks once itself, also when a sentence started it.
+            await self._start_pr_reviews()
+            return
         if spec.kind == "command":
             if not isolation_available():
                 raise RuntimeError(t("A command watch needs the sandbox, which is not here."))
@@ -3795,6 +4207,61 @@ class AnkaInteractiveShell:
         started = t("Watching {what}", what=spec.label)
         self.console.print(f"[green]✓[/green] {started}")
 
+    async def _start_pr_reviews(self) -> None:
+        """Review each new pull request once, when it opens or gets a new commit. Posts nothing."""
+        per_day = self.cfg.budget.pr_reviews_per_day
+        if shutil.which("gh") is None:
+            raise RuntimeError(t("This needs the GitHub CLI: https://cli.github.com"))
+        if per_day == 0:
+            raise RuntimeError(
+                t("Reviews of pull requests are off: budget.pr_reviews_per_day is 0")
+            )
+        if not await self._confirmed(
+            t("review new pull requests by yourself, up to {count} a day", count=per_day)
+        ):
+            return
+        root = self.root_path
+        watch = pr_review_watch.PullWatch(per_day)
+
+        def tell(news: str) -> None:
+            self.console.print(Text(f"! {t('Watch')} {t('reviews')}: {printable(news)}", LOOK.warn))
+
+        async def review(number: str, head: str) -> str:
+            from anka.review_pr import run_review
+
+            outcome = await asyncio.to_thread(
+                run_review,
+                root,
+                pr=int(number),
+                comment=False,
+                budget=self.cfg.budget.max_usd_per_task,
+                gateway=self.gateway,
+                config=self.cfg,
+            )
+            summary = t(
+                "{count} findings; nothing was posted to GitHub", count=len(outcome.findings)
+            )
+            await asyncio.to_thread(
+                pr_review_watch.record, root, number, outcome.head or head, summary
+            )
+            return summary
+
+        async def follow() -> None:
+            await pr_review_watch.drive(
+                watch,
+                lambda: pr_review_watch.pulls_now(root),
+                review,
+                self._timer_busy,
+                tell,
+            )
+            self._watches = [pair for pair in self._watches if pair[0] is not watch]
+            self.console.print(
+                Text(f"! {t('Watch')} {t('reviews')}: {t(watch.reason)}", LOOK.muted)
+            )
+
+        self._watches.append((watch, asyncio.ensure_future(follow())))
+        self.console.print(f"[green]✓[/green] {t('Watching {what}', what='reviews')}")
+
     async def _command_status(self, _argument: str) -> None:
         workspace = await asyncio.to_thread(self.detector.detect)
         counts = self.store.counts(self.root_path)
@@ -3830,6 +4297,7 @@ class AnkaInteractiveShell:
                 "Effort": self._effort_text(),
                 "Mode": t(MODES[self.state.mode]),
                 "Sandbox": sandbox,
+                "Providers": ", ".join(self._configured()) or t("none (run `anka login`)"),
                 "Instructions": "\n".join(files) or t("none"),
                 **({"Project files": t(project_files)} if project_files else {}),
                 "Queue": t(
@@ -3965,6 +4433,51 @@ class AnkaInteractiveShell:
             if not argument:
                 return
         self._resume(argument)
+
+    async def _ask_unfinished(self) -> None:
+        """A request of the opened conversation did not finish: ask what becomes of it, once."""
+        pending = self.agent.unfinished_request()
+        if not self._unfinished_due or pending is None or self._work is not None:
+            return
+        self._unfinished_due = False
+        question = t(
+            "The last request did not finish: '{request}'. It changed {files}.",
+            request=printable(" ".join(pending["request"].split()))[:200],
+            files=counted(len(pending["files"]), "{count} file", "{count} files"),
+        )
+        options = [
+            Option("go", t("Go on"), key="g"),
+            Option("back", t("Take its changes back"), key="t"),
+            Option("leave", t("Leave it as it is"), key="l"),
+        ]
+        choice = await self.screen.choose_async(question, options, "go")
+        if choice == "go":
+            self._going_on = True
+            # Work like any other: Esc stops it, and what is typed meanwhile reaches it.
+            self._work = asyncio.ensure_future(self._handle_and_report(pending["request"]))
+            try:
+                await self._work
+            finally:
+                self._going_on, self._work = False, None
+        elif choice == "back":
+            restored, left = self.agent.take_back_unfinished()
+            self.console.print(
+                Text(
+                    t(
+                        "Taken back: {files}.",
+                        files=counted(len(restored), "{count} file", "{count} files"),
+                    ),
+                    LOOK.muted,
+                )
+            )
+            if left:
+                names = printable(", ".join(left))
+                self.console.print(
+                    Text(t("Left alone, changed since: {files}", files=names), LOOK.warn)
+                )
+        elif choice == "leave":
+            self.agent.leave_unfinished()
+            self.console.print(Text(t("Left as it is."), LOOK.muted))
 
     async def _delete_conversation(self, target: str) -> None:
         """Delete an earlier conversation after asking; a number of the list, or its id, names it."""
@@ -4253,10 +4766,7 @@ class AnkaInteractiveShell:
 
     def _anka_program(self, arguments: List[str]) -> str:
         """One anka command as a program string: this same Anka, in the project folder."""
-        code = "from anka.cli.main import main; import sys; sys.argv = %r; main()" % (
-            ["anka", *arguments],
-        )
-        return shell_join([sys.executable, "-c", code])
+        return shell_join(anka_command(*arguments))
 
     async def _hidden_line(self, prompt: str) -> str:
         """A secret typed out of sight: it is never echoed, kept in the history or in a log."""
@@ -5552,6 +6062,16 @@ class AnkaInteractiveShell:
     async def _command_voice(self, argument: str) -> None:
         await voice_console.run(self, argument)
 
+    def _voice_key(self) -> None:
+        """F5: the same as /voice, started at once; the recording itself runs in the background."""
+        asyncio.ensure_future(self._voice_press())
+
+    async def _voice_press(self) -> None:
+        try:
+            await voice_console.run(self, "")
+        except RuntimeError as exc:
+            self.console.print(Text(str(exc), LOOK.warn))
+
     def _changed_page_files(self) -> List[str]:
         """The project files the conversation's last page was made from that have changed since."""
         for message in reversed(self.agent.messages):
@@ -6452,6 +6972,20 @@ class AnkaInteractiveShell:
         mode = "ask" if self.state.mode == "plan" else self.state.mode
         await self._run_agent(f"{SITE_REPAIR}\n{found}", mode=mode, typed="")
 
+    async def _ask_picture_price(self) -> None:
+        """Without a known price, ask once for it in dollars, or "I do not know"; then keep the answer."""
+        images = self.cfg.images
+        if not images.provider or images.price_usd > 0 or images.price_asked:
+            return
+        said = await self.screen.ask_reason(
+            t("What does one picture cost you, in dollars? Type the number, or say I do not know")
+        )
+        price = image_console.parse_price(said)
+        # The typed answer is the user's own yes: it is written without the question /config asks.
+        if price is not None:
+            self._write_personal("images.price_usd", price)
+        self._write_personal("images.price_asked", True)
+
     async def _command_image(self, argument: str) -> None:
         """A picture from words, or an edit of a picture of the project ("edit FILE WORDS"). Each
         one asks first, shows its price when known, and is saved as a new file."""
@@ -6465,6 +6999,7 @@ class AnkaInteractiveShell:
             source = path.read_bytes()
         if not words.strip():
             raise RuntimeError(t("Usage: {usage}", usage="/image <what to draw>"))
+        await self._ask_picture_price()
         api_key = self.gateway.cred_mgr.load_credentials().openai_api_key or ""
         await image_console.make_picture(
             self.screen,
@@ -7446,13 +7981,18 @@ class AnkaInteractiveShell:
                 self.console.print(Text(printable(f"{item.name}  {item.source}"), LOOK.muted))
         elif word == "browse":
             await self._plugins_browse()
+        elif word == "add" and rest:
+            await self._plugins_add(rest, "")
         elif word == "allow" and rest:
             await self._plugins_allow(rest)
         elif word == "catalog" and rest:
             await self._plugins_catalog(rest)
         else:
             raise RuntimeError(
-                t("Usage: {usage}", usage="/plugins [browse|allow NAME|catalog FILE]")
+                t(
+                    "Usage: {usage}",
+                    usage="/plugins [browse|add OWNER/REPO|allow NAME|catalog FILE]",
+                )
             )
 
     async def _plugins_browse(self) -> None:
@@ -7475,21 +8015,27 @@ class AnkaInteractiveShell:
         if not choice:
             return
         entry = next(item for item in found if item.name == choice)
+        await self._plugins_add(entry.source, entry.ref)
+
+    async def _plugins_add(self, source: str, ref: str) -> None:
+        """What the plugin holds is shown first; then one question."""
         try:
-            proposal = await asyncio.to_thread(plugins.prepare_add, entry.source, entry.ref)
+            proposal = await asyncio.to_thread(plugins.prepare_add, source, ref)
         except plugins.PluginError as exc:
             raise RuntimeError(str(exc)) from exc
         for line in plugins.describe(proposal):
             self.console.print(Text(printable(line), LOOK.muted))
-        if not await self._confirmed(t("install the plugin {name}", name=entry.name)):
+        if not await self._confirmed(t("install the plugin {name}", name=proposal.plugin.name)):
             return
         await asyncio.to_thread(plugins.apply, proposal)
-        self.console.print(Text(t("Installed the plugin {name}.", name=entry.name), LOOK.good))
+        self.console.print(
+            Text(t("Installed the plugin {name}.", name=proposal.plugin.name), LOOK.good)
+        )
         self.console.print(
             Text(
                 t(
                     "Its servers and hooks stay off until you allow them: /plugins allow {name}",
-                    name=entry.name,
+                    name=proposal.plugin.name,
                 ),
                 LOOK.muted,
             )
@@ -7877,6 +8423,41 @@ class AnkaInteractiveShell:
         fresh._config = None
         own = fresh.load_config().hooks.model_dump()
         return project_servers.hooks_with_parts(self.root_path, own)
+
+    async def _ask_plugin_parts(self) -> None:
+        """Show the servers and hooks an installed plugin asks for, and turn them on after a yes.
+
+        The same trust record as `/plugins allow`: asked once for each version of the plugin's file.
+        """
+        for plugin in installed():
+            proposal = project_servers.read(plugin.folder)
+            if proposal is None or not (proposal.servers or proposal.hooks):
+                continue
+            if project_servers.approved(plugin.folder, proposal.digest):
+                continue
+            if self._plugin_asked.get(plugin.name) == proposal.digest:
+                continue
+            self._plugin_asked[plugin.name] = proposal.digest
+            self.console.print(
+                Text(
+                    t("The plugin {name} asks to run these servers and hooks:", name=plugin.name),
+                    LOOK.muted,
+                )
+            )
+            for line in plugins.parts_lines(proposal):
+                self.console.print(Text(printable(line), LOOK.muted))
+            choice = await self.screen.choose_async(
+                t("Turn on the servers and hooks of {name}?", name=plugin.name),
+                [Option("", t("No"), key="n"), Option("yes", t("Yes"), key="y")],
+                "",
+            )
+            if choice != "yes":
+                self.console.print(Text(t("Nothing of the plugin was turned on."), LOOK.muted))
+                continue
+            await asyncio.to_thread(plugins.allow, plugin.name)
+            self.console.print(
+                Text(t("Turned on the servers and hooks of {name}.", name=plugin.name), LOOK.good)
+            )
 
     async def _ask_project_servers(self) -> None:
         """Show the tool servers of the project's own file, and run them only after a yes.

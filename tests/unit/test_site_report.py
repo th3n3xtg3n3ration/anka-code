@@ -3,6 +3,7 @@
 """The site check's report: one head line, each problem once in a plain sentence, and no heap."""
 
 import asyncio
+import contextlib
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -159,7 +160,7 @@ def test_no_repair_is_sent_when_the_user_says_no_or_all_is_well():
     fake, asked, sent = _shell(clean, "yes")
     asyncio.run(Shell._command_check_site(fake, ""))
     assert asked == [] and sent == []
-    assert fake.console.lines == ["Site checked: 1 pages, 2 buttons, 0 problems"]
+    assert fake.console.lines == ["Site checked: 1 page, 2 buttons, 0 problems"]
 
 
 def test_the_proof_card_has_one_line_for_the_site_check_and_none_when_absent():
@@ -177,7 +178,7 @@ def test_the_proof_card_has_one_line_for_the_site_check_and_none_when_absent():
     assert [(item["state"], item["text"]) for item in site] == [
         ("ok", "Site checked: 2 pages, 6 buttons, 0 problems")
     ]
-    problem = dict(clean, summary="Site checked: 1 pages, 6 buttons, 1 problems", problems=["x"])
+    problem = dict(clean, summary="Site checked: 1 page, 6 buttons, 1 problems", problems=["x"])
     problem["pictures"] = ["/tmp/shot.png"]
     site = [
         item
@@ -212,7 +213,8 @@ def test_a_picture_on_four_pages_is_counted_in_turkish(monkeypatch):
 def test_a_page_the_time_runs_out_on_keeps_what_was_found_and_is_named(tmp_path, monkeypatch):
     from anka.agent.devtools import Closed
 
-    def look(browser, url, width, name, root, inside, stop, report, *more):
+    def look(browser, url, width, name, root, inside, stop, report, timer, *more):
+        timer.start()  # A page that opened: the check's time has started.
         report.add(name, width, "", f"picture does not load: {name}.png")
         if name == "slow.html":
             raise Closed("the time limit was reached")
@@ -246,3 +248,47 @@ def test_a_site_picture_reaches_the_window_only_from_anka_s_own_folder(tmp_path,
     first, second = api._card_pictures(card)["items"]
     assert first["picture_url"].startswith("data:image/png;base64,")
     assert "picture" not in first and "picture_url" not in second and "picture" not in second
+
+
+def test_a_browser_that_never_gets_ready_is_said_once_and_not_per_page(tmp_path, monkeypatch):
+    from anka.agent.devtools import Closed
+
+    def look(browser, url, width, name, root, inside, stop, report, timer, *more):
+        raise Closed("the browser did not open a page")  # Before any page: the timer never started.
+
+    monkeypatch.setattr(site_check, "_look", look)
+    report = site_check.sweep(
+        "chrome", "http://127.0.0.1:1", ["", "b.html"], tmp_path, threading.Event()
+    )
+    assert report.slow_start and report.cut_short
+    assert report.lines().count("The browser was slow to start, so the page was not looked at") == 1
+    assert "The time ran out" not in " ".join(report.lines())
+
+
+def test_the_time_of_a_check_starts_with_the_browser_and_ends_it(monkeypatch, tmp_path):
+    now, opened = [0.0], []
+
+    @contextlib.contextmanager
+    def ready(_browser, url, *_rest):
+        now[0] += 50  # A slow start is not the page's time ...
+        opened.append(url)
+        yield SimpleNamespace(client=None)
+        now[0] += 40  # ... but what is done with the page is.
+
+    monkeypatch.setattr(site_check.pages, "open_page", ready)
+    look = site_check.sweep(
+        "chrome", "http://x", ["a", "b", "c"], tmp_path, threading.Event(), None, lambda: now[0], 60
+    )
+    assert len(opened) == 2 and look.cut_short and not look.slow_start
+
+
+def test_a_browser_that_never_starts_is_waited_for_once(monkeypatch, tmp_path):
+    opened = []
+
+    def never(*_args):
+        opened.append(1)
+        raise site_check.Closed("no browser")
+
+    monkeypatch.setattr(site_check.pages, "open_page", never)
+    look = site_check.sweep("chrome", "http://x", ["a", "b"], tmp_path, threading.Event())
+    assert opened == [1] and look.slow_start

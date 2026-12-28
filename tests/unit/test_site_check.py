@@ -111,9 +111,10 @@ def test_each_planted_defect_is_found_and_named(defects, tmp_path):
     assert not any(
         "HTTP 404" in problem.text and "favicon" in problem.text for problem in report.problems
     )
-    # A button that changes nothing is a note: a check cannot see every change, so it never asks a repair.
+    # A button after which nothing at all changed is a finding, in plain words.
     assert any(
-        "Does nothing" in note and "could not see what it does" in note for note in report.notes
+        "Does nothing" in problem.line() and "nothing followed the press" in problem.text
+        for problem in report.problems
     )
     assert "this button does nothing" not in lines
     assert "Under a cover" in lines and "covered by div" in lines
@@ -302,3 +303,47 @@ def test_a_post_is_held_and_told_as_a_note_never_sent(tmp_path):
     assert received == []  # The browser did not send it.
     assert any("would send POST /api/post; not sent" in note for note in report.notes)
     assert not any("POST" in problem.text for problem in report.problems)
+
+
+def test_a_check_that_ran_out_of_time_does_not_say_zero_problems():
+    report = site_check.Report(checked=["index.html"], unfinished=["index.html"], cut_short=True)
+    assert report.summary().startswith("Site partly checked: 1 page,")
+    assert "0 problems" not in report.summary() or "not everything" in report.summary()
+
+
+def test_a_field_with_no_label_is_a_problem_told_in_a_plain_sentence():
+    problem = site_check.Problem("index.html", 390, "", "field without a label: input#note")
+    assert problem.kind == "label"
+    line = site_check.findings_of([problem])[0]
+    assert "input#note" in site_check._plain(line)
+    assert site_check._plain(line) != problem.text
+
+
+ACTS = {
+    "form": (
+        '<form action="search.html" method="get"><input name="q" aria-label="ara" value="x">'
+        "<button>Ara</button></form>",
+        "navigated",
+    ),
+    "copy": ("<button onclick=\"document.execCommand('copy')\">Kopyala</button>", "copy"),
+    "sound": (
+        '<audio id="a" src="s.wav"></audio><button onclick="document.getElementById(\'a\').play().catch(() => {})">Sesi çal</button>',
+        "sound",
+    ),
+    "same_page": ('<a href="index.html">Ana sayfa</a>', "navigated"),
+}
+
+
+@needs_browser
+@pytest.mark.parametrize("case", sorted(ACTS))
+def test_a_press_that_does_something_is_never_told_as_doing_nothing(case, tmp_path):
+    control, kind = ACTS[case]
+    page = f'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>x</title></head><body><h1>x</h1>{control}</body></html>'
+    site = _site(tmp_path / case, {"index.html": page, "search.html": CLEAN_ABOUT, "s.wav": ""})
+    server, base = _serve(site)
+    try:
+        report = _check(site, ["index.html"], base)
+    finally:
+        server.kill()
+    assert not [p.line() for p in report.problems if "does nothing" in p.line()]
+    assert any(kind in note for note in report.notes), report.notes

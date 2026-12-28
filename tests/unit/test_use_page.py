@@ -422,7 +422,7 @@ async def test_a_password_is_typed_only_on_this_computer_and_its_value_is_never_
     )
     text = outcome.content
     assert "uploads are not done" in text
-    assert "alert answered with OK: Heads up" in text
+    assert "alert dismissed: Heads up" in text
     assert "typed-earlier" not in text
     outcome = await box._use_page(
         {
@@ -508,3 +508,110 @@ async def test_the_first_use_of_a_localhost_page_asks_once_for_clicks(form, serv
     outcome = await box._use_page(acting, _mode(form, "ask"))
     assert "click Save: done" in outcome.content
     assert [item.title for item in box.events.asked] == ["Click and type on 127.0.0.1?"]
+
+
+FRAMED = (
+    '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Framed</title></head><body><h1>Shop</h1>'
+    '<iframe src="inner.html" title="Admin"></iframe>'
+    '<iframe src="https://example.org/far.html" title="Far"></iframe>'
+    "</body></html>"
+)
+INNER = (
+    '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Inner</title></head><body>'
+    "<button onclick=\"if (confirm('Silinsin mi?')) this.textContent = 'Silindi'\">Sil</button>"
+    "<button onclick=\"prompt('Adı?')\">Ad</button>"
+    "</body></html>"
+)
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
+async def test_a_confirm_in_a_frame_is_worked_through_by_its_steps(form, served):
+    (form / "framed.html").write_text(FRAMED, encoding="utf-8")
+    (form / "inner.html").write_text(INNER, encoding="utf-8")
+    box = Toolbox(form, Asking(allowed=True))
+    box.browser = BROWSER
+    outcome = await box._use_page(
+        {
+            # An address on this computer: a frame of the same site is the same origin there.
+            "path": f"{served}/framed.html",
+            "steps": [
+                {"action": "click", "target": "Sil"},
+                {"action": "answer", "accept": True},
+                {"action": "expect", "expect": "text", "target": "Silindi"},
+            ],
+        },
+        _mode(form, "auto"),
+    )
+    text = outcome.content
+    assert "click Sil: done" in text, text
+    assert "answered" in text and "with OK" in text, text
+    assert "Silindi is on the page" in text, text
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
+async def test_a_frame_of_another_site_first_does_not_shift_what_is_pressed(form, served):
+    first = FRAMED.replace(
+        '<iframe src="inner.html"',
+        '<iframe src="https://example.org/ad.html" title="Ad"></iframe><iframe src="inner.html"',
+    )
+    (form / "framed.html").write_text(first, encoding="utf-8")
+    (form / "inner.html").write_text(INNER, encoding="utf-8")
+    box = Toolbox(form, Asking(allowed=True))
+    box.browser = BROWSER
+    outcome = await box._use_page(
+        {
+            "path": f"{served}/framed.html",
+            "steps": [
+                {"action": "click", "target": "Sil"},
+                {"action": "answer", "accept": True, "target": "silinsin"},
+                {"action": "click", "target": "Ad"},
+                {"action": "answer", "accept": True, "target": "Silinsin"},
+            ],
+        },
+        _mode(form, "auto"),
+    )
+    text = outcome.content
+    assert 'answered "Silinsin mi?" with OK' in text, text
+    assert 'the page asks something else: "Adı?". Not agreed to' in text, text
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
+async def test_a_question_nobody_answers_waits_for_the_next_call_and_nothing_hangs(form, served):
+    (form / "framed.html").write_text(FRAMED, encoding="utf-8")
+    (form / "inner.html").write_text(INNER, encoding="utf-8")
+    box = Toolbox(form, Asking(allowed=True))
+    box.browser = BROWSER
+    outcome = await box._use_page(
+        {
+            "path": f"{served}/framed.html",
+            "steps": [
+                {"action": "click", "target": "Ad"},
+                {"action": "expect", "expect": "text", "target": "Shop"},
+            ],
+        },
+        _mode(form, "auto"),
+    )
+    text = outcome.content
+    assert 'The page asks: "Adı?"' in text, text
+    # The page is kept open: the question waits for the next call's answer step, it is not dismissed.
+    assert 'The page asks "Adı?". It waits' in text, text
+    assert "dismissed" not in text, text
+    box.close()
+
+
+@pytest.mark.skipif(BROWSER is None, reason="no Chrome, Chromium or Edge installed here")
+async def test_a_frame_of_another_site_is_named_and_not_pressed(form, served):
+    (form / "framed.html").write_text(FRAMED, encoding="utf-8")
+    (form / "inner.html").write_text(INNER, encoding="utf-8")
+    box = Toolbox(form, Asking(allowed=True))
+    box.browser = BROWSER
+    outcome = await box._use_page(
+        {
+            "path": f"{served}/framed.html",
+            "steps": [{"action": "click", "target": "another site"}],
+        },
+        _mode(form, "auto"),
+    )
+    # The frame's address is named as one that is not on this computer, and nothing in it is pressed.
+    assert "a frame of another site, not used: https://example.org/far.html" in outcome.content
+    assert "is disabled" in outcome.content, outcome.content

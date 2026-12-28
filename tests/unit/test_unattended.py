@@ -245,7 +245,7 @@ async def test_safe_mode_shows_the_change_and_asks(project):
     assert await executor.execute_autonomous_task("Say hi", "Safe")
     printed = executor.console.file.getvalue()
     assert prompts == ["Choose [y/d/N]: ", "Choose [y/N]: "]
-    assert "+print('hi')" in printed and "Not tested" in printed
+    assert "+print('hi')" in printed and "Tests did not run" in printed
     assert "1 file changed" in printed and "python3 hello.py" in printed
 
     async def no(_prompt):

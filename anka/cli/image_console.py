@@ -69,6 +69,25 @@ def save_new(root: Path, prompt: str, data: bytes) -> str:
     raise ImageError(t("No free file name in {folder}", folder=FOLDER))
 
 
+# Words that say the price is not known; they are kept too, so the question is not asked again.
+UNKNOWN_PRICE = frozenset(
+    {"", "i do not know", "idk", "unknown", "bilmiyorum", "bilmiyom", "bilmem"}
+)
+
+
+def parse_price(said: str) -> Optional[float]:
+    """The price of one picture in dollars that the user typed, or None when it is not known."""
+    words = " ".join(said.strip().lower().split())
+    if words in UNKNOWN_PRICE:
+        return None
+    number = re.sub(r"\s*(\$|usd|dolar|dollars?)\s*$", "", words).replace(",", ".")
+    try:
+        value = float(number)
+    except ValueError:
+        return None
+    return value if 0 <= value < 1_000_000 else None
+
+
 def price_line(price: float) -> str:
     if price > 0:
         return t("About ${price} for this picture, by the price you set", price=f"{price:.2f}")

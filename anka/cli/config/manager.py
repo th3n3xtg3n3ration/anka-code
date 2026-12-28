@@ -33,6 +33,8 @@ class BudgetConfig(BaseModel):
     """Default budget allocations for sessions and tasks."""
 
     max_usd_per_task: float = Field(default=5.0, ge=0)
+    # Reviews of new pull requests by `/when reviews`: how many a day, each within the task budget.
+    pr_reviews_per_day: int = Field(default=3, ge=0, le=50)
 
 
 class ValidationConfig(BaseModel):
@@ -75,7 +77,8 @@ class ModelRolesConfig(BaseModel):
 
     # Requests in plan mode.
     plan: str = ""
-    # Sub-agents, research and specialists that have no model of their own.
+    # Sub-agents, research and specialists that have no model of their own. Several names, comma
+    # separated or as a list, are handed out in turn to the parts of /parts (see anka.agent.lead).
     subagents: str = ""
     # /review and `anka review`.
     review: str = ""
@@ -83,8 +86,20 @@ class ModelRolesConfig(BaseModel):
     summary: str = ""
     # The main agent's turns that may change files (not plan, review or research).
     write: str = ""
+    # The model that answers small approval questions, when agents.model_approves is on.
+    approve: str = ""
+    # A cheaper model for easy requests in /model auto, when agents.easy_first is on.
+    easy: str = ""
     # A stronger model the agent may ask for one hard decision at a time; empty turns this off.
     stronger: str = ""
+
+    @field_validator("subagents", mode="before")
+    @classmethod
+    def _names_as_text(cls, value: Any) -> Any:
+        """A list of names is kept as the comma-separated text the rest of the settings uses."""
+        if isinstance(value, list):
+            return ", ".join(str(name).strip() for name in value if str(name).strip())
+        return value
 
 
 class McpToolsConfig(BaseModel):
@@ -267,9 +282,15 @@ class AgentsConfig(BaseModel):
     crew_questions: int = Field(default=2, ge=0, le=5)
     crew_minutes: int = Field(default=10, ge=1, le=60)
     crew_budget: float = Field(default=2.0, gt=0, le=50)
+    # /parts: questions a part may ask its lead, and how often a lead sends a part back.
+    lead_questions: int = Field(default=2, ge=0, le=4)
+    lead_reworks: int = Field(default=2, ge=0, le=3)
     # A model may answer the plain questions of a run, allowing each once (see anka.agent.approver).
     # Off unless the user turns it on; a project may only turn it off.
     model_approves: bool = False
+    # /model auto starts easy requests on models.easy and moves to models.stronger after a failed
+    # check. Off unless the user turns it on and names both models; a project cannot turn it on.
+    easy_first: bool = False
     # Background sessions of an open console that run at the same time: one by default, never more
     # than at_once.
     sessions_at_once: int = Field(default=1, ge=1, le=6)
@@ -367,6 +388,8 @@ class ImagesConfig(BaseModel):
     model: str = ""
     # The price of one picture the user knows, in dollars; 0 means it is not known and is said so.
     price_usd: float = Field(default=0.0, ge=0)
+    # Set once the console has asked for the price, so that "I do not know" is not asked again.
+    price_asked: bool = False
 
 
 class AnkaCLIConfig(BaseModel):
@@ -378,6 +401,10 @@ class AnkaCLIConfig(BaseModel):
     validation: ValidationConfig = Field(default_factory=ValidationConfig)
     # File patterns such as "*.py", and the command that formats them.
     format: Dict[str, str] = Field(default_factory=dict)
+    # Formatters the user said yes to, per project folder; used when the project sets no format.
+    format_projects: Dict[str, Dict[str, str]] = Field(default_factory=dict)
+    # Project folders where the user said no to the formatter offer: it is not made again.
+    format_declined: List[str] = Field(default_factory=list)
     # The same for linters and type checkers.
     # Unset runs the project's own type checkers; {} or false turns checks off.
     lint: Union[Dict[str, str], Literal[False], None] = None
@@ -547,6 +574,8 @@ PERSONAL_SETTINGS = (
     "privacy",
     "git",
     "effort",
+    "format_projects",
+    "format_declined",
     "lsp",
     "browser",
     "notify",
@@ -663,6 +692,9 @@ class ConfigManager:
             config.budget.max_usd_per_task = min(
                 own.budget.max_usd_per_task, config.budget.max_usd_per_task
             )
+            config.budget.pr_reviews_per_day = min(
+                own.budget.pr_reviews_per_day, config.budget.pr_reviews_per_day
+            )
             # Whether the examples run is the user's choice; a repository cannot switch it off.
             config.validation.examples = own.validation.examples
             # Sub-agents may run side by side only as many as the user allows; a project lowers it.
@@ -671,7 +703,21 @@ class ConfigManager:
             config.agents.model_approves = (
                 own.agents.model_approves and config.agents.model_approves
             )
-            for name in ("crew_rounds", "crew_questions", "crew_minutes", "crew_budget"):
+            config.agents.easy_first = (
+                own.agents.easy_first
+            )  # Only the user's own file turns it on.
+            # A formatter the user said yes to for this folder, when the folder sets none itself.
+            if not config.format:
+                key = str(self.workspace_path.resolve())
+                config.format = dict(own.format_projects.get(key, {}))
+            for name in (
+                "crew_rounds",
+                "crew_questions",
+                "crew_minutes",
+                "crew_budget",
+                "lead_questions",
+                "lead_reworks",
+            ):
                 setattr(
                     config.agents,
                     name,

@@ -32,8 +32,11 @@ BY_HAND = ("endpoints", "mcp_servers")
 HARMLESS = frozenset(
     {
         "agents.crew_rounds",
+        "images.price_asked",  # Only whether the price question was asked.
         "agents.crew_questions",
         "agents.crew_minutes",
+        "agents.lead_questions",
+        "agents.lead_reworks",
         "effort",
         "keep_ready",
         "notify",
@@ -74,6 +77,7 @@ LIVE_SETTINGS = frozenset(
 # Numbers that only limit: a change asks when it raises the limit, and not when it lowers it.
 LOWER = {
     "budget.max_usd_per_task": "Anka may spend up to {value} dollars on one task, and you pay.",
+    "budget.pr_reviews_per_day": "Anka may review up to {value} new pull requests a day, each costing tokens.",
     "validation.max_repairs": "Anka may try to repair a change up to {value} times, each try costing tokens.",
     "unattended.attempts": "An unattended task may take up to {value} attempts, each costing tokens.",
     "agents.at_once": "Up to {value} sub-agents may run at once, each spending tokens.",
@@ -140,7 +144,16 @@ _asks(
     [
         *(
             f"models.{job}"
-            for job in ("plan", "write", "subagents", "review", "summary", "stronger")
+            for job in (
+                "plan",
+                "write",
+                "subagents",
+                "review",
+                "summary",
+                "approve",
+                "easy",
+                "stronger",
+            )
         ),
         "fallback_models",
     ],
@@ -167,6 +180,14 @@ _asks(
 _asks(
     ["knowledge_base", "knowledge_base.server", "knowledge_base.tool", "knowledge_base.price"],
     "The model may search a paid knowledge base: {value}; each search is asked first, with its price.",
+)
+_asks(
+    ["agents.easy_first"],
+    "Easy requests in /model auto start on the cheaper model you named, and move to the stronger one after a failed check: {value}.",
+)
+_asks(
+    ["format_projects", "format_declined"],
+    "The formatters you said yes or no to, per project folder, are kept in your own file: {value}.",
 )
 _asks(
     ["sync_folder"],

@@ -14,12 +14,32 @@ import pytest
 from rich.console import Console
 
 from anka.agent import Agent
+from anka.agent import lead as rules
 from anka.agent import parts as plans
 from anka.agent.policy import Policy, parse_rule
 from anka.cli import parts_console
 from anka.cli import worktree as worktrees
 from anka.execution.checkpoint import CheckpointStore
+from anka.gateway import GatewayResponse
 from tests.scripted import ScriptedGateway, call
+
+
+class LeadScripted(ScriptedGateway):
+    """The lead's own calls (answers and checks) are answered by the lead rules here, so the
+    replies of the scripted parts are not used up by them."""
+
+    async def execute_request(self, request):
+        if request.system_prompt == rules.REVIEW_SYSTEM:
+            self.requests.append(request)
+            return GatewayResponse(text='{"ok": true}', model_name=MODEL_LEAD, cost_usd=0.0)
+        if request.system_prompt == rules.LEAD_ANSWER_SYSTEM:
+            self.requests.append(request)
+            text = '{"answer": "Use what the other part names.", "person": false}'
+            return GatewayResponse(text=text, model_name=MODEL_LEAD, cost_usd=0.0)
+        return await super().execute_request(request)
+
+
+MODEL_LEAD = "scripted"
 
 GIT = {
     "GIT_AUTHOR_NAME": "Test",
@@ -77,7 +97,7 @@ def project(tmp_path, monkeypatch):
 
 
 def shell_for(root, *replies):
-    gateway = ScriptedGateway(*replies)
+    gateway = LeadScripted(*replies)
     console = Console(file=StringIO(), width=120, color_system=None)
     return Shell(
         root_path=root,
@@ -166,11 +186,18 @@ async def test_a_passing_result_is_brought_in_after_a_yes_and_undo_can_take_it_b
     assert not (project / "one.txt").exists() and not (project / "two.txt").exists()
 
 
-async def test_one_part_is_said_so_and_nothing_starts(project):
+async def test_one_part_is_done_as_an_ordinary_request(project):
     plan = json.dumps({"parts": [item("only", "x.txt")]})
     shell, console = shell_for(project, plan)
+    done = []
+
+    async def run_agent(text, *_, **__):
+        done.append(text)
+
+    shell._run_agent = run_agent
     await parts_console.command(shell, "small thing")
     assert "One part is enough" in console.file.getvalue()
+    assert done == ["small thing"]  # What was asked is done all the same.
     assert plans.load(project) is None
 
 
@@ -185,6 +212,8 @@ async def test_a_failed_part_keeps_its_copy_and_again_does_only_that_part(projec
     plan = json.dumps({"parts": [item("one", "one.txt"), item("two", "two.txt")]})
     seen = {}
 
+    wrote = set()
+
     def answer(request):
         name = part_named(request)
         seen[name] = seen.get(name, 0) + 1
@@ -192,23 +221,27 @@ async def test_a_failed_part_keeps_its_copy_and_again_does_only_that_part(projec
             return "Done."
         if name == "two" and seen[name] == 1:
             raise RuntimeError("the model is gone")
+        if name not in wrote:  # A part that changes nothing is sent back, so each writes once.
+            wrote.add(name)
+            return call("write_file", path=f"{name}.txt", content=name)
         return f"{name} done."
 
-    shell, console = shell_for(project, plan, answer, answer, answer, answer)
+    shell, console = shell_for(project, plan, answer, answer, answer, answer, answer)
     await parts_console.command(shell, "two things")
     text = console.file.getvalue()
-    assert "2. two: failed. the model is gone" in text, text
+    assert "2. two: failed · scripted. the model is gone" in text, text
     assert "The copies of the failed parts stay" in text
     saved = plans.load(project)
     assert saved.part(1).state == plans.DONE and saved.part(2).state == plans.FAILED
     assert saved.part(2).worktree in [name for name, *_ in worktrees.listing(project)]
 
     shell.console = Console(file=StringIO(), width=120, color_system=None)
+    one_calls, two_calls = seen["one"], seen["two"]
     await parts_console.command(shell, "again")
     again = plans.load(project)
     assert [part.state for part in again.parts] == [plans.DONE, plans.DONE]
     # Part one was not started again; part two was, and its copy was used again.
-    assert seen["one"] == 1 and seen["two"] == 2
+    assert seen["one"] == one_calls and seen["two"] > two_calls
 
 
 async def test_parts_naming_the_same_file_run_one_after_the_other(project):
@@ -282,7 +315,11 @@ async def test_a_part_works_under_the_rules_of_the_console(project):
     shell, console = shell_for(project, plan, *[answer for _ in range(6)])
     shell.agent = agent_of(project, Policy([parse_rule("edit:two.txt", "deny", "user")]))
     await parts_console.command(shell, "two things")
-    assert (project / "one.txt").exists() and not (project / "two.txt").exists()
+    # Part two may not write its file, changes nothing, is sent back, and so the goal is not joined.
+    assert not (project / "two.txt").exists() and not (project / "one.txt").exists()
+    saved = plans.load(project)
+    assert saved.part(1).state == plans.DONE and saved.part(2).state == plans.FAILED
+    assert "No file changed" in saved.part(2).last_points
 
 
 async def test_a_no_at_the_end_can_be_taken_back_with_again(project):

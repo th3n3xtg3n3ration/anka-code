@@ -47,6 +47,6 @@ async def test_the_site_check_sends_its_problem_back_and_the_repair_passes(tmp_p
     assert "planted failure" in repr(agent.messages)  # The problem went back to the model.
     # The second check found the repaired page without problems: no third round.
     assert any(
-        note.startswith("Site checked: 1 pages, 0 buttons, 0 problems") for note in events.notes
+        note.startswith("Site checked: 1 page, 0 buttons, 0 problems") for note in events.notes
     )
     assert report.site_check["problems"] == []

@@ -11,12 +11,12 @@ from __future__ import annotations
 import json
 import logging
 import subprocess
-import sys
 import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from anka.cli.language import t
+from anka.own_process import anka_command
 
 # The protocol version of anka acp; an engine that asks for another decides for itself.
 PROTOCOL_VERSION = 1
@@ -34,20 +34,6 @@ CAPABILITIES = {"_meta": {"anka/checks": True}}
 
 class EngineError(RuntimeError):
     """The engine could not start, did not answer, or answered with an error."""
-
-
-# "python -m" would look for modules in the folder it starts in, which is the project: a file
-# named yaml.py there would run. So that folder is taken off the path before anything else.
-LAUNCH = (
-    "import sys; home = sys.argv.pop(1); "
-    "sys.path[:] = [item for item in sys.path if item not in ('', '.')] + [home]; "
-    "from anka.cli.main import main; main()"
-)
-
-
-def anka_command(*arguments: str) -> List[str]:
-    """This same Anka as another process, safe to start inside any project."""
-    return [sys.executable, "-c", LAUNCH, str(Path(__file__).resolve().parents[2]), *arguments]
 
 
 class AcpClient:

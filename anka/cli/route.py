@@ -201,6 +201,7 @@ publish the site to me/bakery-site -> website_publish me/bakery-site
 siteyi yayınla -> website_publish
 sitedeki başlığı yeşil yap -> website_change
 bana pastane için site yap -> site
+pastane için bir sayfa yap -> site
 make a picture of a cat on a boat -> image
 bir tekne üzerinde kedi resmi çiz -> image
 turn this idea into a goal and checks: a shop for used books -> spec_draft
@@ -834,6 +835,17 @@ NAMED = {
     ),
     "hook": re.compile(
         r"(?<!web)hook|kanca|gancho|(?<!веб)(?<!веб-)хук|(?<!网络)钩子|(?<!ウェブ)フック|(?<!웹)훅",
+        re.IGNORECASE,
+    ),
+    # "Stop the mascot's moods" is not "stop everything", and "open an issue" is no conversation.
+    "stop": re.compile(
+        r"\ball\b|every|hepsi|her ?[şs]ey|t[üu]m|\balle|tout|todo|todas|tutt|tudo|вс[её]"
+        r"|全部|所有|一切|すべて|全て|모두|모든|전부|다 ",
+        re.IGNORECASE,
+    ),
+    "open": re.compile(
+        r"conversa|chat|talk|session|konu[şs]|sohbet|gespräch|unterhaltung|discussion|sesión|sessão"
+        r"|разговор|чат|диалог|对话|会话|聊天|会話|チャット|대화|채팅",
         re.IGNORECASE,
     ),
 }

@@ -168,6 +168,41 @@ STATE = """(() => {
   for (const piece of parts) for (let i = 0; i < piece.length; i++) hash = (hash * 31 + piece.charCodeAt(i)) | 0;
   return hash;
 })()"""
+# Installed before a press: it notes what a press may do that the page does not show: a dialog,
+# a copy, a sound, a request, a form sent, a window opened. A dialog is answered and named, never
+# left open. The page is looked at again after the press (see ACTED).
+WATCH = """(() => {
+  const seen = { kinds: [], res: performance.getEntriesByType('resource').length };
+  window.__ankaWatch = seen;
+  const note = (kind) => { if (!seen.kinds.includes(kind)) seen.kinds.push(kind); };
+  // A dialog is dismissed (confirm says no, prompt gives nothing) and its text is named.
+  for (const name of ['alert', 'confirm', 'prompt']) {
+    window[name] = function (message) {
+      seen.kinds.push('dialog "' + String(message || '').slice(0, 80) + '"');
+      return name === 'prompt' ? null : (name === 'confirm' ? false : undefined);
+    };
+  }
+  const wrap = (owner, key, kind) => {
+    try { const old = owner[key]; owner[key] = function () { note(kind); return old ? old.apply(this, arguments) : undefined; }; } catch (error) { /* not on this page */ }
+  };
+  wrap(navigator.clipboard, 'writeText', 'copy');
+  wrap(document, 'execCommand', 'copy');
+  wrap(HTMLMediaElement.prototype, 'play', 'sound');
+  wrap(window, 'fetch', 'request');
+  wrap(XMLHttpRequest.prototype, 'send', 'request');
+  wrap(navigator, 'sendBeacon', 'request');
+  wrap(window, 'open', 'window');
+  document.addEventListener('submit', () => note('send'), true);
+  return true;
+})()"""
+# What the press did, as the page shows it after the wait: the kinds noted, a request, or a new page.
+ACTED = """(() => {
+  const seen = window.__ankaWatch;
+  if (!seen) return ['navigated'];
+  const kinds = seen.kinds.slice();
+  if (performance.getEntriesByType('resource').length > seen.res && !kinds.includes('request')) kinds.push('request');
+  return kinds;
+})()"""
 # Which element has the focus: the pressed one gets it from the press itself, so that is no change.
 FOCUS = """(() => { const a = document.activeElement; return a ? (a.getAttribute('data-anka-play') || a.tagName + '#' + a.id) : ''; })()"""
 # The attributes that say where a button leads or what it is named by, before it is pressed.
@@ -181,13 +216,14 @@ DETAILS = """(selector) => {
 
 
 IMAGE = re.compile(r"\.(png|jpe?g|gif|svg|webp|avif|ico|bmp)$", re.I)
-PRESSED = "pressed; "
+PRESS_NOTE = "pressed; "
 PICTURE_SRC = re.compile(r"picture does not load: (?P<src>.+)")
 HTTP = re.compile(r"HTTP (?P<status>\d+): (?P<url>\S+)")
 SCRIPT = re.compile(r"script error: (?P<message>.*?)(?: \((?P<where>[^()]*)\))?$")
 WIDE_PAGE = re.compile(r"the page is (?P<px>\d+) px wide")
 WIDE_ELEMENT = re.compile(r"wider than the window: (?P<first>[^;]+)")
 CUT = re.compile(r"text cut off in: (?P<first>[^;]+)")
+LABEL = re.compile(r"field without a label: (?P<element>\S+)")
 COVER = re.compile(r"is covered by (?P<cover>[^.;]+)")
 ELEMENT_PX = re.compile(r"(?P<name>\S+) ends at (?P<px>\d+) px")
 MAX_LINES = 8  # Problems the console and the model are told one by one; the rest is counted.
@@ -195,7 +231,7 @@ MAX_LINES = 8  # Problems the console and the model are told one by one; the res
 
 def _parse(text: str) -> Tuple[str, Dict[str, str]]:
     """What kind of problem a text is, and its facts: the same kind of problem is told once."""
-    body = text[len(PRESSED) :] if text.startswith(PRESSED) else text
+    body = text[len(PRESS_NOTE) :] if text.startswith(PRESS_NOTE) else text
     if found := PICTURE_SRC.match(body):
         return "picture", {"path": found["src"].strip()}
     if found := HTTP.match(body):
@@ -203,6 +239,8 @@ def _parse(text: str) -> Tuple[str, Dict[str, str]]:
         if IMAGE.search(path):
             return "picture", {"path": path}
         return "missing", {"path": path}
+    if body.startswith("nothing followed the press"):
+        return "dead", {}
     if body.lower().startswith(("did not load", "the page did not load")):
         return "page", {}
     if found := SCRIPT.match(body):
@@ -218,6 +256,8 @@ def _parse(text: str) -> Tuple[str, Dict[str, str]]:
         return "cut", {"element": found["first"].strip().split(" ")[0]}
     if found := COVER.search(body):
         return "cover", {"cover": found["cover"].strip()}
+    if found := LABEL.match(body):
+        return "label", {"element": found["element"]}
     return "other", {"message": body}
 
 
@@ -253,6 +293,10 @@ class Problem:
             return f"{self.page}|script|{self.subject}|{facts['message']}"
         if self.kind == "cover":
             return f"{self.page}|cover|{self.subject}"
+        if self.kind == "label":
+            return f"{self.page}|label|{facts['element']}"
+        if self.kind == "dead":
+            return f"{self.page}|dead|{self.subject}"
         if self.kind == "cut":
             return f"{self.page}|cut|{facts.get('element', '')}"
         if self.kind in {"wide", "page"}:
@@ -347,6 +391,17 @@ def _plain(found: Finding) -> str:
             where=facts["where"],
             message=facts["message"],
         )
+    if found.kind == "dead":
+        return t(
+            "The button {subject} does nothing when pressed: nothing on the page changed",
+            subject=subject,
+        ) + _places(found)
+    if found.kind == "label":
+        return t(
+            "The field {element} on {page} has no label: nobody can tell what to type in it",
+            element=facts["element"],
+            page=page,
+        )
     if found.kind == "page":
         return t("The page {page} does not open", page=page)
     if found.kind == "cover":
@@ -395,6 +450,10 @@ def _english(found: Finding) -> str:
         if subject:
             return f"button {subject} does nothing: {facts['message']}{where}"
         return f"script error: {facts['message']}{where} on {page}"
+    if found.kind == "dead":
+        return f"button {subject} does nothing when pressed ({page}{phone})"
+    if found.kind == "label":
+        return f"field {facts['element']} has no label ({page}{phone})"
     if found.kind == "page":
         return f"{page} does not load"
     if found.kind == "cover":
@@ -425,6 +484,7 @@ class Report:
     acts: List[dict] = field(default_factory=list)
     cut_short: bool = False
     unfinished: List[str] = field(default_factory=list)  # Pages the time ran out on.
+    slow_start: bool = False  # The browser did not get ready in time: no page was looked at.
 
     def add(self, page: str, width: int, subject: str, text: str) -> None:
         if len(self.problems) < MAX_PROBLEMS:
@@ -453,6 +513,27 @@ class Report:
         """The one head line that the console, the desktop and the proof show first."""
         if self.status != "ok":
             return t("Site not checked: {why}", why=self.why)
+        one = len(self.checked) == 1
+        if self.unfinished or self.cut_short:
+            # The counts are only what was looked at: a clean "0 problems" would hide the rest.
+            if one:
+                return t(
+                    "Site partly checked: 1 page, {presses} buttons, {problems} problems; not everything was looked at",
+                    presses=self.presses,
+                    problems=len(self.findings()),
+                )
+            return t(
+                "Site partly checked: {pages} pages, {presses} buttons, {problems} problems; not everything was looked at",
+                pages=len(self.checked),
+                presses=self.presses,
+                problems=len(self.findings()),
+            )
+        if one:
+            return t(
+                "Site checked: 1 page, {presses} buttons, {problems} problems",
+                presses=self.presses,
+                problems=len(self.findings()),
+            )
         return t(
             "Site checked: {pages} pages, {presses} buttons, {problems} problems",
             pages=len(self.checked),
@@ -466,7 +547,9 @@ class Report:
         shown = [_plain(item) for item in found[:MAX_LINES]]
         if len(found) > MAX_LINES:
             shown.append(t("and {count} more: /check-site all", count=len(found) - MAX_LINES))
-        if self.unfinished:
+        if self.slow_start:
+            shown.append(t("The browser was slow to start, so the page was not looked at"))
+        elif self.unfinished:
             shown.append(
                 t(
                     "The time ran out on {pages}: not everything there was looked at",
@@ -576,6 +659,10 @@ def _candidates(items: List[dict]) -> List[dict]:
     for item in items:
         if item.get("disabled") or item.get("password") or item.get("type") == "file":
             continue
+        # A press inside a frame is not watched from this page (WATCH sees only the top window), so
+        # a frame's button could be called "does nothing" wrongly: frames are not pressed by a check.
+        if item.get("frame"):
+            continue
         if item.get("field") and item.get("tag") != "select":
             if not play.SECRET_FIELD.search(item.get("name", "")):
                 found.append(dict(item, kind="field"))
@@ -591,6 +678,23 @@ def _new(result: pages.Look, problems: int) -> List[str]:
     return [item for item in result.problems[problems:] if not _noise(item)]
 
 
+class _Timer:
+    """The check's own time: it starts when the browser is ready, not while the browser starts."""
+
+    def __init__(self, clock: Callable[[], float], seconds: float) -> None:
+        self.clock, self.seconds, self.end = clock, seconds, None
+
+    def start(self) -> None:
+        if self.end is None:
+            self.end = self.clock() + self.seconds
+
+    def over(self) -> bool:
+        return self.end is not None and self.clock() >= self.end
+
+    def at(self) -> float:
+        return self.end if self.end is not None else float("inf")
+
+
 def _look(
     browser: str,
     url: str,
@@ -600,8 +704,7 @@ def _look(
     inside: Any,
     stop: Any,
     report: Report,
-    clock: Any,
-    deadline: float,
+    timer: _Timer,
     presses: bool,
     picture_dir: Optional[Path],
     forms: bool = False,
@@ -611,6 +714,7 @@ def _look(
     result = pages.Look(read_only=not forms)
     before = len(report.problems)
     with pages.open_page(browser, url, width, inside, stop, result) as page:
+        timer.start()
         if not result.loaded:
             report.add(
                 page_name,
@@ -634,8 +738,8 @@ def _look(
         result.held.clear()
         if presses:
             # One page's limit is for looking; pressing everything on it has the time of the check.
-            page.client.deadline = max(page.client.deadline, deadline)
-            _press_all(page, url, page_name, width, root, report, clock, deadline, forms)
+            page.client.deadline = max(page.client.deadline, timer.at())
+            _press_all(page, url, page_name, width, root, report, timer, forms)
         if picture_dir is not None and len(report.problems) > before:
             _keep_picture(page, page_name, width, picture_dir, report)
 
@@ -674,9 +778,9 @@ def sweep(
     """
     report = Report()
     inside = point.project_inside(root)
-    deadline = clock() + budget
+    timer = _Timer(clock, budget)
     for rel in paths:
-        if clock() >= deadline or stop.is_set():
+        if timer.over() or report.slow_start or stop.is_set():
             report.cut_short = True
             break
         url = f"{base.rstrip('/')}/{rel}"
@@ -694,14 +798,17 @@ def sweep(
                     inside,
                     stop,
                     report,
-                    clock,
-                    deadline,
+                    timer,
                     presses,
                     picture_dir,
                     forms,
                 )
             except Closed:  # A slow computer or a page that never rests: what was found is kept.
                 report.cut_short = True
+                if timer.end is None and not stop.is_set():
+                    # The browser never got ready: said once, and not waited for at each page.
+                    report.slow_start = True
+                    break
                 if stop.is_set():
                     break
                 if name not in report.unfinished:
@@ -716,8 +823,7 @@ def _press_all(
     width: int,
     root: Path,
     report: Report,
-    clock: Any,
-    deadline: float,
+    timer: _Timer,
     forms: bool = False,
 ) -> None:
     """Press each thing once, from a fresh load of the page; what a press did is told.
@@ -728,7 +834,7 @@ def _press_all(
     client, result = page.client, page.result
     candidates = _candidates(_items(client))
     for number, candidate in enumerate(candidates):
-        if report.presses >= MAX_PRESSES or clock() >= deadline or page.stop.is_set():
+        if report.presses >= MAX_PRESSES or timer.over() or page.stop.is_set():
             report.cut_short = True
             return
         name = candidate.get("name", "")
@@ -754,6 +860,7 @@ def _press_all(
                 continue
         hand = pointer.Hand(client, sink=report.acts.append)
         before, focus_before = play._evaluate(client, STATE), play._evaluate(client, FOCUS)
+        play._evaluate(client, WATCH)
         seen = len(result.problems)
         # A press may send a form only in the forms mode, and only the press that is made now.
         result.read_only, result.submit_ok = not forms, forms
@@ -771,6 +878,11 @@ def _press_all(
         found = _new(result, seen)
         for text in found:
             report.add(page_name, width, name, f"pressed; {_where_fixed(text, root)}")
+        # A request held by the read-only check is something that would have followed: not "nothing".
+        held = bool(result.blocked or result.held)
+        acted = play._evaluate(client, ACTED) or []
+        if acted:
+            report.notes.append(f"{page_name} at {width} px: {name}: pressed; {', '.join(acted)}")
         report.notes.extend(f"{page_name}: {name}: {item}" for item in result.blocked + result.held)
         result.blocked.clear()
         result.held.clear()
@@ -779,7 +891,16 @@ def _press_all(
             focus_before,
             str(candidate["id"]),
         )  # Focus on the pressed one is no change.
-        if not found and focus_same and play._evaluate(client, STATE) == before:
-            report.notes.append(
-                f"{page_name} at {width} px: {name}: pressed; could not see what it does"
-            )
+        if (
+            not found
+            and focus_same
+            and not acted
+            and not held
+            and play._evaluate(client, STATE) == before
+        ):
+            if candidate["kind"] == "press":
+                report.add(page_name, width, name, "nothing followed the press")
+            else:
+                report.notes.append(
+                    f"{page_name} at {width} px: {name}: pressed; could not see what it does"
+                )

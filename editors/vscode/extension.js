@@ -342,7 +342,8 @@ async function followUp(given) {
             : talk.hint() || 'What comes next?',
           placeHolder: 'also handle negative numbers',
         })
-  if (request?.trim()) await work(root, request.trim(), { followUp: true })
+  // Follow-ups carry the same editor notes as a new request (see ask).
+  if (request?.trim()) await work(root, describe(request.trim(), null, editorNotesFor(root)), { followUp: true })
 }
 
 async function review() {

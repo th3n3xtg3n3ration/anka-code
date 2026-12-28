@@ -52,6 +52,7 @@ from anka.agent import (
     knowledge,
     mcp_views,
     packages,
+    page_session,
     page_versions,
     pages,
     play,
@@ -84,6 +85,7 @@ from anka.agent.guide import answer as guide_answer
 from anka.agent.helpers import HelperRun
 from anka.agent.hooks import Hooks
 from anka.agent.instructions import Instructions
+from anka.agent.lead import ASK_LEAD_SPEC
 from anka.agent.lint import LINT_SECONDS, matching, only_new, run_linter, with_files
 from anka.agent.lsp import ACTIONS, CODE_LOOKUP_SPEC, LanguageServers, LookupFailure
 from anka.agent.mcp import McpError, McpHub, McpTool
@@ -195,6 +197,7 @@ KEPT_PREFIX = "saved:"
 MAX_LISTED_FILES = 300
 # Reading 1,000 files for the first time takes about two seconds.
 MAX_HINTED = 1_000
+RAN_NOTHING = re.compile(r"^(?:Ran 0 tests in|NO TESTS RAN\b)", re.MULTILINE)
 MAX_MAPPED = 20_000
 MAX_COMMAND_SECONDS = 600
 # A changed file this big is not searched for a saved secret; its name is still known.
@@ -516,17 +519,26 @@ _STEP_FIELDS = {
     "to": _string("For drag: the element to drop on"),
     "role": _string("Only elements of this role", enum=list(play.ROLES)),
     "selector": _string("A CSS selector, only when no name fits"),
+    "accept": {
+        "type": "boolean",
+        "description": "For answer: true to say OK or yes to the page's question, false to cancel; "
+        "target may hold words the question must have before you agree",
+    },
 }
 USE_PAGE_SPEC = _tool(
     "use_page",
     "Play through what the request describes on a web page, in an installed browser: open it, "
     "click, hover, double click, right click, drag, scroll to, type, choose, press a key or "
-    "shortcut, wait for text, check text, a field's value or a count, and take a picture. Name "
+    "shortcut, answer a question the page asks (OK or cancel), wait for text, check text, a field's value or a count, and take a picture. Name "
     "elements as a person would, by their visible text or label. When "
-    "several match, the answer lists them numbered: say which with nth. Up to 15 steps. Only "
-    "project pages and addresses on this computer.",
-    ["path", "steps"],
-    path=_string("Path of an HTML file in the project, or an http address on this computer"),
+    "several match, the answer lists them numbered: say which with nth. Up to 15 steps. The page "
+    "stays open: a call without path goes on in it. Only project pages and addresses on this "
+    "computer.",
+    ["steps"],
+    path=_string(
+        "Path of an HTML file in the project, or an http address on this computer. Leave out to go "
+        "on in the page that is open; give it again after a file changed"
+    ),
     keep_as=_string(
         "Only when the user asks to keep this as a test: a name of lower-case letters, digits, "
         "- or _. Kept when every step is done, and run again with `anka play`"
@@ -733,6 +745,8 @@ class Toolbox(WorkspaceTools):
         self.research: Optional[Callable[[List[str]], Awaitable[str]]] = None
         # Set only when the user named a stronger model; see stronger.py.
         self.ask_stronger: Optional[Callable[[str], Awaitable[str]]] = None
+        # Set only in a part of /parts: asks the lead one question (see anka.agent.lead).
+        self.ask_lead: Optional[Callable[[str], Awaitable[str]]] = None
         # Set by the console: asks the model which console action plain words mean.
         self.console_ask: Optional[Callable[[str], Awaitable[Optional[Tuple[str, str]]]]] = None
         self.only: Optional[Sequence[str]] = None
@@ -829,8 +843,11 @@ class Toolbox(WorkspaceTools):
         self._acted_pages: Set[str] = set()
         # How many page runs of use_page there were; the engine sees whether one came meanwhile.
         self.page_plays = 0
+        # The page use_page keeps open between calls; it ends with the conversation, Esc, or a cancel.
+        self._page_session: Optional[page_session.PageSession] = None
         self._tools["research"] = self._research
         self._tools["ask_stronger"] = self._ask_stronger
+        self._tools["ask_lead"] = self._ask_lead
         self._tools["use_skill"] = self._use_skill
         self._tools["ask_agent"] = self._ask_agent
         self._tools["delegate"] = self._delegate_task
@@ -876,6 +893,7 @@ class Toolbox(WorkspaceTools):
             *(s for s in TOOL_SPECS if s["name"] != "ask_user" or not self.nobody_there),
             *([RESEARCH_SPEC] if self.research is not None else []),
             *([STRONGER_SPEC] if self.ask_stronger is not None else []),
+            *([ASK_LEAD_SPEC] if self.ask_lead is not None else []),
             *([SKILL_SPEC] if self.skills else []),
             *([specialist_spec(list(self.specialists.values()))] if self.specialists else []),
             *([DELEGATE_SPEC] if self.delegate is not None else []),
@@ -968,6 +986,7 @@ class Toolbox(WorkspaceTools):
         return self.instructions.for_file(relative) if self.instructions is not None else ""
 
     def close(self) -> None:
+        self.close_page()
         browsing, self._browsing = self._browsing, None
         if browsing is not None:
             browsing.close()
@@ -2639,6 +2658,10 @@ class Toolbox(WorkspaceTools):
             hint += "; ".join(result.refused) + "]"
         if notes and notes[0]:
             hint += f"\n{notes[0]}"
+        if RAN_NOTHING.search(result.output):
+            own = await asyncio.to_thread(WorkspaceValidator(self.root_path).test_command)
+            if own and own != command:
+                hint += f"\n[That ran no test. This project's tests run with: {own}]"
         return ToolOutcome(
             f"{result.output.rstrip() or '(no output)'}\n{status}{hint}",
             failed=failed,
@@ -2684,10 +2707,19 @@ class Toolbox(WorkspaceTools):
     def close_browser(self) -> None:
         """Close the browser now, as Esc, a stop word, /clear or the end of the console do.
 
-        The page is kept, so that a later step that needs it can open it again.
+        The page use_page keeps open is closed too; a later call with its address opens it again.
         """
+        self.close_page()
         if self._browsing is not None:
             self._browsing.cancel()
+
+    def close_page(self) -> bool:
+        """Close the page use_page keeps open; True when one was open."""
+        session = self._page_session
+        if session is None or not session.open:
+            return False
+        session.close()
+        return True
 
     async def stop_background(self) -> None:
         if not self._awaited:
@@ -3500,8 +3532,16 @@ class Toolbox(WorkspaceTools):
         except play.PlayError as exc:
             raise ToolError(str(exc)) from exc
         acting = any(step.action in play.ACTING for step in steps)
+        session = self._page_session = self._page_session or page_session.PageSession(
+            self.browser, self.inside_project
+        )
+        if not value and not session.open:
+            raise ToolError("No page is open: give the address of the page to open one.")
+        if keep and not value:
+            raise ToolError("keep_as needs path and every step from the start, to run again alone")
         try:
-            url = await self._page_url(value, turn, acting)
+            # A call without a path goes on in the page kept open; its address was allowed already.
+            url = await self._page_url(value, turn, acting) if value else session.address
             # Every page the steps open is allowed before the browser starts.
             urls = {}
             for step in steps:
@@ -3514,26 +3554,23 @@ class Toolbox(WorkspaceTools):
                 await self._may_act(url, urls.values(), turn)
         except _NotOpened as stopped:
             return stopped.outcome
-        stop = threading.Event()
         folder = self.browse_folder()
         recorder = browse_record.StepRecorder(folder) if folder else None
         gate = self._page_gate = self._page_gate or browse_record.Gate()
         gate.folder = folder
         try:
             report = await asyncio.to_thread(
-                play.perform,
-                self.browser,
-                url,
+                play.perform_kept,
+                session,
+                url if value else "",
                 width,
-                self.inside_project,
                 steps,
                 urls,
-                stop,
                 recorder,
                 gate,
             )
         except asyncio.CancelledError:
-            stop.set()
+            session.close()  # A cancel ends the page too, as Esc does.
             raise
         self.page_plays += 1
         # The steps of the call are kept in the trajectory and the conversation: no password there.
@@ -3541,7 +3578,9 @@ class Toolbox(WorkspaceTools):
             if step.secret and isinstance(raw, dict):
                 raw["text"] = "(hidden)"
         text, images = play.render(report, width)
-        if report.passed:  # A step that was not tried may hold a password nobody recognised.
+        # A step that was not tried may hold a password nobody recognised, and steps that went on
+        # in an open page cannot be run again alone.
+        if report.passed and value:
             play.keep_last(self.root_path, value, width, steps)
         if keep and report.passed:
             text += await self._keep_test(keep, value, width, steps, turn)
@@ -4300,6 +4339,13 @@ class Toolbox(WorkspaceTools):
             raise ToolError(f"the question is longer than {MAX_QUESTION_CHARS} characters")
         assert self.ask_stronger is not None
         return ToolOutcome(await self.ask_stronger(question), note=question)
+
+    async def _ask_lead(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
+        question = str(args.get("question") or "").strip()
+        if not question:
+            raise ToolError("send the question in full")
+        assert self.ask_lead is not None
+        return ToolOutcome(await self.ask_lead(question), note=question)
 
     async def _ask_agent(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         agent = self.specialists.get(str(args["agent"]).strip().lower())

@@ -15,6 +15,8 @@ import re
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+from anka.cli.language import t
+
 Start = Tuple[str, str]  # (the words shown, the request put in the box)
 
 MAX_READ = 200_000
@@ -63,29 +65,37 @@ def find(root: Path, changed: bool) -> List[Start]:
     if changed:
         found.append(
             (
-                "Look at my uncommitted changes",
-                "Look at my uncommitted changes. Say what they do and what is still missing.",
+                t("Look at my uncommitted changes"),
+                t("Look at my uncommitted changes. Say what they do and what is still missing."),
             )
         )
     if any((root / name).is_file() for name in TEST_FILES) or (root / "tests").is_dir():
         found.append(
             (
-                "Run the tests and fix the first failure",
-                "Run the tests. If one fails, fix the first failure and run them again.",
+                t("Run the tests and fix the first failure"),
+                t("Run the tests. If one fails, fix the first failure and run them again."),
             )
         )
     readme = _read(root / "README.md")
     if readme and not INSTALL_HEADING.search(readme):
         found.append(
             (
-                "Add an install part to the README",
-                "Add an install section to README.md, based on how this project is set up.",
+                t("Add an install part to the README"),
+                t("Add an install section to README.md, based on how this project is set up."),
             )
         )
     todo = _open_todo(root)
     if todo is not None:
         path, number, words = todo
         found.append(
-            (f"Do the TODO in {path}", f"Do the open TODO in {path} line {number}: {words}")
+            (
+                t("Do the TODO in {path}", path=path),
+                t(
+                    "Do the open TODO in {path} line {number}: {words}",
+                    path=path,
+                    number=number,
+                    words=words,
+                ),
+            )
         )
     return found[:MAX_STARTS]

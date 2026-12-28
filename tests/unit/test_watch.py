@@ -285,7 +285,7 @@ class Session:
 
     async def __aenter__(self):
         self.task = asyncio.ensure_future(self.watcher.run())
-        await self.until(lambda: " Test" in self.text or " Not tested" in self.text)
+        await self.until(lambda: " Test" in self.text or " Tests did not run" in self.text)
         return self
 
     async def __aexit__(self, *_error):
@@ -396,7 +396,7 @@ async def test_ending_stops_the_tests(project):  # noqa: F811
 
 async def test_without_tests_it_keeps_waiting(project):  # noqa: F811
     async with Session(project, Tests(NOT_RUN, PASSED)) as session:
-        assert "– Not tested" in session.text
+        assert "– Tests did not run" in session.text
         await session.save()
         assert "✓ Tests passed" in session.text
 

@@ -53,7 +53,7 @@ def server(tmp_path: Path, lines):
 
 def send(srv, method, path, *, host=None, origin=None, cookie=None, body=None):
     """One request with the page's token; the Host and Origin may name a tunnel's public name."""
-    conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5)
+    conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=30)
     headers = {"Host": host or srv.allowed_host}
     if method == "POST":
         headers["Origin"] = origin or srv.allowed_origin

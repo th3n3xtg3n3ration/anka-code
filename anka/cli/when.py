@@ -28,7 +28,7 @@ GROWTH = 1.5
 LIFETIME_SECONDS = 24 * 3600.0
 EXCERPT_CHARS = 1500
 MAX_FILE_BYTES = 2_000_000
-USAGE = "Use checks, pr <number>, file <path> or command <command>, then -> <request>"
+USAGE = "Use checks, pr <number>, file <path>, command <command>, then -> <request>, or reviews"
 END_OF_LIFE = "the 24 hours are over"
 MAX_FIRED = 20
 ENOUGH = "it started its request 20 times"
@@ -50,7 +50,7 @@ class Spec:
 
     @property
     def label(self) -> str:
-        return self.kind if self.kind == "checks" else f"{self.kind} {self.target}"
+        return self.kind if self.kind in ("checks", "reviews") else f"{self.kind} {self.target}"
 
 
 def parse(text: str, root: Path) -> Spec:
@@ -61,8 +61,8 @@ def parse(text: str, root: Path) -> Spec:
     words = what.split(None, 1)
     kind = words[0].lower() if words else ""
     target = words[1].strip() if len(words) > 1 else ""
-    if kind == "checks":
-        if target:
+    if kind in ("checks", "reviews"):
+        if target or (kind == "reviews" and arrow):  # Reviews are not started with a request.
             raise ValueError(USAGE)
     elif kind == "pr":
         if not target.isdigit():

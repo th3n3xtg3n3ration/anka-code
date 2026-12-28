@@ -146,7 +146,7 @@ def use_here(run: str) -> Tuple[Dict[str, Any], str]:
 
     Raises Refused when the job has no answer yet or was given already; the caller adds the message.
     """
-    if not str(run).isdigit():
+    if not jobs.JOB_NUMBER.fullmatch(str(run)):
         raise Refused(t("Usage: {usage}", usage="/place cloud here N"))
     record = jobs.find_run(run)
     if record is None or not record.get("answer"):

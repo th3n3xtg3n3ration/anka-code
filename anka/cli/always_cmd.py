@@ -526,6 +526,8 @@ async def console(shell: Any, argument: str) -> None:
                 question = t(
                     "Tell you a check-in of this project, {what}?", what=standing.plain(order)
                 )
+            times = ", ".join(standing.next_runs(order))
+            question = f"{question} {t('The next runs: {times}.', times=times)}"
             if not await shell._yes(printable(question)):
                 shell.console.print(Text(t("Nothing was added."), LOOK.muted))
                 return

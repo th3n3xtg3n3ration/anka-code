@@ -18,7 +18,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import (
@@ -37,10 +37,11 @@ from typing import (
 from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
+from anka.agent import browser_guard
 from anka.agent.devtools import Closed, DevTools, DevToolsError, page_socket
 from anka.agent.images import MAX_IMAGE_BYTES
 from anka.execution.netproxy import NetProxy
-from anka.execution.process import NEW_GROUP, end_group, ends_with_us, watch_group
+from anka.execution.process import NEW_GROUP, end_group, watch_group
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 PAGE_SUFFIXES = (".html", ".htm", ".xhtml", ".svg")
@@ -76,6 +77,16 @@ LAYOUT = """(() => {
   const scroll = document.documentElement.scrollWidth;
   if (scroll > width + 1) out.push(`the page is ${scroll} px wide in a ${width} px window`);
   const name = (el) => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '');
+  // A field with no label says nothing to a screen reader or a person: what to type there is unknown.
+  let unlabeled = 0;
+  for (const el of document.querySelectorAll('input, select, textarea')) {
+    if (['hidden', 'submit', 'button', 'reset', 'image'].includes(el.type)) continue;
+    const box = el.getBoundingClientRect();
+    if (box.width === 0 && box.height === 0) continue;
+    if ((el.labels && el.labels.length) || el.closest('label') || el.title ||
+        el.getAttribute('aria-label') || el.getAttribute('aria-labelledby')) continue;
+    if (unlabeled++ < 5) out.push('field without a label: ' + name(el));
+  }
   const wide = [];
   const cut = [];
   for (const el of document.body ? document.body.querySelectorAll('*') : []) {
@@ -116,6 +127,10 @@ class Look:
     held: List[str] = field(default_factory=list)
     # Set when the page was opened with the signed-in session of its site; said on screen too.
     session: str = ""
+    # use_page holds a dialog of the page and asks for its answer; a check dismisses it at once.
+    hold_dialogs: bool = False
+    # The dialog that waits for its answer: its kind and text. Nothing may be evaluated meanwhile.
+    dialog: Optional[Dict[str, str]] = None
 
 
 def find_browser(configured: Optional[str] = None) -> Optional[str]:
@@ -263,6 +278,60 @@ class Page:
         _settle(self.client, self.result, document)
 
 
+class Browser:
+    """A browser with one page, shown until `close`: its process, its profile and its helper."""
+
+    def __init__(self) -> None:
+        self.page: Optional[Page] = None
+        self.client: Optional[DevTools] = None
+        self.proc: Optional[subprocess.Popen] = None
+        self.profile = ""
+        self.guard: Optional[browser_guard.Guard] = None
+        self.proxy: Optional[NetProxy] = None
+
+    def close(self) -> None:
+        """End the browser, its helper and its proxy, and remove the profile. Closing twice is fine."""
+        client, self.client = self.client, None
+        if client is not None:
+            client.close()
+        proc, self.proc = self.proc, None
+        if proc is not None:
+            end_group(proc.pid)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        proxy, self.proxy = self.proxy, None
+        if proxy is not None:
+            proxy.stop()
+        self.page = None
+        guard, self.guard = self.guard, None
+        if guard is not None:
+            guard.release()  # The helper removes the profile too, also when Anka was killed.
+        if self.profile:
+            shutil.rmtree(self.profile, ignore_errors=True)
+
+
+def start_browser(
+    browser: str,
+    url: str,
+    width: int,
+    inside: Callable[[Path], bool],
+    stop: threading.Event,
+    result: Look,
+    places: Iterable[str] = (),
+    cookies: Iterable[Dict[str, Any]] = (),
+) -> Browser:
+    """Start the browser and open the page. The caller ends it with `close`, even after an error."""
+    shown = Browser()
+    try:
+        _start(shown, browser, url, width, inside, stop, result, places, cookies)
+    except BaseException:
+        shown.close()
+        raise
+    return shown
+
+
 @contextmanager
 def open_page(
     browser: str,
@@ -277,10 +346,28 @@ def open_page(
     """Start the browser, open the page and yield it; the browser and its profile end after it.
 
     ``places`` are more addresses the user allowed; the page's own address counts as one too.
-    Errors of the browser raise RuntimeError, OSError or ValueError; the caller says what they were.
     """
+    shown = start_browser(browser, url, width, inside, stop, result, places, cookies)
+    try:
+        yield shown.page
+    finally:
+        shown.close()
+
+
+def _start(
+    shown: Browser,
+    browser: str,
+    url: str,
+    width: int,
+    inside: Callable[[Path], bool],
+    stop: threading.Event,
+    result: Look,
+    places: Iterable[str],
+    cookies: Iterable[Dict[str, Any]],
+) -> None:
     deadline = time.monotonic() + START_LIMIT
-    profile = tempfile.mkdtemp(prefix="anka-look-")
+    shown.profile = tempfile.mkdtemp(prefix="anka-look-")
+    profile = shown.profile
     height = 844 if width < 768 else 800
     names: Dict[str, str] = {}
     own = [_place(url)] if url.startswith(("http://", "https://")) else []
@@ -288,22 +375,17 @@ def open_page(
     # Everything goes to a proxy that is not there, except the allowed addresses.
     direct = ";".join(["<-loopback>", *sorted(home)])
     known = "".join(f", EXCLUDE {place.rpartition(':')[0]}" for place in sorted(home))
-    proc = None
-    client = None
-    guards = ExitStack()
-    log = os.path.join(profile, "stderr.log")
     # A page of the internet goes only through our own proxy: it checks every name's address.
     web = url.startswith(("http://", "https://")) and not is_local(urlsplit(url).hostname)
     # Chrome does not answer the proxy's password here, so this proxy asks for none: it listens on
     # this computer only, on a random port, for this browser's life, and forwards only to public
     # names on port 443. Its address is not told to anyone else.
-    proxy = NetProxy(None, ports=(443,), require_auth=False) if web else None
-    if proxy is not None:
-        proxy.start()
-        guards.callback(proxy.stop)
-    if proxy is not None:
+    if web:
+        shown.proxy = NetProxy(None, ports=(443,), require_auth=False)
+        shown.proxy.start()
+    if shown.proxy is not None:
         network = [
-            f"--proxy-server=http://127.0.0.1:{proxy.port}",
+            f"--proxy-server=http://127.0.0.1:{shown.proxy.port}",
             "--proxy-bypass-list=<-loopback>",
             "--disable-quic",
         ]
@@ -314,71 +396,62 @@ def open_page(
             f"--proxy-bypass-list={direct}",
         ]
         rules = f"MAP * ~NOTFOUND{known}"
-    try:
-        with open(log, "w", encoding="utf-8") as stderr:
-            proc = subprocess.Popen(
-                [
-                    browser,
-                    "--headless=new",
-                    "--remote-debugging-port=0",
-                    f"--user-data-dir={os.path.join(profile, 'profile')}",
-                    f"--window-size={width},{height}",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    "--disable-extensions",
-                    "--disable-sync",
-                    "--disable-background-networking",
-                    "--disable-component-update",
-                    "--disable-default-apps",
-                    "--disable-domain-reliability",
-                    *([f"--host-resolver-rules={rules}"] if rules else []),
-                    *network,
-                    # WebRTC would go around the proxy.
-                    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-                    # Frames in a process of their own would not ask us before they load.
-                    "--disable-site-isolation-trials",
-                    "--disable-features=IsolateSandboxedIframes,IsolateOrigins",
-                    "about:blank",
-                ],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=stderr,
-                **NEW_GROUP,
-            )
-        watch_group(proc.pid)
-        guards.enter_context(ends_with_us(proc.pid, profile))
-        port = _port(log, deadline, stop)
-        address = page_socket(port, deadline) if port else None
-        if address is None:
-            raise Closed("the browser did not open a page")
-        client = DevTools(
-            address,
-            deadline,
-            stop,
-            lambda name, data: _collect(result, names, client, name, data, inside, home, web),
+    log = os.path.join(profile, "stderr.log")
+    with open(log, "w", encoding="utf-8") as stderr:
+        shown.proc = subprocess.Popen(
+            [
+                browser,
+                "--headless=new",
+                "--remote-debugging-port=0",
+                f"--user-data-dir={os.path.join(profile, 'profile')}",
+                f"--window-size={width},{height}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-extensions",
+                "--disable-sync",
+                "--disable-background-networking",
+                "--disable-component-update",
+                "--disable-default-apps",
+                "--disable-domain-reliability",
+                *([f"--host-resolver-rules={rules}"] if rules else []),
+                *network,
+                # WebRTC would go around the proxy.
+                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                # Frames in a process of their own would not ask us before they load.
+                "--disable-site-isolation-trials",
+                "--disable-features=IsolateSandboxedIframes,IsolateOrigins",
+                "about:blank",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=stderr,
+            **NEW_GROUP,
         )
-        _setup(client, width, height, one_tab=web)
-        # A session of this very site, kept by the user; the browser gets only those cookies.
-        jar = list(cookies)
-        if jar:
-            client.call("Network.setCookies", {"cookies": jar})
-            result.session = urlsplit(url).hostname or ""
-        local = url.startswith(("http://", "https://")) and is_local(urlsplit(url).hostname)
-        page = Page(client, result, width, home, inside, stop, local)
-        client.deadline = time.monotonic() + TIME_LIMIT
-        page.navigate(url)
-        yield page
-    finally:
-        if client is not None:
-            client.close()
-        if proc is not None:
-            end_group(proc.pid)
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass
-        guards.close()
-        shutil.rmtree(profile, ignore_errors=True)
+    watch_group(shown.proc.pid)
+    # The helper ends the browser and removes the profile if this process is killed.
+    shown.guard = browser_guard.start(shown.proc.pid, profile)
+    port = _port(log, deadline, stop)
+    address = page_socket(port, deadline) if port else None
+    if address is None:
+        raise Closed("the browser did not open a page")
+    shown.client = DevTools(
+        address,
+        deadline,
+        stop,
+        lambda name, data: _collect(result, names, shown.client, name, data, inside, home, web),
+    )
+    client = shown.client
+    client.asking = lambda: result.hold_dialogs and result.dialog is not None
+    _setup(client, width, height, one_tab=web)
+    # A session of this very site, kept by the user; the browser gets only those cookies.
+    jar = list(cookies)
+    if jar:
+        client.call("Network.setCookies", {"cookies": jar})
+        result.session = urlsplit(url).hostname or ""
+    local = url.startswith(("http://", "https://")) and is_local(urlsplit(url).hostname)
+    shown.page = Page(client, result, width, home, inside, stop, local)
+    client.deadline = time.monotonic() + TIME_LIMIT
+    shown.page.navigate(url)
 
 
 def _port(log: str, deadline: float, stop: threading.Event) -> Optional[int]:
@@ -443,6 +516,18 @@ def _settle(client: DevTools, result: Look, document: str = "") -> None:
     client.pump(SETTLE)
 
 
+def answer_dialog(client: DevTools, result: Look, accept: bool, text: str = "") -> None:
+    """Answer the dialog the page holds: OK or cancel, with the text for a prompt. Never raises."""
+    params: Dict[str, Any] = {"accept": bool(accept)}
+    if text:
+        params["promptText"] = text
+    try:
+        client.call("Page.handleJavaScriptDialog", params)
+    except Exception:  # The dialog is gone already: nothing is left to answer.
+        pass
+    result.dialog = None
+
+
 def _collect(
     result: Look,
     names: Dict[str, str],
@@ -491,11 +576,19 @@ def _collect(
         names[data.get("requestId", "")] = str(data.get("request", {}).get("url", ""))
         result.pending.add(str(data.get("requestId", "")))
     elif name == "Page.javascriptDialogOpening" and client is not None:
-        # A dialog would hold the page; it is answered with OK and the page is told what it said.
-        client.send("Page.handleJavaScriptDialog", {"accept": True})
+        if result.hold_dialogs:
+            # use_page keeps it open until the next step answers it, or the run dismisses it.
+            result.dialog = {
+                "type": str(data.get("type", "dialog")),
+                "message": _cut(data.get("message", "")),
+            }
+            return
+        # A dialog would hold the page. It is dismissed, never agreed to unseen: the thing it asks
+        # does not happen, and the check names it so the person can say what they meant.
+        client.send("Page.handleJavaScriptDialog", {"accept": False})
         _add(
             result.problems,
-            f"{data.get('type', 'dialog')} answered with OK: {_cut(data.get('message', ''))}",
+            f"{data.get('type', 'dialog')} dismissed: {_cut(data.get('message', ''))}",
         )
     elif name == "Network.loadingFinished":
         result.pending.discard(str(data.get("requestId", "")))

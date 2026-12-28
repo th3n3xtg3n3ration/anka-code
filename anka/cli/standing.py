@@ -27,7 +27,8 @@ from anka.cli.when import LOOK_ERRORS, Look, Watch, prompt_for
 from anka.cli.when import parse as parse_watch
 from anka.company import rules as company_rules
 from anka.execution.filelock import exclusive
-from anka.kernel.schedule import DAYS, next_time
+from anka.kernel import schedule
+from anka.kernel.schedule import DAYS, next_time, upcoming, zone_of
 from anka.workspace import config_root
 
 FILE = "standing.json"
@@ -151,7 +152,7 @@ def make(
         order.once, order.next_at = moment, moment
     elif not when:
         rule = every.strip() if every else _clock(at, days)
-        order.rule = " ".join(rule.lower().split())
+        order.rule = " ".join(rule.split())
         order.next_at = next_time(order.rule, now)
     return order
 
@@ -167,32 +168,55 @@ def _look_order(
     places = " ".join(looking.places_of(look))
     rule = every.strip() if every else _clock(at, days)
     order = Order(0, str(folder.resolve()), "look", places, budget=budget)
-    order.rule = " ".join(rule.lower().split())
+    order.rule = " ".join(rule.split())
     order.next_at = next_time(order.rule, now)
     return order
 
 
 def from_words(text: str, folder: Path) -> Order:
-    """An order as the console takes it: every 2h REQUEST, at 09:00 mon-fri REQUEST, on DATE
-    REQUEST. A request that starts with ! is a command that no model sees unless it fails."""
-    word, _, rest = text.strip().partition(" ")
-    time_word, _, rest = rest.strip().partition(" ")
-    given = {"every": "", "at": "", "days": "", "on": ""}
-    if word.lower() not in ("every", "at", "on") or not rest.strip():
-        raise ValueError(t("Say when and what, such as: every 2h run the tests"))
-    given[word.lower()] = time_word
-    if word.lower() == "at":
-        days, _, after = rest.strip().partition(" ")
+    """An order as the console takes it: every 2h REQUEST, at 09:00 mon-fri REQUEST, on DATE REQUEST,
+    every weekday at 9 REQUEST, 30 8 * * 1-5 REQUEST. The time is the longest opening of the words
+    that reads as a time; the rest is the request. A request that starts with ! is a command that
+    no model sees unless it fails. A request that starts with checkin is a check-in."""
+    words = text.strip().split()
+    if words and words[0].lower() == "on":
+        word, _, rest = text.strip().partition(" ")
+        moment, _, what = rest.strip().partition(" ")
+        if not what.strip():
+            raise ValueError(t("Say when and what, such as: every 2h run the tests"))
+        return make(folder, on=moment, **_what(what))
+    for cut in range(len(words) - 1, 0, -1):
+        opening = " ".join(words[:cut])
         try:
-            given["days"], rest = (days if _days(days) else ""), after
+            schedule.parse_rule(opening)
         except ValueError:
-            pass  # No days: the word belongs to the request.
+            continue
+        rest = " ".join(words[cut:])
+        clock = re.fullmatch(r"(?:(?:every|at) )?(\d{1,2}:\d{2})(?: ([a-z,\-]+))?", opening, re.I)
+        if clock and (clock[2] is None or _is_days(clock[2])):  # 09:00 mon-fri, as before.
+            return make(folder, at=clock[1], days=clock[2] or "", **_what(rest))
+        rule = re.sub(r"^(?:every|at)\s+", "", opening, flags=re.IGNORECASE)
+        return make(folder, every=rule, **_what(rest))
+    raise ValueError(t("Say when and what, such as: every 2h run the tests"))
+
+
+def _is_days(text: str) -> bool:
+    try:
+        return bool(_days(text))
+    except ValueError:
+        return False
+
+
+def _what(rest: str) -> Dict[str, str]:
+    """The request, the command (after !), or the check-in named after the time."""
     what = rest.strip()
-    if what.lower().split(" ")[0] == "checkin":  # "at 18:00 checkin day": a check-in.
-        kind = {"checkin": what.lower()[len("checkin") :].strip()}
-    else:
-        kind = {"run": what[1:].strip()} if what.startswith("!") else {"request": what}
-    return make(folder, **given, **kind)
+    if not what:
+        raise ValueError(t("Say when and what, such as: every 2h run the tests"))
+    if what.lower().split(" ")[0] == "checkin":  # "at 18:00 daily checkin day": a check-in.
+        return {"checkin": what.lower()[len("checkin") :].strip()}
+    if what.startswith("!"):
+        return {"run": what[1:].strip()}
+    return {"request": what}
 
 
 def _clock(at: str, days: str) -> str:
@@ -201,6 +225,17 @@ def _clock(at: str, days: str) -> str:
         raise ValueError(t("The time of --at looks like 09:00"))
     prefix = f"{_days(days)} " if days else ""
     return f"{prefix}{int(match[1]):02d}:{match[2]}"
+
+
+def next_runs(order: Order, now: Optional[float] = None, count: int = 3) -> List[str]:
+    """The next times the order runs, as the person reads them, in its time zone when it has one."""
+    now = time.time() if now is None else now
+    if order.once:
+        stamps, zone = [order.once], ""
+    else:
+        stamps, zone = upcoming(order.rule, now, count), zone_of(order.rule)
+    tz = schedule.zone_data(zone)
+    return [datetime.fromtimestamp(stamp, tz).strftime("%a %Y-%m-%d %H:%M") for stamp in stamps]
 
 
 def due(order: Order, now: float) -> bool:

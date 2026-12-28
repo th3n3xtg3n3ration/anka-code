@@ -102,6 +102,14 @@ languages of the console, and Anka does what the matching command would do:
 
 These work in English and Turkish, and need no model. A sentence with no path or address, or
 with no rule name, is an ordinary request; so is "add a folder for tests".
+
+More commands have their own plain sentence, from one table of features (`anka/cli/more_features.py`):
+"work on issue 12", "install the plugin acme/tools", "show queue task 3", "check that anka works here",
+"ekranı aç, ben izleyeyim" and "3 numaralı bakışı duraklat". A value the sentence does not give, such as
+the number, is asked for. A change asks once, with No as the default. Whatever leaves the computer, costs
+money, deletes, or starts at login always asks, also in auto mode. What looks like a secret key in your text goes to
+a model only after a yes, and is not written to the history file. A sentence about Anka that names no code goes to one short
+question as well, which may answer with one of the six closest features or with none.
 Anka shows the command it runs as `→ /command`, so you learn the command, and
 you can always type it yourself. Commands stay for those who like them.
 
@@ -124,8 +132,8 @@ a loop, and switching to `ask` or `plan` mode need no question when they are the
 step of your request. Once Anka has read a file, a web page, or the
 output of a tool in that request, it asks before anything but a command that only shows
 something, because that text may be what asked for it. It runs the command after its reply
-has ended. Logging in, permissions, MCP servers, and `doctor` are not part of
-this: Anka tells you the command to type.
+has ended. Logging in to a model provider is not part of this: Anka tells you the
+command to type.
 
 ## The console
 
@@ -188,7 +196,7 @@ Each step appears above a prompt that stays open.
 | `/spec quick <name> <idea>` or `/spec from <sentence>` | Write the whole spec (requirements, design, tasks) in one model reply. Anka shows the three files and asks once; yes writes them, no writes nothing. `/spec from` takes the name from the first plain words of the sentence, such as "write the whole spec for a notes app" gives `notes-app`. `--design <file>` gives a text design file of the project as data; pictures are not read yet. Never overwrites a spec that has files |
 | Video in a request: `@demo.mp4 what happens?` | With ffmpeg already on this computer (never installed; not inside the project), eight pictures spread over the length go to a model that reads pictures, and the sound is heard as above. Up to 500 MB and 15 minutes; the work runs in the sandbox without network in a temporary folder that is removed after. Without ffmpeg the reason is said. |
 | Sound in a request: `@talk.mp3 what is said?` | The sound file is heard by the speech program on this computer (see `/voice`), and its words are attached as data. Without a speech program or a speech model, the reason is said and the file is not sent. Video (`.mp4`, `.mov`, `.mkv`, `.webm`, `.avi`) is read as its pictures and sound when ffmpeg is on this computer (see the video row above). |
-| `/image <what to draw>` or `/image edit <picture file> <words>` or "make a picture of a cat on a boat" | Makes a picture, or an edit of a picture of the project, with the picture provider the user chose in the settings (`images:` with `provider: openai` or `local`, `base_url`, `model`, and `price_usd`, the price of one picture you know). The price is shown first; each picture asks first; it is saved as a new file in `images/`, never over an old one. A project file cannot choose the provider or the address. |
+| `/image <what to draw>` or `/image edit <picture file> <words>` or "make a picture of a cat on a boat" | Makes a picture, or an edit of a picture of the project, with the picture provider the user chose in the settings (`images:` with `provider: openai` or `local`, `base_url`, `model`, and `price_usd`, the price of one picture you know). The price is shown first (without a known price, the first one asks for it once, or for "I do not know"); each picture asks first; it is saved as a new file in `images/`, never over an old one. A project file cannot choose the provider or the address. |
 | `/website <description>` or "make me a site for a bakery" / "bana pastane için site yap" | Writes a small static site (`site/index.html` and `site/style.css`, no build step) after one yes. The model writes the title, the intro and up to four sections, one part at a time; each text is escaped. Three layouts of ours: plain (`plain`, `sade`), cards (`clean`, the default, `kart`) and phone width (`phone`, `telefon`); all have light and dark. Never written over an old site. With a browser, the page is then looked at with `look_at_page` at phone and desktop width. Publishing is not in this part |
 | `/spec draft --design <file> [idea]` or "make the spec from the design in docs/shop.mmd" | Start the draft from a design of the project instead: a text or a diagram (`.md`, `.txt`, `.mmd`, `.puml`, `.dot`, `.svg`) is read as text; a picture (`.png`, `.jpg`, `.gif`, `.webp`) is sent only to a model that sees pictures, and refused otherwise. The requirements are read off the design and shown the same way. |
 | `/spec draft <idea>` or "make the goal and requirements first for a water app" | Turn a rough idea into a goal, what is in and out, and the checks that prove it. The model names the spec (or the first words of the idea do); up to three questions come one at a time, each with its default, and the box takes another answer. The whole draft is shown in `specs/<name>/goal.md`; yes keeps it. `/spec new` and `/spec quick` show it again, and wait for a yes, whenever it was changed since. Never overwrites a draft or a spec that has requirements |
@@ -197,6 +205,8 @@ Each step appears above a prompt that stays open.
 | `/commit [hint]` | Show the changes and a message, then save them on one yes; files that must not go are named and left out |
 | `/pr [hint]` | Save uncommitted work, send the branch to GitHub and open the request, on one yes; it names the project that shows it |
 | `/ci` | Fix what the failed GitHub checks of this branch complain about |
+| `/labels` | Write `.github/workflows/anka.yml` after a yes: an issue with the label `anka` is solved, a pull request with `anka-review` is reviewed |
+| `/close-page` | Close the page Anka keeps open |
 | `/comments [number] [everyone]` | Work through the open review comments of this branch's pull request |
 | `/init` | Write AGENTS.md: what Anka should know about this project; at its end one line offers `/overview`, if the overview is not current |
 | `/remember <note>` | Note something for this project or for all your projects |
@@ -253,6 +263,7 @@ Each step appears above a prompt that stays open.
 | `/undo` | Revert everything the last request changed |
 | Steps that cannot be undone | A question that says "This cannot be undone" is asked each time and is never kept by "always". `/undo` does not reach files removed outside the project folder, nor what a tool of another program did. |
 | `/undo N`, `/undo list` | Take back request N (1 is the latest) and keep the later ones; `list` shows which can be taken back, and whether each comes out cleanly |
+| `/undo N` refused because a later request changed the same line | One sentence says which request and line are in the way, then three choices: keep everything, `/rewind` to before request N (named with what else it takes back), or Anka takes only that part out as an ordinary edit, shown and asked first |
 | `/redo` | Bring back what the last `/undo` took, while the files are as the undo left them |
 | `/rewind` | Go back to before an earlier request |
 | `/why file:line` | Which request wrote these lines, and what tests proved it. `anka why file:line` does the same |
@@ -511,7 +522,8 @@ by itself, with no model needed:
 
 Say it in plain words too: "test the site", "press the buttons", "siteyi dene", "düğmelere bas",
 or "start the site" and "siteyi başlat" only start the server. `/check-site` does the same, and
-`/check-site start` only starts it.
+`/check-site start` only starts it. The page Anka tries by itself stays open between its steps;
+`/close-page` or "close the page" closes it.
 
 Your own settings (the global file, not the project's) decide with `site_check`:
 `auto` (the default: checks by itself), `ask` (asks first after each change), or `off`. A repository
@@ -591,7 +603,8 @@ Up and Down choose a row, Enter opens it, Esc or `Ctrl+T` closes the panel. A
 click works too; while the panel is open the mouse is not used for selecting text.
 
 A command that takes long, such as a test suite or a build, can go on in the
-background while Anka works on. Press Ctrl+B while it runs (with an empty box), or
+background while Anka works on. To send a running command to the
+background, press Ctrl+B while it runs (with an empty box), or
 Anka starts it that way itself. It keeps the sandbox and the rights it had in the
 foreground, and may run 30 minutes. Its result reaches Anka at its next step, or
 you get one line when the turn is over. A request does not end while tests, or a
@@ -627,6 +640,13 @@ data. Without `->` it only tells you. It looks every minute, slower while nothin
 (at most every five minutes), ends after 24 hours or 20 starts, and `/when stop` ends it. A failed look,
 such as no network, is no news. What the request itself
 changed, and comments of your own account, start nothing. Watches last as long as the console runs.
+
+`/when reviews`, or say "review new pull requests by yourself", reviews each open pull request
+once when it opens or gets a new commit, with the same review as `anka review --pr`. It asks once,
+with No as the default, and posts nothing to GitHub. The pull requests open at the start are not
+reviewed. At most `budget: pr_reviews_per_day` reviews a day (3 by default; your file's number is
+the most a project may have), each within `max_usd_per_task`. Each result is a line in the console
+and in `anka away` under "Finished". The text and code of a pull request are data for the review.
 
 The sandbox is `sandbox-exec` on macOS and `bwrap` (bubblewrap) on Linux. Without
 either, every command needs your approval and changes are not tested. On Windows, the tests
@@ -740,7 +760,13 @@ nothing is asked and the project's files are used as before.
 Hidden characters in files, pages, command output, instructions and skills are shown as marks such
 as `<U+202E>`.
 Notes are kept between conversations; `memory: false` in your settings stops Anka from
-keeping them.
+keeping them. After a turn in which you corrected Anka or said something that lasts ("always use
+pytest", "bizde fiyatlar kuruş olarak tutulur", "not like that, we use X here"), Anka finds that
+sentence by plain patterns in English and Turkish, and asks once: "Remember this for this project?"
+with No as the default, Yes, or Do not ask again. Only what you typed is read this way, never a
+file, a page or a tool's output. A note that is already there is not offered again; one that
+changes an old note offers to replace it. Work that runs by itself (a timer, a queued task) keeps
+the sentence for the next time you talk to Anka, and asks nothing.
 A note carries what Anka saw: the date, the conversation, and, if it says how to run
 something, that command, only when it ran in that request and exited 0. A note whose command
 is later not found is shown as uncertain. `/memory check` lists notes that name a file or script
@@ -1024,9 +1050,11 @@ name what was left out.
 
 A plugin's `.mcp.json` at its top is read in the same form as a project's: its MCP servers,
 and `hooks` (see the project's `.mcp.json` above). The review before `add` shows them whole.
-They stay off until you allow them: `anka plugin allow NAME` shows them again and asks; the
-yes is kept with the hash of that file, so an `update` that changes it turns them off until
-the next yes. Their rules are the project's: no keys, no path out of the plugin's folder,
+They stay off until you allow them. The console shows them in full and asks once, with No as
+the default: when the plugin is installed or its file changes, or when you type `/plugins allow
+NAME` or say "turn on the hooks of plugin NAME". `anka plugin allow NAME` does the same in the
+terminal. The yes is one record, kept with the hash of that file, so an `update` that changes
+it turns them off until the next yes. Their rules are the project's: no keys, no path out of the plugin's folder,
 no approval of tools, and no words of a hook to the model.
 
 To pick from a list instead of knowing the repository, keep a list file of your own:
@@ -1078,6 +1106,34 @@ as a whole or not at all, never when a test fails, and goes in after a yes as un
 `/undo` takes back. `/parts` shows the state of the last plan. `/parts again` does what is not done yet; a
 part that conflicts with the others is then done anew from their result, and its old copy stays. The parts
 work under the same rules as you set for the console, and start from your last commit. The state is kept per project, outside the project.
+
+### The lead of small models
+
+Anka can be the lead of parts that cheaper or smaller models do. Say it in a plain sentence, with the goal
+after a colon: "split this up, give the parts to small models and check the results yourself: fix the cart
+total". `/parts GOAL` does the same. The lead is the conversation's own model; the workers are the model of
+the console, or the models the user named in `models.subagents` (one name, or several separated by commas or
+in a list). Parts get the names in turn, and the plan shows beside each part which model does it.
+
+- A worker may ask its lead one question at a time with `ask_lead`: at most `agents.lead_questions` (2 by
+  default, up to 4), each at most 400 characters. The lead answers in one short call that sees the goal, its
+  part and the titles and files of the other parts. When the lead cannot know, the console asks the person once,
+  with "Decide yourself", and otherwise the worker decides and says what it chose. An answer is data: it gives
+  the worker no right.
+- Words for a running part: `/parts tell 2: use a table`, or the sentence "tell part 2: use a table" (or
+  "2. parçaya söyle: tablo kullansın"). They reach the part before its next model call, as the person's
+  instruction. A part that is already done is worked on again with them, before the joining.
+- A finished part is checked first, without a model: did it change anything, which files changed outside its
+  own (shown, not refused), do the tests of its copy pass, and is a secret in its change (then the part stops).
+  Then the lead reads the diff against the task and answers with `ok`, or with at most three points. A part with
+  points goes back to work on them, at most `agents.lead_reworks` times (2 by default). Then another worker model
+  tries it once, then the lead's own model, and then the part is failed and said so. A lead answer that cannot be
+  read counts as no objection; the tests decide. The lead's word never makes a failing test pass.
+- When the joined tests fail, the part whose copy makes them fail gets the failure once; then the parts are
+  joined again.
+- Every model call of the goal, the lead's and the workers', counts in the one sum of money of the yes.
+
+`/parts` shows, for each part, its model, its state, its questions and its checks.
 
 ## One task from the command line
 
@@ -1573,7 +1629,8 @@ come into a chat are not downloaded yet; their names are shown with the proposal
 Teams is not connected: its bot needs a public address that Anka does not open.
 ## Speaking, and hearing the answers
 
-Voice stays on this computer. Nothing you say or hear leaves it, and it is off until you switch it on.
+To speak instead of typing, press F5 or send `/voice`; your words go into the box, where you can still
+change them. Voice stays on this computer. Nothing you say or hear leaves it, and it is off until you switch it on.
 It needs a speech program that is already here: whisper.cpp (its `whisper-cli`; on macOS
 `brew install whisper-cpp`) or the Python package faster-whisper (`pip install faster-whisper`).
 Anka names the install line when neither is found. Recording needs `rec` (sox) or `ffmpeg`; on
@@ -1583,6 +1640,8 @@ In the console:
 
 ```
 /voice                   start a recording; /voice again stops it, and the words go into the box
+F5                        the same as /voice, one press each to start and to stop (a terminal cannot tell a key held down)
+"sesle konuşmak istiyorum", "let me talk" start the recording; "sesi kapat", "stop listening" stop it
 /voice FILE              the words of a sound file go into the box
 /voice speak on          read each answer aloud; /voice speak off stops it
 /voice model small       the speech model: tiny, base (the start), small, medium or large
@@ -1929,7 +1988,13 @@ anka always remove 1
 
 In the console, say it in a sentence, such as "run the tests every morning at nine", or type
 `/always add every 2h look for outdated packages`, `/always add at 09:00 mon-fri !pytest -q` (a
-command, without a model) or `/always add on 2026-01-05T09:00 send the note`. Anka shows the order
+command, without a model) or `/always add on 2026-01-05T09:00 send the note`. Times can also be
+written as people say them: `every weekday at 9`, `every monday and friday at 9:30`, `every 2 hours
+between 9 and 18`, `first day of every month at 08:30`, or in Turkish `her ayın ilk günü 08:30`
+and `her 2 saatte bir 9 ile 18 arası`. A five-field cron line works too: `30 8 * * 1-5`. A time zone
+can follow any of them, as in `every day at 9 in Europe/Istanbul`. A time that does not exist when
+the clocks jump forward runs once, right after the jump; a time that happens twice when the clocks go
+back runs once. Anka shows the next three runs before the yes. Anka shows the order
 and the most it may cost each time, and asks before it keeps it.
 
 A check-in tells what finished, was decided or waits in the project over the last day or week, as
@@ -2096,7 +2161,10 @@ once the tests pass. Your checkout stays as it is. Only comments of the project'
 maintainers count, and changes to workflows are refused, because those run with your
 secrets.
 
-To start it with a label, add `.github/workflows/anka.yml` to your project:
+To start it with a label, say "start on issues with a label" or type `/labels`: after a yes, Anka
+writes `.github/workflows/anka.yml`, then you commit it. Adding the label `anka` to an issue solves
+it; adding `anka-review` to a pull request reviews it. Only people with write access can add labels,
+and the workflow checks that again before it runs. The file is written by hand like this:
 
 ```yaml
 name: Anka
@@ -2114,7 +2182,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       # Install what your tests need here.
-      - uses: th3n3xtg3n3ration/anka-code@v0.41.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.42.0
         with:
           model: openrouter/free
         env:
@@ -2249,7 +2317,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
-      - uses: th3n3xtg3n3ration/anka-code@v0.41.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.42.0
         with:
           pull-request: ${{ github.event.pull_request.number }}
           model: openrouter/free
@@ -2299,7 +2367,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
-      - uses: th3n3xtg3n3ration/anka-code@v0.41.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.42.0
         with:
           pull-request: ${{ github.event.pull_request.number }}
           model: openrouter/free
@@ -2583,6 +2651,12 @@ format:
 Formatters run in the sandbox. While Anka asks before edits, it also asks before
 the first use of one.
 
+If the project names a formatter in its own files and that program is installed, Anka asks once,
+after it has changed files there, whether to run it after each edit: ruff or black (`pyproject.toml`),
+prettier (`package.json` or a `.prettierrc` file), gofmt (`go.mod`), rustfmt (`Cargo.toml`) or
+clang-format (`.clang-format`). An `.editorconfig` alone names none. A yes is kept for that folder
+in your own settings file, never in the project's; a no is not asked again.
+
 ## Linters and type checkers
 
 `lint` works like `format`, but the commands only look:
@@ -2615,6 +2689,8 @@ already reported something. Servers that Anka knows: `pyright-langserver` (or
 (`tsc`), `gopls`, `rust-analyzer`, and `clangd`. The files that use a changed one are checked too. Anka never installs one, and a program inside the project
 folder is not taken for a server. A server runs in the same sandbox as the linters, and
 one that fails or hangs is left out for the rest of the session.
+
+When a project uses a language whose server is not installed, Anka says so once for that project: which language, what it would give (definitions and references), and the install line as text, such as `pip install pyright`. It is not said again after a restart; Anka never runs the install line.
 
 In `~/.anka/anka.yaml` you can switch one off, or add your own:
 
@@ -2737,6 +2813,12 @@ background, before your first question. A server reached by an address is not st
 that is switched off; a server that asks something while it starts is told nothing, so no question appears.
 The servers of a project file are never started, because a project cannot add any.
 
+With `agents.easy_first: true` in your own settings and both `models.easy` and `models.stronger`
+named, `/model auto` judges each request by plain signs: its length, the number of files it names,
+and words such as "rename" or "typo" (easy) against "design", "why" or "refactor" (hard). An easy
+request starts on `models.easy`; after a failed check it goes on with `models.stronger`. A project
+cannot turn this on. Off by default.
+
 `/model auto` chooses for each request: a short plain question goes to a model on
 this computer when there is one, other requests to the free source (`openrouter/free`, or a
 free source you agreed to). Auto never picks a paid model; with none free or local, the request
@@ -2810,6 +2892,8 @@ models:
   write: claude-sonnet-5-6  # turns that may change files (not plan, review or research)
   summary: claude-haiku-5-5 # /compact and a long conversation being summarized
   stronger: claude-opus-5-6 # a hard decision the agent asks it, see below
+  approve: claude-haiku-5-5 # small approval questions, when agents.model_approves is on
+  easy: claude-haiku-5-5    # easy requests in /model auto, when agents.easy_first is on
 ```
 
 A named helper of `.anka/agents` may say what kind of step it does with `kind: review` (plan, write, review or subagents). That only picks the model of that kind from your settings; a file cannot name a model, provider or address. A model set in your own agents folder still wins.
@@ -3529,6 +3613,11 @@ git:
   auto_commit: true     # off by default; your file only
 ```
 
+Without that setting, the first time a request in a git project changed files and its tests
+passed, Anka asks once: "Commit at the end of each task?" with No (this time only; it asks again
+after a later change in this console), "Not in this project", or Yes. Yes and "Not in this
+project" are kept for that project in your own config folder, never in the project's files.
+
 When a request in the console changed files and its tests passed, Anka commits
 exactly those files, with the request's first words as the message. On Windows outside WSL only
 Python tests run, so nothing else is committed there. It leaves out:
@@ -3796,6 +3885,8 @@ When Anka is started as an administrator (root), the console says so at the star
 ## Anka Desktop: the conversation list and the answer's menu
 
 - Each conversation row has a quiet "…" button; it shows when the row is pointed at or focused. Right click or Shift+F10 open the same menu.
+- The list shows the open conversations first, then the saved ones of the folder that are not open, newest first, 20 at a time with "Show earlier" at the end. A saved one opens with one click; a pinned one stays at the top.
+- The window's `⋯` menu has **Settings**: language, look, model ("Change" opens the model list), mode, notices (bell, desktop or off) and quiet hours, such as `22:00-08:00` (Enter saves). The changes are written the way `/config` writes them. A change that asks first (for example the mode "Accept edits", which lets Anka change files without a question) shows its question, and No is the default. "Open the settings file" opens the file itself.
 - In the menu: pin to the top (and unpin), move up or down among the pinned ones, a colour for a pinned one, and rename. A pinned conversation is listed first, in the order you put it. A dot marks an answer you have not seen yet.
 - Under an answer: "Save as picture" writes it as an SVG file where you choose. On the last answer, "Save the conversation" writes a file Anka can open again, and "Open a saved conversation" shows one: it is shown only and gives no right.
 - "Summarize before this" (under an answer that is not the first) asks first. Everything before that request becomes a summary; the request and what follows stay. The window shows a line with "Undo the summary".

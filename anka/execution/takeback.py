@@ -35,6 +35,28 @@ class Refused(RuntimeError):
     """The request cannot be taken back cleanly; nothing has been written."""
 
 
+class Clash(Refused):
+    """A line that a later request changed too: taking back the request alone would undo that as well."""
+
+    def __init__(
+        self,
+        message: str,
+        path: str,
+        line: int,
+        number: int,
+        request: str,
+        name: str = "",
+        difference: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.path = path
+        self.line = line
+        self.number = number  # The later request's number, 1 is the latest.
+        self.request = request
+        self.name = name  # The checkpoint of the request that was to go back.
+        self.difference = difference  # What that request changed in the file.
+
+
 @dataclass
 class Step:
     """What one file becomes; ``final`` None means the file is removed."""
@@ -273,6 +295,14 @@ def _files(store: CheckpointStore, number: int) -> List[str]:
     return [entry["path"] for entry in _manifest(listed[len(listed) - number])["files"]]
 
 
+def _difference(relative: str, before: Optional[bytes], after: Optional[bytes]) -> str:
+    old, new = (
+        (content or b"").decode("utf-8", "replace").splitlines() for content in (before, after)
+    )
+    lines = list(unified_diff(old, new, relative, relative, lineterm="", n=2))
+    return "\n".join(lines[:200])
+
+
 def is_record(directory: Path) -> bool:
     """Whether a checkpoint records a take back, and not a request."""
     return bool(_manifest(directory).get("takeback"))
@@ -339,14 +369,20 @@ def _file_plan(
         result, line = _merge(relative, states[k], merged[k - 1], states[k + 1])
         if line is not None:
             text = manifests[later]["description"]
-            raise Refused(
+            raise Clash(
                 t(
                     "{path} line {line} was changed by request {number} ({request}), which this request also changed; undo that part by asking Anka in words",
                     path=relative,
                     line=line,
                     number=number,
                     request=text,
-                )
+                ),
+                relative,
+                line,
+                number,
+                text,
+                directory.name,
+                _difference(relative, states[0], states[1]),
             )
         merged.append(result)
     rewrites = []
