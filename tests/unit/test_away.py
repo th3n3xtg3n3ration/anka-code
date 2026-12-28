@@ -292,3 +292,27 @@ def test_a_typed_request_notes_the_visit_but_a_command_does_not(console, project
     assert away.last_visit(project) is None
     asyncio.run(send("fix the readme"))
     assert away.last_visit(project) is not None
+
+
+def test_the_last_request_of_the_conversation_says_what_it_changed(monkeypatch):
+    from types import SimpleNamespace
+
+    from anka.execution.validation import ValidationStatus
+
+    monkeypatch.setattr(away, "t", lambda text, **values: text.format(**values))
+    passed = SimpleNamespace(
+        changed=["cart.py"],
+        validation=SimpleNamespace(status=ValidationStatus.PASSED, commands=["pytest -q"]),
+    )
+    text = away.last_work(passed)
+    assert "cart.py" in text and "tests passed: pytest -q" in text
+    assert text.startswith("Last in this conversation:")
+    not_run = SimpleNamespace(changed=["cart.py"], validation=None)
+    assert "no test ran" in away.last_work(not_run)
+
+
+def test_a_request_that_changed_nothing_says_nothing_about_work():
+    from types import SimpleNamespace
+
+    assert away.last_work(None) == ""
+    assert away.last_work(SimpleNamespace(changed=[], validation=None)) == ""

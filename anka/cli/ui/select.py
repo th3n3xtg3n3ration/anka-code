@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
@@ -22,6 +23,14 @@ from anka.cli.ui.palette import LOOK
 from anka.cli.ui.style import clip, pad
 
 VISIBLE = 10
+# A key answers only if nothing more is typed within this many seconds; otherwise it is text.
+HOLD_SECONDS = 0.5
+REPLY_HINT = "Enter sends this as your answer, Esc goes back to the choices"
+MAX_REPLY = 2000
+
+
+def _later(seconds: float, action: Callable[[], None]) -> Any:
+    return asyncio.get_running_loop().call_later(seconds, action)
 
 
 @dataclass(frozen=True)
@@ -29,6 +38,8 @@ class Option:
     """One menu entry; ``key`` selects it directly.
 
     An option that is not ``listed`` is not drawn and cannot be moved to, but its key still answers.
+    ``widens`` marks an answer that lasts longer than this one: its key only moves the highlight.
+    ``takes_text`` marks the answer that a typed text goes with, as "No, and say why" does.
     """
 
     value: str
@@ -36,12 +47,25 @@ class Option:
     hint: str = ""
     key: str = ""
     listed: bool = True
+    widens: bool = False
+    takes_text: bool = False
+    # Its key opens the choices that are not listed yet, with the key's own choice highlighted.
+    reveals: bool = False
+
+
+@dataclass
+class _Held:
+    option: Option
+    char: str
+    timer: Any = None
 
 
 class MenuView:
     """Draws one question and turns keys into an answer.
 
     Escape and Ctrl+C mean "none". Without shortcut keys, typing filters.
+    With shortcut keys, a key answers only when nothing else is typed after it (see HOLD_SECONDS);
+    what is typed otherwise is text, sent with Enter or kept for the input box.
     """
 
     def __init__(
@@ -55,6 +79,7 @@ class MenuView:
         inline: bool = False,
         preamble: str = "",
         numbered: bool = False,
+        redraw: Callable[[], None] = lambda: None,
     ) -> None:
         # Plain text: each choice has its number in front, as a list read line by line.
         self.numbered = numbered
@@ -67,10 +92,19 @@ class MenuView:
         self.title = title
         # Told which option is highlighted, to show what it would do.
         self.on_move = on_move
+        self.redraw = redraw
         self.options: List[Option] = list(options)
         self.on_done = on_done
         self.filter = ""
         self.filterable = len(self.options) > 4 and not any(item.key for item in self.options)
+        # Text typed at a question, not yet sent; a key waiting to see whether more follows.
+        self.text = ""
+        self.held: Optional[_Held] = None
+        # What Enter sent with the answer (for an option that takes text), or left for the box.
+        self.reply = ""
+        self.kept = ""
+        # The hidden choice whose key opened the list that shows it ("reveals"), if any.
+        self.highlight = ""
         values = [option.value for option in self.options if option.listed]
         self.index = values.index(selected) if selected in values else 0
         self.window = Window(
@@ -92,10 +126,18 @@ class MenuView:
         ]
 
     def _render(self) -> StyleAndTextTuples:
+        if self.text and not self.filterable:
+            # What is typed stands under the question as it is written; the choices wait.
+            parts: StyleAndTextTuples = []
+            if self.preamble:
+                parts += list(to_formatted_text(ANSI(self.preamble)))
+            if self.title:
+                parts.append(("class:title", self.title + "\n"))
+            parts.append(("class:option", f"  {self.text}\n"))
+            parts.append(("class:hint", t(REPLY_HINT)))
+            return parts
         options = self.shown
-        parts: StyleAndTextTuples = (
-            list(to_formatted_text(ANSI(self.preamble))) if self.preamble else []
-        )
+        parts = list(to_formatted_text(ANSI(self.preamble))) if self.preamble else []
         if self.title or self.filter:
             parts.append(("class:title", self.title))
             parts.append(("class:hint", f"  {self.filter}\n" if self.filter else "\n"))
@@ -160,53 +202,160 @@ class MenuView:
         parts.append(("", "\n"))
         return parts
 
+    # Keys ---------------------------------------------------------------
+
+    def _move(self, step: int) -> None:
+        if self.shown:
+            self.index = (self.index + step) % len(self.shown)
+            self.on_move(self.shown[self.index].value)
+
+    def _option_for(self, char: str) -> Optional[Option]:
+        if len(char) != 1:
+            return None
+        for option in self.options:
+            if option.key and option.key.lower() == char.lower():
+                return option
+        return None
+
+    def _answer(self, option: Option) -> None:
+        self._drop_hold()
+        self.on_done(option.value)
+
+    def _drop_hold(self) -> Optional[_Held]:
+        held, self.held = self.held, None
+        if held is not None and held.timer is not None:
+            held.timer.cancel()
+        return held
+
+    def _held_expired(self) -> None:
+        """The hold ran out with nothing more typed: the key answers."""
+        held = self.held
+        if held is not None:
+            self._answer(held.option)
+
+    def _press(self, char: str) -> None:
+        """One printable key, when the choices are not filtered."""
+        held = self.held
+        if held is not None:
+            # More is typed before the key answered: it was the start of a text. A busy computer
+            # may bring this late; no answer is given for a person who is still writing.
+            self._drop_hold()
+            self.text = held.char + char
+            self._changed()
+            return
+        if self.text:
+            self.text += char
+            self._changed()
+            return
+        option = self._option_for(char)
+        if option is None:
+            self.text = char
+            self._changed()
+            return
+        if option.widens:
+            # Lasts longer than this answer: the highlight goes there, Enter confirms.
+            if option in self.shown:
+                self.index = self.shown.index(option)
+                self.on_move(option.value)
+                self._changed()
+                return
+            opener = next((item for item in self.options if item.reveals), None)
+            if opener is not None:  # Not listed yet: the key opens the list that shows it.
+                self.highlight = option.value
+                self.on_done(opener.value)
+            return
+        self.held = _Held(option, char)
+        self.held.timer = _later(HOLD_SECONDS, self._held_expired)
+
+    def _paste(self, data: str) -> None:
+        held = self._drop_hold()
+        self.text = (held.char if held else self.text) + data
+        self._changed()
+
+    def _enter(self) -> None:
+        held = self._drop_hold()
+        if held is not None:
+            self.on_done(held.option.value)
+            return
+        if self.text and not self.filterable:
+            takes = next((item for item in self.options if item.takes_text), None)
+            reply = " ".join(self.text.split())[:MAX_REPLY]
+            if takes is not None:
+                self.reply = reply
+                self.on_done(takes.value)
+            else:
+                self.kept = self.text  # Not an answer: the box gets it when the menu closes.
+                self.on_done(None)
+            return
+        if self.shown:
+            self.on_done(self.shown[self.index].value)
+
+    def _escape(self) -> None:
+        if self._drop_hold() is None and not self.text:
+            self.on_done(None)
+            return
+        self.text = ""  # Back to the choices; nothing is answered.
+        self._changed()
+
+    def _erase(self) -> None:
+        if self.filterable:
+            self.filter, self.index = self.filter[:-1], 0
+            return
+        if self._drop_hold() is not None:
+            return
+        self.text = self.text[:-1]
+        self._changed()
+
+    def _changed(self) -> None:
+        self.redraw()
+
     def _bindings(self) -> KeyBindings:
         bindings = KeyBindings()
-
-        def move(step: int) -> None:
-            if self.shown:
-                self.index = (self.index + step) % len(self.shown)
-                self.on_move(self.shown[self.index].value)
 
         @bindings.add("up")
         @bindings.add("s-tab")
         def _up(_event) -> None:
-            move(-1)
+            self._move(-1)
 
         @bindings.add("down")
         @bindings.add("tab")
         def _down(_event) -> None:
-            move(1)
+            self._move(1)
 
         @bindings.add("enter")
         def _confirm(_event) -> None:
-            if self.shown:
-                self.on_done(self.shown[self.index].value)
+            self._enter()
 
         @bindings.add("escape", eager=True)
+        def _escape_key(_event) -> None:
+            self._escape()
+
         @bindings.add("c-c")
         @bindings.add("c-d")
         def _cancel(_event) -> None:
+            self._drop_hold()
             self.on_done(None)
 
-        if self.filterable:
+        @bindings.add("backspace")
+        def _erase_key(_event) -> None:
+            self._erase()
 
-            @bindings.add(Keys.Any)
-            def _type(event) -> None:
-                if event.data.isprintable():
-                    self.filter, self.index = self.filter + event.data, 0
+        @bindings.add(Keys.BracketedPaste)
+        def _paste_key(event) -> None:
+            if self.filterable:
+                self.filter, self.index = self.filter + event.data, 0
+            else:
+                self._paste(event.data)
 
-            @bindings.add("backspace")
-            def _erase(_event) -> None:
-                self.filter, self.index = self.filter[:-1], 0
+        @bindings.add(Keys.Any)
+        def _type(event) -> None:
+            if not event.data.isprintable():
+                return
+            if self.filterable:
+                self.filter, self.index = self.filter + event.data, 0
+            else:
+                self._press(event.data)
 
-        for option in self.options:
-            for key in {option.key.lower(), option.key.upper()} - {""}:
-
-                def _direct(_event, value: str = option.value) -> None:
-                    self.on_done(value)
-
-                bindings.add(key)(_direct)
         return bindings
 
 
@@ -233,7 +382,14 @@ class Menu:
         prompt_output: Any = None,
         inline: bool = False,
     ) -> None:
-        self.view = MenuView(title, options, self._done, selected, inline=inline)
+        self.view = MenuView(
+            title,
+            options,
+            self._done,
+            selected,
+            inline=inline,
+            redraw=lambda: self.app.invalidate(),
+        )
         self.app: Application[Optional[str]] = Application(
             layout=Layout(HSplit([self.view.window, Window()]), focused_element=self.view.window),
             style=Style.from_dict(menu_style()),

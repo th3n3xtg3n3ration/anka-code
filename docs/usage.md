@@ -194,8 +194,8 @@ Each step appears above a prompt that stays open.
 | `/spec draft <idea>` or "make the goal and requirements first for a water app" | Turn a rough idea into a goal, what is in and out, and the checks that prove it. The model names the spec (or the first words of the idea do); up to three questions come one at a time, each with its default, and the box takes another answer. The whole draft is shown in `specs/<name>/goal.md`; yes keeps it. `/spec new` and `/spec quick` show it again, and wait for a yes, whenever it was changed since. Never overwrites a draft or a spec that has requirements |
 | `/ask-me <task>` | Asks one question at a time in the question box, with the advice selected; Enter takes it, a number or words answer it, "enough" or Esc ends the questions. Then the task goes on with the answers. Questions the code can answer are not asked. At most five |
 | `/review [branch] [focus]` | Look for bugs in the uncommitted changes, or in all since a branch |
-| `/commit [hint]` | Commit the current changes with a fitting message |
-| `/pr [hint]` | Open a pull request for the work on this branch |
+| `/commit [hint]` | Show the changes and a message, then save them on one yes; files that must not go are named and left out |
+| `/pr [hint]` | Save uncommitted work, send the branch to GitHub and open the request, on one yes; it names the project that shows it |
 | `/ci` | Fix what the failed GitHub checks of this branch complain about |
 | `/comments [number] [everyone]` | Work through the open review comments of this branch's pull request |
 | `/init` | Write AGENTS.md: what Anka should know about this project; at its end one line offers `/overview`, if the overview is not current |
@@ -215,6 +215,7 @@ Each step appears above a prompt that stays open.
 | `give the docs session this work: ...` · `belgeler oturumuna şu işi ver: ...` | The same as `/give` |
 | (model tools) `list_sessions`, `message_session` | Offered only in your own request, and only while another conversation is open. The model may list them and ask one a question; the first question to each is asked about, by name. It can never give work, and it does not send on when text from another conversation came into the same turn. Not offered to helpers or unattended runs |
 | `/start NAME :: WORK` | Starts a background session in its own copy of this project, queued in the task queue with a budget of $1. While this console is open it runs them one at a time (`agents.sessions_at_once` raises that, never above `agents.at_once`; the others wait, and `anka work` in the same project keeps its place); when it closes the rest waits and the console says so. Each outcome comes back to this conversation as one quiet line and as a report in its inbox (status, changed files, tests, cost, and how to take the changes over). At most 4 per conversation, $5 in all, work up to 800 characters. A plain `/start WORK` takes its first words as the name |
+| `/stop-all` or "stop everything" | Stops at once what this conversation runs: the work, the loop, the watches, the programs, the helpers and its background sessions, and says what stopped. Nothing is deleted. A model has to ask first |
 | `/stop NAME` · `/stop TASK` | Asks a background session this conversation started to stop, between its steps, by its name or its number. Other tasks are refused |
 | `/broadcast` (no text) ·  `send this to all open conversations: ...` · `bunu açık konuşmaların hepsine gönder: ...` | Sends one question to every open conversation of this user after one yes that gives their count. Each receiver reads it as data at its next request and answers by itself; nothing changes there. The answers come back to this conversation by themselves. `/broadcast` alone shows one line per conversation asked: its answer, or "no answer yet". Same-question repeats and the inbox limits hold |
 | `/handover telegram` · `bu konuşmaya Telegram'dan devam et` · `go on with this conversation in Telegram` | Carries this conversation on in Telegram after one yes, which names what leaves this computer: your private messages to the bot become this conversation's words (run when it is open and idle, else they wait in its inbox), and each answer goes back to your chat shortened to 1,200 characters. Only the Telegram bot of your own account is used; groups and other chat apps are not. A chat message is a request only: it never runs a command (a text starting with "/" or "!" is refused in the chat), never attaches a file named in it, and runs in ask mode at most; a question open at the computer is not answered from the chat. Answers pass the same hiding of keys as other chat messages. The conversation ends with "stop here", with `/handover stop`, when Telegram is turned off or another account is paired, and when its console closes (a record of a closed console is asked about once at the next start) |
@@ -2113,7 +2114,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       # Install what your tests need here.
-      - uses: th3n3xtg3n3ration/anka-code@v0.40.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.41.0
         with:
           model: openrouter/free
         env:
@@ -2248,7 +2249,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
-      - uses: th3n3xtg3n3ration/anka-code@v0.40.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.41.0
         with:
           pull-request: ${{ github.event.pull_request.number }}
           model: openrouter/free
@@ -2298,7 +2299,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
-      - uses: th3n3xtg3n3ration/anka-code@v0.40.0
+      - uses: th3n3xtg3n3ration/anka-code@v0.41.0
         with:
           pull-request: ${{ github.event.pull_request.number }}
           model: openrouter/free

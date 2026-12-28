@@ -52,7 +52,7 @@ body {
   padding: 0 16px; position: relative;
 }
 .title-button {
-  display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% - 180px); min-width: 0;
+  display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% - 380px); min-width: 0;
   min-height: 36px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent;
   color: var(--sub); font-size: 14px;
 }
@@ -62,7 +62,7 @@ input[type="checkbox"] { accent-color: var(--ink); }
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--ink); font-weight: 600;
 }
-.title-button .project { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title-button .project { flex: none; white-space: nowrap; }
 .title-button .caret { width: 10px; height: 6px; flex: none; }
 .bar-end {
   position: absolute; right: 16px; top: 50%; transform: translateY(-50%);
@@ -319,7 +319,7 @@ html.keys #find:focus { outline: none; border-color: var(--focus); }
   .work { width: calc(100% - 24px); }
   .pop, .sheet { width: calc(100% - 24px); }
   .more-pop { right: 12px; width: calc(100% - 24px); }
-  .title-button { max-width: calc(100% - 170px); margin-left: 4px; }
+  .title-button { max-width: calc(100% - 200px); margin-left: 4px; }
   .bar { padding: 0 12px; justify-content: flex-start; }
   .bar-end { right: 12px; }
   .more-pop .where legend { font-size: 14px; }
@@ -723,12 +723,18 @@ code, pre { font-family: var(--mono); }
 
 /* The browser watch: the picture of a step, and Anka's pointer drawn over it in percent, so that
    it sits on the same spot at every width. Reduced motion (the rule above) makes it jump. */
-.watch { padding: 16px 20px; display: grid; gap: 10px; }
-.watch-stage { position: relative; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--box); }
-.watch-picture { display: block; width: 100%; height: auto; }
+.sheet .aside-note:empty { display: none; }
+.watch { padding: 2px 20px 14px; display: grid; gap: 10px; }
+/* The box is as wide as its picture: the picture keeps its shape, and a tall one is cut to the height
+   the sheet has room for, not stretched. Pointer and line are placed in percent of this same box. */
+.watch-stage { position: relative; width: fit-content; max-width: 100%; justify-self: center; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--box); }
+.watch-picture { display: block; width: auto; height: auto; max-width: 100%; max-height: clamp(160px, calc(100vh - 300px), 460px); }
 .watch-layer { position: absolute; inset: 0; pointer-events: none; }
+.watch-line { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 0 0.5px rgba(0, 0, 0, 0.9)) drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.5)); }
+.watch-line line { stroke: var(--solid); stroke-width: 2.5; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
 .watch-pointer {
   position: absolute; width: 14px; height: 18px; margin: -2px 0 0 -2px;
+  filter: drop-shadow(0 0 0.6px rgba(255, 255, 255, 0.9)) drop-shadow(0 0 1px rgba(0, 0, 0, 0.65));
   transition: left 0.45s ease, top 0.45s ease;
 }
 /* The arrow is cut out by its own clip, so that the tag and the ring beside it are not cut too. */
@@ -740,11 +746,19 @@ code, pre { font-family: var(--mono); }
   position: absolute; left: 14px; top: 14px; padding: 1px 6px; border-radius: 8px;
   font-size: 11px; background: var(--solid); color: var(--solid-ink); white-space: nowrap;
 }
+.watch-flip-x { margin-left: -12px; }
+.watch-flip-x::before { transform: scaleX(-1); }
+.watch-flip-x .watch-sign { left: auto; right: 14px; }
+.watch-flip-y .watch-sign { top: auto; bottom: 14px; }
 .watch-ring {
   position: absolute; left: -10px; top: -10px; width: 34px; height: 34px; border-radius: 50%;
   border: 2px solid var(--solid); animation: watch-ring 0.8s ease-out 1;
 }
 @keyframes watch-ring { from { transform: scale(0.4); opacity: 1; } to { transform: scale(1.2); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .watch-pointer { transition: none; }
+  .watch-ring { animation: none; opacity: 0; }
+}
 .watch-caption, .watch-typed { font-size: 13px; color: var(--sub); overflow-wrap: anywhere; margin: 0; }
 .watch-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .watch-speed { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
@@ -838,6 +852,7 @@ code, pre { font-family: var(--mono); }
 .board-from { margin: 0; color: var(--sub); font-size: 13px; }
 .board-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .board-actions, .board-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.board-commit > .board-row { margin-top: 10px; }
 .board-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .board-state { color: var(--muted); font-size: 13px; }
 .open-elsewhere {
@@ -867,6 +882,10 @@ code, pre { font-family: var(--mono); }
 .app:has(#panes.split) > .bar .title-button, .app:has(#panes.split) > .bar .more { pointer-events: auto; }
 .app:has(#panes.split) > .bar .title-button { position: absolute; left: 16px; max-width: calc(50% - 150px); }
 .app:has(#panes.split) > .bar #changes-pill { display: none; }
+@media (max-width: 899px) {
+  /* One conversation at a time here: its name has the width that the window's own buttons leave. */
+  .app:has(#panes.split) > .bar .title-button { max-width: calc(100% - 200px); }
+}
 .copy-head { position: absolute; top: 0; right: 16px; height: 52px; display: flex; align-items: center; }
 .title-button { overflow: hidden; }
 .in-pane .bar { justify-content: flex-start; }
@@ -880,6 +899,8 @@ code, pre { font-family: var(--mono); }
   /* Alone, the pane shows its own title, not the window's. */
   .app:has(#panes.split.pane-focus) > .bar { display: none; }
   .panes.split.pane-focus { margin-top: 0; }
+  /* Alone at a narrow width the window's copy keeps its pill clear of the "…" at the far right. */
+  .panes.split:not(.pane-focus) .copy-head { right: 60px; }
   .panes.split.pane-focus .work { padding-top: 0; }
 }
 

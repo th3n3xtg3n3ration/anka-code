@@ -20,6 +20,7 @@ from anka.cli.language import t
 from anka.company import rules as company_rules
 from anka.gateway import free, ledger, retention
 from anka.gateway.base import EFFORTS, GatewayRequest, GatewayResponse
+from anka.models import local_progress, plain_errors, refusals
 from anka.models.adapters.anthropic import AnthropicAdapter
 from anka.models.adapters.bedrock import BEDROCK_PREFIX, BedrockAdapter, keys_from_environment
 from anka.models.adapters.compatible import CompatibleAdapter, is_local, list_endpoint_models
@@ -206,21 +207,24 @@ def resolve_default_model(creds: Any) -> str:
     built = brand.default_setting("model")
     if built:
         return built
-    if creds.openrouter_api_key or _agreed_free_source(creds):
+    if (creds.openrouter_api_key and not refusals.refused("openrouter")) or _agreed_free_source(
+        creds
+    ):
         return FREE_MODEL
-    if creds.anthropic_api_key:
+    if creds.anthropic_api_key and not refusals.refused("anthropic"):
         return "claude-sonnet-5-6"
-    if creds.openai_api_key:
+    if creds.openai_api_key and not refusals.refused("openai"):
         return "gpt-4o"
-    if creds.deepseek_api_key:
+    if creds.deepseek_api_key and not refusals.refused("deepseek"):
         return "deepseek-v3"
-    if creds.gemini_api_key:
+    if creds.gemini_api_key and not refusals.refused("gemini"):
         return "gemini-2.5-flash"
     own = endpoint_models(load_endpoints())
     if own:
         return own[0]
+    # No model is named when none is there: a name that is not installed fails with a bare error.
     local_models = list_local_models(creds.ollama_host)
-    return local_models[0] if local_models else "llama3.3:70b"
+    return local_models[0] if local_models else ""
 
 
 def _agreed_free_source(creds: Any) -> bool:
@@ -463,6 +467,9 @@ class AIGateway:
         if request.speed not in ("", "fast"):
             raise ValueError("speed must be fast or empty")
         free_chain = request.model_name == FREE_MODEL
+        if not request.model_name:
+            # No model is ready: say so, rather than try a name that is not there.
+            raise plain_errors.NoModelReady()
         chain = self._free_chain(creds) if free_chain else []
         size = _request_tokens(request) if free_chain else 0
         attempted_models = list(chain) if free_chain else [request.model_name]
@@ -502,6 +509,7 @@ class AIGateway:
         unavailable_local = ""
         used_up = refused = False
         last: Optional[Exception] = None
+        last_model = ""  # The model that the last failure came from.
         # The free source given up in this request, and why.
         leaving: Optional[Tuple[str, str]] = None
 
@@ -559,14 +567,20 @@ class AIGateway:
                     )
                     response = await self._invoke_model_adapter(model_request, creds)
                     self._record(request, model, response)
+                    # A working answer lifts an earlier refusal of its provider for this run.
+                    refusals.clear(self.resolve_provider_for_model(model))
                     return response
                 except asyncio.CancelledError:
                     logger.debug("Gateway execution cancelled for model '%s'", model)
                     raise
                 except Exception as e:
-                    last = e
+                    last, last_model = e, model
                     failures.append(f"{model}: {e}")
                     logger.info("Attempt %d failed for model '%s': %s", attempt, model, e)
+                    if isinstance(e, ProviderError) and e.status == 401:
+                        # Only a wrong or switched-off key is remembered for this run. A 403 can
+                        # mean this model or region is not allowed, so the key stays in use.
+                        refusals.refuse(self.resolve_provider_for_model(model), e.status)
                     if is_used_up(e):
                         self._rest_used_up(model, e)
                         used_up = True
@@ -637,7 +651,16 @@ class AIGateway:
             )
         message = "Model request failed: " + "; ".join(dict.fromkeys(tried[-5:])) + hint
         passing = isinstance(last, ProviderError) and last.retryable and not used_up
-        raise UnreachableError(message) if passing else RuntimeError(message)
+        error: RuntimeError = UnreachableError(message) if passing else RuntimeError(message)
+        if isinstance(last, ProviderError):
+            # What the console shows in two plain sentences; the raw text stays in the details.
+            error.failure = plain_errors.Failure(  # type: ignore[attr-defined]
+                provider=self.resolve_provider_for_model(last_model),
+                model=last_model,
+                status=last.status,
+                connection=str(last).startswith("Provider connection failed"),
+            )
+        raise error
 
     def _free_chain(self, creds: Any) -> List[str]:
         """Return the free models in the order they take over; FREE_MODEL leads when it is set.
@@ -924,10 +947,16 @@ class AIGateway:
             first_limit = max(first_limit, request.timeout_seconds)
         if isinstance(adapter, CompatibleAdapter) and is_local(adapter.endpoint):
             first_limit = LOCAL_FIRST_OUTPUT_SECONDS  # The model may have to be loaded.
-        activity = {"at": time.monotonic(), "started": False, "told": False}
+        activity = {"at": time.monotonic(), "started": False, "told": False, "pieces": 0}
+        # A model on this computer shows what its server says it does, instead of "quiet".
+        local = isinstance(adapter, OllamaAdapter)
+        local_name = request.model_name.removeprefix(LOCAL_PREFIX)
+        began = shown = time.monotonic()
 
         def on_stream(kind: str, fragment: str) -> None:
             activity.update(at=time.monotonic(), started=True, told=False)
+            if kind == "text":
+                activity["pieces"] += 1
             forward(kind, fragment)
 
         adapter.on_stream = on_stream
@@ -937,10 +966,27 @@ class AIGateway:
             while True:
                 done, _pending = await asyncio.wait({task}, timeout=0.5)
                 if done:
-                    return task.result()
+                    answer = task.result()
+                    if local:
+                        await asyncio.to_thread(
+                            local_progress.remember, local_name, time.monotonic() - began
+                        )
+                    return answer
                 limit = STALL_SECONDS if activity["started"] else first_limit
                 silent = time.monotonic() - activity["at"]
-                if silent > QUIET_NOTICE_SECONDS and not activity["told"]:
+                if local:
+                    if time.monotonic() - shown >= 2.0:
+                        shown = time.monotonic()
+                        text = await asyncio.to_thread(
+                            local_progress.line,
+                            local_name,
+                            shown - began,
+                            activity["pieces"],
+                            adapter.host,
+                        )
+                        if text:
+                            forward("progress", text)
+                elif silent > QUIET_NOTICE_SECONDS and not activity["told"]:
                     activity["told"] = True
                     forward("quiet", request.model_name)
                 if silent > limit:

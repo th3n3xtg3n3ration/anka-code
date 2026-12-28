@@ -91,16 +91,18 @@ from anka.cli.worktree import WorktreeError
 from anka.conversation import chats, export, inbox, saved_file
 from anka.conversation.forget import Open, forget
 from anka.conversation.session import SessionManager
-from anka.desktop import chatlist, note_graph, review, sessions_board
+from anka.desktop import chatlist, note_graph, review, sessions_board, task_commit
 from anka.desktop import copies as copy_view
 from anka.desktop.client import STOP_WAIT_SECONDS, AcpClient, EngineError, anka_command
 from anka.desktop.page import WINDOW_THEMES, desktop_page
 from anka.desktop.review import ReviewError
 from anka.desktop.single import Keeper
+from anka.execution import places
 from anka.execution.checkpoint import CheckpointStore
 from anka.gateway import AIGateway
 from anka.gateway.router import FREE_MODEL, endpoint_models, resolve_default_model
 from anka.kernel.store import TaskStore
+from anka.models import plain_errors
 from anka.models.adapters.local_ollama import list_local_models
 from anka.screen.data import ScreenData
 from anka.screen.privacy import redact
@@ -746,6 +748,8 @@ class Api:
             "session_work": self._session_work,
             "session_stop": self._session_stop,
             "session_after": self._session_after,
+            "session_commit_check": self._session_commit_check,
+            "session_commit": self._session_commit,
             "set_mode": self._set_mode,
             "answer": self._answer,
             "task_answer": self._task_answer,
@@ -808,6 +812,9 @@ class Api:
             "save_picture": self._save_picture,
             "leave_note": self._leave_note,
             "company_line": self._company_line,
+            "place_list": self._place_list,
+            "place_preview": self._place_preview,
+            "place_start": self._place_start,
             "lagari_status": self._lagari_status,
             "lagari_permission": self._lagari_permission,
             "lagari_choose": self._lagari_choose,
@@ -1703,6 +1710,76 @@ class Api:
             raise Refused(str(exc)) from exc
         return {"queued": queued}
 
+    def _place_list(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """The places saved on this computer: a name and a host each; nothing is sent."""
+        return {"places": [{"name": p.name, "host": p.host} for p in places.load_places().values()]}
+
+    def _place_preview(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """The console's own question for sending this folder's files to a place; nothing is sent yet.
+
+        The preview is kept until the yes, so the files sent are the ones the user was asked about.
+        """
+        project = self._project(args)
+        name = self._text(args, "place", 80)
+        task = self._text(args, "task", LIMIT_TEXT).strip()
+        if not task:
+            raise Refused(t("Write what the place should do first"))
+        try:
+            place = places.get_place(name)
+            shown = places.preview(project.root, place)
+        except places.PlaceError as exc:
+            raise Refused(str(exc)) from exc
+        if not shown.files:
+            raise Refused(t("Nothing to send: git tracks no files that may be sent"))
+        budget = ConfigManager(workspace_path=project.root).load_config().budget.max_usd_per_task
+        self.__dict__.setdefault("_place_shown", {})[(str(project.root), name, task)] = shown
+        return {"question": shown.question(task, budget)}
+
+    def _place_start(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Send the job the user said yes to, with the files of the preview they saw."""
+        project = self._project(args)
+        name = self._text(args, "place", 80)
+        task = self._text(args, "task", LIMIT_TEXT).strip()
+        if args.get("confirmed") is not True:
+            raise Refused(t("Nothing was sent: it needs your yes"))
+        key = (str(project.root), name, task)
+        shown = self.__dict__.setdefault("_place_shown", {}).pop(key, None)
+        if shown is None:
+            raise Refused(t("Ask again first: the files to send are not the ones you saw"))
+        budget = ConfigManager(workspace_path=project.root).load_config().budget.max_usd_per_task
+        try:
+            job = places.start(project.root, places.get_place(name), task, shown, True, budget)
+        except (places.PlaceError, ValueError) as exc:
+            raise Refused(str(exc)) from exc
+        return {"job": job.id, "status": job.status}
+
+    def _session_commit_check(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """The files and the message of a finished task's commit, for the user to see before a yes."""
+        project = self._project(args)
+        own = self._own_conversation(project, args)
+        task = self._text(args, "task", 80)
+        try:
+            sessions_board.own_task(SessionManager(), own, task)
+            return {"proposal": task_commit.proposal(TaskStore(), task)}
+        except (ValueError, KeyError) as exc:
+            raise Refused(str(exc)) from exc
+
+    def _session_commit(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Commit a finished task's files, only after the user's yes (confirmed is true)."""
+        project = self._project(args)
+        own = self._own_conversation(project, args)
+        task = self._text(args, "task", 80)
+        try:
+            sessions_board.own_task(SessionManager(), own, task)
+            shown = args.get("shown")
+            if not isinstance(shown, dict):
+                raise Refused(t("Nothing was committed: the commit needs your yes"))
+            return {
+                "hash": task_commit.commit(TaskStore(), task, args.get("confirmed") is True, shown)
+            }
+        except (ValueError, KeyError) as exc:
+            raise Refused(str(exc)) from exc
+
     def _session_stop(self, args: Dict[str, Any]) -> Dict[str, Any]:
         project = self._project(args)
         own = self._own_conversation(project, args)
@@ -1794,8 +1871,11 @@ class Api:
         chosen = record.get("model", "")
         draft = self._text(args, "model", LIMIT_SHORT) if args.get("model") else ""
         default = _default_model()
+        usable = _usable_models()
         return {
-            "models": _usable_models(),
+            "models": usable,
+            # Two plain sentences when no model is ready, in place of an empty list.
+            "no_model": [] if usable else plain_errors.no_model_lines(),
             "current": chosen,
             "default": default,
             "vision": _vision(chosen or draft or default),
@@ -2179,6 +2259,9 @@ class Api:
         text = content.get("text", "") if isinstance(content, dict) else ""
         if kind == "user_message_chunk":
             self._emit({"type": "user", "conversation": identity, "text": str(text)})
+        elif isinstance((update.get("_meta") or {}).get("anka/company"), str):
+            words = update["_meta"]["anka/company"][:LIMIT_TEXT]
+            self._emit({"type": "company", "conversation": identity, "text": words})
         elif isinstance((update.get("_meta") or {}).get("anka/working"), str):
             words = update["_meta"]["anka/working"][:LIMIT_TEXT]
             self._emit({"type": "working", "conversation": identity, "text": words})

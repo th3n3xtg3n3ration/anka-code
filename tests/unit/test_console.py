@@ -708,19 +708,6 @@ def test_a_conversation_is_exported_once(console_shell):
     ]
 
 
-def test_pull_requests_need_a_remote_and_the_tool(console_shell, requests, monkeypatch):
-    with pytest.raises(RuntimeError, match="no Git remote"):
-        console_shell.run_in_git("/pr")
-    subprocess.run(["git", "remote", "add", "origin", "https://example.com/x.git"], check=True)
-    monkeypatch.setattr(shell_module.shutil, "which", lambda _name: None)
-    with pytest.raises(RuntimeError, match="GitHub CLI"):
-        console_shell.run("/pr")
-    assert requests == []
-    monkeypatch.setattr(shell_module.shutil, "which", lambda name: name)
-    console_shell.run("/pr only the parser")
-    assert "Never force-push" in requests[0][0] and "only the parser" in requests[0][0]
-
-
 def test_a_log_from_github_attaches_none_of_the_users_files(console_shell, requests, monkeypatch):
     picture = Path("secret.png").resolve()
     picture.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20)

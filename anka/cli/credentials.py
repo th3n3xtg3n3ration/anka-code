@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from anka.cli.language import t
+from anka.models import refusals
 from anka.workspace import atomic_write
 
 try:
@@ -193,6 +194,7 @@ class CredentialManager:
         p = provider.lower()
         if p not in SUPPORTED_PROVIDERS and p not in SEARCH_SERVICES and p not in BOT_SERVICES:
             raise ValueError(f"Unsupported provider '{provider}'. Supported: {SUPPORTED_PROVIDERS}")
+        refusals.clear(p)  # A new key is tried again from the next request.
 
         if HAS_KEYRING and p != "ollama":
             try:

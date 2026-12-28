@@ -832,7 +832,10 @@ class TerminalComposer:
             buffer.cancel_completion()
             buffer.insert_text("/")
 
-        @bindings.add("?", filter=Condition(lambda: not buffer.text and not self.keys_open))
+        @bindings.add(
+            "?",
+            filter=Condition(lambda: not buffer.text and not self.keys_open and not self.asking()),
+        )
         def _keys(_event) -> None:
             self.keys_open = True
 
@@ -883,6 +886,10 @@ class TerminalComposer:
                 event.app.exit(exception=EOFError())
 
         return bindings
+
+    def asking(self) -> bool:
+        """True while a question has the keys; the screen says so when it shows one."""
+        return False
 
     def _close_keys(self, _sender: Any) -> None:
         # Runs before the key itself, which still does its own work.

@@ -8,6 +8,7 @@
 
   const state = {
     cloud: {}, // Lagari per folder: the status the engine gave, and what the sheet shows of it
+    placeUi: { list: null, place: '', task: '', pending: '', question: '', error: '', sent: '' }, // the places sheet
     texts: {},
     language: 'en',
     projects: [],
@@ -33,11 +34,14 @@
     pop: '', // '', 'list' or 'more': the popover under the bar
     back: null, // what gets the keyboard back when the sheet closes
     boardAfter: null, // the 'After this one' box open on a started task: {task, text}
+    boardCommit: null, // the commit of a finished task being shown: {task, proposal, error}
+    boardCommitted: {}, // finished task -> the short hash of the commit made from this window
     queued: {}, // conversation id -> {text, files}: written while Anka works, sent when it is done
     planOpen: false, // the plan card of a new job is shown
     appearance: 'system', // 'system', 'dark' or 'light': the user's own setting
   theme: document.documentElement.dataset.theme || 'kor', // 'kor' (standard), 'gece', 'orman' or 'kum'
     answering: {}, // conversation -> the model that really answers its last turn
+    modelNone: [], // the two plain sentences when no model is ready
     modelInfo: {}, // conversation -> what the window knows of its models (default, vision)
     rowPop: '', // '', 'plus' or 'mode': the small menu over the row under the text
     convMenu: '', // the conversation whose quiet menu is open in the list
@@ -3454,7 +3458,8 @@
   const watchLoad = async (watch) => {
     const answer = await call('browse_steps', { session: watch.id, after: watch.after })
     if (!answer.ok) return false
-    const fresh = Array.isArray(answer.steps) ? answer.steps : []
+    // Only the steps after the last one kept: two loads at once must not show a step twice.
+    const fresh = (Array.isArray(answer.steps) ? answer.steps : []).filter((step) => step.n > watch.after)
     watch.paused = Boolean(answer.paused)
     watch.taken = Boolean(answer.taken)
     if (fresh.length) {
@@ -3490,11 +3495,31 @@
       frame.style.height = place(event.height, view.height)
       layer.append(frame)
     }
+    // A carry: a dashed line from where it began to where it was let go, drawn in the picture's own size.
+    if (String(event.kind || '') === 'drag' && typeof event.from_x === 'number') {
+      // The page's own SVG namespace (the icons carry it); numbers only, the line in the picture's size.
+      const svgNs = document.querySelector('svg').namespaceURI
+      const svg = document.createElementNS(svgNs, 'svg')
+      svg.setAttribute('class', 'watch-line')
+      svg.setAttribute('viewBox', `0 0 ${Number(view.width)} ${Number(view.height)}`)
+      svg.setAttribute('preserveAspectRatio', 'none')
+      svg.setAttribute('aria-hidden', 'true')
+      const line = document.createElementNS(svgNs, 'line')
+      line.setAttribute('x1', String(Number(event.from_x) || 0))
+      line.setAttribute('y1', String(Number(event.from_y) || 0))
+      line.setAttribute('x2', String(Number(event.x) || 0))
+      line.setAttribute('y2', String(Number(event.y) || 0))
+      svg.append(line)
+      layer.append(svg)
+    }
     const mark = node('div', { class: 'watch-pointer', 'aria-hidden': 'true' },
       node('span', { class: 'watch-sign', text: 'Anka' }),
       pressing ? node('span', { class: 'watch-ring' }) : null)
     mark.style.left = place(event.x, view.width)
     mark.style.top = place(event.y, view.height)
+    // Near the right or bottom edge the sign turns back, so that the picture's edge does not cut it.
+    if (event.x > view.width * 0.7) mark.classList.add('watch-flip-x')
+    if (event.y > view.height * 0.8) mark.classList.add('watch-flip-y')
     layer.append(mark)
     return layer
   }
@@ -3516,7 +3541,12 @@
     const step = watch.steps[watch.index]
     const picture = await watchPicture(watch, step)
     const stage = node('div', { class: 'watch-stage' })
-    if (picture) stage.append(node('img', { class: 'watch-picture', src: picture, alt: t('watch_picture_alt') }))
+    if (picture) {
+      const img = node('img', { class: 'watch-picture', src: picture, alt: t('watch_picture_alt') })
+      // The page's own shape, known before the picture is read: the box keeps it at any width.
+      if (step && step.view && step.view.width && step.view.height) img.style.aspectRatio = `${step.view.width} / ${step.view.height}`
+      stage.append(img)
+    }
     else stage.append(node('p', { class: 'info', text: t('watch_no_picture') }))
     const pointer = picture && step ? watchPointer(step.event, step.view) : null
     if (pointer) stage.append(pointer)
@@ -3698,6 +3728,63 @@
       return node('li', { class: 'cloud-job' }, node('span', { text: job.line }), node('div', { class: 'cloud-row' }, ...actions))
     }))
   }
+  // Places: the console's own question before anything is sent. The preview is kept on the engine side
+  // until the yes, so the files sent are the ones the user was asked about.
+  const loadPlaces = async () => {
+    const answer = await call('place_list', {})
+    state.placeUi.list = answer.ok ? answer.places : []
+    state.placeUi.error = answer.ok ? '' : answer.error
+    render()
+  }
+  const placesSection = () => {
+    const ui = state.placeUi
+    if (!ui.list) return node('p', { class: 'empty-note', text: t('cloud_loading') })
+    if (!ui.list.length) return node('p', { class: 'empty-note', text: t('places_none') })
+    const select = node('select', {
+      'aria-label': t('places_pick'),
+      onchange: (event) => { ui.place = event.target.value; ui.question = ''; render() },
+    }, ...ui.list.map((place) => node('option', { value: place.name, text: `${place.name} · ${place.host}` })))
+    const chosen = ui.list.find((place) => place.name === ui.place) || ui.list[0]
+    select.value = chosen.name
+    const area = node('textarea', {
+      rows: '2',
+      'aria-label': t('places_task_label'),
+      placeholder: t('places_task_label'),
+      oninput: (event) => { ui.task = event.target.value },
+    })
+    area.value = ui.task
+    const parts = [
+      select,
+      area,
+      node('div', { class: 'cloud-row' }, cloudButton(t('places_ask'), async () => {
+        ui.question = ''
+        ui.sent = ''
+        const answer = await call('place_preview', { root: currentRoot(), place: chosen.name, task: ui.task })
+        ui.error = answer.ok ? '' : answer.error
+        ui.question = answer.ok ? answer.question : ''
+        ui.pending = chosen.name
+        render()
+      }, true)),
+    ]
+    if (ui.question) {
+      parts.push(
+        node('p', { class: 'sub', text: ui.question }),
+        node('div', { class: 'cloud-row' },
+          cloudButton(t('places_send'), async () => {
+            const answer = await call('place_start', { root: currentRoot(), place: ui.pending, task: ui.task, confirmed: true })
+            ui.question = ''
+            ui.error = answer.ok ? '' : answer.error
+            ui.sent = answer.ok ? t('places_sent', { job: answer.job }) : ''
+            render()
+          }, true),
+          cloudButton(t('answer_cancel'), () => { ui.question = ''; render() })),
+      )
+    }
+    if (ui.error) parts.push(node('p', { class: 'sub', text: ui.error }))
+    if (ui.sent) parts.push(node('p', { class: 'sub', text: ui.sent }))
+    return node('div', { class: 'cloud' }, ...parts)
+  }
+
   const cloudSection = (root) => {
     const entry = cloudState(root)
     const status = entry.status
@@ -3747,6 +3834,11 @@
       $('aside-sub').textContent = ''
       $('undo').hidden = true
       $('aside-body').replaceChildren(watchSection(state.selected))
+    } else if (sheet === 'places') {
+      $('aside-title').textContent = t('places_title')
+      $('aside-sub').textContent = ''
+      $('undo').hidden = true
+      $('aside-body').replaceChildren(placesSection())
     } else if (sheet === 'cloud') {
       $('aside-title').textContent = t('cloud_title')
       $('aside-sub').textContent = ''
@@ -3893,6 +3985,16 @@
     return { part, index: [...part.querySelectorAll(FOCUSABLE)].indexOf(active), text: active.textContent }
   }
 
+  // The Lagari sheet looks again every 10 seconds while it is open, and the timer stops when it closes.
+  let cloudTimer = 0
+  const watchCloud = () => {
+    if (state.sheet === 'cloud') {
+      if (!cloudTimer) cloudTimer = setInterval(() => refreshCloud(currentRoot()), 10000)
+    } else if (cloudTimer) {
+      clearInterval(cloudTimer)
+      cloudTimer = 0
+    }
+  }
   // The sessions board: other open conversations, what they sent, work waiting for a yes, and the
   // sessions this conversation started. Its own functions; every value is put in as text.
   const BOARD_MS = 8000
@@ -3985,6 +4087,50 @@
         },
       }, t('board_after_queue')))
   }
+  // "Commit": the files a finished task changed and its message, shown before one yes. Nothing is
+  // pushed, and only those files go in the commit.
+  const commitRow = (item) => {
+    if (state.boardCommitted[item.id]) return node('p', { class: 'note', text: t('board_committed', { hash: state.boardCommitted[item.id] }) })
+    const open = state.boardCommit && state.boardCommit.task === item.id
+    if (!open) {
+      return node('button', {
+        type: 'button',
+        class: 'btn quiet',
+        onclick: async () => {
+          const answer = await call('session_commit_check', { ...boardKey(), task: item.id })
+          state.boardCommit = answer.ok ? { task: item.id, proposal: answer.proposal, error: '' } : { task: item.id, proposal: null, error: answer.error }
+          renderBoard()
+        },
+      }, t('board_commit'))
+    }
+    const proposal = state.boardCommit.proposal
+    if (!proposal) return node('p', { class: 'board-error', text: state.boardCommit.error })
+    return node('div', { class: 'board-commit' },
+      node('p', { class: 'board-from', text: t('board_commit_message', { message: proposal.message }) }),
+      node('ul', { class: 'board-files' }, ...proposal.files.map((name) => node('li', { text: name }))),
+      proposal.mixed && proposal.mixed.length ? node('p', { class: 'board-from', text: t('board_mixed', { files: proposal.mixed.join(', ') }) }) : '',
+      node('p', { class: 'board-error', text: state.boardCommit.error }),
+      node('div', { class: 'board-row' },
+        node('button', {
+          type: 'button',
+          class: 'btn',
+          onclick: async () => {
+            const answer = await call('session_commit', { ...boardKey(), task: item.id, confirmed: true, shown: proposal })
+            if (answer.ok) {
+              state.boardCommitted[item.id] = answer.hash
+              state.boardCommit = null
+            } else state.boardCommit.error = answer.error
+            await loadBoard()
+          },
+        }, t('board_commit_yes')),
+        node('button', {
+          type: 'button',
+          class: 'btn quiet',
+          onclick: () => { state.boardCommit = null; renderBoard() },
+        }, t('answer_cancel')),
+      ),
+    )
+  }
   const startedCard = (items) =>
     boardCard(
       node('p', { class: 'board-from', text: t('board_started') }),
@@ -4005,6 +4151,7 @@
               }, t('board_stop'))
             : '',
           item.status === 'gone' ? '' : afterRow(item),
+          item.status === 'succeeded' ? commitRow(item) : '',
         ),
       ),
     )
@@ -4029,17 +4176,6 @@
     state.elsewhere && state.elsewhere.has(conversation.id)
       ? node('span', { class: 'open-elsewhere', title: t('board_open_elsewhere'), 'aria-label': t('board_open_elsewhere') })
       : null
-
-  // The Lagari sheet looks again every 10 seconds while it is open, and the timer stops when it closes.
-  let cloudTimer = 0
-  const watchCloud = () => {
-    if (state.sheet === 'cloud') {
-      if (!cloudTimer) cloudTimer = setInterval(() => refreshCloud(currentRoot()), 10000)
-    } else if (cloudTimer) {
-      clearInterval(cloudTimer)
-      cloudTimer = 0
-    }
-  }
 
   const render = () => {
     const before = place()
@@ -4401,6 +4537,7 @@
     if (!answer.ok) return sendError(answer.error)
     if (key) state.models[key] = { current: answer.current }
     state.modelList = answer.models
+    state.modelNone = answer.no_model || []
     state.modelFilter = ''
     state.modelOpenFor = key
     openSheet('models', $('more-button'))
@@ -4458,7 +4595,11 @@
     ))
     const empty = $('model-empty')
     empty.hidden = shown.length > 0
-    empty.textContent = state.modelList.length ? t('model_none') : t('model_empty')
+    empty.textContent = state.modelList.length
+      ? t('model_none')
+      : state.modelNone && state.modelNone.length
+        ? state.modelNone.join(' ')
+        : t('model_empty')
     renderRow()
     // A sheet of another conversation's models is closed: its choice would go to the wrong one.
     if (state.sheet === 'models' && state.modelOpenFor !== modelKey()) state.sheet = ''
@@ -4836,6 +4977,13 @@
     const found = (project(selected.root).conversations || []).find((conversation) => conversation.id !== selected.id)
     return found ? { kind: 'conversation', root: selected.root, id: found.id } : null
   }
+  // With no other conversation open, the newest saved one of this project is shown beside this one.
+  const paneSaved = async (selected) => {
+    const root = mainOf(selected.root)
+    const answer = await call('find_conversations', { root, search: '' })
+    const found = ((answer.ok && answer.conversations) || []).find((item) => item.id !== selected.id)
+    return found ? { kind: 'conversation', root, id: found.id } : null
+  }
   // The pane gets the window's own record of the conversation, so that its turns are there at once;
   // an earlier conversation that the window has not loaded is opened by the pane itself.
   const paneSelect = (selection) => {
@@ -4880,7 +5028,7 @@
   }
   const openPane = async () => {
     if (paneFrame() || !state.selected || state.selected.kind !== 'conversation') return
-    const other = paneOther(state.selected)
+    const other = paneOther(state.selected) || (await paneSaved(state.selected))
     if (!other) {
       banner(t('pane_none'))
       return
@@ -4950,7 +5098,8 @@
     window.addEventListener('focus', () => window.parent.__paneFocus(true))
     $('work').addEventListener('pointerdown', () => window.parent.__paneFocus(true))
   }
-  $('split-item').addEventListener('click', () => togglePane())
+  // The menu closes when the window is split, so that the two conversations are what is seen.
+  $('split-item').addEventListener('click', () => { closePop(false); togglePane() })
 
   const boot = async () => {
     const ready = await Promise.race([bridge(), pause(8000).then(() => false)])
@@ -4986,6 +5135,8 @@
     }
     $('body').replaceChildren()
     render()
+    // Named before this copy had its projects: opened now, since a saved one is not loaded yet.
+    if (inPane && paneWanted) window.__paneSelect(paneWanted.root, paneWanted.id, null)
     startBoard()
     if (!inPane) pump()
     setInterval(() => {
@@ -5017,6 +5168,11 @@
   $('page-item').addEventListener('click', () => openSheet('page', $('more-button')))
   $('map-item').addEventListener('click', () => openSheet('map', $('more-button')))
   $('cloud-item').addEventListener('click', () => { refreshCloud(currentRoot()); openSheet('cloud', $('more-button')) })
+  $('places-item').addEventListener('click', () => {
+    state.placeUi = { ...state.placeUi, list: null, question: '', error: '', sent: '' }
+    loadPlaces()
+    openSheet('places', $('more-button'))
+  })
   $('plugins-item').addEventListener('click', () => openSheet('plugins', $('more-button')))
   $('watch-item').addEventListener('click', () => openSheet('watch', $('more-button')))
   $('model-button').addEventListener('click', () => openModels())

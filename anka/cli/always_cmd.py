@@ -328,11 +328,11 @@ def add_cmd(
     run: str = typer.Option(
         "", "--run", help="A plain command for the timer; the model runs only when it fails"
     ),
-    look: str = typer.Option(
-        "", "--look", help="Places of the project to look at for TODO lines, such as src tests"
-    ),
     checkin: str = typer.Option(
         "", "--checkin", help="Tell what finished or waits: day or week; no model is asked"
+    ),
+    look: str = typer.Option(
+        "", "--look", help="Places of the project to look at for TODO lines, such as src tests"
     ),
     budget: float = typer.Option(standing.DEFAULT_BUDGET, "--budget", "-b", help=BUDGET_HELP),
     root: Optional[Path] = ROOT_OPTION,
@@ -349,8 +349,8 @@ def add_cmd(
             days=days,
             on=on,
             when=when,
-            look=look,
             checkin=checkin,
+            look=look,
             budget=budget,
         )
     except ValueError as exc:

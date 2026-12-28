@@ -147,7 +147,15 @@ class Hand:
         self.client.call("Input.dispatchMouseEvent", params)
 
     def _emit(
-        self, kind: str, x: float, y: float, width: float, height: float, name: str, text: str = ""
+        self,
+        kind: str,
+        x: float,
+        y: float,
+        width: float,
+        height: float,
+        name: str,
+        text: str = "",
+        **more: float,
     ) -> None:
         if self.sink is not None:
             self.sink(
@@ -160,6 +168,7 @@ class Hand:
                     "name": name,
                     "text": text,
                     "at": self.clock(),
+                    **more,
                 }
             )
 
@@ -278,7 +287,18 @@ class Hand:
             self.x, self.y = end.x, end.y
         finally:  # The button is let go even when the carry fails: nothing is left pressed.
             self._mouse("mouseReleased", self.x, self.y, "left", 1, 0)
-        self._emit("drag", end.x, end.y, end.width, end.height, start.name, f"to {end.name}")
+        # Where the carry began too, so that the watch view can draw the line from start to end.
+        self._emit(
+            "drag",
+            end.x,
+            end.y,
+            end.width,
+            end.height,
+            start.name,
+            f"to {end.name}",
+            from_x=start.x,
+            from_y=start.y,
+        )
         return start, end
 
     def _seen(self, selector: str) -> bool:

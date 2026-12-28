@@ -96,8 +96,8 @@ def make(
     days: str = "",
     on: str = "",
     when: str = "",
-    look: str = "",
     checkin: str = "",
+    look: str = "",
     budget: float = DEFAULT_BUDGET,
     now: Optional[float] = None,
 ) -> Order:
@@ -454,8 +454,6 @@ class Runner:
         if order.kind == "request":
             self._request(order, folder, order.text, now)
             return
-        if order.kind == "look":
-            self._look(order, folder, now)
         if order.kind == "checkin":  # Reads the records only: no model, nothing sent.
             try:
                 self.tell(checkins.page(folder, order.text, now))
@@ -467,6 +465,8 @@ class Runner:
                 return
             note(self.paths["log"], order, t("The check-in was made."), now)
             outcome(order, True)
+        if order.kind == "look":
+            self._look(order, folder, now)
             return
         code, output = self._command(folder, order.text)
         if code == 0:

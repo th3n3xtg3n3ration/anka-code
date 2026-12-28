@@ -9,6 +9,7 @@ import pytest
 
 from anka.agent import lsp, pages, trust
 from anka.cli import credentials, language
+from anka.cli import shell as console
 from anka.gateway import router
 
 if os.name == "nt":  # Tests compare bytes, so line ends must be the same everywhere.
@@ -64,6 +65,9 @@ def isolated_environment(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(trust, "_decided", {})
     monkeypatch.setattr(trust, "_approved", None)
     monkeypatch.setattr(router, "list_local_models", lambda _host: [])
+    # The console asks its own copy whether a model is ready. The tests give it a scripted one, so
+    # it is, on every machine alike; an Ollama that runs on this computer is never asked.
+    monkeypatch.setattr(console, "list_local_models", lambda _host: ["gemma3:4b"])
     monkeypatch.setattr(language._Current, "code", "en")
     # A language server installed here would answer for the test projects; test_lsp sets one up.
     monkeypatch.setattr(lsp, "_program", lambda _commands, _root: None)

@@ -59,8 +59,9 @@ def shell(tmp_path, monkeypatch):
     def recorder(name):
         async def run(argument):
             # As the real commands do: a question that is still owed comes before anything else.
+            plain = actions.plain_question("undo") if name == "/undo" else ""
             if console._owes_question() and not await console._confirmed(
-                f"{name} {argument}".strip()
+                f"{name} {argument}".strip(), plain=plain
             ):
                 return
             console.ran.append((name, argument))
@@ -106,7 +107,7 @@ def asks(gateway_replies, shell):
 
 def test_show_runs_at_once_without_a_question(shell):
     asks([[call("use_console", action="usage")]], shell)
-    shell.run("how much did I spend?")
+    shell.run("how much did we spend on this session?")
     assert shell.ran == [("/usage", "")]
     assert shell.questions == []
 
@@ -197,7 +198,7 @@ def test_undo_after_reading_a_file_still_asks(shell):
     )
     shell.answer = ""
     shell.run("take back what you just did")
-    assert shell.questions and shell.questions[0][0] == "Carry out /undo?"
+    assert shell.questions and shell.questions[0][0] == "Take back the last change?"
     assert shell.ran == []
 
 
@@ -226,7 +227,7 @@ def test_one_action_per_request(shell):
 
 def test_the_action_runs_after_the_reply_and_the_next_request_is_valid(shell):
     asks([[call("use_console", action="usage")], "Sure."], shell)
-    shell.run("how much did I spend?")
+    shell.run("how much did we spend on this session?")
     assert shell.ran == [("/usage", "")]
     shell.run("and now?")
     results = shell.agent.gateway.results()
@@ -535,3 +536,18 @@ def test_one_shared_word_alone_does_not_decide(shell):
     asks([[call("use_console", action="other", argument="rewind")], "Sure."], shell)
     shell.run("rewind")
     assert shell.route_asked == ["rewind"] and shell.ran == []
+
+
+def test_stopping_everything_is_asked_only_when_a_model_chose_it(shell, monkeypatch):
+    ran = []
+
+    async def stop(argument):
+        ran.append(argument)
+
+    monkeypatch.setitem(shell.handlers, "/stop-all", stop)
+    asyncio.run(shell._routed("Her şeyi durdur"))
+    assert ran == [""] and shell.questions == []
+    monkeypatch.setattr(shell, "questions", [])
+    shell.answer = ""
+    asyncio.run(shell._console_action("stop_all", "", True))
+    assert len(shell.questions) == 1 and ran == [""]

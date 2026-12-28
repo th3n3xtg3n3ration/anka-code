@@ -1,6 +1,6 @@
 # Copyright 2026 The Anka Code Authors
 # SPDX-License-Identifier: MIT
-"""Small real checks for features the roadmap says are built: editor, browser, skill from git, suggestion, commit."""
+"""Small real checks for features the roadmap says are built: editor, browser, skill from git, suggestion."""
 
 import asyncio
 import stat
@@ -14,7 +14,6 @@ from prompt_toolkit.buffer import Buffer
 from anka.agent import skill_install, skill_writer
 from anka.agent.pages import find_browser
 from anka.cli import keys_console, skill_console
-from anka.cli.shell import COMMIT_REQUEST
 from tests.unit.test_console import console_shell  # noqa: F401
 
 
@@ -68,16 +67,3 @@ def test_a_proposed_skill_is_offered_once_a_day(console_shell, tmp_path, monkeyp
     skill_console.suggest(console_shell, report)
     skill_console.suggest(console_shell, report)
     assert console_shell.console.file.getvalue().count("/skill new") == 1
-
-
-def test_commit_sends_the_commit_request_to_the_model(console_shell, monkeypatch):  # noqa: F811
-    sent = []
-
-    async def fake_run(text):
-        sent.append(text)
-
-    monkeypatch.setattr(console_shell, "_run_agent", fake_run)
-    subprocess.run(["git", "init", "-q"], check=True)
-    (console_shell.root_path / "notes.txt").write_text("a change\n", encoding="utf-8")
-    asyncio.run(console_shell._command_commit("fix the notes"))
-    assert sent == [COMMIT_REQUEST + "\nHint: fix the notes"]

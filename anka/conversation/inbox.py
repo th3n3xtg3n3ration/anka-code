@@ -18,6 +18,7 @@ import json
 import os
 import re
 import stat
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -38,6 +39,19 @@ MAX_HOPS = 4  # Messages in one chain, counted from 0: the fifth one is refused.
 MAX_PER_TURN = 3  # Messages one turn is given; the rest waits, so a prompt stays small.
 MAX_FILE = 64 * 1024  # Bytes read from one message file; more is damaged.
 _ID = re.compile(r"[0-9a-f]{32}")
+_id_lock = threading.Lock()
+_last_id_time = 0
+
+
+def _new_id() -> str:
+    """An id that grows with time, since messages are read in the order of their file names.
+
+    Some clocks stand still for milliseconds: two messages then still get two growing numbers.
+    """
+    global _last_id_time
+    with _id_lock:
+        _last_id_time = max(time.time_ns(), _last_id_time + 1)
+        return f"{_last_id_time:016x}{uuid.uuid4().hex[:16]}"
 
 
 class InboxError(ValueError):
@@ -187,7 +201,7 @@ def send(
     if _sent_in_last_minute(manager, sender, now) >= MAX_PER_MINUTE:
         raise InboxError("Too many messages in a minute; wait a little")
     message = {
-        "id": uuid.uuid4().hex,
+        "id": _new_id(),
         "from": sender,
         "to": receiver,
         "kind": kind,
@@ -458,7 +472,7 @@ def report_own(
     if len(_files(_state(manager, own, "waiting"))) >= MAX_WAITING:
         raise InboxError("The inbox is full; the report waits for the next turn")
     message = {
-        "id": uuid.uuid4().hex,
+        "id": _new_id(),
         "from": own,
         "to": own,
         "kind": "report",
@@ -505,7 +519,7 @@ def owner_words(
     if len(_files(_state(manager, receiver, "waiting"))) >= MAX_WAITING:
         raise InboxError("The inbox is full; send again when the conversation has read")
     message = {
-        "id": uuid.uuid4().hex,
+        "id": _new_id(),
         "from": receiver,
         "to": receiver,
         "kind": "owner",

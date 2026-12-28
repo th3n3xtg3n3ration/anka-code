@@ -111,7 +111,7 @@ from anka.agent.office import is_office, read_office
 from anka.agent.pages import PAGE_SUFFIXES, is_local, look, render
 from anka.agent.permissions import SANDBOX_RULE, Permissions, command_rule, fetch_rule
 from anka.agent.picture_store import picture_for
-from anka.agent.policy import Policy, Verdict, policy_from
+from anka.agent.policy import COMPANY, Policy, Verdict, policy_from
 from anka.agent.profile import OPTIONAL, wanted_tools
 from anka.agent.programs import (
     BACKGROUND_SECONDS,
@@ -615,6 +615,15 @@ class Snapshot:
     missing: Dict[str, Missing] = field(default_factory=dict)
 
 
+def _refusal(message: str, verdict: Optional[Verdict]) -> ToolError:
+    """A refusal for the model; when a company rule gave the reason, it carries the company's sentence."""
+    error = ToolError(message)
+    rule = verdict.rule if verdict is not None else None
+    if rule is not None and rule.source == COMPANY:
+        error.company = t("Your company's rules do not allow this: {what}", what=rule.text)
+    return error
+
+
 @dataclass
 class TurnContext:
     """What tools need to know about the running turn."""
@@ -634,6 +643,8 @@ class TurnContext:
     untested: Tuple[int, Dict[str, List[int]]] = (-1, {})
     # So far only affected tests failed; nobody knows yet whether all tests passed before.
     compare_later: bool = False
+    # The company rules that already refused something this turn; each is said once.
+    company_told: Set[str] = field(default_factory=set)
     commands: List[str] = field(default_factory=list)
     # New files that no tool wrote on purpose; commands left them behind.
     leftovers: set[str] = field(default_factory=set)
@@ -1066,6 +1077,9 @@ class Toolbox(WorkspaceTools):
                 args, remarks = await self._changed_by_hook(name, changed, spec)
             outcome = await (tool(args, turn) if tool else self._call_mcp(name, args, turn))
         except (ValueError, RuntimeError, OSError) as exc:  # An odd argument ends no turn.
+            # Only a refusal that ends the call is a company refusal; a grant or a park never gets here.
+            if getattr(exc, "company", ""):
+                self._company_once(turn, exc.company)
             outcome = ToolOutcome(f"Error: {exc}", failed=True)
         # Whatever a file, a page, a server or a command returned: nothing in it stays unseen.
         outcome.content = remarks + trust.show(outcome.content)
@@ -1178,18 +1192,27 @@ class Toolbox(WorkspaceTools):
     def _refuse_denied(verdict: Verdict) -> None:
         """Stop what a deny rule names, in every mode, and say which rule it was."""
         if verdict.level == "deny":
-            raise ToolError(
+            raise _refusal(
                 f"not allowed: {verdict.said}. Do not try another way around it; do without, "
-                "or say what is missing"
+                "or say what is missing",
+                verdict,
             )
 
-    def _unattended_stop(self, refusal: Dict[str, str], message: str) -> None:
+    def _company_once(self, turn: Any, sentence: str) -> None:
+        """Say a company refusal once per turn and sentence, not once per call that meets it."""
+        if sentence not in turn.company_told:
+            turn.company_told.add(sentence)
+            self.events.company(sentence)
+
+    def _unattended_stop(
+        self, refusal: Dict[str, str], message: str, verdict: Optional[Verdict] = None
+    ) -> None:
         """An unattended run met an action that the user must allow. A grant lets this one exact
         action go on; otherwise the run parks for the user when it may, or refuses as before."""
         if self.grant is not None and self.grant(refusal):
             return
         if not self.park_unattended:
-            raise ToolError(message + " " + refusal_hint())
+            raise _refusal(message + " " + refusal_hint(), verdict)
         self.parked.append(refusal)
         raise ParkRequested(refusal)
 
@@ -1225,6 +1248,7 @@ class Toolbox(WorkspaceTools):
             self._unattended_stop(
                 self._unattended_refusal(verdict, approval),
                 f"nobody is there to answer, and {verdict.said} wants a question first",
+                verdict,
             )
             return None
         approval.rule, approval.asked_by = "", verdict.said

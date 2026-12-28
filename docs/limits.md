@@ -1,6 +1,6 @@
 # Known limits
 
-What Anka Code cannot do yet, or where you should be careful. Version 0.40.
+What Anka Code cannot do yet, or where you should be careful. Version 0.41.
 
 | Area | Limit |
 | --- | --- |
@@ -597,6 +597,7 @@ with it), so the code was taken out rather than kept as an unproven switch. The 
 - A page is one folder of static files; a folder over 500 files or 20 MB is refused.
 
 | Voice | Recording needs `rec` or `ffmpeg` and is not offered on Windows; no recording was made in the tests, which use stand-ins for the microphone, the recogniser and the voice. Speech programs were not run on real sound; the model was not fetched. Reading aloud in the console stops on any key; in the window on Esc, the sign or a new request. A sound file over 200 MB is refused. faster-whisper keeps its models in its own cache: Anka does not fetch them. The phone sends a recording as a file over the home network without encryption; the words come back to the phone page only; there is no "Send to the computer" button, because no way from the phone into a running console or window exists yet. A long recording may outlast the phone page's wait. |
+| Commit and request | `/commit` and `/pr` ask the console's model for the message, the title and the body, in a short shape, with 25 seconds and 200 answer tokens; when no usable answer comes back, the message is the person's last real request, or the file names. `/pr` opens requests on GitHub only (github.com, exact host), through the GitHub command-line tool; GitLab, Bitbucket and Azure are not opened yet. Files that do not belong are found by name, size and the repository's key rule, not by every secret pattern. A key in commits that would be sent stops the push. Git and the GitHub tool never ask for a password here: a sign-in that is missing is said in one sentence. Measured on this computer with the local models (see the commit that added this row); tested with real git repositories and a stand-in tool. |
 
 ## Other coding agents over ACP
 

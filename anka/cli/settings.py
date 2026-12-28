@@ -179,10 +179,10 @@ _asks(
 # The guards, with the sentences that were shown before they could change.
 ASKS.update(
     {
-        "agents.model_approves": "A model may then allow plain questions for you, once each, with no question to you.",
         # Turning the audit log off gives up the record of what Anka did: always asked, and refused
         # where a computer or company rule keeps it on (see plan).
         "audit": "Anka will stop writing the audit log of what it does, so there is no record of it.",
+        "agents.model_approves": "A model may then allow plain questions for you, once each, with no question to you.",
         "sandbox.allowed_hosts": "Commands that use the network may then reach: {value}, on port 443 only.",
         "sandbox.unattended": "Unattended runs may then use those hosts; nobody is there to see what they reach.",
         "unattended.mcp_servers": "Unattended runs may then use these MCP servers without a question: {value}.",

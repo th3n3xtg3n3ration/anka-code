@@ -100,7 +100,7 @@ def test_no_model_is_a_failure_for_scripts(monkeypatch):
     monkeypatch.setattr(models_cmd.CredentialManager, "list_configured_providers", lambda self: [])
     result = CliRunner().invoke(app, ["models"])
     assert result.exit_code == 1
-    assert "No model is available" in result.output
+    assert "No model is ready" in result.output
 
 
 def test_the_real_key_store_with_no_keys_offers_only_the_local_and_server_models():

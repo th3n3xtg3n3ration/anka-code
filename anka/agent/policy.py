@@ -21,6 +21,7 @@ from anka.cli.language import t
 LEVELS = ("deny", "ask", "allow")
 KINDS = ("command", "edit", "fetch", "mcp")
 USER, PROJECT, COMMAND_LINE = "your settings", "the project's .anka.yaml", "the command line"
+COMPANY = "your company's rules"  # A rule a company layer added to the user's own lists.
 # Why a verdict fell, where it is not simply a rule that fits.
 UNCLEAR, HIDDEN, NARROWED = "unclear", "hidden", "narrowed"
 MAX_DEPTH = 6
@@ -620,12 +621,32 @@ def _closing(text: str, start: int, opener: str, closer: str) -> int:
     return size
 
 
+def _company_texts() -> set:
+    """The deny and ask rules that the company layers added; read the same way as the settings."""
+    from anka.company import (
+        rules as company_rules,
+    )  # Imported here: company rules read the settings.
+
+    layers, _notes = company_rules.layers_for_run()
+    return {
+        " ".join(str(text).split())
+        for layer in layers
+        for level in ("deny", "ask")
+        for text in getattr(layer.rules, level)
+    }
+
+
 def policy_from(config: Any) -> Policy:
     """Build the rules from loaded settings; the project's part can only forbid and ask."""
     own, theirs = config.permissions, config.project_permissions
+    company = _company_texts()
     try:
         rules = [
-            parse_rule(text, level, source)
+            parse_rule(
+                text,
+                level,
+                COMPANY if source == USER and " ".join(str(text).split()) in company else source,
+            )
             for source, lists in ((USER, own), (PROJECT, theirs))
             for level in LEVELS
             for text in getattr(lists, level, ())

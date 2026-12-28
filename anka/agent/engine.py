@@ -18,7 +18,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
-from anka.agent import answer_page, examples, hidden, mcp_skills, styles, talk
+from anka.agent import answer_page, examples, hidden, mcp_skills, project_brief, styles, talk
 from anka.agent.acp_client import named_request, run_in_copy
 from anka.agent.answer_page import page_note
 from anka.agent.arguments import tool_name
@@ -125,6 +125,7 @@ from anka.models.adapters.chat_format import CUT_OFF, tool_call
 from anka.models.adapters.http import EmptyReplyError
 from anka.models.adapters.local_ollama import LOCAL_PREFIX
 from anka.protocols.messages import AnkaMessage, MessageRole
+from anka.workspace_index import WorkspaceIndex
 
 MAX_STEPS = 80
 logger = logging.getLogger("anka.agent.engine")
@@ -416,8 +417,8 @@ class Agent:
         self.max_repairs = max_repairs
         self.max_budget_usd = max_budget_usd
         self.toolbox = Toolbox(self.root_path, self.events, permissions, mcp, web, programs)
-        self.toolbox.model_approve = self._model_approves
         self.toolbox.browse_folder = self._browse_folder
+        self.toolbox.model_approve = self._model_approves
         self.formatters = formatters or {}
         self.second_look = second_look
         self.behaviour = behaviour
@@ -437,6 +438,8 @@ class Agent:
         self._kept_normal: Optional[tuple] = None
         self.messages: List[AnkaMessage] = []
         self.system_prompt = ""
+        # Walked once for the conversation: the prompt then starts the same for each request.
+        self._brief: Optional[str] = None
         self.context_tokens = 0
         self.compactions: List[Compaction] = []
         self._full_again = False
@@ -527,6 +530,7 @@ class Agent:
 
     def _reset(self) -> None:
         self.messages, self.system_prompt, self.context_tokens = [], "", 0
+        self._brief = None  # A new conversation walks the project again, once.
         self.points = []
         self.compactions: List[Compaction] = []
         self._full_again = False
@@ -2169,6 +2173,12 @@ class Agent:
                 logger.info("Waiting %.0f s after: %s", wait, exc)
                 await asyncio.sleep(wait)
                 continue
+            except company_rules.ModelRefused as exc:
+                # The company's list bars every model this request may use: say it once, then stop.
+                self.events.company(
+                    t("Your company's rules do not allow this: {what}", what=exc.model)
+                )
+                raise
             except RuntimeError as exc:
                 if not as_text and NO_TOOL_SUPPORT.search(str(exc)):
                     self._text_models.add(model)
@@ -2426,6 +2436,13 @@ class Agent:
 
         return search
 
+    def _project_brief(self) -> str:
+        if self._brief is None:
+            self._brief = project_brief.brief(
+                self.root_path, WorkspaceIndex(self.root_path).every_file()
+            )
+        return self._brief
+
     def _write_system_prompt(self) -> None:
         if self.toolbox.only is None:
             self.toolbox.skills = find_skills(self.root_path, self.toolbox.server_skills)
@@ -2449,6 +2466,7 @@ class Agent:
             user_notes=user_notes,
             guidance=guidance,
             instructions=self.toolbox.instructions,
+            brief=self._project_brief(),
         )
         self.toolbox.tell_about_instructions()
         if self.instructions:

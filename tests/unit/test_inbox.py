@@ -358,3 +358,15 @@ def test_the_report_of_a_turn_is_made_from_its_facts():
 
 def test_a_report_with_no_changes_says_so():
     assert "no files changed" in inbox.summary(Report())
+
+
+def test_messages_are_read_in_the_order_they_were_sent_even_when_the_clock_stands_still(
+    tmp_path, monkeypatch
+):
+    manager = inbox.SessionManager(tmp_path / "sessions")
+    monkeypatch.setattr(inbox.time, "time_ns", lambda: 1_800_000_000_000_000_000)
+    words = [f"message {number}" for number in range(8)]
+    for text in words:
+        inbox.send(manager, "session-a", "session-b", "note", text)
+    assert [card["text"] for card in inbox.cards(manager, "session-b")] == words
+    assert [item.message["text"] for item in inbox.take(manager, "session-b")] == words

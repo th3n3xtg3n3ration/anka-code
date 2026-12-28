@@ -190,6 +190,24 @@ def _proof(result: Dict[str, Any]) -> str:
     return " · ".join(parts)
 
 
+def last_work(report: Any) -> str:
+    """What the last request of this conversation changed, and whether its tests passed; or ''.
+
+    The console keeps the report of its own request: work done in the conversation is not
+    a finished task, so the page would otherwise say that nothing was done.
+    """
+    changed = list(getattr(report, "changed", None) or [])
+    if not changed:
+        return ""
+    validation = getattr(report, "validation", None)
+    result = {
+        "files": changed,
+        "validation": validation.status.value if validation is not None else None,
+        "validation_commands": list(validation.commands) if validation is not None else [],
+    }
+    return t("Last in this conversation: {proof}", proof=_proof(result))
+
+
 def _queue(root: Path, since: Optional[float]) -> List[Dict[str, Any]]:
     path = config_root() / "tasks.db"
     if not path.is_file():

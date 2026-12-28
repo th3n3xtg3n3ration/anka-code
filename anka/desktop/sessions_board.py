@@ -85,6 +85,12 @@ def answer_work(
     return {"text": str(data.get("text", ""))}
 
 
+def own_task(manager: SessionManager, own: str, task: str) -> None:
+    """Refuse a task this conversation did not start: its ID is not this conversation's to use."""
+    if task not in talk_tools.started_titles(manager, own):
+        raise ValueError(t("This conversation did not start that task"))
+
+
 def after(
     manager: SessionManager,
     own: str,
@@ -98,8 +104,7 @@ def after(
 
     A task another conversation started is refused: its ID is not this conversation's to chain on.
     """
-    if task not in talk_tools.started_titles(manager, own):
-        raise ValueError(t("This conversation did not start that task"))
+    own_task(manager, own, task)
     words = text.strip()
     if not words:
         raise ValueError(t("The task is empty"))

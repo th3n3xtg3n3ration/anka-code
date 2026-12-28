@@ -161,6 +161,7 @@ def build_system_prompt(
     user_notes: Sequence[str] = (),
     guidance: Sequence[Tuple[str, str]] = (),
     instructions: Optional[Instructions] = None,
+    brief: str = "",
 ) -> str:
     """Compose the prompt once per conversation; later changes go into messages."""
     parts = [SYSTEM_PROMPT]
@@ -173,6 +174,8 @@ def build_system_prompt(
         f"- Date: {date.today().isoformat()}\n"
         f"- Files:\n{chr(10).join(shown) or '(the folder is empty)'}{more}"
     )
+    if brief:  # A big project: its shape in a few lines, before the model answers about it.
+        parts.append(f"Project shape\n{brief}")
     if skills:
         listed = "\n".join(f"- {skill.name}: {skill.description}" for skill in skills.values())
         parts.append(

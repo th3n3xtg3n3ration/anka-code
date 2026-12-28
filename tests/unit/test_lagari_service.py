@@ -98,4 +98,4 @@ def test_a_choice_made_under_limits_gets_the_limits_at_once_as_in_the_console():
 def test_a_job_line_reads_as_a_sentence_in_the_window():
     # The window shows the job as a sentence, not as a row of fields.
     record = {"run": 1, "agent": "writer", "project": "shop", "state": "done"}
-    assert service._sentence(record) == "Job 1 · writer in shop · done"
+    assert service.sentence(record) == "Job 1 · writer in shop · done"

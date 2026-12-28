@@ -107,6 +107,10 @@ class Screen(TerminalComposer):
     ) -> None:
         # Set before the layout is built, which refers to them.
         self.menu: Optional[MenuView] = None
+        # What Enter sent with the last question's answer ("No, and say why" takes it).
+        self.reply_text = ""
+        # The choice a key highlighted in a longer list that the answer opened.
+        self.menu_highlight = ""
         # What runs now, above the box; set by the console.
         self.activity: Optional[ActivityPanel] = None
         # Typed while the agent works: for its next step, or for afterwards.
@@ -481,6 +485,7 @@ class Screen(TerminalComposer):
         # sentence and its Enter would answer it.
         while self.menu is not None or self._is_typing():
             await asyncio.sleep(0.05)
+        self.reply_text = ""
         self.menu = MenuView(
             title,
             options,
@@ -491,16 +496,25 @@ class Screen(TerminalComposer):
             inline and not self.still,
             preamble,
             numbered=self.still,
+            redraw=self.app.invalidate,
         )
         shown = time.monotonic()
-        self.app.layout.focus(self.menu.window)
+        menu = self.menu
+        self.app.layout.focus(menu.window)
         self.app.invalidate()
         try:
             return await answer
         finally:
-            self.menu = None
+            # What Enter sent with the answer, or text the menu left for the box.
+            self.reply_text, self.menu_highlight, self.menu = menu.reply, menu.highlight, None
+            if menu.kept:
+                self.buffer.text = " ".join(filter(None, [self.buffer.text, menu.kept]))
+                self.buffer.cursor_position = len(self.buffer.text)
             self.app.layout.focus(self.buffer)
             self.app.invalidate()
+
+    def asking(self) -> bool:
+        return self.menu is not None
 
     def _is_typing(self) -> bool:
         return time.monotonic() - self._typed_at < TYPING_PAUSE_SECONDS

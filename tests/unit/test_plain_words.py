@@ -9,6 +9,8 @@ from anka.cli.plain_words import pick
 
 EXAMPLES = [
     ("let a web service start work here", ("webcall", "")),
+    ("commit task-0123456789", ("queue_commit", "task-0123456789")),
+    ("task-0123456789'i commit'le", ("queue_commit", "task-0123456789")),
     ("bu projeyi bir web servisinden çağır", ("webcall", "")),
     ("use the knowledge base kb for this project", ("knowledge_use", "kb")),
     ("bu projede kb bilgi bankasını kullan", ("knowledge_use", "kb")),

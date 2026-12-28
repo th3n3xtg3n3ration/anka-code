@@ -16,7 +16,7 @@ import json
 import re
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from anka import scan
 from anka.gateway.base import GatewayRequest
@@ -58,19 +58,30 @@ def enclosing(text: str, line: int, path: str) -> str:
     return "\n".join(lines[max(0, line - 12) : line + 12])[:MAX_PLACE_CHARS]
 
 
-def ask_text(gateway: Any, model: str, system: str, text: str) -> str:
-    """One question, no tools, one attempt, no fallback: the same shape as the console's picks."""
+def ask_text(
+    gateway: Any,
+    model: str,
+    system: str,
+    text: str,
+    *,
+    max_tokens: int = 1_200,
+    timeout: float = TIMEOUT_SECONDS,
+    schema: Optional[Dict[str, Any]] = None,
+) -> str:
+    """One question, no tools, one attempt, no fallback: the same shape as the console's picks.
+    A model that thinks first needs the larger budget, or its answer is empty."""
     request = GatewayRequest(
         messages=[AnkaMessage(MessageRole.USER, text)],
         system_prompt=system,
         model_name=model,
-        max_tokens=1_200,
+        max_tokens=max_tokens,
         tools=[],
-        timeout_seconds=TIMEOUT_SECONDS,
+        schema=schema,
+        timeout_seconds=timeout,
         max_attempts=1,
         allow_fallbacks=False,
     )
-    response = asyncio.run(asyncio.wait_for(gateway.execute_request(request), TIMEOUT_SECONDS))
+    response = asyncio.run(asyncio.wait_for(gateway.execute_request(request), timeout))
     return response.text
 
 

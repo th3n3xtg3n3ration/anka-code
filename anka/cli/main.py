@@ -132,6 +132,7 @@ from anka.github import (
     read_issue,
 )
 from anka.kernel.store import QUEUED, RUNNING, TaskRecord, TaskStore
+from anka.models import plain_errors
 from anka.pull_comments import read_pull_comments
 from anka.review_pr import ReviewError, run_fix, run_review, show_fix, show_review
 from anka.workspace import config_root
@@ -1113,7 +1114,8 @@ if HAS_TYPER:
         _facts(
             {
                 "Version": __version__,
-                "Model": resolve_default_model(credentials.load_credentials()),
+                "Model": resolve_default_model(credentials.load_credentials())
+                or t("none is ready: see /login or /model"),
                 "Providers": ", ".join(credentials.list_configured_providers())
                 or t("none (run `anka login`)"),
                 "Budget per task": f"${cfg.budget.max_usd_per_task:.2f}",
@@ -2663,7 +2665,8 @@ if HAS_TYPER:
             {
                 "Project": str(workspace),
                 "Git": project.git_branch,
-                "Model": resolve_default_model(CredentialManager().load_credentials()),
+                "Model": resolve_default_model(CredentialManager().load_credentials())
+                or t("none is ready: see /login or /model"),
                 "Queue": t(
                     "{queued} queued, {running} running",
                     queued=counts.get(QUEUED, 0),
@@ -2977,7 +2980,8 @@ if HAS_TYPER:
             for line in models_cmd_lib.as_lines(found):
                 typer.echo(line)
         else:
-            typer.echo(t("No model is available: run `anka login` or add a server"))
+            for line in plain_errors.no_model_lines():
+                typer.echo(line)
         if not found:
             raise typer.Exit(code=1)
 

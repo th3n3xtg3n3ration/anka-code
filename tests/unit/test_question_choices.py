@@ -34,6 +34,8 @@ class Scripted:
         self.answers = list(answers)
         self.listed = []
         self.offered = []
+        self.reply_text = ""
+        self.menu_highlight = ""
 
     def set_title(self, _text):
         pass

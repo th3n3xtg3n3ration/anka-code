@@ -39,6 +39,7 @@ class Action:
 # These ask once themselves, with the whole effect in their own question; the outer question is
 # left out for a plain sentence (anka/cli/shell.py). Each one must ask at least once on that path.
 ASKS_OWN = (
+    "queue_commit",  # Its own one question, No first; the sentence does not ask it again.
     "link_setup",
     "desk_entry",
     "share",
@@ -76,6 +77,8 @@ ACTIONS: Dict[str, Action] = {
         "/phone", "", SHOW, "the phone page: look at the work, answer and write from a phone"
     ),
     "phone_stop": Action("/phone", "stop", SHOW, "stop the phone page"),
+    # A model that chooses it is asked about; the person's own sentence is the yes.
+    "stop_all": Action("/stop-all", "", ASK, "", small_only=True),
     "point": Action("/point", "", ASK, "page element: selector, again", True),
     "point_again": Action("/point", "again", SHOW, "", small_only=True),
     "context": Action("/context", "", SHOW, ""),
@@ -279,6 +282,7 @@ ACTIONS: Dict[str, Action] = {
     "always_start": Action("/always", "start ", SHOW, "", True, small_only=True),
     "queue_after": Action("/queue", "after ", ASK, "task id and the task", True),
     "queue_skip": Action("/queue", "skip ", ASK, "repeated task and dates", True),
+    "queue_commit": Action("/queue", "commit ", ASK, "task id of a finished task", True),
     "find": Action("/find", "", SHOW, "words in this chat", True),
     "setting": Action("/config", "", ASK, "change: key value", True),
     # Asks by itself, whoever starts it.
@@ -411,6 +415,18 @@ ACTIONS: Dict[str, Action] = {
         True,
     ),
 }
+
+# What a question says in plain words when a sentence starts the action; the command is its hint.
+PLAIN_QUESTIONS = {
+    "new": "Start a new conversation?",
+    "undo": "Take back the last change?",
+}
+
+
+def plain_question(name: str) -> str:
+    """The question in plain words for an action, or '' when the command itself is asked for."""
+    return PLAIN_QUESTIONS.get(name, "")
+
 
 # Asked for nothing when this is the first tool call of a request the user typed.
 FREE_FIRST = frozenset({"undo", "new", "mode_plan", "mode_ask", "loop_stop"})

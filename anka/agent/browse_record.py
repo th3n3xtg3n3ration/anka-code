@@ -46,7 +46,7 @@ def address_of(url: str) -> str:
     return urlunsplit((parts.scheme, host + port, path, "", ""))
 
 
-EVENT_KEYS = ("kind", "x", "y", "width", "height", "name", "text", "at")
+EVENT_KEYS = ("kind", "x", "y", "width", "height", "name", "text", "at", "from_x", "from_y")
 
 
 def pointer_event(event: Dict[str, Any]) -> Dict[str, Any]:
@@ -54,7 +54,7 @@ def pointer_event(event: Dict[str, Any]) -> Dict[str, Any]:
     kept: Dict[str, Any] = {}
     for key in EVENT_KEYS:
         value = event.get(key)
-        if key in {"x", "y", "width", "height", "at"}:
+        if key in {"x", "y", "width", "height", "at", "from_x", "from_y"}:
             kept[key] = float(value) if isinstance(value, (int, float)) else 0.0
         else:
             kept[key] = str(value or "")[:200]

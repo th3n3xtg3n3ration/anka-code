@@ -3,6 +3,35 @@
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor
 version may change commands and settings; the changes are listed here.
 
+## 0.41.0 (2026-12-28)
+
+Safer:
+
+- **Typing at a question never answers it.** Before, one letter of a sentence typed while "Edit cart.py?" was open could
+  allow the change, or switch to accepting edits without asking. Now a letter answers only when it stands alone, what
+  lasts longer than one answer needs Enter as well, and a typed sentence goes to the model as your words, with nothing
+  allowed. Please update.
+- Messages between conversations are read in the order they were sent.
+
+New for you:
+
+- **Save and send in plain words.** "Save my changes" (`/commit`) shows the files and a message and saves on one yes;
+  "open a pull request" (`/pr`) names the project that will show it and sends the branch. Files that may hold a secret,
+  build output and very large files stay out and are named; every commit to be sent is looked at for keys. A model that
+  is slow or missing does not stop it: Anka then writes a plain message itself.
+- **A first start without dead ends.** With no model ready, Anka says what is missing and offers the ways on; your
+  sentence waits and goes on afterwards. A refused key, no credit or a server that is down is said in two plain sentences.
+- **It says what a local model is doing**: loading, reading, writing, and how long earlier answers took.
+- **Big projects**: the model is given the project's shape in a few lines first.
+- **More everyday sentences** work at once without a model, such as "stop everything", "take back what you just did"
+  and "hand this to another conversation", which now takes the work along.
+- "What did I miss" also says what was done last in this conversation.
+- A finished task of the queue can be committed from the window and with `/queue commit`.
+- The window sends work to another place after the same question as the console.
+- The split window shows a saved conversation beside this one when no other is open, and the browser steps, long names
+  and the commit card fit every window size.
+- Without a model, sentences that need none ("stop everything", "what did it cost") still work.
+
 ## 0.40.0 (2026-12-28)
 
 New for you:

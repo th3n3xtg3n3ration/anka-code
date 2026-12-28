@@ -377,6 +377,12 @@ COMMAND_LIST = (
         "NAME :: WORK",
     ),
     Command(
+        "/stop-all",
+        "Stop what this conversation runs: the work, the loop, watches, programs, helpers and sessions; deletes nothing",
+        "Conversation",
+        anytime=True,
+    ),
+    Command(
         "/stop",
         "Ask a background session this conversation started to stop, between its steps: its name or its number",
         "Conversation",

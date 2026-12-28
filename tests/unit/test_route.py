@@ -142,7 +142,7 @@ def test_parse_gives_the_arguments_the_model_or_the_user_chooses():
 def test_the_request_forces_the_answers_shape_and_is_short_for_a_local_model(shell):  # noqa: F811
     shell.model_override = SMALL
     asks(["usage"], shell)
-    shell.run("how much did I spend?")
+    shell.run("how much did we spend on this session?")
     request = shell.agent.gateway.requests[0]
     assert request.schema == route.SCHEMA and request.tools == []
     assert request.max_tokens == route.MAX_TOKENS_LOCAL
@@ -151,7 +151,7 @@ def test_the_request_forces_the_answers_shape_and_is_short_for_a_local_model(she
 def test_a_remote_small_model_gets_the_longer_answer_room(shell):  # noqa: F811
     shell.model_override = "openrouter/free"
     asks(["usage"], shell)
-    shell.run("how much did I spend?")
+    shell.run("how much did we spend on this session?")
     request = shell.agent.gateway.requests[0]
     assert request.max_tokens == route.MAX_TOKENS and request.schema == route.SCHEMA
 
@@ -238,7 +238,7 @@ def test_worth_asking_is_one_plain_line_of_words():
 def test_an_action_runs_and_leaves_no_trace_in_the_conversation(shell):  # noqa: F811
     shell.model_override = SMALL
     asks(["usage"], shell)
-    shell.run("how much did I spend?")
+    shell.run("how much did we spend on this session?")
     assert shell.ran == [("/usage", "")]
     assert len(shell.agent.gateway.requests) == 1
     assert shell.agent.gateway.requests[0].tools == []
@@ -306,7 +306,7 @@ def test_ctrl_c_still_stops_the_routing(shell):  # noqa: F811
     shell.agent.gateway = Hangs()
 
     async def go():
-        task = asyncio.ensure_future(shell.handle("how much did I spend?"))
+        task = asyncio.ensure_future(shell.handle("how much did we spend on this session?"))
         await asyncio.sleep(0.05)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -319,7 +319,7 @@ def test_ctrl_c_still_stops_the_routing(shell):  # noqa: F811
 def test_a_strong_model_gets_no_extra_request_and_keeps_the_tool(shell):  # noqa: F811
     shell.model_override = MODEL
     asks([[call("use_console", action="usage")]], shell)
-    shell.run("how much did I spend?")
+    shell.run("how much did we spend on this session?")
     assert shell.ran == [("/usage", "")]
     requests = shell.agent.gateway.requests
     assert len(requests) == 1
@@ -358,7 +358,8 @@ def test_undo_and_new_ask_first_and_no_goes_on_as_a_normal_request(shell, name, 
     asks([name, "Sure.", name], shell)
     shell.answer = ""
     shell.run("take back what you just did")
-    assert shell.questions[0][0] == f"Carry out {command}?"
+    plain = {"undo": "Take back the last change?", "new": "Start a new conversation?"}[name]
+    assert shell.questions[0][0] == plain
     assert shell.questions[0][1] == ["", "yes"] and ran == []
     assert len(shell.agent.gateway.requests) == 2  # The text went on as a request.
     shell.answer = "yes"
@@ -410,7 +411,7 @@ def test_a_long_request_is_not_routed_and_has_no_tool(shell):  # noqa: F811
 def test_routing_counts_its_tokens_and_cost(shell):  # noqa: F811
     shell.agent.gateway = ScriptedGateway("usage", cost_usd=0.25)
     shell.model_override = SMALL
-    shell.run("how much did I spend?")
+    shell.run("how much did we spend on this session?")
     assert shell.state.tokens == 30 and shell.state.cost_usd == pytest.approx(
         0.5
     )  # Both questions.

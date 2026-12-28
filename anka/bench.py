@@ -7,15 +7,17 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from functools import partial
 from io import StringIO
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
+from typing import Any, Awaitable, Callable, Dict, Iterator, List, Optional, Sequence
 
 from anka.agent.hooks import Hooks
 from anka.agent.policy import Policy
@@ -38,6 +40,17 @@ REQUEST = "{request}"
 BENCH_CACHE = Path("/anka-bench")
 # ``anka bench --model free``: the free models in turn; each task names the models that answered.
 FREE = "free"
+
+
+@contextmanager
+def _work_folder() -> Iterator[str]:
+    """A folder for one task. Windows keeps a stopped agent's folder for a moment: what cannot
+    be deleted then is left to the system's temporary folder and is no failure of the task."""
+    directory = tempfile.mkdtemp(prefix="anka-bench-")
+    try:
+        yield directory
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
 
 
 @dataclass
@@ -70,7 +83,7 @@ async def run_task(
     gateway: Any = None,
 ) -> BenchResult:
     """Let Anka do one task in a folder of its own, then look at the result."""
-    with tempfile.TemporaryDirectory(prefix="anka-bench-") as directory:
+    with _work_folder() as directory:
         root = Path(directory).resolve() / task.name
         root.mkdir()
         _set_up(task, root)
@@ -142,7 +155,7 @@ async def run_other_agent(task: BenchTask, command: str, *, timeout_seconds: flo
     ``{request}`` in the command stands for what to do. The program runs as the user
     would start it: with their settings and rights, outside Anka's sandbox.
     """
-    with tempfile.TemporaryDirectory(prefix="anka-bench-") as directory:
+    with _work_folder() as directory:
         root = Path(directory).resolve() / task.name
         root.mkdir()
         _set_up(task, root)

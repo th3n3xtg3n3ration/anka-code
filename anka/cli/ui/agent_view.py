@@ -148,6 +148,8 @@ class AgentView(AgentEvents):
         on_waiting: Optional[Callable[[str, str], Awaitable[None]]] = None,
     ) -> None:
         self.console = console
+        # Whether the user said no to a change or a command in the request that is the last one.
+        self.refused = False
         self.screen = screen
         # Called when the user allows all further edits.
         self.on_always = on_always
@@ -167,6 +169,7 @@ class AgentView(AgentEvents):
         self.started = self.step_started = self.last_output = time.monotonic()
         self.activity.begin_turn()
         self.label, self.subject = "Thinking", ""
+        self.progress = ""
         self.model = ""
         # Everything the model wrote to the user in this turn.
         self.said: List[str] = []
@@ -383,8 +386,12 @@ class AgentView(AgentEvents):
     def stream(self, kind: str, fragment: str) -> None:
         if show_move(kind, fragment, self.notice):
             return
+        if kind == "progress":  # What a local model's server says now; not output, so no quiet.
+            self.progress = fragment
+            return
         now = self.last_output = time.monotonic()
         if kind == "start":
+            self.progress = ""
             if self.model and fragment != self.model:
                 self.notice(
                     t(
@@ -828,6 +835,12 @@ class AgentView(AgentEvents):
         return Decision(answer == "yes")
 
     async def approve(self, request: Approval) -> Decision:
+        decision = await self._decide(request)
+        if not decision.allowed:
+            self.refused = True  # The user said no to something in this request.
+        return decision
+
+    async def _decide(self, request: Approval) -> Decision:
         if request.kind == "edit" and self.screen.state.mode == "auto" and not request.asked_by:
             return Decision(True, always=True)  # Switched with Shift+Tab meanwhile.
         if request.kind in {"note", "note_removal"}:
@@ -843,7 +856,9 @@ class AgentView(AgentEvents):
                     self._change(change, limit=0)
             self._shown_change = True
             each = Option("each", t("Ask about each file"), key="f")
-            always = Option("always", t("Yes, and stop asking about edits"), "⇧Tab", key="a")
+            always = Option(
+                "always", t("Yes, and stop asking about edits"), "⇧Tab", key="a", widens=True
+            )
             return await self._approve_steps(request, yes, no, each, always, thing)
         if request.change is not None:
             # In full: nobody should approve lines they were not shown.
@@ -852,7 +867,9 @@ class AgentView(AgentEvents):
             else:
                 self._change(request.change, limit=0)
             self._shown_change = True
-            always = Option("always", t("Yes, and stop asking about edits"), "⇧Tab", key="a")
+            always = Option(
+                "always", t("Yes, and stop asking about edits"), "⇧Tab", key="a", widens=True
+            )
         else:
             command, _, meaning = request.detail.partition("\n")
             if request.kind == "command":
@@ -884,15 +901,18 @@ class AgentView(AgentEvents):
             if len(covered) > 40:
                 covered = t("exactly this")
             always = Option(
-                "always", t("Yes, always allow {what} in this project", what=covered), key="a"
+                "always",
+                t("Yes, always allow {what} in this project", what=covered),
+                key="a",
+                widens=True,
             )
             # Shorter trust for the same rule; what cannot be taken back is never kept.
             timed = []
             if request.remember and request.rule:
                 timed = [
-                    Option("hour", t("Yes, for an hour"), key="h"),
-                    Option("day", t("Yes, for a day"), key="d"),
-                    Option("chat", t("Yes, until Anka is closed"), key="c"),
+                    Option("hour", t("Yes, for an hour"), key="h", widens=True),
+                    Option("day", t("Yes, for a day"), key="d", widens=True),
+                    Option("chat", t("Yes, until Anka is closed"), key="c", widens=True),
                 ]
         if request.change is not None:
             title = t(f"{request.change.verb} {{subject}}?", subject=request.change.path)
@@ -917,10 +937,15 @@ class AgentView(AgentEvents):
         if not request.asked_by and (request.change is not None or request.remember):
             if request.change is not None and request.folder:
                 folder = t("Yes, and stop asking about files in {folder}", folder=request.folder)
-                longer.append(Option("folder", folder, key="f"))
+                longer.append(Option("folder", folder, key="f", widens=True))
             if request.wide:
                 longer.append(
-                    Option("wide", t("Yes, for 4 hours: every command in the sandbox"), key="s")
+                    Option(
+                        "wide",
+                        t("Yes, for 4 hours: every command in the sandbox"),
+                        key="s",
+                        widens=True,
+                    )
                 )
             if request.change is None:
                 longer += timed
@@ -929,30 +954,35 @@ class AgentView(AgentEvents):
         def unlisted(option: Option) -> Option:
             return replace(option, listed=False)
 
-        why = Option("why", t("No, and say why"), key="w", listed=not longer)
+        why = Option("why", t("No, and say why"), key="w", listed=not longer, takes_text=True)
         if longer:
-            short = [yes, Option("longer", t("Allow longer..."), key="l"), no]
+            short = [yes, Option("longer", t("Allow longer..."), key="l", reveals=True), no]
             first_list = [*short, *(unlisted(item) for item in longer), why]
             second_list = [*longer, unlisted(yes), unlisted(no), why]
         else:
             first_list = [yes, no, why]
             second_list = []
 
-        async def ask(options: Sequence[Option]) -> Optional[str]:
+        async def ask(options: Sequence[Option], selected: Optional[str] = None) -> Optional[str]:
+            picked = {"selected": selected} if selected else {}
             if self.QUIET and thing is not None:
-                return await self._question_with(title, options, request.kind, request.title, thing)
-            return await self._question(title, options, request.kind, request.title)
+                return await self._question_with(
+                    title, options, request.kind, request.title, thing, **picked
+                )
+            return await self._question(title, options, request.kind, request.title, **picked)
 
         answer = await ask(first_list)
         while answer == "longer":
-            answer = await ask(second_list)
+            # A key of a hidden choice opened this list: that choice is the one highlighted.
+            answer = await ask(second_list, self.screen.menu_highlight or None)
             if answer is None:  # Escape goes back to the short list.
                 answer = await ask(first_list)
         if answer == "always" and request.kind == "edit":
             self.on_always()
         if answer == "why":
             # The reason is the user's own words; the work goes on with it, unlike a plain no.
-            reason = await self.screen.ask_reason(
+            # Text typed at the question is the reason already; otherwise ask for it.
+            reason = self.screen.reply_text or await self.screen.ask_reason(
                 t("Why not? Type it and press Enter. Esc or an empty line stops here.")
             )
             self.step_started = self.last_output = time.monotonic()
@@ -981,19 +1011,21 @@ class AgentView(AgentEvents):
         kind: str,
         about: str,
         thing: Callable[[Console], None],
+        selected: Optional[str] = None,
     ) -> Optional[str]:
         """The sentence, then the thing, then the choices, all in the question's own region.
 
         The region is wiped when the user answers, so nothing is left to repeat. Only when it
         would leave less than EMPTY_ROWS rows of the screen is the thing printed as before.
         """
+        picked = {"selected": selected} if selected else {}
         picture = self._picture(
             lambda console: (console.print(Text(title, style="bold")), thing(console))
         )
         if picture.count("\n") + len(options) + MENU_ROWS <= self.screen.rows() - EMPTY_ROWS:
-            return await self._question("", options, kind, about, preamble=picture)
+            return await self._question("", options, kind, about, preamble=picture, **picked)
         thing(self.console)
-        return await self._question(title, options, kind, about)
+        return await self._question(title, options, kind, about, **picked)
 
     async def _approve_note(self, request: Approval) -> Decision:
         """Show a note in full and ask. Nothing here allows later notes without asking."""
@@ -1026,6 +1058,7 @@ class AgentView(AgentEvents):
         kind: str,
         about: str,
         preamble: str = "",
+        selected: Optional[str] = None,
     ) -> Optional[str]:
         self._flush_explored()
         self.console.print()
@@ -1033,7 +1066,7 @@ class AgentView(AgentEvents):
         telling = asyncio.ensure_future(self.on_waiting(kind, about)) if self.on_waiting else None
         try:
             return await self.screen.choose_async(
-                title, options, inline=self.QUIET, preamble=preamble
+                title, options, selected=selected, inline=self.QUIET, preamble=preamble
             )
         finally:
             if telling is not None:
@@ -1055,10 +1088,12 @@ class AgentView(AgentEvents):
         """Draw what the step in progress produced so far, if anything."""
         if self.QUIET:  # One line says what Anka does now; the rest is behind Ctrl+T and Ctrl+O.
             label = self.status().title
+            # A local model says what it does (reading, writing, where it runs); see local_progress.
+            shown = " · ".join(part for part in (self.progress, t(self.STOP_HINT)) if part)
             return Text.assemble(
                 ("● ", LOOK.accent),
                 (label, LOOK.muted),
-                (f"  {t(self.STOP_HINT)}" if self.STOP_HINT else "", LOOK.faint),
+                (f"  {shown}" if shown else "", LOOK.faint),
                 no_wrap=True,
                 overflow="ellipsis",
             )
@@ -1094,7 +1129,9 @@ class AgentView(AgentEvents):
         now = time.monotonic()
         details = [seconds_text(now - self.step_started), t(self.STOP_HINT)]
         quiet = now - self.last_output
-        if quiet > QUIET_SECONDS and self.label in {"Thinking", "Writing"}:
+        if self.progress and self.label in {"Thinking", "Writing"}:
+            details = [self.progress, t(self.STOP_HINT)]
+        elif quiet > QUIET_SECONDS and self.label in {"Thinking", "Writing"}:
             details = [
                 t("quiet for {seconds}s", seconds=f"{quiet:.0f}"),
                 t(self.STOP_HINT),

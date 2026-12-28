@@ -473,7 +473,7 @@ def denied_here(rule: str) -> Optional[str]:
     if any(rule in layer.rules.deny for layer in layers):
         from anka.cli.language import t  # Imported here: the language table is large.
 
-        what = {"publish": t("publishing")}.get(rule, rule)
+        what = {"publish": t("publishing"), "commit": t("committing")}.get(rule, rule)
         return t("A company or computer rule does not allow {what}.", what=what)
     return None
 

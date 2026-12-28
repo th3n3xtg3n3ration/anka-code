@@ -184,7 +184,18 @@ def test_a_pointer_event_keeps_only_its_known_fields(tmp_path: Path):
     }
     step = recorder.add("click", "https://example.org/", "", PNG, event)
     kept = step["event"]
-    assert set(kept) == {"kind", "x", "y", "width", "height", "name", "text", "at"}
+    assert set(kept) == {
+        "kind",
+        "x",
+        "y",
+        "width",
+        "height",
+        "name",
+        "text",
+        "at",
+        "from_x",
+        "from_y",
+    }
     assert kept["x"] == 12.5 and len(kept["text"]) == 200
     assert "secret" not in str(recorder.steps())
 

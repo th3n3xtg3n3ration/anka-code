@@ -25,6 +25,10 @@ YES_NO_ASKS = {"_confirmed", "_yes", "_yes_or_details"}
 ALLOWED = {
     "link_setup": "the remove branch of /link asks; a sentence reaches only install",
     "share_off": "/share off shares nothing and asks nothing; the share question is another branch",
+    **{
+        f"queue_{part}": "the question of /queue commit is another branch"
+        for part in ("add", "after", "cancel", "pause", "resume", "skip")
+    },
     "keep_first": "/keep first goes to the main folder and ends there; the keep question is another branch",
     "fork": "the copy asks once; a copy without files, or with files changed by hand, asks again: another consent",
     "knowledge_use": "/knowledge use asks once; /knowledge stop is the other branch",

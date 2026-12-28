@@ -100,7 +100,7 @@ async def stop(call: jobs.Call, run: str, approved: bool) -> Dict[str, Any]:
     return await jobs.stop(call, run, True)
 
 
-def _sentence(record: Dict[str, Any]) -> str:
+def sentence(record: Dict[str, Any]) -> str:
     """One job as a sentence for the window: its number, agent, project and state."""
     return t(
         "Job {run} · {agent} in {project} · {state}",
@@ -132,7 +132,7 @@ async def status(call: Optional[jobs.Call]) -> Dict[str, Any]:
             {
                 "run": str(r.get("run") or ""),
                 "state": r.get("state", ""),
-                "line": _sentence(r),
+                "line": sentence(r),
                 "given": bool(r.get("given")),
                 "answer": bool(r.get("answer")),
             }

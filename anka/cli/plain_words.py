@@ -9,14 +9,17 @@ name must be one word, so near misses such as "add a folder for tests" stay norm
 """
 
 import re
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
+
+from anka.cli import everyday_words
 
 END = r"[\s?.!]*"
 COLON = r":?\s*"
 PATH_LIKE = re.compile(r"^(?:/|~|\.{1,2}/|[A-Za-z]:[\\/]|\\\\)\S")
 ADDRESS = r"(https?://\S+)"
 MAY = re.compile(
-    r"todo|fixme|xxx|proposal|öneri|every-|skip|atla|task-|after|sonra|look for|folder|klas[öo]r|page|sayf|source|kaynak|remember|hatırla|know|biliyor|hakk[ıi]m|forget|sign|signed|giriş|oturum|log in|login|log me|hangi siteler|anka|stop|durdur|bırak|simulator|simülatör|folder|klas[öo]r|page|sayf|source|kaynak|remember|hatırla|know|biliyor|hakk[ıi]m|forget"
+    r"sign|signed|giriş|oturum|log in|login|log me|hangi siteler|anka|stop|durdur|bırak|simulator|simülatör|folder|klas[öo]r|page|sayf|source|kaynak|remember|hatırla|know|biliyor|hakk[ıi]m|forget|"
+    r"todo|fixme|xxx|proposal|öneri|every-|skip|atla|task-|after|sonra|look for|folder|klas[öo]r|page|sayf|source|kaynak|remember|hatırla|know|biliyor|hakk[ıi]m|forget"
     r"|unut|rule|kural|skill|beceri|overview|genel bak|guidance|yönerge|projects|projelerim|"
     r"bütün|tüm|search|ara|\bbug\b|hata|chang|new|değişti|yeni|setting|ayar|model|kiro|feedback"
     r"|geri bildirim|\blog\b|günlü[kğ]|plugin|eklenti|tool servers?|araç sunucu|web servis|web service"
@@ -80,6 +83,8 @@ SKIP_TR = re.compile(
 # A task that waits for another one: "<task> after task-…", or "task-…'den sonra <task>".
 AFTER_EN = re.compile(r"(.+?) after (task-[0-9a-f]{10})", re.I)
 AFTER_TR = re.compile(r"(task-[0-9a-f]{10})['’]?(?:den|dan|ten|tan) sonra (.+)", re.I)
+COMMIT_EN = re.compile(r"commit (task-[0-9a-f]{10})", re.I)
+COMMIT_TR = re.compile(r"(task-[0-9a-f]{10})['’]?[ıiuü]?\s*commit['’]?(?:le|la)", re.I)
 RESUME_EN = re.compile(r"resume (every-[0-9a-f]+)", re.I)
 RESUME_TR = re.compile(r"(every-[0-9a-f]+) (?:yeniden başlat|tekrar başlat)", re.I)
 LOOK_EN = re.compile(
@@ -490,6 +495,49 @@ SESSION_TALK = [
         "start",
     ),
     (re.compile(r"stop here|burada dur", re.I), "chat_handover_stop", "stop"),
+    # Another conversation for this work: "hand this to another conversation" carries the last
+    # request and what was done so far there; "ayrı bir konuşmada yap: ..." starts the words given.
+    (
+        re.compile(
+            r"(?:bu |şu )?(?:işi |bunu )?(?:başka|öbür|ayrı|farklı) bir (?:konuşmaya|oturuma) (?:ver|devret|aktar)",
+            re.I,
+        ),
+        "session_start",
+        "carry",
+    ),
+    (
+        re.compile(
+            r"(?:hand|give|pass|move) (?:this|it|that)(?: work| task)? (?:over )?to another (?:conversation|session)",
+            re.I,
+        ),
+        "session_start",
+        "carry",
+    ),
+    (
+        re.compile(
+            r"(?:bu |şu )?(?:işi |bunu )?(?:başka|öbür|ayrı|farklı) bir (?:konuşmada|oturumda) (?:yap|çalıştır|hallet)[:\s]+(\S.*)",
+            re.I,
+        ),
+        "session_start",
+        "start",
+    ),
+    (
+        re.compile(
+            r"(?:do|handle|run) (?:this|it|that) in (?:a )?(?:separate|another|different) (?:conversation|session)[:\s]+(\S.*)",
+            re.I,
+        ),
+        "session_start",
+        "start",
+    ),
+    # A new conversation that starts with its first request: "start a new conversation: ...".
+    (
+        re.compile(
+            r"(?:start|open) a new conversation[:\s]+(\S.*)|yeni (?:bir )?konuşma (?:aç|başlat)[:\s]+(\S.*)",
+            re.I,
+        ),
+        "new",
+        "words",
+    ),
     # Background sessions: the work is the rest of the sentence; its name is its first words.
     (
         re.compile(
@@ -721,6 +769,28 @@ BUILD_SHOW = re.compile(
 SHARE_SHOW = re.compile(r"show the shared changes|paylaşılan değişiklikleri göster", re.IGNORECASE)
 
 
+def pick_parts(text: str) -> Optional[List[Tuple[str, str]]]:
+    """Two wishes in one sentence ("How much did this cost? Then stop everything."): the console
+    action of each, in order, when every part is known by itself; else None, and the whole goes on."""
+    parts = everyday_words.split_parts(text)
+    if not parts:
+        return None
+    picks = [pick(part) for part in parts]
+    if any(found is None or found[0] in ("desk_open", "chat_handover_stop") for found in picks):
+        return None
+    return picks  # type: ignore[return-value]
+
+
+def beside(text: str) -> bool:
+    """Whether the sentence, or each of its two wishes, is a known answer that runs while the agent
+    works, such as the cost or what was stopped; it is not queued behind the work."""
+    picks = pick_parts(text)
+    if picks is None:
+        found = pick(text)
+        picks = [found] if found is not None else []
+    return bool(picks) and all(name in everyday_words.BESIDE for name, _ in picks)
+
+
 def pick(text: str) -> Optional[Tuple[str, str]]:
     """The console action and its argument for a plain sentence, or None for a normal request."""
     line = _clean(text)
@@ -742,32 +812,12 @@ def pick(text: str) -> Optional[Tuple[str, str]]:
         return "phone_stop", ""
     if PHONE_PAGE.fullmatch(line):
         return "phone", ""
+    # Everyday sentences with their own exact phrases (anka/cli/everyday_words.py), before the gate.
+    found = everyday_words.pick(text)
+    if found is not None:
+        return found
     if not MAY.search(text):
         return None
-    line = _clean(text)
-    found = LOOK_EN.fullmatch(line) or LOOK_TR.fullmatch(line)
-    if found:
-        return "always_look", f"every 1d {_first(found).strip()}"
-    if PROPOSALS.fullmatch(line):
-        return "always_proposals", ""
-    found = START_PROPOSAL.fullmatch(line)
-    if found:
-        return "always_start", next(group for group in found.groups() if group)
-    found = SKIP_EN.fullmatch(line)
-    if found:
-        return "queue_skip", f"{found[2]} {' '.join(found[1].replace(',', ' ').split())}"
-    found = SKIP_TR.fullmatch(line)
-    if found:
-        return "queue_skip", f"{found[1]} {' '.join(found[2].replace(',', ' ').split())}"
-    found = AFTER_EN.fullmatch(line)
-    if found:
-        return "queue_after", f"{found[2]} {found[1].strip()}"
-    found = AFTER_TR.fullmatch(line)
-    if found:
-        return "queue_after", f"{found[1]} {found[2].strip()}"
-    found = RESUME_EN.fullmatch(line) or RESUME_TR.fullmatch(line)
-    if found:
-        return "queue_resume", found[1]
     found = SHARE_USE.fullmatch(text.strip())
     if found:
         path = found.group(1) or found.group(2)
@@ -796,6 +846,33 @@ def pick(text: str) -> Optional[Tuple[str, str]]:
     for pattern, name, value in VOICE_RULES:
         if pattern.fullmatch(line):
             return name, value
+    line = _clean(text)
+    found = LOOK_EN.fullmatch(line) or LOOK_TR.fullmatch(line)
+    if found:
+        return "always_look", f"every 1d {_first(found).strip()}"
+    if PROPOSALS.fullmatch(line):
+        return "always_proposals", ""
+    found = START_PROPOSAL.fullmatch(line)
+    if found:
+        return "always_start", next(group for group in found.groups() if group)
+    found = SKIP_EN.fullmatch(line)
+    if found:
+        return "queue_skip", f"{found[2]} {' '.join(found[1].replace(',', ' ').split())}"
+    found = SKIP_TR.fullmatch(line)
+    if found:
+        return "queue_skip", f"{found[1]} {' '.join(found[2].replace(',', ' ').split())}"
+    found = COMMIT_EN.fullmatch(line) or COMMIT_TR.fullmatch(line)
+    if found:
+        return "queue_commit", found[1]
+    found = AFTER_EN.fullmatch(line)
+    if found:
+        return "queue_after", f"{found[2]} {found[1].strip()}"
+    found = AFTER_TR.fullmatch(line)
+    if found:
+        return "queue_after", f"{found[1]} {found[2].strip()}"
+    found = RESUME_EN.fullmatch(line) or RESUME_TR.fullmatch(line)
+    if found:
+        return "queue_resume", found[1]
     found = SOURCE_ADD.fullmatch(line)
     if found:
         value = _first(found)
@@ -956,16 +1033,20 @@ def pick(text: str) -> Optional[Tuple[str, str]]:
         return "audit", ""
     if COMPANY.fullmatch(line):
         return "company", ""
-    for pattern, name, _ in SESSION_TALK:
+    for pattern, name, value in SESSION_TALK:
         found = pattern.fullmatch(line)
         if found:
             groups = [group.strip() for group in found.groups() if group]
             if name == "chat_handover_stop":
                 return name, "stop"
             if (
+                value == "carry"
+            ):  # The work is the last request of this conversation, by the console.
+                return name, ""
+            if (
                 len(groups) == 1
                 and groups[0]
-                and name in ("session_start", "session_stop", "chat_handover", "session_all")
+                and name in ("session_start", "session_stop", "chat_handover", "session_all", "new")
             ):
                 return name, groups[0]
             if len(groups) == 2 and groups[0] and groups[1]:

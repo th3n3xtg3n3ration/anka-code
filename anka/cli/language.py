@@ -15,7 +15,7 @@ import subprocess
 import sys
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
 
 from anka.workspace import atomic_write, config_root
 
@@ -2547,6 +2547,7 @@ TURKISH: Dict[str, str] = {
     "No request is put aside": "Bir kenara konmuş bir istek yok",
     "Not kept: it looks like it holds a secret": "Saklanmadı: gizli bilgi içeriyor gibi görünüyor",
     "No, and say why": "Hayır, nedenini yaz",
+    "Enter sends this as your answer, Esc goes back to the choices": "Enter bunu cevabın olarak gönderir, Esc seçeneklere döner",
     "Why not? Type it and press Enter. Esc or an empty line stops here.": "Neden olmasın? Yaz ve Enter'a bas. Esc ya da boş satır burada durdurur.",
     "{name} is not attached: it may hold secrets": "{name} eklenmedi: gizli bilgi içerebilir",
     "{name} cannot be read as text": "{name} metin olarak okunamıyor",
@@ -3356,6 +3357,11 @@ TURKISH: Dict[str, str] = {
     "Using a skill": "Bir beceri kullanıyor",
     "Choosing a console command": "Konsol komutu seçiliyor",
     "Carry out {command}?": "{command} çalıştırılsın mı?",
+    "Start a new conversation?": "Yeni bir konuşma başlatılsın mı?",
+    "Take back the last change?": "Son değişiklik geri alınsın mı?",
+    "This conversation has no request yet to hand over": "Bu konuşmada devredilecek bir istek henüz yok",
+    "The last request was declined, so there is nothing to hand over": "Son istek reddedildi, devredilecek bir şey yok",
+    "Last in this conversation: {proof}": "Bu konuşmada son yapılan: {proof}",
     "No": "Hayır",
     "Nothing was done.": "Hiçbir şey yapılmadı.",
     "No, treat it as a normal request": "Hayır, normal bir istek olarak işle",
@@ -3583,6 +3589,21 @@ TURKISH: Dict[str, str] = {
     "No test file was changed": "Hiçbir test dosyası değişmedi",
     "Cost of the task: ${amount:.4f}": "Görevin maliyeti: ${amount:.4f}",
     "Cost of the task": "Görevin maliyeti",
+    "Stopped: {what}.": "Durduruldu: {what}.",
+    "the work": "iş",
+    "the loop": "döngü",
+    "one helper": "bir yardımcı",
+    "one watch": "bir izleme",
+    "{count} watches": "{count} izleme",
+    "one program": "bir program",
+    "one session": "bir oturum",
+    "{count} sessions": "{count} oturum",
+    "Nothing was running.": "Hiçbir şey çalışmıyordu.",
+    "One queued task waits in /queue; it is not stopped. /queue cancel NUMBER stops it.": "/queue içinde bekleyen bir görev var; o durdurulmadı. Onu durdurmak için /queue cancel NUMARA.",
+    "{count} queued tasks wait in /queue; they are not stopped. /queue cancel NUMBER stops one.": "/queue içinde bekleyen {count} görev var; onlar durdurulmadı. Birini durdurmak için /queue cancel NUMARA.",
+    "Jobs on another computer are not stopped here: /place cloud stop NUMBER does that.": "Başka bir bilgisayardaki işler burada durdurulmaz; onları /place cloud stop NUMARA durdurur.",
+    "free: it runs on this computer": "ücretsiz: bu bilgisayarda çalışıyor",
+    "Stop what this conversation runs: the work, the loop, watches, programs, helpers and sessions; deletes nothing": "Bu konuşmanın çalıştırdığı her şeyi durdur: iş, döngü, izlemeler, programlar, yardımcılar ve oturumlar; hiçbir şey silinmez",
     "A line is a number from 1": "Satır 1'den başlayan bir sayıdır",
     "There are too many comments; send them first": "Çok fazla yorum var; önce bunları gönder",
     "Only a comment that was not sent can be dropped": "Yalnızca gönderilmemiş bir yorum kaldırılabilir",
@@ -4827,10 +4848,121 @@ TURKISH: Dict[str, str] = {
     "The question is empty": "Soru boş",
     "This member has asked {limit} questions already": "Bu üye {limit} soruyu zaten sordu",
     "Job {run} · {agent} in {project} · {state}": "İş {run} · {project} projesinde {agent} · {state}",
+    "Your company's rules do not allow this: {what}": "Şirket kurallarınız bunu yapmaya izin vermiyor: {what}",
     "After this one": "Bunun ardından",
+    "Commit message: {message}": "Commit mesajı: {message}",
+    "Commit message": "Commit mesajı",
+    "Committed {hash}": "Commit edildi: {hash}",
+    "Only a task that succeeded can be committed": "Yalnızca başarıyla biten bir görev commit edilebilir",
+    "The task changed no files": "Görev hiçbir dosyayı değiştirmedi",
+    "The task named a file outside its folder: {name}": "Görev klasörü dışında bir dosya adı verdi: {name}",
+    "Those files have no changes to commit": "Bu dosyaların commit edilecek bir değişikliği yok",
+    "Nothing was committed: the commit needs your yes": "Hiçbir şey commit edilmedi: commit için onayın gerekir",
+    "What the task changed is not what you were shown: look at it again": "Görevin değiştirdikleri, gösterilenlerle aynı değil: bir daha bak",
+    "git could not run: {error}": "git çalıştırılamadı: {error}",
+    "git refused the commit": "git commit'i reddetti",
+    "Anka cannot tell which changes in these files the task made, so each file goes in whole: {files}": "Anka, bu dosyalardaki değişikliklerin hangisinin göreve ait olduğunu ayıramaz; bu yüzden her dosya tamamen girer: {files}",
+    "committing": "commit etme",
+    "Sent as job {job}. It runs on the place: /place in the console shows its state.": "{job} numaralı iş olarak gönderildi. Yerde çalışır; durumunu konsolda /place gösterir.",
     "Open the conversation first, then use the answer there": "Önce konuşmayı aç, sonra cevabı orada kullan",
+    "No places yet. Add one in the console with /place add NAME HOST.": "Henüz yer yok. Konsolda /place add AD SUNUCU ile bir tane ekle.",
+    "What should the place do?": "Yer ne yapsın?",
+    "Yes, send it": "Evet, gönder",
+    "Write what the place should do first": "Önce yerin ne yapacağını yaz",
+    "Nothing was sent: it needs your yes": "Hiçbir şey gönderilmedi: onayın gerekiyor",
+    "Ask again first: the files to send are not the ones you saw": "Önce yeniden sor: gönderilecek dosyalar gördüklerin değil",
+    "commit {task} with that message": "{task} bu mesajla commit edilsin",
+    "Committed": "Commit edildi",
+    "Commit these files": "Bu dosyaları commit et",
     "Queue it after": "Bunun ardına sıraya al",
     "What to do after it": "Bundan sonra ne yapılsın",
+    # Commit and pull request (anka/cli/save_work.py)
+    "A merge or a rebase is still in progress: finish it first.": "Bir birleştirme ya da yeniden temelleme hâlâ sürüyor: önce onu bitirin.",
+    "Anka opens requests on GitHub only, for now. This project is connected to {host}: open the request there yourself, after /commit saved the work.": "Şimdilik Anka istekleri yalnızca GitHub'da açabilir. Bu proje {host} adresine bağlı: işi /commit ile kaydettikten sonra isteği orada kendiniz açın.",
+    "Branch: {branch}": "Dal: {branch}",
+    "Change the message": "Mesajı değiştir",
+    "Done. Type /commit again to save your work.": "Tamam. İşinizi kaydetmek için /commit yazıp yeniden deneyin.",
+    "Everything that changed was left out, so nothing is saved.": "Değişenlerin tümü dışarıda bırakıldı, bu yüzden hiçbir şey kaydedilmez.",
+    "GitHub could not be reached: {error}": "GitHub'a ulaşılamadı: {error}",
+    "GitHub refused the request": "GitHub isteği kabul etmedi",
+    "Left out, {name}: {reason}": "Dışarıda bırakıldı, {name}: {reason}",
+    "Message: {message}": "Mesaj: {message}",
+    "Not sent: {error}": "Gönderilmedi: {error}",
+    "Nothing has changed since the last save.": "Son kayıttan bu yana hiçbir şey değişmedi.",
+    "Nothing new to send: every change is already in the online copy.": "Gönderilecek yeni bir şey yok: her değişiklik çevrimiçi kopyada zaten var.",
+    "Online copy: {remote} ({host})": "Çevrimiçi kopya: {remote} ({host})",
+    "Request opened: {url}": "İstek açıldı: {url}",
+    "Save": "Kaydet",
+    "Save these changes?": "Bu değişiklikler kaydedilsin mi?",
+    "Saved as {hash}: {message}": "{hash} olarak kaydedildi: {message}",
+    "Saved first, as {hash}: {message}": "Önce {hash} olarak kaydedildi: {message}",
+    "Sent to GitHub, but the request did not open: {error}. Type /pr again to open it.": "GitHub'a gönderildi, ama istek açılamadı: {error}. Açmak için /pr yazıp yeniden deneyin.",
+    "Sent to the open request: {url}": "Açık isteğe gönderildi: {url}",
+    "This folder is not a Git project yet. Make it one, so every save is kept?": "Bu klasör henüz bir Git projesi değil. Her kayıt saklansın diye proje yapılsın mı?",
+    "This project is not connected to an online copy yet. Create an empty project on GitHub, connect this folder to it, then type /pr again.": "Bu proje henüz çevrimiçi bir kopyaya bağlı değil. GitHub'da boş bir proje oluşturun, bu klasörü ona bağlayın, sonra /pr yazıp yeniden deneyin.",
+    "Title: {title}": "Başlık: {title}",
+    "To open a request, Anka needs GitHub's command-line tool signed in once. Install it from cli.github.com, run gh auth login, then type /pr again.": "İstek açmak için Anka'nın GitHub aracının bir kez oturum açmış olması gerekir. cli.github.com adresinden kurun, gh auth login komutunu çalıştırın, sonra /pr yazıp yeniden deneyin.",
+    "Type the new message:": "Yeni mesajı yazın:",
+    "What changed is not what you were shown: look at it again": "Değişenler size gösterilenlerle aynı değil: bir daha bakın",
+    "You had already staged files, so only those are saved: {count}": "Dosyaları zaten hazırlamıştınız, bu yüzden yalnızca onlar kaydedilir: {count}",
+    "it holds a key": "içinde bir anahtar var",
+    "it is build output": "derleme çıktısı",
+    "it is very large": "çok büyük",
+    "it may hold a secret": "gizli bilgi içerebilir",
+    "Writing the message…": "Mesaj yazılıyor…",
+    # Commit and pull request, second round (anka/cli/save_work.py)
+    "A file you staged is left out, so nothing is saved: {name}": "Hazırladığınız bir dosya dışarıda bırakıldı, bu yüzden hiçbir şey kaydedilmez: {name}",
+    "GitHub did not accept the sign-in. Sign in once with gh auth login, then type /pr again.": "GitHub oturumu kabul etmedi. gh auth login ile bir kez oturum açın, sonra /pr yazıp yeniden deneyin.",
+    "Not sent: {name}, because {reason}.": "Gönderilmedi: {name}, çünkü {reason}.",
+    "Only the staged part of these files is saved: {names}": "Yalnızca bu dosyaların hazırlanmış kısmı kaydedilir: {names}",
+    "Project: {target}": "Proje: {target}",
+    "Send it to GitHub and open a request? Everyone who can see {target} will see it there.": "GitHub'a gönderilip istek açılsın mı? {target} projesini görebilen herkes isteği orada görecek.",
+    "Send the new work to the open request {url}? Everyone who can see {target} will see it there.": "Yeni işler açık {url} isteğine gönderilsin mi? {target} projesini görebilen herkes bunu orada görecek.",
+    "Sending to GitHub…": "GitHub'a gönderiliyor…",
+    "Some staged files are outside this folder, so nothing is saved here: {names}": "Hazırlanmış bazı dosyalar bu klasörün dışında, bu yüzden burada hiçbir şey kaydedilmez: {names}",
+    "Stopped by you": "Sizin tarafınızdan durduruldu",
+    "The work is saved on branch {branch} on this computer only.": "İş yalnızca bu bilgisayarda, {branch} dalında kayıtlı.",
+    "The work is saved on branch {branch} on this computer.": "İş bu bilgisayarda {branch} dalında kayıtlı.",
+    "This project is a fork. The request goes to {target}, from your copy.": "Bu proje bir çatal (fork). İstek {target} projesine gider, sizin kopyanızdan.",
+    "git took too long and was stopped": "git çok uzun sürdü ve durduruldu",
+    "Saving": "Kaydediliyor",
+    "Sending": "Gönderiliyor",
+    "Anka says how. It downloads nothing.": "Anka nasıl yapılacağını söyler. Hiçbir şey indirmez.",
+    "Anka sends your text only to a model you choose here.": "Anka yazdığınızı yalnızca burada seçtiğiniz modele gönderir.",
+    "Anka shows the project's map. Your sentence stays in the box.": "Anka projenin haritasını gösterir. Cümleniz kutuda kalır.",
+    "Enter a key": "Bir anahtar gir",
+    "How should Anka go on?": "Anka nasıl devam etsin?",
+    "Look around without a model": "Model olmadan bir bakış at",
+    "No model is ready yet. Type a sentence and pick a way on, or see /login.": "Henüz hazır bir model yok. Bir cümle yazın ve devam yolunu seçin ya da /login bakın.",
+    "No model is ready: none is installed on this computer, and no key is saved.": "Hazır bir model yok: bu bilgisayarda kurulu model yok ve kayıtlı anahtar yok.",
+    "Free model: OpenRouter": "Ücretsiz model: OpenRouter",
+    "Use a model on this computer": "Bu bilgisayardaki bir modeli kullan",
+    "You type it hidden. It is kept on this computer only.": "Gizli olarak yazarsınız. Yalnızca bu bilgisayarda tutulur.",
+    "Your text goes to OpenRouter and its model partner. Free models only.": "Yazınız OpenRouter'a ve model ortağına gider. Yalnızca ücretsiz modeller.",
+    "Install Ollama from ollama.com and open it. In a terminal, run: ollama pull qwen3:4b. Then choose it with /model. Your sentence stays in the box until then.": "Ollama'yı ollama.com'dan kurup açın. Bir terminalde şunu çalıştırın: ollama pull qwen3:4b. Sonra /model ile seçin. Cümleniz o zamana kadar kutuda kalır.",
+    "the provider": "sağlayıcı",
+    "No model answered": "Model yanıt vermedi",
+    "none is ready: see /login or /model": "hazır olan yok: /login ya da /model bakın",
+    "No model is ready: the key for {provider} was refused.": "Hazır model yok: {provider} anahtarı reddedildi.",
+    "Ollama is not answering on this computer.": "Ollama bu bilgisayarda yanıt vermiyor.",
+    "Start Ollama, or choose another model with /model.": "Ollama'yı başlatın ya da /model ile başka bir model seçin.",
+    "Anka cannot reach {provider}.": "Anka {provider} sağlayıcısına ulaşamıyor.",
+    "Check the connection, or choose another model with /model.": "Bağlantıyı kontrol edin ya da /model ile başka bir model seçin.",
+    "The key for {provider} was refused. It is wrong or switched off.": "{provider} anahtarı reddedildi. Yanlış ya da kapalı.",
+    "{provider} does not allow this model for your key.": "{provider} bu modele bu anahtarla izin vermiyor.",
+    "Enter a new key with /login, or choose another model with /model.": "Yeni bir anahtarı /login ile girin ya da /model ile başka bir model seçin.",
+    "{provider} says there is no credit left on this account.": "{provider} bu hesapta kredi kalmadığını söylüyor.",
+    "Add credit on the provider's site, or choose another model with /model.": "Sağlayıcının sitesinden kredi ekleyin ya da /model ile başka bir model seçin.",
+    "{provider} says there are too many requests right now.": "{provider} şu an çok fazla istek olduğunu söylüyor.",
+    "Wait a minute and send again, or choose another model with /model.": "Bir dakika bekleyip yeniden gönderin ya da /model ile başka bir model seçin.",
+    "{provider} does not know the model {model}.": "{provider} {model} modelini tanımıyor.",
+    "Choose another model with /model.": "/model ile başka bir model seçin.",
+    "{model} is writing: {pieces} parts so far": "{model} yazıyor: şimdiye kadar {pieces} parça",
+    "{model} is loading into memory": "{model} belleğe yükleniyor",
+    "{model} is reading your request": "{model} isteğinizi okuyor",
+    "{model} runs on this computer and can be slow. {tail}": "{model} bu bilgisayarda çalışıyor, yavaş olabilir. {tail}",
+    "Earlier answers took about {seconds} s.": "Önceki yanıt yaklaşık {seconds} sn sürdü.",
+    "No earlier answer is known yet.": "Önceki süre bilinmiyor.",
 }
 
 
@@ -4905,7 +5037,8 @@ def _system_language() -> str:
     code = _known(next((name for name in names if name), ""))
     if code and code != "en":
         return code
-    if sys.platform == "darwin":  # Terminals often leave LANG at English there.
+    # Terminals often leave LANG at English or C: the computer's own language setting decides then.
+    if sys.platform == "darwin":
         try:
             languages = subprocess.run(
                 ["/usr/bin/defaults", "read", "-g", "AppleLanguages"],
@@ -4915,6 +5048,164 @@ def _system_language() -> str:
                 check=False,
             ).stdout
         except (OSError, subprocess.SubprocessError):
-            return "en"
-        return _known(languages.lstrip('( \n\t"')) or "en"
-    return "en"
+            return code or "en"
+        return _known(languages.lstrip('( \n\t"')) or code or "en"
+    if sys.platform == "win32":
+        return _windows_language() or code or "en"
+    return code or "en"
+
+
+# The primary language of a Windows display language (the low ten bits of its id).
+WINDOWS_PRIMARY = {
+    0x04: "zh",
+    0x07: "de",
+    0x09: "en",
+    0x0A: "es",
+    0x0C: "fr",
+    0x10: "it",
+    0x11: "ja",
+    0x12: "ko",
+    0x16: "pt",
+    0x19: "ru",
+    0x1F: "tr",
+}
+
+
+def _windows_language() -> str:
+    try:
+        import ctypes
+
+        lang_id = ctypes.windll.kernel32.GetUserDefaultUILanguage()  # type: ignore[attr-defined]
+    except (AttributeError, OSError):
+        return ""
+    return WINDOWS_PRIMARY.get(lang_id & 0x3FF, "")
+
+
+# The first sentence typed in another language: Anka offers once to switch to it. The offer's own
+# words are in that language, so that the person can read them whatever is shown now.
+SWITCH_OFFER: Dict[str, Tuple[str, str, str]] = {
+    "en": ("Switch Anka to English?", "Yes", "No"),
+    "tr": ("Anka Türkçe'ye geçsin mi?", "Evet", "Hayır"),
+    "de": ("Anka auf Deutsch umstellen?", "Ja", "Nein"),
+    "es": ("¿Cambiar Anka a español?", "Sí", "No"),
+    "fr": ("Passer Anka en français ?", "Oui", "Non"),
+    "it": ("Passare Anka all'italiano?", "Sì", "No"),
+    "pt": ("Mudar o Anka para português?", "Sim", "Não"),
+    "ru": ("Перевести Anka на русский?", "Да", "Нет"),
+    "zh": ("把 Anka 切换为简体中文？", "是", "否"),
+    "ja": ("Anka を日本語に切り替えますか？", "はい", "いいえ"),
+    "ko": ("Anka를 한국어로 바꿀까요?", "예", "아니요"),
+}
+
+# Words and letters that mark a language. A letter counts 2, a word 1; the Latin ones need 3.
+_MARKS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
+    "tr": (
+        "ğşı",
+        (
+            "bir",
+            "ve",
+            "bu",
+            "için",
+            "ne",
+            "nasıl",
+            "değil",
+            "ben",
+            "bana",
+            "mı",
+            "mi",
+            "proje",
+            "var",
+            "yok",
+            "merhaba",
+        ),
+    ),
+    "de": (
+        "äöüß",
+        (
+            "und",
+            "ich",
+            "nicht",
+            "ist",
+            "das",
+            "die",
+            "der",
+            "mit",
+            "für",
+            "bitte",
+            "kann",
+            "wie",
+            "hallo",
+        ),
+    ),
+    "es": (
+        "ñ¿¡",
+        ("que", "por", "para", "una", "los", "las", "cómo", "qué", "hola", "puedes", "el", "del"),
+    ),
+    "fr": (
+        "çèêàéù",
+        ("je", "les", "des", "est", "pour", "une", "que", "avec", "comment", "bonjour"),
+    ),
+    "it": (
+        "àèìòù",
+        ("che", "non", "sono", "per", "come", "della", "anche", "ciao", "cosa", "questo"),
+    ),
+    "pt": ("ãõ", ("não", "você", "uma", "com", "para", "como", "obrigado", "isso", "olá", "por")),
+    "en": (
+        "",
+        (
+            "the",
+            "and",
+            "is",
+            "to",
+            "how",
+            "what",
+            "please",
+            "can",
+            "you",
+            "my",
+            "this",
+            "with",
+            "hello",
+        ),
+    ),
+}
+_WORD = re.compile(r"[^\W\d_]+")
+_SCRIPTS = (
+    (re.compile(r"[\u3040-\u30ff]"), "ja"),  # Kana: Japanese, even with kanji.
+    (re.compile(r"[\uac00-\ud7af]"), "ko"),
+    (re.compile(r"[\u0400-\u04ff]"), "ru"),
+    (re.compile(r"[\u4e00-\u9fff]"), "zh"),
+)
+
+
+def guess(text: str) -> str:
+    """The supported language a sentence is clearly written in, or "" when it is not clear."""
+    for pattern, code in _SCRIPTS:
+        if pattern.search(text):
+            return code
+    lowered = text.lower()
+    words = _WORD.findall(lowered)
+    scores: Dict[str, int] = {}
+    for code, (letters, marks) in _MARKS.items():
+        score = sum(2 for letter in letters if letter in lowered)
+        score += sum(1 for word in words if word in marks)
+        scores[code] = score
+    best = max(scores, key=lambda code: scores[code])
+    runner_up = sorted(scores.values())[-2]
+    if scores[best] < 3 or scores[best] == runner_up:
+        return ""
+    return best
+
+
+def saved_choice() -> bool:
+    """Whether the person chose a language, so that Anka never changes it."""
+    return (config_root() / "language").is_file()
+
+
+def offer_asked() -> bool:
+    """Whether Anka already asked once whether to switch to the language of a typed sentence."""
+    return (config_root() / "language_offer").is_file()
+
+
+def mark_offer_asked() -> None:
+    atomic_write(config_root() / "language_offer", b"asked\n")

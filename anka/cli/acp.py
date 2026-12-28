@@ -1224,7 +1224,7 @@ class Server:
             raise Refused(INVALID_REQUEST, str(exc)) from exc
         except (jobs.CloudError, jobs.Broken) as exc:
             raise Refused(INVALID_REQUEST, str(exc)) from exc
-        return {"run": str(record.get("run") or ""), "line": jobs._line(record)}
+        return {"run": str(record.get("run") or ""), "line": lagari_service.sentence(record)}
 
     async def _lagari_stop(self, _number: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         session = self._session(params)
@@ -1236,7 +1236,7 @@ class Server:
             )
         except (lagari_service.Refused, jobs.CloudError, jobs.Broken) as exc:
             raise Refused(INVALID_REQUEST, str(exc)) from exc
-        return {"line": jobs._line(record)}
+        return {"line": lagari_service.sentence(record)}
 
     async def _lagari_here(self, _number: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         session = self._session(params)
