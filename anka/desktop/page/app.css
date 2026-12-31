@@ -994,11 +994,10 @@ code, pre { font-family: var(--mono); }
 .side-settings:hover, .side-settings[aria-expanded="true"] { color: var(--ink); background: var(--raise); }
 .side-settings svg { width: 18px; height: 18px; flex: none; }
 .docked .more-pop { top: auto; bottom: 56px; left: 12px; right: auto; width: 320px; z-index: 8; }
-.docked .sheet .sheet-title h2 { display: none; }
 .docked .bar-end .more, .docked .bar-end .pill { display: none; }
 .docked .app { grid-template-columns: 272px minmax(0, 1fr) clamp(380px, 34vw, 560px); }
 .side-tabs {
-  grid-column: 3; grid-row: 1; display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none;
+  grid-column: 3; grid-row: 1; display: flex; align-items: center; justify-content: flex-end; gap: 2px; overflow-x: auto; scrollbar-width: none;
   padding: 0 10px; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--bg);
 }
 .side-tabs::-webkit-scrollbar { display: none; }
@@ -1007,3 +1006,7 @@ code, pre { font-family: var(--mono); }
 .side-tabs .menu-item.on { color: var(--ink); background: var(--raise); font-weight: 600; }
 .docked .sheet { grid-row: 2; width: auto; }
 .docked #sheet-close { display: none; }
+.side-tabs .menu-item { width: 34px; height: 34px; min-height: 34px; padding: 0; display: grid; place-items: center; }
+.side-tabs .menu-item svg { width: 18px; height: 18px; display: block; }
+.side-tabs .menu-item.on { background: var(--raise); color: var(--ink); }
+.docked .sheet .sheet-head { border-top: 0; }

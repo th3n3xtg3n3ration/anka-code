@@ -129,12 +129,53 @@
       if (item && item.parentNode !== target) target.insertBefore(item, before)
     }
     $('side-tabs').hidden = !wide
+    iconTabs(wide)
     $('side-settings').hidden = !wide
     POP_BACK.more = wide ? 'side-settings' : 'more-button'
     const brand = $('side-brand')
     brand.hidden = !wide
     if (wide && !brand.childNodes.length) brand.append(mascot(), node('span', { text: document.title || 'Anka' }))
     if (wide && !state.sheet) state.sheet = 'page'
+  }
+  // On a wide window each view is a small icon at the top of the right column; its name shows on hover.
+  const TAB_ICONS = {
+    'changes-tab': 'M4 7h10M4 12h16M4 17h7M17 4v6M14 7h6',
+    'page-item': 'M3 5h18v14H3zM3 9h18M6.5 7h.01M9 7h.01',
+    'map-item': 'M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14',
+    'places-item': 'M3 7h6l2 2h10v10H3zM3 7V5h6l2 2',
+    'plugins-item': 'M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4',
+    'watch-item': 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+    'cloud-item': 'M7 18h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6 9a4.5 4.5 0 0 0 1 9z',
+  }
+  const tabIcon = (path) => {
+    const ns = 'http://www.w3.org/2000/svg'
+    const svg = document.createElementNS(ns, 'svg')
+    for (const [key, value] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false' })) svg.setAttribute(key, value)
+    const line = document.createElementNS(ns, 'path')
+    line.setAttribute('d', path)
+    svg.append(line)
+    return svg
+  }
+  const iconTabs = (wide) => {
+    for (const [id, path] of Object.entries(TAB_ICONS)) {
+      const item = $(id)
+      if (!item) continue
+      const key = item.dataset.key || item.dataset.t
+      item.dataset.key = key
+      if (wide) {
+        delete item.dataset.t
+        item.dataset.tl = key
+        item.setAttribute('aria-label', t(key))
+        item.title = t(key)
+        item.replaceChildren(tabIcon(path))
+      } else {
+        delete item.dataset.tl
+        item.removeAttribute('aria-label')
+        item.removeAttribute('title')
+        item.dataset.t = key
+        item.textContent = t(key)
+      }
+    }
   }
   const markTabs = () => {
     for (const [id, kind] of Object.entries(VIEW_TABS)) {
