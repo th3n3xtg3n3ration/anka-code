@@ -109,6 +109,28 @@
   }
 
   const mascot = () => $('mascot').content.firstElementChild.cloneNode(true)
+
+  // A wide window shows three parts side by side: the conversations at the left, the work in the
+  // middle, and an open sheet (changes, the browser, plugins, settings) as a panel at the right.
+  // A narrow window, and the second copy of a split, keep the one column with everything over it.
+  const WIDE = window.matchMedia('(min-width: 1100px)')
+  const docked = () => !inPane && WIDE.matches
+  // The views of the "…" menu: at the foot of the list while it stays at the left.
+  const VIEW_ITEMS = ['page-item', 'map-item', 'cloud-item', 'places-item', 'plugins-item', 'watch-item']
+  const placeViews = () => {
+    const wide = docked()
+    document.documentElement.classList.toggle('docked', wide)
+    const target = wide ? $('side-tools') : $('more-pop')
+    const before = wide ? null : $('split-item')
+    for (const id of VIEW_ITEMS) {
+      const item = $(id)
+      if (item && item.parentNode !== target) target.insertBefore(item, before)
+    }
+    $('side-tools').hidden = !wide
+    const brand = $('side-brand')
+    brand.hidden = !wide
+    if (wide && !brand.childNodes.length) brand.append(mascot(), node('span', { text: document.title || 'Anka' }))
+  }
   const money = (value) =>
     new Intl.NumberFormat(state.language, {
       style: 'currency',
@@ -3314,6 +3336,11 @@
     if (back && was) $(POP_BACK[was]).focus()
   }
   const togglePop = (name) => {
+    if (name === 'list' && docked()) {
+      state.pop = ''
+      render()
+      return $('find').focus()
+    }
     if (state.pop === name) return closePop()
     state.sheet = ''
     state.pop = name
@@ -3928,8 +3955,9 @@
       watchStop()
       watchUnbeat(state.watch)
     }
-    $('scrim').hidden = !sheet
+    $('scrim').hidden = !sheet || docked()
     $('aside').hidden = !sheet
+    $('aside').setAttribute('aria-modal', String(!docked()))
     $('models').hidden = sheet !== 'models'
     $('aside-body').hidden = !sheet || sheet === 'models'
     $('aside-note').textContent = ''
@@ -4321,9 +4349,10 @@
     renderPill()
     renderMore()
     renderRow()
-    $('title-button').setAttribute('aria-expanded', String(state.pop === 'list'))
+    $('title-button').setAttribute('aria-expanded', String(state.pop === 'list' || docked()))
     $('more-button').setAttribute('aria-expanded', String(state.pop === 'more'))
-    $('list-pop').hidden = state.pop !== 'list'
+    $('list-pop').hidden = state.pop !== 'list' && !docked()
+    $('list-pop').setAttribute('role', docked() ? 'navigation' : 'dialog')
     $('more-pop').hidden = state.pop !== 'more'
     const sel = state.selected
     if (!state.projects.length) {
@@ -5229,6 +5258,12 @@
   $('split-item').addEventListener('click', () => { closePop(false); togglePane() })
 
   const boot = async () => {
+    placeViews()
+    WIDE.addEventListener('change', () => {
+      placeViews()
+      if (docked() && state.pop === 'list') state.pop = ''
+      render()
+    })
     const ready = await Promise.race([bridge(), pause(8000).then(() => false)])
     if (!ready) {
       banner(t('no_bridge'))
@@ -5456,7 +5491,7 @@
       else if (state.convMenu) closeConvMenu()
       else if (state.pop) closePop()
       else if (state.rowPop) closeRowPop()
-    } else if (event.key === 'Tab' && state.sheet) {
+    } else if (event.key === 'Tab' && state.sheet && !docked()) {
       keepFocusInSheet(event)
     }
   })

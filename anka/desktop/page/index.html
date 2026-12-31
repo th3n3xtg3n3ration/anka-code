@@ -27,6 +27,7 @@
 </div>
 </header>
 <section class="pop list-pop" id="list-pop" role="dialog" aria-labelledby="title-button" hidden>
+<p class="side-brand" id="side-brand" hidden></p>
 <input type="search" id="find" data-tp="find_placeholder" autocomplete="off">
 <ul class="find-results" id="find-results" hidden></ul>
 <p class="find-none" id="find-empty" hidden></p>
@@ -35,6 +36,8 @@
 <button type="button" class="menu-item" id="new-job" data-t="new_job"></button>
 <button type="button" class="menu-item" id="open-folder" data-t="open_folder"></button>
 </div>
+<!-- On a wide window the list stays at the left, and the views of the "…" menu move to its foot. -->
+<nav class="side-tools" id="side-tools" hidden></nav>
 </section>
 <section class="pop more-pop" id="more-pop" role="dialog" data-tl="more" hidden>
 <div class="menu-row look" role="group" aria-labelledby="look-label">

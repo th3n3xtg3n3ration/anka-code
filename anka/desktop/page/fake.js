@@ -398,6 +398,7 @@
           },
         }
       }
+      if (name === 'earlier_conversations') return { ok: true, conversations: [], more: false }
       if (name === 'open_conversation') return { ok: true, conversation: { id: args.session, title: args.title, state: 'idle' } }
       return { ok: true } // Every other call the page makes is answered, so no error shows in the pictures.
     },
