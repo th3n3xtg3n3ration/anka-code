@@ -1110,3 +1110,40 @@ code, pre { font-family: var(--mono); }
 .strip-changes .del { color: var(--del); }
 .strip-go { color: var(--ink); font-weight: 500; padding-left: 8px; border-left: 1px solid var(--line); }
 .bar-icon[aria-pressed="true"] { background: var(--panel); color: var(--ink); }
+
+/* The right column's overview: a few soft cards, one bar per changed file, one dot per agent. */
+.ov { display: flex; flex-direction: column; gap: 14px; padding: 8px 16px 24px; }
+.ov-card { background: var(--code); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+.ov-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 6px; }
+.ov-head h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+.ov-sum { display: inline-flex; gap: 8px; font-size: 12px; color: var(--sub); }
+.ov-sum .add { color: var(--add); } .ov-sum .del { color: var(--del); }
+.ov-file { display: flex; align-items: center; gap: 12px; border: 0; background: none; padding: 6px 0; font: inherit; text-align: left; cursor: pointer; color: var(--ink); }
+.ov-name { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 14px; }
+.ov-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-dir { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-bar { display: inline-flex; gap: 2px; width: 130px; justify-content: flex-end; }
+.ov-add, .ov-del { height: 6px; border-radius: 3px; }
+.ov-add { background: var(--add); } .ov-del { background: var(--del); }
+.ov-link { align-self: flex-start; margin-top: 6px; border: 0; background: none; padding: 0; font: inherit; font-size: 13px; color: var(--sub); cursor: pointer; }
+.ov-link:hover { color: var(--ink); }
+.ov-ask { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 6px; display: flex; flex-direction: column; gap: 4px; }
+.ov-ask .board-from { margin: 0; font-size: 12px; color: var(--muted); }
+.ov-ask .board-text { margin: 0; font-size: 14px; }
+.ov-ask .board-actions { display: flex; gap: 6px; margin-top: 4px; }
+.ov-ask .btn, .ov .btn { min-height: 26px; padding: 0 10px; border-radius: 6px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.ov .btn.quiet { border: 0; background: none; color: var(--sub); text-decoration: none; padding: 0 8px; }
+.ov .btn.quiet:hover { background: var(--bg); color: var(--ink); }
+.ov-row { display: flex; align-items: center; gap: 10px; min-height: 34px; }
+.ov-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.ov-agent[data-status="running"] .ov-dot, .ov-agent[data-status="queued"] .ov-dot { background: var(--yellow); box-shadow: 0 0 0 3px color-mix(in srgb, var(--yellow) 30%, transparent); }
+.ov-agent[data-status="succeeded"] .ov-dot { background: var(--add); }
+.ov-agent[data-status="failed"] .ov-dot { background: var(--del); }
+.ov-title { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-state { font-size: 12px; color: var(--muted); }
+.ov-more { border: 0; background: none; color: var(--muted); width: 26px; height: 26px; border-radius: 6px; cursor: pointer; font-size: 16px; line-height: 1; }
+.ov-more:hover, .ov-more[aria-expanded="true"] { background: var(--bg); color: var(--ink); }
+.ov-extra { padding: 4px 0 8px 18px; }
+.ov-note { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.ov-from { font-size: 12px; color: var(--muted); }
+.ov-empty { margin: 24px 8px; color: var(--muted); font-size: 14px; }

@@ -37,7 +37,8 @@
     boardCommit: null, // the commit of a finished task being shown: {task, proposal, error}
     boardCommitted: {}, // finished task -> the short hash of the commit made from this window
     scrollEnd: false, // the next draw of the conversation scrolls to its end
-    boardOpen: false, // on a narrow window, the board's cards shown under its one line
+    boardOpen: false,
+    boardMore: null, // the agent row whose 'More options' is open in the right column // on a narrow window, the board's cards shown under its one line
     queued: {}, // conversation id -> {text, files}: written while Anka works, sent when it is done
     planOpen: false, // the plan card of a new job is shown
     appearance: 'system', // 'system', 'dark' or 'light': the user's own setting
@@ -119,7 +120,7 @@
   const docked = () => !inPane && WIDE.matches
   // A wide window keeps the list at the left, with the look, settings and usage at its foot,
   // and the views of the "…" menu as tabs over the right column.
-  const VIEW_TABS = { 'page-item': 'page', 'map-item': 'map', 'places-item': 'places', 'plugins-item': 'plugins', 'watch-item': 'watch', 'cloud-item': 'cloud' }
+  const VIEW_TABS = { 'overview-item': 'sessions', 'page-item': 'page', 'map-item': 'map', 'places-item': 'places', 'plugins-item': 'plugins', 'watch-item': 'watch', 'cloud-item': 'cloud' }
   const placeViews = () => {
     const wide = docked()
     document.documentElement.classList.toggle('docked', wide)
@@ -137,13 +138,14 @@
     const brand = $('side-brand')
     brand.hidden = !wide
     if (wide && !brand.childNodes.length) brand.append(mascot(), node('span', { text: document.title || 'Anka' }))
-    if (wide && !state.sheet) state.sheet = 'page'
+    if (wide && !state.sheet) state.sheet = 'sessions'
     renderBoard()
     renderPill()
   }
   // On a wide window the views of the right column are small icons at its top; what belongs to the
   // conversation (its changes, the split) stays at the top right of the middle column.
   const TAB_ICONS = {
+    'overview-item': 'M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z',
     'page-item': 'M3 5h18v14H3zM3 9h18M6.5 7h.01M9 7h.01',
     'map-item': 'M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14',
     'places-item': 'M3 7h6l2 2h10v10H3zM3 7V5h6l2 2',
@@ -3247,8 +3249,9 @@
       node('span', { class: 'del', text: `\u2212${changes.removed || 0}` }),
     )
     pill.setAttribute('aria-expanded', String(state.sheet === 'changes'))
+    if (state.sheet === 'sessions' && docked()) $('aside-body').replaceChildren(overview())
     const strip = $('strip-changes')
-    strip.hidden = !files.length || !docked()
+    strip.hidden = !files.length || !docked() || (!sideOff('right') && state.sheet === 'sessions')
     strip.setAttribute('aria-expanded', String(state.sheet === 'changes'))
     strip.replaceChildren(
       node('span', { text: counted(files.length, 'count_file', 'count_files') }),
@@ -3312,6 +3315,7 @@
     $('queue-line').hidden = !queue
     $('cost-line').textContent = state.projects.length ? t('spent_today', { amount: money(cost) }) : ''
     $('page-item').hidden = !sel
+    $('overview-item').hidden = !(sel && sel.kind === 'conversation')
     $('watch-item').hidden = !(sel && sel.kind === 'conversation')
     $('map-item').hidden = !state.projects.length
     $('cloud-item').hidden = !(state.cloud[currentRoot()] && state.cloud[currentRoot()].status && state.cloud[currentRoot()].status.connected)
@@ -4072,10 +4076,10 @@
       $('undo').hidden = true
       drawModels()
     } else if (sheet === 'sessions') {
-      $('aside-title').textContent = t('board_title')
+      $('aside-title').textContent = t('this_conversation')
       $('aside-sub').textContent = ''
       $('undo').hidden = true
-      if (state.board) $('aside-body').replaceChildren(boardPanel(state.board))
+      $('aside-body').replaceChildren(overview())
     } else if (sheet === 'page') {
       $('aside-title').textContent = t('point_title')
       $('aside-sub').textContent = ''
@@ -4451,22 +4455,96 @@
       'aria-controls': wide ? 'aside' : undefined,
       onclick: () => {
         if (!docked()) { state.boardOpen = !state.boardOpen; return renderBoard() }
-        if (state.sheet === 'sessions') { state.sheet = 'page'; render() } else openSheet('sessions', line)
+        if (state.sheet !== 'sessions') openSheet('sessions', line)
       },
     }, node('span', { class: 'board-dot', 'aria-hidden': 'true' }), node('span', { text: parts.join(' · ') }))
-    box.hidden = cards.length === 0
+    // When the right column already shows this conversation, the line would only repeat it.
+    const shown = wide && !sideOff('right') && state.sheet === 'sessions'
+    box.hidden = cards.length === 0 || shown
     chat.replaceChildren()
     chat.hidden = true
     if (wide) {
       box.replaceChildren(line)
       // On a wide window they open in the right column, as Kiro shows its side panel: a few plain groups.
-      if (state.sheet === 'sessions') $('aside-body').replaceChildren(boardPanel(data))
+      if (state.sheet === 'sessions') $('aside-body').replaceChildren(overview())
     } else {
       box.replaceChildren(line, open ? node('div', { class: 'board-list' }, ...cards) : '')
     }
   }
   const boardGroup = (title, items) =>
     items.length ? node('section', { class: 'board-group' }, node('h3', { class: 'board-head', text: title }), ...items) : ''
+  // The right column's first view, after Claude Code's session rail and Kiro's side panel: this
+  // conversation at a glance. One card for the files it changed, with a bar for each; one for the
+  // agents it started, with a dot for each. A row shows the one step that fits its state; the rest
+  // wait behind its "More options".
+  const fileBar = (added, removed, most) => {
+    const width = (count) => `${Math.max(count ? 3 : 0, Math.round((count / Math.max(most, 1)) * 64))}px`
+    return node('span', { class: 'ov-bar', 'aria-hidden': 'true' },
+      node('span', { class: 'ov-add', style: `width:${width(added)}` }),
+      node('span', { class: 'ov-del', style: `width:${width(removed)}` }))
+  }
+  const overview = () => {
+    const changes = project(currentRoot()).changes || {}
+    const files = changes.files || []
+    const data = state.board && boardKey() && state.board.session === boardKey().session ? state.board : null
+    const cards = []
+    if (files.length) {
+      const most = Math.max(...files.map((file) => (file.added || 0) + (file.removed || 0)))
+      cards.push(node('section', { class: 'ov-card' },
+        node('div', { class: 'ov-head' },
+          node('h3', { text: t('changes') }),
+          node('span', { class: 'ov-sum' },
+            node('span', { text: counted(files.length, 'count_file', 'count_files') }),
+            node('span', { class: 'add', text: `+${changes.added || 0}` }),
+            node('span', { class: 'del', text: `\u2212${changes.removed || 0}` }))),
+        ...files.map((file) => {
+          const path = file.path || ''
+          const cut = path.lastIndexOf('/')
+          return node('button', { type: 'button', class: 'ov-file', onclick: () => openSheet('changes', $('overview-item')) },
+            node('span', { class: 'ov-name' }, node('span', { text: path.slice(cut + 1) }), cut > 0 ? node('span', { class: 'ov-dir', text: path.slice(0, cut) }) : ''),
+            fileBar(file.added || 0, file.removed || 0, most))
+        }),
+        node('button', { type: 'button', class: 'ov-link', text: t('overview_all'), onclick: () => openSheet('changes', $('overview-item')) })))
+    }
+    if (data && (data.work.length || data.started.length || data.cards.length)) {
+      const asks = data.work.map((item) => {
+        const card = workCard(item)
+        card.className = 'ov-ask'
+        return card
+      })
+      const agents = data.started.map((item) => {
+        const more = state.boardMore === item.id
+        const main = ['queued', 'running'].includes(item.status)
+          ? node('button', { type: 'button', class: 'btn quiet', onclick: async () => { await call('session_stop', { ...boardKey(), task: item.id }); await loadBoard() } }, t('board_stop'))
+          : item.status === 'succeeded' && !state.boardCommitted[item.id] && !(state.boardCommit && state.boardCommit.task === item.id)
+            ? node('button', { type: 'button', class: 'btn quiet', onclick: async () => {
+                const answer = await call('session_commit_check', { ...boardKey(), task: item.id })
+                state.boardCommit = answer.ok ? { task: item.id, proposal: answer.proposal, error: '' } : { task: item.id, proposal: null, error: answer.error }
+                renderBoard()
+              } }, t('board_commit'))
+            : ''
+        return node('div', { class: 'ov-agent', 'data-status': item.status },
+          node('div', { class: 'ov-row' },
+            node('span', { class: 'ov-dot', 'aria-hidden': 'true' }),
+            node('span', { class: 'ov-title', text: item.title }),
+            node('span', { class: 'ov-state', text: boardStatus(item.status) }),
+            main,
+            item.status === 'gone' ? '' : node('button', {
+              type: 'button', class: 'ov-more', 'aria-label': t('more'), title: t('more'), 'aria-expanded': String(more),
+              onclick: () => { state.boardMore = more ? null : item.id; renderBoard() },
+            }, '\u22ef')),
+          more ? node('div', { class: 'ov-extra' }, afterRow(item)) : '',
+          state.boardCommit && state.boardCommit.task === item.id || state.boardCommitted[item.id] ? node('div', { class: 'ov-extra' }, commitRow(item)) : '')
+      })
+      const notes = data.cards.map((card) => node('p', { class: 'ov-note' },
+        node('span', { class: 'ov-from', text: card.label || t('board_program') }), node('span', { text: card.text })))
+      cards.push(node('section', { class: 'ov-card' },
+        node('div', { class: 'ov-head' }, node('h3', { text: t('overview_agents') })),
+        ...asks, ...agents, ...notes))
+    }
+    if (!cards.length) cards.push(node('p', { class: 'ov-empty', text: t('overview_empty') }))
+    return node('div', { class: 'ov' }, ...cards)
+  }
   const boardPanel = (data) =>
     node('div', { class: 'board-panel' },
       boardGroup(t('board_requests'), data.work.map(workCard)),
@@ -5486,6 +5564,7 @@
     openFolder()
   })
   $('page-item').addEventListener('click', () => openSheet('page', $('more-button')))
+  $('overview-item').addEventListener('click', () => openSheet('sessions', $('more-button')))
   $('map-item').addEventListener('click', () => openSheet('map', $('more-button')))
   $('cloud-item').addEventListener('click', () => { refreshCloud(currentRoot()); openSheet('cloud', $('more-button')) })
   $('places-item').addEventListener('click', () => {
@@ -5636,7 +5715,7 @@
   $('left-toggle').addEventListener('click', () => setSide('left', sideOff('left')))
   $('right-toggle').addEventListener('click', () => {
     setSide('right', sideOff('right'))
-    if (!sideOff('right') && !state.sheet) state.sheet = 'page'
+    if (!sideOff('right') && !state.sheet) state.sheet = 'sessions'
     render()
   })
   $('chat-split').addEventListener('click', () => { closePop(false); togglePane() })
