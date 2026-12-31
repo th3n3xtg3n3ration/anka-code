@@ -145,6 +145,7 @@ from anka.agent.symbols import (
     MAX_USES,
     WORD,
     CodeMap,
+    Vectors,
     changed_symbols,
 )
 from anka.agent.typecheck import CHECK_SECONDS, Checker, detect
@@ -153,6 +154,7 @@ from anka.agent.websearch import SearchError, WebSearch
 from anka.cli import actions
 from anka.cli import other as console_other
 from anka.cli.config.manager import ConfigError, ConfigManager
+from anka.cli.credentials import CredentialManager
 from anka.cli.language import t
 from anka.company import audit
 from anka.conversation import talk_tools
@@ -186,6 +188,7 @@ from anka.execution.parking import ParkRequested, action, edit_action, refusal_h
 from anka.execution.process import GIT
 from anka.execution.toolchains import build_environment
 from anka.execution.validation import ValidationStatus, WorkspaceValidator
+from anka.models.adapters.local_ollama import embed_texts, local_embedding_model
 from anka.private_files import never_written
 from anka.screen.privacy import clean_text, redact
 from anka.workspace import config_root, resolve_workspace_path
@@ -776,6 +779,8 @@ class Toolbox(WorkspaceTools):
         # What the sub-agents of this session changed in their copies, for apply_delegated.
         self.subagents: Optional[SubAgentLedger] = None
         self.code_map = CodeMap(self.root_path, keep=True)
+        self._embedding: Optional[Tuple[str, ...]] = None  # Looked up at the first search.
+        self._vectors: Dict[str, Vectors] = {}
         # What this folder is a copy of, if it is one.
         self.project: Optional[Path] = None
         # Hosts for commands with network access, and whether unattended runs may use them;
@@ -1554,7 +1559,10 @@ class Toolbox(WorkspaceTools):
     async def _tool_code_map(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         symbol = str(args.get("symbol") or "").strip()
         path = str(args.get("path") or "").strip()
+        about = str(args.get("about") or "").strip()[:500]
         files = self._mapped()
+        if about and not symbol:
+            return await asyncio.to_thread(self._code_about, about, files)
         if symbol:
             defined, uses = await asyncio.to_thread(self.code_map.find, symbol, files)
             if not defined and not uses:
@@ -1583,6 +1591,45 @@ class Toolbox(WorkspaceTools):
             "\n".join(lines) or "No definitions found; use list_files.",
             note=_count(len(lines), "line"),
         )
+
+    def _code_about(self, about: str, files: List[str]) -> ToolOutcome:
+        """The definitions that fit a description: by meaning with a local embedding model in
+        Ollama on this computer, by words otherwise. Nothing is sent anywhere else."""
+        embedder = self._embedder()
+        embed = vectors = None
+        if embedder is not None:
+            model, host = embedder
+            vectors = self._vectors.get(model) or Vectors(self.root_path, model)
+            self._vectors[model] = vectors
+
+            def embed(texts: List[str]) -> List[List[float]]:
+                return embed_texts(model, texts, host=host)
+
+        lines, by_meaning = self.code_map.about(about, files, embed=embed, vectors=vectors)
+        if not lines:
+            return ToolOutcome(
+                f"Nothing in the code fits: {about}. Try other words, or search.",
+                note="0 matches",
+            )
+        how = "by meaning" if by_meaning else "by words; read them before you rely on them"
+        return ToolOutcome(
+            f"Definitions that fit, best first ({how}):\n" + "\n".join(lines),
+            note=_count(len(lines), "match", "matches"),
+        )
+
+    def _embedder(self) -> Optional[Tuple[str, str]]:
+        """A local embedding model and its host, looked up once; only Ollama on this computer."""
+        if self._embedding is None:
+            found: Tuple[str, ...] = ()
+            try:
+                host = CredentialManager().load_credentials().ollama_host
+                if urlsplit(host).hostname in ("localhost", "127.0.0.1", "::1"):
+                    model = local_embedding_model(host, timeout=2.0)
+                    found = (model, host) if model else ()
+            except Exception:  # No model is a fine answer: words are compared then.
+                pass
+            self._embedding = found
+        return (self._embedding[0], self._embedding[1]) if self._embedding else None
 
     async def _code_lookup(self, args: Dict[str, Any], _turn: TurnContext) -> ToolOutcome:
         action = str(args.get("action") or "").strip()

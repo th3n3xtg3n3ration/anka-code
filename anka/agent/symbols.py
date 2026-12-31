@@ -9,11 +9,12 @@ import functools
 import hashlib
 import json
 import logging
+import math
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, FrozenSet, List, Optional, Pattern, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Pattern, Sequence, Set, Tuple
 
 from anka.execution.changes import is_test_file
 from anka.workspace import atomic_write, config_root
@@ -37,6 +38,11 @@ WORDS = re.compile(r"[^\W\d_]\w*")
 # read every file again. Only files whose time and size are the same are taken from it.
 KEPT_VERSION = 1
 MAX_KEPT_BYTES = 64_000_000
+# Finding code by what it does: the definitions shown, and how many new ones a model is
+# asked to read in one search (the rest are read in later searches).
+ABOUT_LINES = 15
+ABOUT_NEW_VECTORS = 3_000
+ABOUT_BATCH = 128
 NAME_PARTS = re.compile(r"_|(?<=[a-z])(?=[A-Z])")
 # Words that name nothing in particular, in English and Turkish.
 COMMON_WORDS = frozenset(
@@ -367,6 +373,95 @@ class CodeMap:
             size += cost
         return lines
 
+    def about(
+        self,
+        words: str,
+        files: Sequence[str],
+        embed: Optional[Callable[[List[str]], List[List[float]]]] = None,
+        vectors: Optional[Vectors] = None,
+        limit: int = ABOUT_LINES,
+    ) -> Tuple[List[str], bool]:
+        """Return "path:line: signature" for the definitions that fit a description, best first,
+        and whether a local model compared their meaning (else their words were compared).
+
+        Words count by how rare they are in the project; a word of the description that is in
+        a definition's name or path counts most, one only in its file counts a little.
+        """
+        wanted = {_stem(word.casefold()) for word in WORDS.findall(words)}
+        wanted = {word for word in wanted if len(word) >= 3 and word not in COMMON_WORDS}
+        known = self._load(files)
+        chunks: List[Tuple[str, Symbol, str]] = [
+            (relative, symbol, _chunk(relative, symbol))
+            for relative, item in known.items()
+            for symbol in item.symbols
+            if symbol.depth <= 1
+        ]
+        if not chunks:
+            return [], False
+        stems = {
+            relative: {_stem(word.casefold()) for word in item.words}
+            for relative, item in known.items()
+        }
+        holding: Counter = Counter(word for found in stems.values() for word in found & wanted)
+        rarity = {word: math.log(1 + len(known) / (1 + holding[word])) for word in wanted}
+        scores: Dict[int, float] = {}
+        for index, (relative, symbol, _text) in enumerate(chunks):
+            own = {_stem(part) for part in _parts(symbol.name)}
+            own |= {
+                _stem(part)
+                for piece in PurePosixPath(relative).parts
+                for part in _parts(PurePosixPath(piece).stem)
+            }
+            score = sum(rarity[word] for word in wanted & own)
+            # notification and notify: one root, so a part of the credit.
+            prefixes = {part[:5] for part in own if len(part) >= 5}
+            score += 0.6 * sum(
+                rarity[word] for word in wanted - own if len(word) >= 5 and word[:5] in prefixes
+            )
+            score += 0.25 * sum(rarity[word] for word in (wanted - own) & stems[relative])
+            if score and is_test_file(relative):
+                score *= 0.5  # A test's long name holds many words; the code it tests comes first.
+            if score:
+                scores[index] = score
+        meaning = False
+        if embed is not None and vectors is not None:
+            try:
+                missing = [
+                    text for _r, _s, text in chunks if Vectors.key(text) not in vectors.known
+                ]
+                missing = missing[:ABOUT_NEW_VECTORS]
+                for start in range(0, len(missing), ABOUT_BATCH):
+                    batch = missing[start : start + ABOUT_BATCH]
+                    for text, vector in zip(batch, embed(batch)):
+                        vectors.known[Vectors.key(text)] = vector
+                query = embed([words])[0]
+                top = max(scores.values(), default=0.0) or 1.0
+                closeness = {}
+                for index, (_r, _s, text) in enumerate(chunks):
+                    vector = vectors.known.get(Vectors.key(text))
+                    if vector is not None:
+                        closeness[index] = _cosine(query, vector)
+                if closeness:
+                    # Meaning leads; the words still lift a definition that names what was asked.
+                    scores = {
+                        index: closeness.get(index, 0.0) + 0.15 * scores.get(index, 0.0) / top
+                        for index in set(closeness) | set(scores)
+                    }
+                    meaning = True
+                vectors.save({Vectors.key(text) for _r, _s, text in chunks})
+            except (OSError, ValueError, TypeError, IndexError):
+                logger.debug("No vectors for the code; words only", exc_info=True)
+
+        def order(index: int) -> Tuple[float, float, str, int]:
+            relative, symbol, _text = chunks[index]
+            weight = -1.0 if is_test_file(relative) else self.importance.get(relative, 0.0)
+            return (-scores[index], -weight, relative, symbol.line)
+
+        best = sorted(scores, key=order)[:limit]
+        return [
+            f"{chunks[i][0]}:{chunks[i][1].line}: {chunks[i][1].signature[:160]}" for i in best
+        ], meaning
+
     def request_hints(self, request: str, files: Sequence[str]) -> List[str]:
         """Return "path:line: signature" for definitions whose names the request uses, best first.
 
@@ -403,6 +498,65 @@ class CodeMap:
             lines.append(line)
             size += len(line)
         return lines
+
+
+def _stem(word: str) -> str:
+    """A word without its plain endings, so that discounts and discount meet."""
+    for ending in ("ing", "ies", "es", "ed", "s"):
+        if len(word) > len(ending) + 3 and word.endswith(ending):
+            return word[: -len(ending)]
+    return word
+
+
+def _chunk(relative: str, symbol: Symbol) -> str:
+    """The words a definition is found by: its file, its name split into words, its signature."""
+    words = " ".join(sorted(_parts(symbol.name)))
+    return f"{relative}: {words}: {symbol.signature[:200]}"
+
+
+class Vectors:
+    """The vectors of a project's definitions for one local model, kept between runs."""
+
+    def __init__(self, root: Path, model: str) -> None:
+        digest = hashlib.sha256(f"{root.resolve()}\0{model}".encode("utf-8")).hexdigest()[:32]
+        self.path = config_root() / "code_vectors" / f"{digest}.json"
+        self.known: Dict[str, List[float]] = {}
+        try:
+            if self.path.stat().st_size <= MAX_KEPT_BYTES:
+                data = json.loads(self.path.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and data.get("version") == KEPT_VERSION:
+                    for key, vector in (data.get("vectors") or {}).items():
+                        if isinstance(vector, list) and all(
+                            isinstance(x, (int, float)) for x in vector
+                        ):
+                            self.known[str(key)] = [float(x) for x in vector]
+        except (OSError, ValueError):
+            self.known = {}
+
+    @staticmethod
+    def key(text: str) -> str:
+        return hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+    def save(self, keep: Set[str]) -> None:
+        """Keep the vectors of the definitions there are now; those of removed ones go."""
+        kept = {
+            key: [round(x, 5) for x in vector] for key, vector in self.known.items() if key in keep
+        }
+        data = json.dumps({"version": KEPT_VERSION, "vectors": kept}, separators=(",", ":"))
+        if len(data) > MAX_KEPT_BYTES:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write(self.path, data.encode("utf-8"))
+        except OSError:
+            logger.debug("The code vectors were not kept", exc_info=True)
+
+
+def _cosine(one: Sequence[float], other: Sequence[float]) -> float:
+    if not one or len(one) != len(other):
+        return 0.0
+    size = math.sqrt(sum(a * a for a in one)) * math.sqrt(sum(b * b for b in other))
+    return sum(a * b for a, b in zip(one, other)) / size if size else 0.0
 
 
 def _family(relative: str) -> str:
@@ -513,12 +667,18 @@ CODE_MAP_SPEC: Dict[str, Any] = {
     "function, class, or constant is defined, and every place that uses it, with the function "
     "around it; better than search before you change or rename something. With path of a file: what "
     "it defines, with line numbers. With path of a folder, or nothing: the definitions that most "
-    "other files use.",
+    "other files use. With about: the definitions that fit a description, when you do not know "
+    "the names.",
     "parameters": {
         "type": "object",
         "properties": {
             "symbol": {"type": "string", "description": "One exact name, such as parse_config"},
             "path": {"type": "string", "description": "A file or folder of the project"},
+            "about": {
+                "type": "string",
+                "description": "What the code you look for does, in plain words, such as "
+                "'where discount codes are checked': the definitions that fit, best first",
+            },
         },
         "required": [],
     },

@@ -74,11 +74,14 @@ async def test_the_model_asks_the_map(project):  # noqa: F811
             call("code_map", path=".env"),
             call("code_map", symbol="totl"),
             call("code_map", path="../x"),
+            call("code_map", about="add up the cart"),
         ],
         "Done.",
     )
+    agent.toolbox._embedding = ()  # No local model in a test: words are compared.
     await agent.run("go", model=MODEL)
-    symbol, outline, overview, secret, unknown, outside = gateway.results()
+    symbol, outline, overview, secret, unknown, outside, about = gateway.results()
+    assert "(by words;" in about and "cart.py:1: def total" in about
     assert "Defined:\ncart.py:1" in symbol and "tests/test_cart.py" in symbol
     assert ".env" not in symbol
     assert outline.startswith("1: def total") and "cart.py" in overview
@@ -303,3 +306,47 @@ def test_among_equal_hints_the_code_the_project_leans_on_comes_first(tmp_path):
         "a_side.py",
         "tests/test_cart.py",
     ]
+
+
+def test_code_is_found_by_what_it_does_by_words_or_by_a_local_model(tmp_path):
+    from anka.agent.symbols import Vectors
+
+    root = tmp_path / "project"
+    (root / "shop").mkdir(parents=True)
+    files = {
+        "shop/discounts.py": "def apply_code(cart, code):\n    pass\n",
+        "shop/cart.py": "def total(items):\n    pass\n",
+        "tests/test_discounts.py": "def test_apply_discount_code():\n    pass\n",
+    }
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    code = CodeMap(root)
+    lines, meaning = code.about("where are discount codes checked", list(files))
+    assert not meaning
+    assert lines[0].startswith("shop/discounts.py:1: def apply_code")
+    assert lines[1].startswith("tests/test_discounts.py")  # Tests after the code they test.
+    assert code.about("please", list(files)) == ([], False)
+
+    asked = []
+
+    def embed(texts):
+        asked.append(list(texts))
+        return [[1.0, 0.0] if "total" in text or "add up" in text else [0.0, 1.0] for text in texts]
+
+    vectors = Vectors(root, "nomic")
+    lines, meaning = code.about("add up the items", list(files), embed=embed, vectors=vectors)
+    assert meaning and lines[0].startswith("shop/cart.py:1: def total")
+    assert vectors.path.is_file() and len(asked[0]) == 3
+    # The second search reads only the question: the definitions' vectors were kept.
+    asked.clear()
+    code.about("add up the items", list(files), embed=embed, vectors=Vectors(root, "nomic"))
+    assert asked == [["add up the items"]]
+
+    def broken(texts):
+        raise ValueError("The model gave a different number of vectors")
+
+    fallback, meaning = code.about(
+        "discount", list(files), embed=broken, vectors=Vectors(root, "x")
+    )
+    assert not meaning and fallback[0].startswith("shop/discounts.py")
