@@ -13,10 +13,14 @@
 <body>
 <a class="skip" href="#body" data-t="skip"></a>
 <div class="app">
-<header class="bar">
+<!-- On a wide window the side columns hide from these, at the window's two top corners. -->
 <button type="button" class="bar-icon side-toggle" id="left-toggle" aria-pressed="true" data-tl="side_left" hidden>
 <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3zM9 5v14"></path></svg>
 </button>
+<button type="button" class="bar-icon side-toggle" id="right-toggle" aria-pressed="true" data-tl="side_right" hidden>
+<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3zM15 5v14"></path></svg>
+</button>
+<header class="bar">
 <button type="button" class="title-button" id="title-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="list-pop">
 <span class="title" id="title"></span>
 <span class="project" id="title-project"></span>
@@ -26,9 +30,6 @@
 <button type="button" class="pill" id="changes-pill" aria-haspopup="dialog" hidden></button>
 <button type="button" class="bar-icon" id="chat-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-pop" data-tl="this_conversation" hidden>
 <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"></path></svg>
-</button>
-<button type="button" class="bar-icon side-toggle" id="right-toggle" aria-pressed="true" data-tl="side_right" hidden>
-<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3zM15 5v14"></path></svg>
 </button>
 <button type="button" class="more" id="more-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="more-pop" data-tl="more">
 <svg aria-hidden="true" focusable="false" viewBox="0 0 16 4" fill="currentColor"><circle cx="2" cy="2" r="1.6"></circle><circle cx="8" cy="2" r="1.6"></circle><circle cx="14" cy="2" r="1.6"></circle></svg>

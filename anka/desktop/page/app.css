@@ -1021,7 +1021,6 @@ code, pre { font-family: var(--mono); }
 .chat-pop .count { margin-left: auto; color: var(--sub); font-size: 13px; }
 .chat-pop .add { color: var(--add); font-size: 13px; }
 .chat-pop .del { color: var(--del); font-size: 13px; }
-.docked .app > .bar .side-toggle { flex: none; margin-right: 6px; }
 .docked.left-off .app { grid-template-columns: 0 minmax(0, 1fr) clamp(380px, 34vw, 560px); }
 .docked.right-off .app { grid-template-columns: 272px minmax(0, 1fr) 0; }
 .docked.left-off.right-off .app { grid-template-columns: 0 minmax(0, 1fr) 0; }
@@ -1029,3 +1028,12 @@ code, pre { font-family: var(--mono); }
 .docked.right-off .chat-pop { right: 12px; }
 .side-toggle[aria-pressed="false"] { color: var(--sub); }
 .side-toggle[aria-pressed="true"] { color: var(--ink); }
+/* Each hide button sits in its own column's top corner; with the column hidden, it waits at that edge. */
+.side-toggle { position: fixed; top: 9px; z-index: 9; }
+#left-toggle { left: calc(272px - 44px); }
+#right-toggle { right: calc(clamp(380px, 34vw, 560px) - 44px); }
+.docked.left-off #left-toggle { left: 10px; }
+.docked.right-off #right-toggle { right: 10px; }
+.docked .side-tabs { padding-left: 52px; }
+.docked.left-off .app > .bar { padding-left: 56px; }
+.docked.right-off .bar-end { right: 56px; }
