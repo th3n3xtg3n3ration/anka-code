@@ -9,7 +9,9 @@
   // Harness only: '#leftoff' and '#rightoff' start with that side column hidden.
   try {
     localStorage.setItem('anka-left-off', location.hash.includes('leftoff') ? '1' : '0')
-    localStorage.setItem('anka-right-off', location.hash.includes('rightoff') ? '1' : '0')
+    if (location.hash.includes('rightoff')) localStorage.setItem('anka-right-off', '1')
+    else if (location.hash.includes('righton')) localStorage.setItem('anka-right-off', '0')
+    else localStorage.removeItem('anka-right-off')
   } catch { /* no storage in this browser */ }
   const shop = '/Users/example/shop'
   const blog = '/Users/example/blog'

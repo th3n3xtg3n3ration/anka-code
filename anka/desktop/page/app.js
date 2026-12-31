@@ -139,6 +139,7 @@
     if (wide && !brand.childNodes.length) brand.append(mascot(), node('span', { text: document.title || 'Anka' }))
     if (wide && !state.sheet) state.sheet = 'page'
     renderBoard()
+    renderPill()
   }
   // On a wide window the views of the right column are small icons at its top; what belongs to the
   // conversation (its changes, the split) stays at the top right of the middle column.
@@ -182,7 +183,13 @@
   }
   // Either side column hides and comes back from its toggle; the choice is kept for the next start.
   const SIDES = { left: 'anka-left-off', right: 'anka-right-off' }
-  const sideOff = (side) => { try { return localStorage.getItem(SIDES[side]) === '1' } catch { return false } }
+  // The right column starts hidden, as Kiro's side panel does: a view, the changes or the sessions open it.
+  const sideOff = (side) => {
+    try {
+      const kept = localStorage.getItem(SIDES[side])
+      return kept === null ? side === 'right' : kept === '1'
+    } catch { return false }
+  }
   const showSides = () => {
     const root = document.documentElement
     for (const side of Object.keys(SIDES)) {
@@ -3240,6 +3247,15 @@
       node('span', { class: 'del', text: `\u2212${changes.removed || 0}` }),
     )
     pill.setAttribute('aria-expanded', String(state.sheet === 'changes'))
+    const strip = $('strip-changes')
+    strip.hidden = !files.length || !docked()
+    strip.setAttribute('aria-expanded', String(state.sheet === 'changes'))
+    strip.replaceChildren(
+      node('span', { text: counted(files.length, 'count_file', 'count_files') }),
+      node('span', { class: 'add', text: `+${changes.added || 0}` }),
+      node('span', { class: 'del', text: `\u2212${changes.removed || 0}` }),
+      node('span', { class: 'strip-go', text: t('changes') }),
+    )
     const item = $('chat-changes')
     item.hidden = !files.length
     item.replaceChildren(
@@ -4482,7 +4498,6 @@
     $('title-button').setAttribute('aria-expanded', String(state.pop === 'list' || docked()))
     $('more-button').setAttribute('aria-expanded', String(state.pop === 'more'))
     $('side-settings').setAttribute('aria-expanded', String(state.pop === 'more'))
-    $('chat-button').setAttribute('aria-expanded', String(state.pop === 'chat'))
     $('chat-pop').hidden = state.pop !== 'chat'
     const boardLine = document.querySelector('#board .board-line')
     if (boardLine && docked()) boardLine.setAttribute('aria-expanded', String(state.sheet === 'sessions'))
@@ -4514,7 +4529,8 @@
     $('split-item').hidden = docked() || !(sel && sel.kind === 'conversation')
     $('chat-split').hidden = !(sel && sel.kind === 'conversation')
     $('chat-button').hidden = !docked() || !(sel && sel.kind === 'conversation')
-    $('chat-button').title = t('this_conversation')
+    $('chat-button').title = t('split_title')
+    $('chat-button').setAttribute('aria-pressed', String($('panes').classList.contains('split')))
     paneFollow()
   }
 
@@ -5613,7 +5629,10 @@
   }
   $('settings-item').addEventListener('click', () => openSettings($('more-button')))
   $('side-settings').addEventListener('click', () => togglePop('more'))
-  $('chat-button').addEventListener('click', () => togglePop('chat'))
+  $('chat-button').addEventListener('click', () => { togglePane(); render() })
+  $('strip-changes').addEventListener('click', () =>
+    state.sheet === 'changes' ? closeSheet() : openSheet('changes', $('strip-changes')),
+  )
   $('left-toggle').addEventListener('click', () => setSide('left', sideOff('left')))
   $('right-toggle').addEventListener('click', () => {
     setSide('right', sideOff('right'))

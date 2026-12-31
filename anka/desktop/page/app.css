@@ -1096,3 +1096,17 @@ code, pre { font-family: var(--mono); }
 .board-panel .btn { min-height: 26px; padding: 0 10px; border-radius: 6px; font-size: 12px; font-weight: 500; white-space: nowrap; }
 .board-panel .btn.quiet { border: 0; background: none; color: var(--sub); text-decoration: none; padding: 0 8px; }
 .board-panel .btn.quiet:hover { background: var(--panel); color: var(--ink); }
+
+/* The strip over the box: the sessions line at the left, the changed files at the right. */
+.strip { display: flex; align-items: center; gap: 8px; min-height: 0; }
+.strip:not(:has(> :not([hidden]))) { display: none; }
+.strip .board { padding: 0; flex: 1; min-width: 0; }
+.strip-changes {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line);
+  border-radius: 999px; padding: 4px 12px; background: transparent; color: var(--sub); font: inherit; font-size: 13px; cursor: pointer;
+}
+.strip-changes:hover, .strip-changes[aria-expanded="true"] { background: var(--panel); color: var(--ink); }
+.strip-changes .add { color: var(--add); }
+.strip-changes .del { color: var(--del); }
+.strip-go { color: var(--ink); font-weight: 500; padding-left: 8px; border-left: 1px solid var(--line); }
+.bar-icon[aria-pressed="true"] { background: var(--panel); color: var(--ink); }
