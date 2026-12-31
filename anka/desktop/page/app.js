@@ -52,6 +52,11 @@
   theme: document.documentElement.dataset.theme || 'kor', // 'kor' (standard), 'gece', 'orman' or 'kum'
     answering: {}, // conversation -> the model that really answers its last turn
     modelNone: [], // the two plain sentences when no model is ready
+    modelSetup: null, // with no model, the ways to get one: the providers a key can be typed for
+    setupBusy: '', // 'browser' while the OpenRouter sign-in waits, 'key' while a key is kept
+    setupWay: '', // the way opened under the first choice: 'key' or 'local'
+    setupError: '',
+    setupProvider: '',
     modelInfo: {}, // conversation -> what the window knows of its models (default, vision)
     rowPop: '', // '', 'plus' or 'mode': the small menu over the row under the text
     convMenu: '', // the conversation whose quiet menu is open in the list
@@ -3415,7 +3420,8 @@
   const renderRow = () => {
     const mode = modeNow()
     const { chosen, answering, info } = modelFor()
-    const name = shortModel(answering || chosen || info.default) || t('model_auto')
+    const known = shortModel(answering || chosen || info.default)
+    const name = known || t('model_auto')
     const words = MODE_WORDS[mode]()
     $('mode-button').replaceChildren(
       node('span', { class: 'wide', text: words.name }),
@@ -3430,7 +3436,8 @@
     const model = $('model-button')
     model.replaceChildren(
       node('span', { class: 'name', text: name }),
-      chosen ? '' : node('span', { class: 'auto', text: t('automatic') }),
+      // Unnamed, the name already says automatic: the word is not said twice.
+      chosen || !known ? '' : node('span', { class: 'auto', text: t('automatic') }),
     )
     model.setAttribute('aria-label', t('model_label', { model: name }))
     ensureModelInfo()
@@ -5055,6 +5062,7 @@
     if (key) state.models[key] = { current: answer.current }
     state.modelList = answer.models
     state.modelNone = answer.no_model || []
+    state.modelSetup = answer.setup && answer.setup.providers ? answer.setup : null
     state.modelFilter = ''
     state.modelOpenFor = key
     openSheet('models', $('more-button'))
@@ -5089,7 +5097,128 @@
     return t('model_group_paid')
   }
 
+  // With no model ready: one free way in the browser, a key typed here, or a model on this computer.
+  // Nothing goes to any company before one of them is pressed.
+  const setupDone = async (answer) => {
+    state.setupBusy = ''
+    if (!answer.ok) {
+      state.setupError = answer.error
+      return drawModels()
+    }
+    state.setupError = ''
+    state.setupWay = ''
+    state.modelList = answer.models || []
+    state.modelSetup = state.modelList.length ? null : state.modelSetup
+    drawModels()
+    if (state.modelList.length) $('model-search').focus()
+  }
+  const setupBrowser = async () => {
+    state.setupBusy = 'browser'
+    state.setupError = ''
+    drawModels()
+    setupDone(await call('model_setup_openrouter', {}))
+  }
+  const setupKey = async (provider, key, free) => {
+    state.setupBusy = 'key'
+    state.setupError = ''
+    drawModels()
+    setupDone(await call('model_setup_key', { provider, key, free }))
+  }
+  const setupAgain = async () => {
+    const answer = await call('models', modelKey() ? { conversation: modelKey() } : {})
+    if (!answer.ok) return sendError(answer.error)
+    state.modelList = answer.models
+    state.modelSetup = answer.setup && answer.setup.providers ? answer.setup : null
+    if (!state.modelList.length) state.setupError = t('setup_still_none')
+    drawModels()
+  }
+  const drawSetup = () => {
+    const box = $('model-setup')
+    const setup = state.modelSetup
+    box.hidden = !setup || state.modelList.length > 0
+    $('model-search').hidden = !box.hidden
+    if (box.hidden) return box.replaceChildren()
+    const busy = state.setupBusy
+    const way = (name, title, line, onclick, primary) =>
+      node(
+        'button',
+        { type: 'button', class: 'setup-way' + (primary ? ' primary' : ''), disabled: busy ? 'disabled' : null, onclick },
+        node('span', { class: 'n', text: title }),
+        node('span', { class: 's', text: line }),
+      )
+    const parts = [
+      node('p', { class: 'setup-title', text: t('setup_title') }),
+      busy === 'browser'
+        ? node('p', { class: 'setup-wait', role: 'status', text: t('setup_waiting') })
+        : way('free', t('setup_free'), t('setup_free_line'), setupBrowser, true),
+      way('key', t('setup_key'), t('setup_key_line'), () => {
+        state.setupWay = state.setupWay === 'key' ? '' : 'key'
+        drawModels()
+        if (state.setupWay === 'key') $('setup-key').focus()
+      }),
+    ]
+    if (state.setupWay === 'key') {
+      const providers = setup.providers
+      const chosen = providers.find((item) => item.id === state.setupProvider) || providers[0]
+      const select = node(
+        'select',
+        { id: 'setup-provider', 'aria-label': t('setup_provider') },
+        ...providers.map((item) =>
+          node('option', { value: item.id, text: item.name, selected: item.id === chosen.id ? 'selected' : null }),
+        ),
+      )
+      select.addEventListener('change', () => {
+        state.setupProvider = select.value
+        drawModels()
+      })
+      const input = node('input', {
+        type: 'password',
+        id: 'setup-key',
+        autocomplete: 'off',
+        spellcheck: 'false',
+        'aria-label': t('setup_key_box'),
+        placeholder: t('setup_key_box'),
+      })
+      const tick = chosen.free ? node('input', { type: 'checkbox', id: 'setup-free' }) : null
+      const save = () => {
+        if (input.value.trim()) setupKey(chosen.id, input.value.trim(), tick ? tick.checked : false)
+      }
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') save()
+      })
+      parts.push(
+        node(
+          'div',
+          { class: 'setup-form' },
+          select,
+          input,
+          tick ? node('label', { class: 'setup-tick' }, tick, node('span', { text: chosen.free })) : null,
+          node('button', { type: 'button', class: 'btn primary', disabled: busy ? 'disabled' : null, text: t('setup_save'), onclick: save }),
+        ),
+      )
+    }
+    parts.push(
+      way('local', t('setup_local'), t('setup_local_line'), () => {
+        state.setupWay = state.setupWay === 'local' ? '' : 'local'
+        drawModels()
+      }),
+    )
+    if (state.setupWay === 'local') {
+      parts.push(
+        node(
+          'div',
+          { class: 'setup-form' },
+          node('p', { class: 'setup-how', text: t('setup_local_how') }),
+          node('button', { type: 'button', class: 'btn', text: t('setup_again'), onclick: setupAgain }),
+        ),
+      )
+    }
+    if (state.setupError) parts.push(node('p', { class: 'error', role: 'alert', text: state.setupError }))
+    box.replaceChildren(...parts.filter(Boolean))
+  }
+
   const drawModels = () => {
+    drawSetup()
     const current = currentModel()
     const shown = shownModels()
     $('model-items').replaceChildren(...shown.map((item) =>
@@ -5111,7 +5240,7 @@
       ),
     ))
     const empty = $('model-empty')
-    empty.hidden = shown.length > 0
+    empty.hidden = shown.length > 0 || !$('model-setup').hidden
     empty.textContent = state.modelList.length
       ? t('model_none')
       : state.modelNone && state.modelNone.length
@@ -5664,6 +5793,11 @@
     if (inPane && paneWanted) window.__paneSelect(paneWanted.root, paneWanted.id, null)
     startBoard()
     if (!inPane) pump()
+    // The first start, with no model to answer: the ways to get one, before anything is typed.
+    if (!inPane) {
+      const models = await call('models', {})
+      if (models.ok && !(models.models || []).length && models.setup) openModels()
+    }
     setInterval(() => {
       for (const element of document.querySelectorAll('[data-since]')) {
         element.textContent = clockOf(Date.now() - Number(element.dataset.since))

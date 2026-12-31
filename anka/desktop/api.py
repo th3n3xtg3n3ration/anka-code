@@ -49,6 +49,7 @@ from anka.agent import (
 from anka.agent.documents import MAX_ATTACHED_CHARS, MAX_DOCUMENT_BYTES, read_pdf
 from anka.agent.for_people import for_people
 from anka.agent.images import MAX_IMAGE_BYTES, MAX_IMAGES, media_type
+from anka.agent.mcp_oauth import OAuthError
 from anka.agent.office import (
     MAX_PREVIEW_COLUMNS,
     MAX_PREVIEW_ROWS,
@@ -100,7 +101,7 @@ from anka.desktop.single import Keeper
 from anka.execution import places
 from anka.execution.checkpoint import CheckpointStore
 from anka.execution.lagari_jobs import JOB_NUMBER
-from anka.gateway import AIGateway
+from anka.gateway import AIGateway, free, openrouter_sign_in
 from anka.gateway.router import FREE_MODEL, endpoint_models, resolve_default_model
 from anka.kernel.store import TaskStore
 from anka.models import plain_errors
@@ -627,6 +628,26 @@ def _vision(model: str) -> bool:
         return False
 
 
+# The providers whose key the window takes: Ollama needs none, and Cloudflare also needs an
+# account id that only the console asks for.
+SETUP_PROVIDERS = ("openrouter", "anthropic", "openai", "gemini", "deepseek", "groq", "zai")
+MAX_KEY_CHARS = 400
+
+
+def _setup_view() -> Dict[str, Any]:
+    """The ways on when no model is ready; the free question is asked only where it means something."""
+    return {
+        "providers": [
+            {
+                "id": provider,
+                "name": plain_errors.name_of(provider),
+                "free": free.consent_question(provider) if provider in free.ASKED else "",
+            }
+            for provider in SETUP_PROVIDERS
+        ],
+    }
+
+
 def _usable_models() -> List[Dict[str, str]]:
     """The models the console offers, free ones first, then on this computer, your own servers and
     the paid ones of the keys you gave. Names and groups only: no key is read or shown here."""
@@ -816,6 +837,8 @@ class Api:
             "conversation_rename": self._conversation_rename,
             "conversation_seen": self._conversation_seen,
             "summarize_before": self._summarize_before,
+            "model_setup_key": self._model_setup_key,
+            "model_setup_openrouter": self._model_setup_openrouter,
             "conversation_rewind": self._conversation_rewind,
             "undo_summary": self._undo_summary,
             "answer_step": self._answer_step,
@@ -2001,10 +2024,39 @@ class Api:
             "models": usable,
             # Two plain sentences when no model is ready, in place of an empty list.
             "no_model": [] if usable else plain_errors.no_model_lines(),
+            # With no model, the ways to get one: the providers a key can be typed for, by name.
+            "setup": {} if usable else _setup_view(),
             "current": chosen,
             "default": default,
             "vision": _vision(chosen or draft or default),
         }
+
+    def _model_setup_key(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Keep a key the person typed in the window, as /login does; it is never sent back."""
+        provider = self._text(args, "provider", LIMIT_SHORT)
+        key = self._text(args, "key", MAX_KEY_CHARS).strip()
+        if provider not in SETUP_PROVIDERS:
+            raise Refused(t("Choose one of: {names}", names=", ".join(SETUP_PROVIDERS)))
+        if not key or any(character.isspace() for character in key):
+            raise Refused(t("Nothing was saved."))
+        CredentialManager().set_key(provider, key)
+        if provider in free.ASKED:  # The person ticked the box, or left it empty: both are kept.
+            free.record_consent(provider, args.get("free") is True)
+        return {"saved": plain_errors.name_of(provider), "models": _usable_models()}
+
+    def _model_setup_openrouter(self, _args: Dict[str, Any]) -> Dict[str, Any]:
+        """Sign in to OpenRouter in the browser; the key comes back to this computer only.
+
+        Slow: the page waits until the person has answered in the browser, or the time is up.
+        """
+        page = t("Anka has your answer. You can close this page.")
+        try:
+            openrouter_sign_in.sign_in(
+                webbrowser.open, page, openrouter_sign_in.key_store(CredentialManager())
+            )
+        except OAuthError as exc:
+            raise Refused(str(exc.args[0])) from exc
+        return {"saved": "OpenRouter", "models": _usable_models()}
 
     def _set_model(self, args: Dict[str, Any]) -> Dict[str, Any]:
         _, record = self._conversation(args)

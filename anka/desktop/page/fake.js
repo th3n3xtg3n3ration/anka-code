@@ -177,6 +177,7 @@
 
   const pending = []
   let waiting = null
+  let fakeModels = []
   const send = (...events) => {
     pending.push(...events)
     if (waiting) {
@@ -326,7 +327,28 @@
           { id: 3, label: 'The client is in Turkish', x: 8, y: 50 },
         ], links: [{ a: 0, b: 1, why: 'shared' }, { a: 1, b: 2, why: 'named' }] }
       }
-      if (name === 'models') return { ok: true, models: [], current: '', default: 'gemini-flash', vision: true }
+      if (name === 'models') {
+        if (!location.hash.includes('nomodel') || fakeModels.length) {
+          return { ok: true, models: fakeModels, current: '', default: 'gemini-flash', vision: true }
+        }
+        const providers = [['openrouter', 'OpenRouter', ''], ['anthropic', 'Anthropic', ''], ['openai', 'OpenAI', ''],
+          ['gemini', 'Google Gemini', 'Use it for free work? Google uses free requests to improve its products. Only if billing is off in this project.'],
+          ['deepseek', 'DeepSeek', ''], ['groq', 'Groq', 'Use it for free work? Only with the free plan: a paid plan’s key costs money.'], ['zai', 'zai', '']]
+        return {
+          ok: true, models: [], current: '', default: '', vision: false,
+          no_model: ['No model is ready.', 'Choose a way below.'],
+          setup: { providers: providers.map(([id, name, free]) => ({ id, name, free })) },
+        }
+      }
+      if (name === 'model_setup_key') {
+        fakeModels = [{ id: `${args.provider}/fast`, group: 'paid' }]
+        return { ok: true, saved: args.provider, models: fakeModels }
+      }
+      if (name === 'model_setup_openrouter') {
+        await new Promise((done) => setTimeout(done, location.hash.includes('waitbrowser') ? 60000 : 600))
+        fakeModels = [{ id: 'openrouter/free', group: 'free' }]
+        return { ok: true, saved: 'OpenRouter', models: fakeModels }
+      }
       if (name === 'stop' || name === 'set_mode' || name === 'open_link') return { ok: true }
       if (name === 'sessions_board') return { ok: true, board: window.__ANKA_BOARD__ || {
         open: [{ session: 'indirim-kodu', label: 'Eski sepet işi', project: 'shop', busy: true, doing: 'giriş testleri' }],
@@ -456,6 +478,9 @@
     })
   }
   // Harness only: '#list' opens the list, '#more' the menu, '#changes' the changes sheet, '#gear' the settings menu, '#chatpop' this conversation's menu, '#boardline' the sessions line, '#new' a new job.
+  if (location.hash.includes('setupkey')) later(1500, () => { const way = document.querySelectorAll('.setup-way')[1]; if (way) way.click() })
+  if (location.hash.includes('setuplocal')) later(1500, () => { const way = document.querySelectorAll('.setup-way')[2]; if (way) way.click() })
+  if (location.hash.includes('waitbrowser')) later(1500, () => { const way = document.querySelector('.setup-way.primary'); if (way) way.click() })
   if (location.hash.includes('list')) later(300, () => document.getElementById('title-button').click())
   if (location.hash.includes('more')) later(300, () => document.getElementById('more-button').click())
   if (location.hash.includes('changes')) later(300, () => document.getElementById('changes-pill').click())

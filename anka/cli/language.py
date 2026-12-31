@@ -5148,6 +5148,17 @@ TURKISH: Dict[str, str] = {
     "Taken back: {files}.": "Geri alındı: {files}.",
     "Left alone, changed since: {files}": "Sonradan değiştiği için dokunulmadı: {files}",
     "Left as it is.": "Olduğu gibi bırakıldı.",
+    "No model is ready yet. Choose how Anka should answer:": "Henüz hazır bir model yok. Anka'nın nasıl yanıt vereceğini seç:",
+    "Free with OpenRouter": "OpenRouter ile ücretsiz",
+    "Sign in in the browser; Anka keeps the key on this computer.": "Tarayıcıda giriş yap; Anka anahtarı bu bilgisayarda tutar.",
+    "Waiting for the browser. Sign in there and come back.": "Tarayıcı bekleniyor. Orada giriş yapıp geri dön.",
+    "For OpenRouter, Anthropic, OpenAI, Gemini and others.": "OpenRouter, Anthropic, OpenAI, Gemini ve diğerleri için.",
+    "Provider": "Sağlayıcı",
+    "API key": "API anahtarı",
+    "With Ollama: nothing leaves this computer.": "Ollama ile: hiçbir şey bu bilgisayardan çıkmaz.",
+    "Install Ollama from ollama.com and open it. In a terminal, run: ollama pull qwen3:4b. Then check again.": "ollama.com adresinden Ollama'yı kur ve aç. Bir terminalde şunu çalıştır: ollama pull qwen3:4b. Sonra yeniden bak.",
+    "No model on this computer yet.": "Bu bilgisayarda henüz model yok.",
+    "Anka has your answer. You can close this page.": "Anka yanıtını aldı. Bu sayfayı kapatabilirsin.",
 }
 
 

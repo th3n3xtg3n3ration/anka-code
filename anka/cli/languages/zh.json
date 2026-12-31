@@ -4685,5 +4685,16 @@
   "{count} request": "{count} 个请求",
   "{count} requests": "{count} 个请求",
   "Go back to before this request": "回到此请求之前",
-  "Say whether the files go back too": "请说明文件是否也要恢复"
+  "Say whether the files go back too": "请说明文件是否也要恢复",
+  "No model is ready yet. Choose how Anka should answer:": "还没有可用的模型。选择 Anka 的回答方式：",
+  "Free with OpenRouter": "通过 OpenRouter 免费使用",
+  "Sign in in the browser; Anka keeps the key on this computer.": "在浏览器中登录；Anka 将密钥保存在这台电脑上。",
+  "Waiting for the browser. Sign in there and come back.": "正在等待浏览器。请在那里登录后返回。",
+  "For OpenRouter, Anthropic, OpenAI, Gemini and others.": "适用于 OpenRouter、Anthropic、OpenAI、Gemini 等。",
+  "Provider": "服务商",
+  "API key": "API 密钥",
+  "With Ollama: nothing leaves this computer.": "使用 Ollama：任何内容都不会离开这台电脑。",
+  "Install Ollama from ollama.com and open it. In a terminal, run: ollama pull qwen3:4b. Then check again.": "从 ollama.com 安装 Ollama 并打开它。在终端中运行：ollama pull qwen3:4b。然后再检查一次。",
+  "No model on this computer yet.": "这台电脑上还没有模型。",
+  "Anka has your answer. You can close this page.": "Anka 已收到你的回答。你可以关闭此页面。"
 }

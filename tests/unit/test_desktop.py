@@ -1044,6 +1044,76 @@ def test_an_answer_waits_while_the_project_is_working(own_files, desk):
     assert result["ok"] is False and "Wait until" in result["error"]
 
 
+def test_with_no_model_the_window_offers_the_ways_and_keeps_a_typed_key(project, desk, monkeypatch):
+    from anka.desktop import api as api_module
+
+    listed = []
+    kept = {}
+    consents = []
+    monkeypatch.setattr(api_module, "_usable_models", lambda: list(listed))
+
+    class Keys:
+        def set_key(self, provider, key):
+            kept[provider] = key
+            listed.append({"id": f"{provider}/model", "group": "paid"})
+
+    monkeypatch.setattr(api_module, "CredentialManager", Keys)
+    monkeypatch.setattr(
+        api_module.free, "record_consent", lambda name, agreed: consents.append((name, agreed))
+    )
+    api = desk(project)
+    answer = api.call("models", {})
+    ids = [item["id"] for item in answer["setup"]["providers"]]
+    assert answer["models"] == [] and answer["no_model"]
+    assert ids[0] == "openrouter" and "ollama" not in ids and "cloudflare" not in ids
+    gemini = next(item for item in answer["setup"]["providers"] if item["id"] == "gemini")
+    assert gemini["free"] and not answer["setup"]["providers"][0]["free"]
+
+    refused = api.call("model_setup_key", {"provider": "ollama", "key": "x"})
+    assert refused["ok"] is False and not kept
+    assert api.call("model_setup_key", {"provider": "openai", "key": "a b"})["ok"] is False
+    saved = api.call("model_setup_key", {"provider": "gemini", "key": " sk-1 ", "free": True})
+    assert saved == {"ok": True, "saved": "Google Gemini", "models": listed}
+    assert kept == {"gemini": "sk-1"} and consents == [("gemini", True)]
+    # Nothing typed comes back to the page, and a ready model ends the offer.
+    assert "sk-1" not in repr(saved)
+    assert api.call("models", {})["setup"] == {}
+
+
+def test_the_free_way_signs_in_to_openrouter_in_the_browser(project, desk, monkeypatch):
+    from anka.agent.mcp_oauth import OAuthError
+    from anka.desktop import api as api_module
+
+    monkeypatch.setattr(api_module, "_usable_models", lambda: [{"id": "free/m", "group": "free"}])
+    monkeypatch.setattr(api_module, "CredentialManager", lambda: object())
+    opened = []
+
+    def sign_in(show, page, store):
+        show("https://openrouter.ai/auth?callback_url=x")
+        opened.append(page)
+
+    monkeypatch.setattr(api_module.openrouter_sign_in, "sign_in", sign_in)
+    monkeypatch.setattr(api_module.openrouter_sign_in, "key_store", lambda _manager: None)
+    monkeypatch.setattr(api_module.webbrowser, "open", lambda address: opened.append(address))
+    api = desk(project)
+    answer = api.call("model_setup_openrouter", {})
+    assert answer == {
+        "ok": True,
+        "saved": "OpenRouter",
+        "models": [{"id": "free/m", "group": "free"}],
+    }
+    assert opened[0].startswith("https://openrouter.ai/") and "terminal" not in opened[1]
+
+    def late(show, page, store):
+        raise OAuthError("nobody signed in within 5 minutes")
+
+    monkeypatch.setattr(api_module.openrouter_sign_in, "sign_in", late)
+    assert api.call("model_setup_openrouter", {}) == {
+        "ok": False,
+        "error": "nobody signed in within 5 minutes",
+    }
+
+
 def test_the_model_chosen_for_a_conversation_goes_with_its_requests(project, desk, monkeypatch):
     from anka.desktop import api as api_module
 

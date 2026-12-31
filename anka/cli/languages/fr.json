@@ -4685,5 +4685,16 @@
   "{count} request": "{count} demande",
   "{count} requests": "{count} demandes",
   "Go back to before this request": "Revenir avant cette demande",
-  "Say whether the files go back too": "Dis si les fichiers reviennent aussi en arrière"
+  "Say whether the files go back too": "Dis si les fichiers reviennent aussi en arrière",
+  "No model is ready yet. Choose how Anka should answer:": "Aucun modèle n'est encore prêt. Choisis comment Anka doit répondre :",
+  "Free with OpenRouter": "Gratuit avec OpenRouter",
+  "Sign in in the browser; Anka keeps the key on this computer.": "Connecte-toi dans le navigateur ; Anka garde la clé sur cet ordinateur.",
+  "Waiting for the browser. Sign in there and come back.": "En attente du navigateur. Connecte-toi là-bas puis reviens.",
+  "For OpenRouter, Anthropic, OpenAI, Gemini and others.": "Pour OpenRouter, Anthropic, OpenAI, Gemini et d'autres.",
+  "Provider": "Fournisseur",
+  "API key": "Clé d'API",
+  "With Ollama: nothing leaves this computer.": "Avec Ollama : rien ne quitte cet ordinateur.",
+  "Install Ollama from ollama.com and open it. In a terminal, run: ollama pull qwen3:4b. Then check again.": "Installe Ollama depuis ollama.com et ouvre-le. Dans un terminal, lance : ollama pull qwen3:4b. Puis vérifie à nouveau.",
+  "No model on this computer yet.": "Aucun modèle sur cet ordinateur pour l'instant.",
+  "Anka has your answer. You can close this page.": "Anka a ta réponse. Tu peux fermer cette page."
 }

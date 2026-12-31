@@ -4685,5 +4685,16 @@
   "{count} request": "Запросов: {count}",
   "{count} requests": "Запросов: {count}",
   "Go back to before this request": "Вернуться к моменту до этого запроса",
-  "Say whether the files go back too": "Скажите, откатывать ли и файлы"
+  "Say whether the files go back too": "Скажите, откатывать ли и файлы",
+  "No model is ready yet. Choose how Anka should answer:": "Пока нет готовой модели. Выбери, как Anka будет отвечать:",
+  "Free with OpenRouter": "Бесплатно через OpenRouter",
+  "Sign in in the browser; Anka keeps the key on this computer.": "Войди в браузере; Anka хранит ключ на этом компьютере.",
+  "Waiting for the browser. Sign in there and come back.": "Ждём браузер. Войди там и вернись.",
+  "For OpenRouter, Anthropic, OpenAI, Gemini and others.": "Для OpenRouter, Anthropic, OpenAI, Gemini и других.",
+  "Provider": "Провайдер",
+  "API key": "API-ключ",
+  "With Ollama: nothing leaves this computer.": "С Ollama: ничто не покидает этот компьютер.",
+  "Install Ollama from ollama.com and open it. In a terminal, run: ollama pull qwen3:4b. Then check again.": "Установи Ollama с ollama.com и открой его. В терминале выполни: ollama pull qwen3:4b. Затем проверь снова.",
+  "No model on this computer yet.": "На этом компьютере пока нет модели.",
+  "Anka has your answer. You can close this page.": "Anka получил ответ. Эту страницу можно закрыть."
 }

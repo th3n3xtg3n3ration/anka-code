@@ -700,6 +700,27 @@ code, pre { font-family: var(--mono); }
 }
 .model-item:hover, .model-item[aria-selected="true"] { background: var(--card-line); }
 .model-group { color: var(--sub); font-size: 13px; white-space: nowrap; }
+.model-setup { display: flex; flex-direction: column; gap: 8px; }
+.setup-title { margin: 0 0 4px; font-size: 15px; color: var(--ink); }
+.setup-way {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; text-align: left;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--box); color: inherit; font: inherit;
+  padding: 10px 12px; cursor: pointer;
+}
+.setup-way:hover { background: var(--raise); }
+.setup-way.primary { border-color: var(--solid); }
+.setup-way:disabled { opacity: .55; cursor: default; }
+.setup-way .n { font-size: 14px; font-weight: 600; }
+.setup-way .s { font-size: 13px; color: var(--sub); }
+.setup-form { display: flex; flex-direction: column; gap: 8px; padding: 2px 2px 6px 12px; }
+.setup-form select, .setup-form input[type="password"] {
+  border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 14px;
+  background: var(--box); color: inherit;
+}
+.setup-form .btn { align-self: flex-start; }
+.setup-tick { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--sub); }
+.setup-how { margin: 0; font-size: 13px; color: var(--sub); }
+.setup-wait { margin: 0; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; font-size: 14px; color: var(--sub); }
 .find-results { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow: auto; }
 .find-row + .find-row { margin-top: 6px; }
 .find-item { display: flex; align-items: flex-start; gap: 6px; }

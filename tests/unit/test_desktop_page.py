@@ -28,6 +28,8 @@ APP_CALLS = {
     "session_commit_check",
     "session_uncommit",
     "conversation_rewind",
+    "model_setup_key",
+    "model_setup_openrouter",
     "place_list",
     "place_preview",
     "place_start",

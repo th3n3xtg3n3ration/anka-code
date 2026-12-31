@@ -4685,5 +4685,16 @@
   "{count} request": "リクエスト {count} 件",
   "{count} requests": "リクエスト {count} 件",
   "Go back to before this request": "このリクエストの前に戻る",
-  "Say whether the files go back too": "ファイルも戻すかどうか指定してください"
+  "Say whether the files go back too": "ファイルも戻すかどうか指定してください",
+  "No model is ready yet. Choose how Anka should answer:": "まだ使えるモデルがありません。Anka の応答方法を選んでください：",
+  "Free with OpenRouter": "OpenRouter で無料",
+  "Sign in in the browser; Anka keeps the key on this computer.": "ブラウザでサインインします。キーはこのコンピューターに保存されます。",
+  "Waiting for the browser. Sign in there and come back.": "ブラウザを待っています。そこでサインインして戻ってください。",
+  "For OpenRouter, Anthropic, OpenAI, Gemini and others.": "OpenRouter、Anthropic、OpenAI、Gemini などに対応。",
+  "Provider": "プロバイダー",
+  "API key": "API キー",
+  "With Ollama: nothing leaves this computer.": "Ollama なら、何もこのコンピューターの外に出ません。",
+  "Install Ollama from ollama.com and open it. In a terminal, run: ollama pull qwen3:4b. Then check again.": "ollama.com から Ollama をインストールして開きます。ターミナルで ollama pull qwen3:4b を実行し、もう一度確認してください。",
+  "No model on this computer yet.": "このコンピューターにはまだモデルがありません。",
+  "Anka has your answer. You can close this page.": "Anka が応答を受け取りました。このページは閉じてかまいません。"
 }
