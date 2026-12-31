@@ -36,6 +36,7 @@
     boardAfter: null, // the 'After this one' box open on a started task: {task, text}
     boardCommit: null, // the commit of a finished task being shown: {task, proposal, error}
     boardCommitted: {}, // finished task -> the short hash of the commit made from this window
+    scrollEnd: false, // the next draw of the conversation scrolls to its end
     boardOpen: false, // on a narrow window, the board's cards shown under its one line
     queued: {}, // conversation id -> {text, files}: written while Anka works, sent when it is done
     planOpen: false, // the plan card of a new job is shown
@@ -1135,7 +1136,9 @@
     }
     if (log && log.proof && !log.running) body.append(proofCard(log.proof))
     ensureProof(id, log)
-    if (atBottom) body.scrollTop = body.scrollHeight
+    // New output follows the bottom unless you scrolled up to read; your own message always goes there.
+    if (atBottom || state.scrollEnd) body.scrollTop = body.scrollHeight
+    state.scrollEnd = false
     const list = body.querySelector('.activity .groups')
     if (list) {
       if (id in state.activityScroll) list.scrollTop = state.activityScroll[id]
@@ -4655,6 +4658,7 @@
     log.planReady = false
     log.running = true
     log.turnStarted = Date.now()
+    state.scrollEnd = true // What you just wrote shows at the bottom, over the box.
     render()
     const answer = await call('send', { conversation: id, text, attachments: files })
     if (!answer.ok) {
@@ -4719,6 +4723,7 @@
       // next step, the rest goes into the request. Only a message it refuses waits here, as before.
       const message = { type: 'user', text: text || files.map((file) => file.name).join(', ') }
       log.items.push(message)
+      state.scrollEnd = true
       render()
       const taken = await call('send', { conversation: id, text, attachments: files })
       if (taken.ok) return render()

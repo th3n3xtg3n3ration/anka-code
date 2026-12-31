@@ -180,6 +180,8 @@ html.keys #find:focus { outline: none; border-color: var(--focus); }
   flex: 1; min-height: 0; overflow: auto; padding: 24px 0 12px;
   display: flex; flex-direction: column; gap: 20px;
 }
+/* A short conversation sits at the bottom, just over the box, as in a chat; a long one scrolls as before. */
+.body > :first-child { margin-top: auto; }
 .msg-user {
   align-self: flex-end; max-width: 480px; margin: 0; padding: 10px 16px;
   background: var(--me); border-radius: 16px; font-size: 16px; white-space: pre-wrap;
