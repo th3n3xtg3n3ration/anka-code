@@ -43,6 +43,8 @@ TEXTS: Dict[str, str] = {
     "overview_agents": "Agents",
     "overview_empty": "Nothing changed yet, and no agent is running.",
     "overview_all": "See all changes",
+    "views_more": "Other views",
+    "back_overview": "Back to this conversation",
     "board_stop": "Stop",
     "board_after": "After this one",
     "board_commit": "Commit",

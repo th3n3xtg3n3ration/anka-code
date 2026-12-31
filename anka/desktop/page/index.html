@@ -130,9 +130,10 @@
 </div>
 <div class="scrim" id="scrim" hidden></div>
 <!-- On a wide window the right column keeps its views as tabs over the open one. -->
-<nav class="side-tabs" id="side-tabs" hidden></nav>
+<nav class="side-tabs" id="side-tabs" hidden><button type="button" class="views-toggle" id="views-toggle" aria-haspopup="true" aria-expanded="false" data-tl="views_more">⋯</button><div class="views-list" id="views-list"></div></nav>
 <section class="sheet" id="aside" role="dialog" aria-modal="true" aria-labelledby="aside-title" tabindex="-1" hidden>
 <header class="sheet-head">
+<button type="button" class="sheet-back" id="sheet-back" data-tl="back_overview" hidden>‹</button>
 <div class="sheet-title"><h2 id="aside-title"></h2><p class="sub" id="aside-sub"></p></div>
 <button type="button" class="btn" id="undo" data-t="undo"></button>
 <button type="button" class="icon-button" id="sheet-close" data-tl="close">

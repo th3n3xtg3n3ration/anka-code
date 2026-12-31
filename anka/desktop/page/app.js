@@ -38,6 +38,7 @@
     boardCommitted: {}, // finished task -> the short hash of the commit made from this window
     scrollEnd: false, // the next draw of the conversation scrolls to its end
     boardOpen: false,
+    ovOpen: {}, // which rows of the right column's overview are open
     boardMore: null, // the agent row whose 'More options' is open in the right column // on a narrow window, the board's cards shown under its one line
     queued: {}, // conversation id -> {text, files}: written while Anka works, sent when it is done
     planOpen: false, // the plan card of a new job is shown
@@ -124,7 +125,7 @@
   const placeViews = () => {
     const wide = docked()
     document.documentElement.classList.toggle('docked', wide)
-    const target = wide ? $('side-tabs') : $('more-pop')
+    const target = wide ? $('views-list') : $('more-pop')
     const before = wide ? null : $('split-item')
     for (const id of Object.keys(VIEW_TABS)) {
       const item = $(id)
@@ -173,7 +174,7 @@
         item.dataset.tl = key
         item.setAttribute('aria-label', t(key))
         item.title = t(key)
-        item.replaceChildren(tabIcon(path))
+        item.replaceChildren(tabIcon(path), node('span', { 'data-t': key, text: t(key) }))
       } else {
         delete item.dataset.tl
         item.removeAttribute('aria-label')
@@ -732,6 +733,8 @@
     } else {
       right = stateText(row.conversation)
       className = isWaiting(row.conversation) ? 'waiting' : ''
+      // Like Claude's own list: a wide window names a state only when it needs a look.
+      if (docked() && !isWaiting(row.conversation) && !isRunning(row.conversation) && row.conversation.state !== 'failed') right = ''
     }
     let sub = ''
     if (row.copy) sub = `${row.name} · ${t('own_copy')}`
@@ -4063,6 +4066,9 @@
     $('scrim').hidden = !sheet || docked()
     $('aside').hidden = !sheet
     $('aside').setAttribute('aria-modal', String(!docked()))
+    $('sheet-back').hidden = !docked() || !sheet || sheet === 'sessions'
+    $('side-tabs').classList.remove('open')
+    $('views-toggle').setAttribute('aria-expanded', 'false')
     markTabs()
     $('models').hidden = sheet !== 'models'
     $('aside-body').hidden = !sheet || sheet === 'models'
@@ -4487,31 +4493,38 @@
     const changes = project(currentRoot()).changes || {}
     const files = changes.files || []
     const data = state.board && boardKey() && state.board.session === boardKey().session ? state.board : null
-    const cards = []
+    // A row that opens in place: a name, a quiet summary, a chevron. Shut until it is pressed.
+    const fold = (key, title, summary, body) => {
+      const open = Boolean(state.ovOpen[key])
+      return node('section', { class: 'ov-fold' + (open ? ' open' : '') },
+        node('button', {
+          type: 'button', class: 'ov-row-head', 'aria-expanded': String(open),
+          onclick: () => { state.ovOpen[key] = !open; $('aside-body').replaceChildren(overview()) },
+        }, node('span', { class: 'ov-name-head', text: title }), node('span', { class: 'ov-sum' }, ...summary), node('span', { class: 'ov-chev', 'aria-hidden': 'true' })),
+        open ? node('div', { class: 'ov-body' }, ...body) : '')
+    }
+    const parts = []
+    // What waits on them is never folded away: it shows first, with its buttons.
+    if (data) parts.push(...data.work.map((item) => { const card = workCard(item); card.className = 'ov-ask'; return card }))
+    const rows = []
     if (files.length) {
       const most = Math.max(...files.map((file) => (file.added || 0) + (file.removed || 0)))
-      cards.push(node('section', { class: 'ov-card' },
-        node('div', { class: 'ov-head' },
-          node('h3', { text: t('changes') }),
-          node('span', { class: 'ov-sum' },
-            node('span', { text: counted(files.length, 'count_file', 'count_files') }),
-            node('span', { class: 'add', text: `+${changes.added || 0}` }),
-            node('span', { class: 'del', text: `\u2212${changes.removed || 0}` }))),
+      rows.push(fold('changes', t('changes'), [
+        node('span', { text: counted(files.length, 'count_file', 'count_files') }),
+        node('span', { class: 'add', text: `+${changes.added || 0}` }),
+        node('span', { class: 'del', text: `\u2212${changes.removed || 0}` }),
+      ], [
         ...files.map((file) => {
           const path = file.path || ''
           const cut = path.lastIndexOf('/')
-          return node('button', { type: 'button', class: 'ov-file', onclick: () => openSheet('changes', $('overview-item')) },
+          return node('button', { type: 'button', class: 'ov-file', onclick: () => openSheet('changes', $('aside')) },
             node('span', { class: 'ov-name' }, node('span', { text: path.slice(cut + 1) }), cut > 0 ? node('span', { class: 'ov-dir', text: path.slice(0, cut) }) : ''),
             fileBar(file.added || 0, file.removed || 0, most))
         }),
-        node('button', { type: 'button', class: 'ov-link', text: t('overview_all'), onclick: () => openSheet('changes', $('overview-item')) })))
+        node('button', { type: 'button', class: 'ov-link', text: t('overview_all'), onclick: () => openSheet('changes', $('aside')) }),
+      ]))
     }
-    if (data && (data.work.length || data.started.length || data.cards.length)) {
-      const asks = data.work.map((item) => {
-        const card = workCard(item)
-        card.className = 'ov-ask'
-        return card
-      })
+    if (data && (data.started.length || data.cards.length)) {
       const agents = data.started.map((item) => {
         const more = state.boardMore === item.id
         const main = ['queued', 'running'].includes(item.status)
@@ -4538,12 +4551,14 @@
       })
       const notes = data.cards.map((card) => node('p', { class: 'ov-note' },
         node('span', { class: 'ov-from', text: card.label || t('board_program') }), node('span', { text: card.text })))
-      cards.push(node('section', { class: 'ov-card' },
-        node('div', { class: 'ov-head' }, node('h3', { text: t('overview_agents') })),
-        ...asks, ...agents, ...notes))
+      const summary = data.started.map((item) => node('span', { class: 'ov-dot', 'data-status': item.status, 'aria-hidden': 'true' }))
+      summary.push(node('span', { text: counted(data.started.length, 'board_count_started_one', 'board_count_started_many') }))
+      if (data.cards.length) summary.push(node('span', { text: counted(data.cards.length, 'board_count_msg_one', 'board_count_msg_many') }))
+      rows.push(fold('agents', t('overview_agents'), summary, [...agents, ...notes]))
     }
-    if (!cards.length) cards.push(node('p', { class: 'ov-empty', text: t('overview_empty') }))
-    return node('div', { class: 'ov' }, ...cards)
+    if (rows.length) parts.push(node('div', { class: 'ov-group' }, ...rows))
+    if (!parts.length) parts.push(node('p', { class: 'ov-empty', text: t('overview_empty') }))
+    return node('div', { class: 'ov' }, ...parts)
   }
   const boardPanel = (data) =>
     node('div', { class: 'board-panel' },
@@ -5550,6 +5565,15 @@
     state.sheet === 'changes' ? closeSheet() : openSheet('changes', $('changes-pill')),
   )
   $('sheet-close').addEventListener('click', () => closeSheet())
+  $('sheet-back').addEventListener('click', () => openSheet('sessions', $('sheet-back')))
+  $('views-toggle').addEventListener('click', (event) => {
+    event.stopPropagation()
+    const open = $('side-tabs').classList.toggle('open')
+    $('views-toggle').setAttribute('aria-expanded', String(open))
+  })
+  document.addEventListener('click', (event) => {
+    if (!$('side-tabs').contains(event.target)) { $('side-tabs').classList.remove('open'); $('views-toggle').setAttribute('aria-expanded', 'false') }
+  })
   $('scrim').addEventListener('click', () => closeSheet())
   $('new-job').addEventListener('click', () => {
     if (!state.projects.length) return

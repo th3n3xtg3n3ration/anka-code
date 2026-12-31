@@ -1738,6 +1738,8 @@ TURKISH: Dict[str, str] = {
     "{count} agents": "{count} ajan",
     "Nothing changed yet, and no agent is running.": "Henüz bir şey değişmedi, çalışan ajan da yok.",
     "See all changes": "Bütün değişiklikleri gör",
+    "Other views": "Diğer görünümler",
+    "Back to this conversation": "Bu konuşmaya dön",
     "Gone": "Yok",
     "Stopped here. The conversation is no longer carried on in Telegram.": "Burada durdu. Konuşma artık Telegram'da sürdürülmüyor.",
     "Sent to the conversation. Its answer comes here when it is done.": "Konuşmaya iletildi. Bitince yanıtı buraya gelir.",
