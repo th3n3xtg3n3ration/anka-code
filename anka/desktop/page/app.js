@@ -4272,7 +4272,7 @@
         { class: 'board-actions' },
         node('button', {
           type: 'button',
-          class: 'btn',
+          class: 'btn solid',
           onclick: async () => {
             const answer = await call('session_work', { ...boardKey(), item: item.id, yes: true })
             if (answer.ok && answer.text) {
@@ -4379,7 +4379,7 @@
       ...items.map((item) =>
         node(
           'div',
-          { class: 'board-row' },
+          { class: 'board-row', 'data-status': item.status },
           node('span', { class: 'board-title', text: item.title }),
           node('span', { class: 'board-state', text: boardStatus(item.status) }),
           ['queued', 'running'].includes(item.status)
@@ -4440,7 +4440,7 @@
       chat.replaceChildren(...cards)
       chat.hidden = cards.length === 0
     } else {
-      box.replaceChildren(line, ...(open ? cards : []))
+      box.replaceChildren(line, open ? node('div', { class: 'board-list' }, ...cards) : '')
       chat.replaceChildren()
       chat.hidden = true
     }

@@ -1050,9 +1050,27 @@ code, pre { font-family: var(--mono); }
 .board-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
 .board-line.asks .board-dot { background: var(--yellow); }
 /* On a wide window its cards open in the conversation's menu, above changes and the split. */
-.docked .chat-pop:has(.chat-board:not([hidden])) { width: 380px; }
-.chat-board { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow: auto; padding: 4px 4px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.docked .chat-pop:has(.chat-board:not([hidden])) { width: 400px; }
+/* Inside the menu, and under the line on a narrow window, the cards are plain rows: no boxes, one
+   divider between groups, small buttons of one kind, every row's buttons at its right edge. */
+.chat-board { display: flex; flex-direction: column; max-height: 60vh; overflow: auto; padding: 0 8px 4px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
 .chat-board[hidden] { display: none; }
-.chat-board .board-card { background: transparent; }
+.board-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; padding: 0 12px; background: var(--bg); }
+:is(.chat-board, .board-list) .board-card { border: 0; border-radius: 0; background: none; padding: 12px 0; gap: 4px; }
+:is(.chat-board, .board-list) .board-card + .board-card { border-top: 1px solid var(--line); }
+:is(.chat-board, .board-list) .board-from { font-size: 12px; color: var(--muted); }
+:is(.chat-board, .board-list) .board-text { font-size: 14px; }
+:is(.chat-board, .board-list) .board-actions { justify-content: flex-end; margin-top: 4px; gap: 6px; }
+:is(.chat-board, .board-list) .board-row { flex-wrap: nowrap; gap: 6px; min-height: 32px; }
+:is(.chat-board, .board-list) .board-title { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+:is(.chat-board, .board-list) .board-title::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+:is(.chat-board, .board-list) .board-row[data-status="running"] .board-title::before,
+:is(.chat-board, .board-list) .board-row[data-status="queued"] .board-title::before { background: var(--yellow); }
+:is(.chat-board, .board-list) .board-row[data-status="succeeded"] .board-title::before { background: var(--add); }
+:is(.chat-board, .board-list) .board-row[data-status="failed"] .board-title::before { background: var(--del); }
+:is(.chat-board, .board-list) .board-state { font-size: 12px; margin-right: 4px; }
+:is(.chat-board, .board-list) .btn { min-height: 28px; padding: 0 10px; border-radius: 8px; font-size: 13px; font-weight: 500; white-space: nowrap; }
+:is(.chat-board, .board-list) .btn.quiet { border: 1px solid var(--line); background: none; color: var(--ink); text-decoration: none; }
+:is(.chat-board, .board-list) .btn.quiet:hover { background: var(--panel); }
 .bar-icon.news { position: relative; }
 .bar-icon.news::after { content: ''; position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--yellow); }
