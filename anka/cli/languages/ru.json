@@ -4683,5 +4683,7 @@
   "{count} message": "Сообщений: {count}",
   "{count} messages": "Сообщений: {count}",
   "{count} request": "Запросов: {count}",
-  "{count} requests": "Запросов: {count}"
+  "{count} requests": "Запросов: {count}",
+  "Go back to before this request": "Вернуться к моменту до этого запроса",
+  "Say whether the files go back too": "Скажите, откатывать ли и файлы"
 }

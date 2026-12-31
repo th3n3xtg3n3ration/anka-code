@@ -1222,3 +1222,20 @@ code, pre { font-family: var(--mono); }
 .views-toggle svg, .sheet-back svg { width: 16px; height: 16px; display: block; margin: auto; }
 
 .plan-go { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* A row's state on a wide window: one dot, words only for a screen reader. */
+.state-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+.state-dot.waiting { background: var(--ring); }
+.state-dot.failed { background: var(--bad); }
+.state-dot.running { border: 2px solid var(--muted); border-top-color: transparent; width: 6px; height: 6px; animation: ov-spin 0.9s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .state-dot.running { animation: none; border-top-color: var(--muted); } }
+.docked .menu-item .s:has(.state-dot) { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Go back to before a request: a quiet arrow beside the bubble, shown on hover or focus. */
+.user-row { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.rewind { border: 0; background: none; color: var(--muted); width: 26px; height: 26px; border-radius: 6px; padding: 0; cursor: pointer; opacity: 0; flex: none; }
+.rewind svg { width: 15px; height: 15px; display: block; margin: auto; }
+.user-turn:hover .rewind, .rewind:focus-visible, .rewind[aria-expanded="true"] { opacity: 1; }
+.rewind:hover { background: var(--active); color: var(--ink); }
+@media (hover: none) { .rewind { opacity: 1; } }
+.rewind-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin: 6px 0 4px; font-size: 13px; color: var(--sub); }

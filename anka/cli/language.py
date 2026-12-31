@@ -1740,6 +1740,8 @@ TURKISH: Dict[str, str] = {
     "See all changes": "Bütün değişiklikleri gör",
     "Ask first": "Sor",
     "Carry out automatically": "Otomatik uygula",
+    "Go back to before this request": "Bu isteğin öncesine dön",
+    "Say whether the files go back too": "Dosyaların da geri alınıp alınmayacağını söyle",
     "Automatic": "Otomatik",
     "That commit is no longer the newest one, so it can't be taken back here": "O commit artık en yenisi değil, buradan geri alınamaz",
     "Other views": "Diğer görünümler",

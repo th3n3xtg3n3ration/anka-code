@@ -27,6 +27,7 @@ APP_CALLS = {
     "session_commit",
     "session_commit_check",
     "session_uncommit",
+    "conversation_rewind",
     "place_list",
     "place_preview",
     "place_start",

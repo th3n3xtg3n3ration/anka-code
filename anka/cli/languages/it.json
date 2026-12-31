@@ -4683,5 +4683,7 @@
   "{count} message": "{count} messaggio",
   "{count} messages": "{count} messaggi",
   "{count} request": "{count} richiesta",
-  "{count} requests": "{count} richieste"
+  "{count} requests": "{count} richieste",
+  "Go back to before this request": "Torna a prima di questa richiesta",
+  "Say whether the files go back too": "Di se anche i file tornano indietro"
 }

@@ -566,3 +566,34 @@ def test_what_anka_does_between_words_is_told_apart_from_a_thought(monkeypatch):
         ("working", "Checking the code"),
         ("thought", "hm"),
     ]
+
+
+async def test_rewind_goes_back_before_a_request_with_its_files_or_without(project, editors):
+    editor = editors("Hello.", EDIT, "Fixed.", "Hi again.")
+    session = await editor.start(project)
+    assert (await editor.answer(editor.prompt(session, "say hi")))["result"][
+        "stopReason"
+    ] == "end_turn"
+    turn = editor.prompt(session, "fix it")
+    editor.choose(await editor.permission(), "yes")
+    assert (await editor.answer(turn))["result"]["stopReason"] == "end_turn"
+    assert "return sum(items)" in (project / "cart.py").read_text(encoding="utf-8")
+
+    unknown = await editor.request(
+        "session/rewind", sessionId=session, request="never asked", files=True
+    )
+    assert "error" in unknown
+    loose = await editor.request("session/rewind", sessionId=session, request="fix it", files="yes")
+    assert "error" in loose
+    assert "return sum(items)" in (project / "cart.py").read_text(encoding="utf-8")
+
+    back = await editor.request("session/rewind", sessionId=session, request="fix it", files=True)
+    assert back["result"] == {"files": ["cart.py"]}
+    assert "return 0" in (project / "cart.py").read_text(encoding="utf-8")
+    # The request is gone from the conversation: the next request comes after "say hi".
+    assert (await editor.answer(editor.prompt(session, "again")))["result"][
+        "stopReason"
+    ] == "end_turn"
+    sent = [message.content for message in editor.gateway.requests[-1].messages]
+    assert not any("fix it" in str(text) for text in sent)
+    assert any("say hi" in str(text) for text in sent)

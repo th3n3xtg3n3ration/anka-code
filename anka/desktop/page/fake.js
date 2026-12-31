@@ -339,6 +339,7 @@
       if (name === 'session_commit_check') return { ok: true, proposal: { task: args.task, files: ['shop/cart.py'], message: 'Eski', digest: 'x', mixed: [] } }
       if (name === 'session_commit') return { ok: true, hash: '3f9c2a1' }
       if (name === 'session_uncommit') return { ok: true }
+      if (name === 'conversation_rewind') return { ok: true, files: args.files ? ['shop/cart.py'] : [] }
       if (name === 'undo') return { ok: true }
       if (name === 'point_look' || name === 'point_mark' || name === 'point_again' || name === 'point_clear') {
         const shot = (moved) => 'data:image/svg+xml;base64,' + btoa(
@@ -426,6 +427,10 @@
       document.getElementById('composer').requestSubmit()
     })
   }
+  // Harness only: '#planned' ends the first answer as a finished plan that waits for the go.
+  if (location.hash.includes('planned')) later(3400, () => send({ type: 'planned', conversation: conversationId }))
+  // Harness only: '#rewind' opens the question beside the first request.
+  if (location.hash.includes('rewind')) later(4200, () => { const button = document.querySelector('.rewind'); if (button) button.click() })
   if (location.hash.includes('allow')) {
     later(2400, () => {
       const button = [...document.querySelectorAll('#approvals button')].find((element) => element.textContent.includes('izin'))

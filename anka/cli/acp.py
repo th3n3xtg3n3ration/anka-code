@@ -714,6 +714,7 @@ class Server:
             "session/set_config_option": self._set_config_option,
             "session/summarize_before": self._summarize_before,
             "session/unsummarize": self._unsummarize,
+            "session/rewind": self._rewind,
             "lagari/status": self._lagari_status,
             "lagari/permission": self._lagari_permission,
             "lagari/choose": self._lagari_choose,
@@ -1279,6 +1280,46 @@ class Server:
         model = session.choice or await asyncio.to_thread(self._model)
         await session.agent.compact(model, before_at=found[0])
         return {}
+
+    async def _rewind(self, _number: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        """Go back to before one of the requests, as /rewind does; with files, its changes go too.
+
+        Only asked for by the user in the window, which asks first. The request is found by its words,
+        and only when it is in the conversation once, so a repeated request is never guessed at.
+        """
+        session = self._session(params)
+        if session.task is not None and not session.task.done():
+            raise Refused(INVALID_REQUEST, t("This session is still working on the last prompt"))
+        text = params.get("request")
+        files = params.get("files")
+        if not isinstance(files, bool):
+            raise Refused(INVALID_PARAMS, t("Say whether the files go back too"))
+        agent = session.agent
+        points = agent.rewind_points()
+
+        def typed(point: Any) -> str:
+            if point.messages < len(agent.messages):
+                return str(agent.messages[point.messages].metadata.get("typed") or "")
+            return ""
+
+        found = [
+            index
+            for index, point in enumerate(points)
+            if isinstance(text, str) and text and text in (point.request, typed(point))
+        ]
+        if len(found) != 1:
+            raise Refused(
+                INVALID_PARAMS,
+                t("That request is not in this conversation once; it cannot be chosen"),
+            )
+        changed = sorted({path for point in points[found[0] :] for path in point.changed})
+        try:
+            await asyncio.to_thread(agent.rewind, found[0], files=files)
+        except RuntimeError as exc:  # A file was changed by someone else in between: nothing moved.
+            raise Refused(INVALID_REQUEST, str(exc)) from exc
+        if not files and changed:
+            agent.tell(f"files changed since then, look at them again: {', '.join(changed)}")
+        return {"files": changed if files else []}
 
     async def _answer_step(self, _number: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         """Move to the next (+1) or previous (-1) kept answer to the last request; the same as /answers."""

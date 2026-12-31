@@ -878,7 +878,12 @@
           node('span', { class: 't', text: rowTitle(row) }),
           sub ? node('span', { class: 'sub-line', text: sub }) : '',
         ),
-        node('span', { class: 's' }, rowMark(conversation), right),
+        // A wide window shows a state as a small dot, like Claude's list; the words stay for a screen reader.
+        docked() && right
+          ? node('span', { class: 's' }, rowMark(conversation),
+              node('span', { class: `state-dot ${isWaiting(conversation) ? 'waiting' : isRunning(conversation) ? 'running' : 'failed'}`, title: right, 'aria-hidden': 'true' }),
+              node('span', { class: 'sr', text: right }))
+          : node('span', { class: 's' }, rowMark(conversation), right),
       ),
       node('button', {
         type: 'button',
@@ -1573,6 +1578,50 @@
     return node('div', { class: 'worked' }, line, node('ol', { class: 'groups' }, groups.map((group) => groupRow(group, false))))
   }
 
+  // Beside each request, as in Claude Code: go back to before it. Asked first: files and the
+  // conversation, or the conversation only. The request comes back into the box to change and send.
+  const REWIND_ICON = 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11'
+  const withRewind = (bubble, log, entry) => {
+    const selected = state.selected
+    if (!selected || selected.kind !== 'conversation') return bubble
+    const { root, id } = selected
+    // Only a request that is in the conversation once can be found again by the engine.
+    if (log.items.filter((item) => item.type === 'user' && item.text === entry.text).length !== 1) return bubble
+    const key = `rewind-${log.items.indexOf(entry)}`
+    const go = async (files) => {
+      state.rewindAsk = ''
+      const answer = await call('conversation_rewind', { root, session: id, request: entry.text, files })
+      if (!answer.ok) {
+        state.sendError = answer.error
+        render()
+        return
+      }
+      log.items.splice(log.items.indexOf(entry))
+      log.planReady = false
+      const box = $('ask')
+      box.value = entry.text
+      render()
+      box.focus()
+      if (files) refresh(root).then(render)
+    }
+    const button = node('button', {
+      type: 'button',
+      class: 'rewind',
+      title: t('rewind_here'),
+      'aria-label': t('rewind_here'),
+      onclick: () => { state.rewindAsk = state.rewindAsk === key ? '' : key; render() },
+    }, tabIcon(REWIND_ICON))
+    const parts = [node('div', { class: 'user-row' }, button, bubble)]
+    if (state.rewindAsk === key) {
+      parts.push(node('div', { class: 'rewind-ask', role: 'group', 'aria-label': t('rewind_here') },
+        node('span', { text: t('rewind_ask') }),
+        node('button', { type: 'button', class: 'btn primary', text: t('rewind_files'), onclick: () => go(true) }),
+        node('button', { type: 'button', class: 'btn', text: t('rewind_talk'), onclick: () => go(false) }),
+        node('button', { type: 'button', class: 'btn quiet', text: t('answer_cancel'), onclick: () => { state.rewindAsk = ''; render() } })))
+    }
+    return node('div', { class: 'user-turn' }, ...parts)
+  }
+
   // Steps that follow each other form one turn. A turn that is still running is shown by the
   // activity line at the top; a finished one is folded into one line where its steps began.
   const groupItems = (entries, log) => {
@@ -1609,6 +1658,7 @@
       // While it works, what Anka tells stays readable; afterwards it folds with the actions.
       if (entry.type === 'said' && entry.intermediate && !(live && entries.indexOf(entry) > lastUser)) continue
       let rendered = renderItem(entry)
+      if (rendered && entry.type === 'user' && log && !log.running) rendered = withRewind(rendered, log, entry)
       if (rendered && entry.type === 'said' && !entry.intermediate && log && !log.running) {
         rendered = answerWithTools(rendered, log, entry, entry === lastAnswer(log))
       }

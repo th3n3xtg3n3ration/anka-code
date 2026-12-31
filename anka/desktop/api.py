@@ -816,6 +816,7 @@ class Api:
             "conversation_rename": self._conversation_rename,
             "conversation_seen": self._conversation_seen,
             "summarize_before": self._summarize_before,
+            "conversation_rewind": self._conversation_rewind,
             "undo_summary": self._undo_summary,
             "answer_step": self._answer_step,
             "save_conversation": self._save_conversation,
@@ -1954,6 +1955,23 @@ class Api:
             {"sessionId": _engine_id(project, name), "request": request},
         )
         return {}
+
+    def _conversation_rewind(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Back to before one request of an open conversation; its files too when asked."""
+        project = self._project(args)
+        name = self._open_here(project, args)
+        request = self._text(args, "request", LIMIT_TEXT)
+        files = args.get("files")
+        if not isinstance(files, bool):
+            raise Refused(t("Say whether the files go back too"))
+        found = self._engine(project).call(
+            "session/rewind",
+            {"sessionId": _engine_id(project, name), "request": request, "files": files},
+        )
+        put_back = [str(path) for path in found.get("files", [])][:200]
+        if put_back:
+            self._emit({"type": "changed", "conversation": "", "root": str(project.root)})
+        return {"files": put_back}
 
     def _answer_step(self, args: Dict[str, Any]) -> Dict[str, Any]:
         """Move to the next or previous kept answer to the last request; the engine keeps the choice."""

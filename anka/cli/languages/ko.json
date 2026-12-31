@@ -4683,5 +4683,7 @@
   "{count} message": "메시지 {count}개",
   "{count} messages": "메시지 {count}개",
   "{count} request": "요청 {count}개",
-  "{count} requests": "요청 {count}개"
+  "{count} requests": "요청 {count}개",
+  "Go back to before this request": "이 요청 전으로 돌아가기",
+  "Say whether the files go back too": "파일도 되돌릴지 알려 주세요"
 }
