@@ -115,15 +115,32 @@
   // A narrow window, and the second copy of a split, keep the one column with everything over it.
   const WIDE = window.matchMedia('(min-width: 1100px)')
   const docked = () => !inPane && WIDE.matches
-  // A wide window keeps the list at the left; settings sit at the top right, beside the "…" menu.
+  // A wide window keeps the list at the left, with the look, settings and usage at its foot,
+  // and the views of the "…" menu as tabs over the right column.
+  const VIEW_TABS = { 'changes-tab': 'changes', 'page-item': 'page', 'map-item': 'map', 'places-item': 'places', 'plugins-item': 'plugins', 'watch-item': 'watch', 'cloud-item': 'cloud' }
   const placeViews = () => {
     const wide = docked()
     document.documentElement.classList.toggle('docked', wide)
-    $('settings-button').hidden = !wide
-    $('settings-item').hidden = wide
+    const target = wide ? $('side-tabs') : $('more-pop')
+    const before = wide ? null : $('split-item')
+    for (const id of Object.keys(VIEW_TABS)) {
+      if (id === 'changes-tab') continue
+      const item = $(id)
+      if (item && item.parentNode !== target) target.insertBefore(item, before)
+    }
+    $('side-tabs').hidden = !wide
+    $('side-settings').hidden = !wide
+    POP_BACK.more = wide ? 'side-settings' : 'more-button'
     const brand = $('side-brand')
     brand.hidden = !wide
     if (wide && !brand.childNodes.length) brand.append(mascot(), node('span', { text: document.title || 'Anka' }))
+    if (wide && !state.sheet) state.sheet = 'page'
+  }
+  const markTabs = () => {
+    for (const [id, kind] of Object.entries(VIEW_TABS)) {
+      const item = $(id)
+      if (item) item.classList.toggle('on', docked() && state.sheet === kind)
+    }
   }
   const money = (value) =>
     new Intl.NumberFormat(state.language, {
@@ -3336,7 +3353,7 @@
       return $('find').focus()
     }
     if (state.pop === name) return closePop()
-    state.sheet = ''
+    if (!docked()) state.sheet = ''
     state.pop = name
     if (name === 'more') refreshCloud(currentRoot())
     render()
@@ -3952,6 +3969,7 @@
     $('scrim').hidden = !sheet || docked()
     $('aside').hidden = !sheet
     $('aside').setAttribute('aria-modal', String(!docked()))
+    markTabs()
     $('models').hidden = sheet !== 'models'
     $('aside-body').hidden = !sheet || sheet === 'models'
     $('aside-note').textContent = ''
@@ -4345,6 +4363,7 @@
     renderRow()
     $('title-button').setAttribute('aria-expanded', String(state.pop === 'list' || docked()))
     $('more-button').setAttribute('aria-expanded', String(state.pop === 'more'))
+    $('side-settings').setAttribute('aria-expanded', String(state.pop === 'more'))
     $('list-pop').hidden = state.pop !== 'list' && !docked()
     $('list-pop').setAttribute('role', docked() ? 'navigation' : 'dialog')
     $('more-pop').hidden = state.pop !== 'more'
@@ -5466,7 +5485,8 @@
     render()
   }
   $('settings-item').addEventListener('click', () => openSettings($('more-button')))
-  $('settings-button').addEventListener('click', () => openSettings($('settings-button')))
+  $('side-settings').addEventListener('click', () => togglePop('more'))
+  $('changes-tab').addEventListener('click', () => openSheet('changes', $('changes-tab')))
   // Focus rings show for the keyboard only: a pointer press turns them off.
   document.addEventListener('keydown', () => document.documentElement.classList.add('keys'), true)
   document.addEventListener('pointerdown', () => document.documentElement.classList.remove('keys'), true)
@@ -5495,7 +5515,7 @@
     if (state.rowPop && event.target.closest && !event.target.closest('#row-pop, #plus-button, #mode-button')) closeRowPop(false)
     if (state.convMenu && event.target.closest && !event.target.closest('.row-menu, .row-more')) closeConvMenu(false)
     if (!state.pop || !event.target.closest) return
-    if (event.target.closest('#list-pop, #more-pop, #title-button, #more-button')) return
+    if (event.target.closest('#list-pop, #more-pop, #title-button, #more-button, #side-settings')) return
     closePop(false)
   })
 

@@ -440,13 +440,13 @@
       if (button && !button.disabled) button.click()
     })
   }
-  // Harness only: '#list' opens the list, '#more' the menu, '#changes' the changes sheet, '#gear' the settings, '#new' a new job.
+  // Harness only: '#list' opens the list, '#more' the menu, '#changes' the changes sheet, '#gear' the settings menu, '#new' a new job.
   if (location.hash.includes('list')) later(300, () => document.getElementById('title-button').click())
   if (location.hash.includes('more')) later(300, () => document.getElementById('more-button').click())
   if (location.hash.includes('changes')) later(300, () => document.getElementById('changes-pill').click())
   if (location.hash.includes('plus')) later(300, () => document.getElementById('plus-button').click())
   if (location.hash.includes('modepop')) later(300, () => document.getElementById('mode-button').click())
-  if (location.hash.includes('gear')) later(300, () => document.getElementById('settings-button').click())
+  if (location.hash.includes('gear')) later(300, () => document.getElementById('side-settings').click())
   if (location.hash.includes('newjob') || location.hash.includes('new-')) {
     later(300, () => document.getElementById('new-job').click())
   }

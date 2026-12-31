@@ -985,5 +985,25 @@ code, pre { font-family: var(--mono); }
 }
 .docked .sheet .sheet-head { min-height: 52px; padding-top: 8px; padding-bottom: 8px; }
 .docked .scrim { display: none; }
-.gear svg { width: 18px; height: 18px; }
-.docked .bar-end { gap: 4px; }
+/* Left foot: the look, settings and usage open above it. Right column: the views as tabs. */
+.side-settings {
+  order: 10; margin-top: auto; display: flex; align-items: center; gap: 8px; min-height: 38px;
+  padding: 8px 10px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent;
+  color: var(--sub); font-size: 14px; text-align: left;
+}
+.side-settings:hover, .side-settings[aria-expanded="true"] { color: var(--ink); background: var(--raise); }
+.side-settings svg { width: 18px; height: 18px; flex: none; }
+.docked .more-pop { top: auto; bottom: 56px; left: 12px; right: auto; width: 320px; z-index: 8; }
+.docked .sheet .sheet-title h2 { display: none; }
+.docked .bar-end .more, .docked .bar-end .pill { display: none; }
+.docked .app { grid-template-columns: 272px minmax(0, 1fr) clamp(380px, 34vw, 560px); }
+.side-tabs {
+  grid-column: 3; grid-row: 1; display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none;
+  padding: 0 10px; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--bg);
+}
+.side-tabs::-webkit-scrollbar { display: none; }
+.side-tabs .menu-item { flex: none; width: auto; min-height: 30px; padding: 4px 10px; font-size: 13px; color: var(--sub); border-radius: 8px; white-space: nowrap; }
+.side-tabs .menu-item:hover { color: var(--ink); }
+.side-tabs .menu-item.on { color: var(--ink); background: var(--raise); font-weight: 600; }
+.docked .sheet { grid-row: 2; width: auto; }
+.docked #sheet-close { display: none; }
