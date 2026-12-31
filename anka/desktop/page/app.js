@@ -36,6 +36,7 @@
     boardAfter: null, // the 'After this one' box open on a started task: {task, text}
     boardCommit: null, // the commit of a finished task being shown: {task, proposal, error}
     boardCommitted: {}, // finished task -> the short hash of the commit made from this window
+    boardOpen: false, // on a narrow window, the board's cards shown under its one line
     queued: {}, // conversation id -> {text, files}: written while Anka works, sent when it is done
     planOpen: false, // the plan card of a new job is shown
     appearance: 'system', // 'system', 'dark' or 'light': the user's own setting
@@ -136,6 +137,7 @@
     brand.hidden = !wide
     if (wide && !brand.childNodes.length) brand.append(mascot(), node('span', { text: document.title || 'Anka' }))
     if (wide && !state.sheet) state.sheet = 'page'
+    renderBoard()
   }
   // On a wide window the views of the right column are small icons at its top; what belongs to the
   // conversation (its changes, the split) stays at the top right of the middle column.
@@ -3425,7 +3427,7 @@
     state.pop = name
     if (name === 'more') refreshCloud(currentRoot())
     render()
-    const first = name === 'list' ? $('find') : $('more-pop').querySelector('button:not([hidden]), select:not([hidden])')
+    const first = name === 'list' ? $('find') : $(name === 'chat' ? 'chat-pop' : 'more-pop').querySelector('button:not([hidden]), select:not([hidden])')
     if (first) first.focus()
   }
   const openSheet = (kind, back) => {
@@ -4271,6 +4273,7 @@
           onclick: async () => {
             const answer = await call('session_work', { ...boardKey(), item: item.id, yes: true })
             if (answer.ok && answer.text) {
+              if (state.pop === 'chat') closePop(false)
               $('ask').value = answer.text
               $('ask').focus()
             }
@@ -4393,11 +4396,15 @@
     )
   const renderBoard = () => {
     const box = $('board')
+    const chat = $('chat-board')
     const data = state.board
     const current = boardKey()
     if (!data || !current || data.session !== current.session) {
       box.hidden = true
       box.replaceChildren()
+      chat.hidden = true
+      chat.replaceChildren()
+      $('chat-button').classList.remove('news')
       return
     }
     const cards = [
@@ -4405,8 +4412,36 @@
       ...data.cards.map(messageCard),
       ...(data.started.length ? [startedCard(data.started)] : []),
     ]
+    // One quiet line above the conversation: what waits, counted. Its cards and their buttons open
+    // behind it: in the conversation's menu at the top right on a wide window, under the line here.
+    const parts = [
+      data.work.length ? counted(data.work.length, 'board_count_work_one', 'board_count_work_many') : '',
+      data.cards.length ? counted(data.cards.length, 'board_count_msg_one', 'board_count_msg_many') : '',
+      data.started.length ? counted(data.started.length, 'board_count_started_one', 'board_count_started_many') : '',
+    ].filter(Boolean)
+    const wide = docked()
+    const open = wide ? state.pop === 'chat' : state.boardOpen
+    const line = node('button', {
+      type: 'button',
+      class: 'board-line' + (data.work.length ? ' asks' : ''),
+      'aria-expanded': String(Boolean(open)),
+      'aria-controls': wide ? 'chat-pop' : undefined,
+      onclick: () => {
+        if (docked()) togglePop('chat')
+        else { state.boardOpen = !state.boardOpen; renderBoard() }
+      },
+    }, node('span', { class: 'board-dot', 'aria-hidden': 'true' }), node('span', { text: parts.join(' · ') }))
     box.hidden = cards.length === 0
-    box.replaceChildren(...cards)
+    if (wide) {
+      box.replaceChildren(line)
+      chat.replaceChildren(...cards)
+      chat.hidden = cards.length === 0
+    } else {
+      box.replaceChildren(line, ...(open ? cards : []))
+      chat.replaceChildren()
+      chat.hidden = true
+    }
+    $('chat-button').classList.toggle('news', cards.length > 0)
   }
   const elsewhereMark = (conversation) =>
     state.elsewhere && state.elsewhere.has(conversation.id)
@@ -4435,6 +4470,8 @@
     $('side-settings').setAttribute('aria-expanded', String(state.pop === 'more'))
     $('chat-button').setAttribute('aria-expanded', String(state.pop === 'chat'))
     $('chat-pop').hidden = state.pop !== 'chat'
+    const boardLine = document.querySelector('#board .board-line')
+    if (boardLine && docked()) boardLine.setAttribute('aria-expanded', String(state.pop === 'chat'))
     $('list-pop').hidden = state.pop !== 'list' && !docked()
     $('list-pop').setAttribute('role', docked() ? 'navigation' : 'dialog')
     $('more-pop').hidden = state.pop !== 'more'

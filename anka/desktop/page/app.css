@@ -1037,3 +1037,20 @@ code, pre { font-family: var(--mono); }
 .docked .side-tabs { padding-left: 52px; }
 .docked.left-off .app > .bar { padding-left: 56px; }
 .docked.right-off .bar-end { right: 56px; }
+
+/* The board as one line: what waits, counted, with a dot when someone asks for this work. */
+.board-line {
+  display: inline-flex; align-items: center; gap: 8px; align-self: flex-start;
+  border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; background: transparent;
+  color: var(--sub); font: inherit; font-size: 13px; cursor: pointer;
+}
+.board-line:hover, .board-line[aria-expanded="true"] { background: var(--panel); color: var(--ink); }
+.board-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+.board-line.asks .board-dot { background: var(--yellow); }
+/* On a wide window its cards open in the conversation's menu, above changes and the split. */
+.docked .chat-pop:has(.chat-board:not([hidden])) { width: 380px; }
+.chat-board { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow: auto; padding: 4px 4px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.chat-board[hidden] { display: none; }
+.chat-board .board-card { background: transparent; }
+.bar-icon.news { position: relative; }
+.bar-icon.news::after { content: ''; position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--yellow); }
