@@ -14,6 +14,9 @@
 <a class="skip" href="#body" data-t="skip"></a>
 <div class="app">
 <header class="bar">
+<button type="button" class="bar-icon side-toggle" id="left-toggle" aria-pressed="true" data-tl="side_left" hidden>
+<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3zM9 5v14"></path></svg>
+</button>
 <button type="button" class="title-button" id="title-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="list-pop">
 <span class="title" id="title"></span>
 <span class="project" id="title-project"></span>
@@ -21,6 +24,12 @@
 </button>
 <div class="bar-end">
 <button type="button" class="pill" id="changes-pill" aria-haspopup="dialog" hidden></button>
+<button type="button" class="bar-icon" id="chat-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-pop" data-tl="this_conversation" hidden>
+<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"></path></svg>
+</button>
+<button type="button" class="bar-icon side-toggle" id="right-toggle" aria-pressed="true" data-tl="side_right" hidden>
+<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3zM15 5v14"></path></svg>
+</button>
 <button type="button" class="more" id="more-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="more-pop" data-tl="more">
 <svg aria-hidden="true" focusable="false" viewBox="0 0 16 4" fill="currentColor"><circle cx="2" cy="2" r="1.6"></circle><circle cx="8" cy="2" r="1.6"></circle><circle cx="14" cy="2" r="1.6"></circle></svg>
 </button>
@@ -38,6 +47,11 @@
 </div>
 <!-- On a wide window the list stays at the left; its foot opens the look, settings and usage, as Claude Code does. -->
 <button type="button" class="side-settings" id="side-settings" aria-haspopup="dialog" aria-expanded="false" aria-controls="more-pop" hidden><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg><span data-t="settings"></span></button>
+</section>
+<!-- On a wide window, what belongs to this conversation opens from one icon at the top right of the middle column. -->
+<section class="pop chat-pop" id="chat-pop" role="dialog" data-tl="this_conversation" hidden>
+<button type="button" class="menu-item" id="chat-changes"></button>
+<button type="button" class="menu-item" id="chat-split" data-t="split_title"></button>
 </section>
 <section class="pop more-pop" id="more-pop" role="dialog" data-tl="more" hidden>
 <div class="menu-row look" role="group" aria-labelledby="look-label">
@@ -108,7 +122,7 @@
 </div>
 <div class="scrim" id="scrim" hidden></div>
 <!-- On a wide window the right column keeps its views as tabs over the open one. -->
-<nav class="side-tabs" id="side-tabs" hidden><button type="button" class="menu-item" id="changes-tab" data-t="changes"></button></nav>
+<nav class="side-tabs" id="side-tabs" hidden></nav>
 <section class="sheet" id="aside" role="dialog" aria-modal="true" aria-labelledby="aside-title" tabindex="-1" hidden>
 <header class="sheet-head">
 <div class="sheet-title"><h2 id="aside-title"></h2><p class="sub" id="aside-sub"></p></div>

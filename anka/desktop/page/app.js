@@ -117,18 +117,18 @@
   const docked = () => !inPane && WIDE.matches
   // A wide window keeps the list at the left, with the look, settings and usage at its foot,
   // and the views of the "…" menu as tabs over the right column.
-  const VIEW_TABS = { 'changes-tab': 'changes', 'page-item': 'page', 'map-item': 'map', 'places-item': 'places', 'plugins-item': 'plugins', 'watch-item': 'watch', 'cloud-item': 'cloud' }
+  const VIEW_TABS = { 'page-item': 'page', 'map-item': 'map', 'places-item': 'places', 'plugins-item': 'plugins', 'watch-item': 'watch', 'cloud-item': 'cloud' }
   const placeViews = () => {
     const wide = docked()
     document.documentElement.classList.toggle('docked', wide)
     const target = wide ? $('side-tabs') : $('more-pop')
     const before = wide ? null : $('split-item')
     for (const id of Object.keys(VIEW_TABS)) {
-      if (id === 'changes-tab') continue
       const item = $(id)
       if (item && item.parentNode !== target) target.insertBefore(item, before)
     }
     $('side-tabs').hidden = !wide
+    showSides()
     iconTabs(wide)
     $('side-settings').hidden = !wide
     POP_BACK.more = wide ? 'side-settings' : 'more-button'
@@ -137,9 +137,9 @@
     if (wide && !brand.childNodes.length) brand.append(mascot(), node('span', { text: document.title || 'Anka' }))
     if (wide && !state.sheet) state.sheet = 'page'
   }
-  // On a wide window each view is a small icon at the top of the right column; its name shows on hover.
+  // On a wide window the views of the right column are small icons at its top; what belongs to the
+  // conversation (its changes, the split) stays at the top right of the middle column.
   const TAB_ICONS = {
-    'changes-tab': 'M4 7h10M4 12h16M4 17h7M17 4v6M14 7h6',
     'page-item': 'M3 5h18v14H3zM3 9h18M6.5 7h.01M9 7h.01',
     'map-item': 'M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14',
     'places-item': 'M3 7h6l2 2h10v10H3zM3 7V5h6l2 2',
@@ -176,6 +176,24 @@
         item.textContent = t(key)
       }
     }
+  }
+  // Either side column hides and comes back from its toggle; the choice is kept for the next start.
+  const SIDES = { left: 'anka-left-off', right: 'anka-right-off' }
+  const sideOff = (side) => { try { return localStorage.getItem(SIDES[side]) === '1' } catch { return false } }
+  const showSides = () => {
+    const root = document.documentElement
+    for (const side of Object.keys(SIDES)) {
+      const off = docked() && sideOff(side)
+      root.classList.toggle(`${side}-off`, off)
+      const button = $(`${side}-toggle`)
+      button.hidden = !docked()
+      button.setAttribute('aria-pressed', String(!off))
+      button.title = t(`side_${side}`)
+    }
+  }
+  const setSide = (side, on) => {
+    try { localStorage.setItem(SIDES[side], on ? '0' : '1') } catch { /* kept for this window only */ }
+    showSides()
   }
   const markTabs = () => {
     for (const [id, kind] of Object.entries(VIEW_TABS)) {
@@ -3217,6 +3235,14 @@
       node('span', { class: 'del', text: `\u2212${changes.removed || 0}` }),
     )
     pill.setAttribute('aria-expanded', String(state.sheet === 'changes'))
+    const item = $('chat-changes')
+    item.hidden = !files.length
+    item.replaceChildren(
+      node('span', { text: t('changes') }),
+      node('span', { class: 'count', text: counted(files.length, 'count_file', 'count_files') }),
+      node('span', { class: 'add', text: `+${changes.added || 0}` }),
+      node('span', { class: 'del', text: `\u2212${changes.removed || 0}` }),
+    )
   }
 
   // The look: "System" follows the computer while the window is open; the choice is kept as the user's setting.
@@ -3380,7 +3406,7 @@
 
   // The list, the menu and the sheets sit over the page. One of them is open at a time; Esc closes
   // it, a click outside closes a popover, and the keyboard goes back to what opened it.
-  const POP_BACK = { list: 'title-button', more: 'more-button' }
+  const POP_BACK = { list: 'title-button', more: 'more-button', chat: 'chat-button' }
   const closePop = (back = true) => {
     const was = state.pop
     state.pop = ''
@@ -3389,6 +3415,7 @@
   }
   const togglePop = (name) => {
     if (name === 'list' && docked()) {
+      if (sideOff('left')) setSide('left', true)
       state.pop = ''
       render()
       return $('find').focus()
@@ -3402,6 +3429,7 @@
     if (first) first.focus()
   }
   const openSheet = (kind, back) => {
+    if (docked() && sideOff('right')) setSide('right', true)
     state.pop = ''
     state.sheet = kind
     state.back = back
@@ -4405,6 +4433,8 @@
     $('title-button').setAttribute('aria-expanded', String(state.pop === 'list' || docked()))
     $('more-button').setAttribute('aria-expanded', String(state.pop === 'more'))
     $('side-settings').setAttribute('aria-expanded', String(state.pop === 'more'))
+    $('chat-button').setAttribute('aria-expanded', String(state.pop === 'chat'))
+    $('chat-pop').hidden = state.pop !== 'chat'
     $('list-pop').hidden = state.pop !== 'list' && !docked()
     $('list-pop').setAttribute('role', docked() ? 'navigation' : 'dialog')
     $('more-pop').hidden = state.pop !== 'more'
@@ -4430,7 +4460,10 @@
       renderConversation()
     }
     renderSheet()
-    $('split-item').hidden = !(sel && sel.kind === 'conversation')
+    $('split-item').hidden = docked() || !(sel && sel.kind === 'conversation')
+    $('chat-split').hidden = !(sel && sel.kind === 'conversation')
+    $('chat-button').hidden = !docked() || !(sel && sel.kind === 'conversation')
+    $('chat-button').title = t('this_conversation')
     paneFollow()
   }
 
@@ -5527,7 +5560,15 @@
   }
   $('settings-item').addEventListener('click', () => openSettings($('more-button')))
   $('side-settings').addEventListener('click', () => togglePop('more'))
-  $('changes-tab').addEventListener('click', () => openSheet('changes', $('changes-tab')))
+  $('chat-button').addEventListener('click', () => togglePop('chat'))
+  $('left-toggle').addEventListener('click', () => setSide('left', sideOff('left')))
+  $('right-toggle').addEventListener('click', () => {
+    setSide('right', sideOff('right'))
+    if (!sideOff('right') && !state.sheet) state.sheet = 'page'
+    render()
+  })
+  $('chat-split').addEventListener('click', () => { closePop(false); togglePane() })
+  $('chat-changes').addEventListener('click', () => openSheet('changes', $('chat-button')))
   // Focus rings show for the keyboard only: a pointer press turns them off.
   document.addEventListener('keydown', () => document.documentElement.classList.add('keys'), true)
   document.addEventListener('pointerdown', () => document.documentElement.classList.remove('keys'), true)
@@ -5556,7 +5597,7 @@
     if (state.rowPop && event.target.closest && !event.target.closest('#row-pop, #plus-button, #mode-button')) closeRowPop(false)
     if (state.convMenu && event.target.closest && !event.target.closest('.row-menu, .row-more')) closeConvMenu(false)
     if (!state.pop || !event.target.closest) return
-    if (event.target.closest('#list-pop, #more-pop, #title-button, #more-button, #side-settings')) return
+    if (event.target.closest('#list-pop, #more-pop, #chat-pop, #title-button, #more-button, #side-settings, #chat-button')) return
     closePop(false)
   })
 

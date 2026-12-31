@@ -1010,3 +1010,22 @@ code, pre { font-family: var(--mono); }
 .side-tabs .menu-item svg { width: 18px; height: 18px; display: block; }
 .side-tabs .menu-item.on { background: var(--raise); color: var(--ink); }
 .docked .sheet .sheet-head { border-top: 0; }
+.bar-icon {
+  width: 34px; height: 34px; padding: 0; border: 0; border-radius: 8px; background: transparent;
+  color: var(--sub); display: grid; place-items: center;
+}
+.bar-icon:hover { background: var(--raise); color: var(--ink); }
+.bar-icon svg { width: 18px; height: 18px; display: block; }
+.chat-pop { left: auto; transform: none; width: 280px; right: calc(clamp(380px, 34vw, 560px) + 12px); }
+.chat-pop .menu-item { display: flex; align-items: center; gap: 8px; }
+.chat-pop .count { margin-left: auto; color: var(--sub); font-size: 13px; }
+.chat-pop .add { color: var(--add); font-size: 13px; }
+.chat-pop .del { color: var(--del); font-size: 13px; }
+.docked .app > .bar .side-toggle { flex: none; margin-right: 6px; }
+.docked.left-off .app { grid-template-columns: 0 minmax(0, 1fr) clamp(380px, 34vw, 560px); }
+.docked.right-off .app { grid-template-columns: 272px minmax(0, 1fr) 0; }
+.docked.left-off.right-off .app { grid-template-columns: 0 minmax(0, 1fr) 0; }
+.docked.left-off .list-pop, .docked.right-off .side-tabs, .docked.right-off .sheet { display: none !important; }
+.docked.right-off .chat-pop { right: 12px; }
+.side-toggle[aria-pressed="false"] { color: var(--sub); }
+.side-toggle[aria-pressed="true"] { color: var(--ink); }

@@ -6,6 +6,11 @@
 (() => {
   'use strict'
   const texts = window.__ANKA_TEXTS__ || {}
+  // Harness only: '#leftoff' and '#rightoff' start with that side column hidden.
+  try {
+    localStorage.setItem('anka-left-off', location.hash.includes('leftoff') ? '1' : '0')
+    localStorage.setItem('anka-right-off', location.hash.includes('rightoff') ? '1' : '0')
+  } catch { /* no storage in this browser */ }
   const shop = '/Users/example/shop'
   const blog = '/Users/example/blog'
   const copyA = '/Users/example/.local/share/anka/worktrees/calm-otter-1a2b'
@@ -440,12 +445,13 @@
       if (button && !button.disabled) button.click()
     })
   }
-  // Harness only: '#list' opens the list, '#more' the menu, '#changes' the changes sheet, '#gear' the settings menu, '#new' a new job.
+  // Harness only: '#list' opens the list, '#more' the menu, '#changes' the changes sheet, '#gear' the settings menu, '#chatpop' this conversation's menu, '#new' a new job.
   if (location.hash.includes('list')) later(300, () => document.getElementById('title-button').click())
   if (location.hash.includes('more')) later(300, () => document.getElementById('more-button').click())
   if (location.hash.includes('changes')) later(300, () => document.getElementById('changes-pill').click())
   if (location.hash.includes('plus')) later(300, () => document.getElementById('plus-button').click())
   if (location.hash.includes('modepop')) later(300, () => document.getElementById('mode-button').click())
+  if (location.hash.includes('chatpop')) later(300, () => document.getElementById('chat-button').click())
   if (location.hash.includes('gear')) later(300, () => document.getElementById('side-settings').click())
   if (location.hash.includes('newjob') || location.hash.includes('new-')) {
     later(300, () => document.getElementById('new-job').click())
