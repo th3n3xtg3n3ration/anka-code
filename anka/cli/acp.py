@@ -47,7 +47,7 @@ from anka.agent.permissions import Permissions
 from anka.agent.programs import Programs
 from anka.agent.tools import EXPLORING
 from anka.agent.websearch import WebSearch
-from anka.cli import answers, cloud_console, language
+from anka.cli import answers, cloud_console, language, notify
 from anka.cli.config import ConfigManager
 from anka.cli.credentials import CredentialManager
 from anka.cli.free_notes import show_move
@@ -179,6 +179,16 @@ class Session:
 
 
 MODEL_CHOICE = re.compile(r"[A-Za-z0-9._:/-]{1,120}")
+
+
+def _turn_result(report: Any) -> Dict[str, Any]:
+    """Why a turn ended, and how the project's tests went when they ran: an extension that the
+    window says in its notice, and other clients ignore."""
+    result: Dict[str, Any] = {"stopReason": STOP_REASONS.get(report.status, "end_turn")}
+    tested = notify.of_turn(report)
+    if tested.tests:
+        result["_meta"] = {"anka": {"tests": tested.tests, "testsPassed": tested.count}}
+    return result
 
 
 def _choice(params: Dict[str, Any]) -> str:
@@ -1419,7 +1429,7 @@ class Server:
                 shown = [item.shown() for item in report.choices]
                 session.events.check(check="choices", items=shown)
             if not session.cancelled:
-                answer = {"result": {"stopReason": STOP_REASONS.get(report.status, "end_turn")}}
+                answer = {"result": _turn_result(report)}
         except asyncio.CancelledError:
             pass  # Stopped by the editor, or the editor has left.
         except Exception as exc:

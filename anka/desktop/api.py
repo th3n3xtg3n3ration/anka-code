@@ -648,6 +648,18 @@ def _setup_view() -> Dict[str, Any]:
     }
 
 
+def _tests_of(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Whether the project's tests passed at the end of a turn, as the engine's answer says."""
+    meta = result.get("_meta")
+    anka = meta.get("anka") if isinstance(meta, dict) else None
+    tests = anka.get("tests") if isinstance(anka, dict) else ""
+    if tests not in ("passed", "failed"):
+        return {}
+    count = anka.get("testsPassed")
+    count = count if isinstance(count, int) and not isinstance(count, bool) and count > 0 else 0
+    return {"tests": tests, "tests_passed": count}
+
+
 def _usable_models() -> List[Dict[str, str]]:
     """The models the console offers, free ones first, then on this computer, your own servers and
     the paid ones of the keys you gave. Names and groups only: no key is read or shown here."""
@@ -1405,9 +1417,12 @@ class Api:
             notifier.window_needs_you()
         elif kind == "failed":
             notifier.window_ended(notify.Result("error"))
+        elif event.get("reason") != "end_turn":
+            notifier.window_ended(notify.Result("stopped"))
         else:
-            reason = event.get("reason")
-            notifier.window_ended(notify.DONE if reason == "end_turn" else notify.Result("stopped"))
+            tests = event.get("tests") if event.get("tests") in ("passed", "failed") else ""
+            count = event.get("tests_passed") if isinstance(event.get("tests_passed"), int) else 0
+            notifier.window_ended(notify.Result("done", tests, count if tests == "passed" else 0))
 
     # The window: closing, hiding and coming back ---------------------------
 
@@ -2267,7 +2282,9 @@ class Api:
             else:
                 result = message.get("result") if isinstance(message.get("result"), dict) else {}
                 reason = str(result.get("stopReason", "end_turn"))
-                self._emit({"type": "finished", "conversation": identity, "reason": reason})
+                finished: Dict[str, Any] = {"type": "finished", "conversation": identity}
+                finished.update(reason=reason, **_tests_of(result))
+                self._emit(finished)
             self._emit({"type": "changed", "conversation": identity, "root": str(project.root)})
         self._spec_sent_done(project, identity)
         self._keep_card(project, identity)

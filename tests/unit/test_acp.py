@@ -597,3 +597,17 @@ async def test_rewind_goes_back_before_a_request_with_its_files_or_without(proje
     sent = [message.content for message in editor.gateway.requests[-1].messages]
     assert not any("fix it" in str(text) for text in sent)
     assert any("say hi" in str(text) for text in sent)
+
+
+def test_a_turn_says_how_the_tests_went_when_they_ran():
+    from anka.agent.engine import TurnReport
+    from anka.execution.validation import ValidationReport, ValidationStatus
+
+    assert acp._turn_result(TurnReport()) == {"stopReason": "end_turn"}
+    ran = ValidationReport(ValidationStatus.PASSED, output="===== 12 passed in 0.5s =====")
+    assert acp._turn_result(TurnReport(validation=ran)) == {
+        "stopReason": "end_turn",
+        "_meta": {"anka": {"tests": "passed", "testsPassed": 12}},
+    }
+    broke = ValidationReport(ValidationStatus.FAILED, output="1 failed")
+    assert acp._turn_result(TurnReport(validation=broke))["_meta"]["anka"]["tests"] == "failed"

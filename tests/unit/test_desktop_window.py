@@ -131,6 +131,37 @@ def test_work_ending_while_hidden_is_noticed_and_restarts_the_limit(api, tmp_pat
     assert project.conversations["c1"]["state"] == "working"  # The notice does not change the work.
 
 
+def test_the_notice_at_the_end_says_how_the_tests_went(api, tmp_path, monkeypatch):
+    with_work(api, tmp_path)
+    api._hidden = True
+    sent = []
+    monkeypatch.setattr(
+        api_module.notify.Notifier, "_send", lambda self, text, **_kw: sent.append(text)
+    )
+    passed = {"_meta": {"anka": {"tests": "passed", "testsPassed": 12}}}
+    api._emit({"type": "finished", "conversation": "c1", "reason": "end_turn"})
+    api._emit(
+        {"type": "finished", "conversation": "c1", "reason": "end_turn"}
+        | api_module._tests_of(passed)
+    )
+    api._emit(
+        {"type": "finished", "conversation": "c1", "reason": "end_turn"}
+        | api_module._tests_of({"_meta": {"anka": {"tests": "failed", "testsPassed": 3}}})
+    )
+    assert sent == [
+        api_module.notify.sentence(api_module.notify.DONE),
+        api_module.notify.sentence(api_module.notify.Result("done", "passed", 12)),
+        api_module.notify.sentence(api_module.notify.Result("done", "failed")),
+    ]
+    # Anything else in the answer is not taken as a result.
+    assert api_module._tests_of({"_meta": {"anka": {"tests": "maybe"}}}) == {}
+    assert api_module._tests_of({"_meta": "x"}) == {}
+    assert api_module._tests_of({"_meta": {"anka": {"tests": "passed", "testsPassed": True}}}) == {
+        "tests": "passed",
+        "tests_passed": 0,
+    }
+
+
 def test_showing_again_opens_the_folder_the_second_start_named(api, tmp_path):
     folder = tmp_path / "other"
     folder.mkdir()
