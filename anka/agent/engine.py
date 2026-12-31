@@ -2609,6 +2609,8 @@ class Agent:
                 if roomy and len(code) >= MIN_MAPPED_CODE
                 else []
             )
+            if self._ranked:
+                self.toolbox.code_map.save()
         return self._ranked
 
     def _write_system_prompt(self) -> None:

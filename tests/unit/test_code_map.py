@@ -237,3 +237,46 @@ async def test_a_project_with_enough_code_starts_with_the_ranked_map(project):  
     narrow, gateway, _events = make(project, "Hi.", window=8_000)
     await narrow.run("hello", model=MODEL)
     assert "Code map" not in gateway.requests[0].system_prompt  # A small window keeps its room.
+
+
+def test_what_was_read_is_kept_for_the_next_run_and_a_changed_file_is_read_again(
+    tmp_path, monkeypatch
+):
+    import os
+
+    from anka.agent import symbols
+
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "core.py").write_text("def read_settings(path):\n    pass\n", encoding="utf-8")
+    (root / "app.py").write_text("def main():\n    read_settings(1)\n", encoding="utf-8")
+    first = CodeMap(root, keep=True)
+    assert first.find("read_settings", ["core.py", "app.py"])[0]
+    first.save()
+    assert symbols.kept_path(root).is_file()
+
+    read = []
+    real = symbols.symbols_of
+    monkeypatch.setattr(
+        symbols, "symbols_of", lambda rel, text: read.append(rel) or real(rel, text)
+    )
+    second = CodeMap(root, keep=True)
+    assert second.find("read_settings", ["core.py", "app.py"])[0]
+    assert read == []  # Both came from what was kept.
+
+    (root / "core.py").write_text("def load_settings(path):\n    pass\n", encoding="utf-8")
+    os.utime(root / "core.py", ns=(1, 1))
+    third = CodeMap(root, keep=True)
+    assert third.find("load_settings", ["core.py", "app.py"])[0]
+    assert read == ["core.py"]
+
+    # A broken file is no map: everything is read again, and nothing fails.
+    symbols.kept_path(root).write_text('{"version": 1, "files": {"core.py": {"stamp": "x"}}}')
+    read.clear()
+    assert CodeMap(root, keep=True).find("main", ["core.py", "app.py"])[0]
+    assert sorted(read) == ["app.py", "core.py"]
+    # A map that is not kept writes nothing.
+    other = tmp_path / "other"
+    other.mkdir()
+    CodeMap(other).save()
+    assert not symbols.kept_path(other).exists()

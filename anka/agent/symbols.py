@@ -6,6 +6,9 @@ from __future__ import annotations
 
 import ast
 import functools
+import hashlib
+import json
+import logging
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -13,6 +16,9 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Dict, FrozenSet, List, Optional, Pattern, Sequence, Set, Tuple
 
 from anka.execution.changes import is_test_file
+from anka.workspace import atomic_write, config_root
+
+logger = logging.getLogger(__name__)
 
 MAX_FILES = 20_000
 MAX_FILE_BYTES = 500_000
@@ -27,6 +33,10 @@ MAP_OWNERS = 5  # A name defined in more files than this says nothing about any 
 WORD = re.compile(r"[A-Za-z_$][\w$]*")
 # Words of a request, in any script, that a name can match.
 WORDS = re.compile(r"[^\W\d_]\w*")
+# What was read of a project's code is kept between runs, so that a new conversation does not
+# read every file again. Only files whose time and size are the same are taken from it.
+KEPT_VERSION = 1
+MAX_KEPT_BYTES = 64_000_000
 NAME_PARTS = re.compile(r"_|(?<=[a-z])(?=[A-Z])")
 # Words that name nothing in particular, in English and Turkish.
 COMMON_WORDS = frozenset(
@@ -112,14 +122,51 @@ class _File:
     words: FrozenSet[str]
 
 
+def kept_path(root: Path) -> Path:
+    """Where the code map of a project is kept: one file for each folder, named by its path."""
+    digest = hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:32]
+    return config_root() / "code_maps" / f"{digest}.json"
+
+
+def _read_kept(path: Path) -> Dict[str, _File]:
+    """The kept files of a code map; anything that is not as written here is left out."""
+    try:
+        if path.stat().st_size > MAX_KEPT_BYTES:
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or data.get("version") != KEPT_VERSION:
+        return {}
+    found: Dict[str, _File] = {}
+    for relative, entry in (data.get("files") or {}).items():
+        try:
+            stamp = (int(entry["stamp"][0]), int(entry["stamp"][1]))
+            symbols = [
+                Symbol(str(name), int(line), int(end), str(signature), int(depth))
+                for name, line, end, signature, depth in entry["symbols"]
+            ]
+            words = frozenset(str(word) for word in entry["words"])
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+            continue
+        found[str(relative)] = _File(stamp, symbols, words)
+    return found
+
+
 class CodeMap:
     """Know the symbols of a project; files are read again only after they changed."""
 
-    def __init__(self, root_path: Path) -> None:
+    def __init__(self, root_path: Path, keep: bool = False) -> None:
         self.root_path = root_path
         self._files: Dict[str, _File] = {}
+        self._keep = keep
+        self._read_kept = not keep  # Read once, at the first look.
+        self._changed = False
 
     def _load(self, files: Sequence[str]) -> Dict[str, _File]:
+        if not self._read_kept:
+            self._read_kept = True
+            self._files = {**_read_kept(kept_path(self.root_path)), **self._files}
         known = {}
         for relative in files:
             if PurePosixPath(relative).suffix not in CODE or len(known) >= MAX_FILES:
@@ -135,11 +182,38 @@ class CodeMap:
                     text = path.read_text(encoding="utf-8", errors="replace")
                     words = frozenset(WORD.findall(text))
                     item = _File(stamp, symbols_of(relative, text), words)
+                    self._changed = True
             except OSError:
                 continue
             known[relative] = item
+        self._changed = self._changed or len(known) != len(self._files)
         self._files = known
         return known
+
+    def save(self) -> None:
+        """Keep what was read for the next run, when anything was read since the last time."""
+        if not self._keep or not self._changed:
+            return
+        self._changed = False
+        files = {
+            relative: {
+                "stamp": list(item.stamp),
+                "symbols": [
+                    [one.name, one.line, one.end, one.signature, one.depth] for one in item.symbols
+                ],
+                "words": sorted(item.words),
+            }
+            for relative, item in self._files.items()
+        }
+        data = json.dumps({"version": KEPT_VERSION, "files": files}, separators=(",", ":"))
+        if len(data) > MAX_KEPT_BYTES:
+            return
+        target = kept_path(self.root_path)
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write(target, data.encode("utf-8"))
+        except OSError:
+            logger.debug("The code map of %s was not kept", self.root_path, exc_info=True)
 
     def holding(self, name: str, files: Sequence[str]) -> List[str]:
         """Return the files in which a name occurs."""

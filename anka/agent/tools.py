@@ -775,7 +775,7 @@ class Toolbox(WorkspaceTools):
         self.request_profile: Optional[Tuple[str, str]] = None
         # What the sub-agents of this session changed in their copies, for apply_delegated.
         self.subagents: Optional[SubAgentLedger] = None
-        self.code_map = CodeMap(self.root_path)
+        self.code_map = CodeMap(self.root_path, keep=True)
         # What this folder is a copy of, if it is one.
         self.project: Optional[Path] = None
         # Hosts for commands with network access, and whether unattended runs may use them;
