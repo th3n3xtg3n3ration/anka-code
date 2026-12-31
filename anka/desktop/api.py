@@ -755,6 +755,7 @@ class Api:
             "session_after": self._session_after,
             "session_commit_check": self._session_commit_check,
             "session_commit": self._session_commit,
+            "session_uncommit": self._session_uncommit,
             "set_mode": self._set_mode,
             "answer": self._answer,
             "task_answer": self._task_answer,
@@ -1871,6 +1872,18 @@ class Api:
             return {
                 "hash": task_commit.commit(TaskStore(), task, args.get("confirmed") is True, shown)
             }
+        except (ValueError, KeyError) as exc:
+            raise Refused(str(exc)) from exc
+
+    def _session_uncommit(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Take back a finished task's commit while it is the newest; its changes stay in the files."""
+        project = self._project(args)
+        own = self._own_conversation(project, args)
+        task = self._text(args, "task", 80)
+        try:
+            sessions_board.own_task(SessionManager(), own, task)
+            task_commit.uncommit(TaskStore(), task, self._text(args, "hash", 40))
+            return {}
         except (ValueError, KeyError) as exc:
             raise Refused(str(exc)) from exc
 

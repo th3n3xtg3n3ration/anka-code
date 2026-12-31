@@ -26,6 +26,7 @@ APP_CALLS = {
     "session_after",
     "session_commit",
     "session_commit_check",
+    "session_uncommit",
     "place_list",
     "place_preview",
     "place_start",

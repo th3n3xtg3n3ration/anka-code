@@ -62,6 +62,21 @@ def commit(
     )
 
 
+def uncommit(store: TaskStore, task_id: str, short_hash: str) -> None:
+    """Take back the task's commit while it is still the newest one: the commit goes, the task's
+    changes stay in the files, unstaged. Refused once anything was committed after it, or when the
+    newest commit is not this task's."""
+    record = store.get(task_id)
+    root = Path(record.workspace)
+    head = commit_core.git(root, "rev-parse", "--short", "HEAD").strip()
+    if not short_hash or head != short_hash.strip():
+        raise ValueError(t("That commit is no longer the newest one, so it can't be taken back here"))
+    subject = commit_core.git(root, "log", "-1", "--format=%s").strip()
+    if subject != _message(record.description, task_id):
+        raise ValueError(t("That commit is no longer the newest one, so it can't be taken back here"))
+    commit_core.git(root, "reset", "--mixed", "HEAD~1")
+
+
 def _refuse_if_company_says_no() -> None:
     from anka.company import rules as company_rules
 

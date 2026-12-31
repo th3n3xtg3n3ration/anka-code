@@ -38,6 +38,8 @@
     boardCommitted: {}, // finished task -> the short hash of the commit made from this window
     scrollEnd: false, // the next draw of the conversation scrolls to its end
     boardOpen: false,
+    autoTried: {}, // finished tasks the automatic mode has already tried to commit
+    chipsGone: {}, // finished agents whose chip was closed
     ovOpen: {}, // which rows of the right column's overview are open
     boardMore: null, // the agent row whose 'More options' is open in the right column // on a narrow window, the board's cards shown under its one line
     queued: {}, // conversation id -> {text, files}: written while Anka works, sent when it is done
@@ -3359,6 +3361,11 @@
       node('span', { class: 'narrow', text: words.short }),
     )
     $('mode-button').setAttribute('aria-label', `${t('mode_label')}: ${MODE_WORDS[mode]().name}`)
+    // A wide window shows the three modes side by side, one press each, with the one in use filled.
+    $('mode-seg').replaceChildren(...['plan', 'ask', 'auto'].map((value) => node('button', {
+      type: 'button', role: 'radio', class: 'seg', 'aria-checked': String(value === mode), 'data-mode': value,
+      title: MODE_WORDS[value]().line, onclick: () => value !== modeNow() && setMode(value),
+    }, t(`mode_seg_${value}`))))
     const model = $('model-button')
     model.replaceChildren(
       node('span', { class: 'name', text: name }),
@@ -4280,7 +4287,62 @@
     state.elsewhere = new Set(answer.board.open.map((item) => item.session))
     renderBoard()
     renderNav()
+    if (modeNow() === 'auto') autoCommit(key, answer.board.started)
   }
+  // In the automatic mode a finished agent's work is committed by itself, as Claude works: only
+  // its own files, never pushed, and taken back from its chip. A task whose files hold changes it
+  // may not have made is left for the person, with its Commit button.
+  const autoCommit = async (key, started) => {
+    for (const item of started) {
+      if (item.status !== 'succeeded' || state.boardCommitted[item.id] || state.autoTried[item.id]) continue
+      state.autoTried[item.id] = true
+      const check = await call('session_commit_check', { ...key, task: item.id })
+      if (!check.ok || (check.proposal.mixed || []).length) continue
+      const done = await call('session_commit', { ...key, task: item.id, confirmed: true, shown: check.proposal })
+      if (done.ok) state.boardCommitted[item.id] = done.hash
+    }
+    renderBoard()
+  }
+  // One commit at a press: the press is the yes, and what is committed is what was just checked.
+  const commitNow = async (item) => {
+    const key = boardKey()
+    const check = await call('session_commit_check', { ...key, task: item.id })
+    if (!check.ok) return sendError(check.error)
+    const done = await call('session_commit', { ...key, task: item.id, confirmed: true, shown: check.proposal })
+    if (!done.ok) return sendError(done.error)
+    state.boardCommitted[item.id] = done.hash
+    renderBoard()
+  }
+  const uncommit = async (item) => {
+    const answer = await call('session_uncommit', { ...boardKey(), task: item.id, hash: state.boardCommitted[item.id] })
+    if (!answer.ok) return sendError(answer.error)
+    delete state.boardCommitted[item.id]
+    state.autoTried[item.id] = true
+    state.chipsGone[item.id] = false
+    renderBoard()
+  }
+  const chip = (item, kind, ...rest) => node('div', { class: `chip ${kind}` },
+    kind === 'running' ? node('span', { class: 'ov-spin', 'aria-hidden': 'true' }) : tabIcon(OV_ICONS[kind === 'done' ? 'succeeded' : kind === 'failed' ? 'failed' : 'queued']),
+    node('span', { class: 'chip-title', text: item.title }), ...rest)
+  const chipButton = (label, onclick, icon) => node('button', { type: 'button', class: 'chip-btn', onclick, title: label, 'aria-label': label }, icon ? tabIcon(icon) : label)
+  const activityChips = (data) => data.started.flatMap((item) => {
+    if (state.chipsGone[item.id]) return []
+    const gone = () => { state.chipsGone[item.id] = true; renderBoard() }
+    if (item.status === 'running' || item.status === 'queued') {
+      return [chip(item, 'running', node('span', { class: 'chip-sub', text: boardStatus(item.status) }),
+        chipButton(t('board_stop'), async () => { await call('session_stop', { ...boardKey(), task: item.id }); await loadBoard() }, OV_ICONS.stop))]
+    }
+    if (item.status === 'succeeded') {
+      const hash = state.boardCommitted[item.id]
+      return [chip(item, 'done',
+        hash ? node('span', { class: 'chip-sub', text: t('board_committed', { hash }) }) : node('span', { class: 'chip-sub', text: boardStatus(item.status) }),
+        hash ? node('button', { type: 'button', class: 'chip-act', text: t('undo'), onclick: () => uncommit(item) })
+          : node('button', { type: 'button', class: 'chip-act solid', text: t('board_commit'), onclick: () => commitNow(item) }),
+        chipButton(t('close'), gone, OV_ICONS.failed))]
+    }
+    if (item.status === 'failed') return [chip(item, 'failed', node('span', { class: 'chip-sub', text: boardStatus(item.status) }), chipButton(t('close'), gone, OV_ICONS.failed))]
+    return []
+  })
   const startBoard = () => {
     loadBoard()
     setInterval(loadBoard, BOARD_MS)
@@ -4447,12 +4509,12 @@
     ]
     // One quiet line above the conversation: what waits, counted. Its cards and their buttons open
     // behind it: in the conversation's menu at the top right on a wide window, under the line here.
+    const wide = docked()
     const parts = [
       data.work.length ? counted(data.work.length, 'board_count_work_one', 'board_count_work_many') : '',
       data.cards.length ? counted(data.cards.length, 'board_count_msg_one', 'board_count_msg_many') : '',
-      data.started.length ? counted(data.started.length, 'board_count_started_one', 'board_count_started_many') : '',
+      data.started.length && !wide ? counted(data.started.length, 'board_count_started_one', 'board_count_started_many') : '',
     ].filter(Boolean)
-    const wide = docked()
     const open = wide ? state.sheet === 'sessions' : state.boardOpen
     const line = node('button', {
       type: 'button',
@@ -4470,8 +4532,12 @@
     chat.replaceChildren()
     chat.hidden = true
     if (wide) {
-      box.replaceChildren(line)
-      // On a wide window they open in the right column, as Kiro shows its side panel: a few plain groups.
+      // A wide window works as Claude does: agents run on their own and show only as small chips
+      // above the box; a request or a message opens the right column.
+      const chips = activityChips(data)
+      const asks = data.work.length || data.cards.length
+      box.hidden = !chips.length && (!asks || shown)
+      box.replaceChildren(...(asks && !shown ? [line] : []), ...chips)
       if (state.sheet === 'sessions') $('aside-body').replaceChildren(overview())
     } else {
       box.replaceChildren(line, open ? node('div', { class: 'board-list' }, ...cards) : '')
@@ -4533,39 +4599,10 @@
         node('button', { type: 'button', class: 'ov-link', text: t('overview_all'), onclick: () => openSheet('changes', $('aside')) }),
       ]))
     }
-    if (data && (data.started.length || data.cards.length)) {
-      const agents = data.started.map((item) => {
-        const more = state.boardMore === item.id
-        const main = ['queued', 'running'].includes(item.status)
-          ? node('button', { type: 'button', class: 'ov-act stop', onclick: async () => { await call('session_stop', { ...boardKey(), task: item.id }); await loadBoard() } },
-              tabIcon(OV_ICONS.stop), node('span', { text: t('board_stop') }))
-          : item.status === 'succeeded' && !state.boardCommitted[item.id] && !(state.boardCommit && state.boardCommit.task === item.id)
-            ? node('button', { type: 'button', class: 'ov-act commit', onclick: async () => {
-                const answer = await call('session_commit_check', { ...boardKey(), task: item.id })
-                state.boardCommit = answer.ok ? { task: item.id, proposal: answer.proposal, error: '' } : { task: item.id, proposal: null, error: answer.error }
-                renderBoard()
-              } }, tabIcon(OV_ICONS.commit), node('span', { text: t('board_commit') }))
-            : ''
-        return node('div', { class: 'ov-agent', 'data-status': item.status },
-          node('div', { class: 'ov-row' },
-            node('span', { class: 'ov-title', text: item.title }),
-            node('span', { class: 'ov-badge' },
-              item.status === 'running' ? node('span', { class: 'ov-spin', 'aria-hidden': 'true' }) : OV_ICONS[item.status] ? tabIcon(OV_ICONS[item.status]) : '',
-              node('span', { text: boardStatus(item.status) })),
-            main,
-            item.status === 'gone' ? '' : node('button', {
-              type: 'button', class: 'ov-more', 'aria-label': t('more'), title: t('more'), 'aria-expanded': String(more),
-              onclick: () => { state.boardMore = more ? null : item.id; renderBoard() },
-            }, '\u22ef')),
-          more ? node('div', { class: 'ov-extra' }, afterRow(item)) : '',
-          state.boardCommit && state.boardCommit.task === item.id || state.boardCommitted[item.id] ? node('div', { class: 'ov-extra' }, commitRow(item)) : '')
-      })
+    if (data && data.cards.length) {
       const notes = data.cards.map((card) => node('p', { class: 'ov-note' },
         node('span', { class: 'ov-from', text: card.label || t('board_program') }), node('span', { text: card.text })))
-      const summary = data.started.map((item) => node('span', { class: 'ov-dot', 'data-status': item.status, 'aria-hidden': 'true' }))
-      summary.push(node('span', { text: counted(data.started.length, 'board_count_started_one', 'board_count_started_many') }))
-      if (data.cards.length) summary.push(node('span', { text: counted(data.cards.length, 'board_count_msg_one', 'board_count_msg_many') }))
-      rows.push(fold('agents', t('overview_agents'), summary, [...agents, ...notes]))
+      rows.push(fold('messages', t('board_messages'), [node('span', { text: counted(data.cards.length, 'board_count_msg_one', 'board_count_msg_many') })], notes))
     }
     if (rows.length) parts.push(node('div', { class: 'ov-group' }, ...rows))
     if (!parts.length) parts.push(node('p', { class: 'ov-empty', text: t('overview_empty') }))

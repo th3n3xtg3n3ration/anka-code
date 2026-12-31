@@ -1189,3 +1189,31 @@ code, pre { font-family: var(--mono); }
 .ov-act.commit:hover { opacity: .88; background: var(--solid); }
 .ov-agent .ov-row { gap: 8px; min-height: 44px; }
 .ov-agent + .ov-agent { border-top: 1px solid var(--line); }
+
+/* Agents at work, as chips above the box: a turning ring while one runs, a tick when it is done. */
+.strip .board { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 6px; width: 100%; }
+.strip { justify-content: flex-start; }
+.chip { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 4px 0 10px; border: 1px solid var(--line); border-radius: 15px; background: var(--box); font-size: 13px; color: var(--ink); max-width: 100%; }
+.chip > svg { width: 13px; height: 13px; stroke-width: 2.2; flex: none; }
+.chip.running { color: var(--ink); }
+.chip.running .ov-spin { color: var(--warn); }
+.chip.done > svg { color: var(--add); }
+.chip.failed > svg { color: var(--del); }
+.chip-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.chip-sub { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.chip-btn { width: 22px; height: 22px; display: grid; place-items: center; border: 0; border-radius: 11px; background: none; color: var(--muted); cursor: pointer; padding: 0; }
+.chip-btn svg { width: 11px; height: 11px; }
+.chip.running .chip-btn svg { fill: currentColor; stroke: none; }
+.chip-btn:hover { background: var(--raise); color: var(--ink); }
+.chip-act { height: 22px; padding: 0 9px; border: 1px solid var(--line); border-radius: 11px; background: none; font: inherit; font-size: 12px; font-weight: 500; color: var(--ink); cursor: pointer; }
+.chip-act:hover { background: var(--raise); }
+.chip-act.solid { background: var(--solid); color: var(--solid-ink); border-color: var(--solid); }
+
+/* The mode as one switch of three under the box: Plan, Ask first, Automatic. */
+.mode-seg { display: none; }
+.docked .mode-seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 9px; background: var(--raise); flex: none; }
+.docked .row-btn.mode { display: none; }
+.mode-seg .seg { height: 26px; padding: 0 10px; border: 0; border-radius: 7px; background: none; font: inherit; font-size: 12.5px; color: var(--sub); cursor: pointer; white-space: nowrap; }
+.mode-seg .seg:hover { color: var(--ink); }
+.mode-seg .seg[aria-checked="true"] { background: var(--box); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(27, 21, 24, 0.12); }
+.mode-seg .seg[data-mode="auto"][aria-checked="true"] { color: var(--warn); }

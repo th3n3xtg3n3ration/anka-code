@@ -336,6 +336,9 @@
       } }
       if (name === 'session_work') return { ok: true, text: args.yes ? 'README.md dosyasını güncelle' : '' }
       if (name === 'session_stop') return { ok: true, state: 'stopping' }
+      if (name === 'session_commit_check') return { ok: true, proposal: { task: args.task, files: ['shop/cart.py'], message: 'Eski', digest: 'x', mixed: [] } }
+      if (name === 'session_commit') return { ok: true, hash: '3f9c2a1' }
+      if (name === 'session_uncommit') return { ok: true }
       if (name === 'undo') return { ok: true }
       if (name === 'point_look' || name === 'point_mark' || name === 'point_again' || name === 'point_clear') {
         const shot = (moved) => 'data:image/svg+xml;base64,' + btoa(
