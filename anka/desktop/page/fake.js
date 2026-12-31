@@ -399,6 +399,7 @@
         }
       }
       if (name === 'earlier_conversations') return { ok: true, conversations: [], more: false }
+      if (name === 'settings_view') return { ok: true, language: 'tr', languages: [['tr', 'Türkçe'], ['en', 'English']], appearance: 'system', notify: 'always', quiet_hours: '' }
       if (name === 'open_conversation') return { ok: true, conversation: { id: args.session, title: args.title, state: 'idle' } }
       return { ok: true } // Every other call the page makes is answered, so no error shows in the pictures.
     },
@@ -439,12 +440,13 @@
       if (button && !button.disabled) button.click()
     })
   }
-  // Harness only: '#list' opens the list, '#more' the menu, '#changes' the changes sheet, '#new' a new job.
+  // Harness only: '#list' opens the list, '#more' the menu, '#changes' the changes sheet, '#gear' the settings, '#new' a new job.
   if (location.hash.includes('list')) later(300, () => document.getElementById('title-button').click())
   if (location.hash.includes('more')) later(300, () => document.getElementById('more-button').click())
   if (location.hash.includes('changes')) later(300, () => document.getElementById('changes-pill').click())
   if (location.hash.includes('plus')) later(300, () => document.getElementById('plus-button').click())
   if (location.hash.includes('modepop')) later(300, () => document.getElementById('mode-button').click())
+  if (location.hash.includes('gear')) later(300, () => document.getElementById('settings-button').click())
   if (location.hash.includes('newjob') || location.hash.includes('new-')) {
     later(300, () => document.getElementById('new-job').click())
   }

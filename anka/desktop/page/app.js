@@ -115,18 +115,12 @@
   // A narrow window, and the second copy of a split, keep the one column with everything over it.
   const WIDE = window.matchMedia('(min-width: 1100px)')
   const docked = () => !inPane && WIDE.matches
-  // The views of the "…" menu: at the foot of the list while it stays at the left.
-  const VIEW_ITEMS = ['page-item', 'map-item', 'cloud-item', 'places-item', 'plugins-item', 'watch-item']
+  // A wide window keeps the list at the left; settings sit at the top right, beside the "…" menu.
   const placeViews = () => {
     const wide = docked()
     document.documentElement.classList.toggle('docked', wide)
-    const target = wide ? $('side-tools') : $('more-pop')
-    const before = wide ? null : $('split-item')
-    for (const id of VIEW_ITEMS) {
-      const item = $(id)
-      if (item && item.parentNode !== target) target.insertBefore(item, before)
-    }
-    $('side-tools').hidden = !wide
+    $('settings-button').hidden = !wide
+    $('settings-item').hidden = wide
     const brand = $('side-brand')
     brand.hidden = !wide
     if (wide && !brand.childNodes.length) brand.append(mascot(), node('span', { text: document.title || 'Anka' }))
@@ -5466,11 +5460,13 @@
     setMode(MODES[(MODES.indexOf(modeNow()) + 1) % MODES.length])
   })
   // The most used settings, in a sheet; the settings file opens from a button in it.
-  $('settings-item').addEventListener('click', async () => {
-    openSheet('settings', $('more-button'))
+  const openSettings = async (from) => {
+    openSheet('settings', from)
     await loadSettings()
     render()
-  })
+  }
+  $('settings-item').addEventListener('click', () => openSettings($('more-button')))
+  $('settings-button').addEventListener('click', () => openSettings($('settings-button')))
   // Focus rings show for the keyboard only: a pointer press turns them off.
   document.addEventListener('keydown', () => document.documentElement.classList.add('keys'), true)
   document.addEventListener('pointerdown', () => document.documentElement.classList.remove('keys'), true)

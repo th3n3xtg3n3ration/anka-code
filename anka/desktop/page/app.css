@@ -978,12 +978,6 @@ code, pre { font-family: var(--mono); }
 .docked .list-pop #new-job { font-weight: 600; }
 .docked .list-pop #find { order: -1; min-height: 34px; margin-bottom: 6px; background: var(--bg); }
 .docked .list-pop .list .menu-item { min-height: 34px; padding: 6px 10px; font-size: 14px; }
-.side-tools {
-  margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line);
-  display: flex; flex-direction: column; gap: 1px;
-}
-.side-tools .menu-item { min-height: 32px; padding: 5px 10px; font-size: 13px; color: var(--sub); }
-.side-tools .menu-item:hover { color: var(--ink); }
 .docked .sheet {
   grid-column: 3; grid-row: 1 / 3; position: static; transform: none; z-index: auto;
   width: clamp(360px, 32vw, 520px); max-height: none; height: 100%;
@@ -991,3 +985,5 @@ code, pre { font-family: var(--mono); }
 }
 .docked .sheet .sheet-head { min-height: 52px; padding-top: 8px; padding-bottom: 8px; }
 .docked .scrim { display: none; }
+.gear svg { width: 18px; height: 18px; }
+.docked .bar-end { gap: 4px; }
