@@ -4483,6 +4483,15 @@
   // conversation at a glance. One card for the files it changed, with a bar for each; one for the
   // agents it started, with a dot for each. A row shows the one step that fits its state; the rest
   // wait behind its "More options".
+  // Each agent's state as a small badge with its own mark: a turning ring while it runs, a tick
+  // when done, a cross when it failed; its one step as a real button with an icon.
+  const OV_ICONS = {
+    queued: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z',
+    succeeded: 'M5 12.5l4.5 4.5L19 7.5',
+    failed: 'M7 7l10 10M17 7L7 17',
+    stop: 'M7 7h10v10H7z',
+    commit: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM3 12h5M16 12h5',
+  }
   const fileBar = (added, removed, most) => {
     const width = (count) => `${Math.max(count ? 3 : 0, Math.round((count / Math.max(most, 1)) * 64))}px`
     return node('span', { class: 'ov-bar', 'aria-hidden': 'true' },
@@ -4528,19 +4537,21 @@
       const agents = data.started.map((item) => {
         const more = state.boardMore === item.id
         const main = ['queued', 'running'].includes(item.status)
-          ? node('button', { type: 'button', class: 'btn quiet', onclick: async () => { await call('session_stop', { ...boardKey(), task: item.id }); await loadBoard() } }, t('board_stop'))
+          ? node('button', { type: 'button', class: 'ov-act stop', onclick: async () => { await call('session_stop', { ...boardKey(), task: item.id }); await loadBoard() } },
+              tabIcon(OV_ICONS.stop), node('span', { text: t('board_stop') }))
           : item.status === 'succeeded' && !state.boardCommitted[item.id] && !(state.boardCommit && state.boardCommit.task === item.id)
-            ? node('button', { type: 'button', class: 'btn quiet', onclick: async () => {
+            ? node('button', { type: 'button', class: 'ov-act commit', onclick: async () => {
                 const answer = await call('session_commit_check', { ...boardKey(), task: item.id })
                 state.boardCommit = answer.ok ? { task: item.id, proposal: answer.proposal, error: '' } : { task: item.id, proposal: null, error: answer.error }
                 renderBoard()
-              } }, t('board_commit'))
+              } }, tabIcon(OV_ICONS.commit), node('span', { text: t('board_commit') }))
             : ''
         return node('div', { class: 'ov-agent', 'data-status': item.status },
           node('div', { class: 'ov-row' },
-            node('span', { class: 'ov-dot', 'aria-hidden': 'true' }),
             node('span', { class: 'ov-title', text: item.title }),
-            node('span', { class: 'ov-state', text: boardStatus(item.status) }),
+            node('span', { class: 'ov-badge' },
+              item.status === 'running' ? node('span', { class: 'ov-spin', 'aria-hidden': 'true' }) : OV_ICONS[item.status] ? tabIcon(OV_ICONS[item.status]) : '',
+              node('span', { text: boardStatus(item.status) })),
             main,
             item.status === 'gone' ? '' : node('button', {
               type: 'button', class: 'ov-more', 'aria-label': t('more'), title: t('more'), 'aria-expanded': String(more),

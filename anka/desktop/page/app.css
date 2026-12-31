@@ -1170,3 +1170,22 @@ code, pre { font-family: var(--mono); }
 .sheet-back { width: 28px; height: 28px; margin-right: 4px; border: 0; border-radius: 8px; background: none; color: var(--sub); font-size: 22px; line-height: 1; cursor: pointer; flex: none; }
 .sheet-back:hover { background: var(--raise); color: var(--ink); }
 .sheet-back[hidden] { display: none; }
+
+/* Agent rows: a badge for the state, a real button for the one step. */
+.ov-badge { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px 0 7px; border-radius: 11px; font-size: 12px; font-weight: 500; background: var(--raise); color: var(--sub); white-space: nowrap; }
+.ov-badge svg { width: 13px; height: 13px; stroke-width: 2.2; }
+.ov-agent[data-status="running"] .ov-badge, .ov-agent[data-status="queued"] .ov-badge { background: color-mix(in srgb, var(--yellow) 28%, transparent); color: var(--warn); }
+.ov-agent[data-status="succeeded"] .ov-badge { background: var(--add-bg); color: var(--add); }
+.ov-agent[data-status="failed"] .ov-badge { background: var(--del-bg); color: var(--del); }
+.ov-spin { width: 11px; height: 11px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: ov-spin .9s linear infinite; }
+@keyframes ov-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ov-spin { animation: none; } }
+.ov-act { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px 0 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--box); color: var(--ink); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+.ov-act svg { width: 14px; height: 14px; }
+.ov-act:hover { background: var(--raise); }
+.ov-act.stop svg { fill: currentColor; stroke: none; }
+.ov-act.stop:hover { color: var(--del); border-color: color-mix(in srgb, var(--del) 40%, var(--line)); background: var(--del-bg); }
+.ov-act.commit { background: var(--solid); color: var(--solid-ink); border-color: var(--solid); }
+.ov-act.commit:hover { opacity: .88; background: var(--solid); }
+.ov-agent .ov-row { gap: 8px; min-height: 44px; }
+.ov-agent + .ov-agent { border-top: 1px solid var(--line); }
