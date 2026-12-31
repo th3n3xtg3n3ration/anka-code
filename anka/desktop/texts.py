@@ -32,6 +32,8 @@ TEXTS: Dict[str, str] = {
     "board_yes": "Put in the message box",
     "board_no": "No",
     "board_started": "Sessions this conversation started",
+    "board_requests": "Requests for this work",
+    "board_messages": "Messages",
     "board_count_work_one": "{count} request",
     "board_count_work_many": "{count} requests",
     "board_count_msg_one": "{count} message",

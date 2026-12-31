@@ -1728,6 +1728,8 @@ TURKISH: Dict[str, str] = {
     "{name} asks for this work": "{name} bu işi istiyor",
     "Put in the message box": "Mesaj kutusuna koy",
     "Sessions this conversation started": "Bu konuşmanın başlattığı oturumlar",
+    "Requests for this work": "Bu iş için istekler",
+    "Messages": "Mesajlar",
     "{count} request": "{count} istek",
     "{count} requests": "{count} istek",
     "{count} message": "{count} mesaj",

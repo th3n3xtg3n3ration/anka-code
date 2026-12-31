@@ -445,7 +445,7 @@
       if (button && !button.disabled) button.click()
     })
   }
-  // Harness only: '#list' opens the list, '#more' the menu, '#changes' the changes sheet, '#gear' the settings menu, '#chatpop' this conversation's menu, '#new' a new job.
+  // Harness only: '#list' opens the list, '#more' the menu, '#changes' the changes sheet, '#gear' the settings menu, '#chatpop' this conversation's menu, '#boardline' the sessions line, '#new' a new job.
   if (location.hash.includes('list')) later(300, () => document.getElementById('title-button').click())
   if (location.hash.includes('more')) later(300, () => document.getElementById('more-button').click())
   if (location.hash.includes('changes')) later(300, () => document.getElementById('changes-pill').click())
@@ -453,6 +453,7 @@
   if (location.hash.includes('modepop')) later(300, () => document.getElementById('mode-button').click())
   if (location.hash.includes('chatpop')) later(300, () => document.getElementById('chat-button').click())
   if (location.hash.includes('gear')) later(300, () => document.getElementById('side-settings').click())
+  if (location.hash.includes('boardline')) later(2500, () => { const line = document.querySelector('#board .board-line'); if (line) line.click() })
   if (location.hash.includes('newjob') || location.hash.includes('new-')) {
     later(300, () => document.getElementById('new-job').click())
   }

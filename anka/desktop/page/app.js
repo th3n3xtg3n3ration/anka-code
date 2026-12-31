@@ -4055,6 +4055,11 @@
       $('aside-sub').textContent = ''
       $('undo').hidden = true
       drawModels()
+    } else if (sheet === 'sessions') {
+      $('aside-title').textContent = t('board_title')
+      $('aside-sub').textContent = ''
+      $('undo').hidden = true
+      if (state.board) $('aside-body').replaceChildren(boardPanel(state.board))
     } else if (sheet === 'page') {
       $('aside-title').textContent = t('point_title')
       $('aside-sub').textContent = ''
@@ -4373,9 +4378,9 @@
       ),
     )
   }
-  const startedCard = (items) =>
+  const startedCard = (items, named = true) =>
     boardCard(
-      node('p', { class: 'board-from', text: t('board_started') }),
+      named ? node('p', { class: 'board-from', text: t('board_started') }) : '',
       ...items.map((item) =>
         node(
           'div',
@@ -4407,7 +4412,6 @@
       box.replaceChildren()
       chat.hidden = true
       chat.replaceChildren()
-      $('chat-button').classList.remove('news')
       return
     }
     const cards = [
@@ -4423,29 +4427,36 @@
       data.started.length ? counted(data.started.length, 'board_count_started_one', 'board_count_started_many') : '',
     ].filter(Boolean)
     const wide = docked()
-    const open = wide ? state.pop === 'chat' : state.boardOpen
+    const open = wide ? state.sheet === 'sessions' : state.boardOpen
     const line = node('button', {
       type: 'button',
       class: 'board-line' + (data.work.length ? ' asks' : ''),
       'aria-expanded': String(Boolean(open)),
-      'aria-controls': wide ? 'chat-pop' : undefined,
+      'aria-controls': wide ? 'aside' : undefined,
       onclick: () => {
-        if (docked()) togglePop('chat')
-        else { state.boardOpen = !state.boardOpen; renderBoard() }
+        if (!docked()) { state.boardOpen = !state.boardOpen; return renderBoard() }
+        if (state.sheet === 'sessions') { state.sheet = 'page'; render() } else openSheet('sessions', line)
       },
     }, node('span', { class: 'board-dot', 'aria-hidden': 'true' }), node('span', { text: parts.join(' · ') }))
     box.hidden = cards.length === 0
+    chat.replaceChildren()
+    chat.hidden = true
     if (wide) {
       box.replaceChildren(line)
-      chat.replaceChildren(...cards)
-      chat.hidden = cards.length === 0
+      // On a wide window they open in the right column, as Kiro shows its side panel: a few plain groups.
+      if (state.sheet === 'sessions') $('aside-body').replaceChildren(boardPanel(data))
     } else {
       box.replaceChildren(line, open ? node('div', { class: 'board-list' }, ...cards) : '')
-      chat.replaceChildren()
-      chat.hidden = true
     }
-    $('chat-button').classList.toggle('news', cards.length > 0)
   }
+  const boardGroup = (title, items) =>
+    items.length ? node('section', { class: 'board-group' }, node('h3', { class: 'board-head', text: title }), ...items) : ''
+  const boardPanel = (data) =>
+    node('div', { class: 'board-panel' },
+      boardGroup(t('board_requests'), data.work.map(workCard)),
+      boardGroup(t('board_messages'), data.cards.map(messageCard)),
+      boardGroup(t('board_started'), data.started.length ? [startedCard(data.started, false)] : []),
+    )
   const elsewhereMark = (conversation) =>
     state.elsewhere && state.elsewhere.has(conversation.id)
       ? node('span', { class: 'open-elsewhere', title: t('board_open_elsewhere'), 'aria-label': t('board_open_elsewhere') })
@@ -4474,7 +4485,7 @@
     $('chat-button').setAttribute('aria-expanded', String(state.pop === 'chat'))
     $('chat-pop').hidden = state.pop !== 'chat'
     const boardLine = document.querySelector('#board .board-line')
-    if (boardLine && docked()) boardLine.setAttribute('aria-expanded', String(state.pop === 'chat'))
+    if (boardLine && docked()) boardLine.setAttribute('aria-expanded', String(state.sheet === 'sessions'))
     $('list-pop').hidden = state.pop !== 'list' && !docked()
     $('list-pop').setAttribute('role', docked() ? 'navigation' : 'dialog')
     $('more-pop').hidden = state.pop !== 'more'
